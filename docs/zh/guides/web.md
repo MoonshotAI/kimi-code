@@ -50,14 +50,16 @@ Stop:    Ctrl+C
 | `/new` | 新开会话 |
 | `/goal` | 进入目标模式，跨轮次持续推进同一目标 |
 | `/compact` | 压缩当前会话上下文 |
-| `/tower` | Tower 多 Agent 协作（实验功能），`/tower <base-branch>` 指定基准分支 |
+| `/tower` | [Tower 多 Agent 协作](./tower.md)（实验功能）；`/tower <base-branch>` 指定基准分支，但不发送任务目标 |
 | `/export` | 导出会话内容与故障排查日志为 ZIP |
 | `/remote-control` | 开启远程控制，从远程访问本地 Web 会话 |
 
 
 ## 与 CLI 的关系
 
-Web 界面和 CLI 共享同一份登录态、配置（`config.toml`）和会话数据。
+Web 界面和 CLI 共享同一份登录态、配置（`config.toml`）和会话数据。浏览器标签页标题会显示当前项目与会话，便于在多个标签页之间区分任务。
+
+侧边栏的置顶、排序和布局，以及是否完成过引导，保存在数据目录的 `ui-preferences.json` 里（默认是 `~/.kimi-code/ui-preferences.json`），不随浏览器保存：换个端口打开 Web，或者用桌面端、远程控制打开，看到的都是同一份。浏览器里原有的这些设置，会在它第一次连上时自动带过来。
 
 Web 支持的斜杠命令见上文 [常用斜杠命令](#常用斜杠命令)，与 CLI 不完全一致；部分 CLI 指令在 Web 里有对应的图形入口（设置页、模型选择器、账户菜单、任务面板）。
 
@@ -73,7 +75,6 @@ Web 支持的斜杠命令见上文 [常用斜杠命令](#常用斜杠命令)，�
 | 后台任务 | ✓ | ✓ | Web 为任务面板实时展示进度 |
 | 文件与改动 | ✓ | ✓ | Web 有改动文件摘要卡与逐文件 diff |
 | 设置 | ✓ | ✓ | Web 另有图形化设置页（供应商、账号与用量、Lab 实验特性） |
-| 全局搜索 | — | ✓ | Web 可实现跨会话、跨工作区搜索 |
 | 移动端适配 | — | ✓ | `--host` 开启局域网共享后，可实现在同一局域网下的手机浏览器中使用 |
 
 </div>
@@ -104,6 +105,7 @@ Web 支持的斜杠命令见上文 [常用斜杠命令](#常用斜杠命令)，�
 
 ## 下一步
 
-- [服务 API](../reference/server-api.md) — 面向脚本与第三方集成的 REST / WebSocket 接口（实验性）
+- [print 模式](../reference/kimi-command.md#print-模式) — 单次执行、结构化输出与退出码
+- [与其他 Agent 协作](../customization/other-agents.md) — 从 Claude Code、Codex、Cursor 等 Agent 驱动与交接会话
 - [kimi 命令](../reference/kimi-command.md#kimi-web) — `kimi web` 的全部命令行选项
 - [远程控制](./remote-control.md) — 从公网任意设备远程查看和接管本机会话

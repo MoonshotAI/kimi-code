@@ -1,18 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { reduceContextTranscript } from '@moonshot-ai/agent-core-v2';
-import { groupMessagesIntoSnapshot } from '@moonshot-ai/transcript';
+import { TestInstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/test';
+import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
+import { IAgentBlobService } from '@moonshot-ai/agent-core-v2/agent/blob/agentBlobService';
+import type { ContextMessage } from '@moonshot-ai/agent-core-v2/agent/contextMemory/types';
+import { contextFromHistoryEntry } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { restoreLoopJournal } from '@moonshot-ai/agent-core-v2/agent/loop/journal';
+import { IAgentScopeContext, makeAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
+import { ITelemetryService, noopTelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
+import { InMemorySessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/memory/sessionLockService';
+import { AppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/appendLogStore';
+import { FileStorageService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/fileStorageService';
+import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
+import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { IFileSystemStorageService } from '@moonshot-ai/agent-core-v2/persistence/interface/storage';
+import { ISessionContext, makeSessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
+import { WireService } from '@moonshot-ai/agent-core-v2/wire/wireService';
 
 import { migrateOneSession, type MigrateOneResult } from '../src/sessions/migrate-one.js';
+import { importedSessionDir, writeImportedSession } from '../src/imported-session.js';
 import { computeWorkdirBucket } from '../src/sessions/workdir-bucket.js';
 import { listSessionsV2, readSessionSummaryV2 } from './v2-session-scan.js';
 
 const FIXTURES = fileURLToPath(new URL('./fixtures', import.meta.url));
+
+function openedTurns(messages: readonly ContextMessage[]): number {
+  return messages.filter((message) => message.role === 'user' && message.origin?.kind !== 'injection').length;
+}
 const WORK_DIR = '/Users/example/proj';
 
 let targetHome: string;
@@ -38,6 +57,65 @@ async function migrateFixture(
   });
   expect(result.outcome).toBe('migrated');
   return result as Extract<MigrateOneResult, { outcome: 'migrated' }>;
+}
+
+async function restoreSession(sessionDir: string) {
+  const ix = new TestInstantiationService();
+  const sessionScope = relative(targetHome, sessionDir).split(sep).join('/');
+  const logger: ILogService = {
+    _serviceBrand: undefined,
+    level: 'off',
+    error: () => {},
+    warn: () => {},
+    info: () => {},
+    debug: () => {},
+    child: () => logger,
+    setLevel: () => {},
+    flush: async () => {},
+  };
+  ix.stub(ILogService, logger);
+  ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
+  ix.stub(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: `${sessionScope}/agents/main` }));
+  ix.stub(IAgentBlobService, {
+    dehydrateParts: (parts) => ({ parts, blobs: [] }),
+    writeBlobs: async () => {},
+    loadParts: async (parts) => parts,
+    isBlobRef: () => false,
+  });
+  ix.stub(ITelemetryService, noopTelemetryService);
+  ix.stub(ISessionLockService, new InMemorySessionLockService());
+  ix.stub(ISessionContext, makeSessionContext({
+    sessionId: basename(sessionDir),
+    workspaceId: basename(dirname(sessionDir)),
+    sessionDir,
+    sessionScope,
+    cwd: WORK_DIR,
+  }));
+  const log = ix.createInstance(AppendLogStore);
+  ix.stub(IAppendLogStore, log);
+  const wire = ix.createInstance(WireService);
+  try {
+    await wire.open();
+    wire.readRestoreChains();
+    return restoreLoopJournal(wire.readLoopChain().map(({ record }) => record));
+  } finally {
+    wire.dispose();
+    await log.close();
+    ix.dispose();
+  }
+}
+
+function importedMessageShape(message: ContextMessage) {
+  const { usage: _usage, llmTiming: _llmTiming, ...rest } = message;
+  return {
+    ...rest,
+    toolCalls: message.role === 'assistant'
+      ? message.toolCalls.map(({ name, arguments: args, ...call }) => ({
+          ...call,
+          function: { name, arguments: args },
+        }))
+      : [],
+  };
 }
 
 describe('migrated session is discoverable by agent-core-v2', () => {
@@ -100,7 +178,7 @@ describe('migrated session is discoverable by agent-core-v2', () => {
     expect(wire).toContain('汇报结论');
   });
 
-  it('turn structure survives a v2 context-transcript round trip and aligns with transcript grouping', async () => {
+  it('turn structure survives v2 session recovery and opens one turn per prompt', async () => {
     const result = await migrateFixture('turn-structure', 'with-tool-calls');
 
     const wire = await readFile(join(result.targetDir, 'agents', 'main', 'wire.jsonl'), 'utf-8');
@@ -109,11 +187,8 @@ describe('migrated session is discoverable by agent-core-v2', () => {
       .filter((l) => l.length > 0)
       .map((l) => JSON.parse(l) as { type: string; [key: string]: unknown });
 
-    // Content round trip: the v2 context transcript sees exactly the imported
-    // messages — the synthesized turn records must not alter, duplicate, or
-    // drop any message. (`toolCallDisplays` is UI-only enrichment the context
-    // transcript deliberately does not carry, so strip it from both sides.)
-    const transcript = reduceContextTranscript(records);
+    const restored = await restoreSession(result.targetDir);
+    const restoredMessages = restored.input.messages!.map((message) => contextFromHistoryEntry(message));
     const imported = records
       .filter((r) => r.type === 'context.append_message')
       .map((r) => r['message']);
@@ -121,31 +196,86 @@ describe('migrated session is discoverable by agent-core-v2', () => {
       messages: readonly unknown[],
     ): unknown[] =>
       messages.map((m) => {
-        const { toolCallDisplays: _dropped, ...rest } = m as Record<string, unknown>;
+        const {
+          toolCallDisplays: _dropped,
+          usage: _usage,
+          llmTiming: _llmTiming,
+          ...rest
+        } = m as Record<string, unknown>;
         return rest;
       });
-    expect(stripDisplays([...transcript.entries])).toEqual(stripDisplays(imported));
+    expect(stripDisplays(restoredMessages.map(importedMessageShape))).toEqual(stripDisplays(imported));
 
-    // The invariant that keeps a live turn from hijacking an imported one:
-    // every turn.prompt advances the restored turn clock by one, so the number
-    // of synthesized turn.prompt records must equal the number of turns the
-    // transcript grouping derives from the same messages. The first live turn
-    // after resume then gets an id past every imported turn.
     const promptCount = records.filter((r) => r.type === 'turn.prompt').length;
-    const groupedTurns = groupMessagesIntoSnapshot([...transcript.entries]).items.filter(
-      (item) => item.kind === 'turn',
-    ).length;
-    expect(promptCount).toBe(groupedTurns);
+    expect(promptCount).toBe(openedTurns(restoredMessages));
     expect(promptCount).toBeGreaterThan(0);
+    expect(restored.input.nextTurnId).toBe(promptCount);
 
     const endedTurnIds = records
       .filter((r) => r.type === 'turn.ended')
       .map((r) => r['turnId'])
       .filter((id): id is number => typeof id === 'number');
-    // Turns without assistant content (e.g. an unanswered user message) get no
-    // turn.ended; the rest carry sequential ids within the imported range.
-    expect(endedTurnIds).toEqual([...endedTurnIds].sort((a, b) => a - b));
+    expect(endedTurnIds).toEqual([...endedTurnIds].toSorted((a, b) => a - b));
     expect(new Set(endedTurnIds).size).toBe(endedTurnIds.length);
     expect(Math.max(...endedTurnIds)).toBeLessThan(promptCount);
+  });
+});
+
+describe('imported external session is discoverable by agent-core-v2', () => {
+  const messages = [
+    { role: 'user', content: [{ type: 'text', text: 'Fix the login flow' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Running the tests.\n\n[external_agent_tool_call: Bash]\ncommand: npm test\n[/external_agent_tool_call]' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Add a regression test' }] },
+    { role: 'assistant', content: [{ type: 'text', text: 'Added.' }] },
+    { role: 'user', content: [{ type: 'text', text: '<EXTERNAL SESSION IMPORTED>\nThe conversation above was imported.' }] },
+  ] as const;
+  const PROJECT_ID = encodeWorkDirKey('/Users/example/main');
+  const write = () => writeImportedSession({
+    targetHome,
+    projectId: PROJECT_ID,
+    projectRoot: '/Users/example/main',
+    sessionId: 'ses_example-source',
+    workDir: WORK_DIR,
+    environmentCwd: WORK_DIR,
+    title: 'Fix the login flow',
+    lastPrompt: 'Add a regression test',
+    updatedAtMs: 1_700_000_000_000,
+    messages,
+    custom: { imported_from: 'claude-code', imported_source_id: 'example-source' },
+  });
+
+  it('lists the session with its title, original time and import metadata', async () => {
+    const sessionDir = await write();
+
+    expect(sessionDir).toBe(importedSessionDir(targetHome, PROJECT_ID, 'ses_example-source'));
+    expect(await readSessionSummaryV2(targetHome, 'ses_example-source')).toMatchObject({
+      workspaceId: PROJECT_ID,
+      title: 'Fix the login flow',
+      cwd: WORK_DIR,
+      environmentCwd: WORK_DIR,
+      lastPrompt: 'Add a regression test',
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+      archived: false,
+      custom: { imported_from: 'claude-code', imported_source_id: 'example-source' },
+    });
+    expect(await readFile(join(targetHome, 'session_index.jsonl'), 'utf-8')).toContain('"sessionId":"ses_example-source"');
+  });
+
+  it('replays the messages unchanged with one restored turn per prompt', async () => {
+    const sessionDir = await write();
+
+    const wire = await readFile(join(sessionDir, 'agents', 'main', 'wire.jsonl'), 'utf-8');
+    const records = wire
+      .split('\n')
+      .filter((l) => l.length > 0)
+      .map((l) => JSON.parse(l) as { type: string; [key: string]: unknown });
+    const restored = await restoreSession(sessionDir);
+    const restoredMessages = restored.input.messages!.map((message) => contextFromHistoryEntry(message));
+    expect(restoredMessages.map(importedMessageShape)).toEqual(messages.map((message) => ({ ...message, toolCalls: [] })));
+    const promptCount = records.filter((r) => r.type === 'turn.prompt').length;
+    expect(promptCount).toBe(3);
+    expect(openedTurns(restoredMessages)).toBe(promptCount);
+    expect(restored.input.nextTurnId).toBe(promptCount);
   });
 });

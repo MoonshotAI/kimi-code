@@ -1,3 +1,12 @@
+import type { DegradedLocation } from '#/app/git/workTree';
+import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
+import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
+import type { TowerExitReason } from '#/features/tower/tower';
+import type {
+  SessionCloseReason,
+  SessionCreateSource,
+} from '#/project/sessionLifecycle/sessionLifecycle';
+
 import type { TelemetryPrimitive } from './telemetry';
 
 export interface TelemetryEventMeta {
@@ -58,6 +67,7 @@ export interface TurnStartedEvent {
   provider_type?: string;
   protocol?: string;
   thinking_effort?: string;
+  enabled_plugins?: string;
 }
 
 export interface TurnInterruptedEvent {
@@ -68,7 +78,7 @@ export interface TurnInterruptedEvent {
   provider_type?: string;
   protocol?: string;
   thinking_effort?: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface TurnEndedEvent {
@@ -80,18 +90,52 @@ export interface TurnEndedEvent {
   provider_type?: string;
   protocol?: string;
   thinking_effort?: string;
-  trace_id?: string;
+  request_id?: string;
+  enabled_plugins?: string;
 }
 
 export interface PromptCacheProbeEvent {
-  source: 'fork';
-  turn_id: number;
+  source: 'fork' | 'compaction' | 'resume';
+  turn_id?: number;
+  gap_ms?: number;
   provider_type?: string;
   protocol?: string;
-  input_tokens: number;
-  input_cache_read: number;
-  input_cache_creation: number;
-  output_tokens: number;
+  input_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  output_tokens?: number;
+  cache_hit_rate?: number;
+}
+
+export interface CacheBreakDetectedEvent {
+  request_kind?: string;
+  turn_id?: number;
+  step_no?: number;
+  trace_id?: string;
+  prev_request_kind?: string;
+  prev_turn_id?: number;
+  prev_step_no?: number;
+  prev_trace_id?: string;
+  prev_model: string;
+  curr_model: string;
+  prev_effort: string;
+  curr_effort: string;
+  prev_input_cache_read: number;
+  curr_input_cache_read: number;
+  prev_input_other: number;
+  curr_input_other: number;
+  prev_output: number;
+  curr_output: number;
+  prev_input_cache_creation: number;
+  curr_input_cache_creation: number;
+  prev_total_tokens: number;
+  cache_reuse_ratio: number;
+  cache_read_drop_ratio?: number;
+  tools_match: boolean;
+  system_prompt_match: boolean;
+  history_prefix_match: boolean;
+  gap_ms: number;
+  interval_ms: number;
 }
 
 export type ToolCallOutcome = 'success' | 'error' | 'cancelled';
@@ -104,7 +148,7 @@ export interface ToolCallEvent {
   duration_ms: number;
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ApiErrorEvent {
@@ -120,12 +164,12 @@ export interface ApiErrorEvent {
   turn_id?: number;
   request_kind?: string;
   step_no?: number;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface SkillInvokedEvent {
   skill_name: string;
-  trigger: 'user-slash' | 'model-tool' | 'nested-skill';
+  trigger: 'user-slash' | 'model-tool';
 }
 
 export interface FlowInvokedEvent {
@@ -138,7 +182,7 @@ export interface InputSteerEvent {
 
 export interface CancelEvent {
   from: 'streaming' | 'compacting';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ConversationUndoEvent {
@@ -162,6 +206,15 @@ export interface PermissionPolicyDecisionEvent {
   tool_name: string;
   permission_mode: TelemetryPermissionMode;
   decision: 'approve' | 'deny' | 'ask';
+  command_family?: string;
+  command_count?: number;
+  executable_name?: string;
+  read_only_rejection?:
+    | 'parse_failed'
+    | 'unsupported_structure'
+    | 'unsupported_command'
+    | 'unsafe_arguments'
+    | 'path_check_failed';
   [key: string]: TelemetryPrimitive;
 }
 
@@ -176,7 +229,7 @@ export interface PermissionApprovalResultEvent {
   duration_ms: number;
   session_cache_written: boolean;
   has_feedback: boolean;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface PlanSubmittedEvent {
@@ -189,14 +242,91 @@ export interface PlanResolvedEvent {
     | 'dismissed'
     | 'rejected_and_exited'
     | 'revise'
-    | 'rejected'
-    | 'auto_approved';
+    | 'rejected';
   chosen_option?: string;
   has_feedback?: boolean;
 }
 
-export interface PlanEnterResolvedEvent {
-  outcome: 'auto_approved';
+export interface TowerModeEnterEvent {
+  outcome: 'entered' | 'rejected';
+  reason?: 'not-main-agent' | 'experiment-off' | 'feature-not-assembled' | 'owned-by-live-session';
+}
+
+export interface TowerModeExitEvent {
+  reason: TowerExitReason;
+}
+
+export interface SwarmModeTransitionEvent {
+  trigger: 'manual' | 'task' | 'tool';
+}
+
+export interface ExternalHookResolvedEvent {
+  event: string;
+  action: 'allow' | 'block';
+  matched_count: number;
+  failed_count: number;
+}
+
+export interface RemoteControlToggleEvent {
+  enabled: boolean;
+  outcome: 'ok' | 'already_running' | 'rejected' | 'error';
+}
+
+export interface FeedbackAttachmentUploadEvent {
+  emitter: 'client' | 'server';
+  attachment_kind: 'session' | 'diagnostics' | 'media';
+  stage: 'validation' | 'authorize' | 'collect' | 'export' | 'presign' | 'upload' | 'complete';
+  outcome: 'succeeded' | 'failed' | 'aborted' | 'skipped' | 'validation_rejected';
+  duration_ms: number;
+  feedback_id?: number;
+  upload_id?: number;
+  attempt?: 'initial' | 'retry';
+  host_kind?: 'local' | 'ssh';
+  media_kind?: 'image' | 'video';
+  size_bytes?: number;
+  size_bucket?: '<1mb' | '1-10mb' | '10-50mb' | '50-100mb' | '100-500mb' | '500mb+';
+  part_count?: number;
+  proxy_used?: boolean;
+  part_retries?: number;
+  skipped_files?: number;
+  lock_retries?: number;
+  error_class?: string;
+  error_code?: string;
+  http_status?: number;
+}
+
+export interface PluginToggleEvent {
+  plugin_id: string;
+  enabled: boolean;
+  enabled_plugins?: string;
+}
+
+export interface PredictionRequestedEvent {
+  prediction_id: string;
+  turn_id: number;
+}
+
+export interface PredictionGeneratedEvent {
+  prediction_id: string;
+  turn_id: number;
+  status: 'generated' | 'empty' | 'invalid' | 'tool_call' | 'timeout' | 'cancelled' | 'stale' | 'error';
+  reason?: PromptPredictionCancelReason;
+  duration_ms: number;
+  prediction_chars?: number;
+  input_tokens?: number;
+  input_other?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  cache_read_pct?: number;
+  ttft_ms?: number;
+  stream_duration_ms?: number;
+  request_build_ms?: number;
+  server_first_token_ms?: number;
+  server_decode_ms?: number;
+  client_consume_ms?: number;
+  client_blocked_ms?: number;
+  request_id?: string;
 }
 
 export interface CompactionFinishedEvent {
@@ -214,7 +344,7 @@ export interface CompactionFinishedEvent {
   output_tokens?: number;
   input_cache_read?: number;
   input_cache_creation?: number;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface CompactionFailedEvent {
@@ -226,7 +356,7 @@ export interface CompactionFailedEvent {
   retry_count: number;
   thinking_effort: string;
   error_type: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ContextProjectionRepairedEvent {
@@ -272,13 +402,13 @@ export interface ThinkingToggleEvent {
 }
 
 export interface QuestionDismissedEvent {
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface QuestionAnsweredEvent {
   answered: number;
   method?: 'enter' | 'space' | 'number_key';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export type TelemetryGoalActor = 'user' | 'model' | 'runtime' | 'system';
@@ -321,7 +451,7 @@ export interface ToolCallDedupDetectedEvent {
   tool_name: string;
   dup_type: 'same_step' | 'cross_step';
   args_hash: string;
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ToolCallRepeatEvent {
@@ -329,7 +459,7 @@ export interface ToolCallRepeatEvent {
   tool_name: string;
   repeat_count: number;
   action: 'none' | 'r1' | 'r2' | 'r3' | 'stop';
-  trace_id?: string;
+  request_id?: string;
 }
 
 export interface ToolCallTurnRepeatEvent {
@@ -339,19 +469,52 @@ export interface ToolCallTurnRepeatEvent {
   tool_name: string;
   turn_repeat_count: number;
   args_hash: string;
-  trace_id?: string;
-}
-
-export interface ToolCallRepeatHandoffEvent {
-  turn_id?: number;
-  outcome: 'text' | 'vetoed';
+  request_id?: string;
 }
 
 export interface AgentsMdReminderShownEvent {
   turn_id: number;
   tool_name: string;
   reminded_count: number;
-  trace_id?: string;
+  request_id?: string;
+}
+
+export interface NotifyUserNudgeShownEvent {
+  turn_id?: number;
+  rounds_since_notify: number;
+  nudge_index: number;
+}
+
+export interface NotifyUserSentEvent {
+  turn_id: number;
+  rounds_since_notify: number;
+  after_nudge: boolean;
+  title_chars: number;
+  message_chars: number;
+  displayed: boolean;
+}
+
+export interface TodoListWrittenEvent {
+  turn_id: number;
+  item_count: number;
+  open_count: number;
+  steps_since_write?: number;
+  after_reminder: boolean;
+}
+
+export interface TodoReminderShownEvent {
+  turn_id?: number;
+  steps_since_write: number;
+  item_count: number;
+  open_count: number;
+}
+
+export interface TodoTurnEndedEvent {
+  turn_id: number;
+  reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
+  item_count: number;
+  open_count: number;
+  updated_in_turn: boolean;
 }
 
 export interface GrepToolRgFallbackEvent {
@@ -375,12 +538,11 @@ export interface FsSuggestNodeFallbackEvent {
 export interface SubagentCreatedEvent {
   subagent_name: string;
   run_in_background: boolean;
-  fork: boolean;
   agent_id: string;
   parent_agent_id: string;
   parent_tool_call_id: string;
   model?: string;
-  model_source?: 'forced' | 'primary_override' | 'inherited' | 'secondary_pool';
+  model_source?: 'inherited' | 'secondary_pool';
 }
 
 export interface McpConnectedEvent {
@@ -467,7 +629,34 @@ export interface VideoUploadEvent {
 
 export interface SessionStartedEvent {
   resumed: boolean;
+  source: SessionCreateSource;
   experimental_flags: string;
+  experimental_beta: boolean;
+  is_worktree?: boolean;
+  worktree_origin?: WorktreeOrigin;
+}
+
+export interface SessionRenamedEvent {}
+
+export interface SessionDeletedEvent {}
+
+export interface SessionTitleGenerationFinishedEvent {
+  trigger: 'auto' | 'manual';
+  source: 'user_prompts' | 'first_turn' | 'digest';
+  outcome: 'success' | 'unavailable' | 'error';
+  duration_ms: number;
+  reason?:
+    | 'custom_title'
+    | 'no_agent'
+    | 'no_input'
+    | 'provider_unavailable'
+    | 'token_unavailable'
+    | 'oauth_unavailable'
+    | 'request_failed'
+    | 'unexpected';
+  error_type?: string;
+  title_chars?: number;
+  title_outcome?: 'ok' | 'truncated';
 }
 
 export interface SessionLoadFailedEvent {
@@ -491,6 +680,22 @@ export interface OauthLoginFinishedEvent {
   provider: string;
   status: 'authenticated' | 'cancelled' | 'expired' | 'denied';
   duration_ms: number;
+  already_logged_in?: boolean;
+  error_type?: string;
+}
+
+export interface LogoutEvent {
+  provider: string;
+  trigger: 'user' | 'revoked';
+}
+
+export interface OauthWorkspaceSwitchFinishedEvent {
+  provider: string;
+  target_type: 'personal' | 'business';
+  business_id: string;
+  outcome: 'ok' | 'error';
+  duration_ms: number;
+  error_type?: string;
 }
 
 export interface OauthModelsRefreshFinishedEvent {
@@ -517,7 +722,7 @@ export interface AgentCreateFailedEvent {
 }
 
 export interface SessionEndedEvent {
-  reason: 'exit' | 'archive';
+  reason: SessionCloseReason;
 }
 
 export interface WebFetchFallbackEvent {
@@ -555,15 +760,94 @@ export interface SessionIndexMirrorGiveUpEvent {
   consecutive_failures: number;
 }
 
-export interface WorkspaceTrustChangedEvent {
+export interface ProjectLocateDegradedEvent {
+  reason: DegradedLocation['reason'];
+}
+
+export interface ProjectTrustChangedEvent {
   trusted: boolean;
 }
 
-export interface WorkspaceTrustReadFailedEvent {
+export interface ProjectTrustReadFailedEvent {
   error_type: string;
 }
 
+export interface WorktreeSetupFinishedEvent {
+  purpose: 'create' | 'recreate';
+  outcome: 'ready' | 'failed' | 'stopped' | 'local';
+  duration_ms: number;
+  use_remote?: boolean;
+  include_local_changes?: boolean;
+  has_include_file?: boolean;
+  included_files_count?: number;
+  failed_step?: 'fetch' | 'prune' | 'create' | 'changes' | 'include';
+  failure_kind?: 'fetch_failed' | 'fetch_timeout' | 'conflict' | 'disk_full' | 'create_failed';
+  conflict_count?: number;
+  error_code?: number;
+  head_mode?: 'branch' | 'detached';
+  core_error_code?: CoreWorktreeErrorCode;
+}
+
+export interface WorktreeActionInvokedEvent {
+  action: 'retry' | 'use_local' | 'recreate' | 'cancel';
+  source: 'decision_card' | 'invalid_card' | 'cli_prompt';
+  use_remote?: boolean;
+  include_local_changes?: boolean;
+}
+
+export interface WorktreeRemoveFinishedEvent {
+  trigger: 'manage_panel' | 'delete_session' | 'cli_exit' | 'cli_panel';
+  outcome: 'removed' | 'kept' | 'kept_in_use' | 'failed' | 'cancelled';
+  batch_count: number;
+  delete_branch: boolean;
+  duration_ms: number;
+  worktree_origin?: WorktreeOrigin;
+  has_uncommitted?: boolean;
+  unpushed_commits_bucket?: UnpushedCommitsBucket;
+  failure_reason?: 'in_use' | 'session_busy' | 'unknown';
+  error_code?: number;
+}
+
+export interface WorktreeEntrySelectedEvent {
+  source: 'new_session_picker' | 'cli_flag' | 'slash_command';
+  available: boolean;
+}
+
+export interface WorktreeResumeRelocatedEvent {
+  outcome: 'switched_to_worktree' | 'switched_to_project' | 'missing_fallback' | 'rejected_cross_project';
+}
+
 export const telemetryEventDefinitions = {
+  environment_connected: defineTelemetryEvent<{
+    environment_type: 'ssh' | 'docker' | 'command';
+    duration_ms: number;
+    outcome: 'ok' | 'error' | 'cancelled';
+    error_type?: 'missing' | 'timeout' | 'incompatible' | 'other';
+    is_reconnect: boolean;
+  }>({
+    owner: 'kimi-code',
+    comment: 'A physical remote environment connection attempt settles.',
+    properties: {
+      environment_type: 'Launcher type',
+      duration_ms: 'Connection attempt duration in milliseconds',
+      outcome: 'Connection attempt outcome',
+      error_type: 'Bounded handshake failure category',
+      is_reconnect: 'Whether this launcher previously connected successfully',
+    },
+  }),
+  environment_disconnected: defineTelemetryEvent<{
+    environment_type: 'ssh' | 'docker' | 'command';
+    uptime_ms: number;
+    reason: 'eof' | 'pipe_error' | 'protocol_error' | 'client_closed' | 'liveness' | 'other';
+  }>({
+    owner: 'kimi-code',
+    comment: 'An established remote environment connection unexpectedly closes.',
+    properties: {
+      environment_type: 'Launcher type',
+      uptime_ms: 'Established connection duration in milliseconds',
+      reason: 'Bounded connection close category',
+    },
+  }),
   wire_plan_revision_migrated: defineAgentTelemetryEvent<WirePlanRevisionMigratedEvent>({
     owner: 'kimi-code',
     comment: 'A legacy plan revision wire record is normalized during restore.',
@@ -582,6 +866,8 @@ export const telemetryEventDefinitions = {
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       thinking_effort: 'Effective thinking effort the turn runs with',
+      enabled_plugins:
+        'Comma-separated sorted ids of enabled, loaded plugins when the turn starts; empty string for a known empty set, absent when no plugin snapshot is available',
     },
   }),
   turn_interrupted: defineAgentTelemetryEvent<TurnInterruptedEvent>({
@@ -595,7 +881,7 @@ export const telemetryEventDefinitions = {
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       thinking_effort: 'Effective thinking effort the turn ran with',
-      trace_id:
+      request_id:
         'Trace id of the most recent LLM request in this turn (the failed request when the turn errored); absent for non-Kimi protocols',
     },
   }),
@@ -611,23 +897,65 @@ export const telemetryEventDefinitions = {
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
       thinking_effort: 'Effective thinking effort the turn ran with',
-      trace_id:
+      request_id:
         'Trace id of the most recent LLM request in this turn; absent for non-Kimi protocols',
+      enabled_plugins:
+        'Comma-separated sorted ids of enabled, loaded plugins when the turn ends; empty string for a known empty set, absent when no plugin snapshot is available',
     },
   }),
   prompt_cache_probe: defineAgentTelemetryEvent<PromptCacheProbeEvent>({
     owner: 'kimi-code',
-    comment:
-      'An agent whose first request is expected to hit the prompt cache reports that request\'s cache usage.',
+    comment: 'A fork, compaction or resume request reports the cache usage of its own response.',
     properties: {
       source: 'Why a cache hit was expected for this request',
-      turn_id: 'Per-agent turn index of the probed request',
+      turn_id: 'Per-agent turn index of the probed request; absent for manual compaction between turns',
+      gap_ms:
+        "Resume only: milliseconds from the end of the agent's last request before the session was loaded to the start of the probed request; absent when that earlier request has no recorded time",
       provider_type: 'Provider protocol type',
       protocol: 'Request protocol',
-      input_tokens: 'Total input tokens of the probed request (other + cache read + cache creation)',
-      input_cache_read: 'Cache-read input tokens of the probed request',
-      input_cache_creation: 'Cache-creation input tokens of the probed request',
-      output_tokens: 'Output tokens of the probed request',
+      input_tokens:
+        'Total input tokens of the probed request (other + cache read + cache creation); absent without response usage',
+      input_cache_read: 'Cache-read input tokens of the probed request; absent without response usage',
+      input_cache_creation:
+        'Cache-creation input tokens of the probed request; absent without response usage',
+      output_tokens: 'Output tokens of the probed request; absent without response usage',
+      cache_hit_rate:
+        'Cache-read tokens divided by total input tokens; absent without response usage or when total input is zero',
+    },
+  }),
+  cache_break_detected: defineAgentTelemetryEvent<CacheBreakDetectedEvent>({
+    owner: 'kimi-code',
+    comment: "A completed request's cache read drops sharply or reuses too little of the previous request's full token history.",
+    properties: {
+      request_kind: "Request source vocabulary: 'turn' for turn requests, the operation's requestKind otherwise",
+      turn_id: 'Per-agent turn index of the current request when available',
+      step_no: 'Step index of the current request when available',
+      trace_id: 'Trace id of the current request; absent for non-Kimi protocols',
+      prev_request_kind: 'Request source vocabulary of the actual baseline request',
+      prev_turn_id: 'Per-agent turn index of the actual baseline request when available',
+      prev_step_no: 'Step index of the actual baseline request when available',
+      prev_trace_id: 'Trace id of the actual baseline request; absent for non-Kimi protocols',
+      prev_model: 'Model alias of the baseline request',
+      curr_model: 'Model alias of the current request',
+      prev_effort: 'Thinking effort of the baseline request',
+      curr_effort: 'Thinking effort of the current request',
+      prev_input_cache_read: 'Cache-read input tokens of the baseline request',
+      curr_input_cache_read: 'Cache-read input tokens of the current request',
+      prev_input_other: 'Other input tokens of the baseline request',
+      curr_input_other: 'Other input tokens of the current request',
+      prev_output: 'Output tokens of the baseline request',
+      curr_output: 'Output tokens of the current request',
+      prev_input_cache_creation: 'Cache-creation input tokens of the baseline request',
+      curr_input_cache_creation: 'Cache-creation input tokens of the current request',
+      prev_total_tokens: 'All input and output tokens of the baseline request',
+      cache_reuse_ratio: 'Current cache-read tokens divided by all baseline input and output tokens',
+      cache_read_drop_ratio:
+        'Cache-read token drop from baseline to current request, divided by baseline cache-read tokens; absent when baseline cache read is zero',
+      tools_match: 'Whether the current request sent the same tool definitions as the baseline request',
+      system_prompt_match: 'Whether the current request sent the same system prompt as the baseline request',
+      history_prefix_match: "Whether the current request's history starts with the baseline request's full history",
+      gap_ms: 'Milliseconds from the baseline request finishing to the current request starting',
+      interval_ms: 'Milliseconds from the baseline request finishing to the current request finishing',
     },
   }),
   tool_call: defineAgentTelemetryEvent<ToolCallEvent>({
@@ -641,7 +969,7 @@ export const telemetryEventDefinitions = {
       duration_ms: 'Wall-clock execution time in milliseconds',
       dup_type: 'Whether the call was a duplicate within the same step or across steps',
       error_type: 'Error category when the call failed',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
     },
   }),
@@ -661,7 +989,7 @@ export const telemetryEventDefinitions = {
       turn_id: 'Per-agent turn index when the request belongs to a turn; omitted for out-of-turn operations',
       request_kind: "Request source vocabulary: 'turn' for turn requests, the operation's requestKind (e.g. 'full_compaction') otherwise",
       step_no: 'Step index within the turn, when the request belongs to a turn step',
-      trace_id:
+      request_id:
         'Trace id of the failed request, from its response headers or its error response; absent when the failure happened before any response headers arrived (network errors, local aborts), and for non-Kimi protocols',
     },
   }),
@@ -690,7 +1018,7 @@ export const telemetryEventDefinitions = {
     comment: 'The user cancels ongoing work.',
     properties: {
       from: 'What was running when cancelled',
-      trace_id:
+      request_id:
         'Trace id of the in-flight request, or of the most recent request between steps; absent for non-Kimi protocols',
     },
   }),
@@ -721,6 +1049,10 @@ export const telemetryEventDefinitions = {
       tool_name: 'Tool being gated',
       permission_mode: 'Active permission mode',
       decision: 'Policy decision',
+      command_family: 'Approved read-only command family, with a supported subcommand when available; multiple for compound commands',
+      command_count: 'Number of commands in an approved compound read-only invocation',
+      executable_name: 'Normalized executable basename considered by read-only analysis',
+      read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -737,7 +1069,7 @@ export const telemetryEventDefinitions = {
       duration_ms: 'Time the approval took in milliseconds',
       session_cache_written: 'Whether a session approval rule was cached',
       has_feedback: 'Whether the user attached feedback',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the gated tool call; absent for non-Kimi protocols',
     },
   }),
@@ -757,11 +1089,122 @@ export const telemetryEventDefinitions = {
       has_feedback: 'Whether the user attached revision feedback',
     },
   }),
-  plan_enter_resolved: defineAgentTelemetryEvent<PlanEnterResolvedEvent>({
+  tower_mode_enter: defineAgentTelemetryEvent<TowerModeEnterEvent>({
     owner: 'kimi-code',
-    comment: 'A request to enter plan mode is resolved.',
+    comment: 'A request to enter tower mode resolves.',
     properties: {
-      outcome: 'How the request was resolved',
+      outcome: 'Whether tower mode was entered or the request was rejected',
+      reason: 'Why the request was rejected; omitted when tower mode was entered',
+    },
+  }),
+  tower_mode_exit: defineAgentTelemetryEvent<TowerModeExitEvent>({
+    owner: 'kimi-code',
+    comment: 'Tower mode is exited.',
+    properties: {
+      reason:
+        'Why tower mode was exited: the user turned it off, another session took the tower over, or a foreign tower was reconciled away',
+    },
+  }),
+  swarm_mode_entered: defineAgentTelemetryEvent<SwarmModeTransitionEvent>({
+    owner: 'kimi-code',
+    comment: 'Swarm mode is entered.',
+    properties: {
+      trigger: 'What triggered swarm mode',
+    },
+  }),
+  swarm_mode_exited: defineAgentTelemetryEvent<SwarmModeTransitionEvent>({
+    owner: 'kimi-code',
+    comment: 'Swarm mode is exited.',
+    properties: {
+      trigger: 'What originally triggered the swarm mode being exited',
+    },
+  }),
+  external_hook_resolved: defineTelemetryEvent<ExternalHookResolvedEvent>({
+    owner: 'kimi-code',
+    comment: 'An external hook trigger finishes running its matched hooks.',
+    properties: {
+      event: 'Hook event type (e.g. PreToolUse, UserPromptSubmit, Stop)',
+      action: 'Whether the trigger resolved to allow or block',
+      matched_count: 'Number of hooks that ran for the trigger',
+      failed_count: 'Number of hooks that failed (timeout, spawn error, or a non-zero exit code other than 2)',
+    },
+  }),
+  remote_control_toggle: defineTelemetryEvent<RemoteControlToggleEvent>({
+    owner: 'kimi-code',
+    comment: 'A request to toggle the Remote Control tunnel resolves.',
+    properties: {
+      enabled: 'Whether the request was to enable or disable the tunnel',
+      outcome: 'How the request resolved',
+    },
+  }),
+  feedback_attachment_upload: defineTelemetryEvent<FeedbackAttachmentUploadEvent>({
+    owner: 'kimi-code',
+    comment: 'A feedback attachment validation, session archive export, or upload attempt settles.',
+    properties: {
+      emitter: 'Side that observed the outcome: renderer client or kap-server',
+      attachment_kind: 'Kind of feedback attachment',
+      stage: 'Furthest pipeline stage reached when the attempt settled',
+      outcome: 'How the attachment attempt resolved',
+      duration_ms: 'Attempt wall-clock time in milliseconds',
+      feedback_id: 'Feedback record id the attachment belongs to',
+      upload_id: 'Upload id returned by the feedback service when available',
+      attempt: 'Whether the client attempt was the initial upload or a manual retry',
+      host_kind: 'Whether the session archive came from the local host or an SSH host',
+      media_kind: 'Media type for image or video attachments',
+      size_bytes: 'Attachment byte size when known',
+      size_bucket: 'Bucketed attachment byte size reported by kap-server',
+      part_count: 'Number of multipart upload parts returned by the feedback service',
+      proxy_used: 'Whether the upload used an environment or system proxy',
+      part_retries: 'Number of storage part retries attempted before the upload settled',
+      skipped_files: 'Number of locked or vanished non-core files omitted from the session archive',
+      lock_retries: 'Number of transient file-lock retries attempted while exporting the session archive',
+      error_class: 'Bounded failure category; never contains message text or paths',
+      error_code: 'Protocol or OS/network error code such as 41301 or ECONNRESET',
+      http_status: 'Upstream feedback or storage HTTP status code when available',
+    },
+  }),
+  plugin_toggle: defineTelemetryEvent<PluginToggleEvent>({
+    owner: 'kimi-code',
+    comment: 'An installed plugin is enabled or disabled.',
+    properties: {
+      plugin_id: 'Id of the toggled plugin',
+      enabled: 'Whether the plugin is enabled after the toggle',
+      enabled_plugins:
+        'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+    },
+  }),
+  prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
+    owner: 'kimi-code',
+    comment: 'A side-channel next-prompt prediction request starts.',
+    properties: {
+      prediction_id: 'Caller-generated prediction identifier; contains no prompt content',
+      turn_id: 'Completed main-agent turn used as the prediction source',
+    },
+  }),
+  prediction_generated: defineAgentTelemetryEvent<PredictionGeneratedEvent>({
+    owner: 'kimi-code',
+    comment: 'A side-channel next-prompt prediction request settles.',
+    properties: {
+      prediction_id: 'Caller-generated prediction identifier; contains no prompt content',
+      turn_id: 'Completed main-agent turn used as the prediction source',
+      status: 'Bounded prediction outcome; stale covers lifecycle, context, and handle changes',
+      reason: 'Cancellation source when status is cancelled; never contains prompt text',
+      duration_ms: 'Prediction wall-clock time in milliseconds',
+      prediction_chars: 'Length of the accepted prediction in UTF-16 code units, never its text',
+      input_tokens: 'Total prediction input tokens including cache usage',
+      input_other: 'Uncached prediction input tokens excluding cache creation',
+      output_tokens: 'Prediction output tokens',
+      input_cache_read: 'Prediction cache-read input tokens',
+      input_cache_creation: 'Prediction cache-creation input tokens',
+      cache_read_pct: 'Cache-read input tokens as a percentage of total input tokens, from 0 to 100',
+      ttft_ms: 'Client-observed time to the first response token in milliseconds',
+      stream_duration_ms: 'Response streaming duration in milliseconds',
+      request_build_ms: 'Provider request construction time in milliseconds when available',
+      server_first_token_ms: 'Server-reported time to the first response token in milliseconds when available',
+      server_decode_ms: 'Server-reported decode time in milliseconds when available',
+      client_consume_ms: 'Client stream consumption time in milliseconds when available',
+      client_blocked_ms: 'Client time blocked by downstream rendering in milliseconds when available',
+      request_id: 'Provider request trace identifier when available',
     },
   }),
   compaction_finished: defineAgentTelemetryEvent<CompactionFinishedEvent>({
@@ -782,7 +1225,7 @@ export const telemetryEventDefinitions = {
       output_tokens: 'Output tokens',
       input_cache_read: 'Cache-read input tokens',
       input_cache_creation: 'Cache-creation input tokens',
-      trace_id:
+      request_id:
         'Trace id of the final compaction request round; absent for non-Kimi protocols',
     },
   }),
@@ -798,7 +1241,7 @@ export const telemetryEventDefinitions = {
       retry_count: 'Number of retries attempted',
       thinking_effort: 'Thinking effort level in effect',
       error_type: 'Error class name',
-      trace_id:
+      request_id:
         'Trace id of the failed compaction request, from its response headers or its error response; absent when the failure happened before any request or before response headers arrived (network errors), and for non-Kimi protocols',
     },
   }),
@@ -865,7 +1308,7 @@ export const telemetryEventDefinitions = {
     owner: 'kimi-code',
     comment: 'A user question prompt is dismissed.',
     properties: {
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the questioning tool call; absent for non-Kimi protocols',
     },
   }),
@@ -875,7 +1318,7 @@ export const telemetryEventDefinitions = {
     properties: {
       answered: 'Number of questions answered',
       method: 'Input method used to answer',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the questioning tool call; absent for non-Kimi protocols',
     },
   }),
@@ -931,7 +1374,7 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       dup_type: 'Whether the duplicate is within the same step or across steps',
       args_hash: 'Hash of the tool call arguments',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the duplicate tool call; absent for non-Kimi protocols',
     },
   }),
@@ -943,7 +1386,7 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       repeat_count: 'Length of the repeat streak',
       action: 'Intervention action taken',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the repeated tool call; absent for non-Kimi protocols',
     },
   }),
@@ -957,16 +1400,8 @@ export const telemetryEventDefinitions = {
       tool_name: 'Registered tool name',
       turn_repeat_count: 'Number of prior-step tool-call reappearances counted in the turn',
       args_hash: 'Hash of the tool call arguments',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the repeated tool call; absent for non-Kimi protocols',
-    },
-  }),
-  tool_call_repeat_handoff: defineAgentTelemetryEvent<ToolCallRepeatHandoffEvent>({
-    owner: 'kimi-code',
-    comment: 'The text-only handoff step that follows a repeat-breaker force stop finished.',
-    properties: {
-      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session; omitted when no turn is active',
-      outcome: 'Whether the model answered in text or its tool calls were vetoed',
     },
   }),
   agents_md_reminder_shown: defineAgentTelemetryEvent<AgentsMdReminderShownEvent>({
@@ -976,8 +1411,61 @@ export const telemetryEventDefinitions = {
       turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
       tool_name: 'Registered tool name whose execution discovered the file',
       reminded_count: 'Number of AGENTS.md paths listed in the reminder',
-      trace_id:
+      request_id:
         'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
+    },
+  }),
+  notify_user_nudge_shown: defineAgentTelemetryEvent<NotifyUserNudgeShownEvent>({
+    owner: 'kimi-code',
+    comment: 'A reminder asking the agent to post a NotifyUser update is queued for context injection.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session; omitted when no turn is active',
+      rounds_since_notify: 'Tool-call rounds (assistant steps with tool calls) since the turn started or the last NotifyUser call',
+      nudge_index: 'Position of this reminder within the current silent stretch; 1 for the first, higher when earlier reminders went unanswered',
+    },
+  }),
+  notify_user_sent: defineAgentTelemetryEvent<NotifyUserSentEvent>({
+    owner: 'kimi-code',
+    comment: 'The agent posted a NotifyUser progress update.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      rounds_since_notify: 'Tool-call rounds (assistant steps with tool calls) before this update since the turn started or the previous NotifyUser call',
+      after_nudge: 'Whether a NotifyUser reminder was injected since the turn started or the previous NotifyUser call',
+      title_chars: 'Length of the update title in UTF-16 code units; the title text itself is not recorded',
+      message_chars: 'Length of the update message in UTF-16 code units; the message text itself is not recorded',
+      displayed: 'Whether the update was shown to the user; false when the feature was turned off mid-session or the host cannot display updates',
+    },
+  }),
+  todo_list_written: defineAgentTelemetryEvent<TodoListWrittenEvent>({
+    owner: 'kimi-code',
+    comment: 'The agent replaced or cleared its todo list through the TodoList tool.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      item_count: 'Number of items in the list after the write; 0 when the list was cleared',
+      open_count: 'Number of items still pending or in_progress after the write',
+      steps_since_write: 'Assistant steps between the previous TodoList write in context and this one; omitted when no earlier write is in context',
+      after_reminder: 'Whether a stale todo list reminder was injected since the previous TodoList write',
+    },
+  }),
+  todo_reminder_shown: defineAgentTelemetryEvent<TodoReminderShownEvent>({
+    owner: 'kimi-code',
+    comment: 'A reminder that the todo list still has open items and has not been updated recently is queued for context injection.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session; omitted when no turn is active',
+      steps_since_write: 'Assistant steps since the last TodoList write in context',
+      item_count: 'Number of items in the list',
+      open_count: 'Number of items still pending or in_progress',
+    },
+  }),
+  todo_turn_ended: defineAgentTelemetryEvent<TodoTurnEndedEvent>({
+    owner: 'kimi-code',
+    comment: 'A main-agent turn ended while the todo list was non-empty or had changed during the turn.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      reason: 'How the turn ended',
+      item_count: 'Number of items in the list when the turn ended; 0 when the list was cleared during the turn',
+      open_count: 'Number of items still pending or in_progress when the turn ended',
+      updated_in_turn: 'Whether the list changed during this turn',
     },
   }),
   grep_tool_rg_fallback: defineAgentTelemetryEvent<GrepToolRgFallbackEvent>({
@@ -1012,13 +1500,12 @@ export const telemetryEventDefinitions = {
     properties: {
       subagent_name: 'Profile name of the subagent',
       run_in_background: 'Whether the subagent runs in the background',
-      fork: 'Whether the subagent was forked with a snapshot of the parent conversation history',
       agent_id: 'Child agent id',
       parent_agent_id: 'Parent (caller) agent id',
       parent_tool_call_id: "Tool call id of the launching call in the parent agent; '' when not launched from a tool call",
       model: 'Model alias the subagent binds to (secondary-model choice or inherited caller model); omitted when no binding was resolved',
       model_source:
-        "How the bound model was chosen: 'forced' = [secondary_model].force, 'primary_override' = explicit \"primary\" request, 'inherited' = caller's own model (no pool or fork), 'secondary_pool' = [secondary_model.models] pool pick; omitted when no binding resolution happened (e.g. resume)",
+        "How the bound model was chosen: 'inherited' = caller's own model (no pool), 'secondary_pool' = [secondary_model.models] pool pick; omitted when no binding resolution happened (e.g. resume)",
     },
   }),
   mcp_connected: defineTelemetryEvent<McpConnectedEvent>({
@@ -1120,8 +1607,38 @@ export const telemetryEventDefinitions = {
     comment: 'A session becomes active (created, forked, or resumed).',
     properties: {
       resumed: 'Whether the session was resumed from disk',
+      source:
+        'How the session became active: startup for a new session, fork for a copied session, resume or reclaimed for an existing session',
       experimental_flags:
         'Sorted comma-separated ids of enabled experimental flags, empty when none are enabled',
+      experimental_beta:
+        'Whether the active host profile enable-all Beta master switch is enabled',
+      is_worktree: 'Whether the session runs inside a linked git worktree checkout',
+      worktree_origin: 'Whether the worktree is managed by Kimi (product) or created externally; omitted when not a worktree',
+    },
+  }),
+  session_renamed: defineTelemetryEvent<SessionRenamedEvent>({
+    owner: 'kimi-code',
+    comment: 'The user changes a session title to a different non-empty custom title.',
+    properties: {},
+  }),
+  session_deleted: defineTelemetryEvent<SessionDeletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A session is permanently deleted from disk.',
+    properties: {},
+  }),
+  session_title_generation_finished: defineTelemetryEvent<SessionTitleGenerationFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'An actual session title generation attempt reaches a terminal result.',
+    properties: {
+      trigger: 'Automatic or explicitly forced manual generation',
+      source: 'Conversation excerpt used for generation',
+      outcome: 'Generation result; skipped calls for existing titles are not recorded',
+      duration_ms: 'Wall-clock time from the generation attempt to its terminal result',
+      reason: 'Bounded unavailable or error category',
+      error_type: 'Error class name for an unexpected failure',
+      title_chars: 'Applied title length in UTF-16 code units; the title text is not recorded',
+      title_outcome: 'Whether the generated title was truncated before being applied',
     },
   }),
   session_load_failed: defineTelemetryEvent<SessionLoadFailedEvent>({
@@ -1156,6 +1673,31 @@ export const telemetryEventDefinitions = {
       provider: 'OAuth provider name',
       status: 'Terminal status of the login flow',
       duration_ms: 'Login flow wall-clock time in milliseconds',
+      already_logged_in:
+        'Whether an authenticated result reused cached credentials without a device authorization flow',
+      error_type:
+        'OAuth error code or error class name when the flow failed; absent on success and user cancellation',
+    },
+  }),
+  logout: defineTelemetryEvent<LogoutEvent>({
+    owner: 'kimi-code',
+    comment: 'Managed credentials are logged out, reported and flushed before local token removal.',
+    properties: {
+      provider: 'OAuth provider name',
+      trigger:
+        'Why the logout happened: user for an explicit logout, revoked for automatic cleanup after business membership revocation',
+    },
+  }),
+  oauth_workspace_switch_finished: defineTelemetryEvent<OauthWorkspaceSwitchFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A managed workspace switch attempt settles.',
+    properties: {
+      provider: 'OAuth provider name',
+      target_type: 'Target workspace kind: personal or business',
+      business_id: 'Target business workspace id; empty string when switching to the personal workspace',
+      outcome: 'Whether the workspace switch succeeded',
+      duration_ms: 'Workspace switch wall-clock time in milliseconds',
+      error_type: 'OAuth error code or error class name when the switch failed',
     },
   }),
   oauth_models_refresh_finished: defineTelemetryEvent<OauthModelsRefreshFinishedEvent>({
@@ -1251,15 +1793,84 @@ export const telemetryEventDefinitions = {
       consecutive_failures: 'Number of consecutive write failures that triggered the give-up',
     },
   }),
-  workspace_trust_changed: defineTelemetryEvent<WorkspaceTrustChangedEvent>({
+  project_locate_degraded: defineTelemetryEvent<ProjectLocateDegradedEvent>({
+    owner: 'kimi-code',
+    comment: 'Resolving the implicit project for a directory found a .git entry it could not verify, so the directory stays its own project.',
+    properties: { reason: 'Why the checkout was not grouped: unreadable git metadata or a pointer that fails verification' },
+  }),
+  workspace_trust_changed: defineTelemetryEvent<ProjectTrustChangedEvent>({
     owner: 'kimi-code',
     comment: 'A workspace is trusted or untrusted.',
     properties: { trusted: 'Whether the workspace is now trusted' },
   }),
-  workspace_trust_read_failed: defineTelemetryEvent<WorkspaceTrustReadFailedEvent>({
+  workspace_trust_read_failed: defineTelemetryEvent<ProjectTrustReadFailedEvent>({
     owner: 'kimi-code',
-    comment: 'Reading the workspace trust record fails and the workspace silently falls back to untrusted.',
+    comment: 'Reading the workspace trust record fails and the error is propagated to the caller.',
     properties: { error_type: 'Classified error category' },
+  }),
+  worktree_setup_finished: defineTelemetryEvent<WorktreeSetupFinishedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A worktree create or recreate run reaches a terminal state. kap-server SessionWorktreeService covers Desktop and Web (including use_remote, include_local_changes, conflict_count and numeric protocol error_code); Core WorktreeService.create covers CLI -w, /worktree and print mode (detached or branch head_mode and bounded core_error_code). The two paths never run for the same setup.',
+    properties: {
+      purpose: 'Whether this run created a new worktree or recreated a missing one',
+      outcome: 'Terminal setup state: ready, failed, stopped, or local when the session stayed on the project checkout',
+      duration_ms: 'Wall-clock time from setup start to its terminal state in milliseconds',
+      use_remote: 'Whether the latest remote branch was requested as the base (kap-server)',
+      include_local_changes: 'Whether uncommitted local changes were requested to carry over (kap-server)',
+      has_include_file: 'Whether the source checkout has a .worktreeinclude file',
+      included_files_count: 'Number of ignored files copied from .worktreeinclude; file names are never recorded',
+      failed_step: 'Setup step that failed or was stopped',
+      failure_kind: 'Classified setup failure kind',
+      conflict_count: 'Number of conflicting files when applying local changes failed with a conflict; names are never recorded',
+      error_code: 'Numeric KAP protocol error code for kap-server preflight or setup errors',
+      head_mode: 'Whether the created worktree checked out a new branch or a detached HEAD (Core/CLI)',
+      core_error_code: 'Bounded engine worktree error code for Core/CLI setup failures; raw stderr is never recorded',
+    },
+  }),
+  worktree_action_invoked: defineTelemetryEvent<WorktreeActionInvokedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A user invokes a recovery or fallback action on a worktree decision card, invalid-worktree card, or CLI failure prompt.',
+    properties: {
+      action: 'Recovery or fallback action chosen by the user',
+      source: 'Surface where the action was invoked: creation decision card, missing/recreate invalid card, or CLI prompt',
+      use_remote: 'Effective use_remote option applied to a retry action',
+      include_local_changes: 'Effective include_local_changes option applied to a retry action',
+    },
+  }),
+  worktree_remove_finished: defineTelemetryEvent<WorktreeRemoveFinishedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'A worktree removal or keep decision settles from the manage panel, session deletion, CLI exit prompt, or CLI /worktree panel.',
+    properties: {
+      trigger: 'Surface that initiated the removal flow',
+      outcome: 'Settlement result: removed, kept, kept_in_use, failed, or cancelled before removal',
+      batch_count: 'Number of worktrees in the user batch action; 1 for single removals',
+      delete_branch: 'Whether deleting the associated local branch was requested',
+      duration_ms: 'Wall-clock time of the removal attempt in milliseconds; 0 for keep or cancelled decisions',
+      worktree_origin: 'Whether the target worktree is managed by Kimi (product) or external',
+      has_uncommitted: 'Whether the worktree had uncommitted changes before removal',
+      unpushed_commits_bucket: 'Bucketed count of commits unique to the worktree or branch before removal',
+      failure_reason: 'Classified removal failure reason',
+      error_code: 'Numeric KAP protocol error code when removal failed in kap-server',
+    },
+  }),
+  worktree_entry_selected: defineTelemetryEvent<WorktreeEntrySelectedEvent>({
+    owner: 'kimi-code',
+    comment: 'A user selects the worktree entry from the new-session environment picker, CLI -w flag, or /worktree command.',
+    properties: {
+      source: 'Entry surface where worktree mode was selected',
+      available: 'Whether the current environment supports worktrees (local git repository)',
+    },
+  }),
+  worktree_resume_relocated: defineTelemetryEvent<WorktreeResumeRelocatedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'Moving or resuming a session switches it between a project checkout and a worktree, falls back from a missing worktree directory, or is rejected for crossing project boundaries.',
+    properties: {
+      outcome: 'Relocation settlement result',
+    },
   }),
 } as const;
 

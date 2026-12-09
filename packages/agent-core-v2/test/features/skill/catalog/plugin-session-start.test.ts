@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { appendContext } from '../../../agent/contextMemory/stubs';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -8,7 +9,7 @@ import { IPluginService } from '#/app/plugin/plugin';
 import type { EnabledPluginSessionStart } from '#/app/plugin/types';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
-import { appService, logServices, skillServices, testAgent } from '../../../harness';
+import { appService, logServices, openTestAgent, skillServices, type TestAgentContext } from '../../../harness';
 import { stubPluginService } from '../../../app/plugin/stubs';
 import { stubSkill } from './stubs';
 
@@ -65,7 +66,7 @@ async function sessionStartRuntime(input: {
   readonly history?: readonly ContextMessage[];
   readonly skipRestore?: boolean;
 }): Promise<{
-  readonly ctx: ReturnType<typeof testAgent>;
+  readonly ctx: TestAgentContext;
   readonly warnings: readonly CapturedWarn[];
 }> {
   const warnings: CapturedWarn[] = [];
@@ -73,30 +74,30 @@ async function sessionStartRuntime(input: {
   for (const skill of input.skills) {
     skills.register(skill);
   }
-  const ctx = testAgent(
+  const ctx = await openTestAgent(
     appService(IPluginService, stubPluginService({ sessionStarts: input.sessionStarts })),
     skillServices(skills),
     logServices(recordingLogger(warnings)),
   );
   if (input.skipRestore !== true) await ctx.restorePersisted();
   if (input.history !== undefined) {
-    ctx.context.append(...input.history);
+    appendContext(ctx.context,...input.history);
   }
   return { ctx, warnings };
 }
 
-async function injectDynamic(ctx: ReturnType<typeof testAgent>): Promise<void> {
+async function injectDynamic(ctx: TestAgentContext): Promise<void> {
   await ctx.restorePersisted();
   await runWillBeginStepHooks(ctx.get(IAgentLoopService) as StubLoop, false);
 }
 
-function lastReminder(ctx: ReturnType<typeof testAgent>): string {
-  const last = ctx.context.get().findLast((message) => message.role === 'user');
+function lastReminder(ctx: TestAgentContext): string {
+  const last = ctx.context.history().findLast((message) => message.role === 'user');
   return last?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
 }
 
-function pluginSessionStartMessages(ctx: ReturnType<typeof testAgent>) {
-  return ctx.context.get().filter(
+function pluginSessionStartMessages(ctx: TestAgentContext) {
+  return ctx.context.history().filter(
     (message) =>
       message.origin?.kind === 'injection' && message.origin.variant === 'plugin_session_start',
   );
@@ -123,7 +124,7 @@ describe('plugin session-start dynamic injection', () => {
     expect(text).toContain('TodoList');
     expect(text).toContain('body of skill');
     expect(text).toContain('</plugin_session_start>');
-    expect(ctx.context.get().at(-1)?.origin).toEqual({
+    expect(ctx.context.history().at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'plugin_session_start',
     });
@@ -164,7 +165,6 @@ describe('plugin session-start dynamic injection', () => {
         {
           role: 'user',
           content: [{ type: 'text', text: CURRENT_PLUGIN_SESSION_START_REMINDER }],
-          toolCalls: [],
           origin: { kind: 'injection', variant: 'plugin_session_start' },
         },
       ],
@@ -240,7 +240,7 @@ describe('plugin session-start dynamic injection', () => {
 
     await injectDynamic(ctx);
 
-    expect(ctx.context.get()).toEqual([]);
+    expect(ctx.context.history()).toEqual([]);
   });
 
   it('resolves sessionStart skills by plugin identity when names collide', async () => {

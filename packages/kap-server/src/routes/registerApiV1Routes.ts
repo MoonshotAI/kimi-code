@@ -1,50 +1,54 @@
-import { IConfigService, type Scope } from '@moonshot-ai/agent-core-v2';
+import { resolve } from 'node:path';
+import { IBootstrapService, IConfigService, ITelemetryService, type Scope } from '@moonshot-ai/agent-core-v2';
 import { FiberState } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
 import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { SessionRatingHost } from '@moonshot-ai/kimi-code-product/session-rating/node';
 import { ulid } from 'ulid';
 
 import { okEnvelope } from '../envelope';
 import type { MetaFeature } from '../protocol/rest-meta';
-import { type IConnectionRegistry } from '../transport/ws/connectionRegistry';
-import { type SessionEventBroadcaster } from '../transport/ws/v1/sessionEventBroadcaster';
-import type { ProjectionService } from '../services/projection';
-import type { TranscriptService } from '../services/transcript/transcriptService';
-import { registerApprovalsRoutes } from './approvals';
+import type { ConversationService } from '../services/conversation/conversationService';
+import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
 import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
+import { registerClientConfigsRoutes } from './clientConfigs';
 import { registerConfigRoutes } from './config';
-import { registerConnectionsRoutes } from './connections';
+import { registerContextRoutes } from './context';
+import { registerFeedbackRoutes } from './feedback';
 import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
-import { registerGuiStoreRoutes } from './guiStore';
-import { registerHistoryRoutes } from './history';
-import { registerMessagesRoutes } from './messages';
-import type { IGuiStoreService } from '../services/guiStore/guiStore';
+import { registerInteractionsRoutes } from './interactions';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { registerMetaRoute } from './meta';
+import { registerMcpRoutes } from './mcp';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
-import { registerQuestionsRoutes } from './questions';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
-import { registerRuntimeRoutes } from './runtime';
-import { registerSearchRoutes } from './search';
+import { registerEnvironmentRoutes } from './environment';
 import { registerSessionMediaRoutes } from './sessionMedia';
+import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
+import { registerSessionListAndBatchRoutes } from './sessionList';
 import { registerSessionsRoutes } from './sessions';
+import type { HostBridgeManager } from '../services/hosts/hostBridgeManager';
+import { registerImportProvidersRoute } from '../services/hosts/hostProviders';
+import { registerHostsRoutes } from './hosts';
 import { registerShutdownRoutes } from './shutdown';
-import { registerSnapshotRoutes } from './snapshot';
 import { registerSkillsRoutes } from './skills';
-import { registerTasksRoutes } from './tasks';
-import { registerTerminalsRoutes } from './terminals';
 import { registerToolsRoutes } from './tools';
-import { registerTranscriptRoutes } from './transcript';
+import { registerUiPreferencesRoutes } from './uiPreferences';
+import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
+import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
+import { registerWorktreeRoutes } from './worktrees';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
+import { hostSources } from '../services/hosts/hostFanout';
 
 interface ApiV1AppHost {
   register(
@@ -62,23 +66,23 @@ interface ApiV1RouteHost {
 }
 
 export interface RegisterApiV1RoutesOptions {
+  readonly serverId?: string;
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
   readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
-  readonly enableTerminals?: boolean;
-  readonly guiStore: IGuiStoreService;
   readonly onShutdown: () => void;
-  readonly connectionRegistry: IConnectionRegistry;
-  readonly broadcaster: SessionEventBroadcaster;
-  readonly transcriptService: TranscriptService;
-  readonly homeDir: string;
-  readonly projectionService: ProjectionService;
-  readonly pluginMarketplaceUrl: () => string;
-  readonly pluginMarketplaceIsDefault: boolean;
+  readonly drainIdleSessions: () => Promise<boolean>;
+  readonly hostBridges: HostBridgeManager;
+  readonly conversations: ConversationService;
+  readonly worktrees: SessionWorktreeService;
+  readonly sessionRating: SessionRatingHost;
   readonly remoteControl: RemoteControlRouteOptions;
+  readonly uiPreferences: UiPreferencesStore;
   readonly dangerousBypassAuth?: boolean;
+  readonly managedHost?: boolean;
   readonly webTitle?: string;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export async function registerApiV1Routes(
@@ -96,13 +100,44 @@ export async function registerApiV1Routes(
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,
-        serverId: ulid(),
+        product: opts.hostIdentity.productName,
+        serverId: opts.serverId ?? ulid(),
         startedAt: new Date().toISOString(),
+        homeDir: resolve(core.accessor.get(IBootstrapService).homeDir),
         dangerousBypassAuth: opts.dangerousBypassAuth === true,
         webTitle: opts.webTitle,
         getExperimentalFlags: async () => {
           await core.accessor.get(IConfigService).ready;
           return core.accessor.get(IFlagService).snapshot();
+        },
+        getExperimentalBeta: async () => {
+          await core.accessor.get(IConfigService).ready;
+          const beta = core.accessor.get(IFlagService).betaState();
+          return {
+            profile: beta.profile,
+            enabled: beta.enabled,
+            source: beta.source,
+            env: beta.env,
+            ...(beta.configValue !== undefined ? { config_value: beta.configValue } : {}),
+          };
+        },
+        getExperimentalFeatures: async () => {
+          await core.accessor.get(IConfigService).ready;
+          return core.accessor
+            .get(IFlagService)
+            .explainAll()
+            .map((feature) => ({
+              id: feature.id,
+              title: feature.title,
+              description: feature.description,
+              stage: feature.stage,
+              effect_timing: feature.effectTiming,
+              env: feature.env,
+              enabled: feature.enabled,
+              active: feature.active,
+              source: feature.source,
+              ...(feature.configValue !== undefined ? { config_value: feature.configValue } : {}),
+            }));
         },
         getFeatures: () =>
           core.accessor
@@ -116,8 +151,18 @@ export async function registerApiV1Routes(
       });
 
       registerAuthRoute(apiV1 as unknown as Parameters<typeof registerAuthRoute>[0], core);
-      registerOAuthRoutes(apiV1 as unknown as Parameters<typeof registerOAuthRoutes>[0], core);
+      registerOAuthRoutes(
+        apiV1 as unknown as Parameters<typeof registerOAuthRoutes>[0],
+        core,
+        opts.remoteControl.service,
+        opts.remoteControl.devices,
+        opts.remoteControl.homeDir,
+      );
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
+      registerClientConfigsRoutes(
+        apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
+        core,
+      );
       registerModelCatalogRoutes(
         apiV1 as unknown as Parameters<typeof registerModelCatalogRoutes>[0],
         core,
@@ -125,9 +170,35 @@ export async function registerApiV1Routes(
       registerSessionsRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionsRoutes>[0],
         core,
-        { sessionEventCursor: (sessionId) => opts.broadcaster.getCursor(sessionId) },
+        opts.conversations,
+        opts.worktrees,
+        hostSources(opts.hostBridges),
       );
-      registerRuntimeRoutes(apiV1 as unknown as Parameters<typeof registerRuntimeRoutes>[0], core);
+      registerSessionListAndBatchRoutes(
+        apiV1 as unknown as Parameters<typeof registerSessionListAndBatchRoutes>[0],
+        core,
+        opts.worktrees,
+        hostSources(opts.hostBridges),
+      );
+      registerWorktreeRoutes(
+        apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
+        core,
+        opts.worktrees,
+      );
+      registerContextRoutes(
+        apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
+        core,
+      );
+      registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
+      registerHostsRoutes(apiV1 as unknown as Parameters<typeof registerHostsRoutes>[0], core, opts.hostBridges);
+      if (opts.managedHost === true) {
+        registerImportProvidersRoute(apiV1 as unknown as Parameters<typeof registerImportProvidersRoute>[0], core);
+      }
+      registerSessionRatingRoutes(
+        apiV1 as unknown as Parameters<typeof registerSessionRatingRoutes>[0],
+        opts.sessionRating,
+        opts.conversations,
+      );
       registerSessionExportRoute(
         apiV1 as unknown as Parameters<typeof registerSessionExportRoute>[0],
         core,
@@ -138,27 +209,9 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerCapabilitiesRoutes>[0],
         core,
       );
-      registerPluginsRoutes(apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0], core, {
-        marketplaceUrl: opts.pluginMarketplaceUrl,
-        marketplaceIsDefault: opts.pluginMarketplaceIsDefault,
-      });
-      registerMessagesRoutes(
-        apiV1 as unknown as Parameters<typeof registerMessagesRoutes>[0],
-        core,
-      );
-      registerHistoryRoutes(apiV1 as unknown as Parameters<typeof registerHistoryRoutes>[0], {
-        core,
-        homeDir: opts.homeDir,
-        projection: opts.projectionService,
-      });
-      registerSearchRoutes(apiV1 as unknown as Parameters<typeof registerSearchRoutes>[0], core);
-      registerTasksRoutes(apiV1 as unknown as Parameters<typeof registerTasksRoutes>[0], core);
-      registerApprovalsRoutes(
-        apiV1 as unknown as Parameters<typeof registerApprovalsRoutes>[0],
-        core,
-      );
-      registerQuestionsRoutes(
-        apiV1 as unknown as Parameters<typeof registerQuestionsRoutes>[0],
+      registerPluginsRoutes(apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0], core);
+      registerInteractionsRoutes(
+        apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,
       );
       registerPromptsRoutes(
@@ -167,49 +220,48 @@ export async function registerApiV1Routes(
       );
       registerRemoteControlRoutes(
         apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
-        opts.remoteControl,
+        { ...opts.remoteControl, telemetry: core.accessor.get(ITelemetryService) },
       );
       registerWorkspacesRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspacesRoutes>[0],
         core,
+        hostSources(opts.hostBridges),
       );
       registerWorkspaceFsRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspaceFsRoutes>[0],
         core,
       );
       registerFilesRoutes(apiV1 as unknown as Parameters<typeof registerFilesRoutes>[0], core);
+      registerFeedbackRoutes(apiV1 as unknown as Parameters<typeof registerFeedbackRoutes>[0], core, {
+        hostIdentity: opts.hostIdentity,
+        conversations: opts.conversations,
+        hostBridges: opts.hostBridges,
+        feedbackProxy: opts.feedbackProxy,
+      });
       registerSessionMediaRoutes(
         apiV1 as unknown as Parameters<typeof registerSessionMediaRoutes>[0],
         core,
       );
       registerFsRoutes(apiV1 as unknown as Parameters<typeof registerFsRoutes>[0], core);
-      registerGuiStoreRoutes(apiV1 as unknown as Parameters<typeof registerGuiStoreRoutes>[0], opts.guiStore);
+      registerUiPreferencesRoutes(
+        apiV1 as unknown as Parameters<typeof registerUiPreferencesRoutes>[0],
+        opts.uiPreferences,
+      );
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
+      registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
         core,
       );
-      if (opts.enableTerminals !== false) {
-        registerTerminalsRoutes(
-          apiV1 as unknown as Parameters<typeof registerTerminalsRoutes>[0],
-          core,
-        );
-      }
-      registerConnectionsRoutes(
-        apiV1 as unknown as Parameters<typeof registerConnectionsRoutes>[0],
-        opts.connectionRegistry,
+      registerConversationRoutes(
+        apiV1 as unknown as Parameters<typeof registerConversationRoutes>[0],
+        core,
+        opts.conversations,
       );
-      registerSnapshotRoutes(apiV1 as unknown as Parameters<typeof registerSnapshotRoutes>[0], {
-        core,
-        broadcaster: opts.broadcaster,
-      });
-      registerTranscriptRoutes(apiV1 as unknown as Parameters<typeof registerTranscriptRoutes>[0], {
-        core,
-        transcriptService: opts.transcriptService,
-      });
       if (opts.enableShutdown !== false) {
         registerShutdownRoutes(apiV1 as unknown as Parameters<typeof registerShutdownRoutes>[0], {
           onShutdown: opts.onShutdown,
+          drainIdleSessions: opts.drainIdleSessions,
         });
       }
     },

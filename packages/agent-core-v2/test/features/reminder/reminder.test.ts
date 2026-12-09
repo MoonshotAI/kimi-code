@@ -1,15 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { appendContext } from '../../agent/contextMemory/stubs';
 
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { contextMemoryKey } from '#/agent/contextMemory/contextOps';
+import { historyEntryFromContext } from '#/agent/loop/history';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { ReminderFeature } from '#/features/reminder/reminderFeature';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { createTestAgent, type TestAgentContext } from '../../harness';
+import { createTestAgent, openTestAgent, type TestAgentContext } from '../../harness';
 import {
   runWillBeginStepHooks,
   type StubLoop,
@@ -19,7 +19,6 @@ function userMessage(text: string): ContextMessage {
   return {
     role: 'user',
     content: [{ type: 'text', text }],
-    toolCalls: [],
     origin: { kind: 'user' },
   };
 }
@@ -28,13 +27,12 @@ function compactionSummary(text: string): ContextMessage {
   return {
     role: 'user',
     content: [{ type: 'text', text }],
-    toolCalls: [],
     origin: { kind: 'compaction_summary' },
   };
 }
 
-function lastText(context: IAgentContextMemoryService): string | undefined {
-  const message = context.get().at(-1);
+function lastText(context: IAgentLoopService): string | undefined {
+  const message = context.history().at(-1);
   const part = message?.content[0];
   return part?.type === 'text' ? part.text : undefined;
 }
@@ -42,12 +40,13 @@ function lastText(context: IAgentContextMemoryService): string | undefined {
 describe('AgentReminderService', () => {
   let ctx: TestAgentContext;
   let reminder: IAgentReminderService;
-  let context: IAgentContextMemoryService;
+  let context: IAgentLoopService;
   let loop: StubLoop;
 
   beforeEach(async () => {
     ctx = createTestAgent();
-    context = ctx.get(IAgentContextMemoryService);
+    await ctx.open();
+    context = ctx.get(IAgentLoopService);
     loop = ctx.get(IAgentLoopService) as StubLoop;
     await ctx.restorePersisted();
     reminder = ctx.get(IAgentReminderService);
@@ -66,9 +65,10 @@ describe('AgentReminderService', () => {
     deleteCount: number,
     inserted: readonly ContextMessage[],
   ): void {
-    const backing = [...ctx.agentState.get(contextMemoryKey)];
+    const loop = ctx.get(IAgentLoopService);
+    const backing = [...loop.history()];
     backing.splice(start, deleteCount, ...inserted);
-    ctx.agentState.set(contextMemoryKey, backing);
+    loop.replaceHistory(backing.map(historyEntryFromContext), inserted.some(isCompactionSummaryMessage) ? 'compaction' : 'fork');
     ctx.get(IEventBus).publish(
       new ContextSpliced({
         agentId: 'main',
@@ -93,7 +93,7 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([null]);
     expect(lastText(context)).toContain('<system-reminder>');
     expect(lastText(context)).toContain('recorded reminder');
-    expect(context.get().at(-1)?.origin).toEqual({
+    expect(context.history().at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'recording_test',
     });
@@ -112,7 +112,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get().at(-1)?.origin).toEqual({
+    expect(context.history().at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'date_test',
       disclosure: {
@@ -126,15 +126,15 @@ describe('AgentReminderService', () => {
 
   it('appends provider content parts verbatim without system-reminder wrapping', async () => {
     reminder.register('media_test', () => [
-      { type: 'text', text: 'caption' },
+      { type: 'text', text: 'caption', meta: { kind: 'tool_lifecycle', added: ['a'], removed: ['b'] } },
       { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } },
     ]);
 
     await runInjectionStep();
 
-    const message = context.get().at(-1);
+    const message = context.history().at(-1);
     expect(message?.content).toEqual([
-      { type: 'text', text: 'caption' },
+      { type: 'text', text: 'caption', meta: { kind: 'tool_lifecycle', added: ['a'], removed: ['b'] } },
       { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } },
     ]);
     expect(message?.origin).toEqual({ kind: 'injection', variant: 'media_test' });
@@ -145,7 +145,24 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get()).toHaveLength(0);
+    expect(context.history()).toHaveLength(0);
+  });
+
+  it('defers registered providers to the next step', async () => {
+    let calls = 0;
+    reminder.register('target', () => {
+      calls++;
+      return 'target reminder';
+    });
+
+    expect(calls).toBe(0);
+    expect(context.history()).toHaveLength(0);
+
+    await runInjectionStep();
+
+    expect(calls).toBe(1);
+    expect(context.history()).toHaveLength(1);
+    expect(context.history()[0]?.origin).toEqual({ kind: 'injection', variant: 'target' });
   });
 
   it('passes the previous injection index back to the provider', async () => {
@@ -160,42 +177,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, 0]);
-    expect(context.get()).toHaveLength(1);
-  });
-
-  it('reconciles only providers registered under the requested name while idle', async () => {
-    const seen: string[] = [];
-    reminder.register('target', () => {
-      seen.push('target');
-      return 'target reminder';
-    });
-    reminder.register('other', () => {
-      seen.push('other');
-      return 'other reminder';
-    });
-
-    await reminder.reconcileWhenIdle('target');
-
-    expect(seen).toEqual(['target']);
-    expect(context.get()).toHaveLength(1);
-    expect(context.get()[0]?.origin).toEqual({ kind: 'injection', variant: 'target' });
-  });
-
-  it('leaves reconciliation to the next step head when quiescence cannot be acquired', async () => {
-    let calls = 0;
-    reminder.register('target', () => {
-      calls++;
-      return 'target reminder';
-    });
-    loop.settled = async () => {
-      throw new Error('idle reconciliation must not wait for an active turn');
-    };
-    loop.tryAcquireQuiescence = () => undefined;
-
-    await reminder.reconcileWhenIdle('target');
-
-    expect(calls).toBe(0);
-    expect(context.get()).toHaveLength(0);
+    expect(context.history()).toHaveLength(1);
   });
 
   it('exposes all live injection positions alongside the newest one', async () => {
@@ -230,7 +212,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, 0, 0]);
-    expect(context.get().map((message) => message.origin?.kind)).toEqual([
+    expect(context.history().map((message) => message.origin?.kind)).toEqual([
       'injection',
       'user',
     ]);
@@ -250,12 +232,12 @@ describe('AgentReminderService', () => {
     });
 
     await runInjectionStep();
-    spliceContext(0, context.get().length, []);
+    spliceContext(0, context.history().length, []);
     await runInjectionStep();
 
     expect(seenA).toEqual([null, null]);
     expect(seenB).toEqual([null, null]);
-    expect(context.get().map((message) => message.origin)).toEqual([
+    expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'injection', variant: 'recording_a' },
       { kind: 'injection', variant: 'recording_b' },
     ]);
@@ -264,7 +246,7 @@ describe('AgentReminderService', () => {
   it('re-injects at the next step after compaction swallows the reminder', async () => {
     const seen: Array<number | null> = [];
 
-    context.append(userMessage('before reminder'));
+    appendContext(context,userMessage('before reminder'));
     reminder.register('recording_test', ({ lastInjectedAt }) => {
       seen.push(lastInjectedAt);
       return lastInjectedAt === null ? 'recorded reminder' : undefined;
@@ -279,7 +261,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([null, null]);
-    expect(context.get().map((message) => message.origin)).toEqual([
+    expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'recording_test' },
     ]);
@@ -289,7 +271,7 @@ describe('AgentReminderService', () => {
     const seenA: Array<number | null> = [];
     const seenB: Array<number | null> = [];
 
-    context.append(
+    appendContext(context,
       userMessage('old request'),
       userMessage('old follow-up'),
     );
@@ -308,7 +290,7 @@ describe('AgentReminderService', () => {
 
     expect(seenA).toEqual([null, 1]);
     expect(seenB).toEqual([null, 2]);
-    expect(context.get().map((message) => message.origin)).toEqual([
+    expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'recording_a' },
       { kind: 'injection', variant: 'recording_b' },
@@ -328,7 +310,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep();
 
     expect(seen).toEqual([true, false, true]);
-    expect(context.get().map((message) => message.origin)).toEqual([
+    expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
     ]);
@@ -362,7 +344,7 @@ describe('AgentReminderService', () => {
     await runInjectionStep(true);
 
     expect(seen).toEqual([true, true]);
-    expect(context.get().map((message) => message.origin)).toEqual([
+    expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },
     ]);
@@ -379,9 +361,10 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    const message = context.get().at(-1);
+    const message = context.history().at(-1);
     expect(message?.role).toBe('system');
-    expect(message?.tools).toEqual([
+    if (message?.role !== 'system') throw new Error('expected system message');
+    expect(message.tools).toEqual([
       { name: 'TestTool', description: 'test tool', parameters: { type: 'object' } },
     ]);
     expect(message?.origin).toEqual({ kind: 'injection', variant: 'schema_test' });
@@ -395,7 +378,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get().at(-1)?.origin).toEqual({
+    expect(context.history().at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'schema_test',
       disclosure: { kind: 'test_receipt', id: 'r1' },
@@ -407,7 +390,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get()).toHaveLength(0);
+    expect(context.history()).toHaveLength(0);
   });
 
   it('skips a throwing step provider and still runs the rest', async () => {
@@ -418,7 +401,7 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get()).toHaveLength(1);
+    expect(context.history()).toHaveLength(1);
     expect(lastText(context)).toContain('surviving reminder');
   });
 
@@ -428,12 +411,12 @@ describe('AgentReminderService', () => {
 
     await runInjectionStep();
 
-    expect(context.get()).toHaveLength(1);
+    expect(context.history()).toHaveLength(1);
     expect(lastText(context)).toContain('surviving reminder');
   });
 
   it('installs effects only after restore and only once', async () => {
-    const local = createTestAgent();
+    const local = await openTestAgent();
     const localLoop = local.get(IAgentLoopService) as StubLoop;
     const localReminder = local.get(IAgentReminderService);
     let calls = 0;
@@ -470,22 +453,4 @@ describe('AgentReminderService', () => {
     expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
   });
 
-  it('resumes injection when the feature is re-provided after restore', async () => {
-    await ctx.get(IFeatureManager).unprovideUnit('reminder');
-    expect(() => ctx.get(IAgentReminderService)).toThrow("unknown service 'agentReminderService'");
-
-    ctx.get(IFeatureManager).provideUnit(ReminderFeature);
-
-    let calls = 0;
-    const revived = await vi.waitFor(() => ctx.get(IAgentReminderService));
-    revived.register('reprovide_test', () => {
-      calls += 1;
-      return undefined;
-    });
-    loop = ctx.get(IAgentLoopService) as StubLoop;
-    await vi.waitFor(async () => {
-      await runInjectionStep();
-      expect(calls).toBeGreaterThan(0);
-    });
-  });
 });

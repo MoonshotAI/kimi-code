@@ -1,46 +1,42 @@
 import { Emitter, type Event } from '#/_base/event';
-import { UserFileSkillSource } from '#/features/skill/catalog/userFileSkillSource';
-import { FileProjectLocalConfigService } from '#/persistence/backends/node-fs/projectLocalConfigService';
-import type { RuntimeBinding, RuntimeLease } from '#/runtime/runtime';
-import { RuntimeError, type RuntimeGenerationSnapshot, type RuntimeRegistry, type RuntimeRegistryChange } from '#/runtime/runtimeRegistry';
-import type { SessionLifecycleService } from '#/workspace/sessionLifecycle/sessionLifecycleService';
-import { WorkspaceStateService } from '#/workspace/state/workspaceStateService';
-import type { IWorkspaceStateService } from '#/workspace/state/workspaceState';
-import type { IWorkspaceContext } from '#/workspace/workspaceContext/workspaceContext';
-import type { IWorkspaceDirs } from '#/workspace/workspaceDirs/workspaceDirs';
-import { WorkspaceDirsService } from '#/workspace/workspaceDirs/workspaceDirsService';
-import type { IWorkspaceFsService } from '#/workspace/workspaceFs/fs';
-import { WorkspaceFsService } from '#/workspace/workspaceFs/fsService';
-import type { IWorkspaceGitService } from '#/workspace/workspaceGit/workspaceGit';
-import { WorkspaceGitService } from '#/workspace/workspaceGit/workspaceGitService';
-import type { IWorkspaceInstructionsService } from '#/workspace/workspaceInstructions/workspaceInstructions';
-import { WorkspaceInstructionsService } from '#/workspace/workspaceInstructions/workspaceInstructionsService';
-import type { IWorkspaceMcpService } from '#/workspace/workspaceMcp/workspaceMcp';
-import { WorkspaceMcpService } from '#/workspace/workspaceMcp/workspaceMcpService';
-import type { IWorkspaceMcpConfigService } from '#/workspace/workspaceMcpConfig/workspaceMcpConfig';
-import { WorkspaceMcpConfigService } from '#/workspace/workspaceMcpConfig/workspaceMcpConfigService';
-import type { IWorkspaceTrust } from '#/workspace/workspaceTrust/workspaceTrust';
-import { WorkspaceTrustService } from '#/workspace/workspaceTrust/workspaceTrustService';
-import type { IExtraAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/extraAgentProfileLoader';
-import { ExtraAgentProfileLoaderService } from '#/workspace/workspaceAgentProfileLoader/extraAgentProfileLoaderService';
-import type { IExplicitAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/explicitAgentProfileLoader';
-import { ExplicitAgentProfileLoaderService } from '#/workspace/workspaceAgentProfileLoader/explicitAgentProfileLoaderService';
-import type { IPluginAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/pluginAgentProfileLoader';
-import { PluginAgentProfileLoaderService } from '#/workspace/workspaceAgentProfileLoader/pluginAgentProfileLoaderService';
-import type { IUserAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/userAgentProfileLoader';
-import { UserAgentProfileLoaderService } from '#/workspace/workspaceAgentProfileLoader/userAgentProfileLoaderService';
-import type { IWorkspaceAgentProfileLoader } from '#/workspace/workspaceAgentProfileLoader/workspaceAgentProfileLoader';
-import { WorkspaceAgentProfileLoaderService } from '#/workspace/workspaceAgentProfileLoader/workspaceAgentProfileLoaderService';
-import { ExplicitFileSkillSource } from '#/features/skill/workspace/explicitFileSkillSource';
-import { ExtraFileSkillSource } from '#/features/skill/workspace/extraFileSkillSource';
-import { PluginSkillSource } from '#/features/skill/workspace/pluginSkillSource';
-import { WorkspaceRootSkillSource } from '#/features/skill/workspace/rootFileSkillSource';
-import { RuntimeSkillDiscovery } from '#/features/skill/workspace/runtimeSkillDiscovery';
-import type { IWorkspaceSkillCatalog } from '#/features/skill/workspace/workspaceSkillCatalog';
-import { WorkspaceSkillCatalogService } from '#/features/skill/workspace/workspaceSkillCatalogService';
-import type { IRuntimeResolver } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import type { EnvironmentBinding } from '#/environment/environment';
+import { LOCAL_ENVIRONMENT_ID, environmentBindingId } from '#/environment/environment';
+import { EnvironmentError, type EnvironmentGenerationSnapshot, type EnvironmentRegistryChange } from '#/environment/environmentRegistry';
+import type { SessionLifecycleService } from '#/project/sessionLifecycle/sessionLifecycleService';
+import type { IProjectStateService } from '#/project/state/projectState';
+import type { IProjectContext } from '#/project/projectContext/projectContext';
+import type { IProjectDirs } from '#/project/projectDirs/projectDirs';
+import type { IProjectFsService } from '#/project/projectFs/fs';
+import type { IProjectGitService } from '#/project/projectGit/projectGit';
+import type { IProjectInstructionsService } from '#/project/projectInstructions/projectInstructions';
+import type { IProjectTrust } from '#/project/projectTrust/projectTrust';
+import { ProjectTrustService } from '#/project/projectTrust/projectTrustService';
+import type { IProjectTrustDisclosure } from '#/project/projectTrust/trustDisclosure';
+import { ProjectTrustDisclosureService } from '#/project/projectTrust/trustDisclosureService';
+import type { IPluginAgentProfileLoader } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoader';
+import { PluginAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/pluginAgentProfileLoaderService';
+import type { IUserAgentProfileLoader } from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
+import { UserAgentProfileLoaderService } from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
+import type { IProjectAgentProfileLoader } from '#/project/projectAgentProfileLoader/projectAgentProfileLoader';
+import { PluginSkillSource } from '#/features/skill/project/pluginSkillSource';
+import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
+import type { IProjectSkillCatalog } from '#/features/skill/project/projectSkillCatalog';
+import { isVisibleAgentProfileSource } from '#/app/agentProfileCatalog/agentProfileRegistry';
+import type { IEnvironmentService } from '#/app/environment/environment';
 
 import type { ProgramDependencies } from './programDependencies';
+import type { ProgramMcpLease } from './programMcp';
+import { ProgramMcpSets } from './programMcpSets';
+import {
+  PROGRAM_CAPABILITIES,
+  ProgramWorkdirs,
+  configuredSourcesContextKey,
+  type ProgramDisclosedWorkdir,
+  type ProgramHarness,
+  type ProgramWorkdir,
+} from './programWorkdirs';
+
+export type { ProgramDisclosedWorkdir, ProgramWorkdir } from './programWorkdirs';
 
 export type ProgramStatus = 'preparing' | 'ready' | 'degraded';
 
@@ -71,33 +67,23 @@ export interface ProgramSourceProvenanceSnapshot {
 
 export interface ProgramSnapshot {
   readonly workspaceId: string;
-  readonly binding: RuntimeBinding;
+  readonly binding: EnvironmentBinding;
   readonly status: ProgramStatus;
   readonly ready: boolean;
   readonly generation?: string;
   readonly trusted?: boolean;
   readonly catalog: ProgramCatalogSnapshot;
   readonly sources: ProgramSourceProvenanceSnapshot;
-  readonly runtimes: readonly RuntimeGenerationSnapshot[];
+  readonly environments: readonly EnvironmentGenerationSnapshot[];
 }
 
-interface ProgramGeneration {
+interface ProgramGeneration extends ProgramHarness {
   readonly id: string;
-  readonly lease: RuntimeLease;
-  readonly state: IWorkspaceStateService;
-  readonly dirs: IWorkspaceDirs;
-  readonly fs: IWorkspaceFsService;
-  readonly git: IWorkspaceGitService;
-  readonly instructions: IWorkspaceInstructionsService;
-  readonly mcpConfig: IWorkspaceMcpConfigService;
-  readonly mcp: IWorkspaceMcpService;
-  readonly trust: IWorkspaceTrust;
-  readonly skills: IWorkspaceSkillCatalog;
-  readonly agentProfiles: IWorkspaceAgentProfileLoader;
-  readonly userAgentProfiles: IUserAgentProfileLoader;
+  readonly workdirs: ProgramWorkdirs;
+  readonly mcp: ProgramMcpSets;
+  readonly trust: IProjectTrust;
   readonly pluginAgentProfiles: IPluginAgentProfileLoader;
-  readonly explicitAgentProfiles: IExplicitAgentProfileLoader;
-  readonly extraAgentProfiles: IExtraAgentProfileLoader;
+  readonly managedPluginAgentProfiles: IPluginAgentProfileLoader;
   readonly disposables: readonly { dispose(): void | Promise<void> }[];
   ready: boolean;
   failed: boolean;
@@ -105,49 +91,44 @@ interface ProgramGeneration {
   retired: boolean;
 }
 
-const PROGRAM_CAPABILITIES = ['fs', 'process'] as const;
-
 export class Program {
-  readonly binding: RuntimeBinding;
+  readonly binding: EnvironmentBinding = Object.freeze({ environmentId: LOCAL_ENVIRONMENT_ID });
   private currentStatus: ProgramStatus = 'preparing';
   private readonly changeEmitter = new Emitter<ProgramSnapshot>();
   readonly onDidChange: Event<ProgramSnapshot> = this.changeEmitter.event;
   private readonly registrySubscription;
-  private readonly resolver: IRuntimeResolver;
   private generation?: ProgramGeneration;
   private generationFailed = false;
   private disposed = false;
+  private readonly generationCleanups = new Set<Promise<void>>();
   private resolveReady?: () => void;
   readonly ready = new Promise<void>((resolve) => { this.resolveReady = resolve; });
 
   constructor(
     readonly workspaceId: string,
-    private readonly runtimes: RuntimeRegistry,
-    private readonly context: IWorkspaceContext,
+    private readonly environments: IEnvironmentService,
+    private readonly context: IProjectContext,
     private readonly dependencies: ProgramDependencies,
   ) {
-    this.binding = Object.freeze({ workspaceId, runtimeId: 'local' });
-    this.resolver = {
-      _serviceBrand: undefined,
-      inspect: (binding) => this.runtimes.inspect(binding),
-      acquire: (binding, required) => this.runtimes.acquire(binding, required),
-    };
-    this.registrySubscription = runtimes.onDidChange((change) => this.onRuntimeChange(change));
+    this.registrySubscription = environments.onDidChange((change) => this.onEnvironmentChange(change));
     this.reconcileGeneration();
   }
 
   get status(): ProgramStatus { return this.currentStatus; }
-  get state(): IWorkspaceStateService { return this.requireGeneration().state; }
-  get dirs(): IWorkspaceDirs { return this.requireGeneration().dirs; }
-  get fs(): IWorkspaceFsService { return this.requireGeneration().fs; }
-  get git(): IWorkspaceGitService { return this.requireGeneration().git; }
-  get instructions(): IWorkspaceInstructionsService { return this.requireGeneration().instructions; }
-  get mcpConfig(): IWorkspaceMcpConfigService { return this.requireGeneration().mcpConfig; }
-  get mcp(): IWorkspaceMcpService { return this.requireGeneration().mcp; }
-  get trust(): IWorkspaceTrust { return this.requireGeneration().trust; }
-  get skills(): IWorkspaceSkillCatalog { return this.requireGeneration().skills; }
-  get agentProfiles(): IWorkspaceAgentProfileLoader { return this.requireGeneration().agentProfiles; }
+  get state(): IProjectStateService { return this.requireGeneration().workdirs.project.state; }
+  get dirs(): IProjectDirs { return this.requireGeneration().workdirs.project.dirs; }
+  get fs(): IProjectFsService { return this.requireGeneration().workdirs.root.fs; }
+  get git(): IProjectGitService { return this.requireGeneration().workdirs.root.git; }
+  get instructions(): IProjectInstructionsService { return this.requireGeneration().workdirs.root.instructions; }
+  get trust(): IProjectTrust { return this.requireGeneration().trust; }
+  get skills(): IProjectSkillCatalog { return this.requireGeneration().workdirs.root.skills; }
+  get agentProfiles(): IProjectAgentProfileLoader { return this.requireGeneration().workdirs.root.agentProfiles; }
+  get userAgentProfiles(): IUserAgentProfileLoader { return this.requireGeneration().userAgentProfiles; }
   get sessionControllerGeneration(): string { return this.requireGeneration().id; }
+
+  private get rootKey(): string {
+    return environmentBindingId(LOCAL_ENVIRONMENT_ID, this.context.cwd);
+  }
 
   createSessionController(): SessionLifecycleService {
     const generation = this.requireGeneration();
@@ -159,19 +140,14 @@ export class Program {
       this.releaseGeneration(generation);
     };
     try {
-      const runtime = generation.lease.runtime;
       return this.dependencies.createSessionController({
         context: this.context,
-        fs: runtime.fs!,
-        workspaceAgentProfiles: generation.agentProfiles,
-        extraAgentProfiles: generation.extraAgentProfiles,
-        explicitAgentProfiles: generation.explicitAgentProfiles,
         userAgentProfiles: generation.userAgentProfiles,
         pluginAgentProfiles: generation.pluginAgentProfiles,
-        dirs: generation.dirs,
-        skills: generation.skills,
-        instructions: generation.instructions,
-        mcp: generation.mcp,
+        managedPluginAgentProfiles: generation.managedPluginAgentProfiles,
+        acquireMcp: (workDir) => generation.mcp.acquire(workDir),
+        trust: generation.trust,
+        acquireWorkdir: (environmentId, cwd, followsPrimary, launchDir) => generation.workdirs.acquire(environmentId, cwd, followsPrimary, launchDir),
         onDispose: release,
       });
     } catch (error) {
@@ -180,21 +156,53 @@ export class Program {
     }
   }
 
+  async acquireWorkdir(
+    environmentId: string,
+    cwd: string,
+    followsPrimary = environmentId === LOCAL_ENVIRONMENT_ID,
+    launchDir?: string,
+  ): Promise<ProgramDisclosedWorkdir> {
+    const generation = this.requireGeneration();
+    const lease = await this.environments.acquireWhenReady({ environmentId }, ['fs']);
+    try {
+      const view = await generation.workdirs.acquire(environmentId, cwd, followsPrimary, launchDir);
+      return { ...view, trustDisclosure: this.trustDisclosureOf(view, generation.trust) };
+    } finally {
+      lease.dispose();
+    }
+  }
+
+  async acquireMcp(workDir?: string): Promise<ProgramMcpLease> {
+    return this.requireGeneration().mcp.acquire(workDir);
+  }
+
+  async effectiveMcpWorkDir(workDir?: string): Promise<string> {
+    return this.requireGeneration().mcp.effectiveWorkDir(workDir);
+  }
+
+  async reload(requestedBy: Partial<EnvironmentBinding> = {}, launchDir?: string): Promise<void> {
+    const generation = this.requireGeneration();
+    await generation.workdirs.reload(requestedBy, launchDir);
+    await generation.userAgentProfiles.reload().catch(() => undefined);
+  }
+
   snapshot(): ProgramSnapshot {
     const generation = this.generation;
-    const skills = generation?.skills.catalog.listSkills() ?? [];
+    const root = generation?.workdirs.openedRoot;
+    const skills = root?.skills.catalog.listSkills() ?? [];
     const skillsBySource = new Map<string, number>();
     for (const skill of skills) {
       skillsBySource.set(skill.source, (skillsBySource.get(skill.source) ?? 0) + 1);
     }
+    const viewer = { workspaceKey: this.workspaceId, contextKeys: [this.rootKey, configuredSourcesContextKey(this.rootKey)] };
     const agentProfiles = this.dependencies.agentProfiles.entries()
-      .filter((entry) => entry.workspaceKey === undefined || entry.workspaceKey === this.workspaceId)
+      .filter((entry) => isVisibleAgentProfileSource(entry, viewer))
       .map((entry) => ({
         sourceId: entry.sourceId,
         priority: entry.priority,
         profiles: entry.contribution.profiles.map((profile) => profile.name),
       }));
-    const mcpServers = Object.keys(generation?.mcpConfig.servers() ?? {});
+    const mcpServers = Object.keys(generation?.mcp.servers() ?? {});
     return {
       workspaceId: this.workspaceId,
       binding: this.binding,
@@ -205,45 +213,52 @@ export class Program {
       catalog: {
         skills: {
           total: skills.length,
-          invocable: generation?.skills.catalog.listInvocableSkills().length ?? 0,
-          skipped: generation?.skills.catalog.getSkippedByPolicy().length ?? 0,
+          invocable: root?.skills.catalog.listInvocableSkills().length ?? 0,
+          skipped: root?.skills.catalog.getSkippedByPolicy().length ?? 0,
         },
         agentProfiles: agentProfiles.reduce((total, source) => total + source.profiles.length, 0),
         mcpServers: mcpServers.length,
       },
       sources: {
         skills: [...skillsBySource].map(([source, count]) => ({ source, count })),
-        skillRoots: generation?.skills.catalog.getSkillRoots() ?? [],
+        skillRoots: root?.skills.catalog.getSkillRoots() ?? [],
         agentProfiles,
-        instructionPaths: generation?.instructions.snapshot.agentsMdPaths ?? [],
+        instructionPaths: root?.instructions.snapshot.agentsMdPaths ?? [],
         mcpServers,
       },
-      runtimes: this.runtimes.snapshot().runtimes,
+      environments: this.environments.snapshot().environments,
     };
   }
 
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    this.registrySubscription.dispose();
-    const generation = this.generation;
-    this.generation = undefined;
-    if (generation !== undefined) this.retireGeneration(generation);
-    this.changeEmitter.dispose();
+  async dispose(): Promise<void> {
+    if (!this.disposed) {
+      this.disposed = true;
+      this.registrySubscription.dispose();
+      const generation = this.generation;
+      this.generation = undefined;
+      if (generation !== undefined) this.retireGeneration(generation);
+      this.changeEmitter.dispose();
+    }
+    const settled = await Promise.allSettled(this.generationCleanups);
+    const errors = settled
+      .filter((result) => result.status === 'rejected')
+      .map((result) => result.reason);
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, `program ${this.workspaceId} disposal failed`);
   }
 
   private requireGeneration(): ProgramGeneration {
-    if (this.generation === undefined) throw new Error(`program ${this.workspaceId} has no available local runtime generation`);
+    if (this.generation === undefined) throw new Error(`program ${this.workspaceId} has no available local environment generation`);
     return this.generation;
   }
 
-  private onRuntimeChange(change: RuntimeRegistryChange): void {
-    if (change.runtimeId !== 'local' || this.disposed) return;
+  private onEnvironmentChange(change: EnvironmentRegistryChange): void {
+    if (change.environmentId !== LOCAL_ENVIRONMENT_ID || this.disposed) return;
     this.reconcileGeneration();
   }
 
   private reconcileGeneration(): void {
-    const local = this.runtimes.current('local');
+    const local = this.environments.current(LOCAL_ENVIRONMENT_ID);
     if (local === undefined) {
       const previous = this.generation;
       this.generation = undefined;
@@ -260,7 +275,7 @@ export class Program {
         if (previous !== undefined) this.retireGeneration(previous);
         this.observeReadiness(next);
       } catch (error) {
-        if (!(error instanceof RuntimeError && error.code === 'runtime.unavailable')) {
+        if (!(error instanceof EnvironmentError && error.code === 'environment.unavailable')) {
           this.generationFailed = true;
           this.resolveProgramReady();
         }
@@ -270,52 +285,35 @@ export class Program {
   }
 
   private createGeneration(): ProgramGeneration {
-    const lease = this.resolver.acquire(this.binding, PROGRAM_CAPABILITIES);
-    const runtime = lease.runtime;
+    const lease = this.environments.acquire(this.binding, PROGRAM_CAPABILITIES);
+    const environment = lease.environment;
     const disposables: { dispose(): void | Promise<void> }[] = [];
     const own = <T extends { dispose(): void | Promise<void> }>(value: T): T => {
       disposables.push(value);
       return value;
     };
     try {
-      const state = own(new WorkspaceStateService(this.dependencies.appState));
-      const localConfig = new FileProjectLocalConfigService(this.dependencies.bootstrap, runtime.fs!);
-      const dirs = own(new WorkspaceDirsService(this.context, localConfig, this.dependencies.log, state));
-      const git = new WorkspaceGitService(this.context, this.dependencies.git);
-      const fs = new WorkspaceFsService(this.context, dirs, runtime.fs!, this.resolver, this.dependencies.telemetry, git);
-      const instructions = own(new WorkspaceInstructionsService(this.context, runtime.fs!, runtime.environment, this.dependencies.bootstrap, this.dependencies.log, state));
-      const trust = own(new WorkspaceTrustService(this.context, this.dependencies.docs, state, this.dependencies.telemetry));
-      const mcpConfig = own(new WorkspaceMcpConfigService(this.context, this.dependencies.bootstrap, this.dependencies.plugins, this.dependencies.log, this.dependencies.config, runtime.fs!, trust, this.dependencies.configStore));
-      const mcp = own(new WorkspaceMcpService(this.context, this.resolver, mcpConfig, this.dependencies.oauth, this.dependencies.log, this.dependencies.telemetry, this.dependencies.identity, this.dependencies.sessionManager));
-      const userAgentProfiles = own(new UserAgentProfileLoaderService(this.dependencies.bootstrap, runtime.fs!, this.dependencies.log, this.dependencies.builtinAgentProfiles, this.context, this.dependencies.agentProfiles));
-      const pluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, runtime.fs!, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles));
-      const explicitAgentProfiles = own(new ExplicitAgentProfileLoaderService(this.context, this.dependencies.bootstrap, runtime.fs!, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
-      const extraAgentProfiles = own(new ExtraAgentProfileLoaderService(this.dependencies.config, this.context, this.dependencies.bootstrap, runtime.fs!, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
-      const agentProfiles = own(new WorkspaceAgentProfileLoaderService(this.context, runtime.fs!, this.dependencies.log, userAgentProfiles, this.dependencies.agentProfiles));
-      const skillDiscovery = new RuntimeSkillDiscovery(this.dependencies.log, runtime.fs!);
-      const userSkills = own(new UserFileSkillSource(skillDiscovery, this.dependencies.bootstrap, this.dependencies.config));
-      const explicitSkills = new ExplicitFileSkillSource(skillDiscovery, this.context, this.dependencies.bootstrap);
-      const extraSkills = own(new ExtraFileSkillSource(skillDiscovery, this.dependencies.config, this.context, this.dependencies.bootstrap));
-      const workspaceSkills = own(new WorkspaceRootSkillSource(skillDiscovery, this.context, this.dependencies.config, this.dependencies.bootstrap));
+      const hostFs = environment.fs!;
+      const skillDiscovery = new EnvironmentSkillDiscovery(this.dependencies.log, hostFs);
       const pluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins);
-      const skills = own(new WorkspaceSkillCatalogService(this.dependencies.builtinSkills, userSkills, explicitSkills, extraSkills, workspaceSkills, pluginSkills, state));
+      const managedPluginSkills = new PluginSkillSource(skillDiscovery, this.dependencies.plugins, true);
+      const userAgentProfiles = own(new UserAgentProfileLoaderService(this.dependencies.bootstrap, hostFs, this.dependencies.log, this.dependencies.builtinAgentProfiles, this.context, this.dependencies.agentProfiles));
+      const pluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles));
+      const managedPluginAgentProfiles = own(new PluginAgentProfileLoaderService(this.dependencies.plugins, hostFs, this.dependencies.log, userAgentProfiles, this.context, this.dependencies.agentProfiles, true));
+      const harness: ProgramHarness = { userAgentProfiles, pluginSkills, managedPluginSkills };
+      const workdirs = new ProgramWorkdirs(this.environments, this.context, this.dependencies, harness, own);
+      const { dirs, state } = workdirs.project;
+      const trust = own(new ProjectTrustService(dirs, this.dependencies.trustStore, state, this.dependencies.config));
+      const mcp = own(new ProgramMcpSets(this.environments, this.context, this.dependencies, hostFs, dirs, trust));
+      own(workdirs);
       return {
-        id: runtime.identity.generation,
-        lease,
-        state,
-        dirs,
-        fs,
-        git,
-        instructions,
-        mcpConfig,
+        id: environment.identity.generation,
+        workdirs,
         mcp,
         trust,
-        skills,
-        agentProfiles,
-        userAgentProfiles,
+        ...harness,
         pluginAgentProfiles,
-        explicitAgentProfiles,
-        extraAgentProfiles,
+        managedPluginAgentProfiles,
         disposables,
         ready: false,
         failed: false,
@@ -323,21 +321,33 @@ export class Program {
         retired: false,
       };
     } catch (error) {
-      for (const disposable of disposables.reverse()) void disposable.dispose();
-      lease.dispose();
+      this.cleanupGeneration({ disposables });
       throw error;
+    } finally {
+      lease.dispose();
     }
   }
 
+  private trustDisclosureOf(view: ProgramWorkdir, trust: IProjectTrust): IProjectTrustDisclosure {
+    return new ProjectTrustDisclosureService(
+      { workspaceKey: this.workspaceId, contextKeys: [view.contextKey, view.configuredSources.contextKey] },
+      view.hostFs,
+      this.dependencies.bootstrap,
+      this.dependencies.config,
+      view.localConfig,
+      view.dirs,
+      trust,
+      view.skills,
+      view.agentProfiles,
+      this.dependencies.agentProfiles,
+      view.instructions,
+      this.dependencies.log,
+      this.dependencies.managedPolicy,
+    );
+  }
+
   private observeReadiness(generation: ProgramGeneration): void {
-    void Promise.all([
-      readiness(generation.dirs),
-      readiness(generation.instructions),
-      readiness(generation.mcpConfig),
-      readiness(generation.mcp),
-      readiness(generation.skills),
-      readiness(generation.agentProfiles),
-    ]).then(
+    void generation.workdirs.project.dirs.ready.then(
       () => {
         if (this.generation !== generation) return;
         generation.ready = true;
@@ -362,8 +372,32 @@ export class Program {
   private releaseGeneration(generation: ProgramGeneration): void {
     generation.references -= 1;
     if (generation.references !== 0 || !generation.retired) return;
-    for (const disposable of [...generation.disposables].reverse()) void disposable.dispose();
-    generation.lease.dispose();
+    this.cleanupGeneration(generation);
+  }
+
+  private cleanupGeneration(generation: Pick<ProgramGeneration, 'disposables'>): void {
+    const cleanup = (async () => {
+      const errors: unknown[] = [];
+      for (const disposable of [...generation.disposables].toReversed()) {
+        try {
+          await disposable.dispose();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1) throw new AggregateError(errors, `program ${this.workspaceId} generation disposal failed`);
+    })();
+    this.generationCleanups.add(cleanup);
+    void cleanup.then(
+      () => {
+        this.generationCleanups.delete(cleanup);
+      },
+      (error) => {
+        this.generationCleanups.delete(cleanup);
+        this.dependencies.log.error('program generation disposal failed', { workspaceId: this.workspaceId, error });
+      },
+    );
   }
 
   private resolveProgramReady(): void {
@@ -372,18 +406,11 @@ export class Program {
   }
 
   private refresh(): void {
-    const local = this.runtimes.current('local');
+    const local = this.environments.current(LOCAL_ENVIRONMENT_ID);
     if (local === undefined || local.status === 'connecting') this.currentStatus = 'preparing';
     else if (this.generationFailed || this.generation?.failed === true) this.currentStatus = 'degraded';
     else if (this.generation?.ready !== true) this.currentStatus = this.generation === undefined && local.status !== 'ready' ? 'degraded' : 'preparing';
     else this.currentStatus = local.status === 'ready' ? 'ready' : 'degraded';
     this.changeEmitter.fire(this.snapshot());
   }
-}
-
-function readiness(value: unknown): Promise<void> {
-  const ready = (value as { readonly ready?: unknown }).ready;
-  return ready !== null && typeof ready === 'object' && 'then' in ready
-    ? Promise.resolve(ready as PromiseLike<unknown>).then(() => {})
-    : Promise.resolve();
 }

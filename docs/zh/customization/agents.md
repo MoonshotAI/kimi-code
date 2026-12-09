@@ -10,11 +10,11 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 - **`coder`**：默认 subagent，通用软件工程助手，可以读写文件、执行命令、搜索代码并落地具体改动。
 - **`explore`**：代码库探索专用，只做只读操作，不修改任何文件。适合在不改动文件的前提下快速搜索、阅读和总结仓库。
-- **`plan`**：实现规划与架构设计专用，连 Shell 命令都不提供，专注于"想清楚怎么做"而不是"动手做"。
+- **`plan`**：实现规划与架构设计专用，连 Shell 命令都不提供，专注于 "想清楚怎么做" 而不是 "动手做"。
 
 三种类型之外，使用 subagent 还有三条约定，分别关于工具边界、委派深度和完成时机：
 
-`coder` subagent 与 main agent 共享大部分工具集：可以在后台执行 Shell 命令、维护待办列表、进入 Plan 模式、调用 Agent Skills。三种内置 subagent 都不能继续派发新的 subagent。
+`coder` subagent 与 main agent 共享大部分工具集：可以在后台执行 Shell 命令、维护待办列表、调用 Agent Skills。三种内置 subagent 都不能继续派发新的 subagent。
 
 自定义 Agent 缺省时继承内置委派列表（`coder`、`explore`、`plan`），这些内置类型自身不能再派发，因此委派链默认必然终止，不存在不受限的递归派发。如需更深的委派链，可以在 Agent 文件中显式声明 [`subagents`](#agent-文件格式) 列表。
 
@@ -26,7 +26,7 @@ Kimi Code CLI 内置三种 subagent，开箱即用，分别面向不同任务形
 
 subagent 由 main agent 自动调度：根据任务复杂度、上下文消耗和子任务的独立性，在适当时机派发，无需用户手动指定。
 
-每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如"先用 explore 把相关文件梳理一遍再动手"。
+每次派发都会在终端以审批请求的形式呈现，方便你审视任务描述，除非你已用 allow 规则放行或处于 YOLO 模式。你也可以在对话中直接指示 main agent 使用特定 subagent，例如 "先用 explore 把相关文件梳理一遍再动手"。
 
 subagent 支持在后台运行：完成后结果自动回到 main agent，无需手动轮询。也可以唤回已有的 subagent 实例继续推进同一任务。
 
@@ -41,9 +41,11 @@ subagent 支持在后台运行：完成后结果自动回到 main agent，无需
 
 每个 subagent 都会独立消耗模型 token。简单任务没有必要派发 subagent，由 main agent 直接处理更经济。
 
+如果较大的目标需要独立的实现 branch、独立 review 和带门槛的合并，见 [Tower 多 Agent 协作](../guides/tower.md)。Tower 是实验性的仓库级协调模式，不是普通 subagent 类型。
+
 ## 权限继承
 
-subagent 的权限规则继承自 main agent：main agent 通过 `/permission` 或在审批中接受的"始终允许"规则，会自动覆盖到它派发出的所有 subagent，subagent 不需要重新审批同类工具调用。`Agent` 工具本身默认放行，因此 main agent 可以在不打断用户的前提下完成多次委派。
+subagent 的权限规则继承自 main agent：main agent 通过 `/permission` 或在审批中接受的 "始终允许" 规则，会自动覆盖到它派发出的所有 subagent，subagent 不需要重新审批同类工具调用。`Agent` 工具本身默认放行，因此 main agent 可以在不打断用户的前提下完成多次委派。
 
 如果需要某类工具在 subagent 中始终不可用，应收紧 main agent 的权限规则。
 
@@ -77,7 +79,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **Plugin 级**：已启用 plugin 在其 manifest 的 `agents` 字段中声明的目录，省略时自动采用 plugin 根下的 `agents/` 目录，见 [插件 Agent](./plugins.md#插件-agent)。Plugin Agent 优先级仅高于内置 Agent。
 
-**内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于所有目录作用域，且仅对本次启动生效。
+**内置 Agent** 随 CLI 分发，优先级最低。目录中发现的文件不会仅凭同名覆盖内置 Agent；如确需替换，必须在 Frontmatter 中声明 `override: true`。通过 `--agent-file` 加载的文件视为显式启动意图，可以覆盖同名内置 Agent，优先级高于普通目录作用域，且仅对本次启动生效。
+
+此外，由管理员通过[组织受管插件](../configuration/managed-policy.md#受管插件plugins)下发的 Agent 处于最高优先级，会覆盖包括 `--agent-file` 在内的所有同名自定义 Agent。
 
 另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
 
@@ -132,7 +136,7 @@ disallowedTools:
 目录中发现的非法文件会被跳过并告警，不影响其他文件。通过 `--agent-file` 显式传入的文件必须合法，否则 CLI 会报错并退出。
 
 ::: warning 注意
-`tools` 与 `disallowedTools` 不仅决定模型能"看到"哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：`Agent` 工具的类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
+`tools` 与 `disallowedTools` 不仅决定模型能 "看到" 哪些工具，还会在执行前再次强制检查。`subagents` 同样双重生效：`Agent` 工具的类型列表只包含允许委派的 subagent，`Agent` 与 `AgentSwarm` 在实际派发前都会强制校验；唤回已有 subagent 不受此限制。权限规则仍是独立的控制层，用于决定哪些操作需要审批。
 :::
 
 作为 subagent 委派的自定义 Agent 不会携带内置 subagent 的角色框架（"你的最后一条消息就是完整交付"）。如果编写的 Agent 用于委派，请在正文中说明：其最后一条消息应当是交付给调用方的完整、自包含的结果。
@@ -173,7 +177,7 @@ SYSTEM.md 是纯 Markdown 正文，不需要也不读取 Frontmatter。文件缺
 
 | 变量 | 内容 |
 | --- | --- |
-| `${skills}` | 合并后的 Agent Skills 注入内容；`Skill` 工具不可用时为空 |
+| `${skills}` | 合并后的 Agent Skills 目录，包含可用技能的名称和描述，末尾列出各 Skill 所在的根目录；禁用 `Skill` 工具仅禁止工具调用，不影响目录展示 |
 | `${agents_md}` | 工作区指令文件（如 `AGENTS.md`）的内容 |
 | `${cwd}` | 当前工作目录 |
 | `${cwd_listing}` | 工作目录的文件列表 |
@@ -199,6 +203,8 @@ ${plugin_sections}
 ```
 
 ## 指令文件
+
+企业工作区的管理员可以下发组织级系统提示词。登录企业工作区后，Kimi Code 会在创建新会话时固化当前已获取的组织指令版本，并将同一版本应用到 main agent 及其派发的 subagent；恢复旧会话时继续使用该会话创建时的版本。组织指令优先于个人和项目指令，不需要本地配置。
 
 全局 Kimi 专属指令可放在 `$KIMI_CODE_HOME/AGENTS.md`（默认：`~/.kimi-code/AGENTS.md`）。当你用 `KIMI_CODE_HOME` 移动数据根时，这份全局指令文件也会一起移动。跨工具通用指令仍可放在真实 OS home 下的 `~/.agents/AGENTS.md`，项目级指令仍放在项目目录中，例如 `.kimi-code/AGENTS.md` 或 `AGENTS.md`。
 

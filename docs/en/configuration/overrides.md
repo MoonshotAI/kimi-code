@@ -13,8 +13,8 @@ This distinction matters: many users run `export KIMI_API_KEY=xxx` in the shell 
 Environment variables fall into three categories by function and cannot be collapsed into a single linear priority order:
 
 1. **Locating the config file**: `KIMI_CODE_HOME` sets the data root directory, making the config file path `$KIMI_CODE_HOME/config.toml`. This step runs before all other resolution and is not a fallback for individual parameters.
-2. **Runtime switches**: A small set of variables like `KIMI_DISABLE_TELEMETRY` directly shut down the corresponding subsystem. Even if `config.toml` has `telemetry = true`, a truthy value for this variable disables telemetry. The semantics are "additionally disable", not "ordinary override".
-3. **Runtime endpoints and diagnostics**: Variables like `KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`, and `KIMI_LOG_LEVEL` are read when the OAuth or logging subsystems initialize. For the full list, see [Environment variables](./env-vars.md).
+2. **Environment switches**: A small set of variables like `KIMI_DISABLE_TELEMETRY` directly shut down the corresponding subsystem. Even if `config.toml` has `telemetry = true`, a truthy value for this variable disables telemetry. The semantics are "additionally disable", not "ordinary override".
+3. **Environment endpoints and diagnostics**: Variables like `KIMI_CODE_OAUTH_HOST`, `KIMI_CODE_BASE_URL`, and `KIMI_LOG_LEVEL` are read when the OAuth or logging subsystems initialize. For the full list, see [Environment variables](./env-vars.md).
 
 ## Priority for ordinary runtime parameters
 
@@ -22,6 +22,8 @@ For ordinary runtime parameters such as model alias, Plan mode, permission mode,
 
 1. **Command-line options** (`-m`, `--plan`, `--yolo`, etc.): apply only to the current startup
 2. **User config file** (`~/.kimi-code/config.toml`): stores long-term preferences
+
+When an IT administrator deploys [organization-managed policy](./config-files.md#organization-managed-policy), values in the managed `config.toml` and constraints in `policy.toml` take precedence over both command-line options and the user config file.
 
 A small number of environment variables explicitly override specific config file fields. For example, `KIMI_CODE_BACKGROUND_KEEP_ALIVE_ON_EXIT` has higher priority than `[background].keep_alive_on_exit`. These exceptions are noted in [Environment variables](./env-vars.md) and in the relevant field descriptions in [Configuration files](./config-files.md).
 
@@ -44,7 +46,11 @@ For a single provider, credentials are resolved in this order:
 
 `api_key` and `api_key_env` are alternatives, not a priority chain: set exactly one — setting both is rejected as a configuration conflict, as is setting `api_key_env` together with `oauth`.
 
-`api_key_env` is the one deliberate exception to "no shell environment variables for credentials": the value is re-read from the process's own environment on every request, so it is never cached beyond the process lifetime and no secret lands in `config.toml`. Note that a running process only sees the environment it started with — rotating the variable takes a restart of the `kimi` / TUI or kap-server process; a fresh `export` in the parent shell only affects newly spawned processes. Declaring `api_key_env` while the variable is unset or empty fails fast with an error naming the provider and the variable — at session readiness checks (print mode, kap-server session creation) and at request time — and is never silently ignored, with no fallback to another credential source.
+`api_key_env` is the one deliberate exception to "no shell environment variables for credentials". Its value is re-read from the process's own environment on every request, so it is never cached beyond the process lifetime and no secret lands in `config.toml`.
+
+A running process only sees the environment it started with. Rotate the variable by restarting the `kimi` / TUI or kap-server process; a fresh `export` in the parent shell only affects newly spawned processes.
+
+Declaring `api_key_env` while the variable is unset or empty fails fast with an error naming the provider and the variable. This check happens at session readiness in print mode and kap-server session creation, and again at request time. It is never silently ignored, and no other credential source is used as a fallback.
 
 `base_url` is resolved the same way: first `[providers.<name>].base_url`, then the `*_BASE_URL` key in `[providers.<name>.env]`.
 
@@ -54,14 +60,14 @@ For the full list of credential key names, see [Environment variables: provider 
 
 ## Command-line options
 
-Options passed at startup have the highest priority and apply only to the current session:
+Options passed at startup override the user config file for the current session (unless restricted by [organization-managed policy](./config-files.md#organization-managed-policy)):
 
 | Option | Effect |
 | --- | --- |
 | `-S, --session [id]` | Resume a specific session; enters interactive selection when no id is given |
 | `-c, --continue` | Resume the last session for the current working directory |
 | `-y, --yolo` | Ask When Needed mode: routine edits and commands run automatically; the agent may still ask questions |
-| `--auto` | Never Ask mode: never interrupts you; the agent will not ask questions |
+| `--auto` | Never Ask mode: the agent will not ask questions; only plans in Plan mode wait for your review |
 | `--plan` | Start in Plan mode |
 | `-m, --model <model>` | Use a specific model alias for this session |
 | `-p, --prompt <prompt>` | Run in non-interactive mode: execute a single prompt and exit |

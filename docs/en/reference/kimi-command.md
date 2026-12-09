@@ -21,14 +21,16 @@ All flags are optional — run `kimi` directly to enter an interactive session:
 | `--prompt <prompt>` | `-p` | Run a single prompt non-interactively and stream the Assistant output to stdout. This mode does not open the TUI |
 | `--output-format <format>` | | Set the non-interactive output format; supports `text` and `stream-json`. Can only be used with `--prompt`; defaults to `text` |
 | `--yolo` | `-y` | Start in Ask When Needed mode: routine edits and commands run automatically; risky actions, questions, and plans still ask |
-| `--auto` | | Start in Never Ask mode: never interrupts you; everything runs and is decided automatically |
+| `--auto` | | Start in Never Ask mode: everything runs and is decided automatically; only plans in Plan mode wait for your review |
 | `--plan` | | Start a new session in Plan mode — the AI will prioritize read-only tools for exploration and planning |
 | `--skills-dir <dir>` | | Load Skills from the specified directory, replacing the automatically discovered user and project directories. Can be repeated |
 | `--agent <name>` | | Start a new session with the specified agent as the main Agent. Cannot be combined with `--session`/`--continue` |
 | `--agent-file <path>` | | Load a custom agent from a Markdown file for the new session and select it. Cannot be repeated or combined with `--agent`, `--session`, or `--continue` |
 | `--add-dir <dir>` | | Add an extra workspace directory for this session. Relative paths resolve against the current working directory. Can be repeated |
+| `--worktree [name]` | `-w` | Start a new session in a fresh [Git worktree](../guides/worktrees.md). Generates a name when omitted |
+| `--worktree-base <ref>` | | Starting commit, branch, or tag for the new worktree. Requires `--worktree` |
 
-`-r` / `--resume` is a hidden alias for `--session`; `--yes` and `--auto-approve` are hidden aliases for `--yolo` and are not shown in help output.
+`-r` / `--resume` is a hidden alias for `--session`; `--yes` and `--auto-approve` are hidden aliases for `--yolo` and are not shown in help output. The hidden `--environment <id>` flag binds the new session to a configured remote environment, and `--environment-cwd <path>` overrides that environment's working directory (see [Remote environments](../guides/remote-environment.md#kimi-environment-and-environment-cwd)).
 
 ::: warning
 `--yolo` skips human approval for regular tool calls, including file writes and shell command execution. Use it only in trusted working directories. Plan mode exit approval is not bypassed by `--yolo`; `Bash` inside Plan mode is handled under the regular allow rules.
@@ -42,6 +44,12 @@ The following combinations are rejected at startup:
 - `--yolo` and `--auto` are mutually exclusive — the two permission modes cannot be combined
 - `--prompt` cannot be used with `--yolo`, `--auto`, or `--plan` — non-interactive mode uses `auto` permission by default
 - `--output-format` can only be used together with `--prompt`
+- `--environment` cannot be combined with `--session`/`--continue` — the environment is bound at session creation and the bound environment is restored automatically on resume
+- `--environment-cwd` requires `--environment`; both flags are creation-only and cannot be combined with `--session`/`--continue`
+- `--worktree` cannot be combined with `--session`, `--continue`, or `--environment`
+- `--worktree-base` requires `--worktree`
+
+Nobody can review a plan in non-interactive mode, so `default_plan_mode` is not applied to new sessions. A resumed session that is already in Plan mode still runs and stays in Plan mode, but its plan cannot be approved in non-interactive mode: it waits for your review the next time you open the session with `kimi -r`.
 
 When resuming a session, you can override its saved permission or plan mode by adding `--auto`, `--yolo`, or `--plan`. For example, `kimi --continue --auto` resumes the latest session and switches it to Never Ask mode.
 
@@ -107,33 +115,70 @@ kimi -p --agent reviewer "Review the changes on this branch"
 
 `--agent-file` registers a single agent file at the highest priority for this launch only and selects it; the flag cannot be repeated, and `--agent` and `--agent-file` are mutually exclusive. Both flags only apply when starting a new session — neither can be combined with `--session`/`--continue`, because the agent is bound at session creation and resuming restores the bound agent automatically. The selection is fixed at the session's first bind and cannot be switched later; in the TUI the flags bind only the startup session, and a session created later in the same process (for example via `/new`) starts with the default agent. See [Agents and Sub-Agents](../customization/agents.md#custom-agents) for the agent file format and discovery directories.
 
-## Non-Interactive Execution
+## Print mode
 
-When running a single prompt in a script or CI environment, use `-p`:
+Use `-p` or `--prompt` to run a single task without opening the interactive terminal UI. Kimi prints the result to standard output and exits automatically, making it well suited for shell scripts, Git hooks, and CI pipelines.
+
+### Basic usage
+
+Pass a prompt directly to run a single task, and add `-m` when you want to override the model for that run.
 
 ```sh
+# Run a single prompt
 kimi -p "Summarize the current repository status"
-```
 
-Output uses a transcript style: thinking content and Assistant text are both prefixed with `• `, and wrapped lines are indented by two spaces. Assistant text goes to stdout; thinking, tool progress, and "resuming session" notices go to stderr. In `-p` mode, no human approval is requested — regular tool calls are handled under the `auto` permission policy, while static deny rules remain in effect.
-
-Temporarily switch the model:
-
-```sh
+# Override the model for this run
 kimi -m kimi-code/kimi-for-coding -p "Explain the latest diff"
 ```
 
-When you need to parse output programmatically, use the `stream-json` format — each line on stdout is a JSON object:
+By default, Kimi outputs plain text with output and progress separated. The final reply goes to `stdout`, with each paragraph prefixed by `• `, ready for file redirection or shell pipes; thinking traces, tool progress, and session-resume hints go to `stderr` so they never pollute redirected output.
+
+::: warning Unattended auto-approval
+`-p` runs without interactive approval prompts. Regular file operations and shell commands are allowed automatically, while `deny` rules in your configuration file still apply.
+:::
+
+### Structured output
+
+When your script or CI job needs to parse output fields programmatically, pass `--output-format stream-json`. Each line on `stdout` is a standalone JSON object emitted in order, covering assistant replies, tool calls, tool results, and the trailing session hint; thinking traces and tool progress still stay on `stderr`.
 
 ```sh
+# Stream the full JSON event output
 kimi -p "List changed files" --output-format stream-json
+
+# Extract the final reply text with jq
+kimi -p "Write a commit message for the staged changes" --output-format stream-json \
+  | jq -r 'select(.role == "assistant" and .content != null and (.tool_calls | not)) | .content' \
+  | tail -n 1
 ```
 
-In `stream-json` mode, regular replies produce an Assistant message; when the model calls a tool, an Assistant message with `tool_calls` is emitted first, followed by the corresponding Tool message, then subsequent Assistant messages. Thinking content is not written to JSONL; tool progress and "resuming session" notices are still written to stderr.
+### Continuing a session
+
+Every `-p` run saves its session automatically and outputs a `session_id` when finished. In plain-text mode it appears at the end of `stderr`; in `stream-json` mode it is emitted on `stdout` as a `session.resume_hint` line.
+
+Choose the continuation method that fits your workflow. Use `-c` to quickly continue the most recent session in the current directory, or capture `session_id` and pass it to `-S` for explicit chaining in scripts and CI.
+
+```sh
+# Continue the most recent session in the current directory
+kimi -p "Add parameter validation to src/retry.ts"
+kimi -c -p "Run the unit tests and fix any failures"
+
+# Capture session_id and chain explicitly in a script
+RUN=$(kimi -p "Add parameter validation to src/retry.ts" --output-format stream-json)
+SID=$(printf '%s\n' "$RUN" | jq -r 'select(.type == "session.resume_hint") | .session_id')
+kimi -S "$SID" -p "Run the unit tests and fix any failures"
+```
+
+### Exit codes
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The task completed normally |
+| `1` | Invalid CLI arguments, model authentication not ready, or an execution error |
+| `4` | The session specified via `-S` / `-c` is currently held by another process |
 
 ## Subcommands
 
-`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `doctor` (validate configuration files), `export` (export a session), `migrate` (migrate legacy data), `upgrade` (check for updates), and `provider` (manage providers).
+`kimi` provides the following subcommands: `login` (non-interactive login), `acp` (ACP IDE mode), `web` (run the local REST/WebSocket/web service in the foreground and open the web UI), `doctor` (validate configuration files), `export` (export a session), `migrate` (migrate legacy data), `import-sessions` (import Claude Code and Codex sessions), `upgrade` (check for updates), and `provider` (manage providers).
 
 ### `kimi login`
 
@@ -147,7 +192,7 @@ This subcommand has no flags. Press `Ctrl-C` at any time during polling to cance
 
 ### `kimi acp`
 
-Switch Kimi Code CLI to ACP (Agent Client Protocol) mode, communicating with an IDE via JSON-RPC over stdin/stdout so the editor can directly drive kimi's sessions and tool calls. You typically do not need to run this manually — the IDE starts it as a subprocess entry point. For configuration, see [Using in IDEs](../guides/ides.md); for technical details, see the [kimi acp reference](./kimi-acp.md).
+Switch Kimi Code CLI to ACP (Agent Client Protocol) mode, communicating with an IDE via JSON-RPC over stdin/stdout so the editor can directly drive kimi's sessions and tool calls. You typically do not need to run this manually — the IDE starts it as a subprocess entry point. For configuration, see [Using in IDEs](../customization/ides.md); for technical details, see the [kimi acp reference](./kimi-acp.md).
 
 ```sh
 kimi acp
@@ -155,9 +200,9 @@ kimi acp
 
 ### `kimi web`
 
-Run the local Kimi server in the foreground of the current terminal — a single process that exposes the REST + WebSocket API and serves the web UI from the same origin — and open the web UI in the default browser once it is ready. The command stays attached to the terminal and shuts down cleanly on `SIGINT` / `SIGTERM` (e.g. `Ctrl-C`).
+Run the local Kimi server in the foreground of the current terminal — a single process that exposes the REST + WebSocket API and serves the web UI from the same origin — and open the web UI in the default browser once it is ready. The command stays attached to the terminal and shuts down on `SIGINT`, `SIGTERM` or `SIGHUP`, for example when you press `Ctrl-C` or close the terminal. A successful shutdown exits with code `0`. On a cleanup failure, the command reports the error on `stderr` even with server logging off and exits with code `1`. A second signal during shutdown exits at once with code `128` plus the signal number, for example `130` for a second `Ctrl-C`; background processes the server started are stopped either way.
 
-When the server is running, `GET /openapi.json` returns the REST OpenAPI document and `GET /asyncapi.json` returns the local WebSocket AsyncAPI document. For an end-to-end walkthrough of driving sessions over the API, see [Server API: Drive a session over the API](./server-api.md#drive-a-session-over-the-api); for the protocol details, see the [Server API](./server-api.md) reference.
+When the server is running, `GET /api/v1/kap.md` returns the version-matched KAP runtime guide, `GET /openapi.json` returns the REST OpenAPI document, and `GET /asyncapi.json` returns the local WebSocket AsyncAPI document. For interacting with or handing off sessions from other agents, see [Working with Other Agents](../customization/other-agents.md).
 
 ```sh
 kimi web                 # run the server in the foreground and open the browser
@@ -177,12 +222,9 @@ Multiple instances can share one home directory: each registers itself under `~/
 | `--dangerous-bypass-auth` | Disable bearer-token auth on all REST and WebSocket routes so the web UI connects without a token; only for trusted networks or behind an authenticating proxy |
 | `--web-title <title>` | Custom browser tab title for the web UI; defaults to the workspace directory name |
 | `--no-open` | Do not open the browser once the server is ready |
+| `--json` | Machine-readable startup mode: skips opening the browser, mints an in-memory bearer token for this process, prints a single JSON line containing `origin`, `ws_url`, `token`, and `kimi_agent_protocol_version` on `stdout` once ready, and routes logs to `stderr` |
 
 `kimi web` binds to local loopback only by default and prints the bearer token in the startup banner; the web UI authenticates automatically via the `#token=` URL fragment.
-
-::: info
-The `kimi server` command tree is deprecated: any `kimi server …` invocation (including all legacy subcommands) only prints a deprecation notice and exits with code 1 — use `kimi web` instead. The one exception is `kimi server kill`, which stays functional for stopping servers started by a version before 0.28.0. The notice will be removed in the next major version of Kimi Code.
-:::
 
 ::: danger
 `--dangerous-bypass-auth` disables authentication entirely. Anyone who can reach the port gets full access to your sessions, filesystem, and shell. Only use it on a trusted network or behind your own authenticating reverse proxy, and stop the server with `Ctrl+C` when you are done.
@@ -195,6 +237,19 @@ Deprecated — only stops a server started by a version before 0.28.0. Those ver
 #### `kimi web rotate-token`
 
 Generate a new persistent bearer token (written to `~/.kimi-code/server.token`); the previous token stops working immediately. The token is shared by the whole home directory, so every running instance picks the new one up on its next auth check — no restart needed.
+
+### `kimi app`
+
+Open Kimi Code desktop and start a new chat in the current directory or a specified directory:
+
+```sh
+kimi app
+kimi app ~/project
+```
+
+This requires an installed desktop version that supports opening workspaces from the CLI. Relative paths are resolved from the current directory. An existing workspace opens a new draft instead of restoring its previous session.
+
+If the system reports that it cannot open the app, the command suggests `kimi install-desktop`, which opens the download page. This command does not download or install the desktop app automatically.
 
 ### `kimi install-desktop`
 
@@ -226,7 +281,7 @@ When an explicit path is passed, the file must exist. The command exits with `0`
 # Check the default config files
 kimi doctor
 
-# Check only the default runtime config
+# Check only the default environment config
 kimi doctor config
 
 # Check a candidate TUI config before replacing the live config
@@ -270,6 +325,20 @@ kimi migrate
 ```
 
 For full migration instructions, see [Migrating from kimi-cli](../guides/migration.md).
+
+### `kimi import-sessions`
+
+Import recent Claude Code and Codex sessions as regular Kimi Code sessions. The command opens an interactive page: choose the last 15 days (the default) or the last 30 days, then follow the progress and the summary. Inside the TUI, `/import-sessions` opens the same page.
+
+```sh
+kimi import-sessions
+```
+
+- Each run imports at most the newest 100 sessions; sessions imported before are skipped.
+- Sessions without a prompt, subagent sessions, and non-interactive runs such as `codex exec` are not listed. Sessions whose project folder no longer exists, sessions still being written, and Codex sessions that were forked or restarted from an earlier message are skipped and reported.
+- Sessions are read from `~/.claude` and `~/.codex`; set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` to read them from other locations. The original session files are not changed.
+
+See [Importing sessions from Claude Code and Codex](../guides/sessions.md#importing-sessions-from-claude-code-and-codex) for what an imported session contains.
 
 ### `kimi upgrade`
 

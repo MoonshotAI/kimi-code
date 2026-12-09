@@ -1,9 +1,18 @@
 import type { KimiConfig } from '@moonshot-ai/kimi-code-sdk';
+import { TuiAltScreen } from '@moonshot-ai/pi-tui';
 
 import { currentTheme, lightColors } from '#/tui/theme';
-import { DEFAULT_MARKDOWN_CONFIG, loadTuiConfig, type TuiConfig } from '../config';
+import {
+  DEFAULT_MARKDOWN_CONFIG,
+  loadTuiConfig,
+  resolveTuiMode,
+  resolveWheelScrollLines,
+  type TuiConfig,
+} from '../config';
+import { TUI_MODE_SWITCH_BLOCKED_NOTICE } from '../constant/kimi-tui';
 import { setMarkdownMermaidMode, setMarkdownRenderLatex } from '../utils/markdown-options';
 import type { SlashCommandHost } from './dispatch';
+import { applyTranscriptPresentation, tuiModeOverrideNotice } from './config';
 import { setExperimentalFeatures } from './experimental-flags';
 
 export async function handleReloadTuiCommand(host: SlashCommandHost): Promise<void> {
@@ -31,22 +40,20 @@ export async function handleReloadCommand(host: SlashCommandHost): Promise<void>
   const config = await host.harness.getConfig({ reload: true });
   setExperimentalFeatures(await host.harness.getExperimentalFeatures());
   if (session === undefined) {
-    // Session-less v2: rebuild the workspace-level dynamic commands too, so
-    // skill/plugin changes apply before the first session exists.
     await host.refreshSkillCommands();
     await host.refreshPluginCommands();
   }
   host.refreshSlashCommandAutocomplete();
   applyRuntimeConfig(host, config);
+  host.setAppState({
+    disableFeedbackSurvey: config.disableFeedbackSurvey ?? tuiConfig.disableFeedbackSurvey,
+  });
   await applyReloadedTuiConfig(host, tuiConfig);
 
   if (session === undefined) {
-    // Still session-less on the v2 engine: refresh the lazy defaults too, so
-    // defaults edited externally (config.toml, a newly added default model)
-    // reach the first lazy-created session instead of staying stale.
     await host.hydrateLazyConfigDefaults();
     host.showStatus(
-      'Runtime and TUI config reloaded; no active session.',
+      'Environment and TUI config reloaded; no active session.',
       'success',
     );
   }
@@ -56,9 +63,6 @@ export async function applyReloadedTuiConfig(
   host: SlashCommandHost,
   config: TuiConfig,
 ): Promise<void> {
-  // Set the LaTeX toggle before applyTheme: theme application invalidates the
-  // transcript components, which rebuild their Markdown children and copy the
-  // options at construction — so the new value must be live by then.
   setMarkdownRenderLatex(config.renderLatex ?? true);
   setMarkdownMermaidMode(config.markdown?.mermaid ?? DEFAULT_MARKDOWN_CONFIG.mermaid);
   const resolved = config.theme === 'auto'
@@ -68,16 +72,42 @@ export async function applyReloadedTuiConfig(
   host.refreshTerminalThemeTracking();
   host.setAppState({
     editorCommand: config.editorCommand,
+    tuiMode: config.tuiMode,
     disablePasteBurst: config.disablePasteBurst,
+    copyOnSelect: config.copyOnSelect,
+    wheelScrollLines: config.wheelScrollLines,
     renderLatex: config.renderLatex,
     cacheExpiryHint: config.cacheExpiryHint,
-    disableFeedbackSurvey: config.disableFeedbackSurvey,
+    autoSessionTitle: config.autoSessionTitle,
+    followUpBehavior: config.followUpBehavior,
     notifications: config.notifications,
     upgrade: config.upgrade,
     statusLine: config.statusLine,
     markdown: config.markdown,
+    transcript: config.transcript,
   });
   host.state.editor.setDisablePasteBurst(config.disablePasteBurst);
+  const applyNonSwitchedUpdates = (): void => {
+    applyTranscriptPresentation(host);
+    if (host.state.ui instanceof TuiAltScreen) {
+      host.state.ui.setCopyOnSelect(config.copyOnSelect !== false);
+      host.state.ui.setWheelScrollLines(resolveWheelScrollLines(config.wheelScrollLines));
+    }
+  };
+  const resolution = resolveTuiMode(config.tuiMode);
+  const overrideNotice = tuiModeOverrideNotice(resolution, config.tuiMode, 'reload');
+  if (overrideNotice !== undefined) {
+    applyNonSwitchedUpdates();
+    host.showNotice(overrideNotice);
+    return;
+  }
+  const switchResult = host.switchTuiMode(resolution.mode);
+  if (switchResult.status !== 'switched') {
+    applyNonSwitchedUpdates();
+  }
+  if (switchResult.status === 'blocked') {
+    host.showNotice(TUI_MODE_SWITCH_BLOCKED_NOTICE);
+  }
 }
 
 function applyRuntimeConfig(host: SlashCommandHost, config: KimiConfig): void {

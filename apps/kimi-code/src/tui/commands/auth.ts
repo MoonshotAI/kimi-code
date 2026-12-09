@@ -10,11 +10,12 @@ import {
   type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
 } from '@moonshot-ai/kimi-code-oauth';
-import { log } from '@moonshot-ai/kimi-code-sdk';
+import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';
 import { DEFAULT_OAUTH_PROVIDER_NAME, PRODUCT_NAME } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
+import { formatManagedLoginSuccessLabel } from '#/utils/login-workspace-label';
 import {
   KIMI_CODE_GLOBAL_PLATFORM_VALUE,
   refreshKimiRegion,
@@ -28,29 +29,31 @@ import {
 } from './prompts';
 import type { SlashCommandHost } from './dispatch';
 
-// ---------------------------------------------------------------------------
-// Auth: login / logout
-// ---------------------------------------------------------------------------
-
 export async function handleLoginCommand(host: SlashCommandHost): Promise<void> {
-  const platformId = await promptPlatformSelection(host);
-  if (platformId === undefined) return;
+  const releaseAuthBlock = host.beginAuthBlock();
+  try {
+    const platformId = await promptPlatformSelection(host);
+    if (platformId === undefined) return;
 
-  if (platformId === 'kimi-code' || platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE) {
-    const region: KimiRegion = platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE ? 'global' : 'mainland-cn';
-    await handleKimiCodeOAuthLogin(host, region);
-    return;
+    if (platformId === 'kimi-code' || platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE) {
+      const region: KimiRegion = platformId === KIMI_CODE_GLOBAL_PLATFORM_VALUE ? 'global' : 'mainland-cn';
+      await handleKimiCodeOAuthLogin(host, region);
+      return;
+    }
+
+    const platform = getOpenPlatformById(platformId);
+    if (platform === undefined) return;
+    await handleOpenPlatformLogin(host, platform);
+  } finally {
+    releaseAuthBlock();
   }
-
-  const platform = getOpenPlatformById(platformId);
-  if (platform === undefined) return;
-  await handleOpenPlatformLogin(host, platform);
 }
 
 async function handleKimiCodeOAuthLogin(
   host: SlashCommandHost,
   region: KimiRegion,
 ): Promise<void> {
+  await host.authFlow?.waitForRevocationLogout?.();
   const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
   const alreadyLoggedIn = status.providers.some(
     (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
@@ -63,9 +66,6 @@ async function handleKimiCodeOAuthLogin(
   };
   host.cancelInFlight = cancelLogin;
   try {
-    // The facade maps region → profile hosts (env overrides keep priority);
-    // 'mainland-cn' is passed explicitly too so switching back overrides a
-    // persisted global login.
     await host.harness.auth.login(DEFAULT_OAUTH_PROVIDER_NAME, {
       signal: controller.signal,
       region,
@@ -74,10 +74,29 @@ async function handleKimiCodeOAuthLogin(
       },
     });
     refreshKimiRegion();
-    spinner?.stop({ ok: true, label: 'Logged in.' });
+    if (host.state.appState.model.trim().length > 0) host.setAuthRequired(false);
+    host.authFlow.clearManagedWorkspace();
+    let appliedProfile: ManagedAccountProfile | undefined;
+    if (typeof host.harness.auth.getAccountProfile === 'function') {
+      const profileGen = host.authFlow.captureWorkspaceGeneration();
+      try {
+        const profileRes = await host.harness.auth.getAccountProfile(DEFAULT_OAUTH_PROVIDER_NAME);
+        if (
+          profileRes.kind === 'ok' &&
+          host.authFlow.captureWorkspaceGeneration() === profileGen
+        ) {
+          host.authFlow.applyAccountProfile(profileRes.profile, profileGen);
+          appliedProfile = profileRes.profile;
+        }
+      } catch {}
+    }
+    const loginLabel = formatManagedLoginSuccessLabel(appliedProfile, 'Logged in.');
+    spinner?.stop({ ok: true, label: loginLabel });
     spinner = undefined;
     try {
-      await host.authFlow.refreshConfigAfterLogin();
+      await host.authFlow.refreshConfigAfterLogin(undefined, {
+        skipWorkspaceRefresh: appliedProfile !== undefined,
+      });
     } catch (refreshError) {
       const message = formatErrorMessage(refreshError);
       host.showError(`Authentication successful, but failed to refresh config: ${message}`);
@@ -242,12 +261,16 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
   } else {
+    host.track('logout', { provider: target, trigger: 'user' });
     await host.harness.removeProvider(target);
   }
 
   if (target === currentProvider) {
     await host.authFlow.refreshConfigAfterLogout();
   } else {
+    if (target === DEFAULT_OAUTH_PROVIDER_NAME) {
+      host.authFlow.clearManagedWorkspace();
+    }
     const updated = await host.harness.getConfig({ reload: true });
     host.setAppState({
       availableModels: updated.models ?? {},
@@ -256,7 +279,6 @@ export async function handleLogoutCommand(host: SlashCommandHost): Promise<void>
   }
   refreshKimiRegion();
 
-  host.track('logout', { provider: target });
   const label = target === DEFAULT_OAUTH_PROVIDER_NAME ? PRODUCT_NAME : target;
   host.showStatus(`Logged out from ${label}.`);
 }

@@ -2,7 +2,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { IModelCatalog } from '@moonshot-ai/agent-core-v2';
 import { createActor, setup } from '@moonshot-ai/agent-core-v2/human/xstate2';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, type RawData } from 'ws';
@@ -12,6 +11,7 @@ import { fakeModelCatalog } from './helpers/fakeModelCatalog';
 import { fixedTokenAuth } from './helpers/fixedAuth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { sharedServer } from './helpers/sharedServer';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 function rawToString(data: RawData): string {
   if (typeof data === 'string') return data;
@@ -25,16 +25,10 @@ interface ConnectOptions {
   readonly headers?: Record<string, string>;
 }
 
-function openConn(url: string, opts?: ConnectOptions): Promise<{ ws: WebSocket; firstFrame: unknown }> {
+function openConn(url: string, opts?: ConnectOptions): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, opts?.protocols, { headers: opts?.headers });
-    ws.once('message', (data) => {
-      try {
-        resolve({ ws, firstFrame: JSON.parse(rawToString(data)) });
-      } catch {
-        resolve({ ws, firstFrame: null });
-      }
-    });
+    ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
 }
@@ -83,16 +77,22 @@ describe('WS upgrade auth', () => {
   }
 
   describe('/api/v1/ws', () => {
-    const firstType = 'server_hello';
     const url = (): string => v1Url();
 
     it('accepts a valid bearer subprotocol and echoes it', async () => {
-      const { ws, firstFrame } = await openConn(url(), {
+      const ws = await openConn(url(), {
         protocols: [`kimi-code.bearer.${token()}`],
       });
       sockets.push(ws);
       expect(ws.protocol).toBe(`kimi-code.bearer.${token()}`);
-      expect(firstFrame).toMatchObject({ type: firstType });
+    });
+
+    it('accepts a valid bearer Authorization header', async () => {
+      const ws = await openConn(url(), {
+        headers: { authorization: `Bearer ${token()}` },
+      });
+      sockets.push(ws);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
     });
 
     it('rejects a wrong bearer token', async () => {
@@ -115,7 +115,7 @@ describe('WS upgrade auth', () => {
         logLevel: 'silent',
         debugEndpoints: true,
         authTokenService: fixedTokenAuth(),
-        seeds: [[IModelCatalog, fakeModelCatalog()]],
+        seeds: [[IProviderCatalogService, fakeModelCatalog()]],
       });
       const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/debug/ws`, {
         headers: { Authorization: 'Bearer test-token' },

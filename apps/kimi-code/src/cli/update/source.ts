@@ -26,7 +26,6 @@ function loadSeaModule(): NodeSeaModule | null {
   return cachedSea;
 }
 
-/** Runtime SEA detection — true when running as a packaged native binary. */
 export function detectNativeInstall(): boolean {
   const sea = loadSeaModule();
   if (sea === null) return false;
@@ -37,24 +36,15 @@ export function detectNativeInstall(): boolean {
   }
 }
 
-// Path heuristic markers (compared in lowercase; both forward and backward slashes accepted).
 const PNPM_PATH_SEGMENT = 'pnpm/global/';
 const YARN_PATH_SEGMENTS = ['.config/yarn/global/', '/.yarn/global/'];
 const BUN_PATH_SEGMENT = '.bun/install/global/';
-// Homebrew installs formulae under its Cellar directory. Avoid matching the
-// broader /homebrew/ prefix — on Apple Silicon, npm itself lives under
-// /opt/homebrew/, so `npm install -g` paths also contain /homebrew/.
 const HOMEBREW_PATH_SEGMENT = '/cellar/';
 
 function normalizeForHeuristic(filePath: string): string {
   return filePath.replaceAll('\\', '/').toLowerCase();
 }
 
-/**
- * Heuristic classification by package root path segments. Returns the
- * matching `InstallSource` or `null` if no heuristic matches (caller should
- * fall through to npm-prefix comparison).
- */
 export function classifyByPathHeuristic(packageRoot: string): InstallSource | null {
   const normalized = normalizeForHeuristic(packageRoot);
   if (normalized.includes(PNPM_PATH_SEGMENT)) return 'pnpm-global';
@@ -71,15 +61,13 @@ export interface DetectInstallSourceDeps {
   readonly getGlobalPrefix: () => Promise<string>;
   readonly detectNative: () => boolean;
   readonly platform: NodeJS.Platform;
+  readonly allowGlobalPrefix?: boolean;
 }
 
 function npmCommand(platform: NodeJS.Platform): string {
   return platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-// The install-source detection runs before the workspace trust gate, so the
-// npm binary must be resolved through PATH to an absolute path — a bare name
-// would let cmd.exe pick up an `npm.cmd` planted in the current directory.
 function npmGlobalPrefix(platform: NodeJS.Platform): Promise<string> {
   const resolved = resolveCommandPath(npmCommand(platform));
   if (resolved === undefined) {
@@ -144,9 +132,23 @@ export function classifyInstallSource(
   return 'unsupported';
 }
 
+export function detectInstallSource(
+  deps: Partial<DetectInstallSourceDeps> & { readonly allowGlobalPrefix: false },
+): Promise<InstallSource | null>;
+export function detectInstallSource(
+  deps?: Partial<Omit<DetectInstallSourceDeps, 'allowGlobalPrefix'>> & {
+    readonly allowGlobalPrefix?: true;
+  },
+): Promise<InstallSource>;
+export function detectInstallSource(
+  deps: Partial<DetectInstallSourceDeps> & { readonly allowGlobalPrefix: boolean },
+): Promise<InstallSource | null>;
+export function detectInstallSource(
+  deps?: Partial<DetectInstallSourceDeps>,
+): Promise<InstallSource | null>;
 export async function detectInstallSource(
   deps: Partial<DetectInstallSourceDeps> = {},
-): Promise<InstallSource> {
+): Promise<InstallSource | null> {
   const platform = deps.platform ?? process.platform;
   const resolved: DetectInstallSourceDeps = {
     getPackageRoot: deps.getPackageRoot ?? getHostPackageRoot,
@@ -155,13 +157,14 @@ export async function detectInstallSource(
       (() => npmGlobalPrefix(platform)),
     detectNative: deps.detectNative ?? detectNativeInstall,
     platform,
+    allowGlobalPrefix: deps.allowGlobalPrefix ?? true,
   };
 
   if (resolved.detectNative()) return 'native';
 
   const packageRoot = resolved.getPackageRoot();
   const heuristic = classifyByPathHeuristic(packageRoot);
-  if (heuristic !== null) return heuristic;
+  if (heuristic !== null || !resolved.allowGlobalPrefix) return heuristic;
 
   try {
     const globalPrefix = await resolved.getGlobalPrefix();

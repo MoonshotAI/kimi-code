@@ -4,29 +4,34 @@ import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { ISessionIndex } from '#/app/sessionIndex/sessionIndex';
 import { ISessionManager, type ISessionManager as SessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { isError2 } from '#/errors';
-import type { Program } from '#/program/program';
+import { ErrorCodes, isError2 } from '#/errors';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { ResumeSessionOptions } from '#/workspace/sessionLifecycle/sessionLifecycle';
-import { IWorkspaceInstanceManager } from '#/workspace/workspaceInstance/workspaceInstanceManager';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import type { ResumeSessionOptions } from '#/project/sessionLifecycle/sessionLifecycle';
+import { IProjectInstanceManager, type ProjectInstanceLease } from '#/project/projectInstance/projectInstanceManager';
+
+import { unlessProjectGone } from './sessionProject';
 
 export async function programForSession(
   accessor: ServicesAccessor,
   sessionId: string,
-): Promise<Program | undefined> {
-  const manager = accessor.get(ISessionManager);
-  const live = manager.get(sessionId);
-  if (live !== undefined) {
-    const workspaceId = live.accessor.get(ISessionContext).workspaceId;
-    return accessor.get(IWorkspaceInstanceManager).get(workspaceId)?.program;
-  }
-  const summary = await accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) return undefined;
-  const workspace = await accessor.get(IWorkspaceInstanceManager).getOrCreate({
-    workspaceId: summary.workspaceId,
-    root: summary.cwd,
-  });
-  return workspace.program;
+): Promise<ProjectInstanceLease | undefined> {
+  const live = accessor.get(ISessionManager).get(sessionId)?.accessor.get(ISessionContext);
+  const session = live ?? (await accessor.get(ISessionIndex).get(sessionId));
+  if (session === undefined) return undefined;
+  return unlessProjectGone(accessor.get(IProjectInstanceManager).acquire({
+    workspaceId: session.workspaceId,
+    reviveFrom: session.cwd,
+  }));
+}
+
+export async function reloadProgramForSession(accessor: ServicesAccessor, sessionId: string): Promise<void> {
+  const live = accessor.get(ISessionManager).get(sessionId);
+  const summary = live === undefined ? await accessor.get(ISessionIndex).get(sessionId) : undefined;
+  const session = live?.accessor.get(ISessionContext) ?? summary;
+  if (session === undefined) return;
+  const binding = live?.accessor.get(ISessionWorkdir) ?? { environmentId: summary?.environmentId, cwd: summary?.environmentCwd };
+  await accessor.get(IProjectInstanceManager).get(session.workspaceId)?.program.reload(binding, session.cwd);
 }
 
 export async function resumeSessionById(
@@ -59,6 +64,30 @@ export async function closeSessionById(
   sessionId: string,
 ): Promise<void> {
   await accessor.get(ISessionManager).close(sessionId);
+}
+
+export interface StaleReloadOptions {
+  readonly retry?: boolean;
+  readonly onReloaded?: (session: ISessionScopeHandle) => Promise<void>;
+}
+
+export async function reloadOnStale<T>(
+  accessor: ServicesAccessor,
+  sessionId: string,
+  run: () => Promise<T>,
+  options?: StaleReloadOptions,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (!isError2(error) || error.code !== ErrorCodes.SESSION_STALE) throw error;
+    await closeSessionById(accessor, sessionId);
+    const session = await resumeSessionById(accessor, sessionId);
+    if (session === undefined) throw error;
+    await options?.onReloaded?.(session);
+    if (options?.retry === false) throw error;
+  }
+  return run();
 }
 
 type SessionLifecycleEvents = Required<

@@ -1,9 +1,9 @@
-import type { UserPromptOrigin } from '#/agent/contextMemory/types';
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import type { PromptOrigin, UserPromptOrigin } from '#/agent/contextMemory/types';
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { MessageContent } from '#/agent/prompt/messageContent';
 
 export interface PromptCompletedPayload {
@@ -65,6 +65,7 @@ export interface PromptSubmittedEvent {
   readonly userMessageId: string;
   readonly status: 'running' | 'queued' | 'blocked';
   readonly content: readonly MessageContent[];
+  readonly origin: PromptOrigin;
   readonly createdAt: string;
 }
 
@@ -74,6 +75,15 @@ export interface PromptSteeredEvent {
   readonly promptIds: readonly string[];
   readonly content: readonly MessageContent[];
   readonly steeredAt: string;
+  readonly messageId?: string;
+}
+
+export interface PromptQueuedEvent {
+  readonly type: 'prompt.queued';
+  readonly promptId: string;
+  readonly content: readonly MessageContent[];
+  readonly queueLength: number;
+  readonly clientMetadata?: UserPromptOrigin['clientMetadata'];
 }
 
 export interface PromptSteeredPayload {
@@ -82,6 +92,7 @@ export interface PromptSteeredPayload {
   readonly promptIds: string[];
   readonly content: ContentPart[];
   readonly steeredAt: string;
+  readonly messageId?: string;
 }
 
 const promptSteeredSchema = z.object({
@@ -90,6 +101,7 @@ const promptSteeredSchema = z.object({
   promptIds: z.array(z.string()),
   content: z.custom<ContentPart[]>(),
   steeredAt: z.string(),
+  messageId: z.string().optional(),
 });
 
 export class PromptSteered extends AgentEvent2<z.infer<typeof promptSteeredSchema>> {
@@ -120,6 +132,7 @@ export interface PromptSubmittedPayload {
   readonly userMessageId: string;
   readonly status: 'running' | 'queued';
   readonly content: ContentPart[];
+  readonly origin: PromptOrigin;
   readonly createdAt: string;
   readonly clientMetadata?: UserPromptOrigin['clientMetadata'];
 }

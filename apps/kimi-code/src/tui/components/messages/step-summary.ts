@@ -3,13 +3,6 @@ import type { Component } from '@moonshot-ai/pi-tui';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { currentTheme } from '#/tui/theme';
 
-/**
- * A collapsed summary of older content within a turn. Accumulates counts of
- * merged steps (thinking blocks and tool calls) and folded assistant messages.
- * The count stays as a single muted line until Ctrl+O reveals lightweight
- * snapshots of the folded assistant messages, e.g.
- * `… thinking 5 times, call 50 tools, 12 messages`.
- */
 export class StepSummaryComponent implements Component {
   private thinking = 0;
   private tool = 0;
@@ -63,8 +56,6 @@ export class StepSummaryComponent implements Component {
     if (!this.expanded || this.foldedMessageContent.length === 0) return lines;
 
     if (this.expandedMessageRenderCache?.width !== width) {
-      // Reuse one Markdown renderer so a very long turn does not rebuild an
-      // equally large component tree when its folded messages are expanded.
       const message = new AssistantMessageComponent();
       const expandedLines: string[] = [];
       for (const content of this.foldedMessageContent) {

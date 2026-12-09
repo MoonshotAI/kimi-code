@@ -1,9 +1,12 @@
 import { promises as fsp } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Emitter } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
 import {
   ScopeActivation,
@@ -17,28 +20,43 @@ import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { IProjectService, type Project } from '#/app/project/project';
+import { IProjectPersistence } from '#/app/project/projectPersistence';
 import {
   ISessionIndex,
   ISessionIndexMirror,
+  type SessionListQuery,
   type SessionSummary,
 } from '#/app/sessionIndex/sessionIndex';
 import {
+  SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
-  recencyColumn,
-  sessionCollection,
+  SESSION_INDEX_SCHEMA_VERSION,
 } from '#/app/sessionIndex/sessionIndexModel';
 import { markSessionDirty } from '#/app/sessionIndex/sessionIndexDirtyJournal';
 import { FileSessionIndex } from '#/app/sessionIndex/sessionIndexService';
 import {
+  readSessionSummary,
+  SESSION_INDEX_SCAN_CACHE_DIR,
+  summaryEquals,
+} from '#/app/sessionIndex/sessionIndexSource';
+import {
   drainSessionIndexMirror,
   SessionIndexMirror,
 } from '#/app/sessionIndex/sessionIndexMirrorService';
-import { drainQueryStoreDisposals, MiniDbQueryStore } from '#/persistence/backends/minidb/miniDbQueryStore';
+import {
+  drainQueryStoreDisposals,
+  SESSION_INDEX_STORE_FILE,
+  SqliteQueryStore,
+} from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
+import { ISessionLockService, sessionOccupiedError } from '#/persistence/interface/sessionLock';
 import { DATABASE_SECTION } from '#/persistence/configSection';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import {
+  InvalidGroupCursorError,
   IQueryStore,
   type Checkpoint,
   type ColumnPageQuery,
@@ -58,7 +76,7 @@ const WORK_DIR = '/home/user/repo';
 
 function canonicalIds(summaries: readonly SessionSummary[]): string[] {
   return [...summaries]
-    .sort((a, b) => (a.updatedAt !== b.updatedAt ? b.updatedAt - a.updatedAt : a.id < b.id ? 1 : -1))
+    .toSorted((a, b) => (a.updatedAt !== b.updatedAt ? b.updatedAt - a.updatedAt : a.id < b.id ? 1 : -1))
     .map((s) => s.id);
 }
 
@@ -88,9 +106,11 @@ describe('FileSessionIndex (legacy)', () => {
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
-  function build(): ISessionIndex {
-    const fileStorage = new FileStorageService(homeDir);
+  function build(
+    fileStorage: FileStorageService = new FileStorageService(homeDir),
+  ): ISessionIndex {
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -164,6 +184,59 @@ describe('FileSessionIndex (legacy)', () => {
     expect((await store.get('none'))?.cwd).toBeUndefined();
   });
 
+  it('projects the current primary without changing explicit environment cwd or historical metadata', async () => {
+    await seedSession('default', { cwd: '/old' });
+    await seedSession('explicit', { cwd: '/old', environmentCwd: '/explicit' });
+    await seedSession('remote', { cwd: '/host', environmentId: 'ssh', environmentCwd: '/remote' });
+    const docs = new JsonAtomicDocumentStore(new FileStorageService(homeDir));
+    const sessionsScope = stubBootstrap(homeDir).scope('sessions');
+
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'default', '/new'))?.cwd).toBe('/new');
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'explicit', '/new'))?.cwd).toBe('/explicit');
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'remote', '/new'))?.cwd).toBe('/host');
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'default'))?.cwd).toBe('/old');
+    expect(JSON.parse(await fsp.readFile(join(sessionsDir, workspaceId, 'default', 'session-meta', 'state.json'), 'utf8')).cwd).toBe('/old');
+  });
+
+  it('derives the summary cwd of a pinned or remote session when its project is not registered', async () => {
+    await seedSession('pinned', { cwd: '/created-in', environmentCwd: '/pinned' });
+    await seedSession('remote-without-host-cwd', { environmentId: 'ssh', environmentCwd: '/remote' });
+    const docs = new JsonAtomicDocumentStore(new FileStorageService(homeDir));
+    const sessionsScope = stubBootstrap(homeDir).scope('sessions');
+
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'pinned'))?.cwd).toBe('/pinned');
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'remote-without-host-cwd', '/new'))?.cwd).toBe('/new');
+    expect((await readSessionSummary(docs, sessionsScope, workspaceId, 'remote-without-host-cwd'))?.cwd).toBeUndefined();
+  });
+
+  it('reads the directories of a local session written with Windows backslashes in forward-slash form and leaves a remote session as written', async () => {
+    await seedSession('pinned-windows', { cwd: 'C:\\repo\\app', environmentCwd: 'C:\\repo\\app-fix' });
+    await seedSession('remote-windows', { cwd: 'C:\\repo\\app', environmentId: 'ssh', environmentCwd: 'D:\\remote\\app' });
+    const docs = new JsonAtomicDocumentStore(new FileStorageService(homeDir));
+    const sessionsScope = stubBootstrap(homeDir).scope('sessions');
+
+    expect(await readSessionSummary(docs, sessionsScope, workspaceId, 'pinned-windows')).toMatchObject({
+      cwd: 'C:/repo/app-fix',
+      environmentCwd: 'C:/repo/app-fix',
+    });
+    expect(await readSessionSummary(docs, sessionsScope, workspaceId, 'remote-windows')).toMatchObject({
+      cwd: 'C:\\repo\\app',
+      environmentCwd: 'D:\\remote\\app',
+    });
+  });
+
+  it('recovers the session environment binding from metadata', async () => {
+    await seedSession('remote', {
+      cwd: '/local/workspace',
+      environmentId: 'dev-box',
+      environmentCwd: '/remote/project',
+    });
+
+    const store = build();
+    expect((await store.get('remote'))?.environmentId).toBe('dev-box');
+    expect((await store.get('remote'))?.environmentCwd).toBe('/remote/project');
+  });
+
   it('listRecent filters by sessionId without enumerating all sessions', async () => {
     await seedSession('active', { title: 'hello' });
     await seedSession('archived', { archived: true });
@@ -222,16 +295,35 @@ describe('FileSessionIndex (legacy)', () => {
     expect(await store.count({ workspaceIds: ['wd_unknown'] })).toBe(0);
   });
 
-  it('listRecent applies limit after the cross-bucket merge', async () => {
+  it('listRecent applies limit after the cross-bucket streaming merge', async () => {
     const otherId = encodeWorkDirKey('/home/user/other');
-    await seedSession('a1', { createdAt: 1, updatedAt: 1 });
-    await seedSession('a3', { createdAt: 3, updatedAt: 3 });
-    await seedSession('b2', { createdAt: 2, updatedAt: 2 }, otherId);
+    const expected: string[] = [];
+    for (let i = 0; i < 600; i++) {
+      const id = `s${String(i).padStart(3, '0')}`;
+      const ws = i % 2 === 0 ? workspaceId : otherId;
+      await seedSession(id, { createdAt: i, updatedAt: 1000 + (i % 50) }, ws);
+      expected.push(id);
+    }
+    expected.sort((a, b) => {
+      const ua = 1000 + (Number(a.slice(1)) % 50);
+      const ub = 1000 + (Number(b.slice(1)) % 50);
+      return ua !== ub ? ub - ua : a < b ? 1 : -1;
+    });
 
     const store = build();
     const page = await store.listRecent({ workspaceIds: [workspaceId, otherId], limit: 2 });
-    expect(page.items.map((s) => s.id)).toEqual(['a3', 'b2']);
-    expect(page.nextCursor).toBe('b2');
+    expect(page.items.map((s) => s.id)).toEqual(expected.slice(0, 2));
+    expect(page.nextCursor).toBe(expected[1]);
+
+    const walked: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const next = await store.listRecent({ workspaceIds: [workspaceId, otherId], limit: 37, before: cursor });
+      walked.push(...next.items.map((s) => s.id));
+      cursor = next.nextCursor;
+    } while (cursor !== undefined);
+    expect(walked).toEqual(expected);
+    expect(await store.count({ workspaceIds: [workspaceId, otherId] })).toBe(600);
   });
 
   it('listRecent filters archived across every bucket of the id set', async () => {
@@ -291,15 +383,133 @@ describe('FileSessionIndex (legacy)', () => {
     expect(unknown.items).toEqual([]);
     expect(unknown.nextCursor).toBeUndefined();
   });
+
+  it('filters legacy pagination and count by client visibility', async () => {
+    await seedSession('cli-only', { createdAt: 3, updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('gui', { createdAt: 2, updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 10 });
+    const store = build();
+
+    const page = await store.listRecent({ workspaceIds: [workspaceId], visibility: 'desktop', limit: 1 });
+    expect(page.items.map((s) => s.id)).toEqual(['gui']);
+    const rest = await store.listRecent({
+      workspaceIds: [workspaceId],
+      visibility: 'desktop',
+      limit: 2,
+      before: page.nextCursor,
+    });
+    expect(rest.items.map((s) => s.id)).toEqual(['legacy']);
+    expect(rest.nextCursor).toBeUndefined();
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(2);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'cli' })).toBe(3);
+  });
+
+  it('listByDirectory filters legacy candidates to un-widened top-level CLI sessions with a prompt', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 4, updatedAt: 40, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      cwd: '/repo/cli',
+      createdAt: 3,
+      updatedAt: 45,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('cli-widened', { cwd: '/repo/cli', createdAt: 2, updatedAt: 35, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli', 'desktop'] });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 48, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 2, updatedAt: 47, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 1, updatedAt: 30, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 1, updatedAt: 20, lastPrompt: 'p' });
+    const store = build();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 } as const;
+
+    const all = await store.listByDirectory(query);
+    expect(all.total).toBe(2);
+    expect(all.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active', 'cli-archived']);
+    const unarchived = await store.listByDirectory({ ...query, includeArchived: false });
+    expect(unarchived.total).toBe(1);
+    expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
+  });
+
+  it('listByDirectory groups, searches, and paginates without the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
+
+    const p1 = await store.listByDirectory(query);
+    expect(p1.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/alpha', 2, ['a2', 'a1']],
+    ]);
+    expect(p1.total).toBe(3);
+    expect(p1.nextCursor).toBeDefined();
+
+    const p2 = await store.listByDirectory({ ...query, cursor: p1.nextCursor });
+    expect(p2.groups.map((g) => [g.key, g.total, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/beta', 1, ['b1']],
+    ]);
+    expect(p2.nextCursor).toBeUndefined();
+
+    const searched = await store.listByDirectory({ ...query, text: 'BETA' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['b1']);
+  });
+
+  class CountingStorage extends FileStorageService {
+    listCalls = 0;
+    override async list(scope: string, prefix?: string): Promise<readonly string[]> {
+      this.listCalls += 1;
+      return super.list(scope, prefix);
+    }
+  }
+
+  it('get resolves through the session_index mapping without enumerating session directories', async () => {
+    const otherId = encodeWorkDirKey('/home/user/other');
+    await seedSession('decoy', { title: 'decoy' });
+    await seedSession('target', { title: 'mapped' }, otherId);
+    const fileStorage = new CountingStorage(homeDir);
+    await fileStorage.write(
+      '',
+      'session_index.jsonl',
+      new TextEncoder().encode(
+        `${JSON.stringify({ sessionId: 'target', sessionDir: join(homeDir, 'sessions', otherId, 'target'), workDir: '/home/user/other' })}\n`,
+      ),
+    );
+
+    const store = build(fileStorage);
+    const summary = await store.get('target');
+    expect(summary?.title).toBe('mapped');
+    expect(fileStorage.listCalls).toBe(0);
+  });
+
+  it('get falls back to probing workspace directories when the mapping is missing or stale', async () => {
+    const otherId = encodeWorkDirKey('/home/user/other');
+    await seedSession('moved', { title: 'real' }, otherId);
+    const fileStorage = new CountingStorage(homeDir);
+    const store = build(fileStorage);
+    expect((await store.get('moved'))?.title).toBe('real');
+
+    await fileStorage.write(
+      '',
+      'session_index.jsonl',
+      new TextEncoder().encode(
+        `${JSON.stringify({ sessionId: 'moved', sessionDir: join(homeDir, 'sessions', 'wd_gone_1234567890ab', 'moved'), workDir: '/gone' })}\n`,
+      ),
+    );
+    expect((await store.get('moved'))?.title).toBe('real');
+    expect(await store.get('missing')).toBeUndefined();
+  });
 });
 
 describe('FileSessionIndex (read model)', () => {
   let homeDir: string;
   let sessionsDir: string;
   let workspaceId: string;
-  let disposeHost: (() => void) | undefined;
+  let disposeHost: (() => void | Promise<void>) | undefined;
   let queryStore: IQueryStore;
   let mirror: ISessionIndexMirror;
+  let activatePrimary: () => void = () => {};
 
   beforeEach(async () => {
     _clearScopedRegistryForTests();
@@ -320,7 +530,7 @@ describe('FileSessionIndex (read model)', () => {
     registerScopedService(
       LifecycleScope.App,
       IQueryStore,
-      MiniDbQueryStore,
+      SqliteQueryStore,
       ScopeActivation.OnDemand,
       'storage',
     );
@@ -330,7 +540,7 @@ describe('FileSessionIndex (read model)', () => {
   });
 
   afterEach(async () => {
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -339,18 +549,36 @@ describe('FileSessionIndex (read model)', () => {
 
   function build(
     fileStorage: FileStorageService = new FileStorageService(homeDir),
+    primary?: {
+      service: IProjectService;
+      persistence: IProjectPersistence;
+      deferActivation?: boolean;
+    },
+    readModelEnabled = true,
   ): FileSessionIndex {
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
       stubPair(ILogService, stubLog()),
-      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: readModelEnabled } })),
       stubPair(ITelemetryService, noopTelemetryService),
+      ...(primary === undefined || primary.deferActivation === true ? [] : [
+        stubPair(IProjectService, primary.service),
+        stubPair(IProjectPersistence, primary.persistence),
+      ]),
     ]);
     disposeHost = () => {
       host.dispose();
+      return host.app.instantiation.disposeAsync();
     };
+    activatePrimary = primary?.deferActivation === true
+      ? () => {
+          host.app.instantiation.provide(IProjectService, primary.service);
+          host.app.instantiation.provide(IProjectPersistence, primary.persistence);
+        }
+      : () => {};
     queryStore = host.app.accessor.get(IQueryStore);
     mirror = host.app.accessor.get(ISessionIndexMirror);
     return host.app.accessor.get(ISessionIndex) as FileSessionIndex;
@@ -379,7 +607,7 @@ describe('FileSessionIndex (read model)', () => {
 
   async function walkPages(
     store: FileSessionIndex,
-    query: { workspaceIds?: readonly string[]; includeArchived?: boolean },
+    query: Omit<SessionListQuery, 'limit' | 'before'>,
     pageSize: number,
   ): Promise<string[]> {
     const ids: string[] = [];
@@ -391,6 +619,113 @@ describe('FileSessionIndex (read model)', () => {
     } while (cursor !== undefined);
     return ids;
   }
+
+  it('reprojects closed sessions on primary changes and detects stale primaries after restart', async () => {
+    const changes = new Emitter<void>();
+    const workspace: Project = {
+      id: workspaceId,
+      root: '/old',
+      name: 'project',
+      kind: 'managed',
+      additionalDirs: [],
+      createdAt: 0,
+      lastOpenedAt: 0,
+    };
+    let primary = workspace.root;
+    const service = { list: async () => [{ ...workspace, root: primary }] } as unknown as IProjectService;
+    const persistence = { onDidChange: changes.event } as IProjectPersistence;
+    const storage = new FileStorageService(homeDir);
+    await seedSession('closed', { cwd: '/old', createdAt: 1, updatedAt: 2 });
+    const store = build(storage, { service, persistence });
+    await store.prepare();
+    expect((await store.get('closed'))?.cwd).toBe('/old');
+
+    primary = '/new';
+    changes.fire();
+    await vi.waitFor(
+      async () => {
+        expect((await store.get('closed'))?.cwd).toBe('/new');
+      },
+      { timeout: 5_000 },
+    );
+    expect((await store.get('closed'))?.updatedAt).toBe(2);
+
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+    primary = '/after-restart';
+    const restarted = build(storage, { service, persistence });
+    await restarted.prepare();
+    expect((await restarted.get('closed'))?.cwd).toBe('/after-restart');
+    expect((await restarted.get('closed'))?.updatedAt).toBe(2);
+    const persisted = await fsp.readFile(join(sessionsDir, workspaceId, 'closed', 'session-meta', 'state.json'), 'utf8');
+    expect(JSON.parse(persisted).cwd).toBe('/old');
+  });
+
+  it('publishes the primary snapshot used to build reconciliation summaries', async () => {
+    const changes = new Emitter<void>();
+    const workspace: Project = {
+      id: workspaceId,
+      root: '/old',
+      name: 'project',
+      kind: 'managed',
+      additionalDirs: [],
+      createdAt: 0,
+      lastOpenedAt: 0,
+    };
+    const list = vi.fn(async () => [{ ...workspace, root: '/old' }]);
+    const service = { list } as unknown as IProjectService;
+    const persistence = { onDidChange: changes.event } as IProjectPersistence;
+    await seedSession('closed', { cwd: '/old', createdAt: 1, updatedAt: 2 });
+    const store = build(new FileStorageService(homeDir), { service, persistence });
+    await store.prepare();
+    store.stopReconcileLoop();
+
+    let reads = 0;
+    list.mockImplementation(async () => [{ ...workspace, root: reads++ === 0 ? '/old' : '/new' }]);
+    await store.reconcileNow();
+
+    const manifest = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+    expect(manifest?.workspacePrimaries).toEqual({ [workspaceId]: '/old' });
+    expect((await store.get('closed'))?.cwd).toBe('/old');
+  });
+
+  it('subscribes when workspace persistence activates after the index', async () => {
+    const changes = new Emitter<void>();
+    const workspace: Project = {
+      id: workspaceId,
+      root: '/old',
+      name: 'project',
+      kind: 'managed',
+      additionalDirs: [],
+      createdAt: 0,
+      lastOpenedAt: 0,
+    };
+    let primary = workspace.root;
+    const service = { list: async () => [{ ...workspace, root: primary }] } as unknown as IProjectService;
+    const onDidChange = vi.fn(changes.event);
+    const persistence = { onDidChange } as unknown as IProjectPersistence;
+    await seedSession('closed', { cwd: '/old', createdAt: 1, updatedAt: 2 });
+    const store = build(new FileStorageService(homeDir), {
+      service,
+      persistence,
+      deferActivation: true,
+    });
+    await store.prepare();
+    expect((await store.get('closed'))?.cwd).toBe('/old');
+
+    activatePrimary();
+    expect(onDidChange).toHaveBeenCalledTimes(1);
+    primary = '/new';
+    changes.fire();
+    await vi.waitFor(
+      async () => {
+        expect((await store.get('closed'))?.cwd).toBe('/new');
+      },
+      { timeout: 5_000 },
+    );
+  });
 
   class CountingStorage extends FileStorageService {
     listCalls = 0;
@@ -405,7 +740,7 @@ describe('FileSessionIndex (read model)', () => {
     rows: number;
   }
 
-  class CountingQueryStore extends MiniDbQueryStore {
+  class CountingQueryStore extends SqliteQueryStore {
     private readonly counts = new Map<string, OpCounts>();
 
     resetCounts(): void {
@@ -446,6 +781,12 @@ describe('FileSessionIndex (read model)', () => {
       const page = await super.pageByColumn<T>(collection, query);
       this.record('pageByColumn', collection, page.items.length);
       return page;
+    }
+
+    override async count(collection: string, filter?: Record<string, unknown>): Promise<number> {
+      const total = await super.count(collection, filter);
+      this.record('count', collection, 0);
+      return total;
     }
 
     override query<T>(collection: string): IQuery<T> {
@@ -503,6 +844,173 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.get('active')).toMatchObject({ id: 'active', title: 'hello' });
     expect(await store.count({ workspaceIds: [workspaceId] })).toBe(1);
     expect(await store.count({ workspaceIds: [workspaceId], includeArchived: true })).toBe(2);
+  });
+
+  it.each([
+    ['startup projection', true, (index: FileSessionIndex) => index.prepare()],
+    ['legacy session list', false, (index: FileSessionIndex) => index.listRecent({})],
+    ['legacy session count', false, (index: FileSessionIndex) => index.count({})],
+  ] as const)(
+    'finishes an in-flight scan cache write before index disposal resolves (%s)',
+    async (_source, readModelEnabled, startScan) => {
+      await seedSession('active', { createdAt: 1, updatedAt: 2 });
+      const storage = new FileStorageService(homeDir);
+      const store = build(storage, undefined, readModelEnabled);
+      const writing = deferred();
+      const releaseWrite = deferred();
+      const events: string[] = [];
+      const write = storage.write.bind(storage);
+      vi.spyOn(storage, 'write').mockImplementation(async (scope, key, data, options) => {
+        if (scope !== `sessions/${SESSION_INDEX_SCAN_CACHE_DIR}` || key !== 'scan.json') {
+          return write(scope, key, data, options);
+        }
+        writing.resolve();
+        await releaseWrite.promise;
+        await write(scope, key, data, options);
+        events.push('scan cache written');
+      });
+
+      const scanning = startScan(store);
+      await writing.promise;
+      const closing = Promise.resolve(store.dispose()).then(() => {
+        events.push('index disposed');
+      });
+      releaseWrite.resolve();
+      await Promise.all([scanning, closing]);
+
+      expect(events).toEqual(['scan cache written', 'index disposed']);
+      await expect(store.listRecent({})).rejects.toThrow('session index is closed');
+      await expect(store.count({})).rejects.toThrow('session index is closed');
+    },
+  );
+
+  it('stops retrying an occupied projection lock when the engine is disposed', async () => {
+    const store = build();
+    const occupied = deferred();
+    const hold = vi.spyOn(SessionLockService.prototype, 'hold').mockImplementationOnce((id) => {
+      occupied.resolve();
+      throw sessionOccupiedError(id);
+    });
+
+    const projecting = store.reprojectNow();
+    try {
+      await occupied.promise;
+      await disposeHost?.();
+      await projecting;
+      expect(hold).toHaveBeenCalledTimes(1);
+    } finally {
+      hold.mockRestore();
+    }
+  });
+
+  it.each(['before', 'after'] as const)(
+    'counts a queued session once when its mirror flush lands %s the stored count',
+    async (flushLands) => {
+      await seedSession('existing', { createdAt: 1, updatedAt: 2 });
+      const store = build();
+      await store.prepare();
+      mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+      const storedCount = queryStore.count.bind(queryStore);
+      queryStore.count = async (collection: string, filter?: Record<string, unknown>) => {
+        if (flushLands === 'before') await mirror.drain();
+        const total = await storedCount(collection, filter);
+        if (flushLands === 'after') await mirror.drain();
+        return total;
+      };
+
+      expect(await store.count({ workspaceIds: [workspaceId] })).toBe(2);
+    },
+  );
+
+  it('pages before a queued session whose mirror flush lands while the cursor is read', async () => {
+    await seedSession('older', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+    const storedGet = queryStore.get.bind(queryStore);
+    let flushLanded = false;
+    queryStore.get = async <T,>(collection: string, key: string) => {
+      const value = await storedGet<T>(collection, key);
+      if (key === 'fresh' && !flushLanded) {
+        flushLanded = true;
+        await mirror.drain();
+      }
+      return value;
+    };
+
+    const page = await store.listRecent({ workspaceIds: [workspaceId], before: 'fresh' });
+
+    expect(page.items.map((s) => s.id)).toEqual(['older']);
+  });
+
+  it.each([
+    { waitingOn: 'no generation is published yet', staleSchemaVersion: undefined },
+    { waitingOn: 'the published generation has an older schema', staleSchemaVersion: SESSION_INDEX_SCHEMA_VERSION - 1 },
+  ])('writes summaries queued while $waitingOn once prepare publishes a generation', async ({ staleSchemaVersion }) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    try {
+      await seedSession('a', { title: 'on disk', createdAt: 1, updatedAt: 2 });
+      const store = build();
+      if (staleSchemaVersion !== undefined) {
+        await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { seq: 4, schemaVersion: staleSchemaVersion });
+      }
+      mirror.record(summary('a', { title: 'queued', updatedAt: 10 }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(mirror.pending().map((s) => s.id)).toEqual(['a']);
+
+      expect((await store.prepare()).state).toBe('ready');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(mirror.pending()).toEqual([]);
+      expect(await queryStore.get(SESSION_COLLECTION, 'a')).toMatchObject({ title: 'queued', updatedAt: 10 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a session created during a re-projection listed from the moment the generation is published', async () => {
+    await seedSession('older', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    store.stopReconcileLoop();
+    const query = { workspaceIds: [workspaceId] };
+    const listKeys = queryStore.listKeys.bind(queryStore);
+    vi.spyOn(queryStore, 'listKeys').mockImplementationOnce(async (collection) => {
+      await seedSession('fresh', { createdAt: 3, updatedAt: 10 });
+      mirror.record(summary('fresh', { createdAt: 3, updatedAt: 10 }));
+      await mirror.drain();
+      return listKeys(collection);
+    });
+    const setCheckpoint = queryStore.setCheckpoint.bind(queryStore);
+    let atPublish: { ids: string[]; count: number } | undefined;
+    vi.spyOn(queryStore, 'setCheckpoint').mockImplementationOnce(async (source, checkpoint, epoch) => {
+      await setCheckpoint(source, checkpoint, epoch);
+      atPublish = {
+        ids: (await store.listRecent(query)).items.map((s) => s.id),
+        count: await store.count(query),
+      };
+    });
+
+    await store.reprojectNow();
+
+    expect(atPublish).toEqual({ ids: ['fresh', 'older'], count: 2 });
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['fresh', 'older']);
+    await expect(store.count(query)).resolves.toBe(2);
+  });
+
+  it('drops a session whose state file is no longer readable when re-projecting', async () => {
+    await seedSession('kept', { createdAt: 1, updatedAt: 2 });
+    await seedSession('broken', { createdAt: 3, updatedAt: 4 });
+    const store = build();
+    await store.prepare();
+    store.stopReconcileLoop();
+    const query = { workspaceIds: [workspaceId] };
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['broken', 'kept']);
+
+    await fsp.writeFile(join(sessionsDir, workspaceId, 'broken', 'session-meta', 'state.json'), '{"title":');
+    await store.reprojectNow();
+
+    expect((await store.listRecent(query)).items.map((s) => s.id)).toEqual(['kept']);
+    await expect(store.count(query)).resolves.toBe(1);
   });
 
   it('prepare skips stray files and state-less directories instead of failing the projection', async () => {
@@ -566,14 +1074,8 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('s1', { title: 'on-disk', createdAt: 1, updatedAt: 2 });
     const store = build();
     await store.prepare();
-    const collection = sessionCollection(1);
-    await queryStore.put(collection, 's1', {
-      id: 's1',
-      workspaceId,
-      title: 'stale',
-      createdAt: 1,
-      updatedAt: 2,
-    });
+    const db = await (queryStore as unknown as { dbPromise: Promise<DatabaseSync> }).dbPromise;
+    db.prepare("UPDATE session_summary SET workspace_id = NULL, title = 'stale' WHERE id = 's1'").run();
 
     const page = await store.listRecent({ sessionId: 's1' });
     expect(page.items).toHaveLength(1);
@@ -581,7 +1083,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(page.items[0]?.archived).toBe(false);
 
     await (mirror as SessionIndexMirror).drain();
-    const cached = await queryStore.get<SessionSummary>(collection, 's1');
+    const cached = await queryStore.get<SessionSummary>(SESSION_COLLECTION, 's1');
     expect(cached?.archived).toBe(false);
   });
 
@@ -589,7 +1091,8 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('s1', { title: 'on-disk', createdAt: 1, updatedAt: 2 });
     const store = build();
     await store.prepare();
-    await queryStore.put(sessionCollection(1), 's1', { id: 's1' });
+    const db = await (queryStore as unknown as { dbPromise: Promise<DatabaseSync> }).dbPromise;
+    db.prepare('UPDATE session_summary SET workspace_id = NULL WHERE id = ?').run('s1');
 
     const got = await store.get('s1');
     expect(got?.title).toBe('on-disk');
@@ -638,6 +1141,193 @@ describe('FileSessionIndex (read model)', () => {
     await store.prepare();
     const page = await store.listRecent({ childOf: 'parent' });
     expect(page.items.map((s) => s.id)).toEqual(['child-a', 'child-b']);
+  });
+
+  it('pushes visibility pagination and count to the read model while keeping default queries unfiltered', async () => {
+    const otherId = encodeWorkDirKey('/home/user/other');
+    await seedSession('cli-new', { createdAt: 5, updatedAt: 50, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('gui-web', { createdAt: 4, updatedAt: 40, clientKind: 'cli/web', visibility: ['cli', 'desktop'] });
+    await seedSession('vscode-only', { createdAt: 3, updatedAt: 30, clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('archived-gui', { createdAt: 2, updatedAt: 25, archived: true, clientKind: 'desktop', visibility: ['desktop', 'cli'] });
+    await seedSession('legacy', { createdAt: 1, updatedAt: 20 });
+    await seedSession('other-gui', { createdAt: 1, updatedAt: 45, clientKind: 'desktop/rc', visibility: ['desktop', 'cli'] }, otherId);
+
+    const store = build();
+    await store.prepare();
+
+    expect(
+      summaryEquals(
+        summary('gui-web', { visibility: ['desktop', 'cli'] }),
+        summary('gui-web', { visibility: ['cli', 'desktop'] }),
+      ),
+    ).toBe(true);
+    expect((await store.listRecent({ workspaceIds: [workspaceId] })).items.map((s) => s.id)).toEqual([
+      'cli-new',
+      'gui-web',
+      'vscode-only',
+      'legacy',
+    ]);
+    expect(await walkPages(store, { workspaceIds: [workspaceId], visibility: 'desktop' }, 1)).toEqual([
+      'gui-web',
+      'legacy',
+    ]);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(2);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'vscode' })).toBe(2);
+    expect(await store.count({ visibility: 'desktop', includeArchived: true })).toBe(4);
+
+    mirror.record(
+      summary('cli-new', {
+        createdAt: 5,
+        updatedAt: 50,
+        clientKind: 'cli',
+        visibility: ['desktop', 'cli'],
+      }),
+    );
+    expect(await walkPages(store, { workspaceIds: [workspaceId], visibility: 'desktop' }, 2)).toEqual([
+      'cli-new',
+      'gui-web',
+      'legacy',
+    ]);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'vscode' })).toBe(2);
+
+    await mirror.drain();
+    expect(await store.count({ workspaceIds: [workspaceId], visibility: 'desktop' })).toBe(3);
+  });
+
+  it('listByDirectory pushes candidate filters, including the prompt requirement, to SQLite and drops pending mirror widening immediately', async () => {
+    await seedSession('cli-active', { cwd: '/repo/cli', createdAt: 6, updatedAt: 60, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-archived', { cwd: '/repo/cli', createdAt: 5, updatedAt: 50, lastPrompt: 'p', archived: true, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-child', {
+      cwd: '/repo/cli',
+      createdAt: 4,
+      updatedAt: 55,
+      lastPrompt: 'p',
+      clientKind: 'cli',
+      visibility: ['cli'],
+      custom: { parent_session_id: 'cli-active', child_session_kind: 'child' },
+    });
+    await seedSession('cli-no-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 58, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('cli-empty-prompt', { cwd: '/repo/cli', createdAt: 4, updatedAt: 57, lastPrompt: '', clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('vscode', { cwd: '/repo/vsc', createdAt: 3, updatedAt: 40, lastPrompt: 'p', clientKind: 'vscode', visibility: ['vscode'] });
+    await seedSession('legacy', { cwd: '/repo/legacy', createdAt: 2, updatedAt: 30, lastPrompt: 'p' });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
+    const candidateIds = async (): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(cursor === undefined ? query : { ...query, cursor });
+        ids.push(...page.groups.flatMap((g) => g.items.map((s) => s.id)));
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return ids;
+    };
+
+    expect(await candidateIds()).toEqual(['cli-active', 'cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(2);
+
+    mirror.record(
+      summary('cli-active', {
+        cwd: '/repo/cli',
+        createdAt: 6,
+        updatedAt: 60,
+        lastPrompt: 'p',
+        clientKind: 'cli',
+        visibility: ['cli', 'desktop'],
+      }),
+    );
+    mirror.record(
+      summary('cli-pending-no-prompt', {
+        cwd: '/repo/cli',
+        createdAt: 7,
+        updatedAt: 70,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      }),
+    );
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
+
+    await mirror.drain();
+    expect(await candidateIds()).toEqual(['cli-archived']);
+    expect((await store.listByDirectory({ ...query, limit: 10 })).total).toBe(1);
+  });
+
+  it('listByDirectory rejects an invalid cursor without degrading the read model', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', updatedAt: 10, lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 1 } as const;
+    expect(store.status().state).toBe('ready');
+
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
+
+    mirror.record(summary('desk', { cwd: '/repo/desk', updatedAt: 20, clientKind: 'desktop', visibility: ['desktop', 'cli'] }));
+    await expect(store.listByDirectory({ ...query, cursor: '%%%invalid' })).rejects.toBeInstanceOf(
+      InvalidGroupCursorError,
+    );
+    expect(store.status().state).toBe('ready');
+  });
+
+  it('listByDirectory groups and paginates via SQLite and merges pending mirror entries without duplicates', async () => {
+    await seedSession('a1', { cwd: '/repo/alpha', title: 'alpha one', lastPrompt: 'p', updatedAt: 10, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('a2', { cwd: '/repo/alpha', title: 'alpha two', lastPrompt: 'p', updatedAt: 30, clientKind: 'cli', visibility: ['cli'] });
+    await seedSession('b1', { cwd: '/repo/beta', title: 'beta one', lastPrompt: 'p', updatedAt: 20, clientKind: 'cli', visibility: ['cli'] });
+    const store = build();
+    await store.prepare();
+    const query = { includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 2 } as const;
+
+    const walkGroups = async (): Promise<{ ids: string[]; groupKeys: string[] }> => {
+      const ids: string[] = [];
+      const groupKeys: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await store.listByDirectory(
+          cursor === undefined ? query : { ...query, cursor },
+        );
+        for (const group of page.groups) {
+          if (groupKeys.at(-1) !== group.key) groupKeys.push(group.key);
+          ids.push(...group.items.map((s) => s.id));
+        }
+        cursor = page.nextCursor;
+      } while (cursor !== undefined);
+      return { ids, groupKeys };
+    };
+
+    expect(await walkGroups()).toEqual({
+      ids: ['a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+
+    mirror.record(
+      summary('a0-new', {
+        cwd: '/repo/alpha',
+        title: 'fresh pending',
+        lastPrompt: 'p',
+        updatedAt: 40,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      }),
+    );
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
+    expect((await store.listByDirectory(query)).total).toBe(4);
+
+    const searched = await store.listByDirectory({ ...query, text: 'pending' });
+    expect(searched.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['a0-new']);
+
+    await mirror.drain();
+    expect(await walkGroups()).toEqual({
+      ids: ['a0-new', 'a2', 'a1', 'b1'],
+      groupKeys: ['/repo/alpha', '/repo/beta'],
+    });
   });
 
   it('listRecent merges a workspace-id set into one recency-ordered page', async () => {
@@ -724,13 +1414,102 @@ describe('FileSessionIndex (read model)', () => {
     expect(settled.items.map((s) => s.id)).toEqual(['a']);
   });
 
+  it.each(['startup', 'ready'] as const)(
+    'keeps concurrently deleted sessions out of the list after projection from %s',
+    async (state) => {
+      const removedIds = ['removed-first', 'removed-second'] as const;
+      await seedSession('kept', { createdAt: 1, updatedAt: 2 });
+      await seedSession(removedIds[0], { createdAt: 2, updatedAt: 3 });
+      await seedSession(removedIds[1], { createdAt: 3, updatedAt: 4 });
+      const store = build();
+      if (state === 'ready') await store.prepare();
+      const publishing = deferred();
+      const releasePublish = deferred();
+      const setCheckpoint = queryStore.setCheckpoint.bind(queryStore);
+      vi.spyOn(queryStore, 'setCheckpoint').mockImplementationOnce(async (...args) => {
+        publishing.resolve();
+        await releasePublish.promise;
+        return setCheckpoint(...args);
+      });
+
+      const projecting = state === 'startup' ? store.prepare() : store.reprojectNow();
+      const query = { workspaceIds: [workspaceId] };
+      let removing: Promise<void[]> | undefined;
+      try {
+        await publishing.promise;
+        expect((await store.listRecent(query)).items.map((session) => session.id)).toEqual([
+          'removed-second',
+          'removed-first',
+          'kept',
+        ]);
+        await Promise.all(
+          removedIds.map((id) => fsp.rm(join(sessionsDir, workspaceId, id), { recursive: true })),
+        );
+        removing = Promise.all(removedIds.map((id) => store.remove(id)));
+        const duringDelete = (await store.listRecent(query)).items.map((session) => session.id);
+        const expectedDuringDelete = { startup: ['kept'], ready: expect.arrayContaining(['kept']) };
+        expect(duringDelete).toEqual(expectedDuringDelete[state]);
+      } finally {
+        releasePublish.resolve();
+        await Promise.all([projecting, removing]);
+      }
+
+      expect(store.status().state).toBe('ready');
+      expect((await store.listRecent(query)).items.map((session) => session.id)).toEqual(['kept']);
+      await expect(Promise.all(removedIds.map((id) => store.get(id)))).resolves.toEqual([
+        undefined,
+        undefined,
+      ]);
+      await expect(store.count(query)).resolves.toBe(1);
+    },
+  );
+
+  it('keeps a deleted session unlisted after a concurrent reconciliation', async () => {
+    await seedSession('kept', { createdAt: 1, updatedAt: 2 });
+    await seedSession('removed', { createdAt: 2, updatedAt: 3 });
+    const storage = new FileStorageService(homeDir);
+    const store = build(storage);
+    await store.prepare();
+    store.stopReconcileLoop();
+    await seedSession('removed', { createdAt: 2, updatedAt: 4 });
+    await markSessionDirty(storage, 'sessions', 'removed');
+
+    const reconcilingBatch = deferred<readonly WriteOp[]>();
+    const releaseBatch = deferred();
+    const batch = queryStore.batch.bind(queryStore);
+    vi.spyOn(queryStore, 'batch').mockImplementationOnce(async (ops) => {
+      reconcilingBatch.resolve(ops);
+      await releaseBatch.promise;
+      return batch(ops);
+    });
+
+    const reconciling = store.reconcileNow();
+    const query = { workspaceIds: [workspaceId] };
+    let removing: Promise<void> | undefined;
+    try {
+      expect(await reconcilingBatch.promise).toEqual(
+        expect.arrayContaining([expect.objectContaining({ kind: 'put', key: 'removed' })]),
+      );
+      await fsp.rm(join(sessionsDir, workspaceId, 'removed'), { recursive: true });
+      removing = store.remove('removed');
+      expect((await store.listRecent(query)).items.map((session) => session.id)).toContain('kept');
+    } finally {
+      releaseBatch.resolve();
+      await Promise.all([reconciling, removing]);
+    }
+
+    expect((await store.listRecent(query)).items.map((session) => session.id)).toEqual(['kept']);
+    await expect(store.get('removed')).resolves.toBeUndefined();
+    await expect(store.count(query)).resolves.toBe(1);
+  });
+
   it('remove waits out an in-flight mirror flush before deleting from the store', async () => {
     await seedSession('a', { createdAt: 1, updatedAt: 2 });
 
     let batchGate: Promise<void> | undefined;
     let releaseBatch: () => void = () => {};
     let notifyBatchEntered: (() => void) | undefined;
-    class GatedQueryStore extends MiniDbQueryStore {
+    class GatedQueryStore extends SqliteQueryStore {
       override async batch(ops: readonly WriteOp[]): Promise<void> {
         notifyBatchEntered?.();
         const gate = batchGate;
@@ -748,6 +1527,7 @@ describe('FileSessionIndex (read model)', () => {
     );
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -798,11 +1578,165 @@ describe('FileSessionIndex (read model)', () => {
     expect(await store.count({ workspaceIds: [workspaceId], includeArchived: true })).toBe(3);
   });
 
+  it('listRecent hides a session archived in the mirror queue before the flush lands', async () => {
+    await seedSession('a', { createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { createdAt: 2, updatedAt: 3 });
+    const store = build();
+    await store.prepare();
+
+    mirror.record(summary('a', { archived: true, updatedAt: 5 }));
+    const active = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(active.items.map((s) => s.id)).toEqual(['b']);
+    const everything = await store.listRecent({
+      workspaceIds: [workspaceId],
+      includeArchived: true,
+    });
+    expect(everything.items.map((s) => [s.id, s.archived])).toEqual([
+      ['a', true],
+      ['b', false],
+    ]);
+
+    await mirror.drain();
+    const settled = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(settled.items.map((s) => s.id)).toEqual(['b']);
+  });
+
+  it('pages past stored rows whose queued summary no longer matches the query', async () => {
+    for (let i = 1; i <= 4; i++) {
+      await seedSession(`s${i}`, { createdAt: i, updatedAt: i });
+    }
+    const store = build();
+    await store.prepare();
+
+    mirror.record(summary('s4', { archived: true, createdAt: 4, updatedAt: 5 }));
+    mirror.record(summary('s3', { archived: true, createdAt: 3, updatedAt: 6 }));
+    expect(await walkPages(store, { workspaceIds: [workspaceId] }, 1)).toEqual(['s2', 's1']);
+  });
+
+  it('lists around a mirror queue that cannot flush without handing its ids to the store', async () => {
+    const filters: unknown[] = [];
+    let failWrites = false;
+    class StalledQueryStore extends SqliteQueryStore {
+      override async batch(ops: readonly WriteOp[]): Promise<void> {
+        if (failWrites) throw new Error('disk full');
+        return super.batch(ops);
+      }
+
+      override async pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>> {
+        filters.push(query.filter);
+        return super.pageByColumn<T>(collection, query);
+      }
+    }
+    overrideScopedService(
+      LifecycleScope.App,
+      IQueryStore,
+      StalledQueryStore,
+      ScopeActivation.OnDemand,
+      'storage',
+    );
+    const ids = Array.from({ length: 40 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
+    for (const [i, id] of ids.entries()) {
+      await seedSession(id, { createdAt: i + 1, updatedAt: i + 1 });
+    }
+    const store = build();
+    await store.prepare();
+    store.stopReconcileLoop();
+
+    failWrites = true;
+    for (const [i, id] of ids.slice(20).entries()) {
+      mirror.record(summary(id, { archived: true, createdAt: 21 + i, updatedAt: 100 + i }));
+    }
+    await mirror.drain();
+    expect(mirror.pending()).toHaveLength(20);
+
+    const active = ids.slice(0, 20).toReversed();
+    expect(await walkPages(store, { workspaceIds: [workspaceId] }, 3)).toEqual(active);
+    const unbounded = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(unbounded.items.map((s) => s.id)).toEqual(active);
+    expect(filters.length).toBeGreaterThan(0);
+    expect(filters.filter((filter) => JSON.stringify(filter).includes('$nin'))).toEqual([]);
+  });
+
+  it('drops a child session archived in the mirror queue from childOf listings', async () => {
+    const custom = { parent_session_id: 'parent', child_session_kind: 'child' };
+    await seedSession('child-a', { createdAt: 2, updatedAt: 9, custom });
+    await seedSession('child-b', { createdAt: 3, updatedAt: 8, custom });
+    const store = build();
+    await store.prepare();
+
+    mirror.record(summary('child-a', { archived: true, createdAt: 2, updatedAt: 10, custom }));
+    const page = await store.listRecent({ childOf: 'parent' });
+    expect(page.items.map((s) => s.id)).toEqual(['child-b']);
+  });
+
+  it('pages same-millisecond ties around stored rows the mirror queue superseded', async () => {
+    const specs: [string, number][] = [
+      ['a', 100],
+      ['b', 100],
+      ['c', 100],
+      ['d', 100],
+      ['e', 100],
+      ['f', 90],
+    ];
+    for (const [id, updatedAt] of specs) {
+      await seedSession(id, { createdAt: updatedAt - 1, updatedAt });
+    }
+    const store = build();
+    await store.prepare();
+
+    mirror.record(summary('b', { archived: true, createdAt: 99, updatedAt: 120 }));
+    mirror.record(summary('d', { archived: true, createdAt: 99, updatedAt: 121 }));
+    const visible = specs
+      .filter(([id]) => id !== 'b' && id !== 'd')
+      .map(([id, updatedAt]) => summary(id, { updatedAt }));
+    expect(await walkPages(store, { workspaceIds: [workspaceId] }, 2)).toEqual(canonicalIds(visible));
+  });
+
+  it('widens a page fetch only when stale rows of queued sessions fall inside it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const limits: number[] = [];
+      class LimitRecordingQueryStore extends SqliteQueryStore {
+        override async pageByColumn<T>(collection: string, query: ColumnPageQuery): Promise<Page<T>> {
+          limits.push(query.limit ?? Number.POSITIVE_INFINITY);
+          return super.pageByColumn<T>(collection, query);
+        }
+      }
+      overrideScopedService(
+        LifecycleScope.App,
+        IQueryStore,
+        LimitRecordingQueryStore,
+        ScopeActivation.OnDemand,
+        'storage',
+      );
+      for (let i = 1; i <= 10; i++) {
+        await seedSession(`s${String(i).padStart(2, '0')}`, { createdAt: i, updatedAt: i });
+      }
+      const store = build();
+      await store.prepare();
+
+      mirror.record(summary('s01', { archived: true, createdAt: 1, updatedAt: 50 }));
+      limits.length = 0;
+      const untouched = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
+      expect(untouched.items.map((s) => s.id)).toEqual(['s10', 's09', 's08']);
+      expect(limits[0]).toBe(4);
+      expect(limits).not.toContain(4 + 1);
+
+      mirror.record(summary('s09', { archived: true, createdAt: 9, updatedAt: 51 }));
+      limits.length = 0;
+      const widened = await store.listRecent({ workspaceIds: [workspaceId], limit: 3 });
+      expect(widened.items.map((s) => s.id)).toEqual(['s10', 's08', 's07']);
+      expect(limits.slice(0, 2)).toEqual([4, 4 + 2]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a crashed or rebuilt mid-flight projection falls back to disk and recovers on retry', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
-    class FlakyQueryStore extends MiniDbQueryStore {
+    class FlakyQueryStore extends SqliteQueryStore {
       failNextBatch = false;
       failure: Error = new Error('injected projection crash');
       override async batch(ops: readonly WriteOp[]): Promise<void> {
@@ -822,6 +1756,7 @@ describe('FileSessionIndex (read model)', () => {
     );
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -854,19 +1789,32 @@ describe('FileSessionIndex (read model)', () => {
     const warm = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(warm.items.map((s) => s.id)).toEqual(['b', 'a']);
 
-    const internal = queryStore as unknown as { dbPromise: Promise<{ batch: unknown }> };
+    const internal = queryStore as unknown as { dbPromise: Promise<DatabaseSync> };
     const db = await internal.dbPromise;
-    db.batch = () =>
-      Promise.reject(Object.assign(new Error('poisoned'), { code: 'WAL_POISONED' }));
+    const prepare = db.prepare.bind(db);
+    (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+      if (sql.includes('INSERT INTO session_summary')) {
+        throw Object.assign(new Error('unconfirmed corrupt'), { code: 'ERR_SQLITE_ERROR', errcode: 11 });
+      }
+      return prepare(sql);
+    };
     await store.reprojectNow();
-    expect(store.status().state).toBe('degraded');
-    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toBeUndefined();
+    expect(store.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 1 });
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1 });
 
-    const rebuilt = await store.prepare();
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+    await fsp.writeFile(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), 'corrupt header bytes');
+
+    const restarted = build();
+    expect((await restarted.prepare()).state).toBe('degraded');
+    const rebuilt = await restarted.prepare();
     expect(rebuilt.state).toBe('ready');
-    const after = await store.listRecent({ workspaceIds: [workspaceId] });
+    const after = await restarted.listRecent({ workspaceIds: [workspaceId] });
     expect(after.items.map((s) => s.id)).toEqual(['b', 'a']);
-    expect(await store.count({ workspaceIds: [workspaceId] })).toBe(2);
+    expect(await restarted.count({ workspaceIds: [workspaceId] })).toBe(2);
   });
 
   it('a crashed re-projection keeps readers on the previous generation', async () => {
@@ -874,7 +1822,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('b', { createdAt: 2, updatedAt: 2 });
     await seedSession('c', { createdAt: 3, updatedAt: 1 });
 
-    class FlakyQueryStore extends MiniDbQueryStore {
+    class FlakyQueryStore extends SqliteQueryStore {
       failNextBatch = false;
       override async batch(ops: readonly WriteOp[]): Promise<void> {
         if (this.failNextBatch) {
@@ -893,6 +1841,7 @@ describe('FileSessionIndex (read model)', () => {
     );
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -931,11 +1880,13 @@ describe('FileSessionIndex (read model)', () => {
     await first.prepare();
     expect(first.status().state).toBe('ready');
 
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.rm(join(homeDir, 'cache', 'query-store'), { recursive: true, force: true });
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
 
     const second = build();
     const fallback = await second.listRecent({ workspaceIds: [workspaceId] });
@@ -983,6 +1934,7 @@ describe('FileSessionIndex (read model)', () => {
     const fileStorage = new FileStorageService(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1017,7 +1969,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
-    class GatedQueryStore extends MiniDbQueryStore {
+    class GatedQueryStore extends SqliteQueryStore {
       private gate: Promise<void> | undefined;
       private openGate: (() => void) | undefined;
       hold(): void {
@@ -1043,6 +1995,7 @@ describe('FileSessionIndex (read model)', () => {
     );
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1060,6 +2013,7 @@ describe('FileSessionIndex (read model)', () => {
     (queryStore as GatedQueryStore).hold();
     const preparing = store.prepare();
     expect(store.status().state).toBe('preparing');
+    expect(await store.prepare({ deadlineMs: 20 })).toMatchObject({ state: 'preparing' });
 
     const page = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(page.items.map((s) => s.id)).toEqual(['b', 'a']);
@@ -1079,6 +2033,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
     class GatedDocs extends JsonAtomicDocumentStore {
+      gets = 0;
       private gate: Promise<void> | undefined;
       private openGate: (() => void) | undefined;
       private markFirstGet: (() => void) | undefined;
@@ -1094,6 +2049,7 @@ describe('FileSessionIndex (read model)', () => {
         this.openGate?.();
       }
       override async get<T>(scope: string, key: string): Promise<T | undefined> {
+        this.gets += 1;
         this.markFirstGet?.();
         await this.gate;
         return super.get<T>(scope, key);
@@ -1102,6 +2058,7 @@ describe('FileSessionIndex (read model)', () => {
     const fileStorage = new FileStorageService(homeDir);
     const docs = new GatedDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1130,9 +2087,11 @@ describe('FileSessionIndex (read model)', () => {
     for (const page of [firstPage, secondPage]) {
       expect(page.items.map((s) => s.id)).toEqual(['c', 'b']);
     }
+    expect(docs.gets).toBeLessThanOrEqual(6);
 
     const status = await store.prepare();
     expect(status.state).toBe('ready');
+    expect(docs.gets).toBeLessThanOrEqual(6);
     await mirror.drain();
     const warm = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(warm.items.map((s) => s.id)).toEqual(['c', 'b']);
@@ -1140,11 +2099,11 @@ describe('FileSessionIndex (read model)', () => {
     expect(all.items.map((s) => s.id)).toEqual(['a', 'c', 'b']);
   });
 
-  it('never serves a settled shared scan to a fallback read', async () => {
+  it('serves fresh authoritative files to fallback reads while reusing cached session entries', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
 
-    class GatedQueryStore extends MiniDbQueryStore {
+    class GatedQueryStore extends SqliteQueryStore {
       private gate: Promise<void> | undefined;
       private openGate: (() => void) | undefined;
       hold(): void {
@@ -1168,6 +2127,17 @@ describe('FileSessionIndex (read model)', () => {
         return super.get<T>(scope, key);
       }
     }
+    class CountingStorage extends FileStorageService {
+      stateFileStats = 0;
+      override async mtime(scope: string, key: string): Promise<number | undefined> {
+        if (key === 'state.json') this.stateFileStats += 1;
+        return super.mtime(scope, key);
+      }
+      override async size(scope: string, key: string): Promise<number | undefined> {
+        if (key === 'state.json') this.stateFileStats += 1;
+        return super.size(scope, key);
+      }
+    }
     overrideScopedService(
       LifecycleScope.App,
       IQueryStore,
@@ -1175,9 +2145,10 @@ describe('FileSessionIndex (read model)', () => {
       ScopeActivation.OnDemand,
       'storage',
     );
-    const fileStorage = new FileStorageService(homeDir);
+    const fileStorage = new CountingStorage(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1197,22 +2168,34 @@ describe('FileSessionIndex (read model)', () => {
     const first = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(first.items.map((s) => s.id)).toEqual(['b', 'a']);
     expect(docs.gets).toBe(4);
+    const statsAfterFirstScan = fileStorage.stateFileStats;
+    expect(statsAfterFirstScan).toBeGreaterThan(0);
+
+    const repeat = await store.listRecent({ workspaceIds: [workspaceId], limit: 1 });
+    expect(repeat.items.map((s) => s.id)).toEqual(['b']);
+    expect(repeat.nextCursor).toBe('b');
+    const nextPage = await store.listRecent({ workspaceIds: [workspaceId], limit: 1, before: repeat.nextCursor });
+    expect(nextPage.items.map((s) => s.id)).toEqual(['a']);
+    expect(await store.count({ workspaceIds: [workspaceId] })).toBe(2);
+    expect(docs.gets).toBe(4);
+    expect(fileStorage.stateFileStats).toBe(statsAfterFirstScan);
 
     await seedSession('c', { title: 'c', createdAt: 3, updatedAt: 4 });
     const second = await store.listRecent({ workspaceIds: [workspaceId] });
     expect(second.items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
-    expect(docs.gets).toBe(10);
+    expect(docs.gets).toBe(6);
+    expect(fileStorage.stateFileStats).toBeGreaterThan(statsAfterFirstScan);
 
     (queryStore as GatedQueryStore).release();
     const status = await preparing;
     expect(status).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
-    expect(docs.gets).toBe(10);
+    expect(docs.gets).toBe(6);
   });
 
   it('status() walks the read-model lifecycle and stays diagnosable through degradation', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
 
-    class GatedFlakyQueryStore extends MiniDbQueryStore {
+    class GatedFlakyQueryStore extends SqliteQueryStore {
       private gate: Promise<void> | undefined;
       private openGate: (() => void) | undefined;
       failNextBatch = false;
@@ -1246,6 +2229,7 @@ describe('FileSessionIndex (read model)', () => {
     );
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, new JsonAtomicDocumentStore(fileStorage)),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1272,11 +2256,13 @@ describe('FileSessionIndex (read model)', () => {
     await store.reprojectNow();
     expect(store.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
 
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
-    await fsp.rm(join(homeDir, 'cache', 'query-store'), { recursive: true, force: true });
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
 
     const second = build();
     (queryStore as GatedFlakyQueryStore).failNextBatch = true;
@@ -1299,7 +2285,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(first.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
     const published = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
     expect(published).toMatchObject({ seq: 1, sourceSessionCount: 3 });
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -1314,6 +2300,7 @@ describe('FileSessionIndex (read model)', () => {
     const fileStorage = new FileStorageService(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1336,6 +2323,108 @@ describe('FileSessionIndex (read model)', () => {
     expect(docs.gets).toBe(0);
   });
 
+  it('re-projects summaries indexed before environment bindings were recorded', async () => {
+    await seedSession('remote', {
+      createdAt: 1,
+      updatedAt: 2,
+      environmentId: 'dev-box',
+      environmentCwd: '/remote/project',
+    });
+
+    const first = build();
+    await first.prepare();
+    const manifest = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+    expect(manifest).toBeDefined();
+    const legacy = { id: 'remote', workspaceId, createdAt: 1, updatedAt: 2, archived: false };
+    await queryStore.batch([
+      {
+        kind: 'put',
+        collection: SESSION_COLLECTION,
+        key: 'remote',
+        value: legacy,
+      },
+    ]);
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { ...manifest!, schemaVersion: 2 });
+    const scanCachePath = join(sessionsDir, '.index-cache', 'scan.json');
+    const scanCache = JSON.parse(await fsp.readFile(scanCachePath, 'utf8')) as {
+      sessions: Record<string, Record<string, unknown>>;
+    };
+    await fsp.writeFile(
+      scanCachePath,
+      JSON.stringify({ version: 1, sessions: { remote: { ...scanCache.sessions['remote'], summary: legacy } } }),
+    );
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    const second = build();
+    await second.prepare();
+    const page = await second.listRecent({ workspaceIds: [workspaceId] });
+    expect(page.items).toMatchObject([
+      { id: 'remote', environmentId: 'dev-box', environmentCwd: '/remote/project' },
+    ]);
+  });
+
+  it('reports the directories of rows an older version indexed with Windows backslashes in forward-slash form', async () => {
+    await seedSession('pinned', { createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    const legacy = {
+      id: 'pinned',
+      workspaceId,
+      cwd: 'C:\\repo\\app-fix',
+      environmentCwd: 'C:\\repo\\app-fix',
+      createdAt: 1,
+      updatedAt: 2,
+      archived: false,
+    };
+    await queryStore.batch([
+      {
+        kind: 'put',
+        collection: SESSION_COLLECTION,
+        key: 'pinned',
+        value: legacy,
+      },
+    ]);
+
+    expect(await store.get('pinned')).toMatchObject({ cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' });
+    expect((await store.listRecent({ workspaceIds: [workspaceId] })).items).toMatchObject([
+      { id: 'pinned', cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' },
+    ]);
+  });
+
+  it('reports the directories of sessions served from a scan cache written with Windows backslashes in forward-slash form', async () => {
+    await seedSession('pinned', { createdAt: 1, updatedAt: 2 });
+    const first = build();
+    await first.prepare();
+    const manifest = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { ...manifest!, schemaVersion: 2 });
+    const scanCachePath = join(sessionsDir, '.index-cache', 'scan.json');
+    const scanCache = JSON.parse(await fsp.readFile(scanCachePath, 'utf8')) as {
+      version: number;
+      sessions: Record<string, { summary: Record<string, unknown> }>;
+    };
+    const cached = scanCache.sessions['pinned']!;
+    await fsp.writeFile(
+      scanCachePath,
+      JSON.stringify({
+        ...scanCache,
+        sessions: { pinned: { ...cached, summary: { ...cached.summary, cwd: 'C:\\repo\\app-fix', environmentCwd: 'C:\\repo\\app-fix' } } },
+      }),
+    );
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    const second = build();
+    await second.prepare();
+    expect((await second.listRecent({ workspaceIds: [workspaceId] })).items).toMatchObject([
+      { id: 'pinned', cwd: 'C:/repo/app-fix', environmentCwd: 'C:/repo/app-fix' },
+    ]);
+  });
+
   it('reconciles the current generation on the next startup when the session directories changed externally', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
@@ -1343,7 +2432,7 @@ describe('FileSessionIndex (read model)', () => {
     const first = build();
     await first.prepare();
     expect(first.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
-    disposeHost?.();
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
@@ -1365,19 +2454,33 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('d', { title: 'd', createdAt: 4, updatedAt: 5 });
     const third = build();
     expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1 });
-    const internal = queryStore as unknown as { dbPromise: Promise<{ batch: unknown }> };
+    const internal = queryStore as unknown as { dbPromise: Promise<DatabaseSync> };
     const db = await internal.dbPromise;
-    db.batch = () =>
-      Promise.reject(Object.assign(new Error('poisoned'), { code: 'WAL_POISONED' }));
-    const degraded = await third.prepare();
-    expect(degraded.state).toBe('degraded');
-    expect(degraded.reason).toBe('prepare failed');
+    const prepare = db.prepare.bind(db);
+    (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+      if (sql.includes('INSERT INTO session_summary')) {
+        throw Object.assign(new Error('disk full'), { code: 'ERR_SQLITE_ERROR', errcode: 13 });
+      }
+      return prepare(sql);
+    };
+    const served = await third.prepare();
+    expect(served).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
+    expect((await third.listRecent({ workspaceIds: [workspaceId] })).items.map((s) => s.id)).toEqual(['c', 'b', 'a']);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1 });
 
-    const recovered = await third.prepare();
-    expect(recovered.state).toBe('ready');
+    (db as unknown as { prepare: unknown }).prepare = prepare;
+    await third.reconcileNow();
     const republished = await third.listRecent({ workspaceIds: [workspaceId] });
     expect(republished.items.map((s) => s.id)).toEqual(['d', 'c', 'b', 'a']);
   });
+
+  let workspaceMtimeBump = 0;
+
+  async function bumpWorkspaceMtime(): Promise<void> {
+    workspaceMtimeBump += 10_000;
+    const next = new Date(Date.now() + workspaceMtimeBump);
+    await fsp.utimes(join(sessionsDir, workspaceId), next, next);
+  }
 
   it('the periodic tick skips reconciliation while the session directories are unchanged', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
@@ -1398,10 +2501,12 @@ describe('FileSessionIndex (read model)', () => {
     expect(reconciles).toBe(0);
 
     await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(1);
 
     await fsp.rm(join(sessionsDir, workspaceId, 'b'), { recursive: true, force: true });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(2);
     const remaining = await store.listRecent({ workspaceIds: [workspaceId] });
@@ -1411,6 +2516,7 @@ describe('FileSessionIndex (read model)', () => {
     expect(reconciles).toBe(2);
 
     await fsp.mkdir(join(sessionsDir, workspaceId, 'ghost'), { recursive: true });
+    await bumpWorkspaceMtime();
     await internals.tick();
     expect(reconciles).toBe(3);
     const withoutGhost = await store.listRecent({ workspaceIds: [workspaceId] });
@@ -1432,22 +2538,108 @@ describe('FileSessionIndex (read model)', () => {
     expect(reconciles).toBe(4);
   });
 
-  it('re-projects when the published checkpoint predates the current schema version', async () => {
+  it('the periodic tick compares workspace directory mtimes instead of enumerating sessions', async () => {
     await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    const fileStorage = new CountingStorage(homeDir);
+    const store = build(fileStorage);
+    await store.prepare();
+    const internals = store as unknown as {
+      projector: { reconcile(generation: number): Promise<unknown> };
+      tick(): Promise<void>;
+    };
+    let reconciles = 0;
+    const original = internals.projector.reconcile.bind(internals.projector);
+    internals.projector.reconcile = async (generation: number) => {
+      reconciles += 1;
+      return original(generation);
+    };
 
-    const first = build();
-    await first.prepare();
-    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, { seq: 1 });
-    disposeHost?.();
+    fileStorage.listCalls = 0;
+    await internals.tick();
+    expect(reconciles).toBe(0);
+    expect(fileStorage.listCalls).toBe(2);
+
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    await bumpWorkspaceMtime();
+    await internals.tick();
+    expect(reconciles).toBe(1);
+    const page = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(page.items.map((s) => s.id)).toEqual(['b', 'a']);
+
+    await fsp.rm(join(sessionsDir, workspaceId, 'b'), { recursive: true, force: true });
+    await bumpWorkspaceMtime();
+    await internals.tick();
+    expect(reconciles).toBe(2);
+    const remaining = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(remaining.items.map((s) => s.id)).toEqual(['a']);
+
+    fileStorage.listCalls = 0;
+    await internals.tick();
+    expect(reconciles).toBe(2);
+    expect(fileStorage.listCalls).toBe(2);
+  });
+
+  it('serves files without re-projecting when the published schema version differs', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+
+    const newerVersion = SESSION_INDEX_SCHEMA_VERSION + 1;
+    const store = build();
+    await queryStore.setCheckpoint(SESSION_INDEX_MANIFEST, {
+      seq: 4,
+      schemaVersion: newerVersion,
+      sourceSessionCount: 2,
+    });
+    const projector = (
+      store as unknown as { projector: { project: (generation: number) => Promise<unknown> } }
+    ).projector;
+    let projections = 0;
+    const project = projector.project.bind(projector);
+    projector.project = (generation: number) => {
+      projections += 1;
+      return project(generation);
+    };
+
+    const status = await store.prepare();
+    expect(status).toEqual({
+      state: 'degraded',
+      reason: 'schema mismatch',
+      degradedCount: 1,
+    });
+    expect(projections).toBe(0);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      seq: 4,
+      schemaVersion: newerVersion,
+    });
+
+    const first = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(first.items.map((s) => s.id)).toEqual(['b', 'a']);
+    const second = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(second.items.map((s) => s.id)).toEqual(['b', 'a']);
+    expect(projections).toBe(0);
+    expect(store.status()).toEqual(status);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      seq: 4,
+      schemaVersion: newerVersion,
+    });
+
+    await disposeHost?.();
     disposeHost = undefined;
     await drainSessionIndexMirror();
     await drainQueryStoreDisposals();
+    const db = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE));
+    db
+      .prepare("UPDATE query_documents SET value = ? WHERE collection = '__checkpoint__' AND key = 'sessionIndex'")
+      .run(JSON.stringify({ seq: 4, schemaVersion: SESSION_INDEX_SCHEMA_VERSION - 1, sourceSessionCount: 2 }));
+    db.close();
 
-    const second = build();
-    const status = await second.prepare();
-    expect(status).toEqual({ state: 'ready', generation: 2, degradedCount: 0 });
-    const page = await second.listRecent({ workspaceIds: [workspaceId] });
-    expect(page.items.map((s) => s.id)).toEqual(['a']);
+    const upgraded = build();
+    expect(await upgraded.prepare()).toEqual({ state: 'ready', generation: 5, degradedCount: 0 });
+    expect((await upgraded.listRecent({ workspaceIds: [workspaceId] })).items.map((s) => s.id)).toEqual(['b', 'a']);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      seq: 5,
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
   });
 
   it('reconciliation reads only the journaled sessions and refreshes the checkpoint', async () => {
@@ -1465,6 +2657,7 @@ describe('FileSessionIndex (read model)', () => {
     const fileStorage = new FileStorageService(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1493,8 +2686,105 @@ describe('FileSessionIndex (read model)', () => {
       items: [{ id: 'a' }, { id: 'c' }, { id: 'b' }],
     });
     const refreshed = await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
-    expect(refreshed).toMatchObject({ seq: 1, sourceSessionCount: 3, schemaVersion: 2 });
+    expect(refreshed).toMatchObject({ seq: 1, sourceSessionCount: 3, schemaVersion: SESSION_INDEX_SCHEMA_VERSION });
     expect(await fsp.readdir(join(sessionsDir, '.index-dirty'))).toEqual([]);
+  });
+
+  it('re-projection only re-reads new or changed state.json files', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    await seedSession('c', { title: 'c', createdAt: 3, updatedAt: 4 });
+
+    class CountingDocs extends JsonAtomicDocumentStore {
+      gets = 0;
+      override async get<T>(scope: string, key: string): Promise<T | undefined> {
+        this.gets += 1;
+        return super.get<T>(scope, key);
+      }
+    }
+    const fileStorage = new FileStorageService(homeDir);
+    const docs = new CountingDocs(fileStorage);
+    const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
+      stubPair(IFileSystemStorageService, fileStorage),
+      stubPair(IAtomicDocumentStore, docs),
+      stubPair(IBootstrapService, stubBootstrap(homeDir)),
+      stubPair(ILogService, stubLog()),
+      stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+      stubPair(ITelemetryService, noopTelemetryService),
+    ]);
+    disposeHost = () => {
+      host.dispose();
+    };
+    queryStore = host.app.accessor.get(IQueryStore);
+    mirror = host.app.accessor.get(ISessionIndexMirror);
+    const store = host.app.accessor.get(ISessionIndex) as FileSessionIndex;
+
+    await store.prepare();
+    expect(docs.gets).toBe(6);
+    docs.gets = 0;
+
+    await seedSession('b', { title: 'b2', createdAt: 2, updatedAt: 5 });
+    await seedSession('d', { title: 'd', createdAt: 4, updatedAt: 6 });
+    await fsp.rm(join(sessionsDir, workspaceId, 'c'), { recursive: true, force: true });
+    await store.reprojectNow();
+
+    expect(docs.gets).toBe(4);
+    const page = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(page.items.map((s) => s.id)).toEqual(['d', 'b', 'a']);
+    expect(page.items[1]?.title).toBe('b2');
+    expect(await store.count({ workspaceIds: [workspaceId] })).toBe(3);
+  });
+
+  it('a cold restart with a persisted scan cache re-projects without reading any state.json', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 3 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 2 });
+
+    class CountingDocs extends JsonAtomicDocumentStore {
+      gets = 0;
+      override async get<T>(scope: string, key: string): Promise<T | undefined> {
+        this.gets += 1;
+        return super.get<T>(scope, key);
+      }
+    }
+    const buildWithDocs = (): { store: FileSessionIndex; docs: CountingDocs } => {
+      const fileStorage = new FileStorageService(homeDir);
+      const docs = new CountingDocs(fileStorage);
+      const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
+        stubPair(IFileSystemStorageService, fileStorage),
+        stubPair(IAtomicDocumentStore, docs),
+        stubPair(IBootstrapService, stubBootstrap(homeDir)),
+        stubPair(ILogService, stubLog()),
+        stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
+        stubPair(ITelemetryService, noopTelemetryService),
+      ]);
+      disposeHost = () => {
+        host.dispose();
+      };
+      queryStore = host.app.accessor.get(IQueryStore);
+      mirror = host.app.accessor.get(ISessionIndexMirror);
+      return { store: host.app.accessor.get(ISessionIndex) as FileSessionIndex, docs };
+    };
+
+    const first = buildWithDocs();
+    await first.store.prepare();
+    expect(first.docs.gets).toBe(4);
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+    await fsp.rm(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { recursive: true, force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-wal`), { force: true });
+    await fsp.rm(join(homeDir, 'database', `${SESSION_INDEX_STORE_FILE}-shm`), { force: true });
+
+    const second = buildWithDocs();
+    const status = await second.store.prepare();
+    expect(status.state).toBe('ready');
+    expect(second.docs.gets).toBe(0);
+    const page = await second.store.listRecent({ workspaceIds: [workspaceId] });
+    expect(page.items.map((s) => s.id)).toEqual(['a', 'b']);
+    expect(await second.store.count({ workspaceIds: [workspaceId] })).toBe(2);
   });
 
   it('the resume-startup sequence pays one scan: point lookup, projection, then warm lists', async () => {
@@ -1512,6 +2802,7 @@ describe('FileSessionIndex (read model)', () => {
     const fileStorage = new FileStorageService(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
+      stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
       stubPair(IFileSystemStorageService, fileStorage),
       stubPair(IAtomicDocumentStore, docs),
       stubPair(IBootstrapService, stubBootstrap(homeDir)),
@@ -1535,6 +2826,31 @@ describe('FileSessionIndex (read model)', () => {
     expect(docs.gets).toBe(8);
   });
 
+  it('rebuilds the index under database/ with a schema-versioned filename and leaves a legacy cache/session-index-v1.sqlite untouched', async () => {
+    expect(SESSION_INDEX_STORE_FILE).toBe(`session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`);
+    await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
+    const legacyFile = join(homeDir, 'cache', 'session-index-v1.sqlite');
+    await fsp.mkdir(join(homeDir, 'cache'), { recursive: true });
+    await fsp.writeFile(legacyFile, 'legacy-session-index-sentinel');
+    await fsp.writeFile(`${legacyFile}-wal`, 'legacy-session-index-wal-sentinel');
+
+    const store = build();
+    expect(await store.prepare()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
+    const listed = await store.listRecent({ workspaceIds: [workspaceId] });
+    expect(listed.items.map((s) => s.id)).toEqual(['b', 'a']);
+
+    const db = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { readOnly: true });
+    try {
+      expect(db.prepare('SELECT count(*) AS n FROM session_summary').get()).toMatchObject({ n: 2 });
+    } finally {
+      db.close();
+    }
+    expect(await fsp.readFile(legacyFile, 'utf8')).toBe('legacy-session-index-sentinel');
+    expect(await fsp.readFile(`${legacyFile}-wal`, 'utf8')).toBe('legacy-session-index-wal-sentinel');
+    await expect(fsp.access(`${legacyFile}-shm`)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('the session query-store carries no full-text index artifacts', async () => {
     await seedSession('a', { title: 'alpha', createdAt: 1, updatedAt: 2 });
     await seedSession('b', { title: 'beta', createdAt: 2, updatedAt: 3 });
@@ -1545,13 +2861,19 @@ describe('FileSessionIndex (read model)', () => {
     await mirror.drain();
     expect(await store.count({ workspaceIds: [workspaceId] })).toBe(3);
 
-    const storeDir = join(homeDir, 'cache', 'query-store');
-    const entries = await fsp.readdir(storeDir, { recursive: true, withFileTypes: true });
-    const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
-    expect(files.length).toBeGreaterThan(0);
-    expect(files.filter((name) => name === 'db.textindexes.json')).toEqual([]);
-    expect(files.filter((name) => /^db\.text-.*\.postings$/.test(name))).toEqual([]);
-    expect(files.filter((name) => /^text-.*\.(dictionary|postings|docs)$/.test(name))).toEqual([]);
+    const storeFile = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
+    expect((await fsp.stat(storeFile)).isFile()).toBe(true);
+    await expect(fsp.access(join(homeDir, 'cache', 'query-store'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fsp.access(join(homeDir, 'cache', 'query-store.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' });
+    const db = new DatabaseSync(storeFile, { readOnly: true });
+    try {
+      const artifacts = db
+        .prepare("SELECT name FROM sqlite_master WHERE name LIKE '%fts%' OR name LIKE '%text%'")
+        .all();
+      expect(artifacts).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 
   const baseline = { retry: 1, timeout: 120_000 };
@@ -1570,7 +2892,7 @@ describe('FileSessionIndex (read model)', () => {
     await seedSession('seed', { createdAt: 0, updatedAt: 0 });
     await store.prepare();
     store.stopReconcileLoop();
-    const collection = sessionCollection(1);
+    const collection = SESSION_COLLECTION;
 
     const seedRows = async (from: number, to: number): Promise<void> => {
       for (let start = from; start < to; start += 5_000) {
@@ -1580,11 +2902,7 @@ describe('FileSessionIndex (read model)', () => {
             kind: 'put' as const,
             collection,
             key: `s${i}`,
-            value: {
-              ...summary(`s${i}`, { title: `session ${i}`, createdAt: i, updatedAt: i + 1 }),
-              [recencyColumn(1)]: i + 1,
-            },
-            columns: { [recencyColumn(1)]: i + 1 },
+            value: summary(`s${i}`, { title: `session ${i}`, createdAt: i, updatedAt: i + 1 }),
           });
         }
         await queryStore.batch(ops);
@@ -1648,7 +2966,8 @@ describe('FileSessionIndex (read model)', () => {
       expect(sessionRows(measured.ops.list.counts)).toBeLessThanOrEqual(2 * (LIST_LIMIT + 1));
       expect(measured.ops.get.counts[`get:${collection}`]).toEqual({ calls: 1, rows: 1 });
       expect(sessionOps(measured.ops.get.counts)).toEqual([`get:${collection}`]);
-      expect(sessionOps(measured.ops.count.counts)).toEqual([]);
+      expect(measured.ops.count.counts[`count:${collection}`]).toEqual({ calls: 6, rows: 0 });
+      expect(sessionOps(measured.ops.count.counts)).toEqual([`count:${collection}`]);
     }
     expect(at10k.ops).toEqual(at1k.ops);
     expect(at50k.ops).toEqual(at1k.ops);

@@ -1,5 +1,7 @@
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import type { AgentTaskInfo } from '#/agent/task/task';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
+import type { TurnEndReason } from '#/agent/loop/turnEvents';
 import type { AgentConfigData, AgentConfigUpdateData } from '#/agent/profile/profile';
 import type { AgentContextData, ContextMessage } from '#/agent/contextMemory/types';
 import type { GoalChange, GoalSnapshot } from '#/features/goal/types';
@@ -7,7 +9,7 @@ import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/per
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PlanData } from '#/features/plan/plan';
 import type { ToolInfo } from '#/tool/toolContract';
-import type { UsageStatus } from '#/agent/usage/usage';
+import type { UsageStatus } from '#/features/usage/agent/usage';
 import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
 
 export type JsonPrimitive = string | number | boolean | null;
@@ -30,7 +32,7 @@ export interface SessionSummary {
 type AgentType = 'main' | 'sub';
 
 export type AgentReplayRecordPayload =
-  | { type: 'message'; message: ContextMessage }
+  | { type: 'message'; message: ContextMessage; turnId?: number }
   | { type: 'compaction'; result?: CompactionResult | 'cancelled'; instruction?: string }
   | {
       type: 'goal_updated';
@@ -40,7 +42,8 @@ export type AgentReplayRecordPayload =
   | { type: 'plan_updated'; enabled: boolean }
   | { type: 'config_updated'; config: AgentConfigUpdateData }
   | { type: 'permission_updated'; mode: PermissionMode }
-  | { type: 'approval_result'; record: PermissionApprovalResultRecord };
+  | { type: 'approval_result'; record: PermissionApprovalResultRecord }
+  | { type: 'turn_ended'; turnId: number; reason: TurnEndReason; error?: KimiErrorPayload };
 
 export type AgentReplayRecord = { readonly time: number } & AgentReplayRecordPayload;
 

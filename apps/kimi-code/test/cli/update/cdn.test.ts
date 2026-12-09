@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fetchLatestFromCdn, fetchLatestVersionFromCdn } from '#/cli/update/cdn';
-import { kimiCodeCdnLatestJsonUrl, kimiCodeCdnLatestUrl } from '#/constant/app';
+import { fetchChannelFeed, fetchLatestFromCdn, fetchLatestVersionFromCdn } from '#/cli/update/cdn';
+import {
+  kimiCodeCdnCanaryChannelUrl,
+  kimiCodeCdnStableChannelUrl,
+  kimiCodeCdnLatestJsonUrl,
+  kimiCodeCdnLatestUrl,
+} from '#/constant/app';
 
 function mockFetchOk(body: string): typeof fetch {
   return vi.fn(async () => ({
@@ -21,7 +26,6 @@ function mockFetchStatus(status: number): typeof fetch {
 
 type Route = { readonly status?: number; readonly body?: string } | Error;
 
-/** URL-routed fetch mock: unrouted URLs return 404. */
 function mockRoutedFetch(routes: Record<string, Route>): typeof fetch {
   return vi.fn(async (input: string | URL) => {
     const route = routes[String(input)];
@@ -257,5 +261,140 @@ describe('fetchLatestFromCdn', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+function pointerBody(version: string): string {
+  return JSON.stringify({
+    schemaVersion: 1,
+    version,
+    publishedAt: '2026-10-26T01:00:00.000Z',
+    rollout: [],
+  });
+}
+
+describe('fetchChannelFeed', () => {
+  it('reads only the latest feed on the latest channel', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnLatestJsonUrl()]: { body: MANIFEST_BODY },
+      [kimiCodeCdnCanaryChannelUrl()]: { body: pointerBody('2.0.0-canary.20261026010000-0123456') },
+    });
+
+    await expect(fetchChannelFeed('latest', fetchImpl)).resolves.toMatchObject({
+      channel: 'latest',
+      latest: '2.0.0',
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnLatestJsonUrl(), expect.anything());
+  });
+
+  it('reads only canary even when latest has a higher version', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnLatestJsonUrl()]: { body: MANIFEST_BODY },
+      [kimiCodeCdnCanaryChannelUrl()]: { body: pointerBody('2.0.0-canary.20261026010000-0123456') },
+    });
+
+    await expect(fetchChannelFeed('canary', fetchImpl)).resolves.toEqual({
+      channel: 'canary',
+      latest: '2.0.0-canary.20261026010000-0123456',
+      manifest: {
+        version: '2.0.0-canary.20261026010000-0123456',
+        publishedAt: '2026-10-26T01:00:00.000Z',
+        rollout: [],
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnCanaryChannelUrl(), expect.anything());
+  });
+
+  it('aborts a canary response whose body stalls after headers arrive', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchImpl = vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        text: async () => new Promise<string>(() => {}),
+      })) as unknown as typeof fetch;
+      const result = fetchChannelFeed('canary', fetchImpl, 10);
+      const outcome = Promise.race([
+        result.then(() => 'resolved', () => 'rejected'),
+        new Promise<string>((resolve) => {
+          setTimeout(() => {
+            resolve('pending');
+          }, 50);
+        }),
+      ]);
+
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(await outcome).toBe('rejected');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails without requesting latest when the canary pointer is unavailable', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnLatestJsonUrl()]: { body: MANIFEST_BODY },
+      [kimiCodeCdnCanaryChannelUrl()]: { status: 503 },
+    });
+
+    await expect(fetchChannelFeed('canary', fetchImpl)).rejects.toThrow(/HTTP 503/);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnCanaryChannelUrl(), expect.anything());
+  });
+
+  it('reads the stable manifest from /channels/stable.json without touching latest pointers', async () => {
+    const body = JSON.stringify({
+      version: '1.8.0',
+      publishedAt: '2026-06-12T00:00:00.000Z',
+      rollout: [
+        { percent: 5, delaySeconds: 0 },
+        { percent: 95, delaySeconds: 259_200 },
+      ],
+    });
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnStableChannelUrl()]: { body },
+    });
+
+    await expect(fetchChannelFeed('stable', fetchImpl)).resolves.toEqual({
+      channel: 'stable',
+      latest: '1.8.0',
+      manifest: {
+        version: '1.8.0',
+        publishedAt: '2026-06-12T00:00:00.000Z',
+        rollout: [
+          { percent: 5, delaySeconds: 0 },
+          { percent: 95, delaySeconds: 259_200 },
+        ],
+      },
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnStableChannelUrl(), expect.anything());
+  });
+
+  it('treats an unpublished stable pointer as an empty feed without touching latest', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnLatestJsonUrl()]: { body: MANIFEST_BODY },
+      [kimiCodeCdnStableChannelUrl()]: { status: 404 },
+    });
+
+    await expect(fetchChannelFeed('stable', fetchImpl)).resolves.toEqual({
+      channel: 'stable',
+      latest: null,
+      manifest: null,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledWith(kimiCodeCdnStableChannelUrl(), expect.anything());
+  });
+
+  it('still rejects non-404 stable failures and missing canary pointers', async () => {
+    const fetchImpl = mockRoutedFetch({
+      [kimiCodeCdnStableChannelUrl()]: { status: 503 },
+      [kimiCodeCdnCanaryChannelUrl()]: { status: 404 },
+    });
+
+    await expect(fetchChannelFeed('stable', fetchImpl)).rejects.toThrow(/HTTP 503/);
+    await expect(fetchChannelFeed('canary', fetchImpl)).rejects.toThrow(/HTTP 404/);
   });
 });

@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   fetchManagedUserInfo,
@@ -7,11 +7,6 @@ import {
   managedUserInfoSchema,
   parseManagedUserInfoPayload,
 } from '../src/managed-userinfo';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimiCodeUserInfoUrl', () => {
   it('follows the KIMI_CODE_BASE_URL override', () => {
@@ -46,6 +41,7 @@ describe('parseManagedUserInfoPayload', () => {
       user_level_name: 'Vivace',
       domain: 1,
       domain_name: 'DOMAIN_EXAMPLE',
+      goods_version: 2,
       phone: { country_code: '86', number: '176****0000' },
       status: 'USER_STATUS_NORMAL',
       region: 'REGION_CN',
@@ -64,6 +60,7 @@ describe('parseManagedUserInfoPayload', () => {
       userLevelName: 'Vivace',
       domain: 1,
       domainName: 'DOMAIN_EXAMPLE',
+      goodsVersion: 2,
       phone: { countryCode: '86', number: '176****0000' },
       status: 'USER_STATUS_NORMAL',
       region: 'REGION_CN',
@@ -92,6 +89,7 @@ describe('parseManagedUserInfoPayload', () => {
       userLevelName: 'Vivace',
       domain: 1,
       domainName: 'DOMAIN_EXAMPLE',
+      goodsVersion: undefined,
       globalId: undefined,
       bio: undefined,
       avatar: undefined,
@@ -115,6 +113,18 @@ describe('parseManagedUserInfoPayload', () => {
       domain: 0,
       domainName: '',
     });
+  });
+
+  it('parses goods_version into goodsVersion', () => {
+    const parsed = parseManagedUserInfoPayload({ user_id: 'u_123', goods_version: 2 });
+    expect(parsed?.goodsVersion).toBe(2);
+  });
+
+  it('treats a missing or non-numeric goods_version as undefined', () => {
+    expect(parseManagedUserInfoPayload({ user_id: 'u_123' })?.goodsVersion).toBeUndefined();
+    expect(
+      parseManagedUserInfoPayload({ user_id: 'u_123', goods_version: 'V2' })?.goodsVersion,
+    ).toBeUndefined();
   });
 
   it('drops a phone record whose fields are all empty or non-string', () => {
@@ -157,6 +167,15 @@ describe('parseManagedUserInfoPayload', () => {
     expect(parseManagedUserInfoPayload({ user_id: 'u_1', email: '' })?.email).toBeUndefined();
     expect(parseManagedUserInfoPayload({ user_id: 'u_1', email: 42 })?.email).toBeUndefined();
   });
+
+  it('accepts a numeric-string goods_version', () => {
+    expect(
+      parseManagedUserInfoPayload({ user_id: 'u_1', goods_version: '2' })?.goodsVersion,
+    ).toBe(2);
+    expect(
+      parseManagedUserInfoPayload({ user_id: 'u_1', goods_version: '' })?.goodsVersion,
+    ).toBeUndefined();
+  });
 });
 
 describe('fetchManagedUserInfo', () => {
@@ -190,6 +209,7 @@ describe('fetchManagedUserInfo', () => {
         userLevelName: 'Vivace',
         domain: 1,
         domainName: 'DOMAIN_EXAMPLE',
+        goodsVersion: undefined,
         globalId: undefined,
         bio: undefined,
         avatar: undefined,
@@ -311,6 +331,7 @@ describe('managedUserInfoResultSchema', () => {
     userLevelName: 'Vivace',
     domain: 1,
     domainName: 'DOMAIN_EXAMPLE',
+    goodsVersion: 2,
     globalId: 'u_123',
     avatar: 'https://example.com/avatar.png',
     username: 'moonwalker2333',

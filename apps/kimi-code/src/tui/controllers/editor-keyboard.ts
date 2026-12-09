@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import type { FileMeta, KimiHarness, Session } from '@moonshot-ai/kimi-code-sdk';
-import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk';
+import { compressImageForModel } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import {
   ClipboardMediaError,
@@ -18,7 +18,9 @@ import {
   EXIT_CONFIRM_WINDOW_MS,
   LLM_NOT_SET_MESSAGE,
 } from '../constant/kimi-tui';
-import { Key, matchesKey } from '@moonshot-ai/pi-tui';
+import { isKeyRelease, isKeyRepeat, Key, matchesKey, TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { normalizeCapsLockedCtrl } from '../components/editor/custom-editor';
+import { FOLLOW_UP_KEYMAP, resolveFollowUpBehavior, type FollowUpDelivery } from '../config';
 import { MEDIA_STAGING_TTL_SECONDS } from '../constant/media';
 import { formatErrorMessage } from '../utils/event-payload';
 import type {
@@ -27,29 +29,36 @@ import type {
   VideoAttachment,
 } from '../utils/image-attachment-store';
 import { extractMediaAttachments, imageExtensionForMime } from '../utils/image-placeholder';
-import { extractInlineSkillActivations } from '../utils/inline-skill-tokens';
-import type { PendingExit, QueuedMessage, SteerInputItem } from '../types';
+import { resolveHostUserInput } from '../commands/resolve';
+import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
 import type { BtwPanelController } from './btw-panel';
 import type { SurveyController } from './survey-controller';
+import type { ModelMigrationController } from './model-migration';
+import type { WorktreeCreationController } from './worktree-creation';
 
 export interface EditorKeyboardHost {
   state: TUIState;
   session: Session | undefined;
   cancelInFlight: (() => void) | undefined;
-  /**
-   * The host's harness (KimiTUI always has one). Its `imageLimits` drives
-   * paste-time image compression; hosts without one fall back to the
-   * env/built-in default.
-   */
   harness?: KimiHarness | undefined;
+  requestCancelBeforeTurn?(): void;
 
-  handleUserInput(text: string): void;
+  handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
   readonly surveyController: SurveyController;
+  readonly modelMigration?: ModelMigrationController;
+  readonly worktreeCreation?: Pick<WorktreeCreationController, 'busy' | 'cancel'>;
+  readonly promptPredictionController?: import('./prompt-prediction').PromptPredictionController;
   readonly skillCommandMap: Map<string, string>;
-  steerMessage(session: Session, input: readonly SteerInputItem[]): void;
-  steerSkillActivation(session: Session, skillName: string, skillArgs: string): void;
+  readonly pluginCommandMap: Map<string, string>;
+  readonly skillVariantPathForCommand?: (commandName: string, tokenStart: number) => string | undefined;
+  readonly defaultSkillPathForCommand?: (commandName: string) => string | undefined;
+  retainSkillVariantSelection?(text: string): void;
+  beginInputHistoryRecall?(): void;
+  restoreInputHistoryEntry?(direction: 1 | -1, content?: string): void;
+  restoreInputHistoryDraft?(): void;
+  steerQueuedMessagesIntoRunningTurn(manual?: boolean): void;
   validateMediaCapabilities(extraction: {
     hasMedia: boolean;
     imageAttachmentIds: readonly number[];
@@ -57,22 +66,21 @@ export interface EditorKeyboardHost {
   }): boolean;
   releaseStagingMedia(mediaAttachmentIds: readonly number[]): void;
   recallLastQueued(): QueuedMessage | undefined;
+  isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
+  showStatus?(msg: string): void;
   track(event: string, props?: Record<string, unknown>): void;
   updateEditorBorderHighlight(text?: string): void;
-  /** `undefined` means the input cannot be a `/goal` command (clear without measuring). */
   updateGoalLengthWarning(text: string | undefined): void;
   updateQueueDisplay(): void;
   toggleToolOutputExpansion(): void;
-  toggleTodoPanelExpansion(): void;
-  /** Returns true when the Updates panel grabbed or released focus. */
-  toggleNotifyPanelFocus(): boolean;
-  handleNotifyPanelKey(key: 'left' | 'right' | 'up' | 'down' | 'escape'): boolean;
+  openTasksBrowser(): void;
+  focusNotifyPanel(): boolean;
   detachCurrentForegroundTask(): void;
   cancelRunningShellCommand(): void;
   hideSessionPicker(): void;
   openUndoSelector(): void;
-  stop(exitCode?: number): Promise<void>;
+  requestExit(): Promise<void>;
   ensureSession(): Promise<Session | undefined>;
   handlePlanToggle(next: boolean): void;
   handleInputModeChange(mode: 'prompt' | 'bash'): void;
@@ -81,9 +89,14 @@ export interface EditorKeyboardHost {
   updateActivityPane(): void;
 }
 
+const SELECTION_COPY_KEYS = [Key.ctrl('c'), Key.ctrlShift('c'), Key.super('c')];
+
 export class EditorKeyboardController {
+  private disposeSelectionCopy: (() => void) | undefined;
+  private copyKeyHeld = false;
   private pendingExit: PendingExit | null = null;
   private pendingUndoEsc: { readonly timer: ReturnType<typeof setTimeout> } | null = null;
+  private disposed = false;
 
   constructor(
     private readonly host: EditorKeyboardHost,
@@ -96,28 +109,33 @@ export class EditorKeyboardController {
 
     editor.onSubmit = (text: string) => {
       if (host.surveyController.handleSubmit(text)) return;
-      host.handleUserInput(text);
+      host.promptPredictionController?.handleSubmit(text);
+      const behavior = resolveFollowUpBehavior(host.state.appState.followUpBehavior);
+      host.handleUserInput(text, FOLLOW_UP_KEYMAP[behavior][editor.submitKey]);
     };
 
     editor.onPreInput = (data: string) => {
+      if (this.disposed) return true;
       if (matchesKey(data, Key.escape)) this.clearPendingExit();
-      const consumed = host.surveyController.handlePreInput(data);
-      if (consumed) this.clearPendingUndoEsc();
-      return consumed;
+      if (host.surveyController.handlePreInput(data)) {
+        this.clearPendingUndoEsc();
+        return true;
+      }
+      if (host.promptPredictionController?.handlePreInput(data) === true) {
+        this.clearPendingUndoEsc();
+        return true;
+      }
+      return false;
     };
 
     editor.onChange = (text: string) => {
       if (this.pendingExit) this.clearPendingExit();
+      host.promptPredictionController?.handleEditorChange(text);
       host.surveyController.handleEditorChange(text);
+      if (text === '') queueMicrotask(() => host.retainSkillVariantSelection?.(editor.getText()));
+      else host.retainSkillVariantSelection?.(text);
       host.updateEditorBorderHighlight(text);
-      // Expanding paste markers costs a full-text pass, and only `/goal`
-      // input can trip the objective length limit — so skip the expansion
-      // for ordinary prompts. Submitted text is trimmed before dispatch, so
-      // gate on the trimmed text too. A paste marker may itself expand into
-      // part of the command (`[paste #…]` → `/goal …`, or completing a
-      // partial prefix like `/go[paste #1 …]` → `/goal …`), so any input
-      // containing a marker that can still become a `/goal` command must
-      // pass the gate as well.
+      if (text.length === 0) host.modelMigration?.retry();
       const trimmed = text.trimStart();
       const mightBeGoal =
         trimmed.startsWith('/goal') ||
@@ -130,21 +148,14 @@ export class EditorKeyboardController {
       }
     };
 
-    // bash mode recalls only shell (`!`-prefixed) history entries; prompt mode
-    // recalls everything. The filter is locked to the mode captured when the
-    // user first enters history browsing (see onHistoryDraftSave), so landing on
-    // a shell entry mid-browse doesn't switch the filter to shell-only.
     let browseMode: 'prompt' | 'bash' | null = null;
     editor.setHistoryFilter((entry: string) => {
       const mode = browseMode ?? editor.inputMode;
       return mode === 'bash' ? entry.startsWith('!') : true;
     });
 
-    // Recalling a `!`-prefixed entry strips the marker and returns to bash
-    // mode; recalling a plain entry returns to prompt mode. The filter above
-    // guarantees bash mode only ever lands on `!` entries, so this never
-    // misfires on commands typed in bash mode.
-    editor.onRecall = (entry: string) => {
+    editor.onRecall = (entry: string, direction: 1 | -1) => {
+      host.restoreInputHistoryEntry?.(direction, entry);
       if (entry.startsWith('!')) {
         editor.setInputMode('bash');
         return entry.slice(1);
@@ -153,16 +164,13 @@ export class EditorKeyboardController {
       return undefined;
     };
 
-    // Save/restore the input mode alongside pi-tui's history draft. Without
-    // this, recalling a shell entry and then pressing Down back to an empty
-    // draft would leave the editor stuck in bash mode, so the next typed
-    // message would be submitted as a shell command. Also locks the history
-    // filter (browseMode) for the duration of the browse session.
     editor.onHistoryDraftSave = () => {
+      host.beginInputHistoryRecall?.();
       browseMode = editor.inputMode;
       return editor.inputMode;
     };
     editor.onHistoryDraftRestore = (state: unknown) => {
+      host.restoreInputHistoryDraft?.();
       editor.setInputMode(state as 'prompt' | 'bash');
       browseMode = null;
     };
@@ -180,13 +188,19 @@ export class EditorKeyboardController {
         return;
       }
 
-      // The btw panel stacks above the transcript, so Ctrl+C cancels/closes it
-      // before touching an in-flight compaction or stream.
       if (host.btwPanelController.cancelRunning()) {
         this.clearPendingExit();
         return;
       }
       if (host.btwPanelController.closeOrCancel()) {
+        this.clearPendingExit();
+        return;
+      }
+
+      if (
+        host.worktreeCreation?.busy === true &&
+        (this.clearEditorTextIfPresent() || host.worktreeCreation.cancel())
+      ) {
         this.clearPendingExit();
         return;
       }
@@ -211,7 +225,7 @@ export class EditorKeyboardController {
 
       if (this.pendingExit?.kind === 'ctrl-c') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
 
@@ -224,7 +238,7 @@ export class EditorKeyboardController {
     editor.onCtrlD = () => {
       if (this.pendingExit?.kind === 'ctrl-d') {
         this.clearPendingExit();
-        void host.stop();
+        void host.requestExit();
         return;
       }
       this.armPendingExit('ctrl-d', CTRL_D_HINT);
@@ -237,9 +251,11 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      // The btw panel stacks above the transcript, so Esc dismisses it before
-      // touching an in-flight compaction or stream.
       if (host.btwPanelController.closeOrCancel()) {
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.worktreeCreation?.cancel() === true) {
         this.clearPendingUndoEsc();
         return;
       }
@@ -253,7 +269,6 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      // Idle: a second Esc within the double-tap window opens the undo selector.
       if (this.pendingUndoEsc !== null) {
         this.clearPendingUndoEsc();
         host.openUndoSelector();
@@ -263,6 +278,10 @@ export class EditorKeyboardController {
     };
 
     editor.onShiftTab = () => {
+      if (host.worktreeCreation?.busy === true) {
+        host.showStatus?.('Wait for the worktree to finish setting up.');
+        return;
+      }
       const togglePlan = (): void => {
         const next = !host.state.appState.planMode;
         host.track('shortcut_plan_toggle', { enabled: next });
@@ -270,8 +289,6 @@ export class EditorKeyboardController {
         host.handlePlanToggle(next);
       };
       if (host.session === undefined) {
-        // v2 session-less: lazy-create the session, then toggle — the same
-        // path /plan takes.
         void host.ensureSession().then((session) => {
           if (session !== undefined) togglePlan();
         });
@@ -285,7 +302,7 @@ export class EditorKeyboardController {
     };
 
     editor.onOpenExternalEditor = () => {
-      host.surveyController.closeSilently();
+      host.surveyController.notifyDisplaced();
       host.track('shortcut_editor');
       void this.openExternalEditor();
     };
@@ -295,155 +312,66 @@ export class EditorKeyboardController {
       host.toggleToolOutputExpansion();
     };
 
-    editor.onToggleTodoExpand = (): boolean => {
-      if (!host.state.todoPanel.hasOverflow()) return false;
-      // Disarm a pending double-press exit confirmation so expanding the
-      // todo list in between two Ctrl-C presses does not accidentally exit.
-      this.clearPendingExit();
-      host.track('shortcut_todo_expand');
-      host.toggleTodoPanelExpansion();
-      return true;
-    };
-
     editor.onPageNotify = (): boolean => {
-      if (!host.toggleNotifyPanelFocus()) return false;
+      if (!host.focusNotifyPanel()) return false;
       this.clearPendingExit();
       host.track('shortcut_notify_page');
       return true;
     };
 
-    editor.onNotifyPanelKey = (key) => host.handleNotifyPanelKey(key);
-
     editor.onCtrlS = () => {
       if (
         host.state.appState.streamingPhase === 'idle' ||
         host.state.appState.streamingPhase === 'shell' ||
-        host.state.appState.isCompacting
-      )
-        return;
-      const text = editor.getText().trim();
+        host.state.appState.isCompacting ||
+        host.isSteeringQueuedMessages()
+      ) return;
+      const text = (editor.getExpandedText?.() ?? editor.getText()).trim();
       const editorIsBash = editor.inputMode === 'bash';
-
-      // Bash commands (`! …`) are not steerable: they stay queued so they run
-      // after the current task. Grouped inline-skill submissions are not
-      // steerable either — steer carries no skill activations, so they stay
-      // queued and submit intact when the session drains; the same applies to
-      // an editor draft carrying inline skill tokens. Steering stops at the
-      // first such bundle: items behind it stay queued too, or a later
-      // message would jump ahead of its bundle and reverse the conversational
-      // order. Everything else steers in queue order — plain text as a
-      // steered message, slash-skill items as activations fired into the
-      // running turn (never as literal text).
-      const queued = host.state.queuedMessages;
-      const firstBundle = queued.findIndex((m) => m.inlineSkillActivations !== undefined);
-      const windowBeforeFirstBundle = firstBundle === -1 ? queued : queued.slice(0, firstBundle);
-      const steerable = windowBeforeFirstBundle.filter((m) => m.mode !== 'bash');
-      const editorHasInlineSkills =
-        !editorIsBash &&
-        text.length > 0 &&
-        extractInlineSkillActivations(text, host.skillCommandMap).length > 0;
-
-      type SteerRun =
-        | { readonly kind: 'text'; readonly items: SteerInputItem[] }
-        | { readonly kind: 'skill'; readonly skillName: string; readonly skillArgs: string };
-      const runs: SteerRun[] = [];
-      let textRun: SteerInputItem[] = [];
-      const flushTextRun = (): void => {
-        if (textRun.length > 0) {
-          runs.push({ kind: 'text', items: textRun });
-          textRun = [];
-        }
-      };
-      for (const m of steerable) {
-        if (m.mode === 'skill' && m.skillName !== undefined) {
-          flushTextRun();
-          runs.push({ kind: 'skill', skillName: m.skillName, skillArgs: m.skillArgs ?? '' });
-          continue;
-        }
-        const trimmed = m.text.trim();
-        if (trimmed.length > 0) {
-          // Queued items carry the parts extracted when they were submitted
-          // (and were already capability-validated then).
-          textRun.push({
-            text: trimmed,
-            parts: m.parts,
-            imageAttachmentIds: m.imageAttachmentIds,
-            videoAttachmentIds: m.videoAttachmentIds,
-          });
-        }
-      }
-      let editorExtraction: ReturnType<typeof extractMediaAttachments> | undefined;
-      if (!editorIsBash && text.length > 0 && !editorHasInlineSkills && firstBundle === -1) {
+      let extraction: ReturnType<typeof extractMediaAttachments> | undefined;
+      if (!editorIsBash && text.length > 0) {
         try {
-          // Synchronous path: an image still ingesting in the background
-          // extracts to its inline fallback here (no bounded wait like
-          // `sendNormalUserInput` — this handler cannot await without
-          // interleaving queue/draft edits); a video still uploading refuses
-          // the submission instead (no inline form exists).
-          editorExtraction = extractMediaAttachments(text, this.imageStore);
+          extraction = extractMediaAttachments(text, this.imageStore);
         } catch (error) {
-          // Media expansion failed (e.g. the pasted video's upload is still
-          // in flight) — leave the queue and the editor draft untouched.
           host.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
           return;
         }
-        textRun.push({
+        if (!host.validateMediaCapabilities(extraction)) {
+          host.releaseStagingMedia([
+            ...extraction.imageAttachmentIds,
+            ...extraction.videoAttachmentIds,
+          ]);
+          return;
+        }
+      }
+      if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
+        host.releaseStagingMedia([
+          ...(extraction?.imageAttachmentIds ?? []),
+          ...(extraction?.videoAttachmentIds ?? []),
+        ]);
+        host.showError(LLM_NOT_SET_MESSAGE);
+        return;
+      }
+      if (extraction !== undefined) {
+        const { activations } = resolveHostUserInput(host, text, { isStreaming: true });
+        host.state.queuedMessages.push({
           text,
-          parts: editorExtraction.hasMedia ? editorExtraction.parts : undefined,
+          agentId: host.harness?.interactiveAgentId,
+          parts: extraction.hasMedia ? extraction.parts : undefined,
           imageAttachmentIds:
-            editorExtraction.imageAttachmentIds.length > 0
-              ? editorExtraction.imageAttachmentIds
-              : undefined,
+            extraction.imageAttachmentIds.length > 0 ? extraction.imageAttachmentIds : undefined,
           videoAttachmentIds:
-            editorExtraction.videoAttachmentIds.length > 0
-              ? editorExtraction.videoAttachmentIds
-              : undefined,
+            extraction.videoAttachmentIds.length > 0 ? extraction.videoAttachmentIds : undefined,
+          inlineSkillActivations: activations.length > 0 ? activations : undefined,
         });
+        editor.setText('');
       }
-      flushTextRun();
-
-      if (runs.length > 0) {
-        // The editor draft is fresh input: gate it on the model's media
-        // capabilities before splicing the queue, so a rejection leaves the
-        // queue and the draft untouched.
-        if (
-          editorExtraction !== undefined &&
-          !host.validateMediaCapabilities(editorExtraction)
-        ) {
-          host.releaseStagingMedia([
-            ...editorExtraction.imageAttachmentIds,
-            ...editorExtraction.videoAttachmentIds,
-          ]);
-          return;
-        }
-        const session = host.session;
-        if (host.state.appState.model.trim().length === 0 || session === undefined) {
-          host.releaseStagingMedia([
-            ...(editorExtraction?.imageAttachmentIds ?? []),
-            ...(editorExtraction?.videoAttachmentIds ?? []),
-          ]);
-          host.showError(LLM_NOT_SET_MESSAGE);
-          return;
-        }
-        host.state.queuedMessages = queued.filter(
-          (m, index) => m.mode === 'bash' || (firstBundle !== -1 && index >= firstBundle),
-        );
-        if (!editorIsBash && !editorHasInlineSkills && firstBundle === -1) editor.setText('');
-        for (const run of runs) {
-          if (run.kind === 'text') {
-            host.steerMessage(session, run.items);
-          } else {
-            host.steerSkillActivation(session, run.skillName, run.skillArgs);
-          }
-        }
-      }
+      host.steerQueuedMessagesIntoRunningTurn(true);
       host.updateQueueDisplay();
       host.state.ui.requestRender();
     };
 
     editor.onCtrlB = (): boolean => {
-      // Shell command execution is treated as a streaming phase ('shell'), so
-      // this gate already covers it; only idle + not-compacting falls through.
       if (host.state.appState.streamingPhase === 'idle' || host.state.appState.isCompacting) {
         return false;
       }
@@ -451,6 +379,10 @@ export class EditorKeyboardController {
       host.detachCurrentForegroundTask();
       return true;
     };
+
+    this.disposeSelectionCopy = host.state.ui.addInputListener((data) =>
+      this.handleSelectionCopyKey(data),
+    );
 
     editor.onUndo = () => {
       host.track('undo');
@@ -466,10 +398,6 @@ export class EditorKeyboardController {
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
         editor.setText(recalled.text);
-        // Restore the queued item's mode so a recalled `!` command runs as a
-        // shell command again instead of being submitted as a normal prompt.
-        // Skill activations recall as prompt mode: their text is the original
-        // `/name args` slash command, which re-parses on submit.
         const mode = recalled.mode === 'bash' ? 'bash' : 'prompt';
         if (editor.inputMode !== mode) {
           editor.inputMode = mode;
@@ -495,8 +423,40 @@ export class EditorKeyboardController {
   }
 
   dispose(): void {
+    this.disposed = true;
+    this.disposeSelectionCopy?.();
+    this.disposeSelectionCopy = undefined;
+    this.copyKeyHeld = false;
     this.clearPendingExit();
     this.clearPendingUndoEsc();
+  }
+
+  resetSelectionCopyState(): void {
+    this.copyKeyHeld = false;
+  }
+
+  private handleSelectionCopyKey(data: string): { consume: true } | undefined {
+    const { ui } = this.host.state;
+    if (!(ui instanceof TuiAltScreen)) {
+      this.copyKeyHeld = false;
+      return undefined;
+    }
+    const key = normalizeCapsLockedCtrl(data);
+    if (!SELECTION_COPY_KEYS.some((copyKey) => matchesKey(key, copyKey))) return undefined;
+    if (isKeyRelease(key)) {
+      this.copyKeyHeld = false;
+      return undefined;
+    }
+    if (isKeyRepeat(key)) return this.copyKeyHeld ? { consume: true } : undefined;
+    this.copyKeyHeld = false;
+    if (!ui.hasActiveSelection()) return undefined;
+    this.clearPendingExit();
+    this.clearPendingUndoEsc();
+    void ui.copyActiveSelectionToClipboard();
+    ui.resetTextSelection();
+    ui.requestRender();
+    this.copyKeyHeld = true;
+    return { consume: true };
   }
 
   private armPendingUndoEsc(): void {
@@ -538,9 +498,14 @@ export class EditorKeyboardController {
   }
 
   private cancelCurrentStream(): void {
-    // Cancel any running `!` shell command (treated as a streaming phase) in
-    // addition to the agent turn, so Esc / Ctrl+C interrupts it too.
+    if (this.host.cancelInFlight !== undefined) {
+      const cancel = this.host.cancelInFlight;
+      this.host.cancelInFlight = undefined;
+      cancel();
+      return;
+    }
     this.host.cancelRunningShellCommand();
+    this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
   }
 
@@ -567,13 +532,6 @@ export class EditorKeyboardController {
     if (media === null) return false;
 
     if (media.kind === 'video') {
-      // Same shape as the image flow below: register the attachment and put
-      // its placeholder in the editor first, then upload the source file to
-      // the daemon file store in the background — typing never waits on it,
-      // and submit gives a pending upload the bounded `pendingMediaIngestions`
-      // wait. Unlike an image there is no inline fallback form, so a video
-      // whose upload has not landed (or failed) refuses the submission at
-      // extraction time.
       const attachment = this.imageStore.addVideo(media.mimeType, media.sourcePath, media.filename);
       this.host.state.editor.insertTextAtCursor?.(`${attachment.placeholder} `);
       this.host.state.ui.requestRender();
@@ -589,13 +547,6 @@ export class EditorKeyboardController {
     const meta = parseImageMeta(media.bytes);
     if (meta === null) return false;
 
-    // Register the attachment and put its placeholder in the editor before
-    // any of the asynchronous ingestion work below. CustomEditor only holds
-    // keystrokes until this handler settles, so the callback returns right
-    // after the placeholder lands and ingestion continues in the background —
-    // typing never waits on compression or the daemon upload. Submit gives a
-    // pending ingestion a bounded wait (`pendingImageIngestions`) and falls
-    // back to the inline form when it has not finished.
     const attachment = this.imageStore.addImage(
       media.bytes,
       meta.mime,
@@ -613,8 +564,6 @@ export class EditorKeyboardController {
       meta.width,
       meta.height,
     ).catch((error: unknown) => {
-      // The raw attachment and its already-visible placeholder are still a
-      // valid inline fallback when optional ingestion work fails.
       this.host.showError(`Failed to process pasted image: ${formatErrorMessage(error)}`);
     });
     return true;
@@ -627,18 +576,6 @@ export class EditorKeyboardController {
     originalWidth: number,
     originalHeight: number,
   ): Promise<void> {
-    // Compress at ingestion — a pure data step while building the attachment, so
-    // the stored bytes, the inline thumbnail, the `[image #N (W×H)]` placeholder,
-    // and the submitted image all agree, and the agent core only ever sees an
-    // already-compressed image. Best effort: originals pass through on failure.
-    // When compression changed the bytes, the pre-compression original is kept
-    // on the attachment in memory: the session whose media-originals dir it
-    // belongs in may not exist yet at paste time, so dispatch-time caption
-    // resolution (`resolveOriginalCaptions`) persists it and announces the
-    // compression, pointing the model at the full-fidelity copy.
-    // The edge cap comes from the host harness's [image] config (resolved per
-    // paste so a config reload applies immediately); hosts without a harness
-    // use the env/built-in default.
     const compressed = await compressImageForModel(originalBytes, originalMime, {
       maxEdge: this.host.harness?.imageLimits?.maxEdgePx(),
       telemetry: {
@@ -649,10 +586,6 @@ export class EditorKeyboardController {
         source: 'tui_paste',
       },
     });
-    // Dimensions come from the compression result, not parseImageMeta: the
-    // compressor reports display space (EXIF orientation applied) — the space
-    // the sent image, the caption, and ReadMediaFile region readback share —
-    // while parseImageMeta reads the raw pre-rotation header.
     const original = compressed.changed
       ? {
           bytes: originalBytes,
@@ -662,8 +595,6 @@ export class EditorKeyboardController {
           mime: originalMime,
         }
       : undefined;
-    // v2 only: upload the final bytes to the daemon file store so submit-time
-    // expansion emits a `kimi-file://` reference instead of inline base64.
     const uploaded = await this.uploadImageToDaemonFileStore(
       compressed.changed ? compressed.data : originalBytes,
       compressed.changed ? compressed.mimeType : originalMime,
@@ -683,14 +614,6 @@ export class EditorKeyboardController {
     this.host.state.ui.requestRender();
   }
 
-  /**
-   * Paste-time upload of the final image bytes to the engine's daemon file
-   * store (agent-core-v2 only), run as part of the background ingestion —
-   * typing never waits on it, and submit only gives it the bounded
-   * `pendingImageIngestions` wait. Best effort: any failure returns undefined,
-   * so the attachment keeps no `fileId` and submit-time expansion falls back
-   * to the inline base64 form.
-   */
   private async uploadImageToDaemonFileStore(
     bytes: Uint8Array,
     mime: string,
@@ -709,13 +632,6 @@ export class EditorKeyboardController {
     }
   }
 
-  /**
-   * Paste-time upload of the video's source file to the engine's daemon file
-   * store (agent-core-v2 only), run as background ingestion exactly like the
-   * image upload above. Best effort: any failure returns undefined, leaving
-   * the attachment without a `fileId` — submit-time expansion then refuses
-   * the submission, since a video has no inline fallback form.
-   */
   private async uploadVideoToDaemonFileStore(
     media: ClipboardVideo,
   ): Promise<FileMeta | undefined> {
@@ -725,8 +641,6 @@ export class EditorKeyboardController {
     try {
       bytes = await readFile(media.sourcePath);
     } catch {
-      // The source (e.g. a clipboard temp file) vanished before the upload
-      // could read it — same outcome as a failed upload.
       return undefined;
     }
     try {
@@ -765,9 +679,6 @@ export class EditorKeyboardController {
     }
     this.host.setExternalEditorRunning(true);
     const seed = state.editor.getExpandedText?.() ?? state.editor.getText();
-    // Fullscreen: a plain stop() would replay the whole transcript into the
-    // main screen on exit; the external editor only needs the alternate
-    // screen released, so preserve the screen instead.
     state.ui.stop({ preserveScreen: state.ui.mode === 'fullscreen' ? true : undefined });
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
@@ -787,9 +698,6 @@ export class EditorKeyboardController {
       state.ui.start();
       state.ui.setFocus(state.editor);
       state.ui.requestRender(true);
-      // terminal.stop() cleared the OSC 9;4 progress indicator while the
-      // app-side progressActive flag still reads true; resync so a turn that
-      // was streaming while the editor was open gets its progress back.
       state.terminalState.progressActive = false;
       this.host.updateActivityPane();
       this.host.setExternalEditorRunning(false);

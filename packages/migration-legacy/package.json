@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/migration-legacy",
-  "version": "0.1.16",
+  "version": "0.1.20",
   "description": "Migrate kimi-cli (~/.kimi/) data into kimi-code (~/.kimi-code/).",
   "license": "MIT",
   "type": "module",
@@ -29,6 +29,6 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@moonshot-ai/transcript": "workspace:^"
+    "@moonshot-ai/testkit": "workspace:^"
   }
 }

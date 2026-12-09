@@ -1,16 +1,16 @@
-import type { Kaos } from '@moonshot-ai/kaos';
-
 import { ErrorCodes, KimiError } from '#/errors';
-import type { ExperimentalFeatureState } from '#/flag';
+import type { BetaMasterSwitchState, ExperimentalFeatureState } from '#/flag';
 import type { ImageLimits } from '#/image';
 import { withTelemetryContext } from '#/telemetry';
 
 import { capabilityRpc, Session } from '#/session';
+import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/features/feedback/feedback';
 import type { KimiAuthFacade } from '#/auth';
-import type { SDKRpcClientBase } from '#/rpc';
+import type { ConfigSectionChange, SDKRpcClientBase } from '#/rpc';
 import type {
   AuthenticateMcpServerOptions,
   AppMcpServerInspection,
+  CapabilityInstallOptions,
   CapabilityStatus,
   ConfigDiagnostics,
   CreateSessionOptions,
@@ -23,6 +23,7 @@ import type {
   ImportCustomRegistryOptions,
   ImportCustomRegistryResult,
   GlobalMcpServerAuthStatus,
+  InstallPluginInput,
   KimiConfig,
   KimiConfigPatch,
   KimiHostIdentity,
@@ -39,20 +40,39 @@ import type {
   RenameSessionInput,
   ResumeSessionInput,
   ReloadSessionInput,
+  MoveSessionInput,
+  RefreshProviderModelsOptions,
+  RefreshProviderModelsResponse,
+  SessionPlacement,
   SessionSummary,
   SessionSummaryPage,
   SkillSummary,
+  GitPullRequest,
+  GitQueryInput,
+  GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
   TelemetryClient,
   TelemetryContextPatch,
   TelemetryProperties,
   TestMcpServerOptions,
+  Unsubscribe,
   UploadFileOptions,
   WorkspaceTrustInfo,
+  WorkspaceTrustInfoOptions,
 } from '#/types';
+import type {
+  CreatedWorktree,
+  CreateWorktreeInput,
+  CreateWorktreeOptions,
+  InspectWorktreeRemovalInput,
+  RemoveWorktreeInput,
+  WorkLocation,
+  WorktreeListing,
+  WorktreeRemovalCheck,
+} from '#/worktree';
 
-export interface KimiHarnessRuntimeOptions {
+export interface KimiHarnessEnvironmentOptions {
   readonly identity?: KimiHostIdentity;
   readonly uiMode?: string;
   readonly homeDir: string;
@@ -69,9 +89,14 @@ export interface KimiHarnessRuntimeOptions {
    * engine-owned: they win over both the static and the per-call
    * session-scoped properties, and lose only to the canonical harness fields.
    */
-  readonly sessionStartedDynamicProperties?: () => TelemetryProperties;
+  readonly sessionStartedDynamicProperties?: (session: {
+    sessionId: string;
+  }) => TelemetryProperties | Promise<TelemetryProperties>;
   readonly imageLimits?: ImageLimits | undefined;
 }
+
+/** @deprecated Use {@link KimiHarnessEnvironmentOptions}. */
+export type KimiHarnessRuntimeOptions = KimiHarnessEnvironmentOptions;
 
 export class KimiHarness {
   readonly homeDir: string;
@@ -86,7 +111,9 @@ export class KimiHarness {
   private readonly ensureConfigFileImpl: () => Promise<void>;
   private readonly closeImpl: () => void | Promise<void>;
   private readonly sessionStartedProperties: TelemetryProperties;
-  private readonly sessionStartedDynamicProperties: (() => TelemetryProperties) | undefined;
+  private readonly sessionStartedDynamicProperties:
+    | ((session: { sessionId: string }) => TelemetryProperties | Promise<TelemetryProperties>)
+    | undefined;
 
   /**
    * Ingestion-side [image] limits owned by this harness's core; undefined for
@@ -96,7 +123,7 @@ export class KimiHarness {
 
   constructor(
     private readonly rpc: SDKRpcClientBase,
-    options: KimiHarnessRuntimeOptions,
+    options: KimiHarnessEnvironmentOptions,
   ) {
     this.identity = options.identity;
     this.uiMode = options.uiMode ?? DEFAULT_SESSION_STARTED_UI_MODE;
@@ -127,32 +154,30 @@ export class KimiHarness {
     this.telemetry.track(event, properties);
   }
 
+  trackWithContext(
+    event: string,
+    properties: TelemetryProperties | undefined,
+    context: TelemetryContextPatch,
+  ): void {
+    withTelemetryContext(this.telemetry, context).track(event, properties);
+  }
+
   setTelemetryContext(patch: TelemetryContextPatch): void {
     this.telemetry.setContext?.(patch);
   }
 
+  async resolveSessionEnvironment(options: Pick<CreateSessionOptions, 'workDir' | 'environmentId' | 'environmentCwd'>) {
+    return this.rpc.resolveSessionEnvironment(options);
+  }
+
   async createSession(options: CreateSessionOptions): Promise<Session> {
-    const { planMode, kaos, persistenceKaos, sessionStartedProperties, ...coreOptions } = options;
-    const summary =
-      kaos === undefined && persistenceKaos === undefined
-        ? await this.rpc.createSession(coreOptions)
-        : await this.rpc.createSessionWithKaos(coreOptions, kaos ?? persistenceKaos as Kaos, persistenceKaos);
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
+    const { planMode, sessionStartedProperties, ...coreOptions } = stripLegacyKaosOptions(options);
+    const summary = await this.rpc.createSession(coreOptions);
+    const session = this.bindSessionInstance(summary);
     if (planMode === true) {
       await session.setPlanMode(true);
     }
-    this.trackSessionStarted(summary.id, false, sessionStartedProperties);
+    await this.trackSessionStarted(summary.id, false, { ...sessionStartedProperties, source: 'startup' });
     this.trackSessionEvent(session.id, 'session_new');
     return session;
   }
@@ -161,29 +186,16 @@ export class KimiHarness {
     const id = normalizeSessionId(input.id);
     const active = this.activeSessions.get(id);
     const {
-      kaos,
-      persistenceKaos,
       sessionStartedProperties: _sessionStartedProperties,
       ...resumeInput
-    } = input;
-    // A session whose close is in flight (`isClosed` but not yet unmapped)
-    // is not a valid resume target — fall through and re-resume fresh, which
-    // the engine serializes behind that close.
+    } = stripLegacyKaosOptions(input);
     if (active !== undefined && !active.isClosed) {
-      if (kaos !== undefined || persistenceKaos !== undefined) {
-        await this.rpc.resumeSessionWithKaos({ ...resumeInput, id }, kaos ?? persistenceKaos as Kaos, persistenceKaos);
-      } else if (input.agentProfile !== undefined) {
+      if (input.agentProfile !== undefined) {
         await this.rpc.resumeSession({ ...resumeInput, id });
       }
       return active;
     }
 
-    // Coalesce concurrent resumes of the same id onto one facade, keyed by
-    // the full input so a caller with different options (dirs, replay,
-    // profile, kaos) never has them silently dropped; without this,
-    // parallel identical callers each build their own Session over the
-    // shared engine handle, and one facade's close kills the engine handle
-    // under the other.
     const key = resumeCoalesceKey(id, input);
     const inflight = this.resumeInflight.get(key);
     if (inflight !== undefined) return inflight;
@@ -196,12 +208,7 @@ export class KimiHarness {
     }
   }
 
-  private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
-    const { kaos, persistenceKaos, sessionStartedProperties, ...resumeInput } = input;
-    const summary =
-      kaos === undefined && persistenceKaos === undefined
-        ? await this.rpc.resumeSession({ ...resumeInput, id })
-        : await this.rpc.resumeSessionWithKaos({ ...resumeInput, id }, kaos ?? persistenceKaos as Kaos, persistenceKaos);
+  private bindSessionInstance(summary: SessionSummary): Session {
     const session = new Session({
       id: summary.id,
       workDir: summary.workDir,
@@ -213,8 +220,24 @@ export class KimiHarness {
         }
       },
     });
+    session.setStaleReloadHandler(undefined);
     this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true, sessionStartedProperties);
+    return session;
+  }
+
+  private async registerActiveSession(
+    summary: SessionSummary,
+    sessionStartedProperties?: ResumeSessionInput['sessionStartedProperties'],
+  ): Promise<Session> {
+    const session = this.bindSessionInstance(summary);
+    await this.trackSessionStarted(summary.id, true, { ...sessionStartedProperties, source: 'resume' });
+    return session;
+  }
+
+  private async doResumeSession(input: ResumeSessionInput, id: string): Promise<Session> {
+    const { sessionStartedProperties, ...resumeInput } = stripLegacyKaosOptions(input);
+    const summary = await this.rpc.resumeSession({ ...resumeInput, id });
+    const session = await this.registerActiveSession(summary, sessionStartedProperties);
     this.trackSessionEvent(session.id, 'session_resume');
     return session;
   }
@@ -234,21 +257,23 @@ export class KimiHarness {
       sessionId: id,
       forcePluginSessionStartReminder: input.forcePluginSessionStartReminder,
     });
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true);
+    const session = await this.registerActiveSession(summary);
     this.trackSessionEvent(session.id, 'session_reload');
     return session;
+  }
+
+  async moveSession(input: MoveSessionInput): Promise<Session> {
+    const id = normalizeSessionId(input.id);
+    const active = this.activeSessions.get(id);
+    if (active !== undefined && !active.isClosed) {
+      await active.moveSession(input.workDir);
+      return active;
+    }
+    const summary = await this.rpc.moveSession({
+      sessionId: id,
+      workDir: input.workDir,
+    });
+    return this.registerActiveSession(summary);
   }
 
   async forkSession(input: ForkSessionInput): Promise<Session> {
@@ -259,19 +284,8 @@ export class KimiHarness {
       metadata: input.metadata,
       turnIndex: input.turnIndex,
     });
-    const session = new Session({
-      id: summary.id,
-      workDir: summary.workDir,
-      summary,
-      rpc: this.rpc,
-      onClose: () => {
-        if (this.activeSessions.get(summary.id) === session) {
-          this.activeSessions.delete(summary.id);
-        }
-      },
-    });
-    this.activeSessions.set(session.id, session);
-    this.trackSessionStarted(summary.id, true);
+    const session = this.bindSessionInstance(summary);
+    await this.trackSessionStarted(summary.id, false, { source: 'fork' });
     this.trackSessionEvent(session.id, 'session_fork');
     return session;
   }
@@ -306,6 +320,14 @@ export class KimiHarness {
     return this.rpc.generateSessionTitle(input);
   }
 
+  feedbackAvailability(modelAlias?: string, sessionId?: string) {
+    return this.rpc.feedbackAvailability(modelAlias, sessionId);
+  }
+
+  submitFeedback(input: FeedbackSubmitInput, modelAlias?: string) {
+    return this.rpc.submitFeedback(input, modelAlias);
+  }
+
   async exportSession(input: ExportSessionInput): Promise<ExportSessionResult> {
     const result = await this.rpc.exportSession({
       ...input,
@@ -333,6 +355,10 @@ export class KimiHarness {
     return this.rpc.listWorkspaceSkills(workDir);
   }
 
+  async getWorkspaceAdditionalDirs(workDir: string): Promise<readonly string[]> {
+    return this.rpc.getWorkspaceAdditionalDirs(workDir);
+  }
+
   /**
    * File suggestions for @ mention-style completion under `workDir`, no
    * session required. `undefined` on the v1 engine, which has no equivalent
@@ -340,6 +366,44 @@ export class KimiHarness {
    */
   async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
     return this.rpc.suggestFiles(workDir, input);
+  }
+
+  /**
+   * Git working-tree summary of `workDir` on this machine, or of a live
+   * session's working directory on the environment it runs on. `null` when
+   * the directory is not inside a git work tree or git is unavailable there.
+   */
+  async getGitStatus(workDir: string, input: GitQueryInput = {}): Promise<GitStatusSummary | null> {
+    return this.rpc.getGitStatus(workDir, input);
+  }
+
+  /**
+   * Pull request of the current branch, resolved the same way as
+   * {@link getGitStatus}. `null` when there is none, the HEAD is detached,
+   * or `gh` is unavailable.
+   */
+  async getGitPullRequest(workDir: string, input: GitQueryInput = {}): Promise<GitPullRequest | null> {
+    return this.rpc.getGitPullRequest(workDir, input);
+  }
+
+  async resolveWorkLocation(cwd: string): Promise<WorkLocation> {
+    return this.rpc.resolveWorkLocation(cwd);
+  }
+
+  async listWorktrees(cwd: string): Promise<WorktreeListing> {
+    return this.rpc.listWorktrees(cwd);
+  }
+
+  async createWorktree(input: CreateWorktreeInput, options?: CreateWorktreeOptions): Promise<CreatedWorktree> {
+    return this.rpc.createWorktree(input, options);
+  }
+
+  async inspectWorktreeRemoval(input: InspectWorktreeRemovalInput): Promise<WorktreeRemovalCheck> {
+    return this.rpc.inspectWorktreeRemoval(input);
+  }
+
+  async removeWorktree(input: RemoveWorktreeInput): Promise<void> {
+    return this.rpc.removeWorktree(input);
   }
 
   /**
@@ -362,15 +426,18 @@ export class KimiHarness {
 
   /**
    * Workspace-level MCP server list, no session required. The v2 engine owns
-   * one shared connection set per workspace handler, so `/mcp` is inspectable
+   * one shared connection set per workspace `Program`, so `/mcp` is inspectable
    * before the first session exists; empty on the v1 engine.
    */
-  async listWorkspaceMcpServers(workDir: string): Promise<readonly McpServerInfo[]> {
-    return this.rpc.listWorkspaceMcpServers(workDir);
+  async listWorkspaceMcpServers(
+    workDir: string,
+    options?: Pick<CreateSessionOptions, 'environmentId' | 'environmentCwd'>,
+  ): Promise<readonly McpServerInfo[]> {
+    return this.rpc.listWorkspaceMcpServers(workDir, options);
   }
 
-  async installPlugin(source: string): Promise<PluginSummary> {
-    return this.rpc.installPlugin(source);
+  async installPlugin(input: string | InstallPluginInput): Promise<PluginSummary> {
+    return this.rpc.installPlugin(input);
   }
 
   async setPluginEnabled(id: string, enabled: boolean): Promise<void> {
@@ -407,22 +474,40 @@ export class KimiHarness {
     return capabilityRpc(this.rpc).getCapability(id);
   }
 
-  async installCapability(id: string): Promise<CapabilityStatus> {
-    return capabilityRpc(this.rpc).installCapability(id);
+  async installCapability(id: string, options?: CapabilityInstallOptions): Promise<CapabilityStatus> {
+    return capabilityRpc(this.rpc).installCapability(id, options);
   }
 
   /**
    * Trust state of `workDir` (agent-core-v2 only; the v1 engine reports an
    * always-trusted workspace). Querying may register the workDir as a
-   * workspace, which session creation would do anyway.
+   * workspace, which session creation would do anyway. With `sessionId`, the
+   * answer is about the project that session belongs to.
    */
-  async getWorkspaceTrustInfo(workDir: string): Promise<WorkspaceTrustInfo> {
-    return this.rpc.getWorkspaceTrustInfo(workDir);
+  async getWorkspaceTrustInfo(
+    workDir: string,
+    options?: WorkspaceTrustInfoOptions,
+  ): Promise<WorkspaceTrustInfo> {
+    return this.rpc.getWorkspaceTrustInfo(workDir, options);
   }
 
-  /** Mark `workDir` as trusted; project-level MCP servers connect live afterwards. */
-  async trustWorkspace(workDir: string): Promise<void> {
-    return this.rpc.trustWorkspace(workDir);
+  /**
+   * Mark `workDir`, or with `sessionId` the project that session belongs to,
+   * as trusted; project-level MCP servers connect live afterwards.
+   */
+  async trustWorkspace(
+    workDir: string,
+    options?: Pick<WorkspaceTrustInfoOptions, 'sessionId'>,
+  ): Promise<void> {
+    return this.rpc.trustWorkspace(workDir, options);
+  }
+
+  /**
+   * Where a session started in `workDir` is kept, for hosts that write session
+   * files themselves. A project that does not exist yet is registered.
+   */
+  async resolveSessionPlacement(workDir: string): Promise<SessionPlacement> {
+    return this.rpc.resolveSessionPlacement(workDir);
   }
 
   async getConfig(options: GetConfigOptions = {}): Promise<KimiConfig> {
@@ -434,8 +519,21 @@ export class KimiHarness {
     return this.rpc.getConfigDiagnostics();
   }
 
+  onConfigSectionChanged(listener: (change: ConfigSectionChange) => void): Unsubscribe {
+    return this.rpc.onConfigSectionChanged(listener);
+  }
+
+  /** Called with the full current warning list whenever it changes, e.g. after config.toml is edited and reloaded. */
+  onConfigDiagnosticsChanged(listener: (diagnostics: ConfigDiagnostics) => void): Unsubscribe {
+    return this.rpc.onConfigDiagnosticsChanged(listener);
+  }
+
   async getExperimentalFeatures(): Promise<readonly ExperimentalFeatureState[]> {
     return this.rpc.getExperimentalFeatures();
+  }
+
+  async getExperimentalBetaState(): Promise<BetaMasterSwitchState> {
+    return this.rpc.getExperimentalBetaState();
   }
 
   /**
@@ -464,28 +562,16 @@ export class KimiHarness {
     return this.rpc.removeProvider(providerId);
   }
 
-  /**
-   * Whether several config sections can be persisted as ONE atomic write
-   * (see {@link replaceConfigSections}). False on the v1 harness.
-   */
-  supportsAtomicSectionReplace(): boolean {
-    return this.rpc.supportsAtomicSectionReplace();
-  }
-
   async importCustomRegistry(
     options: ImportCustomRegistryOptions,
   ): Promise<ImportCustomRegistryResult> {
     return this.rpc.importCustomRegistry(options);
   }
 
-  /**
-   * Replace several top-level config sections in ONE atomic write: a section
-   * mapped to `undefined` is cleared, absent sections are left untouched.
-   * Replace semantics (unlike {@link setConfig}'s deep-merge), so staged
-   * removals are expressed by the written record itself.
-   */
-  async replaceConfigSections(sections: Record<string, unknown>): Promise<void> {
-    return this.rpc.replaceConfigSections(sections);
+  async refreshProviderModels(
+    options?: RefreshProviderModelsOptions,
+  ): Promise<RefreshProviderModelsResponse> {
+    return this.rpc.refreshProviderModels(options);
   }
 
   /**
@@ -637,20 +723,18 @@ export class KimiHarness {
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track(event);
   }
 
-  private trackSessionStarted(
+  private async trackSessionStarted(
     eventSessionId: string,
     resumed: boolean,
     sessionScoped?: TelemetryProperties,
-  ): void {
+  ): Promise<void> {
+    const dynamic = await Promise.resolve()
+      .then(() => this.sessionStartedDynamicProperties?.({ sessionId: eventSessionId }))
+      .catch(() => undefined);
     withTelemetryContext(this.telemetry, { sessionId: eventSessionId }).track('session_started', {
       ...this.sessionStartedProperties,
       ...sessionScoped,
-      ...this.sessionStartedDynamicProperties?.(),
-      // Canonical fields are owned by the harness and must win over any
-      // caller-supplied sessionStartedProperties that happen to share a key.
-      // A single-process host has no per-connection client id, so `client_id`
-      // stays empty; empty strings (unlike null) survive payload flattening,
-      // keeping the client-attribution keys present on every row.
+      ...dynamic,
       client_id: '',
       client_name: this.identity?.productName ?? '',
       client_version: this.identity?.version ?? '',
@@ -663,13 +747,15 @@ export class KimiHarness {
 const DEFAULT_SESSION_STARTED_UI_MODE = 'shell';
 
 function resumeCoalesceKey(id: string, input: ResumeSessionInput): string {
-  const { kaos, persistenceKaos, ...rest } = input;
-  return JSON.stringify({
-    ...rest,
-    id,
-    kaos: kaos !== undefined,
-    persistenceKaos: persistenceKaos !== undefined,
-  });
+  return JSON.stringify({ ...stripLegacyKaosOptions(input), id });
+}
+
+function stripLegacyKaosOptions<T extends object>(input: T): T {
+  const { kaos: _kaos, persistenceKaos: _persistenceKaos, ...rest } = input as T & {
+    kaos?: unknown;
+    persistenceKaos?: unknown;
+  };
+  return rest as T;
 }
 
 function normalizeSessionId(value: string): string {

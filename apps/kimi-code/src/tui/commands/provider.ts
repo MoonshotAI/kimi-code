@@ -1,17 +1,19 @@
 import {
   applyCatalogProvider,
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   catalogProviderModels,
   CatalogFetchError,
   RegistryImportError,
   type ImportCustomRegistryResult,
   DEFAULT_CATALOG_URL,
   resolveCatalogImport,
-  SECONDARY_DERIVED_MODEL_ALIAS,
   type Catalog,
+  type ModelAlias,
+  type RefreshProviderModelsResponse,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
-import { createKimiCodeUserAgent } from '#/cli/version';
+import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
@@ -24,11 +26,13 @@ import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
 } from '../components/dialogs/provider-manager';
-import { TabbedModelSelectorComponent } from '../components/dialogs/tabbed-model-selector';
+import { TabbedModelSelectorComponent, type TabbedModelSelectorOptions } from '../components/dialogs/tabbed-model-selector';
+import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
 import { DEFAULT_OAUTH_PROVIDER_NAME } from '../constant/kimi-tui';
+import { revokeCliBusinessMembership } from '../utils/business-membership';
 import { formatErrorMessage } from '../utils/event-payload';
 import { thinkingEffortToConfig } from '../utils/thinking-config';
-import { effectiveModelForHost } from './config';
+import { effectiveModelForHost } from '../utils/model-switch';
 import {
   promptApiKey,
   promptBaseUrl,
@@ -36,14 +40,91 @@ import {
 } from './prompts';
 import type { SlashCommandHost } from './dispatch';
 
-// ---------------------------------------------------------------------------
-// /provider command
-// ---------------------------------------------------------------------------
-
-export async function handleProviderCommand(host: SlashCommandHost): Promise<void> {
+export async function handleProviderCommand(host: SlashCommandHost, rawArgs = ''): Promise<void> {
+  const args = rawArgs.trim().split(/\s+/).filter((part) => part.length > 0);
+  if (args[0] === 'refresh') {
+    if (args.length > 2) {
+      host.showError('Usage: /provider [refresh [providerId]]');
+      return;
+    }
+    await handleProviderRefresh(host, args[1]);
+    return;
+  }
+  if (args.length > 0) {
+    host.showError('Usage: /provider [refresh [providerId]]');
+    return;
+  }
   const options = buildProviderManagerOptions(host);
   const component = new ProviderManagerComponent(options);
   host.mountEditorReplacement(component);
+}
+
+async function handleProviderRefresh(
+  host: SlashCommandHost,
+  providerId: string | undefined,
+): Promise<void> {
+  const spinner = host.showProgressSpinner(
+    providerId === undefined
+      ? 'Refreshing models for all providers…'
+      : `Refreshing models for ${providerId}…`,
+  );
+  let result: RefreshProviderModelsResponse;
+  try {
+    result = await host.authFlow.refreshProviderModels(
+      providerId === undefined ? undefined : { providerId },
+    );
+  } catch (error) {
+    spinner.stop({ ok: false, label: 'Refresh failed.' });
+    host.showError(`Failed to refresh models: ${formatErrorMessage(error)}`);
+    return;
+  }
+  spinner.stop({ ok: true, label: 'Refresh finished.' });
+  await reportProviderRefresh(host, result);
+  if (result.retired_default !== undefined) {
+    await host.modelMigration.retire(result.retired_default);
+  }
+}
+
+async function reportProviderRefresh(
+  host: SlashCommandHost,
+  result: RefreshProviderModelsResponse,
+): Promise<void> {
+  for (const change of result.changed) {
+    if (change.added === 0 && change.removed === 0) {
+      host.showStatus(`${change.provider_name}: model metadata updated.`);
+      continue;
+    }
+    const parts: string[] = [];
+    if (change.added > 0) parts.push(`+${change.added}`);
+    if (change.removed > 0) parts.push(`-${change.removed}`);
+    const total = change.added + change.removed;
+    host.showStatus(
+      `${change.provider_name}: ${parts.join(' / ')} model${total === 1 ? '' : 's'}.`,
+      change.removed > 0 ? 'warning' : undefined,
+    );
+  }
+  let membershipRevoked = false;
+  for (const failure of result.failed) {
+    if (
+      failure.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+      failure.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+    ) {
+      const message = revokeCliBusinessMembership(host);
+      host.showError(message);
+      membershipRevoked = true;
+      continue;
+    }
+    host.showStatus(`Skipped refreshing ${failure.provider}: ${failure.reason}`, 'warning');
+  }
+  if (membershipRevoked) {
+    await host.authFlow.waitForRevocationLogout?.();
+  }
+  if (result.changed.length === 0 && result.failed.length === 0) {
+    const count = result.unchanged.length;
+    host.showStatus(
+      `No model changes (${count} provider${count === 1 ? '' : 's'} up to date).`,
+    );
+  }
 }
 
 function buildProviderManagerOptions(host: SlashCommandHost): ProviderManagerOptions {
@@ -86,9 +167,6 @@ async function handleProviderManagerDeleteSource(
 async function handleProviderDelete(host: SlashCommandHost, providerId: string): Promise<void> {
   if (providerId === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
-    // Drop the process-wide region cache with the credential: derived
-    // endpoints (updates, marketplace, site links, telemetry) must fall back
-    // to the marker/default profile, not the logged-out region.
     refreshKimiRegion();
     await host.authFlow.refreshConfigAfterLogout();
     return;
@@ -228,9 +306,6 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
   const apiKey = await promptApiKey(host, entry.name ?? providerId);
   if (apiKey === undefined) return;
 
-  // Persist the provider and all its models immediately after the api key is
-  // entered. The model selector that follows is just a convenience to pick the
-  // default model; ESC leaves the provider in place without a default selection.
   const existingConfig = await host.harness.getConfig();
   if (existingConfig.providers[providerId] !== undefined) {
     await host.harness.removeProvider(providerId);
@@ -243,8 +318,8 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     baseUrl,
     apiKey,
     models,
-    selectedModelId: '', // no default yet; user picks in the model selector
-    thinking: false,    // will be resolved by the model selector
+    selectedModelId: '',
+    thinking: false,
   });
 
   await host.harness.setConfig({
@@ -261,32 +336,15 @@ async function handleCatalogProviderAdd(host: SlashCommandHost): Promise<void> {
     );
   }
 
-  // Build a merged model dictionary that includes existing models plus the
-  // newly-persisted provider's models, so the tabbed selector shows every
-  // provider's tab (the new provider's tab starts active via initialTabId).
-  // The v1 runtime may carry the synthesized `__secondary__` derived entry —
-  // never selectable in a picker.
-  const stateModels = await host.harness.getConfig().then((c) => c.models ?? {});
-  const mergedModels = { ...stateModels };
-  delete mergedModels[SECONDARY_DERIVED_MODEL_ALIAS];
-
-  const selector = new TabbedModelSelectorComponent({
-    models: mergedModels,
-    currentValue: host.state.appState.model,
-    selectedValue: Object.keys(mergedModels).find((a) => a.startsWith(`${providerId}/`)),
-    currentThinkingEffort: host.state.appState.thinkingEffort,
-    initialTabId: providerId,
-    onSelect: ({ alias, thinking }) => {
-      host.restoreEditor();
-      void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
-        host.showError(`Set default model failed: ${formatErrorMessage(error)}`);
-      });
-    },
-    onCancel: () => {
-      host.restoreEditor();
-    },
-  });
-  host.mountEditorReplacement(selector);
+  const stateConfig = await host.harness.getConfig();
+  const stateModels = stateConfig.models ?? {};
+  mountProviderDefaultModelSelector(
+    host,
+    stateModels,
+    stateConfig.providers,
+    Object.entries(stateModels).find(([, model]) => model.provider === providerId)?.[0],
+    providerId,
+  );
 }
 
 export async function setDefaultModel(
@@ -294,41 +352,25 @@ export async function setDefaultModel(
   alias: string,
   effort: ThinkingEffort,
 ): Promise<void> {
-  // Resolve efforts the same way the /model path does (effectiveModelForHost
-  // applies overrides and the protocol-profile inference): catalog entries for
-  // e.g. Anthropic models declare no support_efforts on the alias, and without
-  // the inference an above-default pick would slip through as a persisted effort.
   const model = host.state.appState.availableModels[alias];
   const thinking = thinkingEffortToConfig(
     effort,
     model === undefined ? undefined : effectiveModelForHost(host, model),
   );
   if (host.session === undefined) {
-    // A first prompt may still be inside lazy creation: wait it out so the
-    // pick lands on the new session instead of racing its assembly (same
-    // coordination as the /model path).
-    await host.waitForLazyCreation();
+    await host.waitForSessionAssembly();
   }
   await host.harness.setConfig({
     defaultModel: alias,
     thinking,
   });
-  // Whether activation made the engine emit model_switch (it reached a live
-  // session AND changed the bound alias — both engines track only an actual
-  // change). Recorded at activation time rather than snapshotted at entry: a
-  // lazy session can come live while the config writes above are pending; a
-  // session created BY activation (v1) or a same-alias rebind does not count
-  // — both bind the model without an engine event.
-  let engineTrackedSwitch = await host.authFlow.refreshConfigAfterLogin();
-  // refreshConfigAfterLogin reactivates from the persisted config, so a pick
-  // the gate keeps session-only never reaches the runtime — apply it after
-  // the refresh, or the persisted value would clobber it.
-  if (thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  const refreshed = await host.authFlow.refreshConfigAfterLogin(effort);
+  const gateOwnsSwitch = refreshed === 'gated';
+  let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }
-  // When the engine never emitted (no live session, or the alias was already
-  // bound), the TUI stays the sole producer for the pick.
   if (!engineTrackedSwitch) {
     host.track('model_switch', { model: alias });
   }
@@ -383,23 +425,36 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     );
   }
 
-  // Offer the model selector so the user can pick a default, just like the
-  // catalog (known-provider) flow. Copy without the v1-synthesized
-  // `__secondary__` derived entry — never selectable in a picker.
-  const stateModels = { ...(await host.harness.getConfig().then((c) => c.models ?? {})) };
-  delete stateModels[SECONDARY_DERIVED_MODEL_ALIAS];
-  const firstNewAlias = Object.keys(stateModels).find((a) =>
-    addedProviderIds.some((pid) => a.startsWith(`${pid}/`)),
-  );
+  const stateConfig = await host.harness.getConfig();
+  const stateModels = stateConfig.models ?? {};
+  const firstNewAlias = Object.entries(stateModels).find(([, model]) =>
+    addedProviderIds.includes(model.provider),
+  )?.[0];
   const firstNewProvider = firstNewAlias
     ? stateModels[firstNewAlias]?.provider
     : addedProviderIds[0];
+  mountProviderDefaultModelSelector(host, stateModels, stateConfig.providers, firstNewAlias, firstNewProvider);
+  return true;
+}
+
+function mountProviderDefaultModelSelector(
+  host: SlashCommandHost,
+  models: Record<string, ModelAlias>,
+  providers: TabbedModelSelectorOptions['providers'],
+  selectedValue: string | undefined,
+  initialTabId: string | undefined,
+): void {
   const selector = new TabbedModelSelectorComponent({
-    models: stateModels,
+    models,
+    providers,
     currentValue: host.state.appState.model,
-    selectedValue: firstNewAlias,
+    selectedValue,
     currentThinkingEffort: host.state.appState.thinkingEffort,
-    initialTabId: firstNewProvider,
+    initialTabId,
+    layout:
+      host.state.dockContainer === undefined
+        ? undefined
+        : { maxBodyRows: DOCK_MODEL_SELECTOR_ROWS },
     onSelect: ({ alias, thinking }) => {
       host.restoreEditor();
       void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
@@ -411,7 +466,6 @@ async function handleCustomRegistryAddViaDialog(host: SlashCommandHost): Promise
     },
   });
   host.mountEditorReplacement(selector);
-  return true;
 }
 
 function promptCustomRegistryImport(

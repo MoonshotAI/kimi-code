@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  flushTelemetrySync,
+  flushTelemetry,
   initializeTelemetry,
   setTelemetryEnabled,
   setTelemetryModel,
@@ -39,6 +39,7 @@ import type {
   TelemetryEvent,
   TelemetryProperties,
   TelemetryTransport,
+  TelemetryRegionResolution,
 } from '../src/types';
 
 const tempDirs: string[] = [];
@@ -78,9 +79,14 @@ class RecordingTransport implements TelemetryTransport {
   }
 }
 
-function makeSink(transport: TelemetryTransport, flushThreshold = 10): EventSink {
+function makeSink(
+  transport: TelemetryTransport,
+  flushThreshold = 10,
+  resolveRegion?: () => TelemetryRegionResolution,
+): EventSink {
   return new EventSink({
     transport,
+    resolveRegion,
     context: {
       appName: 'kimi-code-cli',
       version: '1.2.3',
@@ -349,6 +355,23 @@ describe('TelemetryClient', () => {
 
     expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
   });
+
+  it('flushTelemetry flushes the default client without stopping periodic flush and swallows errors', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const stopSpy = vi.spyOn(sink, 'stopPeriodicFlush');
+    client.attachSink(sink);
+
+    track('before_logout');
+    await flushTelemetry({ timeoutMs: 100 });
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['before_logout']);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(client, 'flush').mockRejectedValueOnce(new Error('network down'));
+    await expect(flushTelemetry({ timeoutMs: 100 })).resolves.toBeUndefined();
+  });
 });
 
 describe('SystemMetricsCollector', () => {
@@ -489,7 +512,7 @@ describe('SystemMetricsCollector', () => {
 describe('EventSink', () => {
   it('enriches context without mutating the original event', () => {
     const transport = new RecordingTransport();
-    const sink = makeSink(transport);
+    const sink = makeSink(transport, 10, () => ({ region: 'global', source: 'local-signals' }));
     const event: TelemetryEvent = {
       event_id: 'e1',
       device_id: 'dev',
@@ -510,16 +533,34 @@ describe('EventSink', () => {
       ui_mode: 'shell',
       model: 'kimi-k2',
       terminal: 'test-terminal',
+      region: 'global',
+      region_source: 'local-signals',
     });
   });
 
-  it('delegates retry of disk events to its transport', async () => {
+  it('delegates retry and requeues a failed flush', async () => {
     const transport = new RecordingTransport();
     const sink = makeSink(transport);
 
     await sink.retryDiskEvents();
-
     expect(transport.retryCount).toBe(1);
+
+    let failures = 0;
+    transport.send = async (events) => {
+      if (failures++ === 0) throw new Error('disk full');
+      transport.sent.push([...events]);
+    };
+    sink.accept({
+      event_id: 'e1',
+      device_id: 'dev',
+      session_id: 'ses',
+      event: 'test',
+      timestamp: 1,
+      properties: {},
+    });
+    await expect(sink.flush()).rejects.toThrow('disk full');
+    await sink.flush();
+    expect(transport.sent[0]?.[0]?.event).toBe('test');
   });
 
   it('applies a reconciled model only to events accepted after setModel', () => {
@@ -703,9 +744,10 @@ describe('AsyncTransport', () => {
     const fetchImpl = vi.fn(async (_url: string | URL, _init?: RequestInit) =>
       new Response('', { status: 200 }),
     );
-    let endpoint = 'https://cn.test/events';
+    let endpoint: string | undefined = 'https://cn.test/events';
+    const homeDir = await tempHome();
     const transport = new AsyncTransport({
-      homeDir: await tempHome(),
+      homeDir,
       deviceId: 'dev',
       endpoint: () => endpoint,
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -718,6 +760,22 @@ describe('AsyncTransport', () => {
     endpoint = 'https://global.test/events';
     await transport.send([sampleEvent()]);
     expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://global.test/events');
+
+    endpoint = undefined;
+    await transport.send([sampleEvent('dropped')]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(() => statSync(join(homeDir, 'telemetry'))).toThrow();
+
+    const blockedHome = await tempHome();
+    writeFileSync(join(blockedHome, 'telemetry'), 'not a directory', 'utf-8');
+    const failingTransport = new AsyncTransport({
+      homeDir: blockedHome,
+      deviceId: 'dev',
+      endpoint: 'https://cn.test/events',
+      fetchImpl: vi.fn(async () => new Response('', { status: 500 })) as unknown as typeof fetch,
+      retryBackoffsMs: [],
+    });
+    await expect(failingTransport.send([sampleEvent('spooled')])).rejects.toThrow();
   });
 
   it('retries anonymously on 401 with a token', async () => {
@@ -826,26 +884,37 @@ describe('AsyncTransport', () => {
     expect(() => statSync(join(homeDir, 'telemetry'))).toThrow();
   });
 
-  it('retries disk events through the outbound pipeline and deletes the file on success', async () => {
+  it('keeps regionless disk files while the endpoint is absent and resends them once it returns', async () => {
     const homeDir = await tempHome();
     const telemetryDir = join(homeDir, 'telemetry');
     mkdirSync(telemetryDir, { recursive: true });
     const file = join(telemetryDir, 'failed_retry.jsonl');
     writeFileSync(file, `${JSON.stringify(sampleEvent('from_disk'))}\n`);
+    const expired = join(telemetryDir, 'failed_expired.jsonl');
+    writeFileSync(expired, `${JSON.stringify(sampleEvent('old'))}\n`);
+    const expiredSec = (Date.now() - DISK_EVENT_MAX_AGE_MS - 1) / 1000;
+    utimesSync(expired, expiredSec, expiredSec);
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
+    let endpoint: string | undefined;
     const transport = new AsyncTransport({
       homeDir,
       deviceId: 'dev',
-      endpoint: 'https://mock.test/events',
+      endpoint: () => endpoint,
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
 
     await transport.retryDiskEvents();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(() => statSync(expired)).toThrow();
+    expect(readFileSync(file, 'utf-8')).toContain('from_disk');
 
+    endpoint = 'https://cn.test/events';
+    await transport.retryDiskEvents();
     const init = requestInitFrom(fetchImpl);
     const payload = JSON.parse(init.body as string) as { events: Array<{ event: string }> };
-    expect(payload.events[0]?.['event']).toBe('kfc_from_disk');
+    expect(payload.events.map((event) => event.event)).toEqual(['kfc_from_disk']);
     expect(() => statSync(file)).toThrow();
+    expect(readdirSync(telemetryDir)).toHaveLength(0);
   });
 
   it('removes expired and corrupted disk files', async () => {
@@ -975,21 +1044,15 @@ describe('telemetry bootstrap', () => {
   it('disables the singleton without attaching a sink when opted out', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);
-    const saved = process.env['KIMI_DISABLE_TELEMETRY'];
-    try {
-      process.env['KIMI_DISABLE_TELEMETRY'] = 'true';
-      initializeTelemetry({
-        homeDir: await tempHome(),
-        deviceId: 'dev',
-        appName: 'kimi-code-cli',
-        version: '1.2.3',
-      });
-      track('dropped');
-      await shutdownTelemetry();
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_DISABLE_TELEMETRY'];
-      else process.env['KIMI_DISABLE_TELEMETRY'] = saved;
-    }
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'true');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+    });
+    track('dropped');
+    await shutdownTelemetry();
 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -1044,6 +1107,7 @@ describe('telemetry bootstrap', () => {
       appName: 'kimi-code-cli',
       version: '1.2.3',
       initiallyEnabled: false,
+      endpoint: 'https://mock.test/events',
     });
     track('dropped');
     setTelemetryEnabled(true);
@@ -1070,6 +1134,7 @@ describe('telemetry bootstrap', () => {
       deviceId: 'dev',
       appName: 'kimi-code-cli',
       version: '1.2.3',
+      endpoint: 'https://mock.test/events',
     });
     await vi.waitFor(() => {
       expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -1090,6 +1155,7 @@ describe('telemetry bootstrap', () => {
       sessionId: 'ses',
       appName: 'kimi-code-cli',
       version: '1.2.3',
+      endpoint: 'https://mock.test/events',
     });
 
     await shutdownTelemetry();
@@ -1152,11 +1218,11 @@ describe('telemetry bootstrap', () => {
       appName: 'kimi-code-cli',
       version: '1.2.3',
       model: 'model-a',
+      endpoint: 'https://mock.test/events',
     });
     track('first');
     setTelemetryModel('model-b');
     track('second');
-    // An unresolved (undefined) model leaves the sink untouched.
     setTelemetryModel(undefined);
     track('third');
     await shutdownTelemetry();
@@ -1183,7 +1249,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1202,7 +1268,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1343,8 +1409,6 @@ describe('crash handler', () => {
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
     installCrashHandlersForClient(client);
-    // The TUI registers its own rejection handler; while one exists the
-    // crash handler must observe (not rethrow) so the lifecycle is untouched.
     const owner = (): void => {};
     process.on('unhandledRejection', owner);
     try {
@@ -1388,8 +1452,6 @@ describe('crash handler', () => {
     expect(transport.saved).toHaveLength(0);
 
     uninstallCrashHandlers();
-    // Drop every other listener so the crash handler is the sole one, as in
-    // print/server mode; an aborted-operation rejection must not be rethrown.
     const others = process.listeners('unhandledRejection');
     process.removeAllListeners('unhandledRejection');
     installCrashHandlersForClient(client);
@@ -1414,8 +1476,6 @@ describe('crash handler', () => {
     const transport = new RecordingTransport();
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
-    // Vitest keeps its own rejection listeners; temporarily drop every
-    // listener so the crash handler is the sole one, as in print/server mode.
     const others = process.listeners('unhandledRejection');
     process.removeAllListeners('unhandledRejection');
     installCrashHandlersForClient(client);
@@ -1429,8 +1489,6 @@ describe('crash handler', () => {
         ),
       ).toThrow(reason);
 
-      // Tracked once as a rejection; when the rethrow later surfaces at the
-      // uncaughtException monitor it must not be reported a second time.
       expect(transport.saved[0]?.[0]).toMatchObject({
         event: 'crash',
         properties: {
@@ -1471,8 +1529,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(reason);
 
-      // The plain-object reason is rethrown through the monitor; it must be
-      // deduped there, not reported as a second crash.
       (process.emit as (event: string, ...args: unknown[]) => boolean)(
         'uncaughtExceptionMonitor',
         reason,
@@ -1516,8 +1572,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(null);
 
-      // The rethrown null reaches the monitor: deduped, and the error-type
-      // classification must not itself throw on null/undefined.
       expect(() => {
         emitCrash(null as unknown as Error);
       }).not.toThrow();

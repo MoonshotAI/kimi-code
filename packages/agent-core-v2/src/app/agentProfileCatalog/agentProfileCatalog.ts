@@ -20,9 +20,12 @@ export interface AgentProfileContext {
   readonly skills?: string;
   readonly skillActive?: boolean;
   readonly pluginSections?: string;
+  readonly organizationInstructions?: string;
   readonly productName?: string;
   readonly replyStyleGuide?: string;
   readonly notifyUserActive?: boolean;
+  readonly todoListActive?: boolean;
+  readonly planModeAvailable?: boolean;
   readonly [key: string]: unknown;
 }
 

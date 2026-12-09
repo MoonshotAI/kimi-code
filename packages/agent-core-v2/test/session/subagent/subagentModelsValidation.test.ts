@@ -5,7 +5,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
 import { IConfigService } from '#/app/config/config';
 import { ErrorCodes, Error2, isError2 } from '#/errors';
-import { IModelCatalog, type Model } from '#/llm-adapter/model/catalog';
+import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import {
   SECONDARY_MODEL_SECTION,
   SUBAGENT_SECTION,
@@ -14,6 +14,7 @@ import { ISessionSubagentModelsValidationService } from '#/session/subagent/suba
 import { SessionSubagentModelsValidationService } from '#/session/subagent/subagentModelsValidationService';
 
 import { StubConfigService } from '../../stubs';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 describe('SessionSubagentModelsValidationService', () => {
   let disposables: DisposableStore;
@@ -33,7 +34,7 @@ describe('SessionSubagentModelsValidationService', () => {
 
   function setup(configValues: Record<string, unknown>): void {
     ix.stub(IConfigService, new StubConfigService(configValues));
-    ix.stub(IModelCatalog, {
+    ix.stub(IProviderCatalogService, {
       _serviceBrand: undefined,
       get: (id: string) => {
         if (!modelIds.has(id)) {
@@ -43,9 +44,33 @@ describe('SessionSubagentModelsValidationService', () => {
             { details: { model: id } },
           );
         }
-        return { id, ...modelMeta.get(id) } as Model;
+        const {
+          capabilities,
+          supportEfforts,
+          defaultEffort,
+          offEffort,
+          alwaysThinking,
+          adaptiveThinking,
+          ...rest
+        } = modelMeta.get(id) ?? {};
+        return {
+          ...rest,
+          id,
+          spec: {
+            provider: 'stub',
+            name: id,
+            capability: capabilities,
+            thinking: {
+              supportEfforts,
+              defaultEffort,
+              offEffort,
+              alwaysThinking,
+              adaptiveThinking,
+            },
+          },
+        } as Model;
       },
-    } as unknown as IModelCatalog);
+    } as unknown as IProviderCatalogService);
     ix.set(
       ISessionSubagentModelsValidationService,
       new SyncDescriptor(SessionSubagentModelsValidationService),
@@ -91,12 +116,6 @@ describe('SessionSubagentModelsValidationService', () => {
     expect((error as Error2).message).toContain(
       '[secondary_model.models] entry "provider/typo" could not be resolved',
     );
-  });
-
-  it('constructs fine when force pins the legacy model fallback', () => {
-    modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { model: 'provider/fast', force: true } });
-    expect(resolve()).toBeUndefined();
   });
 
   it('fails session creation when a pool table relies on the legacy model key for its default', () => {
@@ -164,20 +183,15 @@ describe('SessionSubagentModelsValidationService', () => {
     );
   });
 
-  it('fails session creation when a pool key uses the reserved "primary" alias', () => {
+  it('accepts "primary" as an ordinary pool alias', () => {
     modelIds.add('primary').add('provider/fast');
     setup({
       [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        models: { primary: 'looks like a model', 'provider/fast': 'fast and cheap' },
+        defaultModel: 'primary',
+        models: { primary: 'ordinary alias', 'provider/fast': 'fast and cheap' },
       },
     });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model.models] key "primary" is reserved',
-    );
+    expect(resolve()).toBeUndefined();
   });
 
   it('fails session creation when a pool key does not resolve, naming the key', () => {
@@ -198,45 +212,19 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(isError2((error as Error2).cause)).toBe(true);
   });
 
-  it('constructs fine when force pins a resolvable default_model', () => {
-    modelIds.add('provider/fast');
-    setup({ [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/fast', force: true } });
-    expect(resolve()).toBeUndefined();
-  });
-
-  it('fails session creation when force is set without default_model', () => {
+  it('ignores the removed force key instead of failing session creation', () => {
     setup({ [SECONDARY_MODEL_SECTION]: { force: true } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].default_model is required when [secondary_model].force is set',
-    );
-  });
+    expect(resolve()).toBeUndefined();
 
-  it('fails session creation when force is combined with a models table', () => {
-    modelIds.add('provider/fast');
+    modelIds.add('provider/fast').add('provider/smart');
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap' },
+        models: { 'provider/fast': 'fast and cheap', 'provider/smart': '' },
         force: true,
       },
     });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain(
-      '[secondary_model].force cannot be combined with [secondary_model.models]',
-    );
-  });
-
-  it('fails session creation when the forced default_model does not resolve', () => {
-    setup({ [SECONDARY_MODEL_SECTION]: { defaultModel: 'provider/typo', force: true } });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('"provider/typo"');
+    expect(resolve()).toBeUndefined();
   });
 
   it('fails session creation when default_effort is not supported by a pool model', () => {
@@ -284,7 +272,7 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when the forced model does not support default_effort', () => {
+  it('fails session creation when a lone default_model does not support default_effort', () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
@@ -293,7 +281,6 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
-        force: true,
         defaultEffort: 'xhigh',
       },
     });

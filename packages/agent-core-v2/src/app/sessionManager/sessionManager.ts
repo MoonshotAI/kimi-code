@@ -14,10 +14,15 @@ import type {
   SessionForkedEvent,
   SessionWillCloseEvent,
   SessionWillCreateEvent,
-} from '#/workspace/sessionLifecycle/sessionLifecycle';
+} from '#/project/sessionLifecycle/sessionLifecycle';
 
 export interface CreateManagedSessionOptions extends CreateSessionOptions {
   readonly workspaceId?: string;
+}
+
+export interface MoveManagedSessionOptions {
+  readonly sessionId: string;
+  readonly workDir: string;
 }
 
 export interface UnguardedSessionLifecycle {
@@ -34,7 +39,13 @@ export interface ISessionManager {
   readonly onWillDeleteSession?: Event<{ readonly sessionId: string } & IWaitUntil>;
   readonly onDidArchiveSession?: Event<SessionArchivedEvent>;
   readonly onDidForkSession?: Event<SessionForkedEvent>;
+  resolveCreationEnvironment(options: CreateManagedSessionOptions): Promise<{
+    readonly workspaceId: string;
+    readonly environmentId?: string;
+    readonly environmentCwd?: string;
+  }>;
   create(options: CreateManagedSessionOptions): Promise<ISessionScopeHandle>;
+  move(options: MoveManagedSessionOptions): Promise<ISessionScopeHandle>;
   resume(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
   get(sessionId: string): ISessionScopeHandle | undefined;
   status(sessionId: string): Promise<SessionSummary | undefined>;
@@ -45,6 +56,7 @@ export interface ISessionManager {
   ): Promise<T>;
   list(): readonly ISessionScopeHandle[];
   close(sessionId: string): Promise<void>;
+  closeIfIdle(sessionId: string, idleTimeoutMs: number): Promise<boolean>;
   archive(sessionId: string): Promise<void>;
   restore(sessionId: string, options?: ResumeSessionOptions): Promise<ISessionScopeHandle | undefined>;
   delete(sessionId: string): Promise<void>;

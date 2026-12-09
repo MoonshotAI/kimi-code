@@ -7,12 +7,15 @@ import { type InstantiationService } from '#/_base/di/instantiationService';
 import { _clearScopedRegistryForTests, registerScopedService, type Scope } from '#/_base/di/scope';
 import { createScopedTestHost } from '#/_base/di/test';
 import { Event } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { IFeatureManager } from '#/app/feature/featureManager';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { FeatureManagerService } from '#/app/feature/featureManagerService';
 import { IPluginService } from '#/app/plugin/plugin';
 import { LifecycleScope } from '#/app/scopes';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IFeatureAssemblyService } from '#/features/featureAssembly';
 import { FeatureAssemblyService } from '#/features/featureAssemblyService';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
@@ -23,6 +26,7 @@ import { ISessionExternalHooksService } from '#/features/externalHooks/session/s
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
+import { stubLog } from '../../_base/log/stubs';
 
 function collectionViewOf<T>(scope: Scope, token: CollectionToken<T>): CollectionView<T> {
   return (scope.instantiation as InstantiationService).fiberHost.collectionView(token);
@@ -50,6 +54,7 @@ describe('ExternalHooksFeature — assembly (src/features/externalHooks)', () =>
   it('assembles the feature and retracts all contributions on unprovide', async () => {
     const host = createScopedTestHost([
       [IBootstrapService, stubBootstrap()],
+      [ILogService, stubLog()],
       [
         IConfigService,
         { _serviceBrand: undefined, ready: Promise.resolve(), get: () => undefined },
@@ -58,7 +63,12 @@ describe('ExternalHooksFeature — assembly (src/features/externalHooks)', () =>
         IPluginService,
         { _serviceBrand: undefined, enabledHooks: async () => [], onDidReload: Event.None },
       ],
+      [
+        IManagedPolicyService,
+        { _serviceBrand: undefined, ready: Promise.resolve(), onDidReload: Event.None, managedHooks: [] },
+      ],
       [IHostProcessService, { _serviceBrand: undefined }],
+      [ITelemetryService, noopTelemetryService],
     ]);
     const manager = host.app.accessor.get(IFeatureManager);
     expect(manager.units().map((unit) => unit.name)).toContain('externalHooks');

@@ -1,15 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 import {
+  IEnvironmentService,
   ErrorCodes,
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
-  IAgentPromptChannel,
   IAgentPluginCommandService,
-  IAgentRuntimeBindingService,
+  IAgentEnvironmentBindingService,
   IAgentShellCommandService,
   IAppendLogStore,
   IDebugEventsService,
@@ -19,17 +15,24 @@ import {
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
-  IWorkspaceInstanceManager,
-  IWorkspaceService,
+  IProjectInstanceManager,
+  IProjectService,
   getLiveSessionById,
 } from '@moonshot-ai/agent-core-v2';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type {
-  AgentRuntimeBindingSnapshot,
+  AgentEnvironmentBindingSnapshot,
   ServiceIdentifier,
-  SessionWorkspaceAssociationSnapshot,
-  WorkspaceInstanceSnapshot,
+  SessionProjectAssociationSnapshot,
+  ProjectInstanceSnapshot,
 } from '@moonshot-ai/agent-core-v2';
-import { FakeRuntime } from '@moonshot-ai/agent-core-v2/runtime/fakeRuntime';
+import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
+import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
+import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
@@ -81,7 +84,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -161,7 +164,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
     const byName = new Map(body.data.map((c) => [c.name, c]));
     expect(byName.get('sessionIndex')?.scope).toBe('app');
     expect(byName.get('sessionMetadata')?.scope).toBe('session');
-    expect(byName.get('agentPromptService')?.scope).toBe('agent');
+    expect(byName.get('agentLoopService')?.scope).toBe('agent');
 
     const meta = byName.get('sessionMetadata');
     expect(meta?.methods.map((m) => m.name)).toEqual(
@@ -178,9 +181,9 @@ describe('server-v2 /api/v1/debug RPC', () => {
     });
     expect(meta?.methods.map((m) => m.name)).not.toContain('dispose');
 
-    const prompts = byName.get('agentPromptService');
+    const prompts = byName.get('agentLoopService');
     expect(prompts?.methods.map((m) => m.name)).toEqual(
-      expect.arrayContaining(['submit', 'submitSteer']),
+      expect.arrayContaining(['submit', 'notify']),
     );
     expect(prompts?.methods.map((m) => m.name)).not.toContain('reserve');
   });
@@ -223,19 +226,19 @@ describe('server-v2 /api/v1/debug RPC', () => {
     const cwd = home as string;
     const created = await call<{ id: string; root: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       cwd,
     );
     expect(created.body.code).toBe(0);
-    expect(created.body.data.root).toBe(cwd);
+    expect(created.body.data.root).toBe(slashPathOf(cwd));
 
     const got = await call<{ id: string; root: string }>(
       'GET',
-      rpc('core', IWorkspaceService, 'get'),
+      rpc('core', IProjectService, 'get'),
       created.body.data.id,
     );
     expect(got.body.code).toBe(0);
-    expect(got.body.data.root).toBe(cwd);
+    expect(got.body.data.root).toBe(slashPathOf(cwd));
   });
 
   it('exposes workspace, session association, and agent binding business snapshots', async () => {
@@ -245,42 +248,38 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(summary).toBeDefined();
     const workspaceId = summary!.workspaceId;
 
-    const workspace = await call<WorkspaceInstanceSnapshot>(
+    const workspace = await call<ProjectInstanceSnapshot>(
       'GET',
       `/api/v1/debug/workspace/${workspaceId}/snapshot`,
     );
     expect(workspace.body.data).toMatchObject({
-      metadata: { id: workspaceId, root: home },
+      metadata: { id: workspaceId, root: slashPathOf(home as string) },
       lifecycle: 'active',
       program: {
-        binding: { workspaceId, runtimeId: 'local' },
-      },
-      runtimes: {
-        workspaceId,
-        runtimes: [{ runtimeId: 'local', status: 'ready' }],
+        binding: { environmentId: 'local' },
       },
     });
     expect(workspace.body.data).not.toHaveProperty('accessor');
     expect(workspace.body.data).not.toHaveProperty('container');
 
-    const association = await call<SessionWorkspaceAssociationSnapshot>(
+    const association = await call<SessionProjectAssociationSnapshot>(
       'GET',
       `/api/v1/debug/session/${sessionId}/association`,
     );
     expect(association.body.data).toEqual({
       sessionId,
       workspaceId,
-      cwd: home,
+      cwd: slashPathOf(home as string),
     });
 
-    const binding = await call<AgentRuntimeBindingSnapshot>(
+    const binding = await call<AgentEnvironmentBindingSnapshot>(
       'GET',
-      `/api/v1/debug/session/${sessionId}/agent/main/runtime-binding`,
+      `/api/v1/debug/session/${sessionId}/agent/main/environment-binding`,
     );
     expect(binding.body.data).toMatchObject({
-      binding: { workspaceId, runtimeId: 'local' },
+      binding: { environmentId: 'local' },
       available: true,
-      runtime: { runtimeId: 'local', status: 'ready' },
+      environment: { environmentId: 'local', status: 'ready' },
     });
 
     const legacy = await fetch(
@@ -290,28 +289,37 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(legacy.status).toBe(404);
   });
 
-  it('rejects createOrTouch for a missing root directory (40409)', async () => {
+  it('resolveImplicit registers a missing root directory (validity deferred to first binding)', async () => {
     const missing = join(home as string, 'never-created');
-    const { body } = await call<null>(
+    const created = await call<{ id: string; root: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       missing,
     );
-    expect(body.code).toBe(40409);
+    expect(created.body.code).toBe(0);
+    expect(created.body.data.root).toBe(slashPathOf(missing));
+
+    const got = await call<{ id: string; root: string }>(
+      'GET',
+      rpc('core', IProjectService, 'get'),
+      created.body.data.id,
+    );
+    expect(got.body.code).toBe(0);
+    expect(got.body.data.root).toBe(slashPathOf(missing));
   });
 
   it('renames a workspace via update', async () => {
     const cwd = home as string;
     const created = await call<{ id: string; name: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'createOrTouch'),
+      rpc('core', IProjectService, 'resolveImplicit'),
       cwd,
     );
     const id = created.body.data.id;
 
     const updated = await call<{ id: string; name: string }>(
       'POST',
-      rpc('core', IWorkspaceService, 'update'),
+      rpc('core', IProjectService, 'update'),
       [id, { name: 'renamed' }],
     );
     expect(updated.body.code).toBe(0);
@@ -319,7 +327,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
     const got = await call<{ id: string; name: string }>(
       'GET',
-      rpc('core', IWorkspaceService, 'get'),
+      rpc('core', IProjectService, 'get'),
       id,
     );
     expect(got.body.data.name).toBe('renamed');
@@ -327,7 +335,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
   it('counts active sessions', async () => {
     const cwd = home as string;
-    const created = await call<{ id: string }>('POST', rpc('core', IWorkspaceService, 'createOrTouch'), cwd);
+    const created = await call<{ id: string }>('POST', rpc('core', IProjectService, 'resolveImplicit'), cwd);
     await createSession(cwd);
     const { body } = await call<number>(
       'POST',
@@ -363,62 +371,48 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(body.data.turn).toBeUndefined();
   });
 
-  it('exposes runtime binding through REST and debug dispatcher contracts', async () => {
+  it('exposes environment binding through REST and debug dispatcher contracts', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
-    const dispatched = await call<{ workspaceId: string; runtimeId: string }>(
+    const dispatched = await call<{ workspaceId: string; environmentId: string }>(
       'POST',
-      rpc('agent', IAgentRuntimeBindingService, 'get', { sid: id, aid: 'main' }),
+      rpc('agent', IAgentEnvironmentBindingService, 'current', { sid: id, aid: 'main' }),
     );
-    expect(dispatched.body.data.runtimeId).toBe('local');
+    expect(dispatched.body.data.environmentId).toBe('local');
 
-    const current = await call<{ workspace_id: string; runtime_id: string }>(
+    const current = await call<{ workspace_id: string; environment_id: string }>(
       'GET',
-      `/api/v1/sessions/${id}/runtime`,
+      `/api/v1/sessions/${id}/environment`,
     );
-    expect(current.body.data).toMatchObject({ runtime_id: 'local' });
+    expect(current.body.data).toMatchObject({ environment_id: 'local' });
 
-    const invalid = await call<null>(
-      'POST',
-      `/api/v1/sessions/${id}/runtime`,
-      { runtime_id: 'missing-runtime' },
-    );
-    expect(invalid.body.code).toBe(40420);
-
-    const unchanged = await call<{ workspace_id: string; runtime_id: string }>(
-      'GET',
-      `/api/v1/sessions/${id}/runtime`,
-    );
-    expect(unchanged.body.data).toEqual(current.body.data);
-
-    const provider = await server!.core.accessor.get(IWorkspaceInstanceManager).addProvider({
+    const provider = await server!.core.accessor.get(IEnvironmentService).addProvider({
       id: 'debug-remote-provider',
-      imports: { root: [], imports: [], local: [] },
-      attach: async (context, host) => {
-        host.registerRuntime(new FakeRuntime({
-          workspaceId: context.id,
-          runtimeId: 'remote',
+      attach: async (host) => {
+        host.registerEnvironment(Object.assign(new FakeEnvironment({
+          environmentId: 'remote',
           generation: 'remote-two',
-        }));
+        }, { capabilities: ['fs', 'process'] }), { fs: new HostFileSystem(), process: new HostProcessService() }));
         return { dispose: () => {} };
       },
     });
     try {
-      const switched = await call<{ workspace_id: string; runtime_id: string }>(
-        'POST',
-        `/api/v1/sessions/${id}/runtime`,
-        { runtime_id: 'remote' },
-      );
-      expect(switched.body.data.runtime_id).toBe('remote');
-      const snapshot = await call<AgentRuntimeBindingSnapshot>(
+      const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
+        metadata: { cwd: home },
+        environment_id: 'remote',
+        environment_cwd: home,
+      });
+      expect(created.body.code).toBe(0);
+      const remoteId = created.body.data.id;
+      const snapshot = await call<AgentEnvironmentBindingSnapshot>(
         'GET',
-        `/api/v1/debug/session/${id}/agent/main/runtime-binding`,
+        `/api/v1/debug/session/${remoteId}/agent/main/environment-binding`,
       );
       expect(snapshot.body.data).toMatchObject({
-        binding: { workspaceId: current.body.data.workspace_id, runtimeId: 'remote' },
+        binding: { environmentId: 'remote' },
         available: true,
-        runtime: { runtimeId: 'remote', generation: 'remote-two', status: 'ready' },
+        environment: { environmentId: 'remote', generation: 'remote-two', status: 'ready' },
       });
     } finally {
       await provider.dispose();
@@ -438,7 +432,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
     const { body } = await call<{ turn_id: number }>(
       'POST',
-      rpc('agent', IAgentPromptChannel, 'submit', { sid: id, aid: 'main' }),
+      rpc('agent', IAgentLoopService, 'submit', { sid: id, aid: 'main' }),
       { input: [{ type: 'text', text: 'hello' }] },
     );
     expect(body.code).toBe(0);
@@ -448,7 +442,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
   it('maps a duplicate promptId to 40927 before metadata changes', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
-    const path = rpc('agent', IAgentPromptChannel, 'submit', { sid: id, aid: 'main' });
+    const path = rpc('agent', IAgentLoopService, 'submit', { sid: id, aid: 'main' });
 
     const first = await call<{ turn_id: number }>('POST', path, {
       input: [{ type: 'text', text: 'first prompt' }],
@@ -480,7 +474,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
     const { body } = await call<{ turn_id: number }>(
       'POST',
-      rpc('agent', IAgentPromptChannel, 'submit', { sid: id, aid: 'main' }),
+      rpc('agent', IAgentLoopService, 'submit', { sid: id, aid: 'main' }),
       { input: [{ type: 'text', text: 'hello title' }] },
     );
     expect(body.code).toBe(0);
@@ -509,7 +503,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
 
     const { body } = await call<{ turn_id: number }>(
       'POST',
-      rpc('agent', IAgentPromptChannel, 'submit', { sid: id, aid: 'main' }),
+      rpc('agent', IAgentLoopService, 'submit', { sid: id, aid: 'main' }),
       { input: [{ type: 'text', text: 'should not become the title' }] },
     );
     expect(body.code).toBe(0);
@@ -633,11 +627,29 @@ describe('server-v2 /api/v1/debug RPC', () => {
     const id = await createSession(home as string);
     const { body } = await call<null>(
       'POST',
-      rpc('agent', IAgentPromptChannel, 'submit', { sid: id, aid: 'does-not-exist' }),
+      rpc('agent', IAgentLoopService, 'submit', { sid: id, aid: 'does-not-exist' }),
       { input: [{ type: 'text', text: 'hello' }] },
     );
     expect(body.code).toBe(40401);
     expect(body.msg).toBe(`agent does-not-exist not found in session ${id}`);
+  });
+
+  it('rebuilds a previously registered agent on agent-scope dispatch', async () => {
+    const id = await createSession(home as string);
+    await createSubagent(id, 'sub-rebuild');
+    const session = getLiveSessionById(server!.core.accessor, id);
+    if (session === undefined) throw new Error(`session ${id} not found`);
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    await lifecycle.remove(lifecycle.get('sub-rebuild')!);
+    expect(lifecycle.handleOf('sub-rebuild')).toBeUndefined();
+
+    const { body } = await call<{ workspaceId: string; environmentId: string }>(
+      'POST',
+      rpc('agent', IAgentEnvironmentBindingService, 'current', { sid: id, aid: 'sub-rebuild' }),
+    );
+    expect(body.code).toBe(0);
+    expect(body.data.environmentId).toBe('local');
+    expect(lifecycle.handleOf('sub-rebuild')).toBeDefined();
   });
 
   it('routes core / session / agent scopes by channel name', async () => {
@@ -728,7 +740,7 @@ describe('server-v2 /api/v1/debug RPC auth', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -796,7 +808,7 @@ describe('server-v2 /api/v1/debug RPC (dev-only, whitelist-free)', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

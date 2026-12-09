@@ -1,10 +1,16 @@
 import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { configuredRoots, projectRoots, userRoots } from '#/features/skill/catalog/skillRoots';
+import {
+  configuredRoots,
+  projectRoots,
+  projectRootsForDirs,
+  userRoots,
+} from '#/features/skill/catalog/skillRoots';
 
 describe('skillRoots', () => {
   let root: string;
@@ -68,6 +74,47 @@ describe('skillRoots', () => {
       expect(brandIdx).toBeGreaterThanOrEqual(0);
       expect(genericIdx).toBeGreaterThan(brandIdx);
     });
+
+    it('resolves roots through the provided filesystem instead of the local one', async () => {
+      const remoteRoot = '/remote/project';
+      const fs = {
+        stat: async (p: string) => {
+          if (p === `${remoteRoot}/.git` || p === `${remoteRoot}/.kimi-code/skills`) {
+            return { isFile: false, isDirectory: true, size: 0 };
+          }
+          throw new Error('ENOENT');
+        },
+        realpath: async (p: string) => p,
+      };
+
+      const roots = await projectRoots(remoteRoot, {}, fs);
+
+      expect(roots).toEqual([
+        { path: '/remote/project/.kimi-code/skills', source: 'project', workspaceDir: remoteRoot },
+      ]);
+    });
+  });
+
+  describe('projectRootsForDirs', () => {
+    it('preserves directory priority and deduplicates resolved skill roots', async () => {
+      const primary = join(root, 'primary');
+      const secondary = join(root, 'secondary');
+      const primarySkills = join(primary, '.kimi-code/skills');
+      const secondarySkills = join(secondary, '.kimi-code/skills');
+      await mkdir(primarySkills, { recursive: true });
+      await mkdir(secondarySkills, { recursive: true });
+
+      const roots = await projectRootsForDirs([primary, secondary, primary]);
+
+      expect(roots.map((entry) => entry.path)).toEqual([
+        slashPathOf(await realpath(primarySkills)),
+        slashPathOf(await realpath(secondarySkills)),
+      ]);
+      expect(roots.map((entry) => entry.workspaceDir)).toEqual([
+        slashPathOf(await realpath(primary)),
+        slashPathOf(await realpath(secondary)),
+      ]);
+    });
   });
 
   describe('userRoots', () => {
@@ -103,14 +150,32 @@ describe('skillRoots', () => {
       await mkdir(absDir, { recursive: true });
       await mkdir(join(root, 'relative'), { recursive: true });
 
-      const roots = await configuredRoots(['~', '~/notes', absDir, 'relative'], root, homeDir, 'extra');
+      const roots = await configuredRoots(['~', '~/notes', absDir, 'relative'], [root], homeDir, 'extra');
       const paths = roots.map((root) => root.path);
 
       expect(roots.every((root) => root.source === 'extra')).toBe(true);
-      expect(paths).toContain(await realpath(homeDir));
-      expect(paths).toContain(await realpath(join(homeDir, 'notes')));
-      expect(paths).toContain(await realpath(absDir));
-      expect(paths).toContain(await realpath(join(root, 'relative')));
+      expect(paths).toContain(slashPathOf(await realpath(homeDir)));
+      expect(paths).toContain(slashPathOf(await realpath(join(homeDir, 'notes'))));
+      expect(paths).toContain(slashPathOf(await realpath(absDir)));
+      expect(paths).toContain(slashPathOf(await realpath(join(root, 'relative'))));
+    });
+
+    it('resolves relative paths against every work dir and absolute paths once, primary first', async () => {
+      const homeDir = join(root, 'home');
+      const absDir = join(root, 'abs');
+      const primary = join(root, 'primary');
+      const secondary = join(root, 'secondary');
+      for (const dir of [homeDir, absDir, join(primary, 'team'), join(secondary, 'team')]) {
+        await mkdir(dir, { recursive: true });
+      }
+
+      const roots = await configuredRoots(['team', absDir], [primary, secondary, primary], homeDir, 'extra');
+
+      expect(roots.map((entry) => entry.path)).toEqual([
+        slashPathOf(await realpath(join(primary, 'team'))),
+        slashPathOf(await realpath(absDir)),
+        slashPathOf(await realpath(join(secondary, 'team'))),
+      ]);
     });
   });
 });

@@ -9,39 +9,49 @@ import {
   IAppendLogStore,
   IConfigService,
   IEventService,
+  IFeatureManager,
+  IFlagService,
   IMcpOAuthService,
-  IOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
   ISessionIndexMirror,
+  ISessionManager,
   ICapabilityService,
   IPluginService,
-  IWorkspaceService,
+  IEnvironmentService,
+  IProjectService,
+  IAgentLifecycleService,
+  IAgentEnvironmentBindingService,
+  ISessionContext,
+  MAIN_AGENT_ID,
+  NOTIFY_USER_UI_CAPABILITY,
   PluginChanged,
   logSeed,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
-  type ConfigDiagnostic,
   type Scope,
   type ScopeSeed,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDefaultHeaders,
-  kimiRegionProfile,
+  KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-oauth';
+import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
+import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
+import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
-import { registerApiV2Routes } from './routes/registerApiV2Routes';
-import { registerWebAssetRoutes } from './routes/webAssets';
+import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
 import {
   createServerLogger,
   type ServerLogger,
@@ -57,11 +67,10 @@ import {
   type IConnectionRegistry,
 } from './transport/ws/connectionRegistry';
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
-import { SessionEventBroadcaster } from './transport/ws/v1/sessionEventBroadcaster';
-import type { ConfigWarningItem } from './transport/ws/v1/events';
+import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
 import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
-import { registerWsV3, WS_PATH_V3 } from './transport/ws/v3/registerWsV3';
+import { startUnixRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
 import {
@@ -72,25 +81,34 @@ import {
 import { createOriginHook, isOriginAllowed, parseCorsOrigins } from './middleware/origin';
 import { createSecurityHeadersHook } from './middleware/securityHeaders';
 import { createAuthHook } from './middleware/auth';
-import { GuiStoreService } from './services/guiStore/guiStoreService';
 import {
   initializeServerTelemetry,
   type ServerTelemetry,
   shutdownServerTelemetry,
 } from './services/telemetry';
-import { TranscriptService } from './services/transcript/transcriptService';
-import { ProjectionService } from './services/projection';
+import { createServerSessionRating } from './services/sessionRating';
+import { ConversationService } from './services/conversation/conversationService';
+import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
+import { HostBridgeManager, hostSnapshots } from './services/hosts/hostBridgeManager';
+import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes } from './services/hosts/hostProxy';
+import { DEFAULT_MANAGED_IDLE_EXIT_MS, ManagedIdleExit } from './services/managedIdleExit';
+import { SessionIdleReaper, closeIdleSessions, resolveSessionIdleReclaimMs } from './services/sessionIdleReaper';
+import { heldPromptDispatcher } from './routes/heldPromptDispatcher';
+import { SessionWorktreeService } from './services/worktrees/sessionWorktreeService';
 import { startConfigChangedPublisher } from './services/config/configChangedPublisher';
+import { UiPreferencesStore } from './services/uiPreferences/uiPreferencesStore';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { createAuthFailureLimiter } from './middleware/rateLimit';
-import { createRemoteControlManager } from '@moonshot-ai/remote-control';
+import {
+  createRemoteControlManager,
+  RemoteControlDeviceClient,
+} from '@moonshot-ai/remote-control';
 
 import { createAuthTokenService, type IAuthTokenService } from './services/auth/authTokenService';
 import { createCredentialValidator } from './services/auth/credentials';
 import { resolvePasswordHash } from './services/auth/password';
 import { createTokenStore } from './services/auth/tokenStore';
-
-import { drainGlobalSearchDisposals, IGlobalSearchService } from './search/searchService';
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
@@ -105,6 +123,7 @@ export interface ServerStartOptions {
   readonly pluginMarketplaceUrl?: string;
   readonly configPath?: string;
   readonly instancesDir?: string;
+  readonly skipInstanceRegistry?: boolean;
   readonly logLevel?: ServerLogLevel;
   readonly logger?: ServerLogger;
   readonly debugEndpoints?: boolean;
@@ -119,11 +138,17 @@ export interface ServerStartOptions {
   readonly webTitle?: string;
   readonly rpcToken?: string;
   readonly seeds?: ScopeSeed;
+  readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly clientKind?: ClientKind;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
   readonly serverVersion?: string;
   readonly telemetry?: boolean;
+  readonly socketPath?: string;
+  readonly managedBy?: string;
+  readonly managedIdleExitMs?: number;
+  readonly feedbackProxy?: FeedbackProxyResolver;
 }
 
 export interface RunningServer {
@@ -131,6 +156,7 @@ export interface RunningServer {
   readonly core: Scope;
   readonly connectionRegistry: IConnectionRegistry;
   readonly authTokenService: IAuthTokenService;
+  readonly hostBridges: HostBridgeManager;
   readonly host: string;
   readonly port: number;
   close(): Promise<void>;
@@ -144,25 +170,18 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const port = opts.port ?? DEFAULT_PORT;
   const homeDir = resolveKimiHome(opts.homeDir);
   const serverVersion = opts.serverVersion ?? getServerVersion();
-  const registry = createInstanceRegistry({
-    instancesDir: opts.instancesDir ?? join(homeDir, 'server', 'instances'),
-  });
-  const registration: InstanceRegistration = await registry.register({
-    pid: process.pid,
-    host,
-    port,
-    startedAt: Date.now(),
-    serverVersion,
-  });
+  const idleReclaimMs = resolveSessionIdleReclaimMs(opts.env ?? process.env);
+  const disableAuth = opts.disableAuth === true || opts.socketPath !== undefined;
   const exposureClass = classify(host, { bindClass: opts.bindClass });
   if (exposureClass !== 'loopback' && opts.insecureNoTls !== true) {
-    await registration.release();
     throw new Error(
       `Refusing to bind ${host} (${exposureClass}) without TLS; terminate TLS at a reverse proxy or pass --insecure-no-tls.`,
     );
   }
+  if (opts.webAssetsDir !== undefined) {
+    await assertWebAssets(opts.webAssetsDir);
+  }
   const enableShutdown = exposureClass === 'loopback' || opts.allowRemoteShutdown === true;
-  const enableTerminals = exposureClass === 'loopback';
   const debugEndpoints = exposureClass === 'loopback' && opts.debugEndpoints === true;
   const logger = opts.logger ?? createServerLogger({ level: opts.logLevel ?? 'info' });
   const onUnhandledRejection = (reason: unknown): void => {
@@ -177,11 +196,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       'uncaughtException',
     );
   };
-  const authFailureLimiter =
-    exposureClass === 'loopback' ? undefined : createAuthFailureLimiter({ logger });
 
   const configPath = resolveConfigPath({ homeDir, configPath: opts.configPath });
-  const guiStore = new GuiStoreService(homeDir, logger);
   let authTokenService: IAuthTokenService;
   let passwordConfigured = false;
   if (opts.authTokenService !== undefined) {
@@ -193,14 +209,77 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     authTokenService = createAuthTokenService({ tokenStore, passwordHash });
   }
   const validateCredential = createCredentialValidator(authTokenService, opts.rpcToken);
+  const registration: InstanceRegistration =
+    opts.socketPath !== undefined || opts.skipInstanceRegistry === true
+      ? { serverId: 'socket', update: async () => {}, release: async () => {} }
+      : await createInstanceRegistry({
+          instancesDir: opts.instancesDir ?? join(homeDir, 'server', 'instances'),
+        }).register({
+          pid: process.pid,
+          host,
+          port,
+          startedAt: Date.now(),
+          serverVersion,
+          product: opts.hostIdentity.productName,
+        });
+  const authFailureLimiter =
+    exposureClass === 'loopback' ? undefined : createAuthFailureLimiter({ logger });
   const logging = resolveLoggingConfig({ homeDir, env: process.env });
   let boundPort = port;
   const localOriginHost = host.includes(':') ? `[${host}]` : host;
+  const baseBootstrapEnv =
+    opts.pluginMarketplaceUrl === undefined
+      ? opts.env
+      : {
+          ...(opts.env ?? process.env),
+          KIMI_CODE_PLUGIN_MARKETPLACE_URL: opts.pluginMarketplaceUrl,
+        };
+  const experimentalProfile =
+    opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'cli';
+  const { app: core } = bootstrap(
+    {
+      homeDir,
+      configPath,
+      env: baseBootstrapEnv,
+      clientIdentity: opts.hostIdentity,
+      args: {
+        requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
+        skillDirs: opts.skillDirs,
+        displayName: opts.hostIdentity.displayName,
+        replyStyleGuide: opts.hostIdentity.replyStyleGuide,
+        uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
+        surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
+        experimentalProfile,
+        clientKind: opts.clientKind,
+      },
+    },
+    [...logSeed(logging), ...(opts.seeds ?? [])],
+  );
+  const featureManager = core.accessor.get(IFeatureManager);
+  for (const feature of opts.features ?? []) featureManager.provideUnit(feature);
+  const environments = core.accessor.get(IEnvironmentService);
+  const legacyAcpBindingSubscription = core.accessor.get(ISessionManager).onDidCreateSession?.((event) => {
+    const main = event.handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+    if (main === undefined) return;
+    const binding = main.accessor.get(IAgentEnvironmentBindingService);
+    const current = binding.current;
+    if (current.environmentId !== `acp:${event.sessionId}` || environments.current(current.environmentId) !== undefined) return;
+    binding.bind('local', current.cwd ?? event.handle.accessor.get(ISessionContext).cwd);
+  });
+
+  const readManagedOAuth = (): { key?: string; oauthHost?: string } | undefined =>
+    core.accessor
+      .get(IConfigService)
+      .inspect<Record<string, { oauth?: { key: string; oauthHost?: string } }>>('providers')
+      .userValue?.[KIMI_CODE_PROVIDER_NAME]?.oauth;
   const remoteControlManager = createRemoteControlManager({
     homeDir,
     localOrigin: () => `http://${localOriginHost}:${boundPort}`,
     localServerToken: () => authTokenService.getToken(),
-    clientVersion: `kimi-code/${serverVersion}`,
+    clientVersion: `${opts.hostIdentity.productName}/${opts.hostIdentity.version}`,
+    urlSource: opts.hostIdentity.platform,
+    configuredOAuthKey: () => readManagedOAuth()?.key,
+    configuredOAuthHost: () => readManagedOAuth()?.oauthHost,
     stderr: {
       write: (text) => {
         logger.warn(String(text).trimEnd());
@@ -208,21 +287,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       },
     },
   });
-  const { app: core } = bootstrap(
-    {
-      homeDir,
-      configPath,
-      env: opts.env,
-      clientIdentity: opts.hostIdentity,
-      args: {
-        requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
-        skillDirs: opts.skillDirs,
-        displayName: opts.hostIdentity.displayName,
-        replyStyleGuide: opts.hostIdentity.replyStyleGuide,
-      },
-    },
-    [...logSeed(logging), ...(opts.seeds ?? [])],
-  );
+  const remoteControlDevices = new RemoteControlDeviceClient({
+    homeDir,
+    configuredOAuthKey: () => readManagedOAuth()?.key,
+    configuredOAuthHost: () => readManagedOAuth()?.oauthHost,
+  });
 
   let telemetry: ServerTelemetry = {};
   if (opts.telemetry === true) {
@@ -253,9 +322,16 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     core.accessor.get(IConfigService),
     logger,
   );
+  const sessionIdleReaper = new SessionIdleReaper(
+    core.accessor.get(ISessionManager),
+    logger,
+    idleReclaimMs,
+  );
+
+  await core.accessor.get(IFlagService).ready;
 
   try {
-    await core.accessor.get(IWorkspaceService).list();
+    await core.accessor.get(IProjectService).list();
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
@@ -264,11 +340,21 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
 
   try {
-    await core.accessor.get(ISessionIndex).prepare();
+    await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
       'session index prepare failed; falling back to on-demand reads',
+    );
+  }
+
+  const worktrees = new SessionWorktreeService(core, { logger, dispatchHeld: heldPromptDispatcher(core) });
+  try {
+    await worktrees.recoverInterrupted();
+  } catch (error) {
+    logger.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      'interrupted worktree setups could not be settled',
     );
   }
 
@@ -278,6 +364,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
+  const httpConnections = trackHttpConnections(app.server);
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -290,12 +377,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const allowedOrigins = opts.corsOrigins ?? parseCorsOrigins();
   app.addHook('onRequest', hostCheck.onRequest);
   app.addHook('onRequest', createOriginHook({ allowedOrigins }));
-  if (opts.disableAuth !== true) {
+  if (!disableAuth) {
     app.addHook(
       'onRequest',
       createAuthHook(authTokenService, { limiter: authFailureLimiter, validateCredential }),
     );
-  } else {
+  } else if (opts.disableAuth === true) {
     logger.warn(
       { host, exposureClass },
       'DANGEROUS: bearer-token auth is DISABLED (--dangerous-bypass-auth) — every REST and WebSocket route accepts unauthenticated requests',
@@ -305,18 +392,35 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     app.addHook('onSend', createSecurityHeadersHook({ tls: false }));
   }
 
+  let rpcServer: { close(): Promise<void> } | undefined;
+  let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
+  const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
+  const mcpOAuth = core.accessor.get(IMcpOAuthService);
+  const appendLogStore = core.accessor.get(IAppendLogStore);
+
   const close = async (): Promise<void> => {
+    await rpcServer?.close();
     if (wssDebug !== undefined) {
       for (const client of wssDebug.clients) client.terminate();
     }
     configChangedPublisher.close();
     await remoteControlManager.close();
+    await worktrees.close();
     await app.close();
+    conversations.dispose();
+    sessionRating.dispose();
     configWarningSubscription.dispose();
     pluginChangeSubscription.dispose();
     capabilityInstallSubscription.dispose();
     authFailureLimiter?.dispose();
     modelCatalogRefreshScheduler.dispose();
+    if (hostNotifyTimer !== undefined) {
+      clearTimeout(hostNotifyTimer);
+      hostNotifyTimer = undefined;
+    }
+    await managedIdleExit?.close();
+    hostBridges.close();
+    await sessionIdleReaper.close();
     try {
       await shutdownServerTelemetry(telemetry);
     } catch (error) {
@@ -327,13 +431,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     try {
       await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      await core.accessor.get(IMcpOAuthService).shutdown();
-      const appendLogStore = core.accessor.get(IAppendLogStore);
+      await sessionIndexMirror.drain();
+      await mcpOAuth.shutdown();
+      legacyAcpBindingSubscription?.dispose();
+      await remoteEnvironmentProvider?.dispose();
       core.dispose();
+      await core.instantiation.disposeAsync();
       await appendLogStore.drainRetirements();
       await drainSessionIndexMirror();
-      await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
@@ -348,28 +453,58 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   };
 
   const connectionRegistry = new ConnectionRegistry();
-  const transcriptService = new TranscriptService({ homeDir, core, logger });
-  core.accessor.get(IGlobalSearchService).setLiveTranscriptSource(transcriptService);
+  let notifyHosts = (): void => {};
+  let hostNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+  const hostBridges = new HostBridgeManager(core, () => notifyHosts());
+  const requestClose = (): void => {
+    void close().catch((error: unknown) => logger.error({ err: error }, 'server close failed'));
+  };
+  const sessionManager = core.accessor.get(ISessionManager);
+  const drainIdleSessions = async (): Promise<boolean> => {
+    if (connectionRegistry.size() > 0) return false;
+    await closeIdleSessions(sessionManager, 0);
+    return connectionRegistry.size() === 0 && sessionManager.list().length === 0;
+  };
+  const managedIdleExit =
+    opts.managedBy === undefined
+      ? undefined
+      : new ManagedIdleExit(
+          sessionManager,
+          connectionRegistry,
+          opts.managedIdleExitMs ?? DEFAULT_MANAGED_IDLE_EXIT_MS,
+          requestClose,
+        );
+  const conversations = new ConversationService(core);
+  const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
   const broadcaster = new SessionEventBroadcaster({
-    eventsDir: join(homeDir, 'server', 'events'),
     core,
     logger,
-    transcriptService,
+    conversations,
+    worktrees,
   });
-  const projectionService = new ProjectionService({ homeDir, core, logger });
+  notifyHosts = () => {
+    if (hostNotifyTimer !== undefined) clearTimeout(hostNotifyTimer);
+    hostNotifyTimer = setTimeout(() => {
+      hostNotifyTimer = undefined;
+      broadcaster.publishHostChanged(hostSnapshots(hostBridges));
+    }, 10);
+    hostNotifyTimer.unref?.();
+  };
+
+  const uiPreferences = new UiPreferencesStore({
+    docs: core.accessor.get(IAtomicDocumentStore),
+    homeDir,
+    publish: (event) => broadcaster.publishUiPreferencesChanged(event),
+    onRecovered: (backupPath) =>
+      logger.warn({ backupPath }, 'ui preferences file was corrupted; kept it as a backup and started over'),
+  });
 
   const configService = core.accessor.get(IConfigService);
-  const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
-    const warnings: ConfigWarningItem[] = diagnostics
-      .filter((diagnostic) => diagnostic.severity === 'warning')
-      .map((diagnostic) =>
-        diagnostic.domain === undefined
-          ? { message: diagnostic.message }
-          : { domain: diagnostic.domain, message: diagnostic.message },
-      );
-    core.accessor.get(IEventService).publish(new ConfigWarning({ payload: { warnings } }));
-  };
-  const configWarningSubscription = configService.onDidChangeDiagnostics(publishConfigWarnings);
+  const configWarningSubscription = configService.onDidChangeDiagnostics((diagnostics) => {
+    core.accessor
+      .get(IEventService)
+      .publish(new ConfigWarning({ payload: { warnings: toConfigWarningItems(diagnostics) } }));
+  });
   const configChangedPublisher = startConfigChangedPublisher(core);
 
   const pluginService = core.accessor.get(IPluginService);
@@ -384,14 +519,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       }),
     );
   });
-  void configService.ready
-    .then(() => {
-      if (configService.diagnostics().some((diagnostic) => diagnostic.severity === 'warning')) {
-        publishConfigWarnings(configService.diagnostics());
-      }
-    })
-    .catch(() => {
-    });
 
   async function registerOpenApi(): Promise<void> {
     const { default: swagger } = await import('@fastify/swagger');
@@ -409,17 +536,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'models', description: 'Configured model aliases' },
           { name: 'providers', description: 'Configured providers' },
           { name: 'sessions', description: 'Session lifecycle' },
-          { name: 'v2-sessions', description: 'Domain-grouped session list query (API v2)' },
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
+          { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
-          { name: 'search', description: 'Global message search' },
-          { name: 'transcript', description: 'Turn-granular session transcript' },
           { name: 'prompts', description: 'Prompt submission & abort' },
-          { name: 'approvals', description: 'Approval resolution' },
-          { name: 'questions', description: 'Question resolution & dismiss' },
-          { name: 'tools', description: 'Tool & MCP server management' },
+          { name: 'interactions', description: 'Approval and question responses' },
+          { name: 'tools', description: 'Tool listing' },
+          { name: 'mcp', description: 'MCP server registry & OAuth management' },
           { name: 'tasks', description: 'Task management' },
-          { name: 'terminals', description: 'PTY terminal sessions' },
           { name: 'fs', description: 'Filesystem operations' },
           { name: 'files', description: 'File upload & download' },
           { name: 'remote-control', description: 'Remote Control tunnel' },
@@ -434,62 +558,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     });
   }
 
-  await registerOpenApi();
-
-  await registerApiV1Routes(app, core, {
-    serverVersion,
-    hostIdentity: opts.hostIdentity,
-    debugEndpoints,
-    enableShutdown,
-    enableTerminals,
-    guiStore,
-    pluginMarketplaceUrl: (() => {
-      const configured = opts.pluginMarketplaceUrl ?? process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'];
-      if (configured !== undefined) return () => configured;
-      return () =>
-        `${kimiRegionProfile(core.accessor.get(IOAuthService).getRegion()).cdnBase}/plugins/marketplace.json`;
-    })(),
-    pluginMarketplaceIsDefault:
-      opts.pluginMarketplaceUrl === undefined &&
-      (process.env['KIMI_CODE_PLUGIN_MARKETPLACE_URL'] === undefined ||
-        process.env['KIMI_CODE_PLUGIN_MARKETPLACE_FROM_DEV_SERVER'] === '1'),
-    remoteControl: {
-      service: remoteControlManager,
-      staticEnableError:
-        exposureClass !== 'loopback'
-          ? 'Remote Control requires a loopback host.'
-          : opts.disableAuth === true
-            ? 'Remote Control cannot be combined with --dangerous-bypass-auth.'
-            : undefined,
-    },
-    onShutdown: () => {
-      void close().catch((err: unknown) => logger.error({ err }, 'server close failed'));
-    },
-    connectionRegistry,
-    broadcaster,
-    transcriptService,
-    homeDir,
-    projectionService,
-    dangerousBypassAuth: opts.disableAuth === true,
-    webTitle: opts.webTitle,
-  });
-
-  await registerApiV2Routes(app, core);
-
   const wssV1 = registerWsV1(core, {
-    validateCredential,
     registry: connectionRegistry,
     broadcaster,
-    logger,
   });
   const wssDebug = debugEndpoints ? registerWsDebug() : undefined;
-
-  const { wss: wssV3, hub: wsV3Hub } = registerWsV3(core, {
-    registry: connectionRegistry,
-    projection: projectionService,
-    serverId: registration.serverId,
-    logger,
-  });
 
   const handleUpgrade = async (
     req: IncomingMessage,
@@ -498,10 +571,10 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   ): Promise<void> => {
     const url = req.url ?? '';
     const isV1 = url === WS_PATH_V1 || url.startsWith(`${WS_PATH_V1}?`);
-    const isV3 = url === WS_PATH_V3 || url.startsWith(`${WS_PATH_V3}?`);
     const isDebug = url === WS_DEBUG_PATH || url.startsWith(`${WS_DEBUG_PATH}?`);
-    const wss = isV1 ? wssV1 : isV3 ? wssV3 : isDebug ? wssDebug : undefined;
-    if (wss === undefined) {
+    const wss = isV1 ? wssV1 : isDebug ? wssDebug : undefined;
+    const hostProxyTarget = matchHostProxyPath(url);
+    if (wss === undefined && hostProxyTarget === undefined) {
       socket.destroy();
       return;
     }
@@ -563,6 +636,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
 
     (socket as Socket).setNoDelay(true);
+    if (wss === undefined) {
+      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
+      return;
+    }
+    if (isV1) hostBridges.activate();
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   };
   app.server.on('upgrade', (req, socket, head) => {
@@ -571,37 +649,89 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
-    wssV3.close();
-    wsV3Hub.dispose();
+    httpConnections.closeWhenIdle();
+  });
+  app.addHook('onClose', async () => {
     await broadcaster.close();
   });
 
-  app.get('/asyncapi.json', async (_req, reply) => {
-    return reply
-      .type('application/json')
-      .send(createAsyncApiDocument({ version: serverVersion, serverHost: host }));
-  });
-
-  app.get('/openapi.json', async (_req, reply) => {
-    const openApiDocument = (app as unknown as { swagger(): unknown }).swagger();
-    return reply.type('application/json').send(openApiDocument);
-  });
-
-  if (opts.webAssetsDir !== undefined) {
-    await registerWebAssetRoutes(app, opts.webAssetsDir);
-  }
-
   try {
-    await listenWithPortRetry({
-      listen: (h, p) => app.listen({ host: h, port: p }),
-      host,
-      port,
-      logger,
+    remoteEnvironmentProvider = await environments.addProvider(
+      new RemoteEnvironmentProviderFactory({
+        clientVersion: serverVersion,
+      }),
+    );
+
+    await registerOpenApi();
+
+    await registerApiV1Routes(app, core, {
+      serverId: registration.serverId,
+      serverVersion,
+      hostIdentity: opts.hostIdentity,
+      debugEndpoints,
+      enableShutdown,
+      remoteControl: {
+        service: remoteControlManager,
+        devices: remoteControlDevices,
+        homeDir,
+        staticEnableError:
+          opts.socketPath !== undefined
+            ? 'Remote Control requires a TCP listener.'
+            : exposureClass !== 'loopback'
+              ? 'Remote Control requires a loopback host.'
+              : opts.disableAuth === true
+                ? 'Remote Control cannot be combined with --dangerous-bypass-auth.'
+                : undefined,
+      },
+      onShutdown: requestClose,
+      drainIdleSessions,
+      hostBridges,
+      conversations,
+      worktrees,
+      sessionRating,
+      uiPreferences,
+      dangerousBypassAuth: opts.disableAuth === true,
+      managedHost: opts.managedBy === 'ensure-daemon',
+      webTitle: opts.webTitle,
+      feedbackProxy: opts.feedbackProxy,
     });
+
+    registerHostProxyRoutes(app, hostBridges, opts.clientKind);
+
+    app.get('/asyncapi.json', async (_req, reply) => {
+      return reply
+        .type('application/json')
+        .send(createAsyncApiDocument({ version: serverVersion, serverHost: host }));
+    });
+
+    app.get('/openapi.json', async (_req, reply) => {
+      const openApiDocument = (app as unknown as { swagger(): unknown }).swagger();
+      return reply.type('application/json').send(openApiDocument);
+    });
+
+    if (opts.webAssetsDir !== undefined) {
+      registerWebAssetRoutes(app, opts.webAssetsDir);
+    }
+
+    if (opts.socketPath !== undefined) {
+      await app.ready();
+      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1, wssDebug });
+      boundPort = 0;
+    } else {
+      await listenWithPortRetry({
+        listen: (h, p) => app.listen({ host: h, port: p }),
+        host,
+        port,
+        logger,
+      });
+      const address = app.server.address();
+      boundPort = typeof address === 'object' && address !== null ? address.port : port;
+      await registration.update({ port: boundPort });
+    }
   } catch (error) {
     try {
       await close();
@@ -610,21 +740,19 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     throw error;
   }
 
-  const address = app.server.address();
-  boundPort = typeof address === 'object' && address !== null ? address.port : port;
-  await registration.update({ port: boundPort });
-
   void modelCatalogRefreshScheduler.start().catch((error) => {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
       'provider-model catalog auto-refresh failed to start',
     );
   });
+  sessionIdleReaper.start();
+  managedIdleExit?.start();
 
   process.on('unhandledRejection', onUnhandledRejection);
   process.on('uncaughtException', onUncaughtException);
 
-  return { app, core, connectionRegistry, authTokenService, host, port: boundPort, close };
+  return { app, core, connectionRegistry, authTokenService, hostBridges, host, port: boundPort, close };
 }
 
 export const PORT_RETRY_LIMIT = 100;

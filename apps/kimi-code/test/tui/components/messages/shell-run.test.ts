@@ -10,8 +10,6 @@ describe('ShellRunComponent hardening', () => {
   let component: ShellRunComponent | undefined;
 
   afterEach(() => {
-    // Always clear the 1s timer so it can't keep the test process alive or
-    // fire requestRender after the test ends.
     component?.dispose();
     component = undefined;
   });
@@ -207,6 +205,18 @@ describe('ShellRunComponent hasHiddenContent', () => {
     short.finish('done', '', false);
     short.render(100);
     expect(short.hasHiddenContent()).toBe(false);
+  });
+
+  it('does not advertise ctrl+o when only one row would hide', () => {
+    const c = create();
+    c.finish(Array.from({ length: 11 }, (_, i) => `row ${String(i + 1)}`).join('\n'), '', false);
+    c.render(100);
+    expect(c.hasHiddenContent()).toBe(false);
+
+    const foldable = create();
+    foldable.finish(Array.from({ length: 12 }, (_, i) => `row ${String(i + 1)}`).join('\n'), '', false);
+    foldable.render(100);
+    expect(foldable.hasHiddenContent()).toBe(true);
   });
 });
 

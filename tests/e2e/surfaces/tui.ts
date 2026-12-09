@@ -1,0 +1,3790 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import {
+  killProcessTree,
+  kimiCliCommand,
+  NETWORK_GUARD_PRELOAD,
+  networkGuardEnv,
+  readNetworkViolations,
+  TIMEOUTS,
+  until,
+  WaitTimeoutError,
+} from '@moonshot-ai/testkit/fixtures';
+import { FAKE_PROVIDER_DEFAULTS } from '@moonshot-ai/testkit/model';
+import type { IPty } from 'node-pty';
+
+import {
+  APPROVAL_PENDING,
+  describeApproval,
+  describeTodos,
+  describeTool,
+  firstPromptOf,
+  namesFile,
+  PERMISSION_MODE_NAMES,
+  PLAN_REVIEW_PENDING,
+  QUESTION_PENDING,
+  waitOutcome,
+  wantedOutput,
+  describeChanges,
+  missingChanges,
+  type ApprovalExpectation,
+  type ChangedLines,
+  type TargetedToolExpectation,
+  type TaskExpectation,
+  type TaskStatus,
+  type TodoItem,
+  type TodoStatus,
+  type WaitExpectation,
+  type WaitOutcome,
+  type ApprovalToolName,
+  type ApproveOptions,
+  type Diagnostic,
+  type Frame,
+  type PermissionMode,
+  type GoalAction,
+  type GoalState,
+  type KimiAccount,
+  type PlanModeState,
+  type ReopenState,
+  type SurfaceDriver,
+  StartupFailure,
+  type SurfaceLaunch,
+  type ToolExpectation,
+  type ToolName,
+  type ToolStatus,
+  type WindowSize,
+} from '../support/verbs';
+import { productEnv } from './environment';
+import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
+import { offlineStubs } from './offline';
+import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
+import { lagged } from './terminal-lag';
+import { loadNodePty } from './terminal-process';
+
+const TERMINAL_NAME = 'xterm-256color';
+const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
+  normal: { columns: 120, rows: 40 },
+  narrow: { columns: 60, rows: 40 },
+};
+const COLUMNS = TERMINAL_SIZES.normal.columns;
+const ROWS = TERMINAL_SIZES.normal.rows;
+const SCROLLBACK_LINES = 1000;
+const OUTPUT_TAIL = 64 * 1024;
+const RECENT_INPUTS = 12;
+const RAW_OUTPUT_TAIL = 8 * 1024;
+
+const FULL_REDRAW = '\x1b[2J\x1b[H\x1b[3J';
+const FRAME_END = '\x1b[?2026l';
+const KITTY_KEYBOARD = /\x1b\[([<=>?])(\d*)(?:;(\d*))?u/g;
+const MODIFY_OTHER_KEYS = /\x1b\[>4(?:;(\d*))?m/g;
+const KITTY_DISAMBIGUATE = 1;
+const KITTY_EVENT_TYPES = 2;
+const KITTY_EMULATED_FLAGS = 7;
+const KITTY_LEGACY_RELEASES: Readonly<Record<string, string>> = {
+  '\x1b[A': '\x1b[1;1:3A',
+  '\x1b[B': '\x1b[1;1:3B',
+  '\x1b[C': '\x1b[1;1:3C',
+  '\x1b[D': '\x1b[1;1:3D',
+  '\x1b[5~': '\x1b[5;1:3~',
+  '\x1b[1;5F': '\x1b[1;5:3F',
+};
+const KITTY_SEQUENCE_LONGEST = 16;
+const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modifiers: number }>> = {
+  '\x1b': { code: 27, modifiers: 1 },
+  '\x03': { code: 99, modifiers: 5 },
+  '\x04': { code: 100, modifiers: 5 },
+  '\x0f': { code: 111, modifiers: 5 },
+  '\x11': { code: 113, modifiers: 5 },
+  '\x13': { code: 115, modifiers: 5 },
+  '\x02': { code: 98, modifiers: 5 },
+  '\x18': { code: 120, modifiers: 5 },
+  '\x0e': { code: 110, modifiers: 5 },
+};
+const BEGIN_FRAME = '\x1b[?2026h';
+const END_FRAME = '\x1b[?2026l';
+const CLEAR_SCREEN = '\x1b[2J';
+const INPUT_BARRIER = 'x';
+const TERMINAL_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*[@-~]|[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)|(?![[\]PX^_])[@-Z\\-_])/g;
+const INCOMPLETE_ESCAPE = /\x1b(?:\[[0-9;?]*[ -/]*|[\]PX^_][^\x07\x1b]*\x1b?)?$/;
+const RESTORED_MODES = ['icanon', 'echo'] as const;
+
+const KEYS = {
+  enter: '\r',
+  escape: '\x1b',
+  interrupt: '\x03',
+  quit: '\x04',
+  up: '\x1b[A',
+  down: '\x1b[B',
+  right: '\x1b[C',
+  left: '\x1b[D',
+  approveOnce: '1',
+  approveForSession: '2',
+  reject: '3',
+  rejectWithFeedback: '4',
+  toggleDetails: '\x0f',
+  backspace: '\x7f',
+  pageUp: '\x1b[5~',
+  scrollToBottom: '\x1b[1;5F',
+  queue: '\x11',
+  steer: '\x13',
+  background: '\x02',
+  complete: '\t',
+  stopTask: 's',
+  confirmStop: 'y',
+  deleteSession: '\x18',
+  newWorktree: '\x0e',
+  deleteWorktree: '\x18',
+  confirmDelete: 'y',
+  pasteImage: '\x16',
+  nextTab: '\t',
+  togglePlugin: ' ',
+  removePlugin: 'd',
+} as const;
+
+const USER_MARK = '❯';
+const WORKTREE_COMMAND = '/worktree';
+const WORKTREE_FORM_HELP = 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.';
+const WORKTREE_SESSION_HINT = '←→ choose · Tab next field';
+const WORKTREE_START_NEW = '[ Start new ]';
+const WORKTREE_ENTERED = /(?:Entered worktree|Now working in worktree) \S/;
+const WORKTREE_KEEP = 'Keep it';
+const WORKTREE_DELETE = 'Delete worktree';
+const DONE_MARK = '●';
+const FAILED_MARK = '✗';
+const SHELL_MARK = '$';
+const TRANSCRIPT_MARKS = [USER_MARK, DONE_MARK, FAILED_MARK, SHELL_MARK] as const;
+const ENTRY_INDENT = ' ';
+
+const APPROVAL_HINT = '↵ confirm';
+const APPROVAL_RULE = /^─+$/;
+const EDITOR_TOP = /^╭─+╮$/;
+const EDITOR_PROMPT = '│ >';
+const EDITOR_BOTTOM = /^╰─+╯$/;
+const SHELL_MODE_TOP = /^╭ ! shell mode ─+╮$/;
+const SHELL_MODE_KEY = '!';
+const SHELL_RUNNING_HINT = '(ctrl+b to run in background)';
+const SHELL_OUTPUT_INDENT = '   ';
+const IMAGE_PLACEHOLDER = /^\[image #\d+ \(\d+×\d+\)\]$/;
+const UNDO_PICKER = 'Enter select · Esc cancel';
+const UNDO_FAILED = 'Failed to undo:';
+const ACTIVITY = /^[\u{1F311}-\u{1F318}\u2800-\u28FF]/u;
+const READ_GROUP = /^Read(?:ing)? \d+ files?…?(?: · .*)?$/;
+const TOOL_CARD =
+  /^(?:(?:Used|Using|Truncated) [A-Za-z][\w.-]*(?: \(.*\))?|Ran a command|Running a command|Read(?:ing)? \d+ files?…?|Collected your answers|Waiting for your input|Could not collect your input|Start(?:ed|ing) background question|(?:Waiting for (?:any )?background task|Waited for (?:a )?background task|Wait interrupted by new input|Wait timed out)(?: \([^)]*\))?|No background tasks running)(?: · .*)?$/;
+const MENTION_CHOICE = /^(?:│\s*)?(→ )?(\S+)\s{2,}([^\s│]+(?: [^\s│]+)*)\s*│?$/;
+const READ_GROUP_FILE = /^[├└]─ (.+?)(?: · (.+))?$/;
+const READ_GROUP_PENDING = 'reading…';
+const READ_GROUP_FAILED = 'failed';
+const TURN_COMPLETED = 'Worked for ';
+const BACKGROUND_WORK = /\[\d+ (?:tasks?|agents?) running\]/g;
+const DIFF_ROW = /^\d+ ([+-]) (.*)$/;
+const TURN_FAILED = 'Error: [';
+const FAILURE_CODE_END = '] ';
+const FAILURE_HINT = 'If this persists, run `/export-debug-zip`';
+const APPROVED = 'Approved: ';
+const APPROVED_FOR_SESSION = 'Approved for session: ';
+const REJECTED = 'Rejected: ';
+const FEEDBACK_HINT = 'Type feedback · ↵ submit.';
+const FEEDBACK_CHOICE = '4. Reject with feedback';
+const PLAN_REVIEW_TITLE = 'Ready to build with this plan?';
+const PLAN_CHOICE = /^(?:▶ )?(\d+)\. (.+)$/;
+const PLAN_APPROVE = 'Approve';
+const PLAN_REJECT = 'Reject';
+const PLAN_REVISE = 'Revise';
+const PLAN_HEADER = 'Current plan';
+const PLAN_APPROVED = `${PLAN_HEADER} · Approved`;
+const PLAN_SUGGESTION = '↪ Suggestion';
+const PLAN_BOX_TOP = '┌ plan: ';
+const PLAN_BOX_SIDE = '│';
+const PLAN_BOX_BOTTOM = '└';
+const APPROVAL_TITLE = '▶ ';
+const APPROVAL_HEADERS: Readonly<Record<string, ApprovalToolName>> = { 'Run this command?': 'Bash', 'Apply these edits?': 'Edit', 'Write this file?': 'Write' };
+const COMMAND_PROMPT = '$ ';
+const GROUP_ITEM = /^(?:\$|Read|Edit|Write|View|Fetch|Find|Search|Wait for|Load skill|Read output of) /;
+const GROUP_SUMMARY =
+  /^(?:Thinking|Thought for \S+|(?:Read|Reading|Searched|Searching|Fetched|Fetching|Ran|Running|Loaded|Loading|Edited|Editing|Checked|Checking|Used|Using) (?:\d+ \S+|commands|files|patterns|pages|skills|tasks|tools|web searches)|(?:Updated|Updating) todos|(?:Called|Calling) \S)/;
+const GROUP_BRANCH = /^[├└] /;
+const GROUP_BRANCH_WIDTH = 2;
+const GROUP_GUIDE = /^│ ?/;
+const GROUP_TAIL = '└ ';
+const GROUP_SUFFIX = ' · ';
+const GROUP_DIFF = / [+-]\d+(?: [+-]\d+)?$/;
+const GROUP_PART = /^(\S+) (?:(\d+) )?(.+)$/;
+const GROUP_FAILED = 'failed';
+const GROUP_INTERRUPTED = 'interrupted';
+const GROUP_ELAPSED = /^(?:\d+(?:\.\d+)?s|\d+m(?: \d+s)?|\d+h(?: \d+m)?)$/;
+const TASK_OUTPUT_ROW = 'Read output of ';
+const WAIT_STATUS = 'wait_status: ';
+const WAIT_OUTCOMES: Readonly<Record<string, WaitOutcome>> = { completed: 'finished', interrupted: 'interrupted', timed_out: 'timed out' };
+const SCROLLBAR = /[│┃█]$/;
+const TWO_CELL_BMP_CHARACTERS = /[\u1100-\u115f\u2329\u232a\u2e80-\u303e\u3040-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6]/g;
+const JUMP_TO_BOTTOM = '↓ Jump to bottom';
+const WELCOME = 'Welcome to Kimi Code!';
+const MAX_SCROLLED_PAGES = 40;
+const GROUPED_TOOLS: Readonly<Record<GroupedTool, GroupedKind>> = {
+  Bash: { title: '$', row: 'Bash', past: 'ran', present: 'running', noun: 'command', distinct: false },
+  Read: { title: 'Read', row: 'Read', past: 'read', present: 'reading', noun: 'file', distinct: true },
+  Edit: { title: 'Edit', row: 'Edit', past: 'edited', present: 'editing', noun: 'file', distinct: true },
+  Write: { title: 'Write', row: 'Write', past: 'edited', present: 'editing', noun: 'file', distinct: true },
+  WaitFor: { title: 'Wait for', row: 'Wait for', past: 'checked', present: 'checking', noun: 'task', distinct: false },
+};
+const PERMISSION_COMMAND = '/permission';
+const PERMISSION_PICKER = 'Select permission mode';
+const PERMISSION_PICKER_ITEM = /^(❯ )?(.+?)( ← current)?$/;
+const PERMISSION_SET = 'Permission mode: ';
+const PERMISSION_NOTICES = ['Permission mode', 'Failed to set permission mode'] as const;
+const REJECTION_NOTICE = 'was not run because the user rejected the approval request';
+const UNFINISHED_TOOL = /^(?:Running a command|Using [A-Za-z]|Waiting for (?:any )?background task)/;
+const WAIT_HEADS: { readonly [O in WaitOutcome | 'running']: readonly string[] } = {
+  running: ['Waiting for any background task', 'Waiting for background task'],
+  finished: ['Waited for a background task', 'Waited for background task'],
+  interrupted: ['Wait interrupted by new input'],
+  'timed out': ['Wait timed out'],
+};
+const TRANSCRIPT_NOTES = [APPROVED, APPROVED_FOR_SESSION, REJECTED, TURN_STOPPED, TURN_FAILED, PERMISSION_SET] as const;
+const EARLIER_LINES_HIDDEN = '… ';
+const QUEUED_ITEM = `${USER_MARK} `;
+const CUT_SHORT = '…';
+const QUESTION_TITLE = 'question';
+const QUESTION_TAB_GAP = /\s{2,}/;
+const QUESTION_OPTION = /^(?:→ )?\[(\d+)\] (.*)$/;
+const QUESTION_FOCUSED = 'esc cancel';
+const QUESTION_SEVERAL_CHOICES = '↵ toggle';
+const QUESTION_TYPING = 'type answer';
+const QUIT_AGAIN = 'Press Ctrl+D again to exit';
+const QUESTION_REVIEW = 'Ready to submit your answers?';
+const QUESTION_SUBMIT = '→ [1] Submit';
+const QUESTION_SCROLLS = /^showing \d+-\d+ of \d+$/;
+const ASKED = 'Collected your answers';
+const ASKED_QUESTION = 'Q';
+const ASKED_ANSWER = '→';
+const DISMISSED_NOTE = 'User dismissed the question without answering.';
+const NEW_SESSION_COMMAND = '/new';
+const COMPACT_COMMAND = '/compact';
+const TASKS_COMMAND = '/tasks';
+const TASK_BROWSER = 'TASK BROWSER';
+const TASK_PREVIEW = '─ Preview Output ─';
+const TASK_LOADING = '[loading…]';
+const TUI_TODO_MARK: { readonly [S in TodoStatus]: string } = { pending: '○', in_progress: '●', done: '✓' };
+const TODO_CARD_HEAD = /^(?:(?:Used|Read) TodoList|Update todos(?: · .*)?)$/;
+const TODO_CARD_ROW = /^ [ │]+([○●✓]) (.+?)\s*$/;
+const TUI_TASK_STATUS: { readonly [S in TaskStatus]: string } = { running: 'running', done: 'completed', failed: 'failed', stopped: 'killed' };
+const MOVED_TO_BACKGROUND = 'to background. /tasks to view.';
+const NOT_MOVED = ['No foreground task running.', 'Task already finished.', 'Command already finished.', 'Command is still starting'];
+const COMPACTION_DONE = 'Compaction complete';
+const COMPACTION_CANCELLED = 'Compaction cancelled';
+const NEW_SESSION_NOTICE = 'Started a new session (';
+const SESSIONS_COMMAND = '/sessions';
+const FORK_COMMAND = '/fork';
+const SESSION_LIST_WINDOW = /^Showing \d+-\d+ of /;
+const DELETE_SESSION_PROMPT = 'Delete session "';
+const DELETING_SESSION = 'Deleting session "';
+const FORKED_SESSION = /Session forked \((session_[\w-]+)\)\. Still in the original session/;
+const FORK_FAILED = ['Failed to fork session:', 'No active session'];
+const SESSION_PICKER_TITLE = /^(Sessions|Project sessions|All sessions)(?: {2}\(type to search\))?$/;
+const PROJECT_SESSIONS = 'Project sessions';
+const SESSION_TABS_HINT = 'Tab switch';
+const SESSION_TAB_COUNT = 3;
+const SESSION_PICKER_CANCEL = 'Esc cancel';
+const SESSION_SEARCH = 'Search: ';
+const SESSION_SEARCH_PENDING = ['searching all…', 'loading more…'] as const;
+const SESSION_POINTER = '❯ ';
+const SESSION_CURRENT = '← current';
+const SESSION_TITLE_END = '  ';
+const SESSION_RESUMED = 'Resumed session (';
+const SESSION_SWITCHED = 'to resume this session.';
+const WELCOME_SESSION = /^│\s*Session:\s+(\S+)/;
+const SESSION_RESUME_FAILURES = ['Failed to resume session', 'Failed to replay session history', 'Cannot switch sessions'] as const;
+const RELOAD_COMMAND = '/reload';
+const SESSION_RELOADED = 'Session reloaded.';
+const INIT_COMMAND = '/init';
+const INIT_RUN = 'Initialize AGENTS.md';
+const SKILL_COMMAND = '/skill:';
+const COMMAND_FAILED = 'Error: ';
+const MODEL_COMMAND = '/model';
+const MODEL_PICKER = 'Select a model';
+const MODEL_PICKER_ROW = /^(?:❯ )?(.+?) {2,}(.+?)( ← current)?$/;
+const PICKER_CURSOR = '❯ ';
+const MODEL_SWITCHED = 'Switched to ';
+const EFFORT_COMMAND = '/effort';
+const EFFORT_PICKER = 'Select thinking effort';
+const EFFORT_ACTIVE = /\[ [^\]]+ \]/;
+const EFFORT_SEGMENT = /\[ ([^\]]+?) \]|(\S+)/g;
+const EFFORT_SET = 'Thinking set to ';
+const SUBAGENT_MODEL_COMMAND = '/secondary-model';
+const SUBAGENT_MODEL_PICKER = 'Select a secondary model (subagents)';
+const SUBAGENT_MODEL_SET = 'Secondary model set to ';
+const PLUGINS_COMMAND = '/plugins';
+const PLUGINS_PANEL = 'Plugins';
+const PLUGINS_INSTALLED_HINT = 'Space toggle';
+const PLUGINS_MARKETPLACE_HINT = '↑↓ navigate';
+const PLUGINS_CURATED = 'Third-party plugins from our partners.';
+const PLUGINS_LOADING = 'Loading marketplace…';
+const PLUGINS_UNAVAILABLE = 'Marketplace unavailable: ';
+const PLUGIN_PANEL_ROW = /^(❯ )?(\S(?:.*?\S)?) {2}(\S.*)$/;
+const PLUGIN_INSTALLABLE = /^install(?: v\S+)?$/;
+const PLUGIN_TRUST = 'Install third-party plugin ';
+const PLUGIN_TRUST_CHOICE = 'Trust and install';
+const PLUGIN_REMOVE_CHOICE = 'Remove plugin';
+const PLUGIN_REMOVED = 'Removed ';
+const PLUGIN_COMMAND_FAILED = /^(?:\/plugins failed: |Failed to load plugins: )/;
+const SWITCH_NOTICES = [MODEL_SWITCHED, EFFORT_SET, SUBAGENT_MODEL_SET, 'Failed to save secondary model: ', 'Already using ', 'Saved ', 'Error: '] as const;
+const ADD_DIR_COMMAND = '/add-dir';
+const ADD_DIR_TITLE = 'Add directory to workspace: ';
+const ADD_DIR_FOR_SESSION = `${USER_MARK} Yes, for this session`;
+const ADD_DIR_ADDED = 'Added workspace directory:';
+const ADD_DIR_SESSION_ONLY = 'For this session only';
+const COMMAND_ERROR = 'Error: ';
+const PLAN_COMMAND = '/plan';
+const LOGIN_COMMAND = '/login';
+const LOGOUT_COMMAND = '/logout';
+const NO_MODEL = 'not set, run /login or /provider';
+const CODING_PLAN_PLATFORM = 'Kimi Code (kimi.com/code)';
+const LOGOUT_PICKER = 'Select a provider to log out';
+const CODING_PLAN_ACCOUNT = 'Kimi Code';
+const VERIFICATION_CODE = 'Verification code:';
+const LOGGED_IN = '✓ Logged in.';
+const LOGIN_FAILURES = ['✗ Login failed.', '✗ Login cancelled.'];
+const LOGIN_FAILURE_DETAIL = /^Error: Login (?:failed|cancelled): .+$/;
+const LOGGED_OUT = 'Logged out from Kimi Code.';
+const NOTHING_TO_LOG_OUT = 'Nothing to logout.';
+const ALREADY_LOGGED_IN = 'Already logged in.';
+const PLAN_SET: Readonly<Record<PlanModeState, string>> = { on: 'Plan mode: ON', off: 'Plan mode: OFF' };
+const GOAL_COMMAND = '/goal';
+const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
+const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
+const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
+const GOAL_PAUSED = 'Goal paused. Use `/goal resume` to continue.';
+const GOAL_CANCELLED = 'Goal cancelled.';
+const GOAL_TURN_CANCELLED = ['Error: Goal cancelled', 'Error: Goal continuation cancelled'];
+const GOAL_RESUME_INPUT = 'Resume the active goal.';
+const GOAL_BADGE = /\[goal ● (active|paused|blocked) · /;
+const PLAN_ALREADY = 'Plan mode is already ';
+const PLAN_NOTICES = ['Plan mode: ', PLAN_ALREADY, 'Error: Failed to set plan mode'] as const;
+const BTW_COMMAND = '/btw';
+const BTW_TITLE = '╭ BTW ─ ';
+const BTW_BORDER = '│';
+const BTW_QUESTION = 'Q: ';
+const BTW_WAITING = 'Waiting for answer…';
+const BTW_START_FAILED = 'Error: Failed to start /btw';
+const BTW_FAILURE =
+  /^(?:\[[\w.:-]+\] |Interrupted by user$|Provider safety policy blocked the response\.$|Prompt hook blocked the request\.$|BTW turn ended with reason: |Failed to send \/btw prompt: )/;
+
+interface Screen {
+  readonly text: string;
+  readonly height: number;
+  readonly viewport: readonly string[];
+  readonly input: 'editor' | 'approval' | 'question' | 'none';
+  readonly transcript: readonly string[];
+  readonly status: readonly string[];
+  readonly panel: readonly string[];
+  readonly startedSession: string | undefined;
+}
+
+interface SessionCard {
+  readonly title: string;
+  readonly id: string;
+  readonly selected: boolean;
+  readonly current: boolean;
+}
+
+interface PlanChoice {
+  readonly key: string;
+  readonly label: string;
+}
+
+interface PendingPlanReview {
+  readonly screen: Screen;
+  readonly choices: readonly PlanChoice[];
+}
+
+interface ApprovalPanel {
+  readonly title: string;
+  readonly tool: ApprovalToolName | undefined;
+  readonly rows: readonly string[];
+}
+
+interface QuestionOption {
+  readonly key: string;
+  readonly label: string;
+}
+
+interface QuestionDialog {
+  readonly questions: number;
+  readonly focused: boolean;
+  readonly singleChoice: boolean;
+  readonly typing: boolean;
+  readonly review: boolean;
+  readonly scrolls: boolean;
+  readonly options: readonly QuestionOption[];
+  readonly rows: readonly string[];
+}
+
+interface PendingQuestion {
+  readonly dialog: QuestionDialog;
+  readonly screen: Screen;
+}
+
+interface PermissionPicker {
+  readonly names: readonly string[];
+  readonly cursor: string | undefined;
+  readonly current: string | undefined;
+}
+
+type PluginsTab = 'installed' | 'official' | 'curated' | 'custom';
+
+interface PluginsPanel {
+  readonly tab: PluginsTab;
+  readonly loading: boolean;
+  readonly unavailable: string | undefined;
+  readonly rows: readonly PluginsPanelRow[];
+}
+
+interface PluginsPanelRow {
+  readonly name: string;
+  readonly status: string;
+  readonly cursor: boolean;
+}
+
+interface ModelPicker {
+  readonly names: readonly string[];
+  readonly cursor: string | undefined;
+  readonly current: string | undefined;
+}
+
+interface EffortPicker {
+  readonly efforts: readonly string[];
+  readonly active: string;
+}
+
+interface Block {
+  readonly mark: (typeof TRANSCRIPT_MARKS)[number];
+  readonly head: string;
+  readonly text: string;
+}
+
+type GroupedTool = Exclude<ToolName, 'AskUserQuestion'>;
+
+interface GroupedKind {
+  readonly title: string;
+  readonly row: string;
+  readonly past: string;
+  readonly present: string;
+  readonly noun: string;
+  readonly distinct: boolean;
+}
+
+interface GroupMember {
+  readonly tool: GroupedTool | undefined;
+  readonly head: string;
+  readonly output: readonly string[];
+}
+
+interface ShownGroup {
+  readonly title: string;
+  readonly item: boolean;
+  readonly members: readonly GroupMember[];
+}
+
+type IsGroup = (block: Block) => boolean;
+
+interface ReadingView {
+  readonly isGroup: IsGroup;
+  whole(shown: Screen, reached: (page: Screen) => boolean): Promise<Screen>;
+}
+
+interface GroupedRead {
+  readonly path: string;
+  readonly status: ToolStatus | undefined;
+}
+
+interface Turn {
+  readonly since: Screen;
+}
+
+interface QueuedMessage {
+  readonly text: string;
+  readonly since: Screen;
+}
+
+type Settled<T> = { readonly found: T } | { readonly over: Screen };
+
+function namesSessionModel(line: string, models: readonly string[]): boolean {
+  return [FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+}
+
+function modelFlag(args: readonly string[]): string | undefined {
+  const index = args.findIndex((arg) => arg === '-m' || arg === '--model');
+  if (index !== -1) return args[index + 1];
+  return args.find((arg) => arg.startsWith('--model='))?.slice('--model='.length);
+}
+
+type SideOutcome = { readonly opened: false } | { readonly opened: true; readonly shown: string; readonly answered: boolean };
+
+function quote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function unfinishedBeginning(text: string): number {
+  for (let length = Math.min(BEGIN_FRAME.length - 1, text.length); length > 0; length -= 1) {
+    if (BEGIN_FRAME.startsWith(text.slice(-length))) return length;
+  }
+  return 0;
+}
+
+function unrepaintedClear(text: string): number {
+  const clear = Math.max(text.lastIndexOf('\x1b[2J'), text.lastIndexOf('\x1b[3J'));
+  if (clear < 0) return text.length;
+  const after = text.slice(clear + 4).replaceAll(TERMINAL_ESCAPE, '').replace(INCOMPLETE_ESCAPE, '');
+  if (/\S/.test(after)) return text.length;
+  const frame = text.lastIndexOf(BEGIN_FRAME, clear);
+  return frame >= 0 && frame > text.lastIndexOf(END_FRAME, clear) ? frame : clear;
+}
+
+function paste(text: string): string {
+  return `\x1b[200~${text}\x1b[201~`;
+}
+
+function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
+  const lines = rows.map((row) => row.trim());
+  const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
+  const frame = { text: rows.join('\n'), height: rows.length, viewport, startedSession };
+  const editor = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
+  const hint = lines.findLastIndex((line) => line.includes(APPROVAL_HINT));
+  const rule = lines.findLastIndex((line, index) => index < hint && APPROVAL_RULE.test(line));
+  const question = lines.findLastIndex((line, index) => APPROVAL_RULE.test(line) && lines[index + 1] === QUESTION_TITLE);
+  if (question > editor && question >= rule) {
+    const end = lines.findIndex((line, index) => index > question + 1 && APPROVAL_RULE.test(line));
+    return { ...frame, input: 'question', transcript: rows.slice(0, question), status: [], panel: rows.slice(question + 2, end < 0 ? undefined : end) };
+  }
+  if (hint > editor) {
+    return { ...frame, input: 'approval', transcript: rows.slice(0, rule < 0 ? hint : rule), status: [], panel: rule < 0 ? [] : rows.slice(rule + 1, hint) };
+  }
+  if (editor < 0) return { ...frame, input: 'none', transcript: rows, status: [], panel: [] };
+  const gap = lines.findLastIndex((line, index) => index < editor && line === '');
+  const belowGap = rows.slice(gap + 1, editor);
+  const transcriptReachesEditor = belowGap.some((row) => startsEntry(row) || row.trim().startsWith(SESSION_RESUMED)) && !belowGap.some((row) => ACTIVITY.test(row.trim()));
+  const statusStart = transcriptReachesEditor ? editor : gap + 1;
+  return { ...frame, input: 'editor', transcript: rows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
+}
+
+function composerText(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return undefined;
+  return lines
+    .slice(top + 1, bottom)
+    .map((line, index) =>
+      line
+        .replace(/^│/, '')
+        .replace(/│$/, '')
+        .replace(index === 0 ? /^ > ?/ : /^ {1,3}/, '')
+        .trimEnd(),
+    )
+    .join('\n')
+    .trimEnd();
+}
+
+interface MentionChoice {
+  readonly label: string;
+  readonly path: string;
+  readonly selected: boolean;
+}
+
+function showsPath(shown: string, path: string): boolean {
+  const full = `/${path}`;
+  if (shown === path) return true;
+  const named = full.lastIndexOf('/') + 2;
+  for (let end = full.length; end >= named; end -= 1) {
+    if (shown.endsWith(full.slice(0, end))) return true;
+  }
+  return false;
+}
+
+function mentionChoices(screen: Screen): readonly MentionChoice[] {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return [];
+  const choices: MentionChoice[] = [];
+  for (const line of lines.slice(bottom + 1)) {
+    const choice = MENTION_CHOICE.exec(line);
+    if (choice?.[2] === undefined || choice[3] === undefined) break;
+    choices.push({ label: choice[2], path: choice[3], selected: choice[1] !== undefined });
+  }
+  return choices;
+}
+
+function showsAddDirChoice(screen: Screen, path: string): boolean {
+  const lines = screen.viewport.map((row) => row.trim());
+  const title = lines.lastIndexOf(`${ADD_DIR_TITLE}${path}`);
+  return title >= 0 && lines.slice(title + 1).includes(ADD_DIR_FOR_SESSION);
+}
+
+function commandNotes(screen: Screen): readonly string[] {
+  return [...screen.transcript, ...screen.status].map((row) => row.trim());
+}
+
+function commandNoteCount(screen: Screen, prefix: string): number {
+  return commandNotes(screen).filter((row) => row.startsWith(prefix)).length;
+}
+
+function addedDirectory(screen: Screen): readonly string[] {
+  const rows = commandNotes(screen);
+  const at = rows.lastIndexOf(ADD_DIR_ADDED);
+  return at < 0 ? [] : rows.slice(at + 1, at + 3);
+}
+
+function compactionNotices(screen: Screen, notice: string): number {
+  return screen.transcript.filter((row) => row.includes(notice)).length;
+}
+
+function sessionCards(screen: Screen): readonly SessionCard[] | undefined {
+  const rows = screen.viewport.map((row) => row.trim());
+  const title = rows.findLastIndex((row) => SESSION_PICKER_TITLE.test(row));
+  const hint = rows.findIndex((row, index) => index > title && row.includes(SESSION_PICKER_CANCEL));
+  const end = rows.findIndex((row, index) => index > hint && APPROVAL_RULE.test(row));
+  if (title < 0 || hint < 0 || end < 0) return undefined;
+  const groups: string[][] = [[]];
+  const body = rows.slice(hint + 1, end);
+  const search = rows[title]?.endsWith(')') === true ? -1 : body.findIndex((row) => row.startsWith(SESSION_SEARCH));
+  for (const row of body.filter((_, index) => index !== search)) {
+    if (row === '') groups.push([]);
+    else groups.at(-1)?.push(row);
+  }
+  return groups.flatMap(([header, meta]) => {
+    const id = meta?.split(/\s+/)[0];
+    if (header === undefined || id === undefined) return [];
+    const selected = header.startsWith(SESSION_POINTER);
+    const shown = selected ? header.slice(SESSION_POINTER.length) : header;
+    const cut = shown.indexOf(SESSION_TITLE_END);
+    return [{ title: cut < 0 ? shown : shown.slice(0, cut), id, selected, current: header.includes(`${SESSION_TITLE_END}${SESSION_CURRENT}`) }];
+  });
+}
+
+function sessionPickerTitle(screen: Screen): string | undefined {
+  return screen.viewport.map((row) => SESSION_PICKER_TITLE.exec(row.trim())?.[1]).findLast((title) => title !== undefined);
+}
+
+function resumedSession(screen: Screen, id: string): boolean {
+  const rows = screen.text.split('\n').map((row) => row.trim());
+  if (rows.some((row) => row.startsWith(`${SESSION_RESUMED}${id})`))) return true;
+  return rows.join(' ').replaceAll(/\s+/g, ' ').includes(SESSION_SWITCHED) && rows.some((row) => WELCOME_SESSION.exec(row)?.[1] === id);
+}
+
+function resumeFailures(screen: Screen): number {
+  return screen.text.split('\n').filter((row) => SESSION_RESUME_FAILURES.some((failure) => row.includes(failure))).length;
+}
+
+function rowsShowing(screen: Screen, text: string, whole: boolean): number {
+  return screen.text.split('\n').filter((row) => (whole ? row.trim() === text : row.includes(text))).length;
+}
+
+function goalState(screen: Screen): GoalState {
+  const badge = screen.viewport.map((row) => GOAL_BADGE.exec(row)?.[1]).find((state) => state !== undefined);
+  return badge === 'active' || badge === 'paused' || badge === 'blocked' ? badge : 'none';
+}
+
+function goalPhrase(state: GoalState): string {
+  return state === 'none' ? 'no goal' : `a goal that is ${state}`;
+}
+
+function goalCommandFailures(screen: Screen): number {
+  return commandFailures(screen) - GOAL_TURN_CANCELLED.reduce((count, line) => count + rowsShowing(screen, line, true), 0);
+}
+
+function goalStartChoices(screen: Screen): { readonly labels: readonly string[]; readonly cursor: string | undefined } | undefined {
+  const lines = screen.viewport.map((row) => row.replace(/^\s*│/, '').replace(/│\s*$/, '').trim());
+  const title = lines.findLastIndex((line) => GOAL_START_TITLES.includes(line));
+  if (title < 0) return undefined;
+  const items = lines.slice(title + 1).flatMap((line) => {
+    const cursor = line.startsWith(`${USER_MARK} `);
+    const label = cursor ? line.slice(USER_MARK.length + 1).trim() : line;
+    return GOAL_START_CHOICES.includes(label) ? [{ label, cursor }] : [];
+  });
+  if (items.length === 0) return undefined;
+  return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
+}
+
+function worktreeFormError(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((line) => line.trim());
+  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_FORM_HINT));
+  const error = lines[hint + 1];
+  return hint >= 0 && error !== undefined && error !== '' && error !== WORKTREE_FORM_HELP ? error : undefined;
+}
+
+function lastCommandFailure(screen: Screen, before: Screen): string | undefined {
+  if (commandFailures(screen) <= commandFailures(before)) return undefined;
+  const rows = screen.text.split('\n').map((row) => row.trim());
+  const start = rows.findLastIndex((line) => line.startsWith(COMMAND_FAILED) && !line.startsWith(TURN_FAILED));
+  const end = rows.findIndex((line, index) => index > start && line === '');
+  return rows.slice(start, end < 0 ? undefined : end).join(' ');
+}
+
+function commandFailures(screen: Screen): number {
+  return screen.text.split('\n').filter((row) => {
+    const line = row.trimStart();
+    return line.startsWith(COMMAND_FAILED) && !line.startsWith(TURN_FAILED);
+  }).length;
+}
+
+function drawnWidth(screen: Screen): number | undefined {
+  const line = screen.viewport.map((row) => row.trim()).findLast((row) => EDITOR_TOP.test(row) || APPROVAL_RULE.test(row));
+  return line?.length;
+}
+
+function failureNoticeEnd(rows: readonly string[], start: number): number | undefined {
+  if (!(rows[start] ?? '').trimStart().startsWith(TURN_FAILED)) return undefined;
+  for (let index = start + 1; index < rows.length; index += 1) {
+    const row = rows[index] ?? '';
+    const line = row.trim();
+    if (line.startsWith(FAILURE_HINT)) return index;
+    if (line === '' || line.startsWith(TURN_FAILED) || startsEntry(row)) return undefined;
+  }
+  return undefined;
+}
+
+function blocksOf(screen: Screen): Block[] {
+  const blocks: { mark: Block['mark']; head: string; text: string }[] = [];
+  let open: (typeof blocks)[number] | undefined;
+  let notice: number | undefined;
+  for (const [index, row] of screen.transcript.entries()) {
+    const mark = TRANSCRIPT_MARKS.find((candidate) => row.startsWith(`${ENTRY_INDENT}${candidate} `));
+    const line = row.trim();
+    notice = notice !== undefined && index <= notice ? notice : failureNoticeEnd(screen.transcript, index);
+    if (notice !== undefined) {
+      open = undefined;
+    } else if (mark !== undefined) {
+      const head = line.slice(mark.length).trim();
+      open = { mark, head, text: head };
+      blocks.push(open);
+    } else if (line !== '' && open !== undefined) {
+      open.text = `${open.text}\n${line}`;
+    }
+  }
+  return blocks;
+}
+
+interface TaskBrowser {
+  readonly total: number;
+  readonly id: string | undefined;
+  readonly status: string | undefined;
+  readonly description: string | undefined;
+  readonly output: readonly string[];
+}
+
+function taskBrowser(screen: Screen): TaskBrowser | undefined {
+  const lines = screen.viewport;
+  const header = lines.find((line) => line.trimStart().startsWith(TASK_BROWSER));
+  if (header === undefined) return undefined;
+  const total = Number(/(\d+) total/.exec(header)?.[1] ?? 0);
+  const details = lines.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
+  const field = (name: string): string | undefined => details.find((text) => text.startsWith(`${name}:`))?.slice(name.length + 1).trim();
+  const preview = lines.findIndex((line) => line.includes(TASK_PREVIEW));
+  const below = preview < 0 ? [] : lines.slice(preview + 1);
+  const end = below.findIndex((line) => line.includes('└'));
+  const output = (end < 0 ? below : below.slice(0, end)).map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '').filter((text) => text !== '');
+  return { total, id: field('Task ID'), status: field('Status'), description: field('Description'), output };
+}
+
+type ForkOutcome = { readonly kind: 'forked'; readonly id: string } | { readonly kind: 'failed'; readonly screen: Screen };
+
+function pickerAsksToDelete(screen: Screen): boolean {
+  return screen.viewport.some((row) => {
+    const line = row.trim();
+    return line.startsWith(DELETE_SESSION_PROMPT) || line.startsWith(DELETING_SESSION);
+  });
+}
+
+function describeCards(cards: readonly SessionCard[]): string {
+  if (cards.length === 0) return 'no sessions';
+  return cards.map((card) => `${JSON.stringify(card.title)}${card.current ? ' (open)' : ''}`).join(', ');
+}
+
+function statusLines(screen: Screen, prefix: string): number {
+  return screen.transcript.filter((row) => row.trimStart().startsWith(prefix)).length;
+}
+
+function latestTurn(screen: Screen): Block[] {
+  const blocks = blocksOf(screen);
+  return blocks.slice(blocks.findLastIndex((block) => block.mark === USER_MARK) + 1);
+}
+
+interface ShellRun {
+  readonly output: readonly string[];
+  readonly running: boolean;
+}
+
+function shellRuns(screen: Screen, command: string): ShellRun[] {
+  const rows = screen.transcript;
+  return rows.flatMap((row, index) => {
+    if (row.trimEnd() !== `${ENTRY_INDENT}${SHELL_MARK} ${command}`) return [];
+    const below = rows.slice(index + 1);
+    const end = below.findIndex((next) => next.trim() !== '' && !next.startsWith(SHELL_OUTPUT_INDENT));
+    const output = (end < 0 ? below : below.slice(0, end)).map((next) => next.trim());
+    while (output.at(-1) === '') output.pop();
+    return [{ output, running: output.includes(SHELL_RUNNING_HINT) }];
+  });
+}
+
+function shellModeText(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const top = lines.findLastIndex((line) => SHELL_MODE_TOP.test(line));
+  const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
+  if (top < 0 || bottom < 0) return undefined;
+  return lines
+    .slice(top + 1, bottom)
+    .map((line, index) =>
+      line
+        .replace(/^│/, '')
+        .replace(/│$/, '')
+        .replace(index === 0 ? /^ ! ?/ : /^ {1,3}/, '')
+        .trimEnd(),
+    )
+    .join('\n')
+    .trimEnd();
+}
+
+function startsEntry(row: string): boolean {
+  return TRANSCRIPT_MARKS.some((mark) => row.startsWith(`${ENTRY_INDENT}${mark} `));
+}
+
+function rowsAfterLatestUserMessage(screen: Screen): readonly string[] {
+  return screen.transcript.slice(screen.transcript.findLastIndex((row) => row.startsWith(`${ENTRY_INDENT}${USER_MARK} `)) + 1);
+}
+
+function failuresOf(screen: Screen): string[] {
+  const rows = rowsAfterLatestUserMessage(screen);
+  return rows.flatMap((row, index) => {
+    if (!row.trimStart().startsWith(TURN_FAILED)) return [];
+    const lines = [row.trim()];
+    for (const next of rows.slice(index + 1)) {
+      const line = next.trim();
+      if (line.startsWith(FAILURE_HINT)) {
+        const failure = lines.join(' ');
+        const code = failure.indexOf(FAILURE_CODE_END);
+        return code < 0 ? [] : [failure.slice(code + FAILURE_CODE_END.length)];
+      }
+      if (line === '' || line.startsWith(TURN_FAILED) || startsEntry(next)) return [];
+      lines.push(line);
+    }
+    return [];
+  });
+}
+
+function notices(screen: Screen, text: string): number {
+  const rows: string[] = [];
+  let inUserMessage = false;
+  for (const row of screen.transcript) {
+    if (row.startsWith(`${ENTRY_INDENT}${USER_MARK} `)) inUserMessage = true;
+    else if (row.trim() === '' || startsEntry(row)) inUserMessage = false;
+    if (!inUserMessage) rows.push(row);
+  }
+  return squash(rows.join('\n')).split(squash(text)).length - 1;
+}
+
+function scrolledTranscript(screen: Screen): readonly string[] {
+  return screen.transcript.slice(1).map((row) => row.trimEnd());
+}
+
+function pinnedMessage(screen: Screen): string | undefined {
+  const row = screen.transcript[0] ?? '';
+  return row.startsWith(`${ENTRY_INDENT}${USER_MARK} `) ? row.trim().slice(USER_MARK.length).trim() : undefined;
+}
+
+function latestUserMessage(screen: Screen): string | undefined {
+  const scrolled = blocksOf({ ...screen, transcript: scrolledTranscript(screen) });
+  return scrolled.findLast((block) => block.mark === USER_MARK)?.text ?? pinnedMessage(screen);
+}
+
+function userMessages(screen: Screen, text: string): number {
+  return blocksOf(screen).filter((block) => block.mark === USER_MARK && squash(block.text).startsWith(squash(text))).length;
+}
+
+function showsUserMessage(screen: Screen, text: string): boolean {
+  return blocksOf(screen).some((block) => block.mark === USER_MARK && squash(block.text).includes(squash(text)));
+}
+
+function showsApproval(screen: Screen): boolean {
+  return screen.input === 'approval';
+}
+
+function showsPlanReview(screen: Screen): boolean {
+  return approvalPanel(screen)?.title === PLAN_REVIEW_TITLE;
+}
+
+function planChoices(screen: Screen): PlanChoice[] {
+  return (approvalPanel(screen)?.rows ?? []).flatMap((row) => {
+    const match = PLAN_CHOICE.exec(row.trim());
+    return match === null ? [] : [{ key: match[1] ?? '', label: match[2] ?? '' }];
+  });
+}
+
+function shownPlan(screen: Screen): string[] {
+  const rows = screen.viewport.map((row) => row.trim());
+  const top = rows.findLastIndex((row) => row.startsWith(PLAN_BOX_TOP));
+  if (top < 0) return [];
+  const bottom = rows.findIndex((row, index) => index > top && row.startsWith(PLAN_BOX_BOTTOM));
+  return rows
+    .slice(top + 1, bottom < 0 ? undefined : bottom)
+    .filter((row) => row.startsWith(PLAN_BOX_SIDE))
+    .map((row) => row.slice(PLAN_BOX_SIDE.length, row.endsWith(PLAN_BOX_SIDE) ? -PLAN_BOX_SIDE.length : undefined).trim());
+}
+
+function latestPlanHeader(screen: Screen): string | undefined {
+  return screen.transcript.map((row) => row.trim()).findLast((row) => row === PLAN_HEADER || row.startsWith(`${PLAN_HEADER} · `));
+}
+
+function planSuggestions(screen: Screen, feedback: string): number {
+  const rows = screen.transcript.map((row) => row.trim());
+  return rows.filter((row, index) => {
+    if (row !== PLAN_SUGGESTION) return false;
+    const end = rows.findIndex((next, after) => after > index && next === '');
+    return squash(rows.slice(index + 1, end < 0 ? undefined : end).join(' ')) === squash(feedback);
+  }).length;
+}
+
+function showsQuestion(screen: Screen): boolean {
+  return screen.input === 'question';
+}
+
+function questionDialog(screen: Screen): QuestionDialog | undefined {
+  if (!showsQuestion(screen)) return undefined;
+  const rows = screen.panel.map((row) => row.trim()).filter((row) => row !== '');
+  const tabs = (rows[0] ?? '').split(QUESTION_TAB_GAP).filter((tab) => tab !== '');
+  const hint = rows.at(-1) ?? '';
+  const review = rows.includes(QUESTION_REVIEW);
+  const options = review
+    ? []
+    : rows.flatMap((row) => {
+        const option = QUESTION_OPTION.exec(row);
+        return option?.[1] === undefined || option[2] === undefined ? [] : [{ key: option[1], label: option[2] }];
+      });
+  return {
+    questions: tabs.length - 1,
+    focused: hint.endsWith(QUESTION_FOCUSED),
+    singleChoice: !hint.includes(QUESTION_SEVERAL_CHOICES),
+    typing: hint.startsWith(QUESTION_TYPING),
+    review,
+    scrolls: rows.some((row) => QUESTION_SCROLLS.test(row)),
+    options,
+    rows,
+  };
+}
+
+function reviewShows(dialog: QuestionDialog | undefined, answer: string): boolean {
+  return (
+    dialog?.review === true &&
+    dialog.rows.includes(QUESTION_SUBMIT) &&
+    dialog.rows.some((row) => squash(row) === squash(`${ASKED_ANSWER}${answer}`))
+  );
+}
+
+function askedBlocks(screen: Screen): Block[] {
+  return latestTurn(screen).filter((block) => block.mark === DONE_MARK && block.head === ASKED);
+}
+
+function collectedAnswers(screen: Screen, answer: string): number {
+  return askedBlocks(screen).filter((block) => block.text.split('\n').some((line) => squash(line) === squash(`${ASKED_ANSWER}${answer}`))).length;
+}
+
+function dismissedQuestions(screen: Screen): number {
+  return askedBlocks(screen).filter((block) => block.text.split('\n').includes(DISMISSED_NOTE)).length;
+}
+
+function asksQuestion(block: Block, question: string): boolean {
+  return squash(block.text).includes(squash(`${ASKED_QUESTION}${question}${ASKED_ANSWER}`));
+}
+
+function indentOf(row: string): number {
+  return row.length - row.trimStart().length;
+}
+
+function approvalPanel(screen: Screen): ApprovalPanel | undefined {
+  const rows = screen.panel.map((row) => row.trimEnd());
+  const head = rows.find((row) => row.trim() !== '')?.trim();
+  if (head?.startsWith(APPROVAL_TITLE) !== true) return undefined;
+  const title = head.slice(APPROVAL_TITLE.length).trim();
+  const header = Object.keys(APPROVAL_HEADERS).find((candidate) => title === candidate || title.startsWith(`${candidate} `));
+  return { title, tool: header === undefined ? undefined : APPROVAL_HEADERS[header], rows };
+}
+
+function panelCommandReadings(panel: ApprovalPanel): string[] {
+  const start = panel.rows.findIndex((row) => row.trimStart().startsWith(COMMAND_PROMPT));
+  const first = panel.rows[start];
+  if (first === undefined) return [];
+  const lines = [first.trim().slice(COMMAND_PROMPT.length)];
+  for (const row of panel.rows.slice(start + 1)) {
+    if (row.trim() === '' || indentOf(row) <= indentOf(first)) break;
+    lines.push(row.trim());
+  }
+  return lines.map((_, last) => lines.slice(0, last + 1).join(' '));
+}
+
+function panelShows(panel: ApprovalPanel, { name, target }: ApprovalExpectation, workspace: string): boolean {
+  if (panel.tool !== name) return false;
+  if (name !== 'Bash') return panel.rows.some((row) => namesFile(row.trim(), target, workspace));
+  return panelCommandReadings(panel).some((command) => squash(command) === squash(target));
+}
+
+function panelChanges(panel: ApprovalPanel): ChangedLines {
+  const lines = panel.rows.flatMap((row) => {
+    const match = DIFF_ROW.exec(row.trim());
+    return match === null ? [] : [{ sign: match[1], text: match[2] ?? '' }];
+  });
+  return {
+    added: lines.filter((line) => line.sign === '+').map((line) => line.text),
+    removed: lines.filter((line) => line.sign === '-').map((line) => line.text),
+  };
+}
+
+function permissionPicker(screen: Screen): PermissionPicker | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const title = lines.lastIndexOf(PERMISSION_PICKER);
+  if (title < 0) return undefined;
+  const known: readonly string[] = Object.values(PERMISSION_MODE_NAMES);
+  const items = lines.slice(title + 1).flatMap((line) => {
+    const match = PERMISSION_PICKER_ITEM.exec(line);
+    const name = match?.[2];
+    return name !== undefined && known.includes(name) ? [{ name, cursor: match?.[1] !== undefined, current: match?.[3] !== undefined }] : [];
+  });
+  if (items.length !== known.length) return undefined;
+  return { names: items.map((item) => item.name), cursor: items.find((item) => item.cursor)?.name, current: items.find((item) => item.current)?.name };
+}
+
+function permissionNotices(screen: Screen): number {
+  return screen.transcript.filter((row) => PERMISSION_NOTICES.some((prefix) => row.trimStart().startsWith(prefix))).length;
+}
+
+function permissionSet(screen: Screen, name: string): number {
+  return screen.transcript.filter((row) => row.trim() === `${PERMISSION_SET}${name}`).length;
+}
+
+function pickerRegion(screen: Screen, title: (line: string) => boolean): string[] | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const start = lines.findLastIndex(title);
+  const end = lines.findIndex((line, index) => index > start && APPROVAL_RULE.test(line));
+  return start < 0 || end < 0 ? undefined : lines.slice(start + 1, end);
+}
+
+function groupsOf(lines: readonly string[]): string[][] {
+  const groups: string[][] = [[]];
+  for (const line of lines) {
+    if (line === '') groups.push([]);
+    else groups.at(-1)?.push(line);
+  }
+  return groups.filter((group) => group.length > 0);
+}
+
+function modelPicker(screen: Screen, title = MODEL_PICKER): ModelPicker | undefined {
+  const region = pickerRegion(screen, (line) => line.startsWith(title));
+  const rows = groupsOf(region ?? []).find((group) => group.some((line) => line.startsWith(PICKER_CURSOR)));
+  if (rows === undefined) return undefined;
+  const items = rows.map((line) => ({ cursor: line.startsWith(PICKER_CURSOR), match: MODEL_PICKER_ROW.exec(line) }));
+  const names = items.flatMap(({ match }) => (match?.[1] === undefined ? [] : [match[1]]));
+  if (names.length !== rows.length) return undefined;
+  return {
+    names,
+    cursor: names[items.findIndex((item) => item.cursor)],
+    current: names[items.findIndex((item) => item.match?.[3] !== undefined)],
+  };
+}
+
+function pluginsPanel(screen: Screen): PluginsPanel | undefined {
+  const region = pickerRegion(screen, (line) => line === PLUGINS_PANEL);
+  if (region === undefined || region.length < 4) return undefined;
+  const [hint = '', , , , ...content] = region;
+  const rows = content.flatMap((line) => {
+    const match = PLUGIN_PANEL_ROW.exec(line);
+    return match?.[2] === undefined || match[3] === undefined ? [] : [{ cursor: match[1] !== undefined, name: match[2], status: match[3].split(/ {2,}/)[0] ?? '' }];
+  });
+  const tab: PluginsTab = hint.includes(PLUGINS_INSTALLED_HINT) ? 'installed' : !hint.includes(PLUGINS_MARKETPLACE_HINT) ? 'custom' : content.includes(PLUGINS_CURATED) ? 'curated' : 'official';
+  return { tab, loading: content.includes(PLUGINS_LOADING), unavailable: content.find((line) => line.startsWith(PLUGINS_UNAVAILABLE)), rows };
+}
+
+function choiceCursor(screen: Screen, title: string): string | undefined {
+  return pickerRegion(screen, (line) => line.startsWith(title))?.find((line) => line.startsWith(PICKER_CURSOR))?.slice(PICKER_CURSOR.length);
+}
+
+function pluginNotices(screen: Screen, matches: (line: string) => boolean): string[] {
+  return [...screen.transcript, ...screen.status].map((row) => row.trim()).filter(matches);
+}
+
+function effortPicker(screen: Screen): EffortPicker | undefined {
+  const row = pickerRegion(screen, (line) => line === EFFORT_PICKER)?.find((line) => EFFORT_ACTIVE.test(line));
+  if (row === undefined) return undefined;
+  const segments = [...row.matchAll(EFFORT_SEGMENT)].map((match) => ({ effort: (match[1] ?? match[2] ?? '').toLowerCase(), active: match[1] !== undefined }));
+  const active = segments.find((segment) => segment.active)?.effort;
+  return active === undefined ? undefined : { efforts: segments.map((segment) => segment.effort), active };
+}
+
+function switchNotices(screen: Screen): string[] {
+  return [...screen.transcript, ...screen.status].map((row) => row.trim()).filter((row) => SWITCH_NOTICES.some((prefix) => row.startsWith(prefix)));
+}
+
+function rowsReading(screen: Screen, line: string): number {
+  return screen.transcript.filter((row) => row.trim() === line).length;
+}
+
+function planNotices(screen: Screen): number {
+  return screen.transcript.filter((row) => PLAN_NOTICES.some((prefix) => row.trimStart().startsWith(prefix))).length;
+}
+
+function sidePanel(screen: Screen): readonly string[] | undefined {
+  const rows = screen.viewport.map((row) => row.trim());
+  const top = rows.findLastIndex((row) => row.startsWith(BTW_TITLE));
+  if (top < 0) return undefined;
+  const body: string[] = [];
+  for (const row of rows.slice(top + 1)) {
+    if (!row.startsWith(BTW_BORDER)) break;
+    body.push(row.slice(BTW_BORDER.length, row.endsWith(BTW_BORDER) ? -BTW_BORDER.length : undefined).trim());
+  }
+  return body;
+}
+
+function sideAnswer(body: readonly string[], question: string): string | undefined {
+  const shown = squash(body.join(''));
+  const asked = squash(`${BTW_QUESTION}${question}`);
+  const at = shown.lastIndexOf(asked);
+  if (at < 0) return undefined;
+  const answer = shown.slice(at + asked.length);
+  return answer === '' || answer.startsWith(squash(BTW_WAITING)) ? undefined : answer;
+}
+
+function sideFailure(body: readonly string[]): string | undefined {
+  const asked = body.findLastIndex((row) => row.startsWith(BTW_QUESTION));
+  return asked < 0 ? undefined : body.slice(asked + 1).find((row) => BTW_FAILURE.test(row));
+}
+
+function rejectionNote(screen: Screen): string {
+  const rows = screen.transcript.map((row) => row.trim());
+  const start = rows.findLastIndex((row) => row.startsWith(REJECTED));
+  if (start < 0) return '';
+  const end = rows.findIndex((row, index) => index > start && row === '');
+  return rows.slice(start, end < 0 ? undefined : end).join(' ');
+}
+
+function showsActivity(screen: Screen): boolean {
+  return screen.status.some((line) => ACTIVITY.test(line));
+}
+
+function backgroundWork(screen: Screen): string | undefined {
+  const lines = screen.viewport.map((row) => row.trim());
+  const bottom = lines.findLastIndex((line) => EDITOR_BOTTOM.test(line));
+  if (bottom < 0) return undefined;
+  const badges = lines.slice(bottom + 1).flatMap((line) => line.match(BACKGROUND_WORK) ?? []);
+  return badges.length > 0 ? badges.join(' ') : undefined;
+}
+
+function queuedMessages(screen: Screen): string[] {
+  return screen.status.filter((line) => line.startsWith(QUEUED_ITEM)).map((line) => line.slice(QUEUED_ITEM.length));
+}
+
+function queuedCutShort(screen: Screen, text: string): boolean {
+  return queuedMessages(screen).some((line) => line.endsWith(CUT_SHORT) && text.startsWith(line.slice(0, -CUT_SHORT.length)));
+}
+
+function waitHeads(expectation: WaitExpectation): readonly string[] {
+  return WAIT_HEADS[waitOutcome(expectation) ?? 'running'];
+}
+
+function turnWithSteered(screen: Screen, steered: readonly string[]): Block[] {
+  const blocks = blocksOf(screen);
+  const start = blocks.findLastIndex((block) => block.mark === USER_MARK && !steered.some((text) => squash(block.text) === squash(text)));
+  return blocks.slice(start + 1);
+}
+
+function showsWait(screen: Screen, expectation: WaitExpectation, steered: readonly string[]): boolean {
+  const heads = waitHeads(expectation);
+  return turnWithSteered(screen, steered).some((block) => block.mark === DONE_MARK && heads.some((head) => block.head === head || block.head.startsWith(`${head} `)));
+}
+
+function todosShown(screen: Screen): readonly string[] | null {
+  const start = screen.transcript.findLastIndex((row) => row.trim().startsWith(NEW_SESSION_NOTICE));
+  const rows = screen.transcript.slice(start + 1);
+  const head = rows.findLastIndex((row) => TODO_CARD_HEAD.test(row.trim().replace(/^[●├└│]\s*/, '')));
+  if (head < 0) return [];
+  const shown: string[] = [];
+  for (const row of rows.slice(head + 1)) {
+    const match = TODO_CARD_ROW.exec(row);
+    if (match !== null) shown.push(`${match[1]} ${match[2]}`);
+    else if (shown.length > 0 || row.trim() !== '') break;
+  }
+  return shown.length === 0 ? null : shown;
+}
+
+function toolHead({ name, target, status }: TargetedToolExpectation): string {
+  if (name === 'AskUserQuestion') return ASKED;
+  if (name === 'Bash') return `${status === 'running' ? 'Running' : 'Ran'} a command · $ ${target}`;
+  return `Used ${name} (${target})`;
+}
+
+function toolStatus(block: Block): ToolStatus | undefined {
+  if (block.mark === USER_MARK || block.mark === SHELL_MARK) return undefined;
+  if (block.mark === DONE_MARK) return UNFINISHED_TOOL.test(block.head) ? 'running' : 'done';
+  return squash(block.text).includes(squash(REJECTION_NOTICE)) ? 'rejected' : 'failed';
+}
+
+function printedLines(block: Block): string[] {
+  return outputLines(block.text.split('\n').slice(1));
+}
+
+function outputLines(lines: readonly string[]): string[] {
+  const note = lines.findIndex((line) => TRANSCRIPT_NOTES.some((prefix) => line.startsWith(prefix)));
+  return (note < 0 ? lines : lines.slice(0, note)).map((line) => (line.startsWith(EARLIER_LINES_HIDDEN) ? line.slice(EARLIER_LINES_HIDDEN.length) : line));
+}
+
+function showsTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[]): boolean {
+  if (expectation.name === 'WaitFor') return showsWait(screen, expectation, steered);
+  const head = toolHead(expectation);
+  const output = wantedOutput(expectation);
+  return latestTurn(screen).some(
+    (block) =>
+      (block.head === head || block.head.startsWith(`${head} · `)) &&
+      toolStatus(block) === expectation.status &&
+      (expectation.name !== 'AskUserQuestion' || asksQuestion(block, expectation.target)) &&
+      (output === undefined || printedLines(block).includes(output)),
+  );
+}
+
+function isGroupTitle(text: string): boolean {
+  return GROUP_SUMMARY.test(text) || GROUP_ITEM.test(text);
+}
+
+function noGroups(): boolean {
+  return false;
+}
+
+const PLAIN_VIEW: ReadingView = { isGroup: noGroups, whole: (shown) => Promise.resolve(shown) };
+
+function markedHeads(screen: Screen): string[] {
+  return blocksOf(screen)
+    .filter((block) => block.mark === DONE_MARK)
+    .map((block) => block.head);
+}
+
+function shownGroups(blocks: readonly Block[], isGroup: IsGroup): ShownGroup[] {
+  return blocks.filter(isGroup).map((block) => groupOf(block));
+}
+
+function groupOf(block: Block): ShownGroup {
+  const lines = block.text.split('\n').slice(1);
+  if (!GROUP_SUMMARY.test(block.head)) {
+    return { title: block.head, item: true, members: [{ tool: groupedTool(block.head, true), head: block.head, output: lines }] };
+  }
+  const branched = lines.some((line) => GROUP_BRANCH.test(line));
+  const members: { tool: GroupedTool | undefined; head: string; output: string[] }[] = [];
+  for (const [index, line] of lines.entries()) {
+    const last = index === lines.length - 1;
+    const tail = last && line.startsWith(GROUP_TAIL) && groupedTool(line.slice(GROUP_BRANCH_WIDTH)) === undefined;
+    const row = branched ? (GROUP_BRANCH.test(line) && !tail ? line.slice(GROUP_BRANCH_WIDTH) : undefined) : index === 0 ? line : undefined;
+    if (row !== undefined) {
+      members.push({ tool: groupedTool(row), head: row, output: [] });
+    } else if (!tail) {
+      members.at(-1)?.output.push(line.replace(GROUP_GUIDE, '').trim());
+    }
+  }
+  return { title: block.head, item: false, members };
+}
+
+function groupedTool(head: string, item = false): GroupedTool | undefined {
+  if (head.startsWith(TASK_OUTPUT_ROW)) return undefined;
+  return (Object.keys(GROUPED_TOOLS) as GroupedTool[]).find((tool) => head.startsWith(`${item ? GROUPED_TOOLS[tool].title : GROUPED_TOOLS[tool].row} `));
+}
+
+function memberSuffix(member: GroupMember, head: string): string | undefined {
+  if (member.head === head) return '';
+  return member.head.startsWith(`${head}${GROUP_SUFFIX}`) ? member.head.slice(`${head}${GROUP_SUFFIX}`.length) : undefined;
+}
+
+function settledStatus(member: GroupMember, suffix: string): ToolStatus | undefined {
+  if (suffix === GROUP_FAILED) return 'failed';
+  if (suffix === GROUP_INTERRUPTED) return squash(member.output.join('\n')).includes(squash(REJECTION_NOTICE)) ? 'rejected' : 'failed';
+  return undefined;
+}
+
+function kindProgress(group: ShownGroup, kind: GroupedKind): { readonly working: boolean; readonly counted: number } {
+  const parts = group.title.split(GROUP_SUFFIX)[0]?.replace(GROUP_DIFF, '').toLowerCase().split(', ') ?? [];
+  let working = false;
+  let counted = 0;
+  for (const part of parts) {
+    const [, verb, count, noun] = GROUP_PART.exec(part) ?? [];
+    if (noun === undefined || !noun.startsWith(kind.noun)) continue;
+    if (verb === kind.present) working = true;
+    if (verb === kind.past) counted += Number(count ?? 0);
+  }
+  return { working, counted };
+}
+
+function memberStatus(group: ShownGroup, member: GroupMember, tool: Exclude<GroupedTool, 'WaitFor'>, target: string): ToolStatus | undefined {
+  const kind = GROUPED_TOOLS[tool];
+  const suffix = memberSuffix(member, `${group.item ? kind.title : kind.row} ${target}`);
+  if (suffix === undefined) return undefined;
+  const settled = settledStatus(member, suffix);
+  if (settled !== undefined || group.item) return settled ?? 'done';
+  const alike = group.members.filter((other) => other.tool !== undefined && GROUPED_TOOLS[other.tool].noun === kind.noun && GROUPED_TOOLS[other.tool].past === kind.past);
+  const { working, counted } = kindProgress(group, kind);
+  if (working) return alike.length === 1 || GROUP_ELAPSED.test(suffix) ? 'running' : undefined;
+  const expected = kind.distinct ? new Set(alike.map((other) => memberPath(other, other.tool ?? tool))).size : alike.length;
+  return counted === expected ? 'done' : undefined;
+}
+
+function memberPath(member: GroupMember, tool: GroupedTool): string {
+  return member.head.slice(GROUPED_TOOLS[tool].row.length + 1).split(GROUP_SUFFIX)[0] ?? '';
+}
+
+function waitOutcomeOf(group: ShownGroup, member: GroupMember): WaitOutcome | 'running' | undefined {
+  if (member.tool !== 'WaitFor') return undefined;
+  const status = member.output.find((line) => line.startsWith(WAIT_STATUS))?.slice(WAIT_STATUS.length);
+  if (status !== undefined) return WAIT_OUTCOMES[status];
+  const suffix = member.head.split(GROUP_SUFFIX).slice(1).join(GROUP_SUFFIX);
+  if (group.item || settledStatus(member, suffix) !== undefined) return undefined;
+  return kindProgress(group, GROUPED_TOOLS.WaitFor).working ? 'running' : undefined;
+}
+
+function showsGroupedTool(screen: Screen, expectation: ToolExpectation, steered: readonly string[], isGroup: IsGroup): boolean {
+  if (expectation.name === 'AskUserQuestion') return false;
+  if (expectation.name === 'WaitFor') {
+    const wanted = waitOutcome(expectation) ?? 'running';
+    return shownGroups(turnWithSteered(screen, steered), isGroup).some((group) => group.members.some((member) => waitOutcomeOf(group, member) === wanted));
+  }
+  const output = wantedOutput(expectation);
+  return shownGroups(latestTurn(screen), isGroup).some((group) =>
+    group.members.some(
+      (member) =>
+        memberStatus(group, member, expectation.name, expectation.target) === expectation.status &&
+        (output === undefined || outputLines(member.output).includes(output)),
+    ),
+  );
+}
+
+function cellsOf(row: string): number {
+  return row.length + (row.match(TWO_CELL_BMP_CHARACTERS)?.length ?? 0);
+}
+
+function withoutScrollbar(row: string, columns: number): string {
+  return cellsOf(row) >= columns && SCROLLBAR.test(row) ? row.slice(0, -1).trimEnd() : row;
+}
+
+function scrolledRows(screen: Screen): readonly string[] {
+  const rows = screen.transcript.slice(1).map((row) => row.trimEnd());
+  const jump = rows.findIndex((row) => row.includes(JUMP_TO_BOTTOM));
+  return jump < 0 ? rows : rows.slice(0, jump);
+}
+
+function stitchRows(upper: readonly string[], lower: readonly string[]): readonly string[] {
+  for (let overlap = Math.min(upper.length, lower.length) - 1; overlap > 0; overlap -= 1) {
+    if (upper.slice(-overlap).every((row, index) => row === lower[index])) return [...upper, ...lower.slice(overlap)];
+  }
+  return [...upper, ...lower];
+}
+
+function showsTurnStart(screen: Screen, steered: readonly string[]): boolean {
+  return blocksOf({ ...screen, transcript: screen.transcript.slice(1) }).some(
+    (block) => block.mark === USER_MARK && !steered.some((text) => squash(block.text) === squash(text)),
+  );
+}
+
+function showsConversationStart(screen: Screen): boolean {
+  return screen.transcript.some((row) => row.includes(WELCOME));
+}
+
+function endsWithStopNotice(screen: Screen): boolean {
+  return lastEntryStopsTheTurn(screen.transcript);
+}
+
+function groupedReads(screen: Screen): GroupedRead[] {
+  return latestTurn(screen)
+    .filter((block) => READ_GROUP.test(block.head))
+    .flatMap((block) => block.text.split('\n'))
+    .flatMap((line): GroupedRead[] => {
+      const file = READ_GROUP_FILE.exec(line);
+      if (file?.[1] === undefined) return [];
+      if (file[2] === READ_GROUP_PENDING) return [{ path: file[1], status: undefined }];
+      return [{ path: file[1], status: file[2] === READ_GROUP_FAILED ? 'failed' : 'done' }];
+    });
+}
+
+function showsReadGroup(screen: Screen): boolean {
+  return latestTurn(screen).some((block) => READ_GROUP.test(block.head));
+}
+
+function showsGroupedRead(screen: Screen, expectation: TargetedToolExpectation): boolean {
+  return groupedReads(screen).some((file) => file.path === expectation.target && file.status === expectation.status);
+}
+
+function isReply(block: Block, isGroup: IsGroup): boolean {
+  return block.mark === DONE_MARK && !TOOL_CARD.test(block.head) && !isGroup(block);
+}
+
+function showsReply(screen: Screen, text: string, isGroup: IsGroup = noGroups): boolean {
+  return latestTurn(screen).some((block) => isReply(block, isGroup) && squash(block.text).includes(squash(text)));
+}
+
+function replyCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
+  return latestTurn(screen)
+    .filter((block) => isReply(block, isGroup))
+    .reduce((sum, block) => sum + squash(block.text).split(squash(text)).length - 1, 0);
+}
+
+function conversationBlocks(screen: Screen, isGroup: IsGroup = noGroups): Block[] {
+  return blocksOf(screen).filter((block) => block.mark === USER_MARK || isReply(block, isGroup));
+}
+
+function transcriptCount(screen: Screen, text: string, isGroup: IsGroup = noGroups): number {
+  return conversationBlocks(screen, isGroup).reduce((sum, block) => sum + squash(block.text).split(squash(text)).length - 1, 0);
+}
+
+function conversationEntries(screen: Screen): string {
+  const entries = conversationBlocks(screen).map((block) => `${block.mark} ${block.text.replaceAll('\n', '\n  ')}`);
+  return entries.length === 0 ? '(no messages)' : entries.join('\n');
+}
+
+function terminalModes(output: string, exitStatus: RegExp): readonly string[] | undefined {
+  const marker = output.search(exitStatus);
+  if (marker < 0) return undefined;
+  const words = output.slice(marker).replaceAll(TERMINAL_ESCAPE, ' ').split(/[\s;]+/);
+  return words.includes('icanon') || words.includes('-icanon') ? words : undefined;
+}
+
+function latestTurnEntries(screen: Screen): string {
+  const entries = latestTurn(screen).map((block) => `${block.mark} ${block.text.replaceAll('\n', '\n  ')}`);
+  return entries.length === 0 ? '(nothing after the last user message)' : entries.join('\n');
+}
+
+class TuiDriver implements SurfaceDriver<'tui'> {
+  private readonly pty: IPty;
+  private readonly networkLog: string;
+  private readonly exitStatus: RegExp | undefined;
+  private ptyExit: number | undefined;
+  private readonly terminal = new VirtualTerminal(COLUMNS, ROWS);
+  private readonly inputs: string[] = [];
+  private output = '';
+  private unshown = '';
+  private notes = '';
+  private readonly lastPrompt: string | undefined;
+  private readonly workspace: string;
+  private closed = false;
+  private released = false;
+  private left = false;
+  private size: WindowSize;
+  private fullRedraws = 0;
+  private screenClears = 0;
+  private clearTail = '';
+  private redrawTail = '';
+  private frames = 0;
+  private frameTail = '';
+  private received = 0;
+  private readonly kitty: boolean;
+  private readonly fullscreen: boolean;
+  private readonly models: readonly string[];
+  private readonly clipboard: string | undefined;
+  private readonly account: KimiAccount | undefined;
+  private readonly browser: StandInBrowser | undefined;
+  private keyboardFlags = 0;
+  private recalled: string | undefined;
+  private readonly keyboardStack: number[] = [];
+  private keyboardTail = '';
+  private modifyOtherKeys = false;
+  private keyboardProblem: string | undefined;
+  private turn: Turn | undefined;
+  private queued: QueuedMessage[] = [];
+  private steered: string[] = [];
+  private prompted = false;
+
+  constructor(
+    pty: IPty,
+    networkLog: string,
+    exitMarker: string | undefined,
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs }: {
+      readonly workspace: string;
+      readonly lastPrompt: string | undefined;
+      readonly size: WindowSize;
+      readonly kitty: boolean;
+      readonly fullscreen: boolean;
+      readonly models: readonly string[];
+      readonly clipboard: string | undefined;
+      readonly account: KimiAccount | undefined;
+      readonly browser: StandInBrowser | undefined;
+      readonly terminalLagMs: number | undefined;
+    },
+  ) {
+    this.pty = pty;
+    this.models = account === undefined ? models : [...models, account.modelName, account.modelDisplayName];
+    this.clipboard = clipboard;
+    this.account = account;
+    this.browser = browser;
+    this.kitty = kitty;
+    this.fullscreen = fullscreen;
+    this.size = size;
+    this.terminal.resize(TERMINAL_SIZES[size].columns, TERMINAL_SIZES[size].rows);
+    this.networkLog = networkLog;
+    this.workspace = workspace;
+    this.lastPrompt = lastPrompt;
+    this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
+    const arrive = lagged(terminalLagMs);
+    pty.onData((text) => {
+      arrive(() => {
+        this.received += text.length;
+        this.output = (this.output + text).slice(-OUTPUT_TAIL);
+        this.countFullRedraws(text);
+        this.countFrames(text);
+        if (this.kitty) this.followKeyboard(text);
+        this.show(text);
+      });
+    });
+    pty.onExit(({ exitCode }) => {
+      this.closed = true;
+      arrive(() => {
+        this.ptyExit = exitCode;
+        this.terminal.write(this.unshown);
+        this.unshown = '';
+        this.released = true;
+      });
+    });
+    this.terminal.onReply((reply) => {
+      if (this.exitCode() === undefined && !this.closed) pty.write(reply);
+    });
+  }
+
+  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust']): Promise<void> {
+    if (workspaceTrust !== undefined) {
+      await this.wait('the workspace trust prompt', (screen) =>
+        screen.viewport.some((line) => line.includes('Trust this project?')) &&
+        screen.viewport.some((line) => line.includes('Trust and continue'))
+          ? true
+          : undefined,
+      );
+      this.assertKeyboard();
+      if (workspaceTrust === 'exit') {
+        this.write(KEYS.escape);
+        await this.waitForExit('declining workspace trust');
+        return;
+      }
+      this.write(KEYS.up);
+      await this.wait('the Trust and continue option to be selected', (screen) =>
+        screen.viewport.some((line) => line.trim() === '❯ Trust and continue') ? true : undefined,
+      );
+      this.write(KEYS.enter);
+    }
+    await this.wait('the TUI to show its editor and the session model', (screen) =>
+      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account?.only === true && line.includes(NO_MODEL))) ? true : undefined,
+    );
+    this.assertKeyboard();
+    const { lastPrompt } = this;
+    if (lastPrompt !== undefined) {
+      await this.wait(`the resumed conversation to show ${JSON.stringify(lastPrompt)}`, (screen) => (showsUserMessage(screen, lastPrompt) ? true : undefined));
+    }
+  }
+
+  async idle(): Promise<boolean> {
+    return this.turnOver(await this.read());
+  }
+
+  reopenState(): ReopenState {
+    return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }) };
+  }
+
+  async expectTranscript(text: string): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(async (view) => {
+        const counted = (screen: Screen): Screen | undefined => (transcriptCount(screen, text, view.isGroup) > 0 ? screen : undefined);
+        const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, counted, async (shown) => counted(await view.whole(shown, showsConversationStart)));
+        const shown = 'over' in settled ? settled.over : settled.found;
+        const screen = this.turnOver(shown) ? await view.whole(shown, showsConversationStart) : shown;
+        this.checkTranscriptCount(text, screen, shown, view.isGroup);
+      });
+      return;
+    }
+    const settled = await this.settleConversation(`${JSON.stringify(text)} in the conversation`, (screen) => (transcriptCount(screen, text) > 0 ? screen : undefined));
+    const screen = 'over' in settled ? settled.over : settled.found;
+    this.checkTranscriptCount(text, screen, screen, noGroups);
+  }
+
+  private checkTranscriptCount(text: string, screen: Screen, shown: Screen, isGroup: IsGroup): void {
+    const times = transcriptCount(screen, text, isGroup);
+    if (times === 0) {
+      throw this.failure(`expectTranscript() did not find ${JSON.stringify(text)} in the conversation. It shows:\n${conversationEntries(screen)}`, shown);
+    }
+    if (times > 1) {
+      throw this.failure(`expectTranscript() found ${JSON.stringify(text)} ${times} times in the conversation; it must appear exactly once.\n${conversationEntries(screen)}`, shown);
+    }
+  }
+
+  async expectNotice(text: string): Promise<void> {
+    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, (screen) => (notices(screen, text) > 0 ? screen : undefined));
+    const shown = 'over' in settled ? settled.over : settled.found;
+    const screen = this.fullscreen && this.turnOver(shown) ? await this.readAcrossPages(shown, showsConversationStart) : shown;
+    const times = notices(screen, text);
+    if (times === 0) {
+      throw this.failure(`expectNotice() found no notice showing ${JSON.stringify(text)} in the transcript. It shows:\n${screen.transcript.join('\n')}`, shown);
+    }
+    if (times > 1) {
+      throw this.failure(`expectNotice() found ${times} notices showing ${JSON.stringify(text)}; it must appear exactly once.\n${screen.transcript.join('\n')}`, shown);
+    }
+  }
+
+  async compact(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('compact() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.queued = [];
+    this.write(paste(COMPACT_COMMAND));
+    this.write(KEYS.enter);
+    const outcome = await this.wait('the CLI to finish compacting the context', (screen) => {
+      if (this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_CANCELLED))) return 'cancelled' as const;
+      return this.appeared(before, screen, (shown) => compactionNotices(shown, COMPACTION_DONE)) && this.turnOver(screen) ? ('done' as const) : undefined;
+    });
+    if (outcome === 'cancelled') throw this.failure('compact() saw the compaction cancelled.', await this.read());
+  }
+
+  async fork(): Promise<void> {
+    const before = await this.idleForSessions('fork()');
+    if (conversationBlocks(before).length === 0) throw this.failure('fork() needs a session with messages, but the conversation is empty.', before);
+    this.write(paste(FORK_COMMAND));
+    this.write(KEYS.enter);
+    const failures = (screen: Screen): number => screen.viewport.filter((line) => FORK_FAILED.some((failure) => line.includes(failure))).length;
+    const outcome = await this.wait('the CLI to fork the session', (screen): ForkOutcome | undefined => {
+      const forked = screen.viewport.map((line) => FORKED_SESSION.exec(line)?.[1]).findLast((id) => id !== undefined);
+      if (forked !== undefined && !before.viewport.some((line) => line.includes(forked))) return { kind: 'forked', id: forked };
+      return failures(screen) > failures(before) ? { kind: 'failed', screen } : undefined;
+    });
+    if (outcome.kind === 'failed') throw this.failure('fork() needs a session with messages, but the CLI could not fork the session.', outcome.screen);
+    const cards = await this.openSessionPicker('fork()');
+    if (!cards.some((card) => card.id === outcome.id)) {
+      const shown = await this.read();
+      await this.closeSessionPicker();
+      throw this.failure(`fork() forked the session into ${outcome.id}, but /sessions does not list it; it lists ${describeCards(cards)}.`, shown);
+    }
+    await this.resumeFromPicker('fork()', outcome.id);
+  }
+
+  async deleteSession(title: string): Promise<void> {
+    const cards = await this.openSessionPicker('deleteSession()');
+    const matching = cards.filter((card) => card.title === title);
+    if (matching.length !== 1 || matching[0]!.current) {
+      const shown = await this.read();
+      await this.closeSessionPicker();
+      const reason =
+        matching.length === 0 ? 'no session has that title' : matching.length > 1 ? `${matching.length} sessions have that title` : 'it is the open session; open another one first';
+      throw this.failure(`deleteSession() cannot pick the session ${JSON.stringify(title)}: ${reason}. /sessions lists ${describeCards(cards)}.`, shown);
+    }
+    const target = matching[0]!.id;
+    await this.selectSessionCard('deleteSession()', target);
+    this.write(KEYS.deleteSession);
+    await this.wait(`the CLI to ask before deleting ${JSON.stringify(title)}`, (screen) => (pickerAsksToDelete(screen) ? true : undefined));
+    this.write(KEYS.confirmDelete);
+    await this.wait(`/sessions to drop ${JSON.stringify(title)}`, (screen) => {
+      const now = sessionCards(screen);
+      return now !== undefined && !pickerAsksToDelete(screen) && !now.some((card) => card.id === target) ? true : undefined;
+    });
+    await this.closeSessionPicker();
+  }
+
+  async expectSessions(titles: readonly string[]): Promise<void> {
+    const cards = await this.openSessionPicker('expectSessions()');
+    const shown = await this.read();
+    await this.closeSessionPicker();
+    if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
+      throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
+    }
+    const listed = cards.map((card) => card.title).toSorted();
+    const wanted = titles.toSorted();
+    if (JSON.stringify(listed) !== JSON.stringify(wanted)) {
+      throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(listed)}.`, shown);
+    }
+  }
+
+  private async idleForSessions(verb: string): Promise<Screen> {
+    const screen = await this.wait('the turn to end', (current) => (this.turnOver(current) || current.input === 'approval' || current.input === 'question' ? current : undefined));
+    if (!this.turnOver(screen)) throw this.failure(`${verb} needs an idle product, but an approval or a question is pending.`, screen);
+    return screen;
+  }
+
+  private async openSessionPicker(verb: string): Promise<readonly SessionCard[]> {
+    await this.idleForSessions(verb);
+    this.write(paste(SESSIONS_COMMAND));
+    this.write(KEYS.enter);
+    return this.showProjectSessions(await this.wait('/sessions to list the sessions', (current) => sessionCards(current)));
+  }
+
+  private async showProjectSessions(cards: readonly SessionCard[]): Promise<readonly SessionCard[]> {
+    let shown = cards;
+    for (let presses = 0; presses < SESSION_TAB_COUNT; presses += 1) {
+      const screen = await this.read();
+      const tab = sessionPickerTitle(screen);
+      if (tab === PROJECT_SESSIONS || !screen.viewport.some((row) => row.includes(SESSION_TABS_HINT))) return shown;
+      this.write(KEYS.complete);
+      shown = await this.wait(`/sessions to switch from ${tab ?? 'its tab'} to the next tab`, (current) => {
+        const next = sessionPickerTitle(current);
+        return next !== undefined && next !== tab ? sessionCards(current) : undefined;
+      });
+    }
+    throw this.failure(`/sessions never showed ${PROJECT_SESSIONS} after ${SESSION_TAB_COUNT} presses of Tab.`, await this.read());
+  }
+
+  private async closeSessionPicker(): Promise<void> {
+    this.write(KEYS.escape);
+    await this.wait('/sessions to close', (screen) => (sessionCards(screen) === undefined && screen.input === 'editor' ? true : undefined));
+  }
+
+  private async selectSessionCard(verb: string, id: string): Promise<void> {
+    let cards = await this.wait('/sessions to show its cards', (screen) => sessionCards(screen));
+    for (let moves = 0; cards.find((card) => card.selected)?.id !== id; moves += 1) {
+      if (moves > cards.length) throw this.failure(`${verb} could not select the session ${id} in /sessions.`, await this.read());
+      const from = cards.find((card) => card.selected)?.id;
+      const below = cards.findIndex((card) => card.id === id) > cards.findIndex((card) => card.selected);
+      this.write(below ? KEYS.down : KEYS.up);
+      cards = await this.wait('/sessions to move the selection', (screen) => {
+        const next = sessionCards(screen);
+        return next !== undefined && next.find((card) => card.selected)?.id !== from ? next : undefined;
+      });
+    }
+  }
+
+  private async resumeFromPicker(verb: string, id: string): Promise<void> {
+    await this.selectSessionCard(verb, id);
+    this.write(KEYS.enter);
+    await this.wait(`the CLI to resume the session ${id}`, (screen) => (sessionCards(screen) === undefined && screen.input === 'editor' && resumedSession(screen, id) ? true : undefined));
+    this.queued = [];
+    this.turn = undefined;
+    this.recalled = undefined;
+  }
+
+  async newSession(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('newSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.queued = [];
+    this.write(paste(NEW_SESSION_COMMAND));
+    this.write(KEYS.enter);
+    await this.wait('the CLI to report a new session', (screen) =>
+      screen.startedSession !== undefined && screen.startedSession !== before.startedSession && screen.input === 'editor' ? true : undefined,
+    );
+    this.turn = undefined;
+  }
+
+  async newWorktreeSession(): Promise<void> {
+    const before = await this.idleScreen('newWorktreeSession()');
+    this.assertEmptyInput('newWorktreeSession()', before);
+    await this.openWorktreePanel('newWorktreeSession()', before);
+    this.write(KEYS.newWorktree);
+    const form = await this.wait(`the ${WORKTREE_FORM_TITLE} form`, (screen) => worktreeForm(screen.viewport));
+    if (form.sessionField) {
+      this.write(KEYS.complete);
+      this.write(KEYS.complete);
+      const focused = await this.wait('the Session field of the form to take the arrow keys', (screen) => (screen.viewport.some((line) => line.includes(WORKTREE_SESSION_HINT)) ? screen : undefined));
+      if (!focused.viewport.some((line) => line.includes(WORKTREE_START_NEW))) this.write(KEYS.right);
+      await this.wait(`${WORKTREE_START_NEW} to be chosen`, (screen) => (screen.viewport.some((line) => line.includes(WORKTREE_START_NEW)) ? true : undefined));
+    }
+    this.write(KEYS.enter);
+    const outcome = await this.wait('the CLI to enter the new worktree, or the form to refuse it', (screen) => {
+      const entered = screen.viewport.findLast((line) => WORKTREE_ENTERED.test(line));
+      if (entered !== undefined && !before.viewport.includes(entered) && screen.input === 'editor') return { kind: 'entered' as const };
+      const refusal = worktreeFormError(screen) ?? lastCommandFailure(screen, before);
+      return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
+    });
+    if (outcome.kind === 'refused') {
+      await this.closeWorktreePanel();
+      throw this.failure(`newWorktreeSession() found that the product cannot create a worktree here: ${outcome.refusal}`, outcome.screen);
+    }
+    this.turn = undefined;
+    this.queued = [];
+    this.recalled = undefined;
+    await this.wait('the new worktree session to be idle', (screen) => (this.turnOver(screen) ? true : undefined));
+  }
+
+  async deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void> {
+    const before = await this.idleScreen('deleteWorktree()');
+    this.assertEmptyInput('deleteWorktree()', before);
+    let rows = await this.openWorktreePanel('deleteWorktree()', before);
+    try {
+      const source = this.workspace.slice(Math.max(this.workspace.lastIndexOf('/'), this.workspace.lastIndexOf('\\')) + 1);
+      const targets = rows.filter((row) => row.name !== source);
+      if (targets.length !== 1) {
+        throw this.failure(`deleteWorktree() needs exactly one worktree besides the source checkout; found ${targets.length}: ${JSON.stringify(rows.map((row) => row.name))}.`, await this.read());
+      }
+      const target = targets[0]!;
+      for (let moves = 0; !rows.some((row) => row.name === target.name && row.selected); moves += 1) {
+        const from = rows.findIndex((row) => row.selected);
+        if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
+        this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
+        rows = await this.wait('the worktree selection to move', (screen) => {
+          const next = worktreePanel(screen.viewport)?.rows;
+          return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
+        });
+      }
+      this.write(KEYS.deleteWorktree);
+      const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
+        if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };
+        const notice = worktreePanel(screen.viewport)?.notice;
+        return notice === undefined || notice.startsWith(`Checking ${target.name}`) ? undefined : { kind: 'refused' as const, notice, screen };
+      });
+      if (asked.kind === 'refused') throw this.failure(`deleteWorktree() was refused by the worktree panel: ${asked.notice}`, asked.screen);
+      const text = asked.screen.viewport.join('\n');
+      const losses = [...text.matchAll(/\b(\d+) uncommitted files? will be lost\./g)].map((match) => Number(match[1]));
+      const lossShown = uncommittedFiles === 0 ? losses.length === 0 : losses.length === 1 && losses[0] === uncommittedFiles;
+      if (!lossShown || text.includes(`Force delete worktree`)) {
+        const problem = lossShown
+          ? 'the worktree is locked or has submodules, so the product offers only Force delete'
+          : `the confirmation warns about ${losses.length === 0 ? 'no uncommitted files' : `${losses.join(', ')} uncommitted file(s)`}, but the scenario expected ${uncommittedFiles}`;
+        throw this.failure(`deleteWorktree() did not answer the confirmation: ${problem}.`, asked.screen);
+      }
+      const label = choice === 'keep' ? WORKTREE_KEEP : WORKTREE_DELETE;
+      if (choice === 'delete') this.write(KEYS.down);
+      await this.wait(`${label} to be selected`, (screen) => (screen.viewport.some((line) => line.trim() === `${USER_MARK} ${label}`) ? true : undefined));
+      this.write(KEYS.enter);
+      const outcome = await this.wait(choice === 'keep' ? `the worktree panel to list ${target.name} again` : `the panel to report Deleted ${target.name}.`, (screen) => {
+        const panel = worktreePanel(screen.viewport);
+        if (panel === undefined) return undefined;
+        if (choice === 'keep') return panel.rows.some((row) => row.name === target.name) ? { kind: 'done' as const } : undefined;
+        if (screen.viewport.some((line) => line.includes(`Deleted ${target.name}.`))) return { kind: 'done' as const };
+        const notice = panel.notice;
+        return notice === undefined || notice.startsWith(`Deleting ${target.name}`) ? undefined : { kind: 'failed' as const, notice, screen };
+      });
+      if (outcome.kind === 'failed') throw this.failure(`deleteWorktree() saw the deletion fail: ${outcome.notice}`, outcome.screen);
+    } finally {
+      await this.closeWorktreePanel();
+    }
+  }
+
+  private async openWorktreePanel(verb: string, before: Screen): Promise<readonly WorktreeRow[]> {
+    this.write(paste(WORKTREE_COMMAND));
+    this.write(KEYS.enter);
+    const opened = await this.wait('the worktree panel to list the checkouts, or the CLI to refuse /worktree', (screen) => {
+      const panel = worktreePanel(screen.viewport);
+      if (panel !== undefined) return { kind: 'opened' as const, rows: panel.rows };
+      const refusal = lastCommandFailure(screen, before);
+      return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
+    });
+    if (opened.kind === 'refused') throw this.failure(`${verb} found that the product cannot create a worktree here: ${opened.refusal}`, opened.screen);
+    return opened.rows;
+  }
+
+  private async closeWorktreePanel(): Promise<void> {
+    let { layer } = await this.wait('the worktree panel, a dialog over it, or the message input', (screen) => {
+      const shown = worktreeLayer(screen.viewport);
+      return shown !== undefined || screen.input === 'editor' ? { layer: shown } : undefined;
+    });
+    while (layer !== undefined) {
+      const back = layer === 'panel' ? undefined : 'panel';
+      this.write(KEYS.escape);
+      await this.wait(back === undefined ? 'Esc to close the worktree panel and bring back the message input' : `Esc on the worktree ${layer} to bring back the panel`, (screen) =>
+        worktreeLayer(screen.viewport) === back && (back !== undefined || screen.input === 'editor') ? true : undefined,
+      );
+      layer = back;
+    }
+  }
+
+  async openSession(title: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('openSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('openSession()', before);
+    this.write(paste(SESSIONS_COMMAND));
+    this.write(KEYS.enter);
+    const cards = await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
+    const target = cards.find((card) => card.title === title);
+    if (target === undefined || target.current) {
+      const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
+      const problem =
+        target === undefined
+          ? `openSession() found no session titled ${JSON.stringify(title)} in the session picker. It lists:\n${listed}`
+          : `openSession() found that the session titled ${JSON.stringify(title)} is the session already open; go back to another session.`;
+      this.write(KEYS.escape);
+      await this.wait('the session picker to close', (screen) => (screen.input === 'editor' ? true : undefined));
+      throw this.failure(problem, await this.read());
+    }
+    await this.resumePickedSession('openSession()', title, cards, target);
+  }
+
+  async searchSession(query: string, title: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('searchSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('searchSession()', before);
+    this.write(paste(SESSIONS_COMMAND));
+    this.write(KEYS.enter);
+    await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
+    this.write(paste(query));
+    const cards = await this.wait(`the session picker to search for ${JSON.stringify(query)}`, (screen) =>
+      screen.viewport.some((row) => row.trim() === `${SESSION_SEARCH}${query}`) && !SESSION_SEARCH_PENDING.some((pending) => screen.text.includes(pending)) ? sessionCards(screen) : undefined,
+    );
+    const matching = cards.filter((card) => card.title === title);
+    if (matching.length !== 1 || matching[0]!.current) {
+      const listed = cards.length === 0 ? '(no matches)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
+      const problem =
+        matching.length === 0
+          ? `found no session titled ${JSON.stringify(title)} among the results`
+          : matching.length > 1
+            ? `found ${matching.length} sessions titled ${JSON.stringify(title)} among the results`
+            : `found that the session titled ${JSON.stringify(title)} is the session already open`;
+      this.write(KEYS.escape);
+      await this.wait('the session picker to clear the search', (screen) =>
+        sessionPickerTitle(screen) !== undefined && !screen.viewport.some((row) => row.trim().startsWith(SESSION_SEARCH)) ? true : undefined,
+      );
+      await this.closeSessionPicker();
+      throw this.failure(`searchSession() searched for ${JSON.stringify(query)} and ${problem}. The results are:\n${listed}`, await this.read());
+    }
+    await this.resumePickedSession('searchSession()', title, cards, matching[0]!);
+  }
+
+  private async resumePickedSession(verb: string, title: string, shown: readonly SessionCard[], target: SessionCard): Promise<void> {
+    let cards = shown;
+    for (let moves = 0; cards.find((card) => card.selected)?.id !== target.id; moves += 1) {
+      const from = cards.findIndex((card) => card.selected);
+      const to = cards.findIndex((card) => card.id === target.id);
+      if (from < 0 || moves > cards.length) throw this.failure(`${verb} could not move the session picker's selection to ${JSON.stringify(title)}.`, await this.read());
+      const left = cards[from]?.id;
+      this.write(to > from ? KEYS.down : KEYS.up);
+      cards = await this.wait(`the session picker to move its selection toward ${JSON.stringify(title)}`, (screen) => {
+        const now = sessionCards(screen);
+        return now !== undefined && now.some((card) => card.selected && card.id !== left) ? now : undefined;
+      });
+    }
+    const failed = resumeFailures(await this.read());
+    this.write(KEYS.enter);
+    const firstPrompt = firstPromptOf(title);
+    const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(title)} in its conversation`, (screen) => {
+      if (resumeFailures(screen) > failed) return 'failed' as const;
+      if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
+      if (userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
+      return this.fullscreen ? ('scrolled' as const) : undefined;
+    });
+    if (outcome === 'failed') throw this.failure(`${verb} picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
+    if (outcome === 'scrolled') {
+      const resumed = await this.read();
+      const whole = await this.readAcrossPages(resumed, showsConversationStart);
+      if (userMessages(whole, firstPrompt) === 0) {
+        throw this.failure(`${verb} resumed session ${target.id}, but its conversation does not show ${JSON.stringify(firstPrompt)}. It shows:\n${conversationEntries(whole)}`, resumed);
+      }
+    }
+    this.turn = undefined;
+    this.queued = [];
+    this.recalled = undefined;
+  }
+
+  async reload(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) {
+      throw this.failure('reload() needs an idle product: the terminal UI refuses /reload while a turn runs, a message is queued or an approval is pending.', before);
+    }
+    this.assertEmptyInput('reload()', before);
+    if (!blocksOf(before).some((block) => block.mark === USER_MARK)) {
+      throw this.failure('reload() reloads the conversation on screen, but it shows no message yet; send one first.', before);
+    }
+    const reloaded = rowsShowing(before, SESSION_RELOADED, true);
+    const failures = commandFailures(before);
+    const clears = this.screenClears;
+    this.queued = [];
+    this.turn = undefined;
+    this.write(paste(RELOAD_COMMAND));
+    this.write(KEYS.enter);
+    let previous: string | undefined;
+    const outcome = await this.wait('the CLI to reload the session and finish redrawing it', (screen) => {
+      if (commandFailures(screen) > failures) return 'failed' as const;
+      if (this.screenClears <= clears || rowsShowing(screen, SESSION_RELOADED, true) <= reloaded || !this.turnOver(screen)) {
+        previous = undefined;
+        return undefined;
+      }
+      const settled = screen.text === previous;
+      previous = screen.text;
+      return settled ? ('reloaded' as const) : undefined;
+    });
+    if (outcome === 'failed') throw this.failure('reload() saw the CLI fail to reload the session.', await this.read());
+  }
+
+  async init(): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('init() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('init()', before);
+    const runs = rowsShowing(before, INIT_RUN, false);
+    const failures = commandFailures(before);
+    this.turn = { since: before };
+    this.queued = [];
+    this.recalled = undefined;
+    this.write(paste(INIT_COMMAND));
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the CLI to start the subagent that runs ${JSON.stringify(INIT_RUN)}`, (screen) => {
+      if (commandFailures(screen) > failures) return 'failed' as const;
+      return rowsShowing(screen, INIT_RUN, false) > runs ? ('started' as const) : undefined;
+    });
+    if (outcome === 'failed') throw this.failure('init() saw the CLI fail to run /init.', await this.read());
+  }
+
+  async useSkill(name: string): Promise<void> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure('useSkill() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('useSkill()', screen);
+    const command = `${SKILL_COMMAND}${name}`;
+    this.write(paste(command));
+    await this.enter(command, screen);
+  }
+
+  async mention(path: string, text: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('mention() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('mention()', screen);
+    if (!this.prompted) {
+      throw this.failure(
+        'mention() needs a message sent since the CLI started: when the CLI finishes loading skills and plugin commands after start-up it replaces its completion provider and closes an @ menu that is already open, and the menu stays closed until the user types again. Send a message first.',
+        screen,
+      );
+    }
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const names = (choice: MentionChoice): boolean => choice.label === name && showsPath(choice.path, path);
+    for (const key of `@${name}`) this.write(key);
+    const offered = await this.wait(`the @ menu to offer ${JSON.stringify(path)}`, (current) => {
+      if (composerText(current) !== `@${name}`) return undefined;
+      const choices = mentionChoices(current);
+      return choices.some(names) ? choices : undefined;
+    });
+    const target = offered.findIndex(names);
+    if (offered.findLastIndex(names) !== target) {
+      throw this.failure(`mention() found ${JSON.stringify(path)} more than once in the @ menu.`, await this.read());
+    }
+    const selected = offered.findIndex((choice) => choice.selected);
+    const step = target > selected ? KEYS.down : KEYS.up;
+    for (let moves = Math.abs(target - selected); moves > 0; moves -= 1) this.write(step);
+    await this.wait(`${JSON.stringify(name)} to be selected in the @ menu`, (current) => (mentionChoices(current).find(names)?.selected === true ? true : undefined));
+    this.write(KEYS.complete);
+    let held: string | undefined;
+    const picked = await this.wait(`the input box to hold the mention of ${JSON.stringify(path)}`, (current) => {
+      held = composerText(current);
+      return held?.startsWith('@') === true && !mentionChoices(current).some(names) ? held : undefined;
+    });
+    if (picked !== `@${path}`) {
+      throw this.failure(`mention() picked ${JSON.stringify(name)} in the @ menu, but the input box holds ${JSON.stringify(held)} instead of ${JSON.stringify(`@${path}`)}.`, await this.read());
+    }
+    this.write(paste(text));
+    await this.enter(`@${path} ${text}`, screen);
+    this.steered = [];
+  }
+
+  async addDir(path: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('addDir() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
+    this.assertEmptyInput('addDir()', before);
+    this.write(paste(`${ADD_DIR_COMMAND} ${path}`));
+    this.write(KEYS.enter);
+    await this.wait(`the CLI to ask whether to add ${JSON.stringify(path)}, with "Yes, for this session" selected`, (screen) => (showsAddDirChoice(screen, path) ? true : undefined));
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the CLI to report ${JSON.stringify(path)} as added`, (screen) => {
+      if (screen.input !== 'editor') return undefined;
+      if (this.appeared(before, screen, (shown) => commandNoteCount(shown, COMMAND_ERROR))) return 'refused' as const;
+      return this.appeared(before, screen, (shown) => commandNoteCount(shown, ADD_DIR_ADDED)) ? ('added' as const) : undefined;
+    });
+    const screen = await this.read();
+    if (outcome === 'refused') throw this.failure(`addDir() saw the CLI refuse to add ${JSON.stringify(path)}.`, screen);
+    const reported = addedDirectory(screen);
+    if (reported[0] !== path || reported[1] !== ADD_DIR_SESSION_ONLY) {
+      throw this.failure(`addDir() expected the CLI to report ${JSON.stringify(path)} added for this session only, but it reported ${JSON.stringify(reported)}.`, screen);
+    }
+  }
+
+  async resize(size: WindowSize): Promise<void> {
+    const from = TERMINAL_SIZES[this.size];
+    const to = TERMINAL_SIZES[size];
+    if (size === this.size) throw new Error(`resize() found the terminal already ${size} (${from.columns}×${from.rows}); resize it to the other size.`);
+    const screen = await this.read();
+    const drawn = drawnWidth(screen);
+    if (drawn === undefined) throw this.failure('resize() needs the input box or a panel on screen to tell when the CLI has redrawn.', screen);
+    const clears = (): number => (this.fullscreen ? this.screenClears : this.fullRedraws);
+    const before = clears();
+    const received = this.received;
+    const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
+    this.terminal.resize(to.columns, to.rows);
+    this.pty.resize(to.columns, to.rows);
+    this.size = size;
+    const wanted = drawn - from.columns + to.columns;
+    let previous: string | undefined;
+    await this.wait(`the CLI to redraw its input box or panel ${wanted} columns wide after the resize and stay put`, (current) => {
+      if (!redrawn() || drawnWidth(current) !== wanted) {
+        previous = undefined;
+        return undefined;
+      }
+      const settled = current.text === previous;
+      previous = current.text;
+      return settled ? true : undefined;
+    });
+  }
+
+  exit(): Promise<void> {
+    return this.leave('exit()');
+  }
+
+  async runShell(command: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('runShell() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('runShell()', screen);
+    this.write(SHELL_MODE_KEY);
+    await this.wait('the input box to switch to shell mode', (current) => (shellModeText(current) === '' ? true : undefined));
+    this.write(paste(command));
+    await this.wait(`the shell mode input box to hold ${JSON.stringify(command)}`, (current) => (shellModeText(current) === command ? true : undefined));
+    const before = await this.read();
+    this.write(KEYS.enter);
+    await this.wait(`the command ${JSON.stringify(command)} to run and finish`, (current) =>
+      this.appeared(before, current, (shown) => shellRuns(shown, command).length) && shellRuns(current, command).at(-1)?.running === false && !showsActivity(current) && current.input === 'editor' ? true : undefined,
+    );
+    this.recalled = undefined;
+  }
+
+  async expectShellOutput(command: string, line: string): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkShellOutput(command, line));
+      return;
+    }
+    await this.checkShellOutput(command, line);
+  }
+
+  private async checkShellOutput(command: string, line: string): Promise<void> {
+    const latest = (screen: Screen): ShellRun | undefined => shellRuns(screen, command).at(-1);
+    const settled = await this.settleConversation(`the output of ${JSON.stringify(command)} to show ${JSON.stringify(line)}`, (screen) => (latest(screen)?.output.includes(line) === true ? true : undefined));
+    if ('found' in settled) return;
+    const run = latest(settled.over);
+    const got = run === undefined ? `the conversation shows no shell command ${JSON.stringify(command)}` : `its output shows:\n${run.output.join('\n')}`;
+    throw this.failure(`expectShellOutput() found no line ${JSON.stringify(line)} in the output of ${JSON.stringify(command)}: ${got}`, settled.over);
+  }
+
+  async expectTerminalRestored(): Promise<void> {
+    if (!this.left) throw new Error('expectTerminalRestored() reads the shell after the CLI has left; call exit() first.');
+    const exitStatus = this.exitStatus;
+    if (exitStatus === undefined) throw new Error('expectTerminalRestored() reads stty from the launcher shell, which the Windows driver does not start.');
+    let modes: readonly string[] | undefined;
+    try {
+      modes = await until('the shell to print its terminal modes', () => terminalModes(this.output, exitStatus), { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`expectTerminalRestored() found no terminal modes printed by the shell after the CLI exited.\n${await this.describe()}`, { cause });
+    }
+    if (this.kitty && this.keyboardProblem !== undefined) throw new Error(`${this.keyboardProblem}\n${await this.describe()}`);
+    if (this.kitty && (this.keyboardFlags !== 0 || this.keyboardStack.length > 0)) {
+      throw new Error(`The CLI left the Kitty keyboard protocol on after it exited: flags ${this.keyboardFlags}, ${this.keyboardStack.length} pushed level(s) not popped.\n${await this.describe()}`);
+    }
+    const off = RESTORED_MODES.filter((mode) => !modes.includes(mode) || modes.includes(`-${mode}`));
+    if (off.length > 0) {
+      throw new Error(`The shell got the terminal back with ${off.join(' and ')} off after the CLI exited.\nModes: ${modes.join(' ')}\n${await this.describe()}`);
+    }
+    await this.terminal.flush();
+    if (this.terminal.isAlternateScreen()) {
+      throw new Error(`The shell got the terminal back on the alternate screen after the CLI exited, so the user's scrollback is hidden.\n${await this.describe()}`);
+    }
+  }
+
+  async send(text: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('send() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('send()', screen);
+    this.write(paste(text));
+    await this.enter(text, screen);
+    this.steered = [];
+  }
+
+  async pasteImage(path: string, text: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('pasteImage() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('pasteImage()', screen);
+    if (this.clipboard === undefined) throw this.failure(`pasteImage() has no stand-in clipboard on ${process.platform}.`, screen);
+    const file = join(this.workspace, ...path.split('/'));
+    if (!existsSync(file)) throw this.failure(`pasteImage() found no ${JSON.stringify(path)} to copy: the workspace has no such file.`, screen);
+    await writeFile(this.clipboard, process.platform === 'darwin' ? file : pathToFileURL(file).href);
+    try {
+      this.write(paste(`${text} `));
+      await this.wait(`the input box to hold ${JSON.stringify(text)}`, (current) => (composerText(current) === text ? true : undefined));
+      this.write(KEYS.pasteImage);
+      const held = await this.wait('the input box to show the pasted image', (current) => {
+        const now = composerText(current) ?? '';
+        return now.startsWith(`${text} `) && IMAGE_PLACEHOLDER.test(now.slice(text.length + 1)) ? now : undefined;
+      });
+      await this.enter(held, screen);
+    } finally {
+      await writeFile(this.clipboard, '');
+    }
+    this.steered = [];
+  }
+
+  async submit(text: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('submit() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    const held = composerText(screen);
+    if (held !== text) throw this.failure(`submit() expected the input box to hold ${JSON.stringify(text)}, but it holds ${JSON.stringify(held)}.`, screen);
+    await this.enter(text, screen);
+    this.steered = [];
+  }
+
+  async expectComposer(text: string): Promise<void> {
+    let held: string | undefined;
+    const settled = await this.settle(`the input box to hold ${JSON.stringify(text)}`, (current) => {
+      held = composerText(current);
+      return held === text ? true : undefined;
+    });
+    if ('over' in settled) throw this.failure(`expectComposer() expected the input box to hold ${JSON.stringify(text)}, but it holds ${JSON.stringify(held)}.`, settled.over);
+  }
+
+  async recallPrevious(): Promise<void> {
+    const screen = await this.read();
+    const before = composerText(screen);
+    if (before === undefined) throw this.failure('recallPrevious() needs the input box on screen.', screen);
+    if (before !== '' && before !== this.recalled) {
+      throw this.failure(
+        `recallPrevious() needs an empty input box, or one holding the prompt it recalled last; it holds ${JSON.stringify(before)}, and the up key there moves the cursor instead of walking the history.`,
+        screen,
+      );
+    }
+    this.write(KEYS.up);
+    try {
+      this.recalled = await until(
+        'an earlier prompt to appear in the input box',
+        async () => {
+          const now = composerText(await this.read());
+          return now !== undefined && now !== '' && now !== before ? now : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw this.failure('recallPrevious() found no earlier prompt: the input box did not change.', await this.read());
+    }
+  }
+
+  async undo(): Promise<void> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure('undo() needs an idle product: the terminal UI refuses /undo while a turn runs, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('undo()', screen);
+    const latest = this.fullscreen ? latestUserMessage(screen) : blocksOf(screen).findLast((block) => block.mark === USER_MARK)?.text;
+    if (latest === undefined) throw this.failure('undo() found no user message to withdraw.', screen);
+    const shown = userMessages(screen, latest);
+    this.write(paste('/undo'));
+    this.write(KEYS.enter);
+    await this.wait('the terminal UI to list the prompts it can undo', (current) => (current.text.includes(UNDO_PICKER) ? true : undefined));
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the user message ${JSON.stringify(latest.split('\n')[0])} to leave the transcript and come back to the input box`, (current) => {
+      if (current.text.includes(UNDO_FAILED)) return 'failed' as const;
+      const restored = composerText(current) ?? '';
+      if (current.text.includes(UNDO_PICKER) || restored === '') return undefined;
+      const undone = this.fullscreen
+        ? mayRead(latest, restored) && scrolledTranscript(current).join('\n') !== scrolledTranscript(screen).join('\n')
+        : userMessages(current, latest) < shown;
+      return undone ? ('undone' as const) : undefined;
+    });
+    if (outcome === 'failed') throw this.failure('undo() picked the latest prompt, but the terminal UI could not undo it.', await this.read());
+    this.recalled = undefined;
+  }
+
+  private async enter(text: string, screen: Screen): Promise<void> {
+    this.prompted = true;
+    this.turn = { since: screen };
+    this.queued = [];
+    this.recalled = undefined;
+    this.write(KEYS.enter);
+    await this.wait(`the user message ${JSON.stringify(text)} to appear in the transcript`, (current) =>
+      this.sentMessage(screen, current, text) ? true : undefined,
+    );
+  }
+
+  private assertEmptyInput(verb: string, screen: Screen): void {
+    const held = composerText(screen);
+    if (held !== undefined && held !== '') {
+      throw this.failure(`${verb} needs an empty input box, but it holds ${JSON.stringify(held)}; send it with submit() first.`, screen);
+    }
+  }
+
+  async queue(text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('queue()', screen);
+    this.assertEmptyInput('queue()', screen);
+    if (queuedMessages(screen).includes(text)) {
+      throw this.failure(`queue() found ${JSON.stringify(text)} already in the queue; queue each message once.`, screen);
+    }
+    this.write(paste(text));
+    this.write(KEYS.queue);
+    const settled = await this.settle(`the message ${JSON.stringify(text)} to wait in the queue`, (current) => {
+      if (queuedMessages(current).includes(text)) return 'queued' as const;
+      return queuedCutShort(current, text) ? ('cut' as const) : undefined;
+    });
+    if ('over' in settled) {
+      throw this.failure(`queue() did not see ${JSON.stringify(text)} in the queue before the turn ended.`, settled.over);
+    }
+    this.queued.push({ text, since: screen });
+    if (settled.found === 'cut') {
+      throw this.failure(`queue() put ${JSON.stringify(text)} in the queue, but the queue cuts it short to fit one line; queue a shorter message.`, await this.read());
+    }
+  }
+
+  async steer(text: string): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('steer()', screen);
+    this.assertEmptyInput('steer()', screen);
+    if (queuedMessages(screen).length > 0) {
+      throw this.failure(
+        'steer() needs an empty queue: with messages queued, Ctrl+S on the terminal UI steers the whole queue into the turn along with this message, while Desktop and Web steer only this one. Let the queue run first.',
+        screen,
+      );
+    }
+    this.write(paste(text));
+    this.write(KEYS.steer);
+    this.steered.push(text);
+    const settled = await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, (current) =>
+      this.sentMessage(screen, current, text) && !queuedMessages(current).includes(text) ? true : undefined,
+    );
+    if ('over' in settled) {
+      throw this.failure(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
+    }
+  }
+
+  async background(): Promise<void> {
+    const screen = await this.read();
+    if (showsQuestion(screen)) throw this.failure(`background() cannot move a command: ${QUESTION_PENDING}.`, screen);
+    if (showsApproval(screen)) throw this.failure('background() cannot move a command while an approval is pending; answer it with approve() or reject() first.', screen);
+    if (this.turnOver(screen)) throw this.failure('background() needs a running command, but the product is idle.', screen);
+    const moved = screen.viewport.filter((line) => line.includes(MOVED_TO_BACKGROUND)).length;
+    this.write(KEYS.background);
+    const settled = await this.settle('the command to move to the background', (current) => {
+      if (current.viewport.filter((line) => line.includes(MOVED_TO_BACKGROUND)).length > moved) return 'moved' as const;
+      return current.viewport.some((line) => NOT_MOVED.some((hint) => line.includes(hint))) ? ('refused' as const) : undefined;
+    });
+    if ('over' in settled) throw this.failure('background() did not see the command move to the background before the turn ended.', settled.over);
+    if (settled.found === 'refused') throw this.failure('background() found no running command to move to the background.', await this.read());
+  }
+
+  async expectTodos(todos: readonly TodoItem[]): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView(() => this.checkTodos(todos));
+      return;
+    }
+    await this.checkTodos(todos);
+  }
+
+  private async checkTodos(todos: readonly TodoItem[]): Promise<void> {
+    const wanted = JSON.stringify(todos.map(({ title, status }) => `${TUI_TODO_MARK[status]} ${title}`));
+    const settled = await this.settleConversation(describeTodos(todos), (screen) => (JSON.stringify(todosShown(screen)) === wanted ? true : undefined));
+    if ('found' in settled) return;
+    const shown = todosShown(settled.over);
+    const got = shown === null ? 'the latest to-do card shows no items' : shown.length === 0 ? 'the conversation shows no to-do list' : `the latest to-do card shows:\n${shown.join('\n')}`;
+    throw this.failure(`expectTodos() wanted ${describeTodos(todos)}, but ${got}`, settled.over);
+  }
+
+  async expectTask({ description, status, output }: TaskExpectation): Promise<void> {
+    const screen = await this.read();
+    if (showsQuestion(screen)) throw this.failure(`expectTask() cannot open the task browser: ${QUESTION_PENDING}.`, screen);
+    if (showsApproval(screen)) throw this.failure('expectTask() cannot open the task browser while an approval is pending; answer it with approve() or reject() first.', screen);
+    this.write(paste(TASKS_COMMAND));
+    this.write(KEYS.enter);
+    let browser = await this.selectTask(description, await this.wait('the task browser to open', (current) => taskBrowser(current)));
+    const shown = await this.wait('the task preview to load', (current) => {
+      const loaded = taskBrowser(current);
+      return loaded !== undefined && !loaded.output.includes(TASK_LOADING) ? current : undefined;
+    });
+    browser = taskBrowser(shown) ?? browser;
+    this.write(KEYS.escape);
+    await this.wait('the task browser to close', (current) => (current.input === 'editor' && taskBrowser(current) === undefined ? true : undefined));
+    if (browser.description !== description) {
+      throw this.failure(`expectTask() found no task described as ${JSON.stringify(description)} among the ${browser.total} task(s) the task browser lists.`, shown);
+    }
+    if (browser.status !== TUI_TASK_STATUS[status]) {
+      throw this.failure(`expectTask() found ${JSON.stringify(description)} ${browser.status ?? 'without a status'}, not ${TUI_TASK_STATUS[status]}.`, shown);
+    }
+    if (output !== undefined && !browser.output.includes(output)) {
+      throw this.failure(`expectTask() found ${JSON.stringify(description)}, but its output has no line ${JSON.stringify(output)}; it shows:\n${browser.output.join('\n')}`, shown);
+    }
+  }
+
+  async stopTask(description: string): Promise<void> {
+    const screen = await this.read();
+    if (showsQuestion(screen)) throw this.failure(`stopTask() cannot open the task browser: ${QUESTION_PENDING}.`, screen);
+    if (showsApproval(screen)) throw this.failure('stopTask() cannot open the task browser while an approval is pending; answer it with approve() or reject() first.', screen);
+    this.write(paste(TASKS_COMMAND));
+    this.write(KEYS.enter);
+    const browser = await this.selectTask(description, await this.wait('the task browser to open', (current) => taskBrowser(current)));
+    if (browser.description !== description || browser.status !== TUI_TASK_STATUS.running) {
+      const shown = await this.read();
+      this.write(KEYS.escape);
+      await this.wait('the task browser to close', (current) => (current.input === 'editor' && taskBrowser(current) === undefined ? true : undefined));
+      const reason = browser.description === description ? `it is ${browser.status ?? 'without a status'}` : 'the task browser does not list it';
+      throw this.failure(`stopTask() needs a running task described as ${JSON.stringify(description)}, but ${reason}.`, shown);
+    }
+    this.write(KEYS.stopTask);
+    await this.wait('the task browser to ask for confirmation', (current) => (current.viewport.some((line) => line.includes(`Stop ${browser.id ?? ''}?`)) ? true : undefined));
+    this.write(KEYS.confirmStop);
+    const stopped = await this.wait(`the task browser to show ${JSON.stringify(description)} stopped`, (current) => {
+      const now = taskBrowser(current);
+      return now !== undefined && now.description === description && now.status !== TUI_TASK_STATUS.running ? current : undefined;
+    });
+    this.write(KEYS.escape);
+    await this.wait('the task browser to close', (current) => (current.input === 'editor' && taskBrowser(current) === undefined ? true : undefined));
+    const final = taskBrowser(stopped);
+    if (final?.status !== TUI_TASK_STATUS.stopped) throw this.failure(`stopTask() stopped ${JSON.stringify(description)}, but the task browser shows it ${final?.status ?? 'without a status'}.`, stopped);
+  }
+
+  private async selectTask(description: string, opened: TaskBrowser): Promise<TaskBrowser> {
+    let browser = opened;
+    for (let moves = 0; browser.description !== description && moves < browser.total - 1; moves += 1) {
+      const from = browser.id;
+      this.write(KEYS.down);
+      browser = await this.wait('the task browser to select the next task', (current) => {
+        const next = taskBrowser(current);
+        return next !== undefined && next.id !== from ? next : undefined;
+      });
+    }
+    return browser;
+  }
+
+  async steerQueued(): Promise<void> {
+    const screen = await this.read();
+    this.assertTurnRunning('steerQueued()', screen);
+    this.assertEmptyInput('steerQueued()', screen);
+    const queued = queuedMessages(screen);
+    if (queued.length !== 1) {
+      throw this.failure(
+        `steerQueued() needs exactly one message in the queue, but ${queued.length} wait there: with several queued, Ctrl+S on the terminal UI steers them all into the turn while Desktop and Web steer only the first.`,
+        screen,
+      );
+    }
+    const text = queued[0] ?? '';
+    this.write(KEYS.steer);
+    this.steered.push(text);
+    const settled = await this.settle(`the queued message ${JSON.stringify(text)} to reach the running turn`, (current) =>
+      this.sentMessage(screen, current, text) && queuedMessages(current).length === 0 ? true : undefined,
+    );
+    if ('over' in settled) throw this.failure(`steerQueued() did not see ${JSON.stringify(text)} reach the turn before it ended.`, settled.over);
+    this.queued = this.queued.filter((message) => message.text !== text);
+  }
+
+  approve(options?: ApproveOptions): Promise<void> {
+    if (options?.for === 'session') return this.answerApproval('approve()', KEYS.approveForSession, APPROVED_FOR_SESSION);
+    return this.answerApproval('approve()', KEYS.approveOnce, APPROVED);
+  }
+
+  reject(): Promise<void> {
+    return this.answerApproval('reject()', KEYS.reject, REJECTED);
+  }
+
+  async rejectWithFeedback(feedback: string): Promise<void> {
+    const screen = await this.pendingApproval('rejectWithFeedback()');
+    this.write(KEYS.rejectWithFeedback);
+    await this.wait('the approval to ask for feedback', (screen) => (screen.viewport.some((row) => row.trim() === FEEDBACK_HINT) ? true : undefined));
+    this.write(paste(feedback));
+    await this.wait(`the feedback ${JSON.stringify(feedback)} to appear in the approval`, (screen) =>
+      screen.viewport.some((row) => row.includes(FEEDBACK_CHOICE) && squash(row).endsWith(squash(feedback))) ? true : undefined,
+    );
+    this.write(KEYS.enter);
+    const answered = await this.wait('the transcript to record the rejection', (current) =>
+      this.appeared(screen, current, (shown) => statusLines(shown, REJECTED)) ? current : undefined,
+    );
+    const note = rejectionNote(answered);
+    if (!note.endsWith(`— "${feedback}"`)) {
+      throw this.failure(`rejectWithFeedback() rejected the approval, but the transcript recorded it without the reason ${JSON.stringify(feedback)}: ${note}`, answered);
+    }
+  }
+
+  async expectApproval(expectation: ApprovalExpectation): Promise<void> {
+    const wanted = describeApproval(expectation);
+    const settled = await this.settleConversation(`an approval for ${wanted}`, (screen) => (showsQuestion(screen) ? QUESTION_TITLE : approvalPanel(screen)));
+    if ('over' in settled) {
+      throw this.failure(`expectApproval() found no approval for ${wanted}: the turn ended without asking for one. It shows:\n${latestTurnEntries(settled.over)}`, settled.over);
+    }
+    if (settled.found === QUESTION_TITLE) throw this.failure(`expectApproval() found no approval for ${wanted}: ${QUESTION_PENDING}.`, await this.read());
+    if (settled.found.title === PLAN_REVIEW_TITLE) throw this.failure(`expectApproval() found no approval for ${wanted}: ${PLAN_REVIEW_PENDING}.`, await this.read());
+    if (!panelShows(settled.found, expectation, this.workspace)) {
+      throw this.failure(
+        `expectApproval() found an approval, but it does not show ${wanted}. The approval shows:\n${settled.found.rows.join('\n').trimEnd()}`,
+        await this.read(),
+      );
+    }
+    const shown = panelChanges(settled.found);
+    const missing = missingChanges(expectation, shown);
+    if (missing.length > 0) {
+      throw this.failure(`expectApproval() found the approval, but its change does not show ${missing.join(', ')}. The change shows:\n${describeChanges(shown)}`, await this.read());
+    }
+  }
+
+  async approvePlan(approach?: string): Promise<void> {
+    const { screen, choices } = await this.pendingPlanReview('approvePlan()');
+    const offered = choices.filter((choice) => choice.label !== PLAN_REJECT && choice.label !== PLAN_REVISE);
+    const approaches = offered.filter((choice) => choice.label !== PLAN_APPROVE).map((choice) => JSON.stringify(choice.label));
+    const wanted = approach ?? PLAN_APPROVE;
+    const choice = offered.find((candidate) => candidate.label === wanted);
+    if (choice === undefined) {
+      const reason =
+        approach === undefined
+          ? `the plan review offers the approaches ${approaches.join(', ')}; name the one to approve`
+          : approaches.length === 0
+            ? `the plan review offers no approaches, only ${JSON.stringify(PLAN_APPROVE)}`
+            : `the plan review offers ${approaches.join(', ')}`;
+      throw this.failure(`approvePlan() found no approach ${JSON.stringify(wanted)} to approve: ${reason}.`, screen);
+    }
+    this.write(choice.key);
+    const recorded = approach === undefined ? PLAN_APPROVED : `${PLAN_APPROVED}: ${approach}`;
+    await this.wait(`the plan review to close and the latest plan to read "${recorded}"`, (current) =>
+      !showsPlanReview(current) && latestPlanHeader(current) === recorded ? true : undefined,
+    );
+  }
+
+  async revisePlan(feedback: string): Promise<void> {
+    const { screen, choices } = await this.pendingPlanReview('revisePlan()');
+    const revise = choices.find((choice) => choice.label === PLAN_REVISE);
+    if (revise === undefined) {
+      throw this.failure(`revisePlan() found a plan review without ${JSON.stringify(PLAN_REVISE)}: it offers ${choices.map((choice) => JSON.stringify(choice.label)).join(', ')}.`, screen);
+    }
+    this.write(revise.key);
+    await this.wait('the plan review to ask for feedback', (current) => (current.viewport.some((row) => row.trim() === FEEDBACK_HINT) ? true : undefined));
+    this.write(paste(feedback));
+    const choiceRow = `${revise.key}. ${PLAN_REVISE}`;
+    await this.wait(`the feedback ${JSON.stringify(feedback)} to appear in the plan review`, (current) =>
+      current.viewport.some((row) => row.includes(choiceRow) && squash(row).endsWith(squash(feedback))) ? true : undefined,
+    );
+    this.write(KEYS.enter);
+    await this.wait(`the transcript to record the feedback ${JSON.stringify(feedback)} under "${PLAN_SUGGESTION}"`, (current) =>
+      this.appeared(screen, current, (shown) => planSuggestions(shown, feedback)) ? true : undefined,
+    );
+  }
+
+  async expectPlanReview(text: string): Promise<void> {
+    await this.pendingPlanReview('expectPlanReview()');
+    let plan: string[] = [];
+    try {
+      await until(
+        `the plan review to show ${JSON.stringify(text)}`,
+        async () => {
+          const screen = await this.read();
+          plan = shownPlan(screen);
+          return showsPlanReview(screen) && squash(plan.join(' ')).includes(squash(text)) ? true : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw this.failure(
+        `expectPlanReview() found the plan review, but the plan above it does not show ${JSON.stringify(text)}. The plan shows:\n${plan.length === 0 ? '(no plan box on screen)' : plan.join('\n')}`,
+        await this.read(),
+      );
+    }
+  }
+
+  async answer(option: string): Promise<void> {
+    const { dialog, screen } = await this.singleChoiceQuestion('answer()');
+    const offered = dialog.options.slice(0, -1);
+    const choice = offered.find((candidate) => candidate.label === option);
+    if (choice === undefined) {
+      const scrolled = dialog.scrolls ? ' The list scrolls, so the terminal UI shows only some of the options; ask with fewer options.' : '';
+      throw this.failure(`answer() found no option ${JSON.stringify(option)}. The question offers: ${offered.map((candidate) => JSON.stringify(candidate.label)).join(', ')}.${scrolled}`, screen);
+    }
+    this.write(choice.key);
+    await this.submitAnswer(option);
+  }
+
+  async answerOther(text: string): Promise<void> {
+    const { dialog, screen } = await this.singleChoiceQuestion('answerOther()');
+    const other = dialog.options.at(-1);
+    if (other === undefined) throw this.failure('answerOther() found no option to type an answer into.', screen);
+    this.write(other.key);
+    await this.wait('the question to take a typed answer', (current) => (questionDialog(current)?.typing === true ? true : undefined));
+    this.write(paste(text));
+    await this.wait(`the typed answer ${JSON.stringify(text)} to appear in the question`, (current) => {
+      const typed = questionDialog(current)?.options.find((option) => option.key === other.key);
+      return typed !== undefined && squash(typed.label) === squash(`${other.label}:${text}`) ? true : undefined;
+    });
+    this.write(KEYS.enter);
+    await this.submitAnswer(text);
+  }
+
+  async dismissQuestion(): Promise<void> {
+    const { screen } = await this.pendingQuestion('dismissQuestion()');
+    this.write(KEYS.escape);
+    await this.wait('the transcript to record that the question was dismissed', (current) =>
+      this.appeared(screen, current, dismissedQuestions) ? true : undefined,
+    );
+  }
+
+  async setPermissionMode(mode: PermissionMode): Promise<void> {
+    const name = PERMISSION_MODE_NAMES[mode];
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure('setPermissionMode() needs an idle product, but a turn is running or an approval is pending.', screen);
+    }
+    const notices = permissionNotices(screen);
+    const set = permissionSet(screen, name);
+    this.write(paste(PERMISSION_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the permission mode picker to open', (current) => permissionPicker(current));
+    if (picker.current === name) {
+      this.write(KEYS.escape);
+      await this.wait('the permission mode picker to close', (current) => (current.input === 'editor' && permissionPicker(current) === undefined ? true : undefined));
+      throw this.failure(`setPermissionMode() asked for ${name}, but that is already the permission mode.`, await this.read());
+    }
+    while (picker.cursor !== name) {
+      const from = picker.cursor;
+      const below = picker.names.indexOf(name) > picker.names.indexOf(from ?? '');
+      this.write(below ? KEYS.down : KEYS.up);
+      picker = await this.wait('the permission mode picker to move its cursor', (current) => {
+        const moved = permissionPicker(current);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const answered = await this.wait('the transcript to record the permission mode', (current) =>
+      current.input === 'editor' && permissionNotices(current) > notices ? current : undefined,
+    );
+    if (permissionSet(answered, name) <= set) {
+      throw this.failure(`setPermissionMode() chose ${name}, but the transcript did not record "${PERMISSION_SET}${name}".`, answered);
+    }
+  }
+
+  async switchModel(name: string): Promise<void> {
+    const screen = await this.idleScreen('switchModel()');
+    this.write(paste(MODEL_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the model picker to open', (current) => modelPicker(current));
+    if (picker.current === name || !picker.names.includes(name)) {
+      this.write(KEYS.escape);
+      await this.wait('the model picker to close', (current) => (current.input === 'editor' && modelPicker(current) === undefined ? true : undefined));
+      const problem = picker.current === name ? 'that is already the model' : `the picker offers only ${picker.names.map((offered) => JSON.stringify(offered)).join(', ')}`;
+      throw this.failure(`switchModel() asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
+    }
+    while (picker.cursor !== name) {
+      const from = picker.cursor;
+      this.write(picker.names.indexOf(name) > picker.names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      picker = await this.wait('the model picker to move its cursor', (current) => {
+        const moved = modelPicker(current);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const notice = await this.switchNotice('the transcript to record the model switch', screen);
+    if (!notice.startsWith(`${MODEL_SWITCHED}${name} with thinking `)) {
+      throw this.failure(`switchModel() chose ${JSON.stringify(name)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
+    }
+  }
+
+  async setSubagentModel(name: string): Promise<void> {
+    const screen = await this.idleScreen('setSubagentModel()');
+    this.write(paste(SUBAGENT_MODEL_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the subagent model picker to open', (current) => modelPicker(current, SUBAGENT_MODEL_PICKER));
+    if (picker.current === name || !picker.names.includes(name)) {
+      this.write(KEYS.escape);
+      await this.wait('the subagent model picker to close', (current) => (current.input === 'editor' && modelPicker(current, SUBAGENT_MODEL_PICKER) === undefined ? true : undefined));
+      const problem = picker.current === name ? 'that is already the subagent model' : `the picker offers only ${picker.names.map((offered) => JSON.stringify(offered)).join(', ')}`;
+      throw this.failure(`setSubagentModel() asked for ${JSON.stringify(name)}, but ${problem}.`, await this.read());
+    }
+    while (picker.cursor !== name) {
+      const from = picker.cursor;
+      this.write(picker.names.indexOf(name) > picker.names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      picker = await this.wait('the subagent model picker to move its cursor', (current) => {
+        const moved = modelPicker(current, SUBAGENT_MODEL_PICKER);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const notice = await this.switchNotice('the product to say which model subagents use now', screen);
+    if (!notice.startsWith(`${SUBAGENT_MODEL_SET}${name}.`)) {
+      throw this.failure(`setSubagentModel() chose ${JSON.stringify(name)}, but the product said ${JSON.stringify(notice)}.`, await this.read());
+    }
+  }
+
+  async installPlugin(name: string): Promise<void> {
+    const verb = 'installPlugin()';
+    const { before } = await this.openPlugins(verb);
+    const seen: string[] = [];
+    let found: PluginsPanel | undefined;
+    for (const tab of ['official', 'curated'] as const) {
+      this.write(KEYS.nextTab);
+      const shown = await this.wait(`the ${tab} tab of the plugins panel to load`, (current) => {
+        const now = pluginsPanel(current);
+        return now?.tab === tab && !now.loading ? now : undefined;
+      });
+      if (shown.unavailable !== undefined) {
+        await this.closePlugins();
+        throw this.failure(`${verb} found the marketplace unavailable: ${shown.unavailable}`, await this.read());
+      }
+      seen.push(...shown.rows.map((row) => `${row.name} (${row.status})`));
+      if (shown.rows.some((row) => row.name === name)) {
+        found = shown;
+        break;
+      }
+    }
+    const row = found?.rows.find((entry) => entry.name === name);
+    if (found === undefined || row === undefined || !PLUGIN_INSTALLABLE.test(row.status)) {
+      await this.closePlugins();
+      const problem = row === undefined ? `waited for the marketplace to list ${JSON.stringify(name)}, but it lists ${JSON.stringify(seen)}` : `found ${JSON.stringify(name)} already installed: ${row.status}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, found);
+    this.write(KEYS.enter);
+    const ended = (line: string): boolean => ['Installed ', 'Updated ', 'Migrated ', 'Failed to install ', 'Install cancelled: '].some((prefix) => line.startsWith(`${prefix}${name}`)) || PLUGIN_COMMAND_FAILED.test(line);
+    const asked = await this.wait(`${name} to ask for trust or finish installing`, (current) =>
+      choiceCursor(current, `${PLUGIN_TRUST}${name}?`) !== undefined ? true : this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? false : undefined,
+    );
+    if (asked) await this.choose(`${PLUGIN_TRUST}${name}?`, PLUGIN_TRUST_CHOICE);
+    const outcome = await this.wait(`${name} to finish installing`, (current) =>
+      this.appeared(before, current, (shown) => pluginNotices(shown, ended).length) ? { screen: current, notice: pluginNotices(this.since(before, current), ended).at(-1) ?? '' } : undefined,
+    );
+    if (!outcome.notice.startsWith(`Installed ${name}`) && !outcome.notice.startsWith(`Updated ${name}`)) {
+      if (pluginsPanel(outcome.screen) !== undefined) await this.closePlugins();
+      throw this.failure(`${verb} saw ${name} fail to install: ${outcome.notice}`, await this.read());
+    }
+    await this.wait('the message input to come back after the install', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  async setPluginEnabled(name: string, enabled: boolean): Promise<void> {
+    const verb = 'setPluginEnabled()';
+    const wanted = enabled ? 'enabled' : 'disabled';
+    const { before, panel } = await this.openPlugins(verb);
+    const row = panel.rows.find((entry) => entry.name === name);
+    if (row === undefined || row.status === wanted) {
+      await this.closePlugins();
+      const problem =
+        row === undefined
+          ? `waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}`
+          : `asked to turn ${name} ${enabled ? 'on' : 'off'}, but it is already ${enabled ? 'on' : 'off'}`;
+      throw this.failure(`${verb} ${problem}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.togglePlugin);
+    const failed = await this.wait(`${name} to show as ${wanted}`, (current) => {
+      if (this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length)) return pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1);
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && now.rows.find((entry) => entry.name === name)?.status === wanted ? '' : undefined;
+    });
+    await this.closePlugins();
+    if (failed !== '') throw this.failure(`${verb} saw ${name} fail to turn ${enabled ? 'on' : 'off'}: ${failed}`, await this.read());
+  }
+
+  async uninstallPlugin(name: string): Promise<void> {
+    const verb = 'uninstallPlugin()';
+    const { before, panel } = await this.openPlugins(verb);
+    if (!panel.rows.some((entry) => entry.name === name)) {
+      await this.closePlugins();
+      throw this.failure(`${verb} waited for the installed plugins to list ${JSON.stringify(name)}, but they list ${JSON.stringify(panel.rows.map((entry) => entry.name))}.`, await this.read());
+    }
+    await this.pluginCursorTo(name, panel);
+    this.write(KEYS.removePlugin);
+    await this.choose(`Remove ${name} (`, PLUGIN_REMOVE_CHOICE);
+    const removed = (line: string): boolean => line.startsWith(PLUGIN_REMOVED) || PLUGIN_COMMAND_FAILED.test(line);
+    const notice = await this.wait(`${name} to leave the installed plugins`, (current) => {
+      if (!this.appeared(before, current, (shown) => pluginNotices(shown, removed).length)) return undefined;
+      const last = pluginNotices(this.since(before, current), removed).at(-1) ?? '';
+      if (PLUGIN_COMMAND_FAILED.test(last)) return last;
+      const now = pluginsPanel(current);
+      return now?.tab === 'installed' && !now.rows.some((entry) => entry.name === name) ? last : undefined;
+    });
+    await this.closePlugins();
+    if (!notice.startsWith(PLUGIN_REMOVED)) throw this.failure(`${verb} saw ${name} fail to uninstall: ${notice}`, await this.read());
+  }
+
+  private async openPlugins(verb: string): Promise<{ readonly before: Screen; readonly panel: PluginsPanel }> {
+    const before = await this.idleScreen(verb);
+    this.write(paste(PLUGINS_COMMAND));
+    this.write(KEYS.enter);
+    const opened = await this.wait('the plugins panel to open', (current) => {
+      const panel = pluginsPanel(current);
+      if (panel?.tab === 'installed') return { panel };
+      return this.appeared(before, current, (shown) => pluginNotices(shown, (line) => PLUGIN_COMMAND_FAILED.test(line)).length) ? { failed: pluginNotices(this.since(before, current), (line) => PLUGIN_COMMAND_FAILED.test(line)).at(-1) } : undefined;
+    });
+    if ('failed' in opened) throw this.failure(`${verb} could not open the plugins panel: ${opened.failed}`, await this.read());
+    return { before, panel: opened.panel };
+  }
+
+  private async closePlugins(): Promise<void> {
+    this.write(KEYS.escape);
+    await this.wait('the plugins panel to close', (current) => (current.input === 'editor' && pluginsPanel(current) === undefined ? true : undefined));
+  }
+
+  private async pluginCursorTo(name: string, panel: PluginsPanel): Promise<void> {
+    const names = panel.rows.map((row) => row.name);
+    let cursor = panel.rows.find((row) => row.cursor)?.name;
+    while (cursor !== name) {
+      const from = cursor;
+      this.write(names.indexOf(name) > names.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      cursor = await this.wait('the plugins panel to move its cursor', (current) => {
+        const moved = pluginsPanel(current)?.rows.find((row) => row.cursor)?.name;
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+  }
+
+  private async choose(title: string, choice: string): Promise<void> {
+    let cursor = await this.wait(`the ${JSON.stringify(title)} prompt`, (current) => choiceCursor(current, title));
+    for (let moves = 0; cursor !== choice; moves += 1) {
+      if (moves === 4) throw this.failure(`The ${JSON.stringify(title)} prompt offers no ${JSON.stringify(choice)}.`, await this.read());
+      const from = cursor;
+      this.write(KEYS.down);
+      cursor = await this.wait(`the ${JSON.stringify(title)} prompt to move its cursor`, (current) => {
+        const moved = choiceCursor(current, title);
+        return moved !== undefined && moved !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+  }
+
+  async setThinkingEffort(effort: string): Promise<void> {
+    const screen = await this.idleScreen('setThinkingEffort()');
+    this.write(paste(EFFORT_COMMAND));
+    this.write(KEYS.enter);
+    let picker = await this.wait('the thinking effort picker to open', (current) => effortPicker(current));
+    if (picker.active === effort || !picker.efforts.includes(effort)) {
+      this.write(KEYS.escape);
+      await this.wait('the thinking effort picker to close', (current) => (current.input === 'editor' && effortPicker(current) === undefined ? true : undefined));
+      const problem = picker.active === effort ? 'that is already the thinking effort' : `the model offers only ${picker.efforts.map((offered) => JSON.stringify(offered)).join(', ')}`;
+      throw this.failure(`setThinkingEffort() asked for ${JSON.stringify(effort)}, but ${problem}.`, await this.read());
+    }
+    while (picker.active !== effort) {
+      const from = picker.active;
+      this.write(picker.efforts.indexOf(effort) > picker.efforts.indexOf(from) ? KEYS.right : KEYS.left);
+      picker = await this.wait('the thinking effort picker to move its selection', (current) => {
+        const moved = effortPicker(current);
+        return moved !== undefined && moved.active !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    const notice = await this.switchNotice('the transcript to record the thinking effort', screen);
+    if (!notice.startsWith(`${EFFORT_SET}${effort}.`)) {
+      throw this.failure(`setThinkingEffort() chose ${JSON.stringify(effort)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
+    }
+  }
+
+  async startGoal(objective: string): Promise<void> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure('startGoal() needs an idle product: the CLI starts a goal only when no turn runs, no message is queued and no approval is pending.', before);
+    this.assertEmptyInput('startGoal()', before);
+    const current = goalState(before);
+    if (current !== 'none') throw this.failure(`startGoal() needs a session without a goal, but the footer shows a goal that is ${current}.`, before);
+    const failures = commandFailures(before);
+    this.prompted = true;
+    this.turn = { since: before };
+    this.queued = [];
+    this.recalled = undefined;
+    this.write(paste(`${GOAL_COMMAND} ${objective}`));
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the goal ${JSON.stringify(objective)} to start, or the CLI to ask before starting it`, (screen) => {
+      if (commandFailures(screen) > failures) return { kind: 'failed' as const, screen };
+      const choices = goalStartChoices(screen);
+      if (choices !== undefined) return { kind: 'asked' as const, choices };
+      return this.sentMessage(before, screen, objective) ? { kind: 'started' as const } : undefined;
+    });
+    if (outcome.kind === 'failed') throw this.failure(`startGoal() saw the CLI refuse to start the goal ${JSON.stringify(objective)}.`, outcome.screen);
+    if (outcome.kind === 'started') return;
+    let choices = outcome.choices;
+    const keep = choices.labels.find((label) => GOAL_KEEP_MODE.includes(label));
+    if (keep === undefined) throw this.failure(`startGoal() found no choice that starts the goal in the current permission mode; the CLI offers ${choices.labels.map((label) => JSON.stringify(label)).join(', ')}.`, await this.read());
+    while (choices.cursor !== keep) {
+      const from = choices.cursor;
+      this.write(choices.labels.indexOf(keep) > choices.labels.indexOf(from ?? '') ? KEYS.down : KEYS.up);
+      choices = await this.wait('the goal start prompt to move its cursor', (screen) => {
+        const moved = goalStartChoices(screen);
+        return moved !== undefined && moved.cursor !== from ? moved : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+    await this.wait(`the user message ${JSON.stringify(objective)} to appear in the transcript`, (screen) => (this.sentMessage(before, screen, objective) ? true : undefined));
+  }
+
+  async controlGoal(action: GoalAction): Promise<void> {
+    const before = await this.read();
+    const current = goalState(before);
+    if (current === 'none') throw this.failure(`controlGoal() found no goal to ${action}: the footer shows none.`, before);
+    this.assertEmptyInput('controlGoal()', before);
+    if (action === 'resume') {
+      if (!this.turnOver(before)) throw this.failure('controlGoal() resumes a goal only on an idle product: the CLI runs /goal resume only when no turn runs.', before);
+      this.prompted = true;
+      this.turn = { since: before };
+      this.queued = [];
+      this.recalled = undefined;
+    }
+    const failures = goalCommandFailures(before);
+    this.write(paste(`${GOAL_COMMAND} ${action}`));
+    this.write(KEYS.enter);
+    const evidence = action === 'resume' ? `the user message ${JSON.stringify(GOAL_RESUME_INPUT)} to appear in the transcript` : `the transcript to record ${JSON.stringify(action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED)}`;
+    const outcome = await this.wait(evidence, (screen) => {
+      if (goalCommandFailures(screen) > failures) return screen;
+      if (action === 'resume') return this.sentMessage(before, screen, GOAL_RESUME_INPUT) ? 'done' : undefined;
+      const line = action === 'pause' ? GOAL_PAUSED : GOAL_CANCELLED;
+      return this.appeared(before, screen, (shown) => statusLines(shown, line)) ? 'done' : undefined;
+    });
+    if (outcome !== 'done') throw this.failure(`controlGoal() saw the CLI fail to ${action} the goal.`, outcome);
+  }
+
+  async expectGoal(state: GoalState): Promise<void> {
+    const settled = await this.settle(`the footer to show ${goalPhrase(state)}`, (screen) => (goalState(screen) === state ? true : undefined));
+    if ('over' in settled) {
+      throw this.failure(`expectGoal() expected ${goalPhrase(state)}, but the footer shows ${goalPhrase(goalState(settled.over))}.`, settled.over);
+    }
+  }
+
+  async setPlanMode(state: PlanModeState): Promise<void> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure('setPlanMode() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('setPlanMode()', screen);
+    this.write(paste(`${PLAN_COMMAND} ${state}`));
+    this.write(KEYS.enter);
+    const answered = await this.wait('the transcript to record the plan mode', (current) =>
+      current.input === 'editor' && this.appeared(screen, current, planNotices) ? current : undefined,
+    );
+    if (this.appeared(screen, answered, (shown) => rowsReading(shown, PLAN_SET[state]))) return;
+    if (this.appeared(screen, answered, (shown) => rowsReading(shown, `${PLAN_ALREADY}${state}`))) {
+      throw this.failure(`setPlanMode() asked to turn plan mode ${state}, but plan mode is already ${state}.`, answered);
+    }
+    throw this.failure(`setPlanMode() asked to turn plan mode ${state}, but the transcript did not record "${PLAN_SET[state]}".`, answered);
+  }
+
+  async signIn(): Promise<void> {
+    const account = this.signInAccount('signIn()');
+    const before = await this.idleScreen('signIn()');
+    this.assertEmptyInput('signIn()', before);
+    const earlier = account.signIns().length;
+    this.write(paste(LOGIN_COMMAND));
+    this.write(KEYS.enter);
+    await this.wait(`the platform picker to offer ${JSON.stringify(CODING_PLAN_PLATFORM)} first`, (screen) =>
+      screen.viewport.some((row) => row.trim() === `${PICKER_CURSOR}${CODING_PLAN_PLATFORM}`) ? true : undefined,
+    );
+    this.write(KEYS.enter);
+    const login = await this.wait('the sign-in box to show the verification code the account issued', (screen) => {
+      if (this.appeared(before, screen, (shown) => commandNoteCount(shown, ALREADY_LOGGED_IN))) return 'already' as const;
+      const issued = account.signIns()[earlier];
+      if (issued === undefined) return undefined;
+      return screen.viewport.some((row) => row.includes(VERIFICATION_CODE) && row.includes(issued.userCode)) ? issued : undefined;
+    });
+    if (login === 'already') throw this.failure(`signIn() found someone signed in already: the CLI answered ${JSON.stringify(ALREADY_LOGGED_IN)} instead of starting a sign-in`, await this.read());
+    if (this.browser !== undefined) {
+      await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => (this.browser?.opened().includes(login.verificationUrl) === true ? true : undefined));
+    }
+    await loadSignInPage(login.verificationUrl);
+    const outcome = await this.wait('the CLI to report how the sign-in ended', (screen) => {
+      if (this.appeared(before, screen, (shown) => rowsReading(shown, LOGGED_IN))) return 'signed-in' as const;
+      return LOGIN_FAILURES.some((failure) => this.appeared(before, screen, (shown) => rowsReading(shown, failure))) ? ('failed' as const) : undefined;
+    });
+    if (outcome === 'failed') {
+      const screen = await this.wait('the CLI to say why the sign-in failed', (current) => {
+        const detail = commandNotes(current).findLast((row) => LOGIN_FAILURE_DETAIL.test(row));
+        return detail === undefined || current.input !== 'editor' ? undefined : { current, detail };
+      });
+      throw this.failure(`signIn() saw the CLI report that the sign-in did not finish: ${screen.detail}`, screen.current);
+    }
+    await this.wait(`the CLI to finish the sign-in and show ${account.modelDisplayName} as the session model`, (screen) =>
+      screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, [account.modelDisplayName])) ? true : undefined,
+    );
+  }
+
+  async signOut(): Promise<void> {
+    this.signInAccount('signOut()');
+    const before = await this.idleScreen('signOut()');
+    this.assertEmptyInput('signOut()', before);
+    this.write(paste(LOGOUT_COMMAND));
+    this.write(KEYS.enter);
+    const asked = await this.wait('the CLI to ask which account to log out of, or say there is none', (screen) => {
+      if (this.appeared(before, screen, (shown) => commandNoteCount(shown, NOTHING_TO_LOG_OUT))) return 'nobody' as const;
+      if (!screen.viewport.some((row) => row.trim() === LOGOUT_PICKER)) return undefined;
+      return screen.viewport.some((row) => row.trim().startsWith(`${PICKER_CURSOR}${CODING_PLAN_ACCOUNT}`)) ? ('picker' as const) : undefined;
+    });
+    if (asked === 'nobody') throw this.failure(`signOut() found nobody signed in: the CLI answered ${JSON.stringify(NOTHING_TO_LOG_OUT)}`, await this.read());
+    this.write(KEYS.enter);
+    await this.wait(`the CLI to report ${JSON.stringify(LOGGED_OUT)}`, (screen) =>
+      screen.input === 'editor' && this.appeared(before, screen, (shown) => commandNoteCount(shown, LOGGED_OUT)) ? true : undefined,
+    );
+  }
+
+  private signInAccount(verb: string): KimiAccount {
+    if (this.account === undefined) throw new Error(`${verb} needs the fake Kimi account; give the scenario the kimiAccount option.`);
+    return this.account;
+  }
+
+  async btw(question: string, reply: string): Promise<void> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure('btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('btw()', screen);
+    this.write(paste(`${BTW_COMMAND} ${question}`));
+    this.write(KEYS.enter);
+    let outcome: SideOutcome;
+    try {
+      outcome = await this.wait<SideOutcome>(`the side panel to show ${JSON.stringify(reply)} or a failure after ${JSON.stringify(question)}`, (current) => {
+        if (this.appeared(screen, current, (shown) => statusLines(shown, BTW_START_FAILED))) return { opened: false };
+        const body = sidePanel(current);
+        const answer = body === undefined ? undefined : sideAnswer(body, question);
+        if (body === undefined || answer === undefined) return undefined;
+        const answered = answer.includes(squash(reply));
+        return answered || sideFailure(body) !== undefined ? { opened: true, shown: body.join('\n').trimEnd(), answered } : undefined;
+      });
+    } catch (error) {
+      if (sidePanel(await this.read()) !== undefined) await this.closeSidePanel();
+      throw error;
+    }
+    if (!outcome.opened) throw this.failure('btw() typed /btw, but the terminal UI could not start the side question.', await this.read());
+    await this.closeSidePanel();
+    if (!outcome.answered) {
+      throw this.failure(
+        `btw() asked ${JSON.stringify(question)}, but the side answer ended without ${JSON.stringify(reply)}. The side panel showed:\n${outcome.shown}`,
+        await this.read(),
+      );
+    }
+  }
+
+  async stop(): Promise<void> {
+    const screen = await this.read();
+    if (showsQuestion(screen)) {
+      throw this.failure(
+        `stop() cannot stop the turn: ${QUESTION_PENDING}. Esc and Ctrl+C on the terminal UI's question dismiss it, so a user there has no way to stop the turn without answering.`,
+        screen,
+      );
+    }
+    if (showsApproval(screen)) {
+      throw this.failure(
+        'stop() cannot stop a turn while an approval is pending on the terminal UI: Esc, Ctrl+C and Ctrl+D on the approval panel reject it, so a user there has no way to stop the turn without answering. Answer it with approve() or reject() first.',
+        screen,
+      );
+    }
+    if (this.turnOver(screen)) throw this.failure('stop() needs a running turn, but the product is idle.', screen);
+    this.write(KEYS.escape);
+    const settled = await this.settle('the turn to stop', (current) =>
+      this.appeared(screen, current, (shown) => statusLines(shown, TURN_STOPPED)) && !showsActivity(current) && endsWithStopNotice(current) ? true : undefined,
+    );
+    if ('over' in settled) {
+      throw this.failure('stop() did not interrupt the turn: it ended on its own before the stop took effect.', settled.over);
+    }
+  }
+
+  async expectStopped(): Promise<void> {
+    const settled = await this.settle('the stop notice of the latest turn', (screen) => (endsWithStopNotice(screen) ? true : undefined));
+    if ('over' in settled) {
+      throw this.failure(
+        `expectStopped() found the latest turn ended without being stopped: its last entry is not ${JSON.stringify(TURN_STOPPED)}. The turn shows:\n${latestTurnEntries(settled.over)}`,
+        settled.over,
+      );
+    }
+  }
+
+  async waitIdle(): Promise<void> {
+    const settled = await this.settle('the turn to end', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
+    if ('over' in settled) return;
+    if (showsQuestion(settled.found)) throw this.failure(`waitIdle() found the turn waiting: ${QUESTION_PENDING}.`, settled.found);
+    if (showsPlanReview(settled.found)) throw this.failure(`waitIdle() found the turn waiting: ${PLAN_REVIEW_PENDING}.`, settled.found);
+    throw this.failure('waitIdle() found a pending approval; answer it with approve() or reject() first.', settled.found);
+  }
+
+  async expectTool(expectation: ToolExpectation): Promise<void> {
+    if (this.fullscreen) {
+      await this.expectGroupedTool(expectation);
+      return;
+    }
+    const wanted = describeTool(expectation);
+    const settled = await this.settleConversation(`the tool ${wanted}`, (screen) => {
+      if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
+      if (showsTool(screen, expectation, this.steered)) return 'card' as const;
+      if (showsApproval(screen)) return expectation.status === 'running' ? ('approval' as const) : undefined;
+      return expectation.name === 'Read' && showsReadGroup(screen) ? ('group' as const) : undefined;
+    });
+    if ('found' in settled && settled.found === 'approval') {
+      throw this.failure(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.`, await this.read());
+    }
+    const missing = 'over' in settled ? settled.over : settled.found === 'group' && expectation.name === 'Read' ? await this.missingGroupedRead(expectation, wanted) : undefined;
+    if (missing !== undefined) {
+      const unnamed =
+        expectation.name === 'AskUserQuestion' && dismissedQuestions(missing) > 0
+          ? '\nThe terminal UI shows a dismissed question only as dismissed, without the question, so expectTool() cannot find it there.'
+          : '';
+      throw this.failure(`expectTool() did not find ${wanted}. The turn ended and it shows:\n${latestTurnEntries(missing)}${unnamed}`, missing);
+    }
+  }
+
+  async expectReply(text: string): Promise<void> {
+    if (this.fullscreen) {
+      await this.inExpandedView((view) => this.checkReply(text, view));
+      return;
+    }
+    await this.checkReply(text, PLAIN_VIEW);
+  }
+
+  private async checkReply(text: string, view: ReadingView): Promise<void> {
+    const { isGroup } = view;
+    const whole = async (shown: Screen): Promise<Screen> => (this.turnOver(shown) ? view.whole(shown, (page) => showsTurnStart(page, [])) : shown);
+    const replied = (screen: Screen): Screen | undefined => (showsReply(screen, text, isGroup) ? screen : undefined);
+    const settled = await this.settleConversation(`the reply ${JSON.stringify(text)}`, replied, async (shown) => replied(await whole(shown)));
+    const shown = 'over' in settled ? settled.over : settled.found;
+    const screen = await whole(shown);
+    if (!showsReply(screen, text, isGroup)) {
+      throw this.failure(`expectReply() did not find ${JSON.stringify(text)} in an assistant reply. The turn ended and it shows:\n${latestTurnEntries(screen)}`, shown);
+    }
+    const times = replyCount(screen, text, isGroup);
+    if (times > 1) {
+      throw this.failure(
+        `expectReply() found ${JSON.stringify(text)} ${times} times in the replies of the latest turn; it must appear exactly once.\n${latestTurnEntries(screen)}`,
+        shown,
+      );
+    }
+  }
+
+  async expectError(text: string): Promise<void> {
+    const settled = await this.settleConversation(`a failure that mentions ${JSON.stringify(text)}`, (screen) =>
+      failuresOf(screen).some((failure) => squash(failure).includes(squash(text))) ? true : undefined,
+    );
+    if ('found' in settled) return;
+    const failures = failuresOf(settled.over);
+    if (failures.length === 0) {
+      const shown = rowsAfterLatestUserMessage(settled.over).join('\n').trimEnd();
+      throw this.failure(`expectError() found no failure: the latest turn ended without one. After the latest user message it shows:\n${shown}`, settled.over);
+    }
+    throw this.failure(`expectError() found the latest turn failed, but not with ${JSON.stringify(text)}; it failed with:\n${failures.join('\n')}`, settled.over);
+  }
+
+  async expectAbsent(text: string): Promise<void> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure(
+        'expectAbsent() needs an idle product, but a turn is running, a message is queued or an approval is pending: until the turn ends, text that has not appeared may still appear. Call waitIdle() first.',
+        screen,
+      );
+    }
+    const count = async (view: ReadingView): Promise<void> => {
+      const whole = await view.whole(await this.read(), (page) => showsTurnStart(page, []));
+      const times = replyCount(whole, text, view.isGroup);
+      if (times > 0) {
+        throw this.failure(`expectAbsent() found ${JSON.stringify(text)} ${times} time(s) in the replies of the latest turn.\n${latestTurnEntries(whole)}`, screen);
+      }
+    };
+    if (this.fullscreen) {
+      await this.inExpandedView(count);
+      return;
+    }
+    await count(PLAIN_VIEW);
+  }
+
+  async close(): Promise<void> {
+    if (!this.left) await this.leave('The scenario');
+  }
+
+  async quitDuringTurn(): Promise<void> {
+    if (this.exitCode() !== undefined) throw new Error(`The CLI exited before the user quit it.\n${await this.describe()}`);
+    const screen = await this.read();
+    if (showsQuestion(screen) || showsApproval(screen)) {
+      throw this.failure(
+        'restartDuringTurn() cannot quit the terminal UI while an approval or a question is pending: Ctrl+D there answers it instead of arming the exit, and /exit waits for an idle product. Answer it first.',
+        screen,
+      );
+    }
+    this.write(KEYS.quit);
+    await until('the terminal UI to ask for Ctrl+D again', async () => ((await this.read()).text.includes(QUIT_AGAIN) ? true : undefined), { timeoutMs: TIMEOUTS.wait });
+    this.write(KEYS.quit);
+    await this.waitForExit('Ctrl+D was pressed twice');
+  }
+
+  private async leave(who: string): Promise<void> {
+    if (this.exitCode() !== undefined) {
+      throw new Error(`The CLI exited before ${who} closed it.\n${await this.describe()}`);
+    }
+    const screen = await this.read();
+    if (!this.turnOver(screen)) {
+      throw this.failure(`${who} left while a turn was running or an approval was pending; end the turn with waitIdle() first.`, screen);
+    }
+    this.write(KEYS.interrupt);
+    this.write(paste('/exit'));
+    this.write(KEYS.enter);
+    await this.waitForExit('/exit');
+  }
+
+  private async waitForExit(action: string): Promise<void> {
+    try {
+      await until(`the CLI to exit after ${action}`, () => this.exitCode() !== undefined, { timeoutMs: TIMEOUTS.wait });
+      await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
+    } catch (cause) {
+      throw new Error(`The CLI did not exit cleanly after ${action}.\n${await this.describe()}`, { cause });
+    }
+    if (this.exitCode() !== 0) throw new Error(`The CLI exited with status ${String(this.exitCode())}.\n${await this.describe()}`);
+    this.left = true;
+  }
+
+  async kill(): Promise<void> {
+    if (this.released) return;
+    if (!this.closed) killProcessTree(this.pty.pid);
+    try {
+      await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
+    } catch {
+      this.notes = `${this.notes}The pseudo-terminal did not close after it was killed.\n`;
+    }
+  }
+
+  processId(): number | undefined {
+    return this.closed ? undefined : this.pty.pid;
+  }
+
+  networkViolations(): Promise<readonly string[]> {
+    return readNetworkViolations(this.networkLog, 'The CLI in a pseudo-terminal');
+  }
+
+  async frame(): Promise<Frame> {
+    const { viewport } = await this.read();
+    const rows = viewport.map((row) => row.trimEnd());
+    return { kind: 'text', text: rows.slice(0, rows.findLastIndex((row) => row !== '') + 1).join('\n') };
+  }
+
+  async diagnostics(): Promise<readonly Diagnostic[]> {
+    const screen = await this.read();
+    return [
+      { name: 'tui-screen', body: screen.text },
+      { name: 'tui-output', body: JSON.stringify(this.output.slice(-RAW_OUTPUT_TAIL)).replaceAll('\\n', '\\n\n') },
+      {
+        name: 'tui-session',
+        body: [
+          `exit status: ${String(this.exitCode() ?? 'still running')}`,
+          `recent input: ${JSON.stringify(this.inputs)}`,
+          `driver notes:\n${this.notes === '' ? '(none)' : this.notes}`,
+        ].join('\n'),
+      },
+    ];
+  }
+
+  private async expectGroupedTool(expectation: ToolExpectation): Promise<void> {
+    const wanted = describeTool(expectation);
+    await this.inExpandedView(async (view) => {
+      const shows = (screen: Screen): boolean => showsGroupedTool(screen, expectation, this.steered, view.isGroup) || showsTool(screen, expectation, this.steered);
+      const steered = expectation.name === 'WaitFor' ? this.steered : [];
+      const wholeTurn = (shown: Screen): Promise<Screen> => view.whole(shown, (page) => showsTurnStart(page, steered));
+      const settled = await this.settleConversation(
+        `the tool ${wanted}`,
+        (screen) => {
+          if (expectation.status === 'running' && this.turnOver(screen)) return undefined;
+          if (shows(screen)) return 'card' as const;
+          return showsApproval(screen) && expectation.status === 'running' ? ('approval' as const) : undefined;
+        },
+        expectation.status === 'running' ? undefined : async (shown) => (shows(await wholeTurn(shown)) ? ('card' as const) : undefined),
+      );
+      if ('found' in settled && settled.found === 'approval') {
+        throw this.failure(`expectTool() cannot find a running command while an approval is pending; answer it with approve() or reject() first.`, await this.read());
+      }
+      if ('found' in settled) return;
+      const whole = expectation.status === 'running' ? settled.over : await wholeTurn(settled.over);
+      if (expectation.status !== 'running' && shows(whole)) return;
+      const unnamed =
+        expectation.name === 'AskUserQuestion' && dismissedQuestions(whole) > 0
+          ? '\nThe terminal UI shows a dismissed question only as dismissed, without the question, so expectTool() cannot find it there.'
+          : '';
+      throw this.failure(`expectTool() did not find ${wanted}. The turn ended and it shows:\n${latestTurnEntries(whole)}${unnamed}`, settled.over);
+    });
+  }
+
+  private async inExpandedView<T>(use: (view: ReadingView) => Promise<T>): Promise<T> {
+    const collapsed = await this.read();
+    const settledBefore = this.turnOver(collapsed);
+    const marked = new Set(markedHeads(collapsed));
+    let markedWhole = false;
+    let unfolded = false;
+    const view: ReadingView = {
+      isGroup: (block) => block.mark === DONE_MARK && isGroupTitle(block.head) && !marked.has(block.head),
+      whole: async (shown, reached) => {
+        if (reached(shown) && settledBefore) return shown;
+        if (!markedWhole) {
+          await this.toggleDetails('the tool calls to fold for a look at the whole transcript', shown);
+          unfolded = false;
+          for (const head of markedHeads(await this.readAcrossPages(await this.read(), reached))) marked.add(head);
+          markedWhole = true;
+          await this.toggleDetails('the folded tool calls to unfold again', await this.read());
+          unfolded = true;
+        }
+        return this.readAcrossPages(await this.read(), reached);
+      },
+    };
+    await this.toggleDetails('the folded tool calls to unfold', collapsed);
+    unfolded = true;
+    const folded = async (): Promise<void> => {
+      if (unfolded) await this.toggleDetails('the tool calls to fold again', await this.read());
+    };
+    let result: T;
+    try {
+      result = await use(view);
+    } catch (error) {
+      await folded().catch(() => undefined);
+      throw error;
+    }
+    await folded();
+    return result;
+  }
+
+  private async toggleDetails(label: string, shown: Screen): Promise<void> {
+    await this.pressAndSettle(KEYS.toggleDetails, label, shown, (screen) => rowsAfterLatestUserMessage(screen).join('\n'), this.turnOver(shown));
+  }
+
+  private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
+    if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
+    const before = rowsOf(shown);
+    const frames = this.frames;
+    const received = this.received;
+    this.write(key);
+    const rendered = (): boolean => (process.platform === 'win32' ? this.received > received : this.frames > frames);
+    let quiet: string | undefined;
+    const outcome = await this.wait(label, (screen) => {
+      const rows = rowsOf(screen);
+      if (rows !== before) return { screen };
+      if (!rendered()) return undefined;
+      if (quiet === rows) return { unchanged: true } as const;
+      quiet = rows;
+      return undefined;
+    });
+    return 'screen' in outcome ? outcome.screen : undefined;
+  }
+
+  private async pressBeforeBarrier(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string): Promise<Screen | undefined> {
+    const before = rowsOf(shown);
+    this.write(key);
+    this.write(INPUT_BARRIER);
+    await this.wait(`${label}: the input box to show the typed ${JSON.stringify(INPUT_BARRIER)} after the key`, (screen) =>
+      composerText(screen) === INPUT_BARRIER ? true : undefined,
+    );
+    this.write(KEYS.backspace);
+    const after = await this.wait(`${label}: the input box to empty again`, (screen) => (composerText(screen) === '' ? screen : undefined));
+    return rowsOf(after) === before ? undefined : after;
+  }
+
+  private async readAcrossPages(bottom: Screen, reached: (page: Screen) => boolean): Promise<Screen> {
+    if (reached(bottom)) return bottom;
+    const pages = [bottom];
+    const backAtEnd = async (): Promise<void> => {
+      this.write(KEYS.scrollToBottom);
+      await this.wait('the transcript to scroll back to its end', (screen) => (screen.viewport.some((row) => row.includes(JUMP_TO_BOTTOM)) ? undefined : true));
+    };
+    try {
+      for (let top = pages[0] ?? bottom; !reached(top); top = pages[0] ?? bottom) {
+        if (pages.length > MAX_SCROLLED_PAGES) throw this.failure(`The transcript did not reach what the check needs within ${MAX_SCROLLED_PAGES} pages.`, bottom);
+        const page = await this.pressAndSettle(KEYS.pageUp, 'the transcript to scroll up a page', top, (screen) => screen.transcript.join('\n'), true);
+        if (page === undefined) break;
+        pages.unshift(page);
+      }
+    } catch (error) {
+      await backAtEnd().catch(() => undefined);
+      throw error;
+    }
+    await backAtEnd();
+    const rows = pages.map(scrolledRows).reduce((upper, lower) => stitchRows(upper, lower));
+    return { ...bottom, transcript: ['', ...rows] };
+  }
+
+  private async missingGroupedRead(expectation: TargetedToolExpectation, wanted: string): Promise<Screen | undefined> {
+    this.write(KEYS.toggleDetails);
+    try {
+      await this.wait('the grouped reads to list their files', (screen) => (groupedReads(screen).length > 0 ? true : undefined));
+      const settled = await this.settleConversation(`the tool ${wanted} among the grouped reads`, (screen) =>
+        showsGroupedRead(screen, expectation) ? true : undefined,
+      );
+      return 'over' in settled ? settled.over : undefined;
+    } finally {
+      this.write(KEYS.toggleDetails);
+      await this.wait('the grouped reads to fold again', (screen) => (groupedReads(screen).length === 0 ? true : undefined));
+    }
+  }
+
+  private async answerApproval(verb: string, key: string, recorded: string): Promise<void> {
+    const screen = await this.pendingApproval(verb);
+    this.write(key);
+    await this.wait(`the transcript to record "${recorded.trim()}"`, (current) =>
+      this.appeared(screen, current, (shown) => statusLines(shown, recorded)) ? true : undefined,
+    );
+  }
+
+  private async pendingApproval(verb: string): Promise<Screen> {
+    const settled = await this.settleConversation('an approval request', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
+    if ('over' in settled) throw this.failure(`${verb} found no approval: the turn ended without asking for one.`, settled.over);
+    if (showsQuestion(settled.found)) throw this.failure(`${verb} found no approval: ${QUESTION_PENDING}.`, settled.found);
+    if (showsPlanReview(settled.found)) throw this.failure(`${verb} found no approval: ${PLAN_REVIEW_PENDING}.`, settled.found);
+    return settled.found;
+  }
+
+  private async pendingPlanReview(verb: string): Promise<PendingPlanReview> {
+    const settled = await this.settleConversation('a plan review', (screen) => (showsApproval(screen) || showsQuestion(screen) ? screen : undefined));
+    if ('over' in settled) throw this.failure(`${verb} found no plan review: the turn ended without asking for one.`, settled.over);
+    if (showsQuestion(settled.found)) throw this.failure(`${verb} found no plan review: ${QUESTION_PENDING}.`, settled.found);
+    if (!showsPlanReview(settled.found)) throw this.failure(`${verb} found no plan review: ${APPROVAL_PENDING}.`, settled.found);
+    return { screen: settled.found, choices: planChoices(settled.found) };
+  }
+
+  private async pendingQuestion(verb: string): Promise<PendingQuestion> {
+    const settled = await this.settleConversation('a question', (screen): PendingQuestion | 'approval' | undefined => {
+      const dialog = questionDialog(screen);
+      if (dialog?.focused === true) return { dialog, screen };
+      return showsApproval(screen) ? 'approval' : undefined;
+    });
+    if ('over' in settled) throw this.failure(`${verb} found no question: the turn ended without asking one.`, settled.over);
+    if (settled.found === 'approval') throw this.failure(`${verb} found no question: ${APPROVAL_PENDING}.`, await this.read());
+    return settled.found;
+  }
+
+  private async singleChoiceQuestion(verb: string): Promise<PendingQuestion> {
+    const pending = await this.pendingQuestion(verb);
+    const { dialog, screen } = pending;
+    if (dialog.questions !== 1) {
+      throw this.failure(`${verb} answers one question at a time, but the model asked ${dialog.questions} at once; dismiss them with dismissQuestion().`, screen);
+    }
+    if (!dialog.singleChoice) {
+      throw this.failure(`${verb} answers a question that takes one choice, but this one lets the user pick several.`, screen);
+    }
+    return pending;
+  }
+
+  private async submitAnswer(answer: string): Promise<void> {
+    const screen = await this.wait(`the question to show ${JSON.stringify(answer)} for review`, (current) =>
+      reviewShows(questionDialog(current), answer) ? current : undefined,
+    );
+    this.write(KEYS.enter);
+    await this.wait(`the transcript to record the answer ${JSON.stringify(answer)}`, (current) =>
+      this.appeared(screen, current, (shown) => collectedAnswers(shown, answer)) ? true : undefined,
+    );
+  }
+
+  private async idleScreen(verb: string): Promise<Screen> {
+    const screen = await this.read();
+    if (!this.turnOver(screen)) throw this.failure(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.`, screen);
+    return screen;
+  }
+
+  private async closeSidePanel(): Promise<void> {
+    this.write(KEYS.escape);
+    await this.wait('the side panel to close and the input box to come back', (current) =>
+      sidePanel(current) === undefined && current.input === 'editor' ? true : undefined,
+    );
+  }
+
+  private switchNotice(label: string, before: Screen): Promise<string> {
+    return this.wait(label, (current) =>
+      current.input === 'editor' && this.appeared(before, current, (shown) => switchNotices(shown).length) ? switchNotices(this.since(before, current)).at(-1) : undefined,
+    );
+  }
+
+  private assertTurnRunning(verb: string, screen: Screen): void {
+    if (showsQuestion(screen)) throw this.failure(`${verb} cannot send a message: ${QUESTION_PENDING}.`, screen);
+    if (showsApproval(screen)) {
+      throw this.failure(`${verb} cannot send a message while an approval is pending; answer it with approve() or reject() first.`, screen);
+    }
+    if (this.turnOver(screen)) throw this.failure(`${verb} needs a running turn, but the product is idle.`, screen);
+  }
+
+  private turnOver(screen: Screen): boolean {
+    this.trackQueued(screen);
+    if (screen.input !== 'editor' || showsActivity(screen) || queuedMessages(screen).length > 0) return false;
+    if (this.queued.length > 0) return false;
+    if (this.turn === undefined) return true;
+    const { since } = this.turn;
+    return (
+      screen.status.some((line) => line.startsWith(TURN_COMPLETED)) ||
+      this.appeared(since, screen, (shown) => statusLines(shown, TURN_STOPPED)) ||
+      this.appeared(since, screen, (shown) => statusLines(shown, TURN_FAILED)) ||
+      GOAL_TURN_CANCELLED.some((line) => this.appeared(since, screen, (shown) => statusLines(shown, line)))
+    );
+  }
+
+  private trackQueued(screen: Screen): void {
+    this.queued = this.queued.filter((message) => !this.sentMessage(message.since, screen, message.text));
+  }
+
+  private unsentQueued(screen: Screen): string[] {
+    this.trackQueued(screen);
+    return this.queued.map((message) => message.text);
+  }
+
+  private since(before: Screen, now: Screen): Screen {
+    return this.fullscreen ? { ...now, transcript: rowsSince(scrolledTranscript(before), scrolledTranscript(now)) } : now;
+  }
+
+  private appeared(before: Screen, now: Screen, count: (screen: Screen) => number): boolean {
+    if (!this.fullscreen) return count(now) > count(before);
+    return count(this.since(before, now)) > count({ ...before, transcript: [] });
+  }
+
+  private sentMessage(before: Screen, now: Screen, text: string): boolean {
+    if (this.appeared(before, now, (shown) => userMessages(shown, text))) return true;
+    if (!this.fullscreen) return false;
+    return pinnedProvesSent(pinnedMessage(now), latestUserMessage(before), text);
+  }
+
+  private settle<T>(label: string, evidence: (screen: Screen) => T | undefined): Promise<Settled<T>> {
+    let quiet: string | undefined;
+    return this.wait<Settled<T>>(label, (screen) => {
+      const found = evidence(screen);
+      if (found !== undefined) return { found };
+      if (!this.turnOver(screen)) {
+        quiet = undefined;
+        return undefined;
+      }
+      if (quiet === screen.text) return { over: screen };
+      quiet = screen.text;
+      return undefined;
+    });
+  }
+
+  private async settleConversation<T>(label: string, evidence: (screen: Screen) => T | undefined, search?: (shown: Screen) => Promise<T | undefined>): Promise<Settled<T>> {
+    for (;;) {
+      const settled = await this.settle(label, evidence);
+      if ('found' in settled) return settled;
+      const work = backgroundWork(settled.over);
+      if (work === undefined) return settled;
+      const found = await search?.(settled.over);
+      if (found !== undefined) return { found };
+      await this.wait(`${label} while ${work}`, (screen) => (!this.turnOver(screen) || backgroundWork(screen) !== work ? true : undefined));
+    }
+  }
+
+  private async wait<T>(label: string, check: (screen: Screen) => T | undefined): Promise<T> {
+    let outcome: { readonly value: T } | { readonly halted: string };
+    try {
+      outcome = await until(
+        label,
+        async () => {
+          const screen = await this.read();
+          const value = check(screen);
+          if (value !== undefined) return { value };
+          if (screen.height >= SCROLLBACK_LINES + ROWS) {
+            return { halted: `The transcript outgrew the ${SCROLLBACK_LINES} lines the virtual terminal keeps, so evidence counted from the screen is no longer reliable.` };
+          }
+          return this.exitCode() === undefined ? undefined : { halted: 'The CLI exited.' };
+        },
+        { timeoutMs: TIMEOUTS.server },
+      );
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`${reason}\n${await this.describe()}`, { cause });
+    }
+    if ('halted' in outcome) throw new Error(`${outcome.halted} The test was waiting for ${label}.\n${await this.describe()}`);
+    return outcome.value;
+  }
+
+  private async read(): Promise<Screen> {
+    await this.terminal.flush();
+    const rows = this.terminal.getScrollBuffer();
+    const viewport = this.terminal.getViewport();
+    if (!this.fullscreen) return screenOf(rows, viewport);
+    const { columns } = TERMINAL_SIZES[this.size];
+    return screenOf(rows.map((row) => withoutScrollbar(row, columns)), viewport.map((row) => withoutScrollbar(row, columns)));
+  }
+
+  private async readPainted(): Promise<Screen> {
+    const first = await this.read();
+    if (first.input !== 'none' || this.exitCode() !== undefined) return first;
+    let previous: string | undefined;
+    let quiet = false;
+    return this.wait('the terminal to finish painting the screen', (current) => {
+      if (current.input !== 'none') return current;
+      const blank = current.viewport.every((line) => line.trim() === '');
+      if (!blank && quiet && current.text === previous) return current;
+      quiet = !blank && current.text === previous;
+      previous = current.text;
+      return undefined;
+    });
+  }
+
+  private assertKeyboard(): void {
+    if (!this.kitty) return;
+    if (this.keyboardProblem !== undefined) throw new Error(this.keyboardProblem);
+    if ((this.keyboardFlags & KITTY_DISAMBIGUATE) === 0 || this.modifyOtherKeys) {
+      const fallback = this.modifyOtherKeys ? ' and fell back to modifyOtherKeys' : '';
+      throw new Error(`The CLI did not use the Kitty keyboard protocol in a terminal that offers it (flags ${this.keyboardFlags})${fallback}.`);
+    }
+  }
+
+  private followKeyboard(text: string): void {
+    const scanned = this.keyboardTail + text;
+    let consumed = 0;
+    for (const match of scanned.matchAll(KITTY_KEYBOARD)) {
+      consumed = match.index + match[0].length;
+      const [, kind, first = '', second = ''] = match;
+      const value = first === '' ? undefined : Number(first);
+      if (kind === '?') {
+        if (this.exitCode() === undefined && !this.closed) this.pty.write(`\x1b[?${this.keyboardFlags}u`);
+      } else if (kind === '>') {
+        this.keyboardStack.push(this.keyboardFlags);
+        this.keyboardFlags = value ?? 0;
+      } else if (kind === '<') {
+        for (let count = value ?? 1; count > 0; count -= 1) {
+          const popped = this.keyboardStack.pop();
+          if (popped === undefined) this.keyboardProblem ??= 'The CLI popped more Kitty keyboard levels than it had pushed.';
+          this.keyboardFlags = popped ?? 0;
+        }
+      } else {
+        const mode = second === '' ? 1 : Number(second);
+        const flags = value ?? 0;
+        this.keyboardFlags = mode === 1 ? flags : mode === 2 ? this.keyboardFlags | flags : this.keyboardFlags & ~flags;
+      }
+      if ((this.keyboardFlags & ~KITTY_EMULATED_FLAGS) !== 0) {
+        this.keyboardProblem ??= `The CLI asked for Kitty keyboard flags ${this.keyboardFlags}; the driver emulates only flags 1, 2 and 4.`;
+      }
+    }
+    for (const match of scanned.matchAll(MODIFY_OTHER_KEYS)) {
+      consumed = Math.max(consumed, match.index + match[0].length);
+      this.modifyOtherKeys = match[1] !== undefined && match[1] !== '' && match[1] !== '0';
+    }
+    const pending = scanned.lastIndexOf('\x1b');
+    this.keyboardTail = pending >= consumed && scanned.length - pending < KITTY_SEQUENCE_LONGEST ? scanned.slice(pending) : '';
+  }
+
+  private encode(input: string): string {
+    if (!this.kitty) return input;
+    if (this.keyboardProblem !== undefined) throw new Error(this.keyboardProblem);
+    const release = KITTY_LEGACY_RELEASES[input];
+    if (release !== undefined) return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? input : `${input}${release}`;
+    const key = KITTY_KEYS[input];
+    if (key === undefined || (this.keyboardFlags & KITTY_DISAMBIGUATE) === 0) return input;
+    const press = key.modifiers === 1 ? `\x1b[${key.code}u` : `\x1b[${key.code};${key.modifiers}u`;
+    return (this.keyboardFlags & KITTY_EVENT_TYPES) === 0 ? press : `${press}\x1b[${key.code};${key.modifiers}:3u`;
+  }
+
+  private countFrames(text: string): void {
+    const scanned = this.frameTail + text;
+    this.frames += scanned.split(FRAME_END).length - 1;
+    this.frameTail = scanned.slice(-(FRAME_END.length - 1));
+  }
+
+  private countFullRedraws(text: string): void {
+    const scanned = this.redrawTail + text;
+    this.fullRedraws += scanned.split(FULL_REDRAW).length - 1;
+    this.redrawTail = scanned.slice(-(FULL_REDRAW.length - 1));
+  }
+
+  private show(text: string): void {
+    const arrived = this.unshown + text;
+    const begin = arrived.lastIndexOf(BEGIN_FRAME);
+    const framed =
+      begin > arrived.lastIndexOf(END_FRAME) ? begin : Math.min(arrived.length - unfinishedBeginning(arrived), unrepaintedClear(arrived));
+    const whole = this.exitCode() === undefined ? framed : arrived.length;
+    const shown = arrived.slice(0, whole);
+    const scanned = this.clearTail + shown;
+    this.screenClears += scanned.split(CLEAR_SCREEN).length - 1;
+    this.clearTail = scanned.slice(-(CLEAR_SCREEN.length - 1));
+    this.terminal.write(shown);
+    this.unshown = arrived.slice(whole);
+  }
+
+  private write(input: string): void {
+    this.inputs.push(input.slice(-200));
+    if (this.inputs.length > RECENT_INPUTS) this.inputs.shift();
+    this.pty.write(this.encode(input));
+  }
+
+  private exitCode(): number | undefined {
+    if (this.exitStatus === undefined) return this.ptyExit;
+    const match = this.exitStatus.exec(this.output);
+    return match?.[1] === undefined ? undefined : Number(match[1]);
+  }
+
+  private failure(message: string, screen: Screen): Error {
+    return new Error(`${message}\nScreen:\n${screen.viewport.join('\n').trimEnd()}`);
+  }
+
+  private async describe(): Promise<string> {
+    const screen = await this.read();
+    const unsent = this.unsentQueued(screen);
+    return [
+      `Screen:\n${screen.viewport.join('\n').trimEnd()}`,
+      `Recent input: ${JSON.stringify(this.inputs)}`,
+      `Exit status: ${String(this.exitCode() ?? 'still running')}`,
+      ...(unsent.length === 0 ? [] : [`Queued but not yet in the transcript as a user message: ${JSON.stringify(unsent)}`]),
+    ].join('\n');
+  }
+}
+
+interface StandInClipboard {
+  readonly file: string;
+  env(path: string): Readonly<Record<string, string>>;
+}
+
+const CLIPBOARD_READERS: Readonly<Partial<Record<NodeJS.Platform, { readonly command: string; readonly script: (file: string) => string; readonly env: Readonly<Record<string, string>> }>>> = {
+  linux: {
+    command: 'wl-paste',
+    script: (file) =>
+      [
+        '#!/bin/sh',
+        `clip=${quote(file)}`,
+        '[ -s "$clip" ] || exit 1',
+        'case "$*" in',
+        "  *--list-types*) printf 'text/uri-list\\n' ;;",
+        '  *text/uri-list*) cat "$clip" ;;',
+        '  *) exit 1 ;;',
+        'esac',
+        '',
+      ].join('\n'),
+    env: { WAYLAND_DISPLAY: 'e2e-stand-in' },
+  },
+  darwin: {
+    command: 'osascript',
+    script: (file) =>
+      ['#!/bin/sh', `clip=${quote(file)}`, 'case "$*" in', '  *NSPasteboard*) [ -s "$clip" ] && cat "$clip"; exit 0 ;;', 'esac', 'exec /usr/bin/osascript "$@"', ''].join('\n'),
+    env: {},
+  },
+};
+
+async function standInClipboard(root: string): Promise<StandInClipboard | undefined> {
+  const reader = CLIPBOARD_READERS[process.platform];
+  if (reader === undefined) return undefined;
+  const bin = join(root, 'clipboard-bin');
+  const file = join(root, 'clipboard.txt');
+  await mkdir(bin, { recursive: true });
+  await writeFile(file, '');
+  await writeFile(join(bin, reader.command), reader.script(file), { mode: 0o755 });
+  return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
+}
+
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+  const command = kimiCliCommand();
+  if (!existsSync(command.entry)) {
+    throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
+  }
+  const launch = reopen?.launch ?? 1;
+  const networkLog = join(home.root, `tui-network-${launch}.log`);
+  const launcher = join(home.root, `tui-launch-${launch}.sh`);
+  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+  const args = [...preloads, command.entry, ...(reopen === undefined ? given : ['--continue'])];
+  const { spawn } = await loadNodePty();
+  const size = reopen?.state.size ?? 'normal';
+  const env = productEnv(home, kimiAccount, {
+    TERM: TERMINAL_NAME,
+    TERM_PROGRAM: undefined,
+    LC_TERMINAL: undefined,
+    TMUX: undefined,
+    TERMUX_VERSION: undefined,
+    KIMI_CODE_TUI_FULL_SCREEN: variant === 'regular' ? '0' : undefined,
+    ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
+  });
+  const clipboard = await standInClipboard(home.root);
+  if (clipboard !== undefined) Object.assign(env, clipboard.env(env['PATH'] ?? ''));
+  const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
+  if (browser !== undefined) Object.assign(env, browser.env(env));
+  const options = {
+    name: TERMINAL_NAME,
+    cols: TERMINAL_SIZES[size].columns,
+    rows: TERMINAL_SIZES[size].rows,
+    cwd: home.workspace,
+    env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()) },
+  };
+  let exitMarker: string | undefined;
+  let pty: IPty;
+  if (process.platform === 'win32') {
+    pty = spawn(process.execPath, args, options);
+  } else {
+    exitMarker = `E2E_CLI_EXIT_${randomUUID()}=`;
+    await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
+    pty = spawn('/bin/sh', [launcher], options);
+  }
+  const flagged = modelFlag(given);
+  const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
+  try {
+    await driver.ready(reopen === undefined ? workspaceTrust : undefined);
+  } catch (error) {
+    const diagnostics = await driver.diagnostics();
+    await driver.kill();
+    throw new StartupFailure(error, diagnostics);
+  }
+  return driver;
+}

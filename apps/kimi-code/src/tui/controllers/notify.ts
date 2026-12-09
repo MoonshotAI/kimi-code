@@ -2,7 +2,7 @@ import type { Event, ResumedSessionState } from '@moonshot-ai/kimi-code-sdk';
 
 import type { NotifyEntry } from '#/tui/components/chrome/notify-panel';
 import { MAIN_AGENT_ID } from '#/tui/constant/kimi-tui';
-import type { TUIState } from '#/tui/tui-state';
+import { editorSlotComponent, type TUIState } from '#/tui/tui-state';
 import { argsRecord } from '#/tui/utils/event-payload';
 import { notifyResultState } from '#/tui/utils/notify-result';
 import { isTerminalBackgroundTask } from '#/tui/utils/message-replay';
@@ -12,14 +12,10 @@ interface PendingUpdate {
   readonly turnId: number;
   readonly step: number;
   readonly time: number;
+  readonly title?: string;
   readonly text: string;
 }
 
-/**
- * A harness-generated entry marking that work was delegated — shown
- * immediately (not result-gated like `NotifyUser` calls), because its whole
- * point is to explain the silence while the subagent runs.
- */
 function delegationText(name: string, args: Record<string, unknown>): string | undefined {
   if (name === 'Agent') {
     const description = args['description'];
@@ -51,13 +47,21 @@ export class NotifyController {
   private readonly agentNames = new Map<string, string>();
 
   constructor(
-    private readonly state: Pick<TUIState, 'notifyPanel' | 'notifyPanelContainer' | 'ui'>,
+    private readonly state: Pick<
+      TUIState,
+      'notifyPanel' | 'notifyPanelContainer' | 'ui' | 'editor' | 'editorContainer' | 'editorSlot'
+    >,
   ) {}
 
   setEnabled(enabled: boolean): void {
     if (this.enabled === enabled) return;
     this.reset();
     this.enabled = enabled;
+    if (enabled) {
+      this.state.notifyPanel.onReturnFocus = (key) => {
+        this.returnFocus(key);
+      };
+    }
   }
 
   reset(): void {
@@ -75,32 +79,34 @@ export class NotifyController {
     this.pending.clear();
     if (!this.enabled && !this.mounted) return;
     const { notifyPanel, notifyPanelContainer } = this.state;
-    if (notifyPanel.isEmpty() && notifyPanelContainer.children.length === 0) return;
-    notifyPanel.clear();
+    const needsRender = !notifyPanel.isEmpty() || notifyPanelContainer.children.length > 0;
+    notifyPanel.clearUpdates();
+    if (!needsRender) return;
     notifyPanelContainer.clear();
     this.mounted = false;
     this.state.ui.requestRender();
   }
 
-  toggleFocus(): boolean {
-    if (!this.enabled) return false;
-    const panel = this.state.notifyPanel;
-    const changed = panel.isFocused() ? panel.blur() : panel.focus();
-    if (!changed) return false;
-    this.state.ui.requestRender();
+  focusPanel(): boolean {
+    const { notifyPanel, ui } = this.state;
+    if (!this.enabled || !notifyPanel.canFocus()) return false;
+    ui.setFocus(notifyPanel);
+    ui.requestRender();
     return true;
   }
 
-  handlePanelKey(key: 'left' | 'right' | 'up' | 'down' | 'escape'): boolean {
-    if (!this.enabled || !this.state.notifyPanel.isFocused()) return false;
-    const panel = this.state.notifyPanel;
-    if (key === 'escape') panel.blur();
-    else if (key === 'left') panel.prevChannel();
-    else if (key === 'right') panel.nextChannel();
-    else if (key === 'up') panel.prevPage();
-    else panel.nextPage();
+  private returnFocus(key: string | undefined): void {
+    const { editor, ui } = this.state;
+    const inputArea = editorSlotComponent(this.state) ?? editor;
+    if (key !== undefined && inputArea !== editor) return;
+    ui.setFocus(inputArea);
+    if (key !== undefined) editor.handleInput(key);
+    ui.requestRender();
+  }
+
+  setPrompt(pending: boolean): void {
+    this.state.notifyPanel.setPrompt(pending);
     this.state.ui.requestRender();
-    return true;
   }
 
   handleEvent(event: Event): void {
@@ -201,13 +207,16 @@ export class NotifyController {
         const key = JSON.stringify([agentId, event.turnId, event.toolCallId]);
         if (this.settled.has(key)) return;
         if (event.name !== 'NotifyUser') return;
-        const message = argsRecord(event.args)['message'];
+        const args = argsRecord(event.args);
+        const message = args['message'];
         if (typeof message !== 'string' || message.trim().length === 0) return;
+        const title = typeof args['title'] === 'string' ? args['title'].trim() : '';
         this.pending.set(key, {
           agentId,
           turnId: event.turnId,
           step: this.steps.get(agentId) ?? 0,
           time: Date.now(),
+          title: title.length > 0 ? title : undefined,
           text: message,
         });
         break;
@@ -237,6 +246,7 @@ export class NotifyController {
             agentId,
             agentName: this.agentNames.get(agentId),
             time: update.time,
+            title: update.title,
             text: update.text,
           };
           this.state.notifyPanel.upsert(entry);

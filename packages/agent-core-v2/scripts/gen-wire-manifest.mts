@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EVENT2_REGISTRY } from '#/app/event/event2';
+import { EVENT2_REGISTRY, registerEvent2Class } from '#/app/event/event2';
 
 import {
   asJsonSchema,
@@ -49,7 +49,7 @@ function scanEventDeclarations(): {
     for (const [i, match] of matches.entries()) {
       const type = match[1];
       if (type === undefined) continue;
-      owners.set(type, relative(PKG, file));
+      owners.set(type, relative(PKG, file).split('\\').join('/'));
       const windowEnd = i + 1 < matches.length ? matches[i + 1]!.index : source.length;
       if (DURABLE_DECL_RE.test(source.slice(match.index, windowEnd))) durableTypes.add(type);
     }
@@ -94,7 +94,6 @@ interface ReplayableStateScan {
 
 const ON_FOLD_RE = /\.on\(\s*([A-Za-z_$][\w$]*)/g;
 const KEY_ON_RE = /\b([A-Za-z_$][\w$]*)\.on\(\s*([A-Za-z_$][\w$]*)/g;
-const PROTOCOL_EVENT_RE = /(?:appendMessage|applyCompaction|clear|undo):\s*([A-Za-z_$][\w$]*)/g;
 
 function readCallArguments(text: string, parenIndex: number): string {
   let depth = 0;
@@ -179,33 +178,10 @@ function scanReplayableStates(): ReplayableStateScan[] {
   return states;
 }
 
-function scanUndoableProtocolTypes(classTypes: ReadonlyMap<string, string>): string[] {
-  for (const file of walk(SRC)) {
-    const source = readFileSync(file, 'utf-8');
-    const index = source.indexOf('registerUndoableProtocol(');
-    if (index === -1) continue;
-    const window = readChain(source, index);
-    const types: string[] = [];
-    for (const match of window.matchAll(PROTOCOL_EVENT_RE)) {
-      const cls = match[1]!;
-      const type = classTypes.get(cls);
-      if (type === undefined) {
-        throw new Error(
-          `[gen-wire-manifest] undoable protocol event class '${cls}' has no resolved type`,
-        );
-      }
-      types.push(type);
-    }
-    return types;
-  }
-  throw new Error('[gen-wire-manifest] registerUndoableProtocol call not found under src/');
-}
-
 type SketchDict = { [key: string]: Sketch };
 type Sketch = string | SketchDict | [Sketch];
 
 const TYPE_KEY = '_type';
-const MORE_KEY = '…';
 
 function stringifySketch(sketch: Sketch): string {
   if (typeof sketch === 'string') return sketch;
@@ -318,10 +294,6 @@ function renderTsType(sketch: Sketch, indent: string): { doc?: string; lines: st
 
 function emitTsDict(lines: string[], dict: SketchDict, indent: string): void {
   for (const [key, sketch] of Object.entries(dict)) {
-    if (key === MORE_KEY) {
-      lines.push(`${indent}// …`);
-      continue;
-    }
     if (key === TYPE_KEY) continue;
     if (key.startsWith('...')) {
       lines.push(`${indent}// spread: ${key}`);
@@ -334,7 +306,7 @@ function emitTsDict(lines: string[], dict: SketchDict, indent: string): void {
     lines.push(`${indent}${fieldKey}${optional ? '?' : ''}: ${typeLines[0]}${typeLines.length === 1 ? ';' : ''}`);
     if (typeLines.length > 1) {
       lines.push(...typeLines.slice(1, -1));
-      lines.push(`${typeLines[typeLines.length - 1]};`);
+      lines.push(`${typeLines.at(-1)};`);
     }
   }
 }
@@ -376,7 +348,7 @@ function renderPayloadDecl(
       ...header,
       `type ${name} = { ${nameField} } & (${lines[0]}`,
       ...lines.slice(1, -1),
-      `${lines[lines.length - 1]});`,
+      `${lines.at(-1)});`,
       '',
     ];
   }
@@ -454,7 +426,7 @@ function splitObjectFields(body: string): Map<string, string> {
   for (const part of splitTopLevel(body)) {
     const keyMatch = /^([$\w]+|'[^']+'|"[^"]+")\s*:/.exec(part);
     if (keyMatch?.[1] !== undefined) {
-      const key = keyMatch[1].replace(/^['"]|['"]$/g, '');
+      const key = keyMatch[1].replaceAll(/^['"]|['"]$/g, '');
       fields.set(key, part.slice(keyMatch[0].length).trim());
     } else if (part.startsWith('...')) {
       fields.set(part, '');
@@ -556,7 +528,7 @@ function splitTsTypeFields(body: string): Map<string, TsField> {
   for (const part of splitTopLevel(body, [';', ','])) {
     const m = /^(?:readonly\s+)?([$\w]+|'[^']+'|"[^"]+")\s*(\?)?\s*:\s*(.+)$/.exec(part);
     if (m?.[1] !== undefined && m[3] !== undefined) {
-      fields.set(m[1].replace(/^['"]|['"]$/g, ''), {
+      fields.set(m[1].replaceAll(/^['"]|['"]$/g, ''), {
         type: m[3].trim(),
         optional: m[2] !== undefined,
       });
@@ -575,13 +547,7 @@ function renderTsFields(
   depth: number,
 ): SketchDict {
   const dict: SketchDict = {};
-  let count = 0;
   for (const [name, f] of fields) {
-    if (count >= 8) {
-      dict[MORE_KEY] = '…';
-      break;
-    }
-    count += 1;
     dict[`${name}${f.optional ? '?' : ''}`] = summarizeTsTypeExpr(
       f.type,
       file,
@@ -755,7 +721,9 @@ function friendlyZodExpr(expr: string, ownerFile: string, depth = 0): Sketch {
   if (custom?.[1] !== undefined) {
     const typeName = custom[1].trim();
     if (depth > 1) return typeName;
-    const summary = summarizeTsType(typeName, ownerFile, TS_BUDGET());
+    const summary = typeName === 'ContextMessage'
+      ? summarizeTsType('PersistentContextMessage', join(PKG, 'src/wire/record.ts'), TS_BUDGET())
+      : summarizeTsType(typeName, ownerFile, TS_BUDGET());
     if (summary === undefined) return typeName;
     if (typeof summary !== 'string' && !Array.isArray(summary)) {
       return { [TYPE_KEY]: typeName, ...summary };
@@ -901,15 +869,24 @@ export async function buildWireManifest(): Promise<string> {
   for (const file of importFiles) {
     await import(relative(join(PKG, 'scripts'), file));
   }
-  const { WIRE_PROTOCOL_VERSION } = (await import('#/wire/migration/migration')) as {
+  const { WIRE_MIN_READER_VERSION, WIRE_PROTOCOL_VERSION } = (await import(
+    '#/wire/migration/migration'
+  )) as {
+    WIRE_MIN_READER_VERSION: string;
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const entries = [...EVENT2_REGISTRY.values()].toSorted((a, b) => a.type.localeCompare(b.type));
+  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/turnUndo');
+  for (const cls of UNDO_PROTOCOL_EVENTS) {
+    registerEvent2Class(cls);
+  }
+  const protocolTypes = UNDO_PROTOCOL_EVENTS.map((cls) => cls.type);
+  const entries = [...EVENT2_REGISTRY.values()]
+    .filter((cls) => cls.durable)
+    .toSorted((a, b) => a.type.localeCompare(b.type));
   const migrationChain = scanMigrationChain();
 
   const folding = new Map<string, { states: string[]; blobs: string[] }>();
-  const protocolTypes = scanUndoableProtocolTypes(classTypes);
   for (const state of scanReplayableStates()) {
     const eventTypes = new Set<string>();
     for (const cls of state.foldClasses) {
@@ -953,21 +930,23 @@ export async function buildWireManifest(): Promise<string> {
     '// Regenerate with: pnpm --filter @moonshot-ai/agent-core-v2 gen:wire-manifest',
     '//',
     `// protocol_version: "${WIRE_PROTOCOL_VERSION}" (migrations: ${migrationChain})`,
+    `// min_protocol_version: "${WIRE_MIN_READER_VERSION}"`,
     '//',
-    '// One declaration per durable record type — an Event2 subclass declaring',
-    '// `static type` + `static durable = true` + `static schema` — drained from the',
-    '// runtime EVENT2_REGISTRY ("import = register"). Every payload declaration',
+    '// One declaration per persisted record type — durable Event2 classes and',
+    '// manually persisted undoable protocol events — drained from the runtime',
+    '// EVENT2_REGISTRY ("import = register"). Every payload declaration',
     '// carries its record type in a `_name` field. Payload sketches use TypeScript',
     '// type syntax; when a named type is expanded inline, its name appears as a doc',
     '// comment (`/** ContextMessage */`). Bare type names (ContentPart,',
     '// ContextMessage, …) refer to the real types in src/ — they are intentionally',
-    '// not resolved here. `// …` marks a capped field list. On disk (wire.jsonl)',
+    '// not resolved here. On disk (wire.jsonl)',
     '// the journal opens with a metadata line {"type": "metadata",',
-    '// "protocol_version", "created_at"}; each record is {"type", ...payload,',
+    '// "protocol_version", "min_protocol_version", "created_at"}; each record is',
+    '// {"type", ...payload,',
     '// "time"} — object payloads spread at the top level.',
     '//',
-    '// Every listed type is durable by construction — transient Event2 classes',
-    '// never enter EVENT2_REGISTRY, so there is no persisted flag. Declaration',
+    '// Every listed type is persisted by the dispatcher or a journal adapter;',
+    '// transient Event2 classes outside that protocol are excluded. Declaration',
     '// header lines: states (every state folding this record type on dispatch and',
     '// replay; any state beyond the first is what the retired format listed as',
     '// cross-reducers), blobs (the folding states whose blob codec offloads inline',

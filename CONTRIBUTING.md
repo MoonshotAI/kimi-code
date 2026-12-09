@@ -30,14 +30,14 @@ This is a pnpm monorepo. The most relevant entry points are:
 - `apps/vis` — session debug visualizer
 - `packages/node-sdk` — public TypeScript SDK (`@moonshot-ai/kimi-code-sdk`)
 - `packages/agent-core-v2` — the agent engine (v2, DI Scope architecture); `packages/agent-core` is v1 and being phased out
-- `packages/klient`, `kap-server`, `protocol`, `transcript`, `kosong`, `kaos`, `oauth`, `telemetry` — internal engine packages
+- `packages/klient`, `kap-server`, `protocol`, `transcript`, `oauth`, `telemetry` — internal engine packages
 - `docs/` — VitePress bilingual docs site
 
 For the full project map, see [AGENTS.md](AGENTS.md).
 
 ## Development Setup
 
-Prerequisites: Node.js >= 24.15.0, pnpm 10.33.0, Git.
+Prerequisites: Node.js >= 24.16.0, pnpm 10.33.0, Git.
 
 ```sh
 git clone https://github.com/MoonshotAI/kimi-code.git
@@ -50,8 +50,8 @@ Useful scripts:
 - `pnpm dev:cli` — run the CLI in dev mode
 - `pnpm test` — run tests (vitest)
 - `pnpm typecheck` — TypeScript check (note: builds packages first)
-- `pnpm lint` — oxlint
-- `pnpm lint:fix` — oxlint with auto-fix
+- `pnpm lint` — the comment check, oxlint, the agent-core-v2 import-boundary check, the lint guards, and the ratchet that freezes rules with existing findings
+- `pnpm lint:fix` — apply oxlint auto-fixes; some of them change behavior (for example removing an `await` changes when the following code runs), so review the diff
 - `pnpm build` — build all packages
 
 ## Commit Convention
@@ -64,12 +64,12 @@ All commits and PR titles must follow [Conventional Commits](https://www.convent
 | fix      | A bug fix                                   | fix(tui): correct status bar alignment    |
 | docs     | Documentation only                          | docs: clarify install instructions        |
 | chore    | Tooling / housekeeping                      | chore: bump dependencies                  |
-| refactor | Internal refactor without behavior change   | refactor(kosong): extract retry helper    |
+| refactor | Internal refactor without behavior change   | refactor(agent-core-v2): extract retry helper |
 | test     | Adding or improving tests                   | test(agent-core-v2): cover skill resolver |
 | ci       | CI / build pipeline changes                 | ci: cache pnpm store                      |
 | build    | Build system / artifact changes             | build(native): add win32-arm64 target     |
 | perf     | Performance improvement                     | perf(session): batch event flushes        |
-| style    | Formatting only (no logic)                  | style: apply oxlint --fix                 |
+| style    | Formatting only (no logic)                  | style(tui): fix indentation in the footer |
 
 PR titles are enforced by the `pr-title-checker` workflow — a non-conforming title will block merge.
 
@@ -90,8 +90,13 @@ Every PR opens with the [PR template](.github/pull_request_template.md). PR titl
 
 - TypeScript across the codebase.
 - Linting via `oxlint` (config in `.oxlintrc.json`).
-- Auto-formatting via `pnpm lint:fix`.
+- No formatter is enforced yet. `pnpm lint:fix` applies oxlint auto-fixes, not formatting, and some of them change behavior, so review its diff.
 - Follow existing local patterns when the lint rules do not cover a style choice.
+
+## Engine Invariants
+
+- Two filesystems exist side by side and must not be conflated. Anything workspace-related (project files, project config such as `AGENTS.md` and `.kimi-code/`, skill and instruction discovery, file the model can be told to read) always goes through the session's `environment.fs` — acquire it from the calling agent's environment lease, never from a node-local backend. The App-level `IHostFileSystem` is reserved for server-local data only: session storage, the search index, and the blob store.
+- The same split applies to processes: workspace commands run through the environment's process service; App-level process backends are for host-local jobs (hooks, local MCP servers, server maintenance).
 
 ## Reporting Security Issues
 

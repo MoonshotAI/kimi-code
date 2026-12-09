@@ -8,9 +8,9 @@ import {
   agentSwarmDescriptionFromArgs,
   agentSwarmGridHeightForTerminalRows,
   agentSwarmItemsFromArgs,
-  agentSwarmPartialItemsCountFromArguments,
   agentSwarmPartialItemsFromArguments,
   calculateAgentSwarmGridLayout,
+  isAgentSwarmRejection,
 } from '#/tui/components/messages/agent-swarm-progress';
 import { AgentSwarmProgressEstimator } from '#/tui/components/messages/agent-swarm-progress-estimator';
 import { currentTheme, darkColors, lightColors } from '#/tui/theme';
@@ -156,6 +156,28 @@ describe('calculateAgentSwarmGridLayout', () => {
   });
 });
 
+describe('isAgentSwarmRejection', () => {
+  it('matches failures that ended the call before any subagent started', () => {
+    expect(isAgentSwarmRejection(
+      'Swarm mode is off, so AgentSwarm did not run and no subagents were started.',
+    )).toBe(true);
+    expect(isAgentSwarmRejection(
+      'AgentSwarm requires at least 2 items unless resume_agent_ids is provided.',
+    )).toBe(true);
+  });
+
+  it('does not match per-subagent results or cancellations', () => {
+    expect(isAgentSwarmRejection([
+      '<agent_swarm_result>',
+      '<summary>failed: 1</summary>',
+      '<subagent index="1" outcome="failed">Agent timed out.</subagent>',
+      '</agent_swarm_result>',
+    ].join('\n'))).toBe(false);
+    expect(isAgentSwarmRejection('Aborted by the user')).toBe(false);
+    expect(isAgentSwarmRejection('The user manually interrupted this subagent batch.')).toBe(false);
+  });
+});
+
 describe('AgentSwarmProgressComponent', () => {
   it('renders an orchestrating panel before subagents spawn', () => {
     const component = createComponent();
@@ -194,7 +216,7 @@ describe('AgentSwarmProgressComponent', () => {
 
   it('repaints from the active palette when the theme changes', () => {
     const previousLevel = chalk.level;
-    chalk.level = 3; // force truecolor so palette differences surface as ANSI
+    chalk.level = 3;
     try {
       const component = createComponent();
       const titleOf = (): string => {
@@ -207,7 +229,6 @@ describe('AgentSwarmProgressComponent', () => {
       currentTheme.setPalette(lightColors);
       const after = titleOf();
 
-      // Same visible text, different ANSI colours (reads currentTheme live).
       expect(strip(after)).toBe(strip(before));
       expect(after).not.toBe(before);
     } finally {
@@ -772,13 +793,7 @@ describe('AgentSwarmProgressComponent', () => {
     expect(output).not.toContain('001 [');
   });
 
-  it('counts partial items before each string is complete', () => {
-    expect(
-      agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/b'),
-    ).toBe(2);
-    expect(
-      agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
-    ).toBe(3);
+  it('parses partial items before each string is complete', () => {
     expect(
       agentSwarmPartialItemsFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
     ).toEqual(['src/a.ts', 'src/"b.ts', 'src/c']);
@@ -885,7 +900,6 @@ describe('AgentSwarmProgressComponent render caching', () => {
     component.markCompleted('agent-1', 'done one');
     component.markCompleted('agent-2', 'done two');
     component.markToolCallEnded();
-    // Past the 360ms completion fill window, so the panel is fully static.
     vi.setSystemTime(2_000);
     return component;
   }

@@ -1,36 +1,8 @@
-import type { z } from 'zod';
-
-import type { agentEventSchema } from '../../../protocol/events-zod';
-import type { MessageContent } from '../../../protocol/message';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
-import type { UsageStatus } from '@moonshot-ai/agent-core-v2/agent/usage/usage';
-import type { AgentPhase } from '../../../services/legacyStatus/legacyStatus';
+import type { HostSnapshot } from '../../../protocol/events-zod';
+import type { CapabilityInstallProgressWire } from '../../../protocol/rest-capability';
 import type { ConfigResponse } from '../../../protocol/rest-config';
-import type { Session, SessionPendingInteraction } from '../../../protocol/session';
+import type { Session } from '../../../protocol/session';
 import type { Workspace } from '../../../protocol/workspace';
-
-export interface AgentStatusUpdatedEvent {
-  readonly type: 'agent.status.updated';
-  readonly model?: string;
-  readonly thinkingEffort?: string;
-  readonly contextTokens?: number;
-  readonly maxContextTokens?: number;
-  readonly contextUsage?: number;
-  readonly planMode?: boolean;
-  readonly swarmMode?: boolean;
-  readonly towerMode?: boolean;
-  readonly permission?: PermissionMode;
-  readonly usage?: UsageStatus;
-  readonly phase?: AgentPhase;
-}
-
-export interface AgentCreatedEvent {
-  readonly type: 'agent.created';
-}
-
-export interface AgentDisposedEvent {
-  readonly type: 'agent.disposed';
-}
 
 export interface SessionMetaUpdatedEvent {
   readonly type: 'session.meta.updated';
@@ -43,58 +15,16 @@ export interface SessionCreatedEvent {
   readonly session: Session;
 }
 
-export interface SessionArchivedEvent {
-  readonly type: 'event.session.archived';
-  readonly workspace_id: string;
+export interface SessionGlobalEvent {
+  readonly type: 'session';
+  readonly change: 'created' | 'updated' | 'archived' | 'restored' | 'deleted';
+  readonly session: Session;
 }
 
-export interface SessionDeletedEvent {
-  readonly type: 'event.session.deleted';
-  readonly workspace_id: string;
-}
-
-export interface WorkspaceCreatedEvent {
-  readonly type: 'event.workspace.created';
+export interface WorkspaceGlobalEvent {
+  readonly type: 'workspace';
+  readonly change: 'created' | 'updated' | 'deleted';
   readonly workspace: Workspace;
-}
-
-export interface WorkspaceUpdatedEvent {
-  readonly type: 'event.workspace.updated';
-  readonly workspace: Workspace;
-}
-
-export interface WorkspaceDeletedEvent {
-  readonly type: 'event.workspace.deleted';
-  readonly workspace_id: string;
-  readonly root: string;
-}
-
-export interface SessionWorkChangedEvent {
-  readonly type: 'event.session.work_changed';
-  readonly busy: boolean;
-  readonly main_turn_active?: boolean;
-  readonly pending_interaction?: SessionPendingInteraction;
-  readonly last_turn_reason?: 'completed' | 'cancelled' | 'failed';
-}
-
-type LegacySessionStatus =
-  | 'idle'
-  | 'running'
-  | 'awaiting_approval'
-  | 'awaiting_question'
-  | 'aborted';
-
-export interface SessionStatusChangedEvent {
-  readonly type: 'event.session.status_changed';
-  readonly status: LegacySessionStatus;
-  readonly previous_status: LegacySessionStatus;
-  readonly current_prompt_id?: string;
-}
-
-export interface ConfigChangedEvent {
-  readonly type: 'event.config.changed';
-  readonly changedFields: string[];
-  readonly config: ConfigResponse;
 }
 
 export interface ConfigWarningItem {
@@ -102,9 +32,15 @@ export interface ConfigWarningItem {
   readonly message: string;
 }
 
-export interface ConfigWarningEvent {
-  readonly type: 'event.config.warning';
-  readonly warnings: readonly ConfigWarningItem[];
+export interface ConfigGlobalEvent {
+  readonly type: 'config';
+  readonly config: ConfigResponse;
+  readonly warnings?: readonly ConfigWarningItem[];
+}
+
+export interface InvalidatedGlobalEvent {
+  readonly type: 'invalidated';
+  readonly kind: 'models' | 'plugins';
 }
 
 export interface ModelCatalogRefreshChange {
@@ -119,145 +55,41 @@ export interface ModelCatalogRefreshFailure {
   readonly reason: string;
 }
 
-export interface ModelCatalogChangedEvent {
-  readonly type: 'event.model_catalog.changed';
-  readonly changed: readonly ModelCatalogRefreshChange[];
-  readonly unchanged: readonly string[];
-  readonly failed: readonly ModelCatalogRefreshFailure[];
-}
-
-export interface PluginChangedEvent {
-  readonly type: 'event.plugin.changed';
+export interface ModelCatalogRetiredDefault {
+  readonly from: string;
+  readonly to: string;
+  readonly from_display_name: string;
 }
 
 export interface CapabilityChangedEvent {
   readonly type: 'event.capability.changed';
   readonly capability_id: string;
-  readonly install: {
-    readonly running: boolean;
-    readonly step?: string;
-    readonly percent?: number;
-    readonly error?: string;
-    readonly note?: string;
-  };
+  readonly install: CapabilityInstallProgressWire;
 }
 
-export interface DiUnitChangedEvent {
-  readonly type: 'event.di.unit_changed';
-  readonly scope: string;
-  readonly token: string;
-  readonly state: 'Pending' | 'Activating' | 'Active' | 'Unloading' | 'Failed';
-  readonly error?: string;
+export interface HostChangedEvent {
+  readonly type: 'event.host.changed';
+  readonly hosts: readonly HostSnapshot[];
 }
 
-export interface PromptSubmittedEvent {
-  readonly type: 'prompt.submitted';
-  readonly promptId: string;
-  readonly userMessageId: string;
-  readonly status: 'running' | 'queued' | 'blocked';
-  readonly content: readonly MessageContent[];
-  readonly createdAt: string;
+export interface UiPreferencesGlobalEvent {
+  readonly type: 'ui_preferences';
+  readonly revision: number;
+  readonly changed: Readonly<Record<string, unknown>>;
+  readonly client_id?: string;
 }
 
-export type TaskLifecycleStatus =
-  | 'running'
-  | 'completed'
-  | 'failed'
-  | 'timed_out'
-  | 'killed'
-  | 'lost';
-
-export interface TaskInfoBase {
-  readonly taskId: string;
-  readonly description: string;
-  readonly status: TaskLifecycleStatus;
-  readonly detached?: boolean;
-  readonly startedAt: number;
-  readonly endedAt: number | null;
-  readonly stopReason?: string;
-  readonly terminalNotificationSuppressed?: boolean;
-  readonly timeoutMs?: number;
-}
-
-export interface ProcessTaskInfo extends TaskInfoBase {
-  readonly kind: 'process';
-  readonly command: string;
-  readonly pid: number;
-  readonly exitCode: number | null;
-}
-
-export interface AgentTaskInfo extends TaskInfoBase {
-  readonly kind: 'agent';
-  readonly agentId?: string;
-  readonly subagentType?: string;
-}
-
-export interface QuestionTaskInfo extends TaskInfoBase {
-  readonly kind: 'question';
-  readonly questionCount: number;
-  readonly toolCallId?: string;
-}
-
-export type TaskInfo =
-  | ProcessTaskInfo
-  | AgentTaskInfo
-  | QuestionTaskInfo;
-
-export interface BackgroundTaskStartedEvent {
-  readonly type: 'background.task.started';
-  readonly info: TaskInfo;
-}
-
-export interface BackgroundTaskTerminatedEvent {
-  readonly type: 'background.task.terminated';
-  readonly info: TaskInfo;
-}
-
-type CoreStreamEvent = z.infer<typeof agentEventSchema>;
-
-export type AgentEvent =
-  | CoreStreamEvent
-  | AgentStatusUpdatedEvent
-  | AgentCreatedEvent
-  | AgentDisposedEvent
-  | SessionMetaUpdatedEvent
-  | SessionCreatedEvent
-  | SessionArchivedEvent
-  | SessionDeletedEvent
-  | WorkspaceCreatedEvent
-  | WorkspaceUpdatedEvent
-  | WorkspaceDeletedEvent
-  | SessionWorkChangedEvent
-  | SessionStatusChangedEvent
-  | ConfigChangedEvent
-  | ConfigWarningEvent
-  | ModelCatalogChangedEvent
-  | PluginChangedEvent
+export type PushEvent =
+  | SessionGlobalEvent
+  | WorkspaceGlobalEvent
+  | ConfigGlobalEvent
+  | InvalidatedGlobalEvent
   | CapabilityChangedEvent
-  | DiUnitChangedEvent
-  | PromptSubmittedEvent
-  | BackgroundTaskStartedEvent
-  | BackgroundTaskTerminatedEvent;
+  | HostChangedEvent
+  | UiPreferencesGlobalEvent;
 
-export type Event = AgentEvent & { agentId: string; sessionId: string; readonly time?: number };
-
-export const VOLATILE_EVENT_TYPES = [
-  'assistant.delta',
-  'thinking.delta',
-  'tool.call.delta',
-  'tool.progress',
-  'shell.output',
-  'shell.started',
-  'shell.completed',
-  'agent.status.updated',
-  'event.di.unit_changed',
-  'event.capability.changed',
-] as const;
-
-export type VolatileEventType = (typeof VOLATILE_EVENT_TYPES)[number];
-
-const volatileEventTypeSet: ReadonlySet<string> = new Set(VOLATILE_EVENT_TYPES);
-
-export function isVolatileEventType(type: string): type is VolatileEventType {
-  return volatileEventTypeSet.has(type);
-}
+export type Event = PushEvent & {
+  readonly agentId?: string;
+  readonly sessionId?: string;
+  readonly time?: number;
+};

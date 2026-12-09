@@ -4,10 +4,9 @@ import { join } from 'node:path';
 
 import {
   IConfigService,
-  IModelCatalog,
   IOAuthService,
   IProviderDiscoveryService,
-  type IModelCatalog as IModelCatalogType,
+  type IProviderCatalogService as IProviderCatalogServiceType,
   type IOAuthService as IOAuthServiceType,
   type IProviderDiscoveryService as IProviderDiscoveryServiceType,
   type ModelCatalogConfig,
@@ -18,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { authHeaders } from './helpers/auth';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 interface Envelope<T> {
   code: number;
@@ -66,8 +66,6 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-model-catalog-'));
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'] = '0';
-    process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'] = '0';
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -97,8 +95,6 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       await rm(home, { recursive: true, force: true });
       home = undefined;
     }
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START'];
-    delete process.env['KIMI_CODE_MODEL_CATALOG_REFRESH_INTERVAL_MS'];
   });
 
   async function boot(toml?: string, seeds?: ScopeSeed): Promise<void> {
@@ -173,6 +169,21 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     ]);
   });
 
+  it('returns model upgrade metadata from config', async () => {
+    await boot(
+      `${CATALOG_TOML}\n[models.k2.upgrade]\nmodel = "turbo"\nmigration_markdown = "Use {model_to}"\nretirement_at = "2030-01-01T00:00:00Z"\n`,
+    );
+    const { status, body } = await getJson<{
+      items: Array<{ model: string; upgrade?: unknown }>;
+    }>('/api/v1/models');
+    expect(status).toBe(200);
+    expect(body.data.items.find((item) => item.model === 'k2')?.upgrade).toEqual({
+      model: 'turbo',
+      migration_markdown: 'Use {model_to}',
+      retirement_at: '2030-01-01T00:00:00Z',
+    });
+  });
+
   it('lists models without refreshing providers', async () => {
     const refreshProviderModels = vi.fn(async () => ({
       changed: [],
@@ -180,7 +191,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       failed: [],
     }));
     const seeds = [
-      [IModelCatalog, catalogStub()],
+      [IProviderCatalogService, catalogStub()],
       [IProviderDiscoveryService, discoveryStub(refreshProviderModels)],
     ] as unknown as ScopeSeed;
     await boot(CATALOG_TOML, seeds);
@@ -285,19 +296,23 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     expect(body.data).toEqual({ changed: [], unchanged: [], failed: [] });
   });
 
-  function catalogStub(): IModelCatalogType {
+  function catalogStub(): IProviderCatalogServiceType {
     return {
       _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      onDidChangeProviders: () => ({ dispose: () => {} }),
+      onDidChangeDefaultProvider: () => ({ dispose: () => {} }),
+      onDidChangeModels: () => ({ dispose: () => {} }),
+      onDidChangeDefaultModel: () => ({ dispose: () => {} }),
+      loadProviderConfigs: () => {},
+      loadModelRecords: () => {},
+      listProviderConfigs: () => ({}),
+      listModelRecords: () => ({}),
+      getProviderConfig: () => undefined,
+      getModelRecord: () => undefined,
+      getDefaultProviderId: () => undefined,
+      getDefaultModelId: () => undefined,
       get: () => {
-        throw new Error('unused');
-      },
-      getRequester: () => {
-        throw new Error('unused');
-      },
-      generate: () => {
-        throw new Error('unused');
-      },
-      ping: async () => {
         throw new Error('unused');
       },
       findByName: () => [],
@@ -309,13 +324,18 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       setDefaultModel: async () => {
         throw new Error('unused');
       },
-    };
+    } as unknown as IProviderCatalogServiceType;
   }
 
   function discoveryStub(
     refreshProviderModels: IProviderDiscoveryServiceType['refreshProviderModels'],
   ): IProviderDiscoveryServiceType {
-    return { _serviceBrand: undefined, refreshProviderModels };
+    return {
+      _serviceBrand: undefined,
+      onDidRetireModel: () => ({ dispose: () => {} }),
+      refreshProviderModels,
+      retiredModelReplacement: () => undefined,
+    };
   }
 
   function oauthStub(
@@ -323,6 +343,8 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
   ): IOAuthServiceType {
     return {
       _serviceBrand: undefined,
+      onDidChangeIdentity: () => ({ dispose: () => {} }),
+      notifyIdentityChanged: () => {},
       startLogin: async () => {
         throw new Error('unused');
       },
@@ -337,9 +359,12 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       refreshOAuthProviderModels,
       getManagedUsage: async () => ({ kind: 'error' as const, message: 'unused' }),
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listManagedWorkspaces: async () => ({ kind: 'error' as const, message: 'unused' }),
+      switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getRegion: () => 'mainland-cn',
+      getRegionAsync: async () => 'mainland-cn',
     };
   }
 

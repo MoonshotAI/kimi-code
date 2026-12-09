@@ -1,0 +1,345 @@
+import {
+  IAgentLoopService,
+  IAgentTodoService,
+  IEventBus,
+  MAIN_AGENT_ID,
+  onCoreLoopEvent,
+  type IAgentLifecycleService,
+  type IAgentScopeHandle,
+  type IDisposable,
+} from '@moonshot-ai/agent-core-v2';
+import { Event } from '@moonshot-ai/agent-core-v2/_base/event';
+
+import type {
+  AgentEventMessage,
+  AgentFeedMessage,
+  AgentState,
+  ContextEventMessage,
+  ContextState,
+  GoalEventMessage,
+  GoalState,
+  TodoEventMessage,
+} from '../../../protocol/ws-agent';
+import {
+  optionalService,
+  readAgentState,
+  readContextState,
+  readGoalState,
+  readTodoItems,
+} from './agentState';
+
+export const CONTEXT_FRAME_INTERVAL_MS = 250;
+
+const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
+
+const STATE_EVENT_TYPES = [
+  'compaction.started',
+  'compaction.completed',
+  'compaction.cancelled',
+  'compaction.blocked',
+  'agent.status.updated',
+  'goal.updated',
+] as const;
+
+export type AgentFeedSend = (agentId: string, message: AgentFeedMessage) => void;
+
+export interface AgentFeedLogger {
+  warn(obj: unknown, msg: string): void;
+}
+
+export class SessionAgentFeed implements IDisposable {
+  private readonly watches = new Map<string, AgentWatch>();
+  private readonly lifecycleWatches: readonly IDisposable[];
+
+  constructor(
+    private readonly sessionId: string,
+    private readonly agents: IAgentLifecycleService,
+    private readonly send: AgentFeedSend,
+    onDidPolicyChange: Event<void> = Event.None as Event<void>,
+    private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
+    private readonly logger?: AgentFeedLogger,
+  ) {
+    for (const agent of agents.list()) this.watch(agent.agentId, false);
+    this.lifecycleWatches = [
+      agents.onDidCreate((agent) => {
+        this.watch(agent.agentId, true);
+      }),
+      agents.onWillClose((agent) => {
+        this.watches.get(agent.agentId)?.captureBeforeClose();
+      }),
+      agents.onDidClose((agent) => {
+        this.close(agent.agentId);
+      }),
+      onDidPolicyChange(() => {
+        this.refresh();
+      }),
+    ];
+  }
+
+  refresh(): void {
+    for (const watch of this.watches.values()) watch.refresh();
+  }
+
+  agentIds(): readonly string[] {
+    return [...this.watches.keys()];
+  }
+
+  snapshot(agentId: string): AgentFeedMessage[] {
+    return this.watches.get(agentId)?.snapshot() ?? [];
+  }
+
+  dispose(): void {
+    for (const watch of this.lifecycleWatches) watch.dispose();
+    for (const watch of this.watches.values()) watch.dispose();
+    this.watches.clear();
+  }
+
+  private watch(agentId: string, announce: boolean): void {
+    if (this.watches.has(agentId)) return;
+    const handle = this.agents.handleOf(agentId);
+    if (handle === undefined) return;
+    this.watches.set(
+      agentId,
+      new AgentWatch(
+        this.sessionId,
+        agentId,
+        handle,
+        this.send,
+        this.contextIntervalMs,
+        announce,
+        this.logger,
+      ),
+    );
+  }
+
+  private close(agentId: string): void {
+    const watch = this.watches.get(agentId);
+    if (watch === undefined) return;
+    this.watches.delete(agentId);
+    watch.close();
+  }
+}
+
+class AgentWatch implements IDisposable {
+  private flushQueued = false;
+  private disposed = false;
+  private lastState: AgentState;
+  private lastAgent?: string;
+  private lastGoal?: string;
+  private lastTodo?: string;
+  private lastContext?: string;
+  private pendingContext?: ContextState;
+  private contextTimer?: ReturnType<typeof setTimeout>;
+  private readonly subscriptions: IDisposable[] = [];
+
+  constructor(
+    private readonly sessionId: string,
+    private readonly agentId: string,
+    private readonly handle: IAgentScopeHandle,
+    private readonly send: AgentFeedSend,
+    private readonly contextIntervalMs: number,
+    announce: boolean,
+    private readonly logger?: AgentFeedLogger,
+  ) {
+    this.lastState = readAgentState(handle, loopRunning(handle));
+    const bus = optionalService(handle, IEventBus);
+    if (bus !== undefined) {
+      for (const type of TURN_EVENT_TYPES) {
+        this.subscriptions.push(
+          onCoreLoopEvent(bus, type, () => {
+            this.schedule();
+          }),
+        );
+      }
+      for (const type of STATE_EVENT_TYPES) {
+        this.subscriptions.push(
+          bus.subscribe(type, () => {
+            this.schedule();
+          }),
+        );
+      }
+    }
+    const todo = optionalService(handle, IAgentTodoService);
+    if (todo !== undefined) {
+      this.subscriptions.push(
+        todo.onDidChange(() => {
+          this.schedule();
+        }),
+      );
+    }
+    if (announce) this.schedule();
+    else this.prime();
+  }
+
+  snapshot(): AgentFeedMessage[] {
+    const messages: AgentFeedMessage[] = [];
+    try {
+      messages.push(this.agentMessage());
+      const context = this.tryReadContext('snapshot');
+      if (context !== undefined) messages.push(this.contextMessage(context));
+      if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
+      messages.push(this.todoMessage());
+    } catch (error) {
+      this.warnReadFailure('snapshot', error);
+    }
+    return messages;
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    for (const subscription of this.subscriptions) subscription.dispose();
+    this.subscriptions.length = 0;
+    if (this.contextTimer !== undefined) clearTimeout(this.contextTimer);
+    this.contextTimer = undefined;
+  }
+
+  captureBeforeClose(): void {
+    if (this.disposed) return;
+    this.lastState = readAgentState(this.handle, false);
+  }
+
+  refresh(): void {
+    this.schedule();
+  }
+
+  close(): void {
+    this.dispose();
+    this.send(this.agentId, {
+      type: 'agent',
+      ...this.frameFields(),
+      ...this.lastState,
+      status: 'ended',
+      compacting: false,
+    });
+  }
+
+  private schedule(): void {
+    if (this.flushQueued || this.disposed) return;
+    this.flushQueued = true;
+    queueMicrotask(() => {
+      this.flushQueued = false;
+      if (this.disposed) return;
+      try {
+        this.flush();
+      } catch (error) {
+        this.warnReadFailure('flush', error);
+      }
+    });
+  }
+
+  private prime(): void {
+    try {
+      this.lastAgent = agentKey(this.agentMessage());
+      if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastTodo = todoKey(this.todoMessage());
+      const context = this.tryReadContext('prime');
+      this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    } catch (error) {
+      this.warnReadFailure('prime', error);
+    }
+  }
+
+  private tryReadContext(stage: 'prime' | 'snapshot' | 'flush'): ContextState | undefined {
+    try {
+      return readContextState(this.handle);
+    } catch (error) {
+      this.lastContext = undefined;
+      this.warnReadFailure(stage, error);
+      return undefined;
+    }
+  }
+
+  private warnReadFailure(stage: 'prime' | 'snapshot' | 'flush', error: unknown): void {
+    this.logger?.warn(
+      { sessionId: this.sessionId, agentId: this.agentId, stage, err: error },
+      `agent state ${stage} failed`,
+    );
+  }
+
+  private flush(): void {
+    const agent = this.agentMessage();
+    const nextAgent = agentKey(agent);
+    if (nextAgent !== this.lastAgent) {
+      this.lastAgent = nextAgent;
+      this.send(this.agentId, agent);
+    }
+
+    if (this.agentId === MAIN_AGENT_ID) {
+      const goal = readGoalState(this.handle);
+      const nextGoal = goalKey(goal);
+      if (nextGoal !== this.lastGoal) {
+        this.lastGoal = nextGoal;
+        this.send(this.agentId, this.goalMessage(goal));
+      }
+    }
+
+    const todo = this.todoMessage();
+    const nextTodo = todoKey(todo);
+    if (nextTodo !== this.lastTodo) {
+      this.lastTodo = nextTodo;
+      this.send(this.agentId, todo);
+    }
+
+    const context = this.tryReadContext('flush');
+    if (context === undefined) return;
+    const nextContext = JSON.stringify(context);
+    if (nextContext === this.lastContext) return;
+    this.lastContext = nextContext;
+    this.pendingContext = context;
+    if (this.contextTimer !== undefined) return;
+    this.contextTimer = setTimeout(() => {
+      this.contextTimer = undefined;
+      const pending = this.pendingContext;
+      this.pendingContext = undefined;
+      if (pending !== undefined && !this.disposed) {
+        this.send(this.agentId, this.contextMessage(pending));
+      }
+    }, this.contextIntervalMs);
+    this.contextTimer.unref?.();
+  }
+
+  private agentMessage(): AgentEventMessage {
+    this.lastState = readAgentState(this.handle, loopRunning(this.handle));
+    return {
+      type: 'agent',
+      ...this.frameFields(),
+      ...this.lastState,
+    };
+  }
+
+  private contextMessage(context: ContextState): ContextEventMessage {
+    return { type: 'context', ...this.frameFields(), ...context };
+  }
+
+  private goalMessage(goal: GoalState | undefined): GoalEventMessage {
+    return { type: 'goal', ...this.frameFields(), goal };
+  }
+
+  private todoMessage(): TodoEventMessage {
+    return { type: 'todo', ...this.frameFields(), items: readTodoItems(this.handle) };
+  }
+
+  private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {
+    return {
+      session_id: this.sessionId,
+      agent_id: this.agentId,
+      event_created_at: new Date().toISOString(),
+    };
+  }
+}
+
+function agentKey(message: AgentEventMessage): string {
+  return JSON.stringify({ ...message, event_created_at: undefined });
+}
+
+function goalKey(goal: GoalState | undefined): string {
+  return goal === undefined ? '' : JSON.stringify({ ...goal, wall_clock_ms: undefined });
+}
+
+function todoKey(message: TodoEventMessage): string {
+  return JSON.stringify(message.items);
+}
+
+function loopRunning(handle: IAgentScopeHandle): boolean {
+  return optionalService(handle, IAgentLoopService)?.snapshot().state === 'running';
+}

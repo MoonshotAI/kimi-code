@@ -1,3 +1,4 @@
+import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { IEventBus } from '#/app/event/eventBus';
@@ -11,7 +12,7 @@ import {
   PluginCommandActivated,
 } from '#/agent/pluginCommand/pluginCommand';
 
-import { appService, createTestAgent, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
 
 const DEPLOY_COMMAND: PluginCommandDef = {
   pluginId: 'demo',
@@ -26,30 +27,39 @@ function pluginServiceStub(commands: readonly PluginCommandDef[]): IPluginServic
     _serviceBrand: undefined,
     onDidReload: () => ({ dispose: () => {} }),
     onDidMutate: () => ({ dispose: () => {} }),
+    withMcpServersSuspended: async (_id, task) => task(),
     listPlugins: async () => [],
     installPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},
     removePlugin: async () => {},
     reloadPlugins: async () => ({ added: [], removed: [], errors: [] }),
+    reconcileAvailability: async () => {},
     getPluginInfo: async () => {
       throw new Error('getPluginInfo is not used by these tests');
     },
+    previewPlugin: async () => ({ skills: [], mcpServers: [] }),
     listPluginCommands: async () => commands,
     checkUpdates: async () => [],
     pluginSkillRoots: async () => [],
+    managedPluginSkillRoots: async () => [],
     pluginAgentRoots: async () => [],
+    managedPluginAgentRoots: async () => [],
     enabledSessionStarts: async () => [],
     enabledSystemPrompts: async () => [],
     enabledMcpServers: async () => ({}),
+    enabledManagedMcpServers: async () => ({}),
     mcpServerEntries: async () => [],
     enabledHooks: async () => [],
+    enabledManagedHooks: async () => [],
     hasLoadedSnapshot: () => true,
+    enabledPluginIds: () => undefined,
   };
 }
 
 describe('AgentPluginCommandService', () => {
   let ctx: TestAgentContext;
+  const model = useTestkitModel();
 
   afterEach(async () => {
     try {
@@ -59,15 +69,16 @@ describe('AgentPluginCommandService', () => {
     }
   });
 
-  function agentWithDeployCommand(): TestAgentContext {
-    return createTestAgent(
+  async function agentWithDeployCommand(): Promise<TestAgentContext> {
+    return openTestAgent(
       appService(IPluginService, pluginServiceStub([DEPLOY_COMMAND])),
+      { model: model() },
     );
   }
 
   it('publishes the activation event, enqueues the expanded body, and updates metadata', async () => {
-    ctx = agentWithDeployCommand();
-    ctx.mockNextResponse({ type: 'text', text: 'deployed' });
+    ctx = await agentWithDeployCommand();
+    model().script(say('deployed'));
 
     const events: PluginCommandActivated[] = [];
     const sub = ctx
@@ -89,9 +100,10 @@ describe('AgentPluginCommandService', () => {
     });
 
     await ctx.untilTurnEnd();
-    const llmInput = JSON.stringify(ctx.llmInputs());
-    expect(llmInput).toContain('Deploy body');
-    expect(llmInput).toContain('ARGUMENTS: prod');
+    expect(model().requests()).toHaveLength(1);
+    const userText = model().requests()[0]!.texts('user').join('\n');
+    expect(userText).toContain('Deploy body');
+    expect(userText).toContain('ARGUMENTS: prod');
 
     const metadata = await ctx.get(ISessionMetadata).read();
     expect(metadata.title).toBe('/demo:deploy prod');
@@ -99,7 +111,7 @@ describe('AgentPluginCommandService', () => {
   });
 
   it('rejects an unknown command with request.invalid', async () => {
-    ctx = agentWithDeployCommand();
+    ctx = await agentWithDeployCommand();
 
     await expect(
       ctx

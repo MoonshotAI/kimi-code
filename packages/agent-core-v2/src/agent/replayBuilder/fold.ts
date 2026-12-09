@@ -1,9 +1,12 @@
-import type { LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
+import { placeToolCall, recordedToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { AgentConfigUpdateData } from '#/agent/profile/profile';
+import type { TurnEndReason } from '#/agent/loop/turnEvents';
+import type { ErrorCode } from '#/errors';
 import type {
   GoalActor,
   GoalBudgetLimits,
@@ -11,8 +14,8 @@ import type {
   GoalSnapshot,
   GoalStatus,
 } from '#/features/goal/types';
-import { createToolMessage } from '#/llm-adapter/contract/message';
-import { estimateTokens, estimateTokensForMessages } from '#/llm-adapter/contract/tokens';
+import { createToolMessage } from '@moonshot-ai/core/llm/message';
+import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -20,14 +23,66 @@ import {
   resolveWireMigrations,
   type WireMigration,
 } from '#/wire/migration/migration';
-import { isWireMetadataRecord, type WireRecord } from '#/wire/record';
+import {
+  assertWireRecordsReaderVersion,
+  isWireMetadataRecord,
+  type WireRecord,
+} from '#/wire/record';
+import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
+import { WireTurnClock } from '#/wire/turnClock';
+import { matchWireTurnInputRecords, wireRecordObject } from '#/wire/turnInput';
 
 import type { AgentReplayRecord, AgentReplayRecordPayload } from './types';
+
+export { matchWireTurnInputRecords, type WireTurnInputMatch } from '#/wire/turnInput';
 
 export interface WireReplayFold {
   readonly replay: readonly AgentReplayRecord[];
   readonly toolStore: Readonly<Record<string, unknown>>;
 }
+
+export const FOLD_RELEVANT_WIRE_TYPES: ReadonlySet<string> = new Set([
+  'context.append_message',
+  'context.append_loop_event',
+  'context.undo',
+  'context.clear',
+  'context.apply_compaction',
+  'full_compaction.begin',
+  'full_compaction.cancel',
+  'goal.create',
+  'goal.update',
+  'goal.clear',
+  'goal.account_usage',
+  'goal.continuation',
+  'forked',
+  'plan_mode.enter',
+  'plan_mode.cancel',
+  'plan_mode.exit',
+  'config.update',
+  'permission.set_mode',
+  'permission.record_approval_result',
+  'tools.update_store',
+  'turn.prompt',
+  'turn.steer',
+  'turn.cancel',
+  'turn.ended',
+]);
+
+export const FOLD_CARRYOVER_WIRE_TYPES: ReadonlySet<string> = new Set([
+  'tools.update_store',
+  'goal.create',
+  'goal.update',
+  'goal.clear',
+  'goal.account_usage',
+  'goal.continuation',
+  'forked',
+  'context.undo',
+  'context.clear',
+  'context.apply_compaction',
+  'turn.prompt',
+  'turn.steer',
+  'turn.cancel',
+]);
 
 const TOOL_INTERRUPTED_ON_RESUME_OUTPUT =
   'Tool execution was interrupted before its result was recorded. Do not assume the tool completed successfully.';
@@ -37,10 +92,29 @@ const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 const GOAL_FORK_CLEARED_REMINDER =
   'This fork does not have a current goal. Ignore earlier active-goal reminders from the source session. Handle requests normally unless the user starts a new goal.';
 
-export function foldWireRecords(records: readonly WireRecord[]): WireReplayFold {
+const REPLAY_TURN_ID = '__replayTurnId';
+
+export function foldWireRecords(
+  records: readonly WireRecord[],
+  decodePersistent?: (record: WireRecord) => WireRecord,
+  matchingRecords?: readonly WireRecord[],
+): WireReplayFold {
+  records = normalizeLegacyTurnSteerRecords(records);
+  const matching = normalizeLegacyTurnSteerRecords(matchingRecords ?? records);
+  const turnIdByAppend = new Map<WireRecord, number>();
+  for (const match of matchWireTurnInputRecords(matching, true)) {
+    if (match.turnId !== undefined) {
+      turnIdByAppend.set(matching[match.appendIndex]!, match.turnId);
+    }
+  }
   const fold = new WireReplayFoldState();
-  for (const record of migrateJournalRecords(records)) {
-    fold.apply(record);
+  const annotated = records.map((record) =>
+    record.type === 'context.append_message'
+      ? { ...record, [REPLAY_TURN_ID]: turnIdByAppend.get(record) }
+      : record,
+  );
+  for (const record of migrateJournalRecords(annotated)) {
+    fold.apply(decodePersistent === undefined ? record : decodePersistent(record));
   }
   fold.finish();
   return { replay: fold.replay, toolStore: fold.toolStore };
@@ -54,6 +128,7 @@ function migrateJournalRecords(records: readonly WireRecord[]): WireRecord[] {
     if (!isWireMetadataRecord(first)) {
       throw new Error('Agent wire metadata is malformed');
     }
+    assertWireRecordsReaderVersion(records);
     migrations = isNewerWireVersion(first.protocol_version)
       ? []
       : resolveWireMigrations(first.protocol_version);
@@ -62,6 +137,12 @@ function migrateJournalRecords(records: readonly WireRecord[]): WireRecord[] {
   }
   return records.map((record) => migrateWireRecord(record, migrations));
 }
+
+type TurnEndedReplayPayload = Extract<AgentReplayRecordPayload, { type: 'turn_ended' }>;
+
+type DeferredReplayEntry =
+  | { readonly kind: 'message'; readonly message: ContextMessage; readonly turnId?: number }
+  | { readonly kind: 'turn_ended'; readonly payload: TurnEndedReplayPayload; readonly time: number };
 
 interface FoldGoalState {
   goalId: string;
@@ -80,15 +161,21 @@ class WireReplayFoldState {
   readonly toolStore: Record<string, unknown> = {};
   private history: ContextMessage[] = [];
   private readonly openSteps = new Map<string, ContextMessage>();
+  private readonly openCallIndexes = new Map<string, number[] | undefined>();
   private readonly pendingToolResultIds = new Set<string>();
-  private deferredMessages: ContextMessage[] = [];
+  private deferred: DeferredReplayEntry[] = [];
   private goal: FoldGoalState | undefined;
+  private readonly turnClock = new WireTurnClock();
 
   apply(record: WireRecord): void {
     const time = record.time ?? Date.now();
     switch (record.type) {
       case 'context.append_message':
-        this.appendMessage(record['message'] as ContextMessage, time);
+        this.appendMessage(
+          record['message'] as ContextMessage,
+          time,
+          readNumber(record, REPLAY_TURN_ID),
+        );
         return;
       case 'context.append_loop_event':
         this.appendLoopEvent(record['event'] as LoopRecordedEvent, time);
@@ -102,6 +189,21 @@ class WireReplayFoldState {
       case 'context.apply_compaction':
         this.applyCompaction(record);
         return;
+      case 'turn.prompt':
+        this.updateTurnId(record);
+        return;
+      case 'turn.steer':
+        return;
+      case 'turn.ended':
+        this.appendTurnEnded(record, time);
+        return;
+      case 'turn.cancel': {
+        const turnId = record['turnId'];
+        if (record['target'] !== undefined && typeof turnId === 'number') {
+          this.turnClock.cancelQueued(turnId);
+        }
+        return;
+      }
       case 'full_compaction.begin':
         this.push(
           { type: 'compaction', instruction: readString(record, 'instruction') },
@@ -155,27 +257,57 @@ class WireReplayFoldState {
     this.replay.push({ ...payload, time });
   }
 
+  private updateTurnId(record: WireRecord): void {
+    const explicitTurnId = record['turnId'];
+    this.turnClock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
+  }
+
   private pushHistory(messages: readonly ContextMessage[], time: number): void {
-    for (const message of messages) {
-      this.history.push(message);
+    for (const message of messages) this.pushHistoryEntry(message, time);
+  }
+
+  private pushHistoryEntry(message: ContextMessage, time: number, turnId?: number): void {
+    this.history.push(message);
+    if (message.role === 'user' && turnId !== undefined) {
+      this.push({ type: 'message', message, turnId }, time);
+    } else {
       this.push({ type: 'message', message }, time);
     }
   }
 
-  private appendMessage(message: ContextMessage, time: number): void {
+  private appendMessage(message: ContextMessage, time: number, turnId?: number): void {
     if (this.pendingToolResultIds.size > 0) {
-      this.deferredMessages.push(message);
+      this.deferred.push({ kind: 'message', message, turnId });
       return;
     }
-    this.pushHistory([message], time);
+    this.pushHistoryEntry(message, time, turnId);
   }
 
-  private flushDeferredMessages(time: number): void {
-    if (this.pendingToolResultIds.size > 0 || this.deferredMessages.length === 0) {
+  private appendTurnEnded(record: WireRecord, time: number): void {
+    const turnId = readNumber(record, 'turnId');
+    const reason = readTurnEndReason(record['reason']);
+    if (turnId === undefined || reason === undefined) return;
+    const error = readErrorPayload(record['error']);
+    const payload: TurnEndedReplayPayload =
+      error === undefined
+        ? { type: 'turn_ended', turnId, reason }
+        : { type: 'turn_ended', turnId, reason, error };
+    if (this.pendingToolResultIds.size > 0) {
+      this.deferred.push({ kind: 'turn_ended', payload, time });
       return;
     }
-    this.pushHistory(this.deferredMessages, time);
-    this.deferredMessages = [];
+    this.push(payload, time);
+  }
+
+  private flushDeferred(time: number): void {
+    if (this.pendingToolResultIds.size > 0 || this.deferred.length === 0) {
+      return;
+    }
+    for (const entry of this.deferred) {
+      if (entry.kind === 'message') this.pushHistoryEntry(entry.message, time, entry.turnId);
+      else this.push(entry.payload, entry.time);
+    }
+    this.deferred = [];
   }
 
   private closePendingToolResults(time: number): void {
@@ -189,7 +321,7 @@ class WireReplayFoldState {
     }
     this.pendingToolResultIds.clear();
     this.pushHistory(messages, time);
-    this.flushDeferredMessages(time);
+    this.flushDeferred(time);
   }
 
   private appendLoopEvent(event: LoopRecordedEvent, time: number): void {
@@ -199,11 +331,13 @@ class WireReplayFoldState {
         const message: ContextMessage = { role: 'assistant', content: [], toolCalls: [] };
         this.pushHistory([message], time);
         this.openSteps.set(event.uuid, message);
+        this.openCallIndexes.set(event.uuid, []);
         return;
       }
       case 'step.end': {
         this.openSteps.delete(event.uuid);
-        this.flushDeferredMessages(time);
+        this.openCallIndexes.delete(event.uuid);
+        this.flushDeferred(time);
         return;
       }
       case 'content.part': {
@@ -218,18 +352,19 @@ class WireReplayFoldState {
       }
       case 'tool.call': {
         const openStep = this.openSteps.get(event.stepUuid);
-        if (openStep === undefined) {
+        if (openStep === undefined || openStep.role !== 'assistant') {
           throw new Error(
             `Received tool_call for unknown step_uuid '${event.stepUuid}' (no open step_begin)`,
           );
         }
-        openStep.toolCalls.push({
-          type: 'function',
-          id: event.toolCallId,
-          name: event.name,
-          arguments: event.args === undefined ? null : JSON.stringify(event.args),
-          extras: event.extras,
-        });
+        const call = recordedToolCall(event);
+        const placed = this.openCallIndexes.get(event.stepUuid);
+        if (placed === undefined || event.callIndex === undefined) {
+          this.openCallIndexes.set(event.stepUuid, undefined);
+          openStep.toolCalls.push(call);
+        } else {
+          openStep.toolCalls.splice(placeToolCall(placed, event.callIndex), 0, call);
+        }
         if (event.display !== undefined) {
           openStep.toolCallDisplays ??= {};
           openStep.toolCallDisplays[event.toolCallId] = event.display;
@@ -254,7 +389,7 @@ class WireReplayFoldState {
           time,
         );
         this.pendingToolResultIds.delete(event.toolCallId);
-        this.flushDeferredMessages(time);
+        this.flushDeferred(time);
         return;
       }
     }
@@ -275,22 +410,29 @@ class WireReplayFoldState {
         if (removedUserCount >= count) break;
       }
     }
+    const removedFrom = this.replay.findIndex(
+      (record) => record.type === 'message' && removed.has(record.message),
+    );
     for (let i = this.replay.length - 1; i >= 0; i--) {
       const record = this.replay[i]!;
-      if (record.type === 'message' && removed.has(record.message)) {
-        this.replay.splice(i, 1);
-      }
+      const undone =
+        record.type === 'message'
+          ? removed.has(record.message)
+          : record.type === 'turn_ended' && removedFrom >= 0 && i > removedFrom;
+      if (undone) this.replay.splice(i, 1);
     }
     this.openSteps.clear();
+    this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
-    this.deferredMessages = [];
+    this.deferred = [];
   }
 
   private clearContext(): void {
     this.history = [];
     this.openSteps.clear();
+    this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
-    this.deferredMessages = [];
+    this.deferred = [];
   }
 
   private applyCompaction(record: WireRecord): void {
@@ -314,7 +456,6 @@ class WireReplayFoldState {
     const summaryMessage: ContextMessage = {
       role: 'user',
       content: [{ type: 'text', text: contextSummary }],
-      toolCalls: [],
       origin: { kind: 'compaction_summary' },
     };
     this.history =
@@ -323,12 +464,13 @@ class WireReplayFoldState {
         ? [summaryMessage, ...this.history.slice(compactedCount)]
         : [summaryMessage];
     this.openSteps.clear();
+    this.openCallIndexes.clear();
     this.pendingToolResultIds.clear();
-    this.deferredMessages = [];
+    this.deferred = [];
   }
 
   private patchLastCompaction(patch: { readonly result: CompactionResult | 'cancelled' }): void {
-    const last = this.replay.at(-1);
+    const last = this.replay.findLast((record) => record.type !== 'turn_ended');
     if (last?.type === 'compaction') {
       Object.assign(last, patch);
     }
@@ -377,6 +519,8 @@ class WireReplayFoldState {
     if (state === undefined) return;
     const status = record['status'] as GoalStatus | undefined;
     const reason = readString(record, 'reason');
+    const objective = readString(record, 'objective');
+    if (objective !== undefined) state.objective = objective;
     if (status !== undefined) {
       state.status = status;
       state.terminalReason = status === 'active' ? undefined : reason;
@@ -423,8 +567,7 @@ class WireReplayFoldState {
         content: [
           { type: 'text', text: `<system-reminder>\n${GOAL_FORK_CLEARED_REMINDER}\n</system-reminder>` },
         ],
-        toolCalls: [],
-        origin: { kind: 'system_trigger', name: 'goal_fork_cleared' },
+          origin: { kind: 'system_trigger', name: 'goal_fork_cleared' },
       },
       time,
     );
@@ -513,6 +656,34 @@ function readString(record: WireRecord, key: string): string | undefined {
 function readNumber(record: WireRecord, key: string): number | undefined {
   const value = record[key];
   return typeof value === 'number' ? value : undefined;
+}
+
+function readTurnEndReason(value: unknown): TurnEndReason | undefined {
+  switch (value) {
+    case 'completed':
+    case 'cancelled':
+    case 'failed':
+    case 'blocked':
+      return value;
+    default:
+      return undefined;
+  }
+}
+
+function readErrorPayload(value: unknown): KimiErrorPayload | undefined {
+  const error = wireRecordObject(value);
+  const code = error?.['code'];
+  const message = error?.['message'];
+  if (typeof code !== 'string' || typeof message !== 'string') return undefined;
+  const name = error?.['name'];
+  const details = wireRecordObject(error?.['details']);
+  return {
+    code: code as ErrorCode,
+    message,
+    ...(typeof name === 'string' ? { name } : {}),
+    ...(details === undefined ? {} : { details }),
+    retryable: error?.['retryable'] === true,
+  };
 }
 
 function readCompactionSummary(record: WireRecord): string {

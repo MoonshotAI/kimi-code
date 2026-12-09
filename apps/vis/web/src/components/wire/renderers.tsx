@@ -1,11 +1,3 @@
-// The single wire-renderer registry. Co-locates tone + label + headline +
-// detail for every record kind. Because `WIRE_RENDERERS` is typed as a mapped
-// type over the FULL `RecordType` union, TypeScript REQUIRES an entry for each
-// kind: adding a kind upstream in agent-core-v2 fails
-// `pnpm --filter @moonshot-ai/vis-web typecheck` here until a renderer is
-// added. This is the anti-rot guarantee that keeps vis from silently falling
-// behind the wire protocol.
-
 import type { ReactNode } from 'react';
 
 import type { AgentRecord, AgentRecordOf } from '../../types';
@@ -30,16 +22,11 @@ export type RecordType = AgentRecord['type'];
 
 export interface WireRenderer<K extends RecordType> {
   tone: PillTone;
-  /** Compact badge label. */
   label: string;
-  /** One-line collapsed summary. */
   headline: (r: AgentRecordOf<K>) => HeadlineRender;
-  /** Expanded detail. Omit to fall back to a full structured JSON dump. */
   detail?: (r: AgentRecordOf<K>) => ReactNode;
 }
 
-/** A registry entry for every record kind. The value type is a mapped type
- *  over the full `RecordType` union, so TypeScript forces an entry per kind. */
 type RendererMap = { [K in RecordType]: WireRenderer<K> };
 
 interface CompactionSummaryView {
@@ -49,8 +36,6 @@ interface CompactionSummaryView {
   message?: UnknownObject;
 }
 
-/** Normalize all three `context.apply_compaction` summary variants without
- *  trusting imported wire payloads. */
 function compactionSummaryView(
   r: AgentRecordOf<'context.apply_compaction'>,
 ): CompactionSummaryView {
@@ -347,6 +332,31 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>session forked</Dim> }),
   },
 
+  'changeNotifier.snapshot': {
+    tone: 'meta',
+    label: 'notify',
+    headline: (r) => {
+      const parts: string[] = [];
+      if (r.agentsMdFiles !== null && r.agentsMdFiles !== undefined) {
+        parts.push(`${Object.keys(r.agentsMdFiles).length} agents.md`);
+      }
+      if (r.skillsHash !== null && r.skillsHash !== undefined) parts.push('skills');
+      if (r.subagentNames !== null && r.subagentNames !== undefined) {
+        parts.push(`${r.subagentNames.length} profiles`);
+      }
+      if (r.modelPool !== null && r.modelPool !== undefined) {
+        parts.push(`${Object.keys(r.modelPool.models).length} pool models`);
+      }
+      return {
+        main: (
+          <span className="truncate text-fg-0">
+            {parts.length === 0 ? <Dim>(empty beliefs)</Dim> : parts.join(' · ')}
+          </span>
+        ),
+      };
+    },
+  },
+
   'config.update': {
     tone: 'config',
     label: 'config',
@@ -479,7 +489,7 @@ export const WIRE_RENDERERS: RendererMap = {
     label: 'message',
     headline: (r) => {
       const m = r.message;
-      const tc = m.toolCalls.length > 0 ? `${m.toolCalls.length} tool_call(s)` : '';
+      const tc = m.role === 'assistant' && m.toolCalls.length > 0 ? `${m.toolCalls.length} tool_call(s)` : '';
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
@@ -542,9 +552,6 @@ export const WIRE_RENDERERS: RendererMap = {
     tone: 'compaction',
     label: 'compacted',
     headline: (r) => {
-      // v2 payload variants: `summary` is a string on current records, a
-      // ContextMessage on the legacy variant (which uses `count` instead of
-      // `compactedCount`); `tokensBefore`/`tokensAfter` are optional.
       const record = r as unknown as UnknownObject;
       const summary = compactionSummaryView(r);
       const compactedCount = compactionCount(record);
@@ -876,11 +883,6 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>cancelled</Dim> }),
   },
 
-  // `full_compaction.complete` has an EMPTY payload (`{}`). The previous code
-  // read `r.summary` / `r.compactedCount` / `r.tokensBefore` / `r.tokensAfter`,
-  // none of which exist on this record — a runtime crash. Those fields belong
-  // to `context.apply_compaction` (its own entry above). This is a static,
-  // payload-free renderer; the generic JSON dump shows type + time only.
   'full_compaction.complete': {
     tone: 'success',
     label: 'compact✓',
@@ -1020,8 +1022,6 @@ export const WIRE_RENDERERS: RendererMap = {
     headline: () => ({ main: <Dim>goal cleared</Dim> }),
   },
 
-  // Observability records — the request trace (see the v2 wire manifest).
-
   'llm.tools_snapshot': {
     tone: 'tools',
     label: 'req·tools',
@@ -1056,7 +1056,10 @@ export const WIRE_RENDERERS: RendererMap = {
       return {
         main: (
           <span className="flex items-center gap-2 min-w-0">
-            <Pill tone={r.kind === 'compaction' ? 'compaction' : 'turn'} variant="soft">
+            <Pill
+              tone={r.kind === 'compaction' ? 'compaction' : r.kind === 'prediction' ? 'subagent' : 'turn'}
+              variant="soft"
+            >
               {r.kind}
             </Pill>
             <Mono>{r.model}</Mono>
@@ -1143,6 +1146,38 @@ export const WIRE_RENDERERS: RendererMap = {
     ),
   },
 
+  'mcp.server_failed': {
+    tone: 'error',
+    label: 'mcp✗',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.serverName}</Mono>
+          <Dim>{r.transport}</Dim>
+          {r.error !== undefined ? (
+            <span className="truncate text-fg-3" title={r.error}>
+              {truncate(r.error, 80)}
+            </span>
+          ) : null}
+        </span>
+      ),
+    }),
+  },
+
+  'mcp.server_failure_resolved': {
+    tone: 'tools',
+    label: 'mcp✓',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.serverName}</Mono>
+          <Dim>{r.transport}</Dim>
+          <Dim>{r.resolution}</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'mcp.tools_discovered': {
     tone: 'tools',
     label: 'mcp·list',
@@ -1167,6 +1202,47 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'tool_select.initialized': {
+    tone: 'tools',
+    label: 'tools·init',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>initial snapshot</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'tool_select.tools_changed': {
+    tone: 'tools',
+    label: 'tools·delta',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>
+            +{r.added.length} / −{r.removed.length}
+          </Mono>
+          <Dim>runtime change</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'tools.settled': {
+    tone: 'tools',
+    label: 'tools·baseline',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>loop baseline</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'turn.ended': {
     tone: 'turn',
     label: 'turn✓',
@@ -1181,6 +1257,14 @@ export const WIRE_RENDERERS: RendererMap = {
             {r.reason}
           </Pill>
           {r.durationMs !== undefined ? <Dim>{r.durationMs}ms</Dim> : null}
+          {r.continuation !== undefined ? (
+            <Pill
+              tone={r.continuation === 'none' ? 'success' : r.continuation === 'background' ? 'warning' : 'neutral'}
+              variant="soft"
+            >
+              continuation {r.continuation}
+            </Pill>
+          ) : null}
           {r.stopReason !== undefined ? (
             <span className="truncate text-fg-3" title={r.stopReason}>
               {truncate(r.stopReason, 80)}
@@ -1313,6 +1397,61 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'subagent.spawned': {
+    tone: 'subagent',
+    label: 'sub+',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Pill tone="subagent" variant="soft">
+            {r.swarmIndex === undefined ? 'child' : `member ${r.swarmIndex}`}
+          </Pill>
+          <Mono>{r.subagentId}</Mono>
+          <Dim>{r.subagentName}</Dim>
+        </span>
+      ),
+      right: r.runInBackground ? <Dim>background</Dim> : undefined,
+    }),
+  },
+
+  'subagent.started': {
+    tone: 'subagent',
+    label: 'sub↻',
+    headline: (r) => ({ main: <Mono>{r.subagentId}</Mono> }),
+  },
+
+  'subagent.completed': {
+    tone: 'subagent',
+    label: 'sub✓',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.subagentId}</Mono>
+          <span className="truncate text-fg-1">{truncate(r.resultSummary, 120)}</span>
+        </span>
+      ),
+    }),
+  },
+
+  'subagent.failed': {
+    tone: 'subagent',
+    label: 'sub✗',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.subagentId}</Mono>
+          <span className="truncate text-fg-1">{truncate(r.error, 120)}</span>
+        </span>
+      ),
+    }),
+  },
+
+  'subagent.cancelled': {
+    tone: 'subagent',
+    label: 'sub⊘',
+    headline: (r) => ({ main: <Mono>{r.subagentId}</Mono> }),
+  },
+
   'token_counting.measured': {
     tone: 'meta',
     label: 'tokens',
@@ -1408,14 +1547,14 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
-  'runtime.set_binding': {
+  'environment.set_binding': {
     tone: 'meta',
-    label: 'runtime',
+    label: 'environment',
     headline: (r) => ({
       main: (
         <span className="flex items-center gap-2 min-w-0">
-          <Mono>{r.runtimeId}</Mono>
-          <Dim className="truncate">workspace {r.workspaceId}</Dim>
+          <Mono>{r.environmentId}</Mono>
+          {r.cwd === undefined ? null : <Dim className="truncate">{r.cwd}</Dim>}
         </span>
       ),
     }),
@@ -1438,25 +1577,14 @@ export const WIRE_RENDERERS: RendererMap = {
     label: 'interrupted',
     headline: (r) => ({ main: <Dim>interruption reminder · turn {r.turnId}</Dim> }),
   },
+
+  'interruptionReminder.requested': {
+    tone: 'meta',
+    label: 'interrupt requested',
+    headline: (r) => ({ main: <Dim>interruption requested · turn {r.turnId}</Dim> }),
+  },
 };
 
-/** Look up a renderer by a runtime `type` string. Returns `undefined` for kinds
- *  outside the known union (best-effort parse of a future/legacy/foreign
- *  protocol), which the callers render via the generic fallback.
- *
- *  Legacy/foreign runtime-only kinds (e.g. `goal.account_usage`,
- *  `goal.continuation`, `background.stop`) are intentionally NOT given registry
- *  entries: they sit outside the typed `AgentRecord` union, so this returns
- *  `undefined` and they fall back to a readable generic render — `TypeBadge`
- *  shows the raw `type` string (neutral tone, `title` tooltip), the headline
- *  shows `(unknown record type: …)`, and the detail shows the full JSON. That is
- *  legible enough; no friendly-label map is warranted.
- *
- *  The `as unknown as` widening is the one place we sidestep TypeScript's
- *  correlated-union limitation: each entry's `headline`/`detail` is narrowed to
- *  its own kind, but at dispatch time we only have the union, so we widen the
- *  value to `WireRenderer<RecordType>` (callable with any `AgentRecord`). Safe
- *  because we only ever call it with the matching record. */
 export function rendererFor(type: string): WireRenderer<RecordType> | undefined {
   return (WIRE_RENDERERS as unknown as Record<string, WireRenderer<RecordType>>)[type];
 }

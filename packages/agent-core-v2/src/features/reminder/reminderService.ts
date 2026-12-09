@@ -8,7 +8,7 @@ import {
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import { ContextSpliced } from '#/agent/contextMemory/contextEvents';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -29,11 +29,14 @@ import type {
 } from './types';
 
 interface ReminderEntry {
-  readonly provider: ContextInjectionProvider<unknown>;
+  readonly provider: ContextInjectionProvider;
   readonly variant: string;
 }
 
-const REMINDER_VARIANT_PRIORITY = new Map<string, number>([['date_change', -1]]);
+const REMINDER_VARIANT_PRIORITY = new Map<string, number>([
+  ['date_change', -2],
+  ['workdir_moved', -1],
+]);
 
 interface ReminderActorContext {
   readonly entries: Set<ReminderEntry>;
@@ -56,15 +59,18 @@ function actorContext(runtime: AgentActorContext<null>): ReminderActorContext {
   return runtime.getLogicState<ReminderActorContext>();
 }
 
+function appendContext(runtime: AgentActorContext<null>, message: ContextMessage): void {
+  runtime.get(IAgentLoopService).remind(historyEntryFromContext(message));
+}
+
 function appendReminder(
   runtime: AgentActorContext<null>,
   content: string,
   notification: ReminderNotification,
 ): void {
-  runtime.get(IAgentContextMemoryService).append({
+  appendContext(runtime, {
     role: 'user',
     content: [{ type: 'text', text: wrapSystemReminder(content) }],
-    toolCalls: [],
     origin: {
       kind: 'injection',
       variant: notification.variant,
@@ -77,8 +83,9 @@ function providerContext(
   runtime: AgentActorContext<null>,
   entry: ReminderEntry,
   isNewTurn: boolean,
-): ContextInjectionContext<unknown> {
-  const history = runtime.get(IAgentContextMemoryService).get();
+  signal?: AbortSignal,
+): ContextInjectionContext {
+  const history = runtime.get(IAgentLoopService).history();
   const injectedPositions = findInjections(history, entry.variant);
   const lastInjectedAt = injectedPositions.at(-1) ?? null;
   const lastInjection = lastInjectedAt === null ? undefined : history[lastInjectedAt];
@@ -91,6 +98,7 @@ function providerContext(
         ? lastInjection.origin.disclosure
         : undefined,
     isNewTurn,
+    signal,
   };
 }
 
@@ -98,11 +106,13 @@ async function injectEntry(
   runtime: AgentActorContext<null>,
   entry: ReminderEntry,
   isNewTurn: boolean,
+  signal?: AbortSignal,
 ): Promise<void> {
   let content: Awaited<ReturnType<ContextInjectionProvider>>;
   try {
-    content = await entry.provider(providerContext(runtime, entry, isNewTurn));
+    content = await entry.provider(providerContext(runtime, entry, isNewTurn, signal));
   } catch (error) {
+    signal?.throwIfAborted();
     runtime.get(ILogService).error('context provider failed; skipping it', {
       name: entry.variant,
       error,
@@ -116,25 +126,25 @@ async function injectEntry(
 function appendResult(
   runtime: AgentActorContext<null>,
   entry: ReminderEntry,
-  content: ContextInjectionContent | ContextInjectionResult<unknown> | undefined,
+  content: ContextInjectionContent | ContextInjectionResult | undefined,
 ): void {
   if (content === undefined) return;
-  const result: ContextInjectionResult<unknown> = isInjectionResult(content)
+  const result: ContextInjectionResult = isInjectionResult(content)
     ? content
     : { content };
   const origin = {
     kind: 'injection' as const,
     variant: entry.variant,
     disclosure: result.disclosure,
+    ownerPromptId: result.ownerPromptId,
   };
   const resolved = result.content;
   if (typeof resolved === 'string') {
     if (resolved.trim().length === 0) return;
-    runtime.get(IAgentContextMemoryService).append({
+    appendContext(runtime,{
       role: 'user',
       content: [{ type: 'text', text: wrapSystemReminder(resolved) }],
-      toolCalls: [],
-      origin,
+        origin,
     });
     return;
   }
@@ -143,31 +153,37 @@ function appendResult(
     if (message.content.length === 0 && (message.tools === undefined || message.tools.length === 0)) {
       return;
     }
-    runtime.get(IAgentContextMemoryService).append({
-      role: message.role,
-      content: [...message.content],
-      toolCalls: [],
-      tools: message.tools,
-      origin,
-    });
+    if (message.role === 'system') {
+      appendContext(runtime,{
+        role: 'system',
+        content: [...message.content],
+        tools: message.tools === undefined ? undefined : [...message.tools],
+        origin,
+      });
+    } else {
+      appendContext(runtime,{
+        role: 'user',
+        content: [...message.content],
+        origin,
+      });
+    }
     return;
   }
   if (resolved.length === 0) return;
-  runtime.get(IAgentContextMemoryService).append({
+  appendContext(runtime,{
     role: 'user',
     content: [...resolved],
-    toolCalls: [],
     origin,
   });
 }
 
-async function inject(runtime: AgentActorContext<null>, isNewTurn: boolean): Promise<void> {
-  const entries = [...actorContext(runtime).entries].sort(
+async function inject(runtime: AgentActorContext<null>, isNewTurn: boolean, signal: AbortSignal): Promise<void> {
+  const entries = [...actorContext(runtime).entries].toSorted(
     (left, right) =>
       (REMINDER_VARIANT_PRIORITY.get(left.variant) ?? 0) -
       (REMINDER_VARIANT_PRIORITY.get(right.variant) ?? 0),
   );
-  for (const entry of entries) await injectEntry(runtime, entry, isNewTurn);
+  for (const entry of entries) await injectEntry(runtime, entry, isNewTurn, signal);
 }
 
 const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: AgentActorContext<null> } }) => {
@@ -183,9 +199,9 @@ const reminderEffects = fromCallback(({ input }: { input: { readonly runtime: Ag
     next: (context?: BeforeStepContext) => Promise<void>,
   ): Promise<void> => {
     const rearmed = takeCompactionRearm();
-    await inject(input.runtime, context.firstStepOfTurn || rearmed);
+    await inject(input.runtime, context.firstStepOfTurn || rearmed, context.signal);
     await next();
-    if (takeCompactionRearm()) await inject(input.runtime, true);
+    if (takeCompactionRearm()) await inject(input.runtime, true, context.signal);
   };
   let hook: IDisposable;
   try {
@@ -240,7 +256,6 @@ export interface IAgentReminderService {
   readonly _serviceBrand: undefined;
   register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>): ReminderRegistration;
   notify(content: string, notification: ReminderNotification): void;
-  reconcileWhenIdle(variant: string): Promise<void>;
 }
 
 export const IAgentReminderService = createDecorator<IAgentReminderService>('agentReminderService');
@@ -263,7 +278,7 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
 
   register<D = unknown>(variant: string, provider: ContextInjectionProvider<D>): ReminderRegistration {
     const entry: ReminderEntry = {
-      provider: provider as ContextInjectionProvider<unknown>,
+      provider: provider as ContextInjectionProvider,
       variant,
     };
     this.actor.send({ type: 'reminder.register', entry });
@@ -277,19 +292,6 @@ export class AgentReminderService extends AgentActorService<null> implements IAg
 
   notify(content: string, notification: ReminderNotification): void {
     appendReminder(this.actor, content, notification);
-  }
-
-  async reconcileWhenIdle(variant: string): Promise<void> {
-    const loop = this.actor.get(IAgentLoopService);
-    const quiescence = loop.tryAcquireQuiescence();
-    if (quiescence === undefined) return;
-    try {
-      for (const entry of actorContext(this.actor).entries) {
-        if (entry.variant === variant) await injectEntry(this.actor, entry, false);
-      }
-    } finally {
-      quiescence.dispose();
-    }
   }
 }
 
@@ -307,8 +309,8 @@ function isRawInjectionMessage(
 }
 
 function isInjectionResult(
-  content: ContextInjectionContent | ContextInjectionResult<unknown>,
-): content is ContextInjectionResult<unknown> {
+  content: ContextInjectionContent | ContextInjectionResult,
+): content is ContextInjectionResult {
   return typeof content === 'object' && content !== null && !Array.isArray(content) && 'content' in content;
 }
 

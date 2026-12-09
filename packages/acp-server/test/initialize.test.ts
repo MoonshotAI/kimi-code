@@ -1,10 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { ndJsonStream } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vitest';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
 import { runAcpServerWithStream } from '../src/start';
 import { CURRENT_VERSION, MIN_PROTOCOL_VERSION, negotiateVersion } from '../src/version';
@@ -17,7 +19,6 @@ interface JsonRpcMessage {
   readonly error?: unknown;
 }
 
-/** Read a single ND-JSON JSON-RPC message off a readable stream. */
 async function readOneMessage(readable: Readable): Promise<JsonRpcMessage> {
   let buf = '';
   for await (const chunk of readable) {
@@ -61,7 +62,6 @@ describe('acp-server initialize handshake', () => {
     'boots agent-core-v2 and answers the ACP initialize request',
     async () => {
       const homeDir = await mkdtemp(join(tmpdir(), 'acp-server-init-'));
-      // One PassThrough per direction: writes on one side appear on the other.
       const toAgent = new PassThrough();
       const toClient = new PassThrough();
       try {
@@ -92,7 +92,41 @@ describe('acp-server initialize handshake', () => {
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'answers an initialize request sent before startup completes',
+    async () => {
+      const homeDir = await mkdtemp(join(tmpdir(), 'acp-server-early-init-'));
+      const toAgent = new PassThrough();
+      const toClient = new PassThrough();
+      try {
+        const stream = ndJsonStream(Writable.toWeb(toClient), Readable.toWeb(toAgent));
+        const serverPromise = runAcpServerWithStream(stream, { homeDir });
+        toAgent.write(
+          `${JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: { protocolVersion: 1, clientCapabilities: {} },
+          })}\n`,
+        );
+
+        const response = await readOneMessage(toClient);
+        const server = await serverPromise;
+        await server.close();
+        toAgent.end();
+        toClient.end();
+
+        expect(response.id).toBe(1);
+        expect(response.error).toBeUndefined();
+        expect(response.result).toMatchObject({ protocolVersion: 1 });
+      } finally {
+        await removeDirectory(homeDir);
       }
     },
     30_000,
@@ -125,7 +159,7 @@ describe('acp-server initialize handshake', () => {
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,
@@ -176,7 +210,7 @@ describe('acp-server initialize handshake', () => {
         toAgent.end();
         toClient.end();
       } finally {
-        await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(homeDir);
       }
     },
     30_000,

@@ -1,59 +1,62 @@
-/**
- * ChoicePicker — modal single-select list for slash commands that ask
- * the user to pick from a small set of preset values.
- *
- * Mirrors SessionPickerComponent's container-replacement pattern: host
- * calls `showChoicePicker(...)` which clears the editor container,
- * addChild(picker), setFocus(picker); the picker invokes `onSelect` or
- * `onCancel`, and the host tears it down.
- */
-
 import {
-  Container,
   matchesKey,
   Key,
   truncateToWidth,
   visibleWidth,
+  type Component,
   type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import {
+  DockSection,
+  finishDialogLines,
+  type DockLayout,
+  type DockPart,
+} from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
+import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
+import { createMarkdownOptions } from '#/tui/utils/markdown-options';
+import { Markdown } from '#/tui/components/markdown/markdown';
+import {
+  focusOnUnfocusedMouse,
+  handleSearchableListMouse,
+  handleSearchableListWheel,
+  type MouseRowRegion,
+} from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
 export interface ChoiceOption {
-  /** Value passed to onSelect (e.g. the actual editor command string). */
   readonly value: string;
-  /** Display text shown in the list. */
   readonly label: string;
-  /** Optional semantic tone for labels that need stronger visual treatment. */
   readonly tone?: 'danger';
-  /** Optional explanatory text shown below the label. */
   readonly description?: string | undefined;
-  /** Color token applied to the description while this option is selected, drawing
-   *  attention to important details. Falls back to `textMuted` when unset or not selected. */
   readonly descriptionTone?: ColorToken;
+}
+
+export interface ChoiceNoticeLine {
+  readonly text: string;
+  readonly tone: ColorToken;
 }
 
 export interface ChoicePickerOptions {
   readonly title: string;
   readonly hint?: string;
   readonly formatHint?: (text: string) => string;
-  readonly notice?: string;
-  /** Color tone for the notice line. Defaults to 'success'. */
-  readonly noticeTone?: 'success' | 'warning';
+  readonly notice?: string | { readonly markdown: string } | { readonly lines: readonly ChoiceNoticeLine[] };
+  readonly noticeTone?: 'success' | 'warning' | 'text';
   readonly options: readonly ChoiceOption[];
   readonly currentValue?: string;
   readonly initialValue?: string;
-  /** When true, typed characters filter the list (fuzzy) and a search line is shown. */
   readonly searchable?: boolean;
-  /** Items per page. Lists longer than this paginate. */
+  readonly spaceSelect?: boolean;
   readonly pageSize?: number;
   readonly onSelect: (value: string) => void;
-  /** When provided, Alt+S invokes this with the selected value instead of
-   * onSelect — used to apply the choice to the current session only. */
   readonly onSessionOnlySelect?: (value: string) => void;
   readonly onCancel: () => void;
+  readonly onExitKey?: () => void;
 }
 
 function wrapDescription(text: string, width: number): string[] {
@@ -79,13 +82,14 @@ function wrapDescription(text: string, width: number): string[] {
   return lines;
 }
 
-export class ChoicePickerComponent extends Container implements Focusable {
+export class ChoicePickerComponent implements Component, Focusable {
   focused = false;
   private readonly opts: ChoicePickerOptions;
   private readonly list: SearchableList<ChoiceOption>;
+  private readonly shownAt = Date.now();
+  private choiceRegions: readonly MouseRowRegion[] = [];
 
   constructor(opts: ChoicePickerOptions) {
-    super();
     this.opts = opts;
     const initialIdx = opts.options.findIndex(
       (o) => o.value === (opts.initialValue ?? opts.currentValue),
@@ -99,10 +103,16 @@ export class ChoicePickerComponent extends Container implements Focusable {
     });
   }
 
+  invalidate(): void {}
+
   handleInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       if (this.list.clearQuery()) return;
       this.opts.onCancel();
+      return;
+    }
+    if (this.opts.onExitKey !== undefined && (matchesKey(data, Key.ctrl('c')) || matchesKey(data, Key.ctrl('d')))) {
+      this.opts.onExitKey();
       return;
     }
     if (matchesKey(data, Key.alt('s')) && this.opts.onSessionOnlySelect !== undefined) {
@@ -110,7 +120,6 @@ export class ChoicePickerComponent extends Container implements Focusable {
       if (chosen !== undefined) this.opts.onSessionOnlySelect(chosen.value);
       return;
     }
-    // Left/Right page through the list (this picker has no horizontal control).
     if (matchesKey(data, Key.left)) {
       this.list.pageUp();
       return;
@@ -119,10 +128,11 @@ export class ChoicePickerComponent extends Container implements Focusable {
       this.list.pageDown();
       return;
     }
-    // Enter always selects. Space selects too — but only when the list is not
-    // searchable; in a searchable list a space must reach the query instead.
     const isSpace = matchesKey(data, Key.space) || printableChar(data) === ' ';
-    if (matchesKey(data, Key.enter) || (isSpace && this.opts.searchable !== true)) {
+    if (
+      matchesKey(data, Key.enter) ||
+      (isSpace && this.opts.searchable !== true && this.opts.spaceSelect !== false)
+    ) {
       const chosen = this.list.selected();
       if (chosen !== undefined) this.opts.onSelect(chosen.value);
       return;
@@ -130,18 +140,39 @@ export class ChoicePickerComponent extends Container implements Focusable {
     this.list.handleKey(data);
   }
 
-  override render(width: number): string[] {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (event.type === 'wheel') {
+      return handleSearchableListWheel(this.list, event);
+    }
+    return handleSearchableListMouse(this.list, {
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: this.choiceRegions,
+      activate: (chosen) => {
+        this.opts.onSelect(chosen.value);
+      },
+    });
+  }
+
+  selectedValue(): string | undefined {
+    return this.list.selected()?.value;
+  }
+
+  render(width: number): string[] {
+    return [...this.renderHead(width), ...this.renderFoot(width)];
+  }
+
+  renderHead(width: number, hintSuffix = ''): string[] {
     const searchable = this.opts.searchable === true;
     const view = this.list.view();
     const options = view.items;
 
-    // Header mirrors the model dialog (see model-selector.ts): border, title
-    // with a "(type to search)" suffix until you type, the hint, a blank, then
-    // the search line. Key vocabulary is lowercase to match every list dialog.
     const navParts = ['↑↓ navigate'];
     if (view.page.pageCount > 1) navParts.push('←→ page');
     navParts.push('Enter select', 'Esc cancel');
-    const hint = this.opts.hint ?? navParts.join(' · ');
+    const hint = (this.opts.hint ?? navParts.join(' · ')) + hintSuffix;
 
     const titleSuffix =
       searchable && view.query.length === 0 ? currentTheme.fg('textMuted', '  (type to search)') : '';
@@ -157,10 +188,31 @@ export class ChoicePickerComponent extends Container implements Focusable {
           : this.opts.formatHint(` ${hintLine}`),
       );
     }
-    if (this.opts.notice !== undefined) {
+    const notice = this.opts.notice;
+    if (typeof notice === 'object' && 'lines' in notice) {
+      const noticeWidth = Math.max(1, width - 1);
+      lines.push('');
+      for (const noticeLine of notice.lines) {
+        for (const wrapped of wrapDescription(noticeLine.text, noticeWidth)) {
+          lines.push(currentTheme.fg(noticeLine.tone, ` ${wrapped}`));
+        }
+      }
+    } else if (typeof notice === 'object') {
+      const markdown = new Markdown(
+        notice.markdown,
+        0,
+        0,
+        createMarkdownTheme(),
+        undefined,
+        createMarkdownOptions(),
+      );
+      lines.push('');
+      lines.push(...markdown.render(Math.max(1, width - 1)).map((line) => ` ${line}`));
+    } else if (notice !== undefined) {
       const tone = this.opts.noticeTone ?? 'success';
       const noticeWidth = Math.max(1, width - 1);
-      for (const noticeLine of this.opts.notice.split(/\r?\n/)) {
+      lines.push('');
+      for (const noticeLine of notice.split(/\r?\n/)) {
         for (const wrapped of wrapDescription(noticeLine, noticeWidth)) {
           lines.push(currentTheme.fg(tone, ` ${wrapped}`));
         }
@@ -174,7 +226,9 @@ export class ChoicePickerComponent extends Container implements Focusable {
     if (options.length === 0) {
       lines.push(currentTheme.fg('textMuted', '   No matches'));
     }
+    const choiceRegions: MouseRowRegion[] = [];
     for (let i = view.page.start; i < view.page.end; i++) {
+      const start = lines.length;
       const opt = options[i]!;
       const isSelected = i === view.selectedIndex;
       const isCurrent = opt.value === this.opts.currentValue;
@@ -194,18 +248,143 @@ export class ChoicePickerComponent extends Container implements Focusable {
           lines.push(currentTheme.fg(descriptionColor, `    ${descLine}`));
         }
       }
+      choiceRegions.push({ start, end: lines.length, index: i });
     }
+    this.choiceRegions = choiceRegions;
 
     lines.push('');
-    if (view.page.pageCount > 1) {
-      lines.push(
-        currentTheme.fg('textMuted',
-          ` Page ${String(view.page.page + 1)}/${String(view.page.pageCount)}`,
-        ),
-      );
+    return this.finishLines(lines, width);
+  }
+
+  renderFoot(width: number): string[] {
+    const { page } = this.list.view();
+    const lines: string[] = [];
+    if (page.pageCount > 1) {
+      lines.push(currentTheme.fg('textMuted', ` Page ${String(page.page + 1)}/${String(page.pageCount)}`));
     }
     lines.push(currentTheme.fg('primary', '─'.repeat(width)));
-    return lines.map((line) => truncateToWidth(line, width));
+    return this.finishLines(lines, width);
+  }
+
+  private finishLines(lines: readonly string[], width: number): string[] {
+    return finishDialogLines(lines, width, this.focused);
+  }
+}
+
+export interface ChoicePreview {
+  render(value: string, width: number): readonly string[];
+  invalidate(): void;
+  dispose(): void;
+}
+
+export interface PreviewChoicePickerOptions extends ChoicePickerOptions {
+  readonly preview: ChoicePreview;
+  readonly layout?: DockLayout;
+  readonly previewLabel?: string;
+  readonly onPreviewScroll?: (direction: -1 | 1) => void;
+}
+
+const PREVIEW_LABEL = [' Preview', ''] as const;
+
+export class PreviewChoicePickerComponent extends DockSection implements Focusable {
+  private readonly picker: ChoicePickerComponent;
+
+  constructor(private readonly opts: PreviewChoicePickerOptions) {
+    super(opts.layout);
+    this.picker = new ChoicePickerComponent(opts);
+  }
+
+  get focused(): boolean {
+    return this.picker.focused;
+  }
+
+  set focused(focused: boolean) {
+    this.picker.focused = focused;
+  }
+
+  handleInput(data: string): void {
+    const scrollPreview = this.opts.onPreviewScroll;
+    if (scrollPreview !== undefined) {
+      if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.left)) {
+        scrollPreview(-1);
+        return;
+      }
+      if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.right)) {
+        scrollPreview(1);
+        return;
+      }
+    }
+    if (this.layout !== undefined && (matchesKey(data, 'shift+up') || matchesKey(data, 'shift+down'))) {
+      this.scrollBody(matchesKey(data, 'shift+up') ? -1 : 1);
+      return;
+    }
+    this.showingNewChoiceFromTop(() => {
+      this.picker.handleInput(data);
+    });
+  }
+
+  override invalidate(): void {
+    super.invalidate();
+    this.opts.preview.invalidate();
+  }
+
+  dispose(): void {
+    this.opts.preview.dispose();
+  }
+
+  protected renderPart(part: DockPart, width: number): string[] {
+    switch (part) {
+      case 'head': {
+        const hints = [
+          this.bodyOverflows(width) ? 'shift+↑/↓ scroll' : undefined,
+          this.opts.onPreviewScroll === undefined ? undefined : '←→ page',
+        ].filter((part) => part !== undefined);
+        return [
+          ...this.picker.renderHead(width, hints.length > 0 ? ` · ${hints.join(' · ')}` : ''),
+          ...this.finishLines(
+            [this.opts.previewLabel ?? PREVIEW_LABEL[0], ''].map((line) =>
+              currentTheme.fg('textMuted', line),
+            ),
+            width,
+          ),
+        ];
+      }
+      case 'body':
+        return this.finishLines(this.previewLines(width), width);
+      case 'foot':
+        return this.picker.renderFoot(width);
+    }
+  }
+
+  protected override handlePartMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'wheel' && part === 'body') return undefined;
+    if (event.type === 'wheel' || part === 'head') {
+      return this.showingNewChoiceFromTop(() => this.picker.handleMouse(event));
+    }
+    if (this.focused) return undefined;
+    if (event.type === 'press') return { handled: true };
+    if (event.type === 'click') return { handled: true, focus: true };
+    return undefined;
+  }
+
+  private showingNewChoiceFromTop<T>(action: () => T): T {
+    const shown = this.picker.selectedValue();
+    const result = action();
+    if (this.picker.selectedValue() !== shown) this.scrollBodyToTop();
+    return result;
+  }
+
+  private previewLines(width: number): string[] {
+    const { preview, options } = this.opts;
+    const tallestRows = Math.max(0, ...options.map((option) => preview.render(option.value, width).length));
+    const value = this.picker.selectedValue();
+    const shown = value === undefined ? [] : preview.render(value, width);
+    return [...shown, ...Array.from({ length: tallestRows - shown.length }, () => ''), ''];
+  }
+
+  private finishLines(lines: readonly string[], width: number): string[] {
+    const finished = lines.map((line) => truncateToWidth(line, width));
+    return this.focused ? finished : finished.map((line) => currentTheme.fade(line));
   }
 }
 

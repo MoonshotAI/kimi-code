@@ -1,11 +1,11 @@
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it } from 'vitest';
 
 import {
   estimateTokensForContentPart,
   estimateTokensForMessage,
   MEDIA_TOKEN_ESTIMATE,
-} from '#/llm-adapter/contract/tokens';
+} from '#/features/tokenCounting/session/tokens';
 
 describe('token estimates for media content parts', () => {
   const imagePart: ContentPart = {
@@ -45,7 +45,6 @@ describe('token estimates for media content parts', () => {
     const estimate = estimateTokensForMessage({
       role: 'user',
       content: [{ type: 'text', text: 'see screenshot' }, imagePart],
-      toolCalls: [],
     });
 
     expect(estimate).toBeGreaterThan(100);

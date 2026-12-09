@@ -1,4 +1,5 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+import { isDraft, original, type Draft } from 'immer';
 import { z } from 'zod';
 
 import { AgentEvent2 } from '#/app/event/event2';
@@ -7,6 +8,7 @@ import { defineState } from '#/state/state';
 import type {
   FileBackupEntry,
   FileHistoryCheckpointPhase,
+  FileHistoryCheckpointRecord,
   FileHistoryState,
 } from './fileHistory';
 
@@ -20,6 +22,7 @@ const backupEntrySchema = z.object({
   size: z.number().optional(),
   oversize: z.boolean().optional(),
   mtimeMs: z.number().optional(),
+  environmentId: z.string().optional(),
 });
 
 const fileHistoryTrackedSchema = z.object({
@@ -76,7 +79,7 @@ export function displacedCheckpoints<
       ...checkpoints.filter((c) => checkpointPhaseOf(c) === 'end').map((c) => c.turnId),
       ...(completingTurnId === undefined ? [] : [completingTurnId]),
     ]),
-  ].sort((a, b) => b - a);
+  ].toSorted((a, b) => b - a);
   if (completedIds.length <= FILE_HISTORY_TURN_WINDOW) return [];
   const keep = new Set(completedIds.slice(0, FILE_HISTORY_TURN_WINDOW));
   return checkpoints.filter((c) => !keep.has(c.turnId) && c.turnId <= completedIds[0]!);
@@ -93,6 +96,61 @@ function cloneEntries(
   return clone;
 }
 
+interface FoldIndex {
+  covered: number;
+  readonly positions: Map<string, number>;
+  readonly base: FoldIndex | undefined;
+}
+
+const trackedFoldIndex = new WeakMap<readonly string[], FoldIndex>();
+const checkpointFoldIndex = new WeakMap<readonly FileHistoryCheckpointRecord[], FoldIndex>();
+
+function baseOf<T>(value: T): T {
+  return isDraft(value) ? original(value as Draft<T>) : value;
+}
+
+function foldIndexOf<T>(
+  indexes: WeakMap<readonly T[], FoldIndex>,
+  items: readonly T[],
+  idOf: (item: T) => string,
+): FoldIndex {
+  let index = indexes.get(items);
+  if (index === undefined) {
+    const base = baseOf(items);
+    const baseIndex = base === items ? undefined : foldIndexOf(indexes, base, idOf);
+    index = { covered: baseIndex?.covered ?? 0, positions: new Map(), base: baseIndex };
+    indexes.set(items, index);
+  }
+  for (; index.covered < items.length; index.covered += 1) {
+    const id = idOf(items[index.covered]!);
+    if (positionIn(index, id) === undefined) index.positions.set(id, index.covered);
+  }
+  return index;
+}
+
+function positionIn(index: FoldIndex, id: string): number | undefined {
+  return index.positions.get(id) ?? index.base?.positions.get(id);
+}
+
+function checkpointId(record: FileHistoryCheckpointRecord): string {
+  return `${record.turnId}:${checkpointPhaseOf(record)}`;
+}
+
+function isTracked(tracked: readonly string[], path: string): boolean {
+  return positionIn(foldIndexOf(trackedFoldIndex, tracked, (item) => item), path) !== undefined;
+}
+
+function checkpointPositionOf(
+  checkpoints: readonly FileHistoryCheckpointRecord[],
+  turnId: number,
+  phase: FileHistoryCheckpointPhase,
+): number | undefined {
+  return positionIn(
+    foldIndexOf(checkpointFoldIndex, checkpoints, checkpointId),
+    `${turnId}:${phase}`,
+  );
+}
+
 export const fileHistoryKey = defineState(
   'fileHistory',
   (): FileHistoryState => ({ checkpoints: [], tracked: [] }),
@@ -100,9 +158,8 @@ export const fileHistoryKey = defineState(
   .replayable({ schema: z.custom<FileHistoryState>() })
   .on(FileHistoryCheckpointed, (s, e) => {
     const phase = checkpointPhaseOf(e);
-    const existing = s.checkpoints.find(
-      (c) => c.turnId === e.turnId && checkpointPhaseOf(c) === phase,
-    );
+    const existingIndex = checkpointPositionOf(s.checkpoints, e.turnId, phase);
+    const existing = existingIndex === undefined ? undefined : s.checkpoints[existingIndex];
     if (existing !== undefined) {
       existing.entries = cloneEntries(e.entries);
       return;
@@ -119,10 +176,9 @@ export const fileHistoryKey = defineState(
     }
   })
   .on(FileHistoryTracked, (s, e) => {
-    if (!s.tracked.includes(e.path)) s.tracked.push(e.path);
-    let checkpoint = s.checkpoints.find(
-      (c) => c.turnId === e.turnId && checkpointPhaseOf(c) === 'start',
-    );
+    if (!isTracked(s.tracked, e.path)) s.tracked.push(e.path);
+    const startIndex = checkpointPositionOf(s.checkpoints, e.turnId, 'start');
+    let checkpoint = startIndex === undefined ? undefined : s.checkpoints[startIndex];
     if (checkpoint === undefined) {
       s.checkpoints.push({ turnId: e.turnId, phase: 'start', entries: {} });
       checkpoint = s.checkpoints.at(-1);

@@ -4,21 +4,31 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { DeviceAuthorization } from '@moonshot-ai/kimi-code-oauth';
-import { effectiveModelAlias, log } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  ErrorCodes,
+  isKimiError,
+  log,
+  sameDir,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import type {
   ApprovalRequest,
   ApprovalResponse,
   BackgroundTaskInfo,
+  CompactionStartedEvent,
   CreateSessionOptions,
   KimiHarness,
   PermissionMode,
   PluginCommandDef,
   PromptPart,
+  PromptSubmissionResult,
   Session,
+  SessionSummary,
   SkillSummary,
-  TokenUsage,
+  ThinkingEffort,
   TurnEndedEvent,
   TurnStartedEvent,
+  Unsubscribe,
   WorkspaceTrustInfo,
 } from '@moonshot-ai/kimi-code-sdk';
 import { isTelemetryDisabledByEnv } from '@moonshot-ai/kimi-telemetry';
@@ -28,43 +38,53 @@ import {
   type Component,
   type Focusable,
   getCapabilities,
+  isKittyProtocolActive,
+  Key,
+  matchesKey,
   Spacer,
   TuiAltScreen,
-  TuiMainScreen,
 } from '@moonshot-ai/pi-tui';
-import { resolve } from 'pathe';
 
+import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
+import { signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
+import { TuiModePromptController } from '#/tui/controllers/tui-mode-prompt';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
-import { appendInputHistory, loadInputHistory } from '#/utils/history/input-history';
+import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
+import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
 import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
+import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
+import { isDirectoryAsync, resumeElsewhereHint } from '#/utils/session-directory';
 import { quoteShellArg } from '#/utils/shell-quote';
 import { restoreTerminalModes } from '#/utils/terminal-restore';
 
 import { BannerProvider } from './banner/banner-provider';
+import { resolveBannerAudienceContext, type BannerAudienceContext } from './banner/audience';
 import { readBannerDisplayState, writeBannerDisplayState } from './banner/state';
 import {
-  BUILTIN_SLASH_COMMANDS,
   buildPluginSlashCommands,
   buildSkillSlashCommands,
+  getVisibleBuiltInSlashCommands,
   goalObjectiveLengthWarning,
   isExperimentalFlagEnabled,
   setExperimentalFeatures,
-  sortSlashCommands,
   type KimiSlashCommand,
   type SkillListSession,
 } from './commands';
 import * as slashCommands from './commands/dispatch';
+import { resolveHostUserInput, skillVariantPathsForInput } from './commands/resolve';
+import { applyTranscriptPresentation, runQueuedModelSwitch } from './commands/config';
+import { promptSshPassword } from './commands/prompts';
 import { CacheHintController } from './controllers/cache-hint-controller';
 import { BannerComponent } from './components/chrome/banner';
 import { DeviceCodeBoxComponent } from './components/chrome/device-code-box';
-import { GutterContainer } from './components/chrome/gutter-container';
-import { MoonLoader, type SpinnerStyle } from './components/chrome/moon-loader';
+import type { FooterGitBinding } from './components/chrome/footer';
+import { MoonLoader, type SpinnerLabel, type SpinnerStyle } from './components/chrome/moon-loader';
 import { WelcomeComponent } from './components/chrome/welcome';
 import { pickRandomWorkingTip } from './components/chrome/working-tips';
 import {
@@ -76,13 +96,13 @@ import {
   type ApprovalPreviewBlock,
 } from './components/dialogs/approval-preview';
 import { CompactionComponent } from './components/dialogs/compaction';
-import { HelpPanelComponent } from './components/dialogs/help-panel';
-import { defaultThinkingEffortFor } from './components/dialogs/model-selector';
+import { HelpPanelComponent, keyboardShortcuts } from './components/dialogs/help-panel';
 import { QuestionDialogComponent } from './components/dialogs/question-dialog';
-import { SessionPickerComponent, type SessionRow } from './components/dialogs/session-picker';
+import { SessionPickerComponent, type SessionRow, type SessionsScope } from './components/dialogs/session-picker';
 import { TrustPromptComponent, type TrustPromptChoice } from './components/dialogs/trust-prompt';
 import {
   FileMentionProvider,
+  resolveMentionDirectory,
   type SlashAutocompleteCommand,
 } from './components/editor/file-mention-provider';
 import { AssistantMessageComponent } from './components/messages/assistant-message';
@@ -103,89 +123,145 @@ import {
 import { StepSummaryComponent } from './components/messages/step-summary';
 import { ThinkingComponent } from './components/messages/thinking';
 import { ToolCallComponent } from './components/messages/tool-call';
+import { UserMessageComponent } from './components/messages/user-message';
 import {
-  ReplayTurnBoundaryComponent,
-  UserMessageComponent,
-} from './components/messages/user-message';
-import { ActivityPaneComponent, type ActivityPaneMode } from './components/panes/activity-pane';
-import { QueuePaneComponent } from './components/panes/queue-pane';
-import type { TuiConfig } from './config';
+  ActivityPaneComponent,
+  type ActivityPaneMode,
+  LastTurnSummary,
+} from './components/panes/activity-pane';
 import {
+  removeLegacySurveySetting,
+  resolveFollowUpBehavior,
+  resolveWheelScrollLines,
+  transcriptGroupingActive,
+  type FollowUpDelivery,
+  type TuiConfig,
+  type TuiMode,
+} from './config';
+import {
+  DEFAULT_OAUTH_PROVIDER_NAME,
+  ERROR_STATUS_PREFIX,
   LLM_NOT_SET_MESSAGE,
   MAIN_AGENT_ID,
+  MAX_AUTO_TITLE_ATTEMPTS,
   NO_ACTIVE_SESSION_MESSAGE,
   PRODUCT_NAME,
   SESSION_LIST_PAGE_SIZE,
   SESSIONLESS_STARTUP_NOTICE,
+  SHUTTING_DOWN_HINT,
 } from './constant/kimi-tui';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from './constant/media';
-import { CHROME_GUTTER } from './constant/rendering';
-import { MAX_TERMINAL_TITLE_LENGTH } from './constant/terminal';
+import {
+  DETACH_HINT_TEXT,
+  DOCK_APPROVAL_ROWS,
+  DOCK_QUESTION_ROWS,
+  DOCK_SESSION_PICKER_ROWS,
+} from './constant/rendering';
+import { ENABLE_TERMINAL_FOCUS_REPORTING, MAX_TERMINAL_TITLE_LENGTH } from './constant/terminal';
 import { AuthFlowController } from './controllers/auth-flow';
 import { BtwPanelController } from './controllers/btw-panel';
 import { ClipboardImageHintController } from './controllers/clipboard-image-hint';
 import { EditorKeyboardController } from './controllers/editor-keyboard';
+import { ModelMigrationController } from './controllers/model-migration';
+import {
+  hasResumableTranscriptContent,
+  ProgramResumeController,
+} from './controllers/program-resume';
+import { ProgramStatusController } from './controllers/program-status';
+import { PromptPredictionController } from './controllers/prompt-prediction';
 import { SessionEventHandler } from './controllers/session-event-handler';
+import { showSessionOccupancyPrompt } from './controllers/session-occupancy';
 import { SessionReplayRenderer } from './controllers/session-replay';
 import { StagingLeaseTracker, type StagingLease } from './controllers/staging-leases';
 import { StreamingUIController } from './controllers/streaming-ui';
 import { SurveyController } from './controllers/survey-controller';
 import { TasksBrowserController } from './controllers/tasks-browser';
+import { WorktreeCreationController } from './controllers/worktree-creation';
+import { WorktreeExitController } from './controllers/worktree-exit';
+import { WorktreePanelController } from './controllers/worktree-panel';
 import { installRainbowDance } from './easter-eggs/dance';
+import { revokeCliBusinessMembership } from './utils/business-membership';
 import { adaptPanelResponse } from './reverse-rpc/approval/adapter';
 import { ApprovalController } from './reverse-rpc/approval/controller';
 import { createApprovalRequestHandler } from './reverse-rpc/approval/handler';
 import { registerReverseRPCHandlers } from './reverse-rpc/index';
+import type { ReverseRpcModalOwner } from './reverse-rpc/modal-coordinator';
 import { QuestionController } from './reverse-rpc/question/controller';
 import { createQuestionAskHandler } from './reverse-rpc/question/handler';
 import type { ApprovalPanelData, QuestionPanelData } from './reverse-rpc/types';
-import { currentTheme, getColorPalette, getBuiltInPalette, isBuiltInTheme } from './theme';
+import { currentTheme, getColorPalette, getBuiltInPalette } from './theme';
 import type { ColorToken, ResolvedTheme, ThemeName } from './theme';
-import { createTUIState, type TUIState } from './tui-state';
+import type { TuiModeSwitchResult } from './tui-renderer';
+import { createTUIState, mountFooter, setEditorSlot, type TUIState } from './tui-state';
 import {
   INITIAL_LIVE_PANE,
+  isPromptQueuedMessage,
+  isQueuedCompactionBarrier,
   sumTokenUsage,
   type AppState,
   type InlineSkillActivation,
+  type PreparedSkillActivations,
   type KimiTUIOptions,
   type LivePaneState,
   type LoginProgressSpinnerHandle,
+  type ModelSwitchPersistence,
   type QueuedMessage,
+  type QueuedPromptMessage,
+  type EnvironmentSlotState,
   type SteerInputItem,
+  type SteerOutcome,
   type StepRetryState,
   type TranscriptEntry,
-  type TUIStartupOptions,
-  type TUIStartupState,
+  type WorkLocation,
 } from './types';
-import {
-  hasDispose,
-  hasHiddenContent,
-  isExpandable,
-  isExpandedComponent,
-} from './utils/component-capabilities';
+import { workingLabel } from './utils/activity-label';
+import { hasDispose } from './utils/component-capabilities';
 import { isDeadTerminalError } from './utils/dead-terminal';
 import { formatErrorMessage } from './utils/event-payload';
+import { isGitBashMissingError } from './utils/git-bash-error';
 import { pickForegroundTasks } from './utils/foreground-task';
-import { ImageAttachmentStore, type ImageAttachment } from './utils/image-attachment-store';
+import { findInlineSkillTokens, rebaseInlineSkillActivations } from './utils/inline-skill-tokens';
+import { ImageAttachmentStore, type ImageAttachment, type MediaAttachment } from './utils/image-attachment-store';
 import {
   extractMediaAttachments,
-  originalsDirForSession,
+  omitExpiredVideoFileRefs,
   pendingMediaIngestions,
   refreshExpiringImageFileRefs,
-  resolveOriginalCaptions,
+  resolveSessionOriginalCaptions,
   rewriteMediaPlaceholders,
 } from './utils/image-placeholder';
 import type { ExtractionResult } from './utils/image-placeholder';
 import { installInputLatencyProbe } from './utils/input-latency';
+import {
+  isInTurnUserOrigin,
+  steerEventParts,
+  steerMatchTexts,
+  steerPayloadText,
+  takeDeliveredSteerBatches,
+  type SteerDeliveryBatch,
+} from './utils/steer-delivery';
 import { combineSteerInput } from './utils/steer-input';
 import { startupTrace } from '#/utils/startup-trace';
 import { REPLAY_FETCH_TURN_LIMIT } from './utils/message-replay';
 import { hasPatchChanges } from './utils/object-patch';
-import { beginScreenTakeover, endScreenTakeover, type ScreenTakeover } from './utils/screen-takeover';
+import {
+  beginScreenTakeover,
+  endScreenTakeover,
+  hasActiveScreenTakeover,
+  type ScreenTakeover,
+} from './utils/screen-takeover';
 import { sessionRowsForPicker } from './utils/session-picker-rows';
+import {
+  missingWorkdirNotice,
+  planResume,
+  sessionLocationTags,
+  switchedNotice,
+  type ResumePlan,
+} from './utils/session-location';
+import { isSessionOccupiedError } from './utils/session-lock-errors';
 import { formatStepRetryDetail, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
-import { thinkingEffortFromConfig } from './utils/thinking-config';
+import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
 import { installTerminalFocusTracking } from './utils/terminal-focus';
 import { notifyTerminalOnce } from './utils/terminal-notification';
@@ -193,12 +269,15 @@ import { installTerminalThemeTracking } from './utils/terminal-theme';
 import { detectTmuxKeyboardWarning } from './utils/tmux-keyboard';
 import {
   getTranscriptComponentEntry,
+  getTranscriptComponentTurnId,
   markTranscriptComponent,
+  markTranscriptComponentTurnId,
 } from './utils/transcript-component-metadata';
+import { isTurnBoundaryComponent } from './utils/transcript-turns';
+import { isPinnedToolCallComponent } from './utils/transcript-items';
 import { nextTranscriptId } from './utils/transcript-id';
+import { instant } from './utils/turn-timeline';
 import {
-  expandCutoffIndex,
-  TRANSCRIPT_EXPAND_TURNS,
   TRANSCRIPT_HYSTERESIS,
   TRANSCRIPT_KEEP_RECENT_ASSISTANT,
   TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED,
@@ -220,25 +299,39 @@ export type {
 
 export interface KimiTUIStartupInput {
   readonly cliOptions: CLIOptions;
-  /** Profile name resolved from cliOptions --agent/--agent-file (see resolveAgentProfileSelection). */
   readonly agentProfile?: string;
   readonly additionalDirs?: readonly string[];
   readonly tuiConfig: TuiConfig;
+  readonly resolvedTuiMode?: TuiMode;
+  readonly animationFrameRate?: number;
   readonly version: string;
   readonly workDir: string;
+  readonly projectRoot?: string;
+  readonly isGitRepo?: boolean;
+  readonly worktree?: AppState['worktree'];
   readonly startupNotice?: string;
   readonly migrationPlan?: MigrationPlan | null;
-  /** When true, run only the migration screen, then exit (the `kimi migrate` command). */
   readonly migrateOnly?: boolean;
   readonly telemetryDisabled?: boolean;
+  readonly programResumeToken?: string;
 }
 
 type EffectiveActivityPaneMode = ActivityPaneMode | 'idle' | 'session';
-type LoadingTipKind = 'moon' | 'composing';
+
+type PendingSteerDelivery = SteerDeliveryBatch<TranscriptEntry> & {
+  readonly mediaOnly: boolean;
+  readonly promptId?: string;
+};
+type QueuedSteerRequest = {
+  readonly promptId: string;
+  readonly messages: readonly QueuedMessage[];
+  admitted: boolean;
+};
+type LoadingTipKind = 'moon' | 'braille';
 
 function loadingTipKind(mode: EffectiveActivityPaneMode): LoadingTipKind | undefined {
   if (mode === 'waiting' || mode === 'tool') return 'moon';
-  if (mode === 'composing') return 'composing';
+  if (mode === 'composing' || mode === 'thinking' || mode === 'compacting') return 'braille';
   return undefined;
 }
 
@@ -263,6 +356,9 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
   return {
     model: '',
     workDir: input.workDir,
+    projectRoot: input.projectRoot,
+    isGitRepo: input.isGitRepo,
+    worktree: input.worktree,
     additionalDirs: [...(input.additionalDirs ?? [])],
     sessionId: '',
     permissionMode: startupPermission,
@@ -281,16 +377,22 @@ function createInitialAppState(input: KimiTUIStartupInput): AppState {
     streamingStartTime: 0,
     stepRetry: null,
     theme: input.tuiConfig.theme,
+    tuiMode: input.tuiConfig.tuiMode,
     version: input.version,
     editorCommand: input.tuiConfig.editorCommand,
     disablePasteBurst: input.tuiConfig.disablePasteBurst,
+    copyOnSelect: input.tuiConfig.copyOnSelect,
+    wheelScrollLines: input.tuiConfig.wheelScrollLines,
     renderLatex: input.tuiConfig.renderLatex,
     cacheExpiryHint: input.tuiConfig.cacheExpiryHint,
     disableFeedbackSurvey: input.tuiConfig.disableFeedbackSurvey,
+    autoSessionTitle: input.tuiConfig.autoSessionTitle,
+    followUpBehavior: input.tuiConfig.followUpBehavior,
     notifications: input.tuiConfig.notifications,
     upgrade: input.tuiConfig.upgrade,
     statusLine: input.tuiConfig.statusLine,
     markdown: input.tuiConfig.markdown,
+    transcript: input.tuiConfig.transcript,
     availableModels: {},
     availableProviders: {},
     sessionTitle: null,
@@ -304,31 +406,24 @@ interface SendMessageOptions {
   readonly parts?: readonly PromptPart[];
   readonly imageAttachmentIds?: readonly number[];
   readonly videoAttachmentIds?: readonly number[];
+  readonly mediaSnapshots?: readonly MediaAttachment[];
   readonly hasMedia?: boolean;
-  /**
-   * Lease pre-created at extraction time by `sendNormalUserInput`. Dispatch
-   * reuses it (carrying its exact-binding submission id); enqueueing defers
-   * it — the queue item owns the raw ids and re-leases at dequeue.
-   */
   readonly lease?: StagingLease;
+  readonly occupiedRetry?: boolean;
 }
 
-/** How long the one-shot "moved to background" footer hint stays visible. */
+type EnqueueMessageOptions = SendMessageOptions & {
+  readonly inlineSkillActivations?: readonly InlineSkillActivation[];
+  readonly holdUntilTurnEnds?: boolean;
+};
+
 const DETACH_HINT_DISPLAY_MS = 4_000;
 
-function isUserSubmittedTurnOrigin(origin: TurnStartedEvent['origin'] | undefined): boolean {
-  if (origin === undefined) return false;
-  switch (origin.kind) {
-    case 'user':
-      return true;
-    case 'skill_activation':
-    case 'plugin_command':
-      return origin.trigger === 'user-slash';
-    case 'shell_command':
-      return origin.phase === 'input';
-    default:
-      return false;
-  }
+function transcriptGroupingActiveIn(state: TUIState): boolean {
+  return transcriptGroupingActive({
+    ...state.appState.transcript,
+    fullscreen: state.ui instanceof TuiAltScreen,
+  });
 }
 
 export class KimiTUI {
@@ -336,28 +431,41 @@ export class KimiTUI {
   readonly options: KimiTUIOptions;
   session: Session | undefined;
   state: TUIState;
-  /** In-flight lazy session creation (v2 engine), shared by concurrent first-use triggers. */
+  private hasSessionHistory = false;
   private ensureSessionPromise: Promise<Session | undefined> | null = null;
+  private newSessionPromise: Promise<void> | null = null;
   private readonly cacheHint = new CacheHintController(this);
-  /** Staged prompt media lifecycle (daemon uploads + cache copies) — see StagingLeaseTracker. */
   private readonly staging: StagingLeaseTracker;
+  private readonly steeringQueuedMessages = new Set<QueuedMessage>();
+  private readonly queuedSteerRequests = new Map<string, QueuedSteerRequest>();
+  private readonly pendingPromptEntries = new Set<TranscriptEntry>();
+  private pendingSteerDeliveries: PendingSteerDelivery[] = [];
+  private readonly consumedSteerPromptIds = new Set<string>();
+  private readonly autoTitleAttempts = new Map<string, { attempts: number; done: boolean }>();
   private readonly approvalController = new ApprovalController();
   private readonly questionController = new QuestionController();
   private readonly reverseRpcDisposers: Array<() => void> = [];
+  private surveySettingSubscription: Unsubscribe | undefined;
+  private configDiagnosticsSubscription: Unsubscribe | undefined;
+  private shownConfigWarnings: ReadonlySet<string> | undefined;
+  private experimentalRefreshGeneration = 0;
   private skillCommands: readonly KimiSlashCommand[] = [];
   readonly skillCommandMap = new Map<string, string>();
+  private readonly skillCommandDefaultPaths = new Map<string, string>();
+  private readonly skillVariantPaths = new Map<number, { commandName: string; path: string }>();
   private pluginCommands: readonly KimiSlashCommand[] = [];
   readonly pluginCommandMap = new Map<string, string>();
   private readonly imageStore = new ImageAttachmentStore();
-  // Detected lazily in startBackgroundFdAutocomplete() — detection spawns
-  // `fd --version`, which must not happen before the workspace trust gate:
-  // on Windows a bare command name resolves into the (untrusted) cwd first.
   private fdPath: string | null = null;
   private fdDownloadStarted = false;
   sessionEventUnsubscribe: (() => void) | undefined;
   cancelInFlight: (() => void) | undefined;
+  private promptBeforeTurn: { readonly promptId: string; cancelRequested: boolean } | undefined;
   deferUserMessages = false;
   aborted = false;
+  lastCompactionTrigger: CompactionStartedEvent['trigger'] | undefined;
+  autoCompactionSerial = 0;
+  completedCompactionSerial = 0;
   private terminalFocusTrackingDispose: (() => void) | undefined;
   private terminalThemeTrackingDispose: (() => void) | undefined;
   private clipboardImageHintController: ClipboardImageHintController | undefined;
@@ -369,19 +477,23 @@ export class KimiTUI {
   private readonly migrateOnly: boolean;
   private readonly telemetryDisabled: boolean;
   private startupNotice: string | undefined;
+  private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
+  private resolvedStartupAdditionalDirs?: readonly string[];
   private lastActivityMode: string | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
-  private lastHistoryContent: string | undefined;
-  // Live `!` shell output entries, keyed by commandId so concurrent commands
-  // each update their own card and stale events are dropped. Mutated in place
-  // as `shell.output` events arrive; removed when the command completes.
-  // `taskId` (from `shell.started`) lets ctrl+b detach the exact task.
+  private activityHintTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastHistoryEntry: InputHistoryEntry | undefined;
+  private inputHistoryEntries: InputHistoryEntry[] = [];
+  private inputHistoryRecallIndex = -1;
+  private inputHistoryDraftVariants: Map<number, { commandName: string; path: string }> | undefined;
   private readonly shellOutputStreams = new Map<
     string,
     { entry: TranscriptEntry; component: ShellRunComponent; taskId?: string }
   >();
   readonly streamingUI: StreamingUIController;
+  readonly programStatus: ProgramStatusController;
+  readonly programResume: ProgramResumeController;
   readonly authFlow: AuthFlowController;
   readonly btwPanelController: BtwPanelController;
   readonly sessionEventHandler: SessionEventHandler;
@@ -389,17 +501,19 @@ export class KimiTUI {
   readonly tasksBrowserController: TasksBrowserController;
   readonly surveyController: SurveyController;
   readonly editorKeyboard: EditorKeyboardController;
+  readonly modelMigration: ModelMigrationController;
+  readonly tuiModePrompt: TuiModePromptController;
+  readonly promptPredictionController: PromptPredictionController;
+  readonly worktreeCreation: WorktreeCreationController;
+  readonly worktreePanel: WorktreePanelController;
+  readonly worktreeExit: WorktreeExitController;
+  private editorReplacementOnDisplaced: (() => void) | undefined;
+  private editorReplacementOnReplaced: (() => void) | undefined;
+  private editorReplacementOwner: ReverseRpcModalOwner | undefined;
 
-  /** Timer that auto-clears the one-shot "moved to background" footer hint. */
   private detachHintClearTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // The currently-mounted approval panel, if any. Kept so the full-screen
-  // preview viewer can restore focus to the exact same instance (and its
-  // selection / feedback state) when it closes.
   private activeApprovalPanel: ApprovalPanelComponent | undefined;
-  // Active full-screen approval preview. While set, the previous screen is
-  // stashed in `takeover` (root children in regular mode, the layout root in
-  // fullscreen); closing restores it.
   private approvalPreview:
     | {
         component: ApprovalPreviewViewer;
@@ -410,18 +524,22 @@ export class KimiTUI {
 
   public onExit?: (exitCode?: number) => Promise<void>;
 
-  /** URL opened in the browser just before exit (e.g. by `/web`); printed by onExit. */
   public exitOpenUrl: string | undefined;
 
-  /**
-   * Task that takes over the process after the TUI shuts down, instead of
-   * exiting (`/web` starting a new server: the server keeps this terminal
-   * attached until Ctrl+C). Set via {@link setExitForegroundTask}.
-   */
+  public exitError: string | undefined;
+
   public exitForegroundTask: ((exitCode: number) => Promise<void>) | undefined;
 
-  track(event: string, properties?: Parameters<KimiHarness['track']>[1]): void {
-    this.harness.track(event, properties);
+  track(
+    event: string,
+    properties?: Parameters<KimiHarness['track']>[1],
+    context?: { readonly sessionId?: string },
+  ): void {
+    if (context === undefined) {
+      this.harness.track(event, properties);
+      return;
+    }
+    this.harness.trackWithContext(event, properties, { sessionId: context.sessionId });
   }
 
   constructor(harness: KimiHarness, startupInput: KimiTUIStartupInput) {
@@ -443,6 +561,8 @@ export class KimiTUI {
     });
     const tuiOptions: KimiTUIOptions = {
       initialAppState: createInitialAppState(startupInput),
+      resolvedTuiMode: startupInput.resolvedTuiMode,
+      animationFrameRate: startupInput.animationFrameRate,
       startup: {
         sessionFlag: startupInput.cliOptions.session,
         continueLast: startupInput.cliOptions.continue,
@@ -450,8 +570,17 @@ export class KimiTUI {
         auto: startupInput.cliOptions.auto,
         plan: startupInput.cliOptions.plan,
         model: startupInput.cliOptions.model,
+        additionalDirs: startupInput.additionalDirs,
         agentProfile: startupInput.agentProfile,
         agentFiles: startupInput.cliOptions.agentFiles,
+        environment:
+          startupInput.cliOptions.worktree !== undefined ? 'local' : startupInput.cliOptions.environment,
+        environmentCwd:
+          startupInput.cliOptions.worktree !== undefined ? undefined : startupInput.cliOptions.environmentCwd,
+        worktree:
+          startupInput.cliOptions.worktree === undefined
+            ? undefined
+            : { name: startupInput.cliOptions.worktree, base: startupInput.cliOptions.worktreeBase },
         startupNotice: startupInput.startupNotice,
       },
     };
@@ -461,7 +590,35 @@ export class KimiTUI {
     this.telemetryDisabled = startupInput.telemetryDisabled ?? false;
     this.startupNotice = startupInput.startupNotice;
     this.state = createTUIState(tuiOptions);
+    this.programStatus = new ProgramStatusController(this.state, this.state.terminal);
+    this.programResume = new ProgramResumeController(this.state, this.state.terminal, {
+      token: startupInput.programResumeToken,
+    });
     this.state.footer.setExpandHintProvider(() => this.toolOutputExpandHint());
+    this.state.footer.setGitBinding((state) => this.footerGitBinding(state));
+    this.state.transcriptContainer.setHost({
+      withScrollAnchor: (toggle) => {
+        if (this.state.transcriptView === undefined) {
+          toggle();
+          return;
+        }
+        this.state.transcriptView.withAnchoredScroll(toggle);
+      },
+      withBottomAnchor: (toggle, removedLines) => {
+        if (this.state.transcriptView === undefined) {
+          toggle();
+          return;
+        }
+        this.state.transcriptView.withBottomAnchor(toggle, removedLines);
+      },
+      viewportRows: () => this.state.transcriptView?.viewportRows,
+      track: (event, properties) => {
+        this.track(event, properties);
+      },
+      foldingChanged: () => {
+        this.updateActivityPane();
+      },
+    });
     this.uninstallRainbowDance = installRainbowDance(() => {
       this.state.ui.requestRender();
     });
@@ -482,9 +639,22 @@ export class KimiTUI {
         },
       }),
     );
+    this.surveySettingSubscription = this.harness.onConfigSectionChanged((change) => {
+      if (change.domain === 'disableFeedbackSurvey') {
+        this.setAppState({ disableFeedbackSurvey: change.value === true ? true : undefined });
+        return;
+      }
+      if (change.domain === 'experimental') {
+        void this.refreshExperimentalFeaturesFromConfig();
+      }
+    });
+    this.configDiagnosticsSubscription = this.harness.onConfigDiagnosticsChanged(({ warnings }) => {
+      this.showNewConfigWarnings(warnings);
+    });
     this.streamingUI = new StreamingUIController(this);
+    this.state.transcriptContainer.setTimeline(this.streamingUI.timeline);
     this.authFlow = new AuthFlowController(this);
-    this.btwPanelController = new BtwPanelController(this);
+    this.btwPanelController = new BtwPanelController(this, this.imageStore, this.staging);
     this.sessionEventHandler = new SessionEventHandler(this);
     this.sessionReplay = new SessionReplayRenderer(this);
     this.tasksBrowserController = new TasksBrowserController(this);
@@ -492,19 +662,18 @@ export class KimiTUI {
       accessToken: () => this.harness.auth.getCachedAccessToken(),
       telemetryDisabled: () => isTelemetryDisabledByEnv() || this.telemetryDisabled,
     });
+    this.modelMigration = new ModelMigrationController(this);
+    this.tuiModePrompt = new TuiModePromptController(this);
+    this.promptPredictionController = new PromptPredictionController(this);
+    this.worktreeCreation = new WorktreeCreationController(this);
+    this.worktreePanel = new WorktreePanelController(this);
+    this.worktreeExit = new WorktreeExitController(this);
     this.editorKeyboard = new EditorKeyboardController(this, this.imageStore);
     this.editorKeyboard.install();
-    this.buildLayout();
   }
 
-  // =========================================================================
-  // Autocomplete & Skill Commands
-  // =========================================================================
-
   private getSlashCommands(): readonly KimiSlashCommand[] {
-    const builtins = sortSlashCommands(BUILTIN_SLASH_COMMANDS).filter((command) =>
-      isExperimentalFlagEnabled(command.experimentalFlag),
-    );
+    const builtins = getVisibleBuiltInSlashCommands(this.state.ui.mode);
     return [...builtins, ...this.skillCommands, ...this.pluginCommands];
   }
 
@@ -515,6 +684,10 @@ export class KimiTUI {
         name: cmd.name,
         aliases: cmd.aliases,
         description: cmd.description,
+        skillPath: cmd.skillPath,
+        skillSource: cmd.skillSource,
+        isSkill: cmd.isSkill,
+        workspaceDir: cmd.workspaceDir,
         ...(cmd.argumentHint !== undefined ? { argumentHint: cmd.argumentHint } : {}),
         ...(completer !== undefined
           ? { getArgumentCompletions: (prefix: string) => completer(prefix) }
@@ -522,6 +695,19 @@ export class KimiTUI {
       };
     });
     const skillCommandNames = new Set(this.skillCommandMap.keys());
+    const remoteSuggest =
+      this.environmentIdOf(this.state.appState.environment) === 'local'
+        ? undefined
+        : async (query: string) => {
+            const session = this.session;
+            if (session === undefined) return undefined;
+            const result = await this.harness.suggestFiles(this.state.appState.workDir, {
+              query,
+              sessionId: session.id,
+              followGitignore: false,
+            });
+            return result?.items;
+          };
     const provider = new FileMentionProvider(
       slashCommands,
       this.state.appState.workDir,
@@ -529,6 +715,13 @@ export class KimiTUI {
       this.state.appState.additionalDirs,
       () => this.state.appState.inputMode,
       skillCommandNames,
+      remoteSuggest,
+      ({ commandName, path, start }) => {
+        this.skillVariantPaths.set(start, {
+          commandName: commandName.startsWith('skill:') ? commandName : `skill:${commandName}`,
+          path,
+        });
+      },
     );
     this.state.editor.setAutocompleteProvider(provider);
 
@@ -544,6 +737,25 @@ export class KimiTUI {
     this.state.editor.setSkillCommandNames(skillCommandNames);
   }
 
+  private environmentIdOf(environment: AppState['environment']): string {
+    return (environment ?? this.creationEnvironment)?.environmentId ?? this.options.startup.environment ?? 'local';
+  }
+
+  private footerGitBinding(state: AppState): FooterGitBinding | null {
+    const local = this.environmentIdOf(state.environment) === 'local';
+    const sessionId = state.sessionId === '' ? undefined : state.sessionId;
+    if (sessionId === undefined && !local) return null;
+    const { workDir } = state;
+    return {
+      key: [sessionId ?? '', workDir, local ? 'local' : 'remote'].join('\0'),
+      source: {
+        status: () => this.harness.getGitStatus(workDir, { sessionId }),
+        pullRequest: () => this.harness.getGitPullRequest(workDir, { sessionId }),
+        localWorkDir: local ? workDir : undefined,
+      },
+    };
+  }
+
   refreshSlashCommandAutocomplete(): void {
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
     this.setupAutocomplete();
@@ -551,9 +763,6 @@ export class KimiTUI {
 
   async refreshSkillCommands(session?: SkillListSession): Promise<void> {
     if (session === undefined) {
-      // v2 engine: skills live on the workspace handler, not the session, so
-      // they are available before the first (lazy) session is created — the
-      // workspace catalog is the same merged view a session would serve.
       try {
         const skills = await this.harness.listWorkspaceSkills(this.state.appState.workDir);
         this.applySkillCommands(skills);
@@ -572,18 +781,59 @@ export class KimiTUI {
 
   private applySkillCommands(skills: readonly SkillSummary[]): void {
     const skillCommands = buildSkillSlashCommands(skills);
+    const pathsBySkillName = new Map<string, Set<string>>();
+    for (const command of skillCommands.commands) {
+      const skillName = skillCommands.commandMap.get(command.name);
+      if (skillName === undefined || command.skillPath === undefined) continue;
+      const paths = pathsBySkillName.get(skillName) ?? new Set<string>();
+      paths.add(command.skillPath);
+      pathsBySkillName.set(skillName, paths);
+    }
     this.skillCommands = skillCommands.commands;
     this.skillCommandMap.clear();
     for (const [commandName, skillName] of skillCommands.commandMap) {
       this.skillCommandMap.set(commandName, skillName);
     }
+    this.skillCommandDefaultPaths.clear();
+    for (const [commandName, path] of skillCommands.defaultPaths) {
+      this.skillCommandDefaultPaths.set(commandName, path);
+    }
+    for (const [start, selection] of this.skillVariantPaths) {
+      const skillName = this.skillCommandMap.get(selection.commandName) ??
+        this.skillCommandMap.get(selection.commandName.replace(/^skill:/, ''));
+      if (skillName === undefined || !pathsBySkillName.get(skillName)?.has(selection.path)) {
+        this.skillVariantPaths.delete(start);
+      }
+    }
     this.setupAutocomplete();
+  }
+
+  retainSkillVariantSelection(text: string): void {
+    if (this.skillVariantPaths.size === 0) return;
+    const tokens = findInlineSkillTokens(text, { isKnownSkill: () => true, includeLeading: true });
+    for (const [start, selection] of this.skillVariantPaths) {
+      const token = tokens.find((candidate) => candidate.start === start);
+      const commandName = token?.commandName;
+      if (commandName !== selection.commandName && `skill:${commandName}` !== selection.commandName) {
+        this.skillVariantPaths.delete(start);
+      }
+    }
+  }
+
+  skillVariantPathForCommand(commandName: string, tokenStart: number): string | undefined {
+    const selection = this.skillVariantPaths.get(tokenStart);
+    if (selection?.commandName !== commandName && selection?.commandName !== `skill:${commandName}`) return undefined;
+    return selection.path;
+  }
+
+  defaultSkillPathForCommand(commandName: string): string | undefined {
+    const normalized = commandName.toLowerCase();
+    return this.skillCommandDefaultPaths.get(commandName) ?? this.skillCommandDefaultPaths.get(normalized) ??
+      this.skillCommandDefaultPaths.get(`skill:${normalized}`);
   }
 
   async refreshPluginCommands(session?: Session): Promise<void> {
     if (session === undefined) {
-      // v2 engine: the enabled plugin commands are an app-global live view,
-      // available before the first (lazy) session is created.
       try {
         const defs = await this.harness.listPluginCommands();
         this.applyPluginCommands(defs);
@@ -610,59 +860,69 @@ export class KimiTUI {
     this.setupAutocomplete();
   }
 
-  // =========================================================================
-  // Lifecycle
-  // =========================================================================
-
   async start(): Promise<void> {
     startupTrace('tui:start');
-    // Signal handlers must be installed before raw mode to avoid EIO loops.
     this.registerSignalHandlers();
-    // Outer try rolls back signal listeners on startup failure.
+    const releaseResume = this.programResume.hold();
+    let trustPromptStartedLoop = false;
     try {
-      // The workspace trust gate must run before anything else in startup —
-      // including the migration branch: a workspace that needs migration is
-      // not implicitly trusted, and later startup steps spawn child processes.
       startupTrace('trustPrompt:begin');
-      const trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
+      await this.locateStartupSession();
+      trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
       startupTrace('trustPrompt:end');
 
       if (this.migrationPlan !== null) {
-        // Migration needs the event loop running first (pi-tui component).
-        // When the trust prompt already started it, starting it again would
-        // re-run pi-tui's terminal.start() — stacking a second Kitty
-        // keyboard-protocol push and duplicate stdin listeners.
         if (!trustPromptStartedLoop) this.startEventLoop();
         try {
           const migrationResult = await this.runMigrationScreen(this.migrationPlan);
           if (this.migrateOnly) {
             const failed = migrationResult.decision === 'now' && migrationResult.migrated === false;
             this.disposeTerminalTracking();
+            this.programResume.clearForExit();
             this.state.ui.stop();
             await this.onExit?.(failed ? 1 : 0);
             return;
           }
-          const shouldReplayHistory = await this.initMainTui();
+          const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
+          const shouldReplayHistory = await this.initMainTui().then(
+            (result) => {
+              startupSpinner.dismiss();
+              return result;
+            },
+            (error: unknown) => {
+              startupSpinner.stop({ ok: false, label: 'Startup failed.' });
+              throw error;
+            },
+          );
           this.startBackgroundFdAutocomplete();
           await this.finishStartup(shouldReplayHistory);
         } catch (error) {
-          this.disposeTerminalTracking();
-          this.state.ui.stop();
+          if (!trustPromptStartedLoop) {
+            this.disposeTerminalTracking();
+            this.state.ui.stop();
+          }
           throw error;
         }
         return;
       }
 
       startupTrace('initMainTui:begin');
-      const shouldReplayHistory = await this.initMainTui();
-      startupTrace('initMainTui:end');
-      // Debug-only input→render latency overlay (KIMI_TUI_INPUT_LATENCY=1).
-      if (process.env['KIMI_TUI_INPUT_LATENCY']) installInputLatencyProbe(this.state.ui);
-      // When the trust prompt already started the event loop, starting it
-      // again would re-run pi-tui's terminal.start() — stacking a second
-      // Kitty keyboard-protocol push (leaking CSI-u mode past exit) and
-      // duplicate stdin listeners.
       if (!trustPromptStartedLoop) this.startEventLoop();
+      const startupSpinner = this.showProgressSpinner(this.startupProgressLabel());
+      let shouldReplayHistory: boolean;
+      try {
+        shouldReplayHistory = await this.initMainTui();
+      } catch (error) {
+        startupSpinner.stop({ ok: false, label: 'Startup failed.' });
+        if (!trustPromptStartedLoop) {
+          this.disposeTerminalTracking();
+          this.state.ui.stop();
+        }
+        throw error;
+      }
+      startupSpinner.dismiss();
+      startupTrace('initMainTui:end');
+      if (process.env['KIMI_TUI_INPUT_LATENCY']) installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
       try {
         this.startBackgroundFdAutocomplete();
@@ -670,13 +930,22 @@ export class KimiTUI {
         await this.finishStartup(shouldReplayHistory);
         startupTrace('finishStartup:end');
       } catch (error) {
-        this.disposeTerminalTracking();
-        this.state.ui.stop();
+        if (!trustPromptStartedLoop) {
+          this.disposeTerminalTracking();
+          this.state.ui.stop();
+        }
         throw error;
       }
     } catch (error) {
+      this.programResume.preserveForSignal();
+      if (trustPromptStartedLoop) {
+        this.disposeTerminalTracking();
+        this.state.ui.stop();
+      }
       this.unregisterSignalHandlers();
       throw error;
+    } finally {
+      releaseResume();
     }
   }
 
@@ -684,9 +953,14 @@ export class KimiTUI {
     const provider = new BannerProvider(this.state.appState.version);
     const displayState = await readBannerDisplayState();
     const now = new Date();
+    const audience = this.harness.auth.getCachedAccessToken().then(
+      (accessToken) => resolveBannerAudienceContext(accessToken),
+      (): BannerAudienceContext => ({ login: 'unknown' }),
+    );
     const banner = await provider.load({
       state: displayState,
       now,
+      audience,
     });
     this.state.appState.banner = banner;
     if (banner === null) return;
@@ -703,9 +977,7 @@ export class KimiTUI {
           [banner.key]: { lastShownAt: now.toISOString() },
         },
       });
-    } catch {
-      // Best-effort: banner display state should never block startup.
-    }
+    } catch {}
   }
 
   private renderBanner(): void {
@@ -720,9 +992,9 @@ export class KimiTUI {
     );
     const banner = new BannerComponent(this.state.appState.banner);
     if (welcomeIndex >= 0) {
-      this.state.transcriptContainer.children.splice(welcomeIndex + 1, 0, banner);
+      this.state.transcriptContainer.insertChild(welcomeIndex + 1, banner);
     } else {
-      this.state.transcriptContainer.children.unshift(banner);
+      this.state.transcriptContainer.insertChild(0, banner);
     }
     this.state.transcriptContainer.invalidate();
   }
@@ -730,27 +1002,61 @@ export class KimiTUI {
   private async initMainTui(): Promise<boolean> {
     const shouldReplayHistory = await this.init();
 
-    // Mount only after init() succeeds; see mountFooter().
-    this.mountFooter();
+    if (this.session === undefined) {
+      const workDir = this.state.appState.workDir;
+      const pendingAdditionalDirs = this.state.appState.additionalDirs;
+      const workspaceAdditionalDirs = await this.harness
+        .getWorkspaceAdditionalDirs(workDir)
+        .catch((error: unknown) => {
+          if (!isGitBashMissingError(error)) throw error;
+          this.appendStartupNotice(
+            `Additional workspace directories could not be loaded: ${formatErrorMessage(error)}`,
+          );
+          return [];
+        });
+      this.setAppState({
+        additionalDirs: [
+          ...new Set(
+            [...workspaceAdditionalDirs, ...pendingAdditionalDirs].map((dir) =>
+              resolveMentionDirectory(workDir, dir),
+            ),
+          ),
+        ],
+      });
+    }
+
+    mountFooter(this.state);
     this.renderWelcome();
     void this.loadBanner();
+    void this.authFlow.refreshManagedWorkspaceInBackground();
     this.setupAutocomplete();
     void this.loadPersistedInputHistory();
-    this.state.editorContainer.clear();
-    this.state.editorContainer.addChild(this.state.editor);
+    setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
     this.applyRecommendedEffortInBackground();
+    this.refreshModelSwitchConfirmConfigInBackground();
     return shouldReplayHistory;
   }
 
   private startEventLoop(): void {
-    // Dispose any previous focus/clipboard/theme tracking so re-entering the
-    // event loop (e.g. a future TUI reconnect) can't stack duplicate listeners.
     this.disposeTerminalTracking();
     this.state.ui.start();
+    this.programStatus.refresh();
     this.startClipboardImageHintController();
-    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state);
+    this.terminalFocusTrackingDispose = installTerminalFocusTracking(this.state, () => {
+      this.programStatus.acknowledgeResults();
+    });
     this.refreshTerminalThemeTracking();
+  }
+
+  private startupProgressLabel(): string {
+    const { startup } = this.options;
+    if (startup.sessionFlag !== undefined || startup.continueLast) return 'Restoring session…';
+    const environmentId = this.creationEnvironment?.environmentId ?? startup.environment;
+    if (environmentId !== undefined && environmentId !== 'local') {
+      return `Connecting to ${environmentId}…`;
+    }
+    return 'Preparing Kimi Code…';
   }
 
   private startClipboardImageHintController(): void {
@@ -781,9 +1087,7 @@ export class KimiTUI {
         this.fdPath = fdPath;
         this.setupAutocomplete();
       })
-      .catch(() => {
-        // Best-effort background bootstrap: autocomplete keeps using the filesystem fallback.
-      });
+      .catch(() => {});
   }
 
   private applyRecommendedEffortInBackground(): void {
@@ -802,19 +1106,65 @@ export class KimiTUI {
     });
   }
 
+  private refreshModelSwitchConfirmConfigInBackground(): void {
+    void (async () => {
+      try {
+        await refreshModelSwitchConfirmConfig({
+          accessToken: await this.harness.auth.getCachedAccessToken(),
+        });
+      } catch {}
+    })();
+  }
+
   private async refreshProviderModelsInBackground(): Promise<void> {
     try {
       const result = await this.authFlow.refreshProviderModels();
       for (const c of result.changed) {
         if (c.added <= 0) continue;
-        this.showStatus(`${c.providerName} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
+        this.showStatus(`${c.provider_name} · +${String(c.added)} model${c.added > 1 ? 's' : ''}.`);
       }
+      let membershipRevoked = false;
       for (const f of result.failed) {
+        if (
+          f.provider === DEFAULT_OAUTH_PROVIDER_NAME &&
+          f.reason === BUSINESS_MEMBERSHIP_REVOKED_MESSAGE
+        ) {
+          const message = revokeCliBusinessMembership(this);
+          this.showError(message);
+          membershipRevoked = true;
+          continue;
+        }
         this.showStatus(`Skipped refreshing ${f.provider}: ${f.reason}`, 'warning');
       }
-    } catch {
-      // Best-effort: startup must not crash on background refresh failures.
-    }
+      if (membershipRevoked) {
+        await this.authFlow.waitForRevocationLogout();
+      }
+      if (result.retired_default !== undefined) {
+        await this.modelMigration.retire(result.retired_default);
+      }
+    } catch {}
+  }
+
+  private async migrateLegacySurveySetting(): Promise<void> {
+    const legacyValue = this.state.appState.disableFeedbackSurvey;
+    try {
+      const outcome = await migrateLegacySurveySetting({
+        legacyValue,
+        getConfig: () => this.harness.getConfig(),
+        setConfig: (patch) => this.harness.setConfig(patch),
+        dropLegacy: removeLegacySurveySetting,
+        warn: (message) => {
+          this.showStatus(message, 'warning');
+        },
+      });
+      this.setAppState({ disableFeedbackSurvey: outcome.value });
+      if (outcome.action === undefined) return;
+      this.track('survey_setting_migration', {
+        legacy: legacyValue,
+        configured: outcome.configured ?? 'absent',
+        action: outcome.action,
+      });
+    } catch {}
   }
 
   private async finishStartup(shouldReplayHistory: boolean): Promise<void> {
@@ -823,24 +1173,33 @@ export class KimiTUI {
       this.startupNotice = undefined;
     }
     void this.showTmuxKeyboardWarningIfNeeded();
-    // Config diagnostics (deprecated keys/env vars, invalid sections) in
-    // warning yellow at boot; `run-prompt`/`run-v2-print` print them to
-    // stderr for non-interactive runs.
+    void this.migrateLegacySurveySetting();
     void this.showConfigWarningsIfAny();
     if (this.state.startupState === 'picker') {
-      void this.bootstrapFromPicker();
+      await this.bootstrapFromPicker();
+      void this.tuiModePrompt.run();
+      void this.backgroundRefreshPromise?.then(() => {
+        this.modelMigration.request();
+      });
       return;
     }
     if (shouldReplayHistory) {
       await this.sessionReplay.hydrateFromReplay(this.requireSession());
       this.applyStartupPermissionAndPlanToAppState();
     }
-    const resumeState = this.session?.getResumeState();
-    if (resumeState?.warning !== undefined) {
-      this.showStatus(`Warning: ${resumeState.warning}`, 'warning');
+    if (this.startupResume?.plan.kind === 'switch') {
+      this.showStatus(switchedNotice(this.startupResume.plan.location.cwd));
+      if (this.startupResume.plan.missing) {
+        this.showStatus(missingWorkdirNotice(this.startupResume.plan.location.cwd), 'warning');
+      }
+    } else if (this.startupResume?.plan.kind === 'here' && this.startupResume.plan.missing) {
+      this.showStatus(missingWorkdirNotice(this.startupResume.target.workDir), 'warning');
     }
+    this.startupResume = undefined;
+    this.applyResumedSessionState(this.session);
     if (this.session !== undefined) {
       this.sessionEventHandler.startSubscription();
+      void this.refreshEnvironmentSlot(this.session);
       void this.showSessionWarnings(this.session);
     }
     if (shouldReplayHistory) {
@@ -852,6 +1211,21 @@ export class KimiTUI {
     }
     void this.refreshSkillCommands(this.session);
     void this.refreshPluginCommands(this.session);
+    void this.backgroundRefreshPromise?.then(() => {
+      this.modelMigration.request();
+    });
+    if (this.options.startup.worktree !== undefined) {
+      this.track('worktree_entry_selected', {
+        source: 'cli_flag',
+        available:
+          this.state.appState.isGitRepo === true &&
+          this.environmentIdOf(this.state.appState.environment) === 'local',
+      });
+      void this.worktreeCreation.run(this.options.startup.worktree, {
+        enter: (location) => this.startSessionAt(location),
+      });
+    }
+    void this.tuiModePrompt.run();
   }
 
   private async showSessionWarnings(session: Session): Promise<void> {
@@ -862,9 +1236,7 @@ export class KimiTUI {
         const severity = warning.severity === 'error' ? 'error' : 'warning';
         this.showStatus(`Warning: ${warning.message}`, severity);
       }
-    } catch {
-      // Best-effort: startup must not block on warning retrieval.
-    }
+    } catch {}
   }
 
   private async showTmuxKeyboardWarningIfNeeded(): Promise<void> {
@@ -873,9 +1245,77 @@ export class KimiTUI {
     this.showStatus(warning, 'warning');
   }
 
+  private async refreshExperimentalFeaturesFromConfig(): Promise<void> {
+    if (typeof this.harness.getExperimentalFeatures !== 'function') return;
+    const generation = ++this.experimentalRefreshGeneration;
+    try {
+      const features = await this.harness.getExperimentalFeatures();
+      if (this.aborted || generation < this.experimentalRefreshGeneration) return;
+      setExperimentalFeatures(features);
+      this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
+      this.refreshSlashCommandAutocomplete();
+      if (isExperimentalFlagEnabled('prompt_prediction')) {
+        this.promptPredictionController?.handleLoopIdle();
+      } else {
+        this.promptPredictionController?.reset();
+      }
+      this.state.ui.requestRender();
+    } catch {}
+  }
+
+  private async locateStartupSession(): Promise<void> {
+    const id = this.options.startup.sessionFlag;
+    if (id === undefined || id === '') return;
+    const [target] = await this.harness.listSessions({ sessionId: id });
+    if (target !== undefined) await this.planStartupResume(target);
+  }
+
+  private resolveStartupPathsForLocationChange(launchDir: string): void {
+    const additionalDirs = resolveAdditionalDirs(
+      this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs,
+      launchDir,
+    );
+    if (additionalDirs !== undefined) this.resolvedStartupAdditionalDirs = additionalDirs;
+    const agentFiles =
+      this.state.appState.agentFiles !== undefined && this.state.appState.agentFiles.length > 0
+        ? resolveLaunchPaths({ agentFiles: [...this.state.appState.agentFiles], skillsDirs: [] }, launchDir)
+            .agentFiles
+        : undefined;
+    if (additionalDirs !== undefined || agentFiles !== undefined) {
+      this.setAppState({
+        ...(additionalDirs === undefined ? {} : { additionalDirs }),
+        ...(agentFiles === undefined ? {} : { agentFiles }),
+      });
+    }
+  }
+
+  private async planStartupResume(target: SessionSummary): Promise<void> {
+    const launchDir = this.state.appState.workDir;
+    const plan = await planResume(this.harness, target, this.state.appState);
+    this.startupResume = { target, plan };
+    if (plan.kind === 'switch') {
+      this.resolveStartupPathsForLocationChange(launchDir);
+      this.setAppState({
+        workDir: plan.location.cwd,
+        projectRoot: plan.location.projectRoot,
+        isGitRepo: plan.location.isGitRepo,
+        worktree: plan.location.worktree,
+      });
+    }
+  }
+
   private async init(): Promise<boolean> {
+    ++this.experimentalRefreshGeneration;
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
+    applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
+    if (this.state.ui instanceof TuiAltScreen) {
+      this.track('transcript_display_settings', {
+        tool_call_density: this.state.appState.transcript.toolCallDensity,
+        thinking: this.state.appState.transcript.thinking,
+        source: 'startup',
+      });
+    }
     await this.authFlow.refreshAvailableModels();
     this.backgroundRefreshPromise = this.refreshProviderModelsInBackground();
 
@@ -889,13 +1329,13 @@ export class KimiTUI {
       model: startup.model,
       permission: startup.auto ? 'auto' : startup.yolo ? 'yolo' : undefined,
       planMode: startup.plan ? true : undefined,
-      // --agent/--agent-file bind the startup session only; sessions created
-      // later in this process fall back to the default profile.
       agentProfile: startup.agentProfile,
       agentFiles: startup.agentFiles?.length ? [...startup.agentFiles] : undefined,
     };
-    if (this.state.appState.additionalDirs.length > 0) {
-      createSessionOptions.additionalDirs = [...this.state.appState.additionalDirs];
+    const startupAdditionalDirs =
+      this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [];
+    if (startupAdditionalDirs.length > 0) {
+      createSessionOptions.additionalDirs = [...startupAdditionalDirs];
     }
 
     try {
@@ -906,26 +1346,22 @@ export class KimiTUI {
         }
 
         if (startup.sessionFlag !== undefined) {
-          const sessions = await this.harness.listSessions({
-            sessionId: startup.sessionFlag,
-            workDir,
-          });
+          const sessions =
+            this.startupResume === undefined
+              ? await this.harness.listSessions({ sessionId: startup.sessionFlag })
+              : [this.startupResume.target];
           const target = sessions[0];
           if (target === undefined) {
             throw new Error(`Session "${startup.sessionFlag}" not found.`);
           }
-          if (resolve(target.workDir) !== resolve(workDir)) {
+          if (
+            this.startupResume?.plan.kind === 'other-project' ||
+            (this.startupResume === undefined && !sameDir(target.workDir, workDir))
+          ) {
             this.state.ui.stop();
-            process.stderr.write(
-              `${currentTheme.fg(
-                'warning',
-                `Session "${startup.sessionFlag}" was created under a different directory.\n` +
-                  `  cd "${target.workDir}" && kimi -r ${startup.sessionFlag}`,
-              )}\n\n`,
-            );
-            throw new Error(
-              `Session "${startup.sessionFlag}" was created under a different directory.`,
-            );
+            const hint = resumeElsewhereHint(startup.sessionFlag, target.workDir);
+            process.stderr.write(`${currentTheme.fg('warning', `${hint.summary}\n${hint.detail}`)}\n\n`);
+            throw new Error(hint.summary);
           }
           session = await this.harness.resumeSession({
             id: startup.sessionFlag,
@@ -934,11 +1370,10 @@ export class KimiTUI {
           });
           shouldReplayHistory = true;
         } else {
-          // Only the most recent session matters here — fetch a one-item page
-          // instead of materializing the whole listing.
           const page = await this.harness.listSessionsPage({ workDir, limit: 1 });
           const target = page.items[0];
           if (target !== undefined) {
+            await this.planStartupResume(target);
             session = await this.harness.resumeSession({
               id: target.id,
               additionalDirs: createSessionOptions.additionalDirs,
@@ -954,18 +1389,21 @@ export class KimiTUI {
           }
         }
       } else {
-        // Lazy session creation (v2 engine): start session-less and create the
-        // session on the first message. Startup flags are carried in appState
-        // and applied when that session is created; until then the footer
-        // shows the config defaults the engine would apply at createSession
-        // time (model, permission, plan mode, thinking effort, context cap).
         await this.hydrateLazyConfigDefaults();
-        this.appendStartupNotice(SESSIONLESS_STARTUP_NOTICE);
+        if (this.creationEnvironment?.environmentId !== undefined && this.creationEnvironment.environmentId !== 'local') {
+          void this.ensureSession();
+        } else {
+          this.appendStartupNotice(SESSIONLESS_STARTUP_NOTICE);
+        }
       }
       if (session !== undefined && shouldReplayHistory) {
         await this.applyStartupModesToResumedSession(session);
         if (startup.model !== undefined) {
-          await session.setModel(startup.model);
+          try {
+            await session.setModel(startup.model);
+          } catch (error) {
+            this.showError(formatErrorMessage(error));
+          }
         }
       }
     } catch (error) {
@@ -975,7 +1413,10 @@ export class KimiTUI {
     }
 
     if (session !== undefined) {
-      await this.setSession(session);
+      await this.setSession(
+        session,
+        shouldReplayHistory ? session.getResumeState()?.agents[MAIN_AGENT_ID]?.userTurnCount : 0,
+      );
       await this.syncRuntimeState(session);
     }
     this.applyStartupPermissionAndPlanToAppState();
@@ -983,15 +1424,20 @@ export class KimiTUI {
     return shouldReplayHistory;
   }
 
+  requestExit(): Promise<void> {
+    return this.worktreeExit.exit();
+  }
+
   async stop(exitCode?: number): Promise<void> {
     if (this.isShuttingDown) return;
     this.isShuttingDown = true;
-    this.unregisterSignalHandlers();
+    this.programResume.clearForExit();
     this.aborted = true;
-    // Give the startup provider-model refresh a brief chance to finish before
-    // the harness closes (and the process exits): its config writes are each
-    // atomic, so draining can only ever leave a complete file behind. Bounded
-    // so a slow network never delays the exit.
+    const removeForceExitListener = this.state.ui.addInputListener((data) => {
+      if (!matchesKey(data, Key.ctrl('c'))) return undefined;
+      this.forceExitDuringShutdown();
+      return { consume: true };
+    });
     if (this.backgroundRefreshPromise !== undefined) {
       await Promise.race([
         this.backgroundRefreshPromise,
@@ -999,83 +1445,133 @@ export class KimiTUI {
       ]);
     }
     this.streamingUI.discardPending();
-    // Stop background polling, streaming intervals, and per-component timers
-    // before tearing the UI down, so they can't keep firing requestRender after
-    // stop() returns (or leak when stop() runs without process.exit).
     this.tasksBrowserController.close();
     this.btwPanelController.clear();
     this.stopActivitySpinner();
-    this.streamingUI.disposeActiveCompactionBlock();
+    this.streamingUI.clearActiveCompaction();
     this.streamingUI.resetToolUi();
     this.disposeTranscriptChildren();
+    this.promptPredictionController.dispose();
+    this.worktreeCreation.dispose();
     this.editorKeyboard.dispose();
     this.surveyController.dispose();
+    this.surveySettingSubscription?.();
+    this.surveySettingSubscription = undefined;
+    this.configDiagnosticsSubscription?.();
+    this.configDiagnosticsSubscription = undefined;
     this.state.footer.dispose();
+    this.disposeEditorReplacement();
     for (const dispose of this.reverseRpcDisposers) {
       dispose();
     }
     this.reverseRpcDisposers.length = 0;
     this.disposeTerminalTracking();
-    // Restore the terminal even if closing the session / harness throws — a
-    // SIGTERM during a network or MCP shutdown must not leave the user stuck in
-    // raw mode with a hidden cursor.
+    this.setShutdownHint(SHUTTING_DOWN_HINT);
     try {
       await this.closeSession('shutting down');
       this.clearQueuedMessages();
       this.staging.releaseAll();
       this.staging.deleteStaged(this.imageStore.clear());
       await this.staging.drain();
+      const panelDeleteLabel = this.worktreePanel.pendingDeleteLabel;
+      if (panelDeleteLabel !== undefined) {
+        this.setShutdownHint(`${panelDeleteLabel} (Ctrl+C to force quit)`);
+      }
+      await this.worktreePanel.waitForPendingDeletes();
+      const exitDeleteName = this.worktreeExit.pendingDeleteName;
+      if (exitDeleteName !== undefined) {
+        this.setShutdownHint(`Deleting worktree ${exitDeleteName}… (Ctrl+C to force quit)`);
+      }
+      await this.worktreeExit.finishShutdown();
+      if (panelDeleteLabel !== undefined || exitDeleteName !== undefined) {
+        this.setShutdownHint('Shutting down…');
+      }
       await this.harness.close();
     } finally {
+      this.state.footer.setTransientHint(null);
+      removeForceExitListener();
       this.sessionEventHandler.stopAllMcpServerStatusSpinners();
       this.sessionEventHandler.clearStepRetryAttemptTimer();
       this.uninstallRainbowDance();
       try {
         await this.state.terminal.drainInput();
-      } catch {
-        // best effort — the terminal may already be dead (SIGHUP / EIO).
-      }
+      } catch {}
       try {
         this.stopUiForExit();
-      } catch {
-        // best effort terminal restore.
-      }
+      } catch {}
+      this.unregisterSignalHandlers();
     }
     if (this.onExit) {
       await this.onExit(exitCode);
     }
   }
 
-  // SIGHUP / dead-terminal EIO → emergencyTerminalExit (no cleanup, avoids
-  // EIO write-loop that can pin a CPU core). SIGTERM → normal stop().
+  private setShutdownHint(hint: string): void {
+    this.state.footer.setTransientHint(hint, { spinning: true });
+    this.state.ui.requestRender();
+  }
+
+  private forceExitDuringShutdown(): void {
+    this.state.footer.setTransientHint(null);
+    this.programResume.clearForExit({ force: true });
+    try {
+      this.stopUiForExit();
+    } catch {
+      restoreTerminalModes();
+    }
+    this.unregisterSignalHandlers();
+    if (this.onExit) {
+      void this.onExit(130);
+    } else {
+      process.exit(130);
+    }
+  }
+
   private registerSignalHandlers(): void {
     this.unregisterSignalHandlers();
 
-    const signals: NodeJS.Signals[] = ['SIGTERM'];
+    const signals: NodeJS.Signals[] = ['SIGTERM', 'SIGINT'];
     if (process.platform !== 'win32') {
       signals.push('SIGHUP');
     }
 
     for (const signal of signals) {
+      const exitCode = signalExitCode(signal);
       const handler = (): void => {
-        if (signal === 'SIGHUP') {
-          this.emergencyTerminalExit();
+        if (this.isShuttingDown) {
+          this.emergencyTerminalExit(exitCode);
           return;
         }
-        // Registering a SIGTERM listener disables Node's default exit(143),
-        // so we must reinstate it after stop() or on failure.
-        this.stop(143).then(
+        if (signal === 'SIGINT' && this.state.externalEditorRunning) return;
+        this.programResume.preserveForSignal();
+        if (signal === 'SIGHUP') {
+          this.emergencyTerminalExit(exitCode);
+          return;
+        }
+        this.stop(exitCode).then(
           () => {
-            process.exit(143);
+            process.exit(exitCode);
           },
           () => {
-            this.emergencyTerminalExit(143);
+            this.emergencyTerminalExit(exitCode);
           },
         );
       };
       process.prependListener(signal, handler);
       this.signalCleanupHandlers.push(() => {
         process.off(signal, handler);
+      });
+    }
+
+    if (process.platform !== 'win32') {
+      const sigcontHandler = (): void => {
+        if (!this.state.externalEditorRunning && !this.isShuttingDown) {
+          this.programResume.republish();
+        }
+      };
+      process.prependListener('SIGCONT', sigcontHandler);
+      this.signalCleanupHandlers.push(() => {
+        process.off('SIGCONT', sigcontHandler);
       });
     }
 
@@ -1100,13 +1596,9 @@ export class KimiTUI {
     for (const cleanup of handlers) cleanup();
   }
 
-  // Exit codes follow POSIX 128+signum: 129 = SIGHUP, 143 = SIGTERM.
   private emergencyTerminalExit(exitCode = 129): never {
     this.isShuttingDown = true;
     this.unregisterSignalHandlers();
-    // Best-effort terminal restore: stop() may not have run (SIGHUP) or may
-    // have thrown (SIGTERM cleanup failure), so recover raw mode / cursor /
-    // bracketed paste before exiting instead of leaving the user's shell broken.
     restoreTerminalModes();
     process.exit(exitCode);
   }
@@ -1119,73 +1611,56 @@ export class KimiTUI {
     this.terminalFocusTrackingDispose = undefined;
   }
 
-  private buildLayout(): void {
-    const { ui } = this.state;
-    // Fullscreen mounts its layout root (transcript ScrollView + bottom dock)
-    // in createTUIState; the root children list stays empty there.
-    if (ui instanceof TuiAltScreen) return;
-    ui.clear();
-    ui.addChild(this.state.transcriptContainer);
-    ui.addChild(this.state.activityContainer);
-    ui.addChild(this.state.todoPanelContainer);
-    ui.addChild(this.state.notifyPanelContainer);
-    ui.addChild(this.state.queueContainer);
-    ui.addChild(this.state.btwPanelContainer);
-    ui.addChild(this.state.surveyContainer);
-    ui.addChild(this.state.editorContainer);
-    // Footer is mounted later (mountFooter), not here.
-  }
-
-  // Footer is the only chrome with content before a session is ready, so
-  // mounting it at construction lets a stray pre-start render leak it to the
-  // terminal — e.g. above the error when resuming a missing session. Mount it
-  // only once init() succeeds. FooterComponent isn't a Container, so wrap it to
-  // pick up the same outer gutter as the panels above.
-  private mountFooter(): void {
-    const footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-    footerWrap.addChild(this.state.footer);
-    const dock = this.state.dockContainer;
-    if (dock !== undefined) {
-      // Dock sizing contract: the footer may shrink to 1 row under extreme
-      // height pressure, but never disappears (see createTUIState).
-      dock.addChild(footerWrap, { shrink: 1, minSize: 1 });
-      return;
+  switchTuiMode(mode: TuiMode): TuiModeSwitchResult {
+    if (this.isShuttingDown) {
+      return { status: 'blocked', reason: 'shutting-down' };
     }
-    this.state.ui.addChild(footerWrap);
+    if (this.state.rendererSession.isSwitching) {
+      return { status: 'blocked', reason: 'switching' };
+    }
+    if (mode === this.state.ui.mode) {
+      return { status: 'unchanged', mode };
+    }
+    if (this.state.externalEditorRunning) {
+      return { status: 'blocked', reason: 'external-editor' };
+    }
+    if (hasActiveScreenTakeover(this.state.ui)) {
+      return { status: 'blocked', reason: 'screen-takeover' };
+    }
+    if (this.state.editorReplacementMounted || this.state.activeDialog !== null) {
+      return { status: 'blocked', reason: 'editor-replacement' };
+    }
+    const result = this.state.rendererSession.switchMode(mode, {
+      copyOnSelect: this.state.appState.copyOnSelect !== false,
+      wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
+      onBeforeStart: () => {
+        this.remountLayout();
+        this.editorKeyboard.resetSelectionCopyState();
+      },
+    });
+    if (result.status === 'switched') {
+      if (result.from === 'fullscreen' && this.terminalFocusTrackingDispose !== undefined) {
+        this.state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+      }
+      this.setupAutocomplete();
+      this.state.terminalState.progressActive = false;
+      this.updateActivityPane();
+    }
+    return result;
   }
 
-  // Fullscreen exit: leave the alternate screen with the frame preserved,
-  // then replay the transcript through a main-screen renderer so native
-  // scrollback ends up with the same inline layout a regular session would
-  // have produced (pi's "transcript" exit form).
+  private remountLayout(): void {
+    this.state.layoutShell.mount(this.state);
+    applyTranscriptPresentation(this);
+    this.state.transcriptContainer.invalidate();
+    this.updateQueueDisplay();
+  }
+
   private stopUiForExit(): void {
-    const ui = this.state.ui;
-    if (!(ui instanceof TuiAltScreen)) {
-      ui.stop();
-      return;
-    }
-    ui.stop({ preserveScreen: true });
-    const main = new TuiMainScreen(ui.terminal);
-    main.addChild(this.state.transcriptContainer);
-    main.addChild(this.state.activityContainer);
-    main.addChild(this.state.todoPanelContainer);
-    main.addChild(this.state.notifyPanelContainer);
-    main.addChild(this.state.queueContainer);
-    main.addChild(this.state.btwPanelContainer);
-    main.addChild(this.state.surveyContainer);
-    main.addChild(this.state.editorContainer);
-    const footerWrap = new GutterContainer(CHROME_GUTTER, CHROME_GUTTER);
-    footerWrap.addChild(this.state.footer);
-    main.addChild(footerWrap);
-    // First paint of a main-screen renderer writes every line sequentially,
-    // landing the whole transcript in native scrollback.
-    main.renderNow();
-    main.stop();
+    this.state.rendererSession.exitToMainScreen(() => {
+      this.remountLayout();
+    });
   }
-
-  // =========================================================================
-  // Input Dispatch
-  // =========================================================================
 
   handlePlanToggle(next: boolean): void {
     void slashCommands.handlePlanCommand(this, next ? 'on' : 'off');
@@ -1197,10 +1672,14 @@ export class KimiTUI {
     this.updateEditorBorderHighlight();
   }
 
-  handleUserInput(text: string): void {
+  handleUserInput(text: string, delivery: FollowUpDelivery = 'default'): void {
+    if (this.worktreeCreation.busy && text.trim().length > 0) {
+      this.state.editor.setText(text);
+      this.showStatus('Wait for the worktree to finish setting up.');
+      return;
+    }
     const wasBashMode = this.state.appState.inputMode === 'bash';
     if (wasBashMode) {
-      // A submit always exits bash mode (the `!` is consumed by this command).
       this.state.editor.inputMode = 'prompt';
       this.handleInputModeChange('prompt');
     }
@@ -1209,15 +1688,10 @@ export class KimiTUI {
       this.showError('Cannot send input while session history is replaying.');
       return;
     }
-    // Shell commands are stored with a leading `!` so ↑ recall can tell them
-    // apart from prompts and restore bash mode (see CustomEditor's mode-aware
-    // history navigation). The `!` is stripped again when the entry is recalled.
     const historyText = wasBashMode ? `!${text}` : text;
     void this.persistInputHistory(historyText);
     if (wasBashMode) {
-      // Only one foreground action at a time: queue the shell command while
-      // another shell command is running or an agent turn is in progress.
-      if (this.state.appState.streamingPhase !== 'idle') {
+      if (this.state.appState.streamingPhase !== 'idle' || this.state.appState.isCompacting) {
         this.enqueueMessage(text, undefined, 'bash');
         this.updateQueueDisplay();
         this.state.ui.requestRender();
@@ -1226,7 +1700,7 @@ export class KimiTUI {
       void this.runShellCommandFromInput(text);
       return;
     }
-    slashCommands.dispatchInput(this, text);
+    slashCommands.dispatchInput(this, text, delivery);
   }
 
   private async runShellCommandFromInput(command: string): Promise<void> {
@@ -1234,19 +1708,13 @@ export class KimiTUI {
     if (session === undefined) {
       session = await this.ensureSession();
       if (session === undefined) return;
-      // A concurrent first message may have started a prompt while this lazy
-      // creation was in flight (both inputs share the same creation promise);
-      // honor the busy gate here, like handleUserInput does before the await,
-      // instead of running the shell command concurrently with an agent turn.
-      if (this.state.appState.streamingPhase !== 'idle') {
+      if (this.state.appState.streamingPhase !== 'idle' || this.state.appState.isCompacting) {
         this.enqueueMessage(command, undefined, 'bash');
         this.updateQueueDisplay();
         this.state.ui.requestRender();
         return;
       }
     }
-    // Echo the command locally (bash-input) with a `$` prompt. The agent also
-    // records it for resume; this is the live view.
     this.appendTranscriptEntry({
       id: nextTranscriptId(),
       kind: 'user',
@@ -1255,9 +1723,6 @@ export class KimiTUI {
       content: currentTheme.fg('shellMode', `$ ${command}`),
       bullet: '',
     });
-    // Create the live output entry up front. ShellRunComponent owns its own
-    // rendering (running card → final view) and is mutated in place as output
-    // streams in and on completion.
     const commandId = nextTranscriptId();
     const outputEntry: TranscriptEntry = {
       id: commandId,
@@ -1266,16 +1731,14 @@ export class KimiTUI {
       renderMode: 'plain',
       content: '',
     };
-    const outputComponent = new ShellRunComponent(() => this.state.ui.requestRender());
-    // Inherit the current ctrl+o state, same as freshly mounted tool calls —
-    // the global toggle only reaches components that exist when it fires.
-    if (this.state.toolOutputExpanded) outputComponent.setExpanded(true);
+    const outputComponent = new ShellRunComponent(() => {
+      this.state.ui.requestRender();
+    });
+    if (this.state.transcriptContainer.toolOutputExpanded) outputComponent.setExpanded(true);
     this.shellOutputStreams.set(commandId, { entry: outputEntry, component: outputComponent });
     this.state.transcriptEntries.push(outputEntry);
     markTranscriptComponent(outputComponent, outputEntry);
     this.state.transcriptContainer.addChild(outputComponent);
-    // Treat command execution as a streaming phase so input queues, the activity
-    // pane shows the moon spinner, and ctrl+b is enabled while it runs.
     this.setAppState({ streamingPhase: 'shell' });
     this.state.ui.requestRender();
 
@@ -1288,6 +1751,7 @@ export class KimiTUI {
       (error: unknown) => {
         const message = formatErrorMessage(error);
         this.finishShellOutput(commandId, '', message, true);
+        this.programStatus.failRequest(message);
         this.showError(`Shell command failed: ${message}`);
       },
     );
@@ -1327,18 +1791,13 @@ export class KimiTUI {
     const stream = this.shellOutputStreams.get(commandId);
     if (stream === undefined) return;
     if (backgrounded === true) {
-      // The command was moved to the background; detachRunningShellCommand owns
-      // the UI and the model notification, so there is nothing to render here.
       return;
     }
     stream.component.finish(stdout, stderr, isError);
-    // Keep the transcript entry's metadata in sync for anything that reads it
-    // (export / copy). The component renders itself.
     stream.entry.content = formatBashOutputForDisplay(stdout, stderr, isError);
     this.shellOutputStreams.delete(commandId);
-    // When the last shell command finishes, leave the shell streaming phase,
-    // release one queued message (if any), and refresh the activity pane.
     if (this.shellOutputStreams.size === 0) {
+      this.programStatus.finishShell();
       this.setAppState({ streamingPhase: 'idle' });
       this.drainOneQueuedMessage();
     }
@@ -1358,7 +1817,12 @@ export class KimiTUI {
     this.updateQueueDisplay();
   }
 
-  async sendNormalUserInput(text: string, preExtracted?: ExtractionResult): Promise<void> {
+  async sendNormalUserInput(
+    text: string,
+    preExtracted?: ExtractionResult,
+    delivery: FollowUpDelivery = 'default',
+  ): Promise<void> {
+    if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text)) return;
     if (this.state.appState.model.trim().length === 0) {
       this.showError(LLM_NOT_SET_MESSAGE);
@@ -1366,12 +1830,6 @@ export class KimiTUI {
     }
     let extraction: ReturnType<typeof extractMediaAttachments>;
     if (preExtracted === undefined) {
-      // A just-pasted image/video may still be finishing its background
-      // ingestion (compression/daemon upload): give it a bounded moment so
-      // the submit can use the daemon-ref form — a slower image ingestion
-      // extracts to the inline fallback instead, a slower video upload
-      // refuses the submission below. Undefined when nothing is pending,
-      // keeping the media-free send path synchronous.
       const ingestionWait = pendingMediaIngestions(
         text,
         this.imageStore,
@@ -1380,9 +1838,6 @@ export class KimiTUI {
       if (ingestionWait !== undefined) await ingestionWait;
     }
     try {
-      // A cache-hint-swallowed resend passes its pre-dialog extraction back
-      // in: the image store may already be cleared (e.g. after "Start a new
-      // session"), so re-extracting from the text would lose the media.
       extraction = preExtracted ?? extractMediaAttachments(text, this.imageStore);
       if (preExtracted !== undefined) {
         const parts = refreshExpiringImageFileRefs(
@@ -1393,21 +1848,10 @@ export class KimiTUI {
         if (parts !== extraction.parts) extraction = { ...extraction, parts };
       }
     } catch (error) {
-      // A pasted video's daemon upload was unusable (still in flight,
-      // failed, expired); nothing was dispatched.
       this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
       return;
     }
-    // Create the staging lease right after extraction, so every exit below
-    // releases through the tracker instead of open-coding ids — a
-    // forgotten exit degrades to an unclaimed lease (swept by `releaseAll`)
-    // instead of a permanently retained upload. The lease carries the
-    // exact-binding submission id: the consuming turn's `turn.started` echoes
-    // it as `promptId`. A goal-active submission is steered and binds its
-    // lease explicitly in sendMessageInternal, so it gets no id.
     const stagingLease = this.staging.create(
-      // One retain per unique id per extraction: dedupe repeated placeholder
-      // occurrences so the lease's id multiplicity matches the retain count.
       [...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds])],
       [],
       'user',
@@ -1419,13 +1863,7 @@ export class KimiTUI {
       this.staging.release(stagingLease);
       return;
     }
-    // Idle cache-hint interception sits before session creation; it is
-    // synchronous unless a hint actually fires. Aside from the bounded
-    // ingestion wait above, the send path stays await-free up to sendMessage.
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction)) {
-      // The stash owns the extraction from here: its resend re-leases inside
-      // the re-entered send path, its restore goes through releaseRecalled
-      // (see CacheHintController). Detach so the stash is not double-owned.
       this.staging.defer(stagingLease);
       return;
     }
@@ -1444,9 +1882,9 @@ export class KimiTUI {
         imageAttachmentIds: extraction.imageAttachmentIds,
         videoAttachmentIds: extraction.videoAttachmentIds,
         lease: stagingLease,
-      });
+      }, delivery);
     } else {
-      this.sendMessage(session, text);
+      this.sendMessage(session, text, undefined, delivery);
     }
     this.updateQueueDisplay();
     this.state.ui.requestRender();
@@ -1456,100 +1894,215 @@ export class KimiTUI {
     text: string,
     activations: readonly InlineSkillActivation[],
     preExtracted?: ExtractionResult,
+    delivery: FollowUpDelivery = 'default',
   ): Promise<void> {
+    if (hasUnavailableSessionModel(this)) return;
     if (this.btwPanelController.sendUserInput(text, activations)) return;
     if (this.state.appState.model.trim().length === 0) {
       this.showError(LLM_NOT_SET_MESSAGE);
       return;
     }
-    let extraction: ReturnType<typeof extractMediaAttachments>;
+    const originatingSession = this.session;
+    const mediaGeneration = this.imageStore.generation;
+    let extraction: ExtractionResult;
+    if (preExtracted === undefined) {
+      const ingestionWait = pendingMediaIngestions(
+        text,
+        this.imageStore,
+        MEDIA_INGESTION_SUBMIT_WAIT_MS,
+      );
+      if (ingestionWait !== undefined) await ingestionWait;
+      if (
+        (originatingSession !== undefined && this.session !== originatingSession) ||
+        this.imageStore.generation !== mediaGeneration
+      ) {
+        this.showError('Session changed while preparing media attachment; skill prompt not sent.');
+        return;
+      }
+    }
     try {
       extraction = preExtracted ?? extractMediaAttachments(text, this.imageStore);
+      if (
+        preExtracted?.mediaGeneration !== undefined &&
+        preExtracted.mediaGeneration !== this.imageStore.generation
+      ) {
+        extraction = { ...preExtracted, imageAttachmentIds: [], videoAttachmentIds: [] };
+      }
     } catch (error) {
       this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
       return;
     }
-    if (!this.validateMediaCapabilities(extraction)) return;
+    if (!this.validateMediaCapabilities(extraction)) {
+      this.staging.releaseMedia([
+        ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
+      ], []);
+      return;
+    }
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction, activations)) return;
     let session = this.session;
     if (session === undefined) {
-      // Dispatch only routes here on the v2 engine, so the session is created
-      // lazily on first use exactly like a normal prompt.
       session = await this.ensureSession();
-      if (session === undefined) return;
+      if (session === undefined) {
+        this.staging.releaseMedia([
+          ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
+        ], []);
+        return;
+      }
+    }
+    const enqueueOptions: EnqueueMessageOptions = {
+      parts: extraction.hasMedia ? extraction.parts : undefined,
+      imageAttachmentIds: extraction.imageAttachmentIds,
+      videoAttachmentIds: extraction.videoAttachmentIds,
+      mediaSnapshots: extraction.mediaSnapshots,
+      inlineSkillActivations: activations,
+    };
+    if (delivery === 'steer-draft' && this.trySteerDraft(session, text, enqueueOptions)) {
+      this.state.ui.requestRender();
+      return;
     }
     if (
       this.deferUserMessages ||
-      this.state.appState.goal?.status === 'active' ||
+      this.steeringQueuedMessages.size > 0 ||
       this.state.appState.streamingPhase !== 'idle' ||
       this.state.appState.isCompacting
     ) {
-      this.enqueueMessage(
-        text,
-        extraction.hasMedia
-          ? {
-              hasMedia: true,
-              parts: extraction.parts,
-              imageAttachmentIds: extraction.imageAttachmentIds,
-              videoAttachmentIds: extraction.videoAttachmentIds,
-              inlineSkillActivations: activations,
-            }
-          : { inlineSkillActivations: activations },
-      );
+      this.enqueueMessage(text, enqueueOptions);
       this.updateQueueDisplay();
       this.state.ui.requestRender();
       return;
     }
     this.beginSessionRequest();
-    void this.runInlineSkillActivations(session, text, activations, extraction).catch(
-      (error: unknown) => {
-        this.failSessionRequest(`Skill activation failed: ${formatErrorMessage(error)}`);
-      },
-    );
+    this.runInlineSkillActivations(session, text, activations, extraction);
   }
 
-  private async runInlineSkillActivations(
+  prepareSkillActivations(
+    activations: readonly InlineSkillActivation[],
+    mediaSnapshots?: readonly MediaAttachment[],
+  ): PreparedSkillActivations {
+    const prepared: PreparedSkillActivations = {
+      skills: [],
+      mediaAttachmentIds: [],
+      stagingPaths: [],
+      cachedVideos: [],
+    };
+    try {
+      for (const activation of activations) {
+        if (activation.args === undefined) {
+          prepared.skills.push({ name: activation.skillName, path: activation.path });
+          continue;
+        }
+        const rewrite = rewriteMediaPlaceholders(
+          activation.args, this.imageStore, 'plain', mediaSnapshots,
+        );
+        this.imageStore.retainFileIds(rewrite.videoAttachmentIds);
+        prepared.skills.push({ name: activation.skillName, path: activation.path, args: rewrite.text });
+        prepared.mediaAttachmentIds.push(
+          ...new Set([...rewrite.imageAttachmentIds, ...rewrite.videoAttachmentIds]),
+        );
+        prepared.stagingPaths.push(...rewrite.stagingPaths);
+        prepared.cachedVideos.push(...rewrite.cachedVideos);
+      }
+      return prepared;
+    } catch (error) {
+      this.releaseSkillArgumentMedia(prepared);
+      throw error;
+    }
+  }
+
+  releaseSkillArgumentMedia(prepared: PreparedSkillActivations): void {
+    for (const id of prepared.mediaAttachmentIds) this.staging.releaseRecalled([id]);
+    this.staging.releaseMedia([], prepared.stagingPaths);
+  }
+
+  private runInlineSkillActivations(
     session: Session,
     text: string,
     activations: readonly InlineSkillActivation[],
     extraction: ReturnType<typeof extractMediaAttachments>,
-  ): Promise<void> {
-    const knownEntryIds = new Set(this.state.transcriptEntries.map((entry) => entry.id));
-    await session.promptWithSkills(
-      extraction.hasMedia
-        ? resolveOriginalCaptions(
-            extraction.parts,
+    occupiedRetry = false,
+  ): void {
+    let prepared: PreparedSkillActivations | undefined;
+    let input: string | readonly PromptPart[] | Promise<PromptPart[]>;
+    try {
+      prepared = this.prepareSkillActivations(activations, extraction.mediaSnapshots);
+      input = extraction.hasMedia
+        ? resolveSessionOriginalCaptions(
+            omitExpiredVideoFileRefs(extraction.parts, prepared.cachedVideos),
             extraction.imageAttachmentIds,
             this.imageStore,
-            originalsDirForSession(session),
+            session,
           )
-        : text,
-      activations.map((activation) => ({ name: activation.skillName, args: activation.args })),
-    );
-    // The engine bundles the activations into the prompt's own message, and
-    // the `skill.activated` events land synchronously during the call — so
-    // the cards appended for this submission are the skill_activation entries
-    // with fresh ids (the window trim may replace the entries array mid-call,
-    // so membership is decided by id, not by index into a captured array).
-    // Appending the user entry afterwards keeps the live transcript in the
-    // same order as a resumed replay (skill cards first, prompt last).
-    // Marking only happens once the submission was accepted: a rejected
-    // bundle leaves no cards and must not leave a local undo anchor the
-    // engine never recorded.
-    for (const entry of this.state.transcriptEntries) {
-      if (entry.kind === 'skill_activation' && !knownEntryIds.has(entry.id)) {
-        entry.bundledWithPrompt = true;
-      }
+        : text;
+    } catch (error) {
+      if (prepared !== undefined) this.releaseSkillArgumentMedia(prepared);
+      this.staging.releaseMedia([
+        ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
+      ], []);
+      this.failSessionRequest(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      return;
     }
-    this.appendTranscriptEntry({
+    const stagingLease = this.staging.create(
+      [
+        ...new Set([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds]),
+        ...prepared.mediaAttachmentIds,
+      ],
+      prepared.stagingPaths,
+      'user',
+    );
+    const entry: TranscriptEntry = {
       id: nextTranscriptId(),
       kind: 'user',
       turnId: undefined,
       renderMode: 'plain',
       content: text,
+      skillNames: activations.map((activation) => activation.skillName),
+      inlineSkillActivations: activations.length === 0 ? undefined : activations,
       imageAttachmentIds:
         extraction.imageAttachmentIds.length > 0 ? extraction.imageAttachmentIds : undefined,
+    };
+    this.appendTranscriptEntry(entry);
+    const skills = prepared.skills;
+    const promptId = randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
+    const request = this.trackPendingEntries(
+      [entry],
+      this.dispatchPreparedInput(session, input, (parts) => session.promptWithSkills(parts, skills, { promptId })),
+    );
+    this.staging.trackDispatch(stagingLease, request, (error) => {
+      const recovered = this.handlePromptConflict({
+        session,
+        error,
+        entries: [entry],
+        retried: occupiedRetry,
+        retry: () => {
+          this.runInlineSkillActivations(session, text, activations, extraction, true);
+        },
+        restore: () => {
+          this.staging.releaseRecalled([
+            ...extraction.imageAttachmentIds,
+            ...extraction.videoAttachmentIds,
+          ]);
+          this.restoreInputText(text, activations);
+        },
+      });
+      if (recovered) {
+        this.staging.defer(stagingLease);
+        return;
+      }
+      if (this.session === session && stagingLease !== undefined && stagingLease.turnId === undefined) {
+        this.staging.defer(stagingLease);
+        for (const id of stagingLease.mediaAttachmentIds) this.staging.releaseRecalled([id]);
+        this.staging.releaseMedia([], stagingLease.paths);
+      }
+      this.handleSkillActivationError(session, error);
     });
+  }
+
+  private handleSkillActivationError(session: Session, error: unknown): void {
+    if (this.session !== session) return;
+    const message = `Skill activation failed: ${formatErrorMessage(error)}`;
+    if (this.streamingUI.getTurnContext().turnId === undefined) this.failSessionRequest(message);
+    else this.showError(message);
   }
 
   validateMediaCapabilities(extraction: {
@@ -1557,6 +2110,7 @@ export class KimiTUI {
     imageAttachmentIds: readonly number[];
     videoAttachmentIds: readonly number[];
     imageSnapshots?: readonly unknown[];
+    mediaSnapshots?: readonly MediaAttachment[];
   }): boolean {
     if (!extraction.hasMedia) return true;
     if (
@@ -1567,7 +2121,8 @@ export class KimiTUI {
       return false;
     }
     if (
-      extraction.videoAttachmentIds.length > 0 &&
+      (extraction.videoAttachmentIds.length > 0 ||
+        extraction.mediaSnapshots?.some((snapshot) => snapshot.kind === 'video')) &&
       !this.supportsCurrentModelCapability('video_in')
     ) {
       this.showError('Current model does not support video input.');
@@ -1590,46 +2145,119 @@ export class KimiTUI {
       for (const entry of entries) {
         this.state.editor.addToHistory(entry.content);
       }
-      this.lastHistoryContent = entries.at(-1)?.content;
-    } catch {
-      // best-effort
+      this.inputHistoryEntries = entries.toReversed().filter((entry, index, all) =>
+        index === 0 || !inputHistoryEntryEquals(entry, all[index - 1])
+      );
+      this.trimInputHistoryEntries();
+      this.lastHistoryEntry = entries.at(-1);
+    } catch {}
+  }
+
+  private trimInputHistoryEntries(): void {
+    const seenContents = new Set<string>();
+    const kept: InputHistoryEntry[] = [];
+    for (const entry of this.inputHistoryEntries) {
+      const content = entry.content.trim();
+      if (content.length === 0) continue;
+      if (!seenContents.has(content)) {
+        if (seenContents.size >= 100) break;
+        seenContents.add(content);
+      }
+      kept.push(entry);
     }
+    this.inputHistoryEntries = kept;
   }
 
   private async persistInputHistory(text: string): Promise<void> {
     const trimmed = text.trim();
     if (trimmed.length === 0) return;
-    if (trimmed === this.lastHistoryContent) return;
+    const activations = text.startsWith('!') ? [] : resolveHostUserInput(this, trimmed).activations;
+    const entry: InputHistoryEntry = {
+      content: trimmed,
+      inlineSkillActivations: activations.length === 0 ? undefined : activations,
+    };
+    if (inputHistoryEntryEquals(entry, this.lastHistoryEntry)) return;
+    if (inputHistoryEntryEquals(entry, this.inputHistoryEntries[0])) this.inputHistoryEntries[0] = entry;
+    else this.inputHistoryEntries.unshift(entry);
+    this.trimInputHistoryEntries();
     this.state.editor.addToHistory(trimmed);
     try {
       const file = getInputHistoryFile(this.state.appState.workDir);
-      const written = await appendInputHistory(file, trimmed, this.lastHistoryContent);
-      if (written) this.lastHistoryContent = trimmed;
+      const written = await appendInputHistory(file, entry, this.lastHistoryEntry);
+      if (written) this.lastHistoryEntry = entry;
     } catch {
-      this.lastHistoryContent = trimmed;
+      this.lastHistoryEntry = entry;
     }
+  }
+
+  beginInputHistoryRecall(): void {
+    this.inputHistoryRecallIndex = -1;
+    this.inputHistoryDraftVariants = new Map(this.skillVariantPaths);
+  }
+
+  restoreInputHistoryEntry(direction: 1 | -1, content?: string): void {
+    this.skillVariantPaths.clear();
+    if (this.inputHistoryEntries.length === 0) return;
+    let nextIndex: number;
+    if (content === undefined) {
+      nextIndex = direction === -1
+        ? Math.min(this.inputHistoryRecallIndex + 1, this.inputHistoryEntries.length - 1)
+        : Math.max(this.inputHistoryRecallIndex - 1, 0);
+    } else {
+      const target = content.trim();
+      const start = direction === -1 ? Math.max(this.inputHistoryRecallIndex + 1, 0) : 0;
+      const end = direction === -1
+        ? this.inputHistoryEntries.length
+        : Math.max(this.inputHistoryRecallIndex, 0);
+      nextIndex = -1;
+      for (let i = start; i < end; i++) {
+        if (this.inputHistoryEntries[i]!.content.trim() === target) {
+          nextIndex = i;
+          break;
+        }
+      }
+      if (nextIndex === -1) return;
+    }
+    this.inputHistoryRecallIndex = nextIndex;
+    const entry = this.inputHistoryEntries[nextIndex];
+    if (entry === undefined) return;
+    for (const { commandName, path, start } of skillVariantPathsForInput(
+      entry.content,
+      entry.inlineSkillActivations ?? [],
+      this.skillCommandMap,
+    )) {
+      this.skillVariantPaths.set(start, { commandName, path });
+    }
+  }
+
+  restoreInputHistoryDraft(): void {
+    this.skillVariantPaths.clear();
+    if (this.inputHistoryDraftVariants !== undefined) {
+      for (const [start, selection] of this.inputHistoryDraftVariants) {
+        this.skillVariantPaths.set(start, selection);
+      }
+    }
+    this.inputHistoryDraftVariants = undefined;
   }
 
   recallLastQueued(): QueuedMessage | undefined {
     if (this.state.queuedMessages.length === 0) return undefined;
     const last = this.state.queuedMessages.at(-1)!;
+    if (this.steeringQueuedMessages.has(last)) return undefined;
     this.state.queuedMessages = this.state.queuedMessages.slice(0, -1);
-    // A recall restores the draft into the editor — it is not a discard:
-    // consumes the retains only, keeping the staged daemon uploads alive
-    // (see `releaseRecalled`) so the restored draft resubmits them.
-    this.staging.releaseRecalled([
-      ...(last.imageAttachmentIds ?? []),
-      ...(last.videoAttachmentIds ?? []),
-    ]);
+    this.staging.releaseRecalled(
+      isPromptQueuedMessage(last)
+        ? [...(last.imageAttachmentIds ?? []), ...(last.videoAttachmentIds ?? [])]
+        : [],
+    );
+    if (isPromptQueuedMessage(last)) {
+      for (const { commandName, path, start } of skillVariantPathsForInput(last.text, last.inlineSkillActivations ?? [], this.skillCommandMap)) {
+        this.skillVariantPaths.set(start, { commandName, path });
+      }
+    }
     return last;
   }
 
-  /**
-   * Cache-hint restore: a dismissed/hand-back interception returns its draft
-   * to the editor — same semantics as a queue recall (consume the stash
-   * extraction's retains; the staged daemon uploads stay alive for the
-   * restored draft).
-   */
   recallStashedMedia(extraction: ExtractionResult | undefined): void {
     if (extraction === undefined) return;
     this.staging.releaseRecalled([
@@ -1638,18 +2266,24 @@ export class KimiTUI {
     ]);
   }
 
-  // =========================================================================
-  // Session Requests / Queues
-  // =========================================================================
-
   private enqueueMessage(
     text: string,
-    options?: SendMessageOptions & {
-      readonly inlineSkillActivations?: readonly InlineSkillActivation[];
-    },
+    options?: EnqueueMessageOptions,
     mode?: 'prompt' | 'bash',
   ): void {
-    this.state.queuedMessages.push({
+    const item =
+      mode === 'bash'
+        ? { text, agentId: this.harness.interactiveAgentId, mode }
+        : this.toQueuedMessage(text, options);
+    this.state.queuedMessages.push(item);
+    this.track('input_queue');
+  }
+
+  private toQueuedMessage(
+    text: string,
+    options?: EnqueueMessageOptions,
+  ): QueuedPromptMessage {
+    return {
       text,
       agentId: this.harness.interactiveAgentId,
       parts: options?.parts,
@@ -1661,13 +2295,47 @@ export class KimiTUI {
         options?.videoAttachmentIds !== undefined && options.videoAttachmentIds.length > 0
           ? options.videoAttachmentIds
           : undefined,
-      mode,
+      mode: undefined,
+      mediaSnapshots: options?.mediaSnapshots,
       inlineSkillActivations: options?.inlineSkillActivations,
+      holdUntilTurnEnds: options?.holdUntilTurnEnds,
+    };
+  }
+
+  enqueueCompactCommand(args: string): boolean {
+    if (this.state.queuedMessages.some((message) => message.mode === 'compact')) return false;
+    const instruction = args.trim() || undefined;
+    this.state.queuedMessages.push({
+      text: '/compact' + (instruction !== undefined ? ` ${instruction}` : ''),
+      agentId: this.harness.interactiveAgentId,
+      mode: 'compact',
+      compactInstruction: instruction,
+      queuedAfterAutoSerial: this.autoCompactionSerial,
     });
-    this.track('input_queue');
+    this.updateQueueDisplay();
+    this.state.ui.requestRender();
+    return true;
+  }
+
+  enqueueModelSwitch(
+    alias: string,
+    thinking: ThinkingEffort,
+    persist: ModelSwitchPersistence,
+  ): void {
+    this.state.queuedMessages.push({
+      text: `/model ${alias}`,
+      mode: 'model-switch',
+      alias,
+      thinking,
+      persist,
+      queuedAfterCompactionSerial: this.completedCompactionSerial,
+    });
+    this.updateQueueDisplay();
+    this.state.ui.requestRender();
   }
 
   beginSessionRequest(): void {
+    this.streamingUI.timeline.turnStarted();
     this.cacheHint.onTurnBegin();
     this.streamingUI.setTurnId(undefined);
     this.streamingUI.resetLiveText();
@@ -1686,27 +2354,73 @@ export class KimiTUI {
   }
 
   failSessionRequest(message: string): void {
+    this.streamingUI.timeline.turnEnded();
+    this.streamingUI.setTurnId(undefined);
+    this.programStatus.failRequest(message);
     this.setAppState({ streamingPhase: 'idle' });
     this.resetLivePane();
     this.showError(message);
   }
 
   sendQueuedMessage(session: Session, item: QueuedMessage): void {
+    if (item.mode === 'compact') {
+      if (item.queuedAfterAutoSerial !== this.autoCompactionSerial) {
+        this.showNotice('Skipped queued /compact — context was already auto-compacted.');
+        this.drainOneQueuedMessage();
+        return;
+      }
+      const retryWhenIdle = (): void => {
+        setTimeout(() => {
+          if (this.session !== session) return;
+          if (
+            this.state.appState.streamingPhase !== 'idle' ||
+            this.state.appState.isCompacting ||
+            this.deferUserMessages ||
+            this.steeringQueuedMessages.size > 0
+          ) {
+            retryWhenIdle();
+            return;
+          }
+          this.drainOneQueuedMessage();
+        }, 1000);
+      };
+      const retryOrDrop = (error: unknown): void => {
+        if (this.session !== session) return;
+        const retries = (item.compactRetries ?? 0) + 1;
+        if (retries >= 3) {
+          const message = formatErrorMessage(error);
+          this.setAppState({ isCompacting: false });
+          this.programStatus.failRequest(message);
+          this.showError(`Failed to run queued /compact: ${message}`);
+          this.drainOneQueuedMessage();
+          return;
+        }
+        this.state.queuedMessages.unshift({ ...item, compactRetries: retries });
+        this.updateQueueDisplay();
+        this.state.ui.requestRender();
+        retryWhenIdle();
+      };
+      if (this.state.appState.isCompacting) {
+        this.state.queuedMessages.unshift(item);
+        this.updateQueueDisplay();
+        this.state.ui.requestRender();
+        retryWhenIdle();
+        return;
+      }
+      void session.compact({ instruction: item.compactInstruction }).catch(retryOrDrop);
+      return;
+    }
+    if (item.mode === 'model-switch') {
+      if (this.session !== session) return;
+      void runQueuedModelSwitch(this, item);
+      return;
+    }
     if (item.mode === 'bash') {
       this.staging.releaseQueued([item]);
       void this.runShellCommandFromInput(item.text);
       return;
     }
-    if (item.mode === 'skill' && item.skillName !== undefined) {
-      // sendSkillActivation re-checks the busy state, so a premature drain
-      // re-queues at the tail instead of racing the running turn.
-      this.sendSkillActivation(session, item.skillName, item.skillArgs ?? '');
-      return;
-    }
     if (item.inlineSkillActivations !== undefined && item.inlineSkillActivations.length > 0) {
-      // Media was extracted and validated at enqueue time; reuse the queued
-      // parts rather than re-extracting from a possibly-cleared image store.
-      // Expiring daemon refs refresh at dispatch, same as the plain tail below.
       const refreshed =
         item.parts === undefined
           ? []
@@ -1717,21 +2431,16 @@ export class KimiTUI {
                 this.imageStore,
               ),
             ];
+      const extraction: ExtractionResult = {
+        parts: refreshed,
+        hasMedia: refreshed.length > 0,
+        imageAttachmentIds: item.imageAttachmentIds !== undefined ? [...item.imageAttachmentIds] : [],
+        videoAttachmentIds: item.videoAttachmentIds !== undefined ? [...item.videoAttachmentIds] : [],
+        imageSnapshots: [],
+        mediaSnapshots: item.mediaSnapshots,
+      };
       this.beginSessionRequest();
-      void this.runInlineSkillActivations(
-        session,
-        item.text,
-        item.inlineSkillActivations,
-        {
-          parts: refreshed,
-          hasMedia: refreshed.length > 0,
-          imageAttachmentIds: item.imageAttachmentIds !== undefined ? [...item.imageAttachmentIds] : [],
-          videoAttachmentIds: item.videoAttachmentIds !== undefined ? [...item.videoAttachmentIds] : [],
-          imageSnapshots: [],
-        },
-      ).catch((error: unknown) => {
-        this.failSessionRequest(`Skill activation failed: ${formatErrorMessage(error)}`);
-      });
+      this.runInlineSkillActivations(session, item.text, item.inlineSkillActivations, extraction);
       return;
     }
     const parts =
@@ -1747,18 +2456,57 @@ export class KimiTUI {
         parts,
         imageAttachmentIds: item.imageAttachmentIds,
         videoAttachmentIds: item.videoAttachmentIds,
+        occupiedRetry: item.occupiedRetry,
       });
     });
   }
 
   handleTurnStarted(event: TurnStartedEvent): void {
+    this.promptPredictionController.handleTurnStarted();
     this.staging.handleTurnStarted(event);
-    this.surveyController.notifyTurnStarted(isUserSubmittedTurnOrigin(event.origin));
+    this.surveyController.notifyTurnStarted(event.origin);
+    this.programStatus.beginTurn(event.origin);
   }
 
   handleTurnEnded(event: TurnEndedEvent): void {
     this.staging.handleTurnEnded(event);
-    this.surveyController.notifyTurnEnded();
+    this.surveyController.notifyTurnEnded(event.requestId);
+    this.programStatus.finishTurn(event);
+    this.state.footer.refreshGitStatus();
+    if (event.reason === 'completed') void this.maybeAutoGenerateSessionTitle();
+  }
+
+  handlePromptPredictionTurnEnded(event: TurnEndedEvent): void {
+    this.promptPredictionController.handleTurnEnded(event);
+  }
+
+  handlePromptPredictionIdle(): void {
+    this.promptPredictionController.handleLoopIdle();
+  }
+
+  private async maybeAutoGenerateSessionTitle(): Promise<void> {
+    const sessionId = this.state.appState.sessionId;
+    if (sessionId.length === 0) return;
+    if (this.state.appState.autoSessionTitle === false) return;
+    const record = this.autoTitleAttempts.get(sessionId);
+    if (record !== undefined && (record.done || record.attempts >= MAX_AUTO_TITLE_ATTEMPTS)) {
+      return;
+    }
+    try {
+      const config = await this.harness.getConfig();
+      if (config.autoSessionTitle === false) return;
+      this.autoTitleAttempts.set(sessionId, {
+        attempts: (record?.attempts ?? 0) + 1,
+        done: false,
+      });
+      const title = await this.harness.generateSessionTitle({
+        id: sessionId,
+        source: 'first_turn',
+      });
+      if (title !== undefined) {
+        this.autoTitleAttempts.set(sessionId, { attempts: 0, done: true });
+      }
+    } catch {}
   }
 
   releaseStagingMedia(mediaAttachmentIds: readonly number[]): void {
@@ -1769,51 +2517,63 @@ export class KimiTUI {
     this.sessionEventHandler.requestQueuedGoalPromotion();
   }
 
+  private dispatchPreparedInput<T, R>(
+    session: Session,
+    input: T | Promise<T>,
+    dispatch: (input: T) => Promise<R>,
+  ): Promise<R> {
+    if (!(input instanceof Promise)) return dispatch(input);
+    let rejectPreparation!: (error: Error) => void;
+    const interrupted = new Promise<never>((_resolve, reject) => { rejectPreparation = reject; });
+    const cancel = () => {
+      rejectPreparation(new Error('Interrupted by user'));
+      void session.cancel().catch(() => {});
+    };
+    this.cancelInFlight = cancel;
+    return Promise.race([input, interrupted]).then((parts) => {
+      if (this.cancelInFlight === cancel) this.cancelInFlight = undefined;
+      if (this.session !== session) throw new Error('Session changed while preparing media.');
+      return dispatch(parts);
+    }).finally(() => {
+      if (this.cancelInFlight === cancel) this.cancelInFlight = undefined;
+    });
+  }
+
   private sendMessageInternal(session: Session, input: string, options?: SendMessageOptions): void {
     const imageAttachmentIds =
       options?.imageAttachmentIds !== undefined && options.imageAttachmentIds.length > 0
         ? options.imageAttachmentIds
         : undefined;
-    this.appendTranscriptEntry({
+    const goalActive = this.state.appState.goal?.status === 'active';
+    const goalSteerIntoRunningTurn =
+      goalActive &&
+      this.state.appState.streamingPhase !== 'idle' &&
+      this.state.appState.streamingPhase !== 'shell';
+    const entry: TranscriptEntry = {
       id: nextTranscriptId(),
       kind: 'user',
       turnId: undefined,
       renderMode: 'plain',
       content: input,
       imageAttachmentIds,
-    });
-    // A goal-active steer is buffered into the running goal turn — no new
-    // turn.started will fire for handleTurnStarted to claim the lease — so
-    // bind it to that turn here. The turn context must be read BEFORE
-    // beginSessionRequest resets it, and only while a turn is actually live
-    // (finalizeTurn clears the id at turn end; a queued dispatch can land
-    // while the goal driver's next continuation turn is already streaming).
+      steerPending: goalSteerIntoRunningTurn ? true : undefined,
+    };
+    this.appendTranscriptEntry(entry);
     const runningTurnId =
       this.state.appState.streamingPhase === 'idle' || this.state.appState.streamingPhase === 'shell'
         ? undefined
         : this.streamingUI.getTurnContext().turnId;
     this.beginSessionRequest();
 
-    // Compression captions for pasted images are authored here — not at
-    // extraction — because only now is the session (and its media-originals
-    // dir) known: extraction runs before a first session exists.
     const sdkInput =
       options?.parts !== undefined
-        ? resolveOriginalCaptions(
+        ? resolveSessionOriginalCaptions(
             options.parts,
             options.imageAttachmentIds ?? [],
             this.imageStore,
-            originalsDirForSession(session),
+            session,
           )
         : input;
-    const goalActive = this.state.appState.goal?.status === 'active';
-    // The lease normally arrives pre-created by sendNormalUserInput (carrying
-    // its exact-binding submission id). Queued dispatches and steer batches
-    // arrive with raw ids instead: a prompt submission carrying staged
-    // media gets a client-chosen prompt id minted here — the engine echoes it
-    // on the consuming turn's `turn.started` (`promptId`), so the lease binds
-    // exactly instead of through the origin heuristic. The goal-steer path
-    // binds its lease explicitly below, so it gets no id.
     const stagingIds = [
       ...(options?.imageAttachmentIds ?? []),
       ...(options?.videoAttachmentIds ?? []),
@@ -1821,94 +2581,148 @@ export class KimiTUI {
     const stagingLease =
       options?.lease ??
       this.staging.create(
-        // One retain per unique id per extraction: dedupe repeated placeholder
-        // occurrences so the lease's id multiplicity matches the retain count.
         [...new Set(stagingIds)],
         [],
         'user',
         !goalActive && stagingIds.length > 0 ? randomUUID() : undefined,
       );
     const submissionId = stagingLease?.submissionId;
-    // While a goal is being pursued the engine holds its active turn across the
-    // whole continuation loop, so a fresh prompt races the goal driver at every
-    // continuation boundary and is rejected with `turn.agent_busy`, dropping
-    // the message. Steer instead: the engine buffers it into the running goal
-    // turn, or launches a turn of its own if the loop just ended.
+    const resend = (): void => {
+      this.state.queuedMessages.unshift({
+        ...this.toQueuedMessage(input, options),
+        occupiedRetry: true,
+      });
+      this.updateQueueDisplay();
+      this.drainQueueIfIdle();
+    };
+    const restoreInput = (): void => {
+      this.staging.releaseRecalled(stagingIds);
+      this.restoreInputText(input);
+    };
     if (goalActive) {
       if (runningTurnId !== undefined) this.staging.bindToTurn(stagingLease, runningTurnId);
-      this.staging.trackDispatch(stagingLease, session.steer(sdkInput), (error) => {
-        // Same reset as the prompt path: beginSessionRequest already moved the
-        // TUI to the waiting phase, and no turn events may follow a failed
-        // steer (e.g. the session is gone), which would leave the UI stuck
-        // queueing input behind a request that never completes.
-        this.failSessionRequest(`Failed to steer: ${formatErrorMessage(error)}`);
+      const request = this.trackPendingEntries(
+        [entry],
+        this.dispatchPreparedInput(session, sdkInput, (parts) => {
+          this.notePendingSteer([entry], parts);
+          if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending([entry], false);
+          return session.steer(parts).then((result) => {
+            this.applySteerSubmission([entry], result);
+          });
+        }),
+      );
+      void request.then(
+        () => {
+          if (this.session === session) this.programStatus.markUserSteer();
+        },
+        () => {},
+      );
+      this.staging.trackDispatch(stagingLease, request, (error) => {
+        this.releaseSteerEntries([entry]);
+        const recovered = this.handlePromptConflict({
+          session,
+          error,
+          entries: [entry],
+          retried: options?.occupiedRetry === true,
+          retry: resend,
+          restore: restoreInput,
+        });
+        if (recovered) {
+          this.staging.defer(stagingLease);
+          return;
+        }
+        if (this.session === session) this.failSessionRequest(`Failed to steer: ${formatErrorMessage(error)}`);
       });
       return;
     }
-    this.staging.trackDispatch(stagingLease, session.prompt(sdkInput, { promptId: submissionId }), (error) => {
-      this.failSessionRequest(`Failed to send: ${formatErrorMessage(error)}`);
+    const promptId = submissionId ?? randomUUID();
+    this.promptBeforeTurn = { promptId, cancelRequested: false };
+    const request = this.trackPendingEntries(
+      [entry],
+      this.dispatchPreparedInput(
+        session, sdkInput, (parts) => session.prompt(parts, { promptId }),
+      ),
+    );
+    this.staging.trackDispatch(stagingLease, request, (error) => {
+      const recovered = this.handlePromptConflict({
+        session,
+        error,
+        entries: [entry],
+        retried: options?.occupiedRetry === true,
+        retry: resend,
+        restore: restoreInput,
+      });
+      if (recovered) {
+        this.staging.defer(stagingLease);
+        return;
+      }
+      if (this.session === session) this.failSessionRequest(`Failed to send: ${formatErrorMessage(error)}`);
     });
   }
 
-  sendSkillActivation(session: Session, skillName: string, skillArgs: string): void {
-    // Args are a plain-text channel, so pasted media can't ride along as
-    // inline parts. Skill args are XML-escaped on render (renderSkillAttributes
-    // + expandSkillParameters), so rewrite placeholders into escape-proof
-    // plain-text file references the model can open with ReadMediaFile.
-    let rewrite: ReturnType<typeof rewriteMediaPlaceholders>;
-    try {
-      rewrite = rewriteMediaPlaceholders(skillArgs, this.imageStore, 'plain');
-    } catch (error) {
-      // Cache copy failed (unwritable cache dir, vanished video source…);
-      // nothing has been dispatched yet, so just report and keep the input.
-      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
-      return;
-    }
-    if (!this.validateMediaCapabilities(rewrite)) {
-      this.staging.releaseMedia(rewrite.imageAttachmentIds, rewrite.stagingPaths);
-      return;
-    }
-    // Compacting (or deferred input): queue behind it — visible and recallable.
-    // Slash-skill items steer like any queued input on Ctrl-S (the activation
-    // fires into the running turn instead of the literal text) — see
-    // editor-keyboard.ts.
-    // A running turn queues the activation too: every skill behaves like
-    // plain input — queued by default, steered on demand — because the engine
-    // steers activations into a running turn exactly like a steered user
-    // message (v2 `prompt.inject`, v1 `SkillManager.recordActivation`).
-    // The rewritten args reference the staging cache copies by plain path,
-    // never the daemon uploads, so queueing takes recall semantics: the
-    // retains are consumed and the copies retire to session lifetime — they
-    // must stay readable until the item drains.
-    const turnRunning = this.state.appState.streamingPhase !== 'idle';
-    if (this.deferUserMessages || this.state.appState.isCompacting || turnRunning) {
-      const args = rewrite.text.trim();
-      this.state.queuedMessages.push({
-        text: `/${skillName}${args.length > 0 ? ` ${args}` : ''}`,
-        agentId: this.harness.interactiveAgentId,
-        mode: 'skill',
-        skillName,
-        skillArgs: rewrite.text,
-      });
-      this.staging.releaseRecalled([...rewrite.imageAttachmentIds], rewrite.stagingPaths);
-      this.track('input_queue');
-      this.updateQueueDisplay();
-      this.state.ui.requestRender();
-      return;
-    }
-    const stagingLease = this.staging.create(
-      [...new Set(rewrite.imageAttachmentIds)],
-      rewrite.stagingPaths,
-      'skill_activation',
+  private trackPendingEntries<T>(
+    entries: readonly TranscriptEntry[],
+    request: Promise<T>,
+  ): Promise<T> {
+    for (const entry of entries) this.pendingPromptEntries.add(entry);
+    const settle = (): void => {
+      for (const entry of entries) this.pendingPromptEntries.delete(entry);
+    };
+    void request.then(settle, settle);
+    return request;
+  }
+
+  private handlePromptConflict(args: {
+    session: Session;
+    error: unknown;
+    entries?: readonly TranscriptEntry[];
+    retried: boolean;
+    retry: () => void;
+    restore: () => void;
+  }): boolean {
+    const { session, error, entries, retried, retry, restore } = args;
+    if (this.session?.id !== session.id || !isSessionOccupiedError(error)) return false;
+    this.streamingUI.timeline.turnEnded();
+    this.streamingUI.setTurnId(undefined);
+    if (entries !== undefined) this.removeTranscriptEntries(entries);
+    this.setAppState({ streamingPhase: 'idle' });
+    this.resetLivePane();
+    showSessionOccupancyPrompt(this, { session, error, retried, retry, restore });
+    return true;
+  }
+
+  private async refreshAfterStaleReload(session: Session): Promise<void> {
+    if (this.session !== session) return;
+    const pending = this.state.transcriptEntries.filter((entry) =>
+      this.pendingPromptEntries.has(entry),
     );
-    this.beginSessionRequest();
-    this.staging.trackDispatch(
-      stagingLease,
-      session.activateSkill(skillName, rewrite.text),
-      (error) => {
-        this.failSessionRequest(`Skill "${skillName}" failed: ${formatErrorMessage(error)}`);
-      },
-    );
+    if (
+      this.environmentIdOf(this.state.appState.environment) === 'local' &&
+      !sameDir(session.workDir, this.state.appState.workDir)
+    ) {
+      const exists = await isDirectoryAsync(session.workDir);
+      const fallback: WorkLocation = {
+        cwd: session.workDir,
+        projectRoot: this.state.appState.projectRoot ?? session.workDir,
+        isGitRepo: this.state.appState.isGitRepo ?? false,
+      };
+      const location = exists
+        ? ((await this.harness.resolveWorkLocation(session.workDir).catch(() => undefined)) ??
+          fallback)
+        : fallback;
+      if (this.session === session) {
+        await this.applyWorkLocation(location, {
+          resolveEnvironment: exists,
+          environmentId: 'local',
+        });
+      }
+    }
+    await this.reloadCurrentSessionView(session, 'Loaded updates from another client.', {
+      replayHistory: true,
+    });
+    this.syncAdditionalDirs(session);
+    for (const entry of pending) this.appendTranscriptEntry(entry);
+    this.track('session_stale_reload');
   }
 
   activatePluginCommand(
@@ -1916,10 +2730,8 @@ export class KimiTUI {
     pluginId: string,
     commandName: string,
     args: string,
+    occupiedRetry = false,
   ): void {
-    // Plugin command args are expanded verbatim (no XML escaping), so the
-    // standard <image|video path> tag convention works — see
-    // sendSkillActivation for the escaped-channel variant.
     let rewrite: ReturnType<typeof rewriteMediaPlaceholders>;
     try {
       rewrite = rewriteMediaPlaceholders(args, this.imageStore, 'tag');
@@ -1941,6 +2753,22 @@ export class KimiTUI {
       stagingLease,
       session.activatePluginCommand(pluginId, commandName, rewrite.text),
       (error) => {
+        const recovered = this.handlePromptConflict({
+          session,
+          error,
+          retried: occupiedRetry,
+          retry: () => {
+            this.activatePluginCommand(session, pluginId, commandName, args, true);
+          },
+          restore: () => {
+            this.staging.releaseRecalled(rewrite.imageAttachmentIds);
+            this.restoreInputText(`/${pluginId}:${commandName}${args.length > 0 ? ` ${args}` : ''}`);
+          },
+        });
+        if (recovered) {
+          this.staging.defer(stagingLease);
+          return;
+        }
         this.failSessionRequest(
           `Command "${pluginId}:${commandName}" failed: ${formatErrorMessage(error)}`,
         );
@@ -1948,138 +2776,531 @@ export class KimiTUI {
     );
   }
 
-  private sendMessage(session: Session, input: string, options?: SendMessageOptions): void {
-    const phase = this.state.appState.streamingPhase;
-    // Tower mode keeps the main agent as a long-lived coordinator: while its
-    // turn is live, new input steers into that turn instead of queueing
-    // behind it, so consecutive /tower objectives are accepted immediately
-    // rather than serialized one turn at a time. A foreground shell command
-    // ('shell') has no turn to steer into and keeps queue semantics, as do
-    // input deferral and compaction.
-    const steerIntoCoordinator =
-      this.state.appState.towerMode &&
-      phase !== 'idle' &&
-      phase !== 'shell' &&
-      !this.deferUserMessages &&
-      !this.state.appState.isCompacting;
-    // Submission order must survive a mid-turn compaction: objectives queued
-    // while compacting stay queued when the turn outlives the compaction, so
-    // steering this input ahead of them would reorder the conversation.
-    // Prompt-only backlog rides along in the same steer batch, ahead of the
-    // new input; a non-steerable backlog (bash, slash-skill, inline-skill
-    // bundle) cannot, and then this input queues behind it instead.
-    const backlog = this.state.queuedMessages;
-    const backlogSteerable = backlog.every(
-      (m) => m.inlineSkillActivations === undefined && m.mode !== 'bash' && m.mode !== 'skill',
-    );
-    if (steerIntoCoordinator && backlogSteerable) {
-      // Same lease hand-off as the queue path below: the pre-dispatch lease
-      // defers to the raw ids on the steer item, which re-leases inside
-      // steerMessage and binds to the running turn.
+  private sendMessage(
+    session: Session,
+    input: string,
+    options?: SendMessageOptions,
+    delivery: FollowUpDelivery = 'default',
+  ): void {
+    if (delivery === 'steer-draft' && this.trySteerDraft(session, input, options)) return;
+    if (
+      delivery !== 'queue' &&
+      this.canSteerQueueIntoRunningTurn() &&
+      this.state.queuedMessages.every(isSteerableQueuedMessage)
+    ) {
       this.staging.defer(options?.lease);
-      const items: SteerInputItem[] = [
-        ...backlog.map((m) => ({
-          text: m.text,
-          parts: m.parts,
-          imageAttachmentIds: m.imageAttachmentIds,
-          videoAttachmentIds: m.videoAttachmentIds,
-        })),
-        {
-          text: input,
-          parts: options?.parts,
-          imageAttachmentIds: options?.imageAttachmentIds,
-          videoAttachmentIds: options?.videoAttachmentIds,
-        },
-      ];
-      if (backlog.length > 0) {
-        this.state.queuedMessages = [];
-        this.updateQueueDisplay();
-      }
-      this.steerMessage(session, items);
+      this.state.queuedMessages.push(this.toQueuedMessage(input, options));
+      this.updateQueueDisplay();
+      this.steerQueuedMessagesIntoRunningTurn();
       return;
     }
     if (
       this.deferUserMessages ||
+      this.steeringQueuedMessages.size > 0 ||
       this.state.appState.streamingPhase !== 'idle' ||
       this.state.appState.isCompacting
     ) {
-      // A queued message re-leases its staged media at dequeue dispatch; the
-      // pre-dispatch lease defers to the queue item's raw ids.
       this.staging.defer(options?.lease);
-      this.enqueueMessage(input, options);
+      this.enqueueMessage(input, delivery === 'queue' ? { ...options, holdUntilTurnEnds: true } : options);
       return;
     }
     this.sendMessageInternal(session, input, options);
   }
 
-  steerMessage(session: Session, input: readonly SteerInputItem[]): void {
-    if (this.deferUserMessages || this.state.appState.isCompacting) {
-      for (const item of input) {
-        this.enqueueMessage(item.text, item);
-      }
-      return;
-    }
-    if (this.state.appState.streamingPhase === 'idle') {
-      for (const item of input) {
-        this.sendMessageInternal(session, item.text, item);
-      }
-      return;
-    }
+  private canSteerQueueIntoRunningTurn(): boolean {
+    const phase = this.state.appState.streamingPhase;
+    return (
+      (this.state.appState.towerMode || this.streamingUI.isWaitForRunning()) &&
+      phase !== 'idle' &&
+      phase !== 'shell' &&
+      !this.deferUserMessages &&
+      !this.state.appState.isCompacting
+    );
+  }
 
-    for (const item of input) {
-      this.appendTranscriptEntry({
-        id: nextTranscriptId(),
-        kind: 'user',
-        turnId: this.streamingUI.getTurnContext().turnId,
-        renderMode: 'plain',
-        content: item.text,
-        imageAttachmentIds:
-          item.imageAttachmentIds !== undefined && item.imageAttachmentIds.length > 0
-            ? item.imageAttachmentIds
-            : undefined,
+  private trySteerDraft(
+    session: Session,
+    input: string,
+    options: EnqueueMessageOptions | undefined,
+  ): boolean {
+    if (this.state.queuedMessageDispatchPending || !this.canManuallySteer()) return false;
+    this.staging.defer(options?.lease);
+    const draft = this.toQueuedMessage(input, options);
+    const queuedBefore = new Set(this.state.queuedMessages);
+    this.steeringQueuedMessages.add(draft);
+    this.updateQueueDisplay();
+    this.steerMessage(session, [toSteerInputItem(draft)], (outcome) => {
+      this.steeringQueuedMessages.delete(draft);
+      if (this.session !== session) return;
+      if (outcome === 'steered') this.programStatus.markUserSteer();
+      if (outcome === 'failed') {
+        const queuedLater = this.state.queuedMessages.findIndex((message) => !queuedBefore.has(message));
+        this.state.queuedMessages.splice(
+          queuedLater === -1 ? this.state.queuedMessages.length : queuedLater,
+          0,
+          draft,
+        );
+        this.track('input_queue');
+      }
+      this.updateQueueDisplay();
+      const queuedDuringSteer = this.state.queuedMessages.some((message) => !queuedBefore.has(message));
+      if (outcome === 'steered' && queuedDuringSteer && this.canSteerQueueIntoRunningTurn()) {
+        this.steerQueuedMessagesIntoRunningTurn();
+      } else {
+        this.drainQueueIfIdle();
+      }
+    });
+    return true;
+  }
+
+  steerQueuedMessagesIntoRunningTurn(manual = false): void {
+    const session = this.session;
+    if (session === undefined || this.steeringQueuedMessages.size > 0) return;
+    if (this.state.queuedMessageDispatchPending) return;
+    if (manual ? !this.canManuallySteer() : !this.canSteerQueueIntoRunningTurn()) return;
+    const firstBarrier = this.state.queuedMessages.findIndex(isQueuedCompactionBarrier);
+    const beforeBarrier = this.state.queuedMessages.slice(
+      0,
+      firstBarrier === -1 ? this.state.queuedMessages.length : firstBarrier,
+    );
+    const batch = beforeBarrier.filter(isPromptQueuedMessage);
+    if (
+      batch.length === 0 ||
+      (!manual && (batch.length !== beforeBarrier.length || !batch.every(isSteerableQueuedMessage)))
+    ) {
+      return;
+    }
+    const pending = [...batch];
+    const sendNext = (): void => {
+      if (this.deferUserMessages || this.state.appState.isCompacting) return;
+      let first = pending.shift();
+      while (first !== undefined && !this.state.queuedMessages.includes(first)) first = pending.shift();
+      if (first === undefined) {
+        this.updateQueueDisplay();
+        if (!manual && this.canSteerQueueIntoRunningTurn()) {
+          this.steerQueuedMessagesIntoRunningTurn();
+        } else {
+          this.drainQueueIfIdle();
+        }
+        return;
+      }
+      const group = [first];
+      if (first.inlineSkillActivations === undefined) {
+        while (pending[0] !== undefined && pending[0].inlineSkillActivations === undefined) {
+          const next = pending.shift()!;
+          if (this.state.queuedMessages.includes(next)) group.push(next);
+        }
+      }
+      for (const message of group) this.steeringQueuedMessages.add(message);
+      const queuedRequest: QueuedSteerRequest = {
+        promptId: randomUUID(),
+        messages: group,
+        admitted: false,
+      };
+      this.queuedSteerRequests.set(queuedRequest.promptId, queuedRequest);
+      this.updateQueueDisplay();
+      const items = group.map((message) => {
+        const item = toSteerInputItem(message);
+        if (message.parts === undefined) return item;
+        return {
+          ...item,
+          parts: refreshExpiringImageFileRefs(
+            message.parts,
+            message.imageAttachmentIds ?? [],
+            this.imageStore,
+          ),
+        };
       });
-    }
+      this.steerMessage(session, items, (outcome) => {
+        const steered = outcome === 'steered';
+        this.queuedSteerRequests.delete(queuedRequest.promptId);
+        for (const message of group) this.steeringQueuedMessages.delete(message);
+        if (this.session !== session) return;
+        if (steered) this.programStatus.markUserSteer();
+        if (steered || manual) {
+          const done = new Set<QueuedMessage>(group);
+          this.state.queuedMessages = this.state.queuedMessages.filter((message) => !done.has(message));
+        }
+        if (!steered && !queuedRequest.admitted) {
+          this.staging.releaseQueued(group.filter((message) => !this.state.queuedMessages.includes(message)));
+        }
+        this.updateQueueDisplay();
+        if (steered || manual) sendNext();
+        else this.drainQueueIfIdle();
+      }, manual, false, queuedRequest);
+    };
+    sendNext();
+  }
 
-    // Dedupe per item, not across the batch: each queued message retained a
-    // shared medium once, so the batch's id multiplicity is the retain count.
+  canManuallySteer(): boolean {
+    const phase = this.state.appState.streamingPhase;
+    return (
+      !this.deferUserMessages &&
+      !this.state.appState.isCompacting &&
+      phase !== 'idle' &&
+      phase !== 'shell' &&
+      this.steeringQueuedMessages.size === 0
+    );
+  }
+
+  isSteeringQueuedMessages(): boolean {
+    return this.steeringQueuedMessages.size > 0;
+  }
+
+  drainQueueIfIdle(): void {
+    if (
+      this.state.appState.streamingPhase !== 'idle' ||
+      this.deferUserMessages ||
+      this.state.appState.isCompacting ||
+      this.state.queuedMessageDispatchPending
+    ) {
+      return;
+    }
+    this.drainOneQueuedMessage();
+  }
+
+  private turnCanAcceptSteer(): boolean {
+    const phase = this.state.appState.streamingPhase;
+    return phase !== 'idle' && phase !== 'shell' && !this.state.appState.isCompacting;
+  }
+
+  requestCancelBeforeTurn(): void {
+    if (this.promptBeforeTurn !== undefined) this.promptBeforeTurn.cancelRequested = true;
+  }
+
+  acknowledgePromptSubmitted(promptId: string): void {
+    const pending = this.promptBeforeTurn;
+    if (pending?.promptId !== promptId || !pending.cancelRequested) return;
+    void this.session?.cancel({ promptId }).catch(() => {});
+  }
+
+  settlePromptBeforeTurn(promptId: string): boolean {
+    if (this.promptBeforeTurn?.promptId !== promptId) return false;
+    this.promptBeforeTurn = undefined;
+    return true;
+  }
+
+  notePromptTurnStarted(promptId?: string): void {
+    if (this.promptBeforeTurn?.promptId !== promptId) return;
+    this.promptBeforeTurn = undefined;
+  }
+
+  acknowledgePromptQueued(promptId: string): void {
+    const request = this.queuedSteerRequests.get(promptId);
+    if (request === undefined || request.admitted) return;
+    request.admitted = true;
+    const admitted = new Set<QueuedMessage>(request.messages);
+    this.state.queuedMessages = this.state.queuedMessages.filter((message) => !admitted.has(message));
+    this.updateQueueDisplay();
+    this.state.ui.requestRender();
+  }
+
+  acknowledgeSteerDelivery(input: unknown, promptIds?: readonly string[]): void {
+    if (promptIds !== undefined && promptIds.length > 0) {
+      this.acknowledgeSteerPromptIds(promptIds);
+      return;
+    }
+    this.acknowledgeLegacySteerDelivery(input);
+  }
+
+  acknowledgeSteerTurnPrompt(promptId: string | undefined, input: unknown, origin: unknown): void {
+    const delivered = promptId === undefined ? false : this.acknowledgeSteerPromptIds([promptId]);
+    if (!delivered && isInTurnUserOrigin(origin)) this.acknowledgeLegacySteerDelivery(input);
+  }
+
+  acknowledgeSteerTurnStarted(promptId?: string): void {
+    if (promptId !== undefined) this.acknowledgeSteerPromptIds([promptId]);
+  }
+
+  releaseSteerDelivery(promptId: string): void {
+    const batch = this.pendingSteerDeliveries.find((batch) => batch.promptId === promptId);
+    if (batch !== undefined) this.releaseSteerEntries(batch.entries);
+  }
+
+  private acknowledgeSteerPromptIds(promptIds: readonly string[]): boolean {
+    const ids = new Set(promptIds);
+    const delivered = this.pendingSteerDeliveries.filter(
+      (batch) => batch.promptId !== undefined && ids.has(batch.promptId),
+    );
+    this.pendingSteerDeliveries = this.pendingSteerDeliveries.filter(
+      (batch) => !delivered.includes(batch),
+    );
+    if (this.pendingSteerDeliveries.length > 0) {
+      const deliveredIds = new Set(delivered.map((batch) => batch.promptId));
+      for (const id of promptIds) {
+        if (!deliveredIds.has(id)) this.consumedSteerPromptIds.add(id);
+      }
+    }
+    for (const batch of delivered) this.setSteerEntriesPending(batch.entries, false);
+    if (this.pendingSteerDeliveries.length === 0) this.consumedSteerPromptIds.clear();
+    return delivered.length > 0;
+  }
+
+  private acknowledgeLegacySteerDelivery(input: unknown): void {
+    const { texts, hasMedia } = steerEventParts(input);
+    let pending = this.pendingSteerDeliveries;
+    const delivered: PendingSteerDelivery[] = [];
+    const candidates = steerMatchTexts(texts);
+    for (const text of candidates) {
+      const step = takeDeliveredSteerBatches(pending, text);
+      delivered.push(...step.delivered);
+      pending = pending.filter((batch) => !step.delivered.includes(batch));
+    }
+    if (texts.length === 0 && hasMedia) {
+      const index = pending.findIndex((batch) => batch.mediaOnly);
+      if (index >= 0) {
+        delivered.push(pending[index]!);
+        pending = pending.filter((_, item) => item !== index);
+      }
+    }
+    if (delivered.length === 0) return;
+    this.pendingSteerDeliveries = pending;
+    for (const batch of delivered) this.setSteerEntriesPending(batch.entries, false);
+    if (this.pendingSteerDeliveries.length === 0) this.consumedSteerPromptIds.clear();
+  }
+
+  private notePendingSteer(
+    entries: readonly TranscriptEntry[],
+    payload: string | readonly { readonly type: string; readonly text?: string }[],
+    promptId?: string,
+  ): void {
+    const payloadText = steerPayloadText(payload);
+    const displayText = entries.map((entry) => entry.content).join('\n\n');
+    this.pendingSteerDeliveries.push({
+      entries,
+      text: payloadText.length > 0 ? payloadText : displayText,
+      mediaOnly: payloadText.length === 0,
+      ...(promptId === undefined ? {} : { promptId }),
+    });
+  }
+
+  private applySteerSubmission(
+    entries: readonly TranscriptEntry[],
+    result: PromptSubmissionResult | undefined,
+  ): void {
+    if (result === undefined) return;
+    const index = this.pendingSteerDeliveries.findIndex(
+      (batch) => batch.entries.some((entry) => entries.includes(entry)),
+    );
+    if (index < 0) return;
+    if (result.state === 'blocked' || (result.state === 'running' && !result.steered)) {
+      this.releaseSteerEntries(entries);
+      return;
+    }
+    const batch = this.pendingSteerDeliveries[index]!;
+    this.pendingSteerDeliveries[index] = { ...batch, promptId: result.promptId };
+    if (this.consumedSteerPromptIds.delete(result.promptId)) {
+      this.releaseSteerEntries(entries);
+      return;
+    }
+    this.setSteerEntriesPending(entries, true);
+  }
+
+  private releaseSteerEntries(entries: readonly TranscriptEntry[]): void {
+    const doomed = new Set(entries);
+    this.pendingSteerDeliveries = this.pendingSteerDeliveries.filter(
+      (batch) => !batch.entries.some((entry) => doomed.has(entry)),
+    );
+    this.setSteerEntriesPending(entries, false);
+    if (this.pendingSteerDeliveries.length === 0) this.consumedSteerPromptIds.clear();
+  }
+
+  private resetSteerDeliveries(): void {
+    const entries = this.pendingSteerDeliveries.flatMap((batch) => batch.entries);
+    this.pendingSteerDeliveries = [];
+    this.queuedSteerRequests.clear();
+    this.consumedSteerPromptIds.clear();
+    this.setSteerEntriesPending(entries, false);
+  }
+
+  private setSteerEntriesPending(entries: readonly TranscriptEntry[], pending: boolean): void {
+    const targets = new Set(entries);
+    for (const entry of entries) {
+      if (pending) entry.steerPending = true;
+      else delete entry.steerPending;
+    }
+    for (const child of this.state.transcriptContainer.children) {
+      const entry = getTranscriptComponentEntry(child);
+      if (entry === undefined || !targets.has(entry)) continue;
+      if (child instanceof UserMessageComponent) child.setSteerPending(pending);
+    }
+    this.state.ui.requestRender();
+  }
+
+  steerMessage(
+    session: Session,
+    input: readonly SteerInputItem[],
+    onSettled?: (outcome: SteerOutcome) => void,
+    manual = false,
+    occupiedRetry = false,
+    queuedRequest?: QueuedSteerRequest,
+  ): void {
+    if (this.deferUserMessages || this.state.appState.isCompacting) {
+      if (onSettled !== undefined) {
+        onSettled('failed');
+      } else {
+        for (const item of input) this.enqueueMessage(item.text, item);
+      }
+      return;
+    }
+    const activations = input.flatMap((item) => item.inlineSkillActivations ?? []);
+    let prepared: PreparedSkillActivations | undefined;
+    let resolvedInput: readonly (SteerInputItem | Promise<SteerInputItem>)[];
+    try {
+      if (activations.length > 0) {
+        prepared = this.prepareSkillActivations(
+          activations,
+          input.some((item) => item.mediaSnapshots !== undefined)
+            ? input.flatMap((item) => item.mediaSnapshots ?? [])
+            : undefined,
+        );
+      }
+      resolvedInput = input.map((item) => {
+        if (item.parts === undefined) return item;
+        const parts = resolveSessionOriginalCaptions(
+          prepared === undefined ? item.parts : omitExpiredVideoFileRefs(item.parts, prepared.cachedVideos),
+          item.imageAttachmentIds ?? [], this.imageStore, session,
+        );
+        return parts instanceof Promise ? parts.then((parts) => ({ ...item, parts })) : { ...item, parts };
+      });
+    } catch (error) {
+      if (prepared !== undefined) this.releaseSkillArgumentMedia(prepared);
+      this.showError(`Failed to prepare media attachment: ${formatErrorMessage(error)}`);
+      onSettled?.('failed');
+      return;
+    }
+    const startsNewTurn = this.state.appState.streamingPhase === 'idle';
+    if (startsNewTurn) this.beginSessionRequest();
+    const skillPromptId =
+      prepared === undefined || queuedRequest !== undefined ? queuedRequest?.promptId : randomUUID();
+    if (startsNewTurn && skillPromptId !== undefined) {
+      this.promptBeforeTurn = { promptId: skillPromptId, cancelRequested: false };
+    }
+    const steeredEntries: TranscriptEntry[] = input.map((item) => ({
+      id: nextTranscriptId(),
+      kind: 'user',
+      turnId: this.streamingUI.getTurnContext().turnId,
+      renderMode: 'plain',
+      content: item.text,
+      skillNames: item.inlineSkillActivations?.map((activation) => activation.skillName),
+      inlineSkillActivations: item.inlineSkillActivations,
+      imageAttachmentIds:
+        item.imageAttachmentIds !== undefined && item.imageAttachmentIds.length > 0
+          ? item.imageAttachmentIds
+          : undefined,
+      steerPending: startsNewTurn ? undefined : true,
+    }));
+    for (const entry of steeredEntries) this.appendTranscriptEntry(entry);
     const mediaAttachmentIds = input.flatMap((item) => [
       ...new Set([...(item.imageAttachmentIds ?? []), ...(item.videoAttachmentIds ?? [])]),
     ]);
-    const stagingLease = this.staging.create(mediaAttachmentIds, [], 'user');
-    const currentTurnId = this.streamingUI.getTurnContext().turnId;
-    if (currentTurnId !== undefined) this.staging.bindToTurn(stagingLease, currentTurnId);
-    // Same dispatch-time caption resolution as sendMessageInternal — the
-    // running turn's session owns the persisted originals.
-    const resolvedInput = input.map((item) =>
-      item.parts === undefined
-        ? item
-        : {
-            ...item,
-            parts: resolveOriginalCaptions(
-              item.parts,
-              item.imageAttachmentIds ?? [],
-              this.imageStore,
-              originalsDirForSession(session),
-            ),
-          },
+    const stagingLease = this.staging.create(
+      [...mediaAttachmentIds, ...(prepared?.mediaAttachmentIds ?? [])],
+      prepared?.stagingPaths ?? [],
+      'user',
     );
-    this.staging.trackDispatch(stagingLease, session.steer(combineSteerInput(resolvedInput)), (error) => {
-      this.showError(`Failed to steer: ${formatErrorMessage(error)}`);
+    const currentTurnId = this.streamingUI.getTurnContext().turnId;
+    // Skill steers always hand off to the turn that consumes the bundled
+    // entry. Leave skill leases unclaimed by the previous turn so that turn's
+    // completion cannot release the media; the consuming turn.started claims
+    // them instead. Ordinary steers keep the existing binding behavior.
+    if (currentTurnId !== undefined && prepared === undefined) this.staging.bindToTurn(stagingLease, currentTurnId);
+    const dispatch = (items: readonly SteerInputItem[]) => {
+      const payload = combineSteerInput(items);
+      this.notePendingSteer(steeredEntries, payload, skillPromptId);
+      if (!this.turnCanAcceptSteer()) this.setSteerEntriesPending(steeredEntries, false);
+      const request = prepared === undefined
+        ? queuedRequest === undefined
+          ? session.steer(payload)
+          : session.steer(payload, { promptId: queuedRequest.promptId })
+        : session.promptWithSkills(payload, prepared.skills, {
+            steerIfActive: true,
+            ...(skillPromptId === undefined ? {} : { promptId: skillPromptId }),
+          });
+      return request.then((result) => {
+        this.applySteerSubmission(steeredEntries, result);
+      });
+    };
+    const request = this.trackPendingEntries(
+      steeredEntries,
+      this.dispatchPreparedInput(
+        session,
+        resolvedInput.some((item) => item instanceof Promise)
+          ? Promise.all(resolvedInput.map((item) => Promise.resolve(item)))
+          : resolvedInput as readonly SteerInputItem[],
+        dispatch,
+      ),
+    );
+    if (onSettled !== undefined) {
+      void request.then(
+        () => {
+          onSettled('steered');
+        },
+        () => {},
+      );
+    }
+    this.staging.trackDispatch(stagingLease, request, (error) => {
+      this.releaseSteerEntries(steeredEntries);
+      if (this.session !== session) {
+        onSettled?.('failed');
+        return;
+      }
+      const recovered = this.handlePromptConflict({
+        session,
+        error,
+        entries: manual ? undefined : steeredEntries,
+        retried: occupiedRetry,
+        retry: () => {
+          this.steerMessage(session, input, onSettled, manual, true, queuedRequest);
+        },
+        restore: () => {
+          this.staging.releaseRecalled(mediaAttachmentIds);
+          const activations: InlineSkillActivation[] = [];
+          let offset = 0;
+          for (const item of input) {
+            activations.push(...rebaseInlineSkillActivations(item.inlineSkillActivations ?? [], offset));
+            offset += item.text.length + 1;
+          }
+          this.restoreInputText(
+            input.map((item) => item.text).join('\n'),
+            activations.length === 0 ? undefined : activations,
+          );
+          onSettled?.('restored');
+        },
+      });
+      if (recovered) {
+        this.staging.defer(stagingLease);
+        return;
+      }
+      const message = `Failed to steer: ${formatErrorMessage(error)}`;
+      if (startsNewTurn && this.streamingUI.getTurnContext().turnId === undefined) {
+        this.failSessionRequest(message);
+      } else {
+        this.showError(message);
+      }
+      if (onSettled !== undefined) {
+        this.staging.defer(stagingLease);
+        if (prepared !== undefined) this.releaseSkillArgumentMedia(prepared);
+        if (!manual) this.removeTranscriptEntries(steeredEntries);
+        onSettled('failed');
+      }
     });
   }
 
-  steerSkillActivation(session: Session, skillName: string, skillArgs: string): void {
-    // Ctrl-S on a queued slash-skill item: the activation fires into the
-    // running turn (the engine steers it there, never the literal text). No
-    // beginSessionRequest — the live pane belongs to the running turn.
-    void session.activateSkill(skillName, skillArgs).catch((error: unknown) => {
-      this.showError(`Skill "${skillName}" failed: ${formatErrorMessage(error)}`);
+  removeTranscriptEntries(entries: readonly TranscriptEntry[]): void {
+    const doomed = new Set(entries);
+    const componentsToRemove = this.state.transcriptContainer.children.filter((child) => {
+      const entry = getTranscriptComponentEntry(child);
+      return entry !== undefined && doomed.has(entry);
     });
+    for (const child of componentsToRemove) {
+      this.state.transcriptContainer.removeChild(child);
+      if (hasDispose(child)) child.dispose();
+    }
+    this.state.transcriptEntries = this.state.transcriptEntries.filter((e) => !doomed.has(e));
+    this.state.ui.requestRender();
+    this.programResume.refresh();
   }
-
-  // =========================================================================
-  // State & Accessors
-  // =========================================================================
 
   setStartupReady(): void {
     this.state.startupState = 'ready';
@@ -2088,22 +3309,28 @@ export class KimiTUI {
   clearQueuedMessages(): void {
     const queued = this.state.queuedMessages;
     this.state.queuedMessages = [];
-    this.staging.releaseQueued(queued);
+    this.staging.releaseQueued(queued.filter((message) => !this.steeringQueuedMessages.has(message)));
   }
 
   shiftQueuedMessage(): QueuedMessage | undefined {
-    if (this.state.queuedMessages.length === 0) return undefined;
-    const [first, ...rest] = this.state.queuedMessages;
-    this.state.queuedMessages = rest;
-    return first;
+    if (this.steeringQueuedMessages.size > 0) return undefined;
+    return this.state.queuedMessages.shift();
   }
 
   pushTranscriptEntry(entry: TranscriptEntry): void {
     this.state.transcriptEntries.push(entry);
+    this.trimTranscriptWindow();
+    this.programResume.refresh();
   }
 
   setExternalEditorRunning(running: boolean): void {
+    const wasRunning = this.state.externalEditorRunning;
     this.state.externalEditorRunning = running;
+    if (wasRunning && !running) this.programResume.republish();
+    if (!running) {
+      this.modelMigration.retry();
+      this.tuiModePrompt.retry();
+    }
   }
 
   setTasksBrowser(value: TUIState['tasksBrowser']): void {
@@ -2118,12 +3345,24 @@ export class KimiTUI {
     return this.sessionEventHandler.backgroundTasks;
   }
 
+  handleBackgroundTaskStatus(info: BackgroundTaskInfo): void {
+    this.programStatus.updateBackgroundTask(info);
+  }
+
+  restoreProgramStatusBackground(tasks: readonly BackgroundTaskInfo[]): void {
+    this.programStatus.restoreBackgroundTasks(tasks);
+  }
+
+  handleCompactionCancelled(): void {
+    this.programStatus.finishCompaction();
+  }
+
   getCurrentSessionId(): string {
     return this.state.appState.sessionId;
   }
 
   hasSessionContent(): boolean {
-    return this.state.transcriptEntries.length > 0;
+    return hasResumableTranscriptContent(this.state.transcriptEntries);
   }
 
   setExitOpenUrl(url: string): void {
@@ -2152,6 +3391,9 @@ export class KimiTUI {
       !sameStringArrays(this.state.appState.additionalDirs, patch.additionalDirs ?? []);
     const busyChanged = 'streamingPhase' in patch || 'isCompacting' in patch;
     Object.assign(this.state.appState, patch);
+    if ('sessionId' in patch || 'workDir' in patch || 'isReplaying' in patch) {
+      this.programResume.refresh();
+    }
     if ('planMode' in patch) this.updateEditorBorderHighlight();
     this.state.footer.setState(this.state.appState);
     this.updateActivityPane();
@@ -2159,8 +3401,146 @@ export class KimiTUI {
       this.updateQueueDisplay();
       this.sessionEventHandler.retryQueuedGoalPromotion();
     }
+    if (busyChanged || 'sessionTitle' in patch) this.programStatus.refresh();
     if (additionalDirsChanged) this.setupAutocomplete();
+    this.modelMigration.retry();
+    this.tuiModePrompt.retry();
     this.state.ui.requestRender();
+  }
+
+  async applyWorkLocation(
+    location: WorkLocation,
+    options: { readonly resolveEnvironment?: boolean; readonly environmentId?: string } = {},
+  ): Promise<void> {
+    const workDirChanged = !sameDir(location.cwd, this.state.appState.workDir);
+    this.setAppState({
+      workDir: location.cwd,
+      projectRoot: location.projectRoot,
+      isGitRepo: location.isGitRepo,
+      worktree: location.worktree,
+    });
+    if (options.resolveEnvironment !== false) {
+      await this.resolveCreationEnvironment(options.environmentId);
+    }
+    this.setupAutocomplete();
+    await this.refreshSkillCommands(this.session);
+    if (workDirChanged) {
+      this.state.editor.clearHistory();
+      this.inputHistoryEntries = [];
+      this.lastHistoryEntry = undefined;
+      await this.loadPersistedInputHistory();
+    }
+  }
+
+  private currentWorkLocation(): WorkLocation {
+    return {
+      cwd: this.state.appState.workDir,
+      projectRoot: this.state.appState.projectRoot ?? this.state.appState.workDir,
+      isGitRepo: this.state.appState.isGitRepo ?? false,
+      worktree: this.state.appState.worktree,
+    };
+  }
+
+  private async applyWorkLocationOrRollback(
+    location: WorkLocation,
+    options?: { readonly resolveEnvironment?: boolean; readonly environmentId?: string },
+  ): Promise<boolean> {
+    const previous = this.currentWorkLocation();
+    try {
+      await this.applyWorkLocation(location, options);
+      return true;
+    } catch (error) {
+      await this.applyWorkLocation(previous, {
+        resolveEnvironment:
+          options?.resolveEnvironment === false ? false : await isDirectoryAsync(previous.cwd),
+        environmentId: options?.environmentId,
+      }).catch(() => {});
+      this.showError(formatErrorMessage(error));
+      return false;
+    }
+  }
+
+  startSessionAt(location: WorkLocation): Promise<boolean> {
+    return this.programResume.runHeld(async () => {
+      await this.waitForSessionAssembly();
+      const previous = this.currentWorkLocation();
+      const replaced = this.session;
+      if (replaced === undefined && !sameDir(previous.cwd, location.cwd)) {
+        this.resolveStartupPathsForLocationChange(previous.cwd);
+      }
+      if (!(await this.applyWorkLocationOrRollback(location, { environmentId: 'local' }))) return false;
+      if (replaced === undefined) return true;
+      await this.createNewSession({ environmentId: 'local' });
+      if (this.session !== replaced) return true;
+      await this.applyWorkLocation(previous, {
+        resolveEnvironment: await isDirectoryAsync(previous.cwd),
+        environmentId: 'local',
+      }).catch(() => {});
+      return false;
+    });
+  }
+
+  canMoveSessionToWorktree(): boolean {
+    return (
+      this.session !== undefined &&
+      !this.session.isClosed &&
+      this.hasSessionContent() &&
+      this.environmentIdOf(this.state.appState.environment) === 'local'
+    );
+  }
+
+  async precheckMoveSession(): Promise<void> {
+    const { isReplaying, streamingPhase, isCompacting } = this.state.appState;
+    if (isReplaying) {
+      throw new Error('Cannot move the session while history is replaying.');
+    }
+    if (streamingPhase !== 'idle' || isCompacting || this.sessionReplacementInFlight) {
+      throw new Error('Cannot move the session while a turn or compaction is running.');
+    }
+    if (this.state.queuedMessages.length > 0) {
+      throw new Error('Cannot move the session while queued messages are waiting.');
+    }
+    for (const info of this.backgroundTasks.values()) {
+      if (info.status === 'running') {
+        throw new Error(
+          'Cannot move the session while background tasks are running. Wait for them to finish or choose Start new.',
+        );
+      }
+    }
+    const active = this.session;
+    if (active !== undefined && !active.isClosed && (await active.getCronTasks()).tasks.length > 0) {
+      throw new Error(
+        'Cannot move the session while scheduled tasks are active. Cancel them first or choose Start new.',
+      );
+    }
+  }
+
+  moveSessionTo(location: WorkLocation): Promise<boolean> {
+    return this.programResume.runHeld(async () => {
+      await this.waitForSessionAssembly();
+      const active = this.session;
+      if (active === undefined || active.isClosed) {
+        return this.startSessionAt(location);
+      }
+      await this.precheckMoveSession();
+      const moved = await this.harness.moveSession({
+        id: active.id,
+        workDir: location.cwd,
+      });
+      try {
+        await this.applyWorkLocation(location, { environmentId: 'local' });
+        await this.reloadCurrentSessionView(moved);
+        this.syncAdditionalDirs(moved);
+      } catch (error) {
+        this.session = moved;
+        this.registerSessionHandlers(moved);
+        if (this.sessionEventUnsubscribe === undefined) {
+          this.sessionEventHandler.startSubscription();
+        }
+        this.showError(`Moved session, but failed to refresh view: ${formatErrorMessage(error)}`);
+      }
+      return true;
+    });
   }
 
   patchLivePane(patch: Partial<LivePaneState>): void {
@@ -2182,10 +3562,6 @@ export class KimiTUI {
     this.setAppState({ additionalDirs: [...additionalDirs] });
   }
 
-  // =========================================================================
-  // Session Runtime
-  // =========================================================================
-
   requireSession(): Session {
     if (this.session === undefined) {
       throw new Error(NO_ACTIVE_SESSION_MESSAGE);
@@ -2193,59 +3569,20 @@ export class KimiTUI {
     return this.session;
   }
 
-  /**
-   * Seed appState with the config defaults the v2 engine would apply at
-   * createSession time (model, permission, plan mode, thinking effort,
-   * context cap), so the footer and the lazy create path reflect them while
-   * no session exists. Runs at session-less startup and again on /reload
-   * while still session-less, so externally edited defaults take effect
-   * before the first lazy-created session.
-   */
-  async hydrateLazyConfigDefaults(): Promise<void> {
+  async hydrateLazyConfigDefaults(includeModel = true): Promise<void> {
     const { startup } = this.options;
     const config = await this.harness.getConfig({ reload: true });
-    const patch: Partial<AppState> = {};
-    const startupModel = startup.model ?? config.defaultModel;
-    if (startupModel !== undefined) {
-      patch.model = startupModel;
-      const selected = config.models?.[startupModel];
-      if (selected?.maxContextSize !== undefined) {
-        patch.maxContextTokens = selected.maxContextSize;
-      }
-    } else {
-      // The default disappeared from config (edited externally): clear the
-      // previously hydrated value instead of passing a stale explicit model
-      // to the first lazy-created session.
-      patch.model = '';
-      patch.maxContextTokens = 0;
-    }
-    // CLI --auto/--yolo/--plan win over config defaults; the flags are
-    // re-applied by applyStartupPermissionAndPlanToAppState at startup.
+    await this.resolveCreationEnvironment();
+    this.refreshSlashCommandAutocomplete();
+    const patch: Partial<AppState> = includeModel
+      ? lazyModelSelection(config, startup.model ?? config.defaultModel)
+      : {};
     if (!startup.auto && !startup.yolo) {
-      // Reset to manual when the default was removed from config — a stale
-      // elevated mode must not be passed to the first lazy-created session.
       patch.permissionMode = config.defaultPermissionMode ?? 'manual';
     }
-    // Track the config default itself (vs an explicit CLI --plan) so the lazy
-    // create path can tell which one would activate plan mode; a removed
-    // default also clears the hydrated footer value.
     patch.configDefaultPlanMode = config.defaultPlanMode === true;
     if (!startup.plan) {
       patch.planMode = config.defaultPlanMode === true;
-    }
-    const effort = thinkingEffortFromConfig(config.thinking);
-    if (effort !== undefined) {
-      patch.thinkingEffort = effort;
-    } else if (startupModel !== undefined) {
-      // No concrete effort configured: mirror the engine, which resolves the
-      // model's default effort at createSession time.
-      const raw = config.models?.[startupModel];
-      if (raw !== undefined) {
-        const providerType = config.providers?.[raw.provider]?.type;
-        patch.thinkingEffort = defaultThinkingEffortFor(
-          effectiveModelAlias(raw, providerType ?? raw.protocol),
-        );
-      }
     }
     if (startup.agentProfile !== undefined || startup.agentFiles !== undefined) {
       patch.agentProfile = startup.agentProfile;
@@ -2254,18 +3591,55 @@ export class KimiTUI {
     this.setAppState(patch);
   }
 
-  private async createSessionFromCurrentState(bindStartupAgent = false): Promise<Session> {
-    // Background warm-up of the cache-hint config on every new session.
+  private creationEnvironment?: { readonly environmentId: string; readonly cwd?: string };
+
+  private async resolveCreationEnvironment(environmentId?: string): Promise<void> {
+    const { startup } = this.options;
+    const resolvedEnvironmentId = environmentId ?? startup.environment;
+    this.creationEnvironment = await this.harness.resolveSessionEnvironment({
+      workDir: this.state.appState.workDir,
+      environmentId: resolvedEnvironmentId,
+      environmentCwd: resolvedEnvironmentId === 'local' ? undefined : startup.environmentCwd,
+    });
+  }
+
+  async environmentForNewSession(): Promise<
+    { readonly environmentId: string; readonly environmentCwd?: string } | undefined
+  > {
+    const session = this.session;
+    if (session !== undefined) {
+      const binding = await session.getEnvironment();
+      if (binding.environmentId === 'local') {
+        const explicitCwd = binding.cwd !== undefined && !sameDir(binding.cwd, this.state.appState.workDir);
+        return { environmentId: 'local', environmentCwd: explicitCwd ? binding.cwd : undefined };
+      }
+      if (binding.cwd === undefined) {
+        throw new Error(
+          `Cannot start a new session on ${binding.environmentId}: the current binding has no working directory`,
+        );
+      }
+      return {
+        environmentId: binding.environmentId,
+        environmentCwd: binding.cwd,
+      };
+    }
+    const startupEnvironment = this.options.startup.environment;
+    if (startupEnvironment === undefined) return undefined;
+    return {
+      environmentId: startupEnvironment,
+      environmentCwd: this.options.startup.environmentCwd,
+    };
+  }
+
+  private async createSessionFromCurrentState(
+    bindStartupAgent = false,
+    inherited?: { readonly environmentId: string; readonly environmentCwd?: string },
+  ): Promise<Session> {
     this.cacheHint.refreshConfigInBackground();
     const model = this.state.appState.model.trim();
     if (model.length === 0) {
       throw new Error(LLM_NOT_SET_MESSAGE);
     }
-    // With an active session, carry the live plan state. Session-less (lazy
-    // creation / `/new` before the first session) on v2, pass only the
-    // explicit CLI --plan intent — and only when the engine is not already
-    // applying `defaultPlanMode` at create time (sessionLifecycleService),
-    // since re-entering an active plan mode throws.
     const explicitPlanMode =
       this.session !== undefined
         ? this.state.appState.planMode
@@ -2273,11 +3647,6 @@ export class KimiTUI {
     const options: MutableCreateSessionOptions = {
       workDir: this.state.appState.workDir,
       model,
-      // With an active session, carry the live effort. Session-less (lazy
-      // creation / `/new` before the first session), carry the session-only
-      // thinking override chosen via Alt+S if any — never the initial 'off'
-      // default, which would force thinking off where the engine's config or
-      // model default would apply.
       thinking:
         this.session === undefined
           ? this.state.appState.lazySessionThinking
@@ -2285,40 +3654,41 @@ export class KimiTUI {
       permission: this.state.appState.permissionMode,
       planMode: explicitPlanMode ? true : undefined,
     };
-    if (this.state.appState.additionalDirs.length > 0) {
-      options.additionalDirs = [...this.state.appState.additionalDirs];
+    const additionalDirs =
+      this.session === undefined && this.state.appState.sessionId === '' && !this.hasSessionHistory
+        ? (this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [])
+        : this.state.appState.additionalDirs;
+    if (additionalDirs.length > 0) {
+      options.additionalDirs = [...additionalDirs];
     }
     if (bindStartupAgent) {
-      // The --agent/--agent-file startup binding is consumed by the first
-      // lazy-created session; `/new` sessions fall back to the default profile.
       if (this.state.appState.agentProfile !== undefined) {
         options.agentProfile = this.state.appState.agentProfile;
       }
       if (this.state.appState.agentFiles !== undefined) {
         options.agentFiles = [...this.state.appState.agentFiles];
       }
+      if (this.options.startup.environment !== undefined) {
+        options.environmentId = this.options.startup.environment;
+        options.environmentCwd = this.options.startup.environmentCwd;
+      }
+    } else if (inherited !== undefined) {
+      options.environmentId = inherited.environmentId;
+      options.environmentCwd = inherited.environmentCwd;
     }
-    return this.harness.createSession(options);
+    const session = await this.harness.createSession(options);
+    return session;
   }
 
-  /**
-   * Lazy-create the session on first use (v2 engine, session-less startup).
-   * Returns the existing session, or creates one from the current state and
-   * runs the same assembly `createNewSession` performs. Returns undefined and
-   * shows the error when creation fails; callers must still guard on
-   * `appState.model`.
-   *
-   * Concurrent first-use triggers (a double Enter, or a slash command right
-   * after a prompt) both observe `session === undefined`, so the first caller
-   * owns the creation and the rest share the in-flight promise — otherwise
-   * two sessions would be created and the later `setSession` would close the
-   * first one mid-dispatch.
-   */
+  promptSshPassword(environmentId: string): Promise<string | undefined> {
+    return promptSshPassword(this, environmentId);
+  }
+
   async ensureSession(): Promise<Session | undefined> {
-    // Even when a session is already assigned, a previous lazy creation may
-    // still be finishing its assembly (runtime sync, command refresh,
-    // subscription). Wait for it so callers never dispatch against a
-    // partially initialized session.
+    if (this.session === undefined && this.worktreeCreation.busy) {
+      this.showStatus('Wait for the worktree to finish setting up.');
+      return undefined;
+    }
     if (this.ensureSessionPromise !== null) return this.ensureSessionPromise;
     if (this.session !== undefined) return this.session;
     this.ensureSessionPromise = this.lazyCreateSession().finally(() => {
@@ -2327,61 +3697,70 @@ export class KimiTUI {
     return this.ensureSessionPromise;
   }
 
-  /** Await the in-flight lazy session creation, if any (v2); no-op otherwise. */
-  async waitForLazyCreation(): Promise<void> {
+  async waitForSessionAssembly(): Promise<void> {
     await this.ensureSessionPromise;
+    await this.newSessionPromise;
+  }
+
+  get sessionReplacementInFlight(): boolean {
+    return this.newSessionPromise !== null;
   }
 
   private async lazyCreateSession(): Promise<Session | undefined> {
-    let session: Session;
+    const releaseResume = this.programResume.hold();
+    const environmentId = this.creationEnvironment?.environmentId ?? this.options.startup.environment;
+    const progress = environmentId !== undefined && environmentId !== 'local'
+      ? this.showProgressSpinner(`Connecting to ${environmentId}…`)
+      : undefined;
+    let ready = false;
     try {
-      session = await this.createSessionFromCurrentState(true);
-    } catch (error) {
-      const msg = formatErrorMessage(error);
-      this.showError(`Failed to start a session: ${msg}`);
-      return undefined;
-    }
-    this.resetSessionRuntime();
-    await this.setSession(session);
-    this.setAppState({ sessionId: session.id });
-    try {
-      await this.activateRuntime();
-      await this.syncRuntimeState(session);
-    } catch (error) {
+      let session: Session;
+      try {
+        session = await this.createSessionFromCurrentState(true);
+      } catch (error) {
+        const msg = formatErrorMessage(error);
+        this.showError(`Failed to start a session: ${msg}`);
+        return undefined;
+      }
+      this.resetSessionRuntime({ keepQueuedMessages: true });
+      await this.setSession(session, 0);
+      this.setAppState({ sessionId: session.id });
+      try {
+        await this.activateRuntime();
+        await this.syncRuntimeState(session);
+      } catch (error) {
+        this.sessionEventHandler.startSubscription();
+        const msg = formatErrorMessage(error);
+        this.showError(`Post-create setup failed: ${msg}`);
+        return undefined;
+      }
+      try {
+        await this.refreshSkillCommands(session);
+        await this.refreshPluginCommands(session);
+      } catch {}
       this.sessionEventHandler.startSubscription();
-      const msg = formatErrorMessage(error);
-      this.showError(`Post-create setup failed: ${msg}`);
-      return undefined;
+      void this.showSessionWarnings(session);
+      if (this.state.appState.lazySessionThinking !== undefined) {
+        this.setAppState({ lazySessionThinking: undefined });
+      }
+      ready = true;
+      return session;
+    } finally {
+      progress?.stop({ ok: ready, label: ready ? 'Session ready.' : 'Session setup failed.' });
+      releaseResume();
     }
-    try {
-      await this.refreshSkillCommands(session);
-      await this.refreshPluginCommands(session);
-    } catch {
-      /* keep the new session usable even if dynamic skills fail */
-    }
-    this.sessionEventHandler.startSubscription();
-    void this.showSessionWarnings(session);
-    // The session-only thinking override was consumed by this session; the
-    // runtime status now owns the displayed effort.
-    if (this.state.appState.lazySessionThinking !== undefined) {
-      this.setAppState({ lazySessionThinking: undefined });
-    }
-    return session;
   }
 
-  async setSession(session: Session): Promise<void> {
+  async setSession(
+    session: Session,
+    initialUserTurnCount = session.getResumeState()?.agents[MAIN_AGENT_ID]?.userTurnCount,
+  ): Promise<void> {
     const previous = this.unloadCurrentSession('switching session');
-    await previous?.close();
-    // A session switch abandons the previous session's in-flight staging
-    // leases and retires its history-owned cache copies. Do this at the
-    // boundary so retired paths cannot accumulate until process shutdown.
-    // Only when actually replacing a live session, though: on lazy first
-    // creation the outstanding lease belongs to the new session's first
-    // prompt, whose dispatch continues right after this — releasing it here
-    // would delete the staged media (e.g. a pasted image's daemon upload)
-    // before the engine's intake can read it.
+    if (previous !== undefined && previous !== session) await previous.close();
     if (previous !== undefined) this.staging.releaseAll();
     this.session = session;
+    this.hasSessionHistory = true;
+    this.surveyController.seedUserTurnCount(initialUserTurnCount);
     this.harness.setTelemetryContext({ sessionId: session.id });
     this.registerSessionHandlers(session);
     this.syncAdditionalDirs(session);
@@ -2397,6 +3776,7 @@ export class KimiTUI {
       planMode: status.planMode,
       swarmMode: status.swarmMode ?? false,
       towerMode: status.towerMode ?? false,
+      loopLifecycleEvents: status.loopLifecycleEvents === true,
       contextTokens: status.contextTokens,
       maxContextTokens: status.maxContextTokens,
       contextUsage: status.contextUsage,
@@ -2406,43 +3786,77 @@ export class KimiTUI {
       goal: goalResult.goal,
     });
     this.syncAdditionalDirs(session);
+    await this.refreshEnvironmentSlot(session);
   }
 
-  // Apply --auto/--yolo/--plan startup flags to a resumed session. The resumed
-  // session may already be in plan mode from its persisted records, and
-  // re-entering plan mode throws, so only enable it when it is not active yet.
-  // setPermission is idempotent and needs no such guard.
+  async refreshEnvironmentSlot(session: Session | undefined = this.session): Promise<void> {
+    if (session === undefined) return;
+    let next: EnvironmentSlotState;
+    try {
+      next = await session.getEnvironmentState();
+    } catch {
+      return;
+    }
+    if (this.session !== session) return;
+    const previous = this.state.appState.environment;
+    if (
+      previous !== undefined &&
+      previous.environmentId === next.environmentId &&
+      previous.type === next.type &&
+      previous.status === next.status &&
+      previous.cwd === next.cwd &&
+      previous.connectError === next.connectError
+    ) {
+      return;
+    }
+    this.setAppState({ environment: next });
+    if (
+      previous?.environmentId !== next.environmentId ||
+      previous?.type !== next.type ||
+      previous?.cwd !== next.cwd
+    ) {
+      this.setupAutocomplete();
+    }
+  }
+
+  private readonly rejectedStartupModes = { permission: false, plan: false };
+
   private async applyStartupModesToResumedSession(session: Session): Promise<void> {
     const { startup } = this.options;
-    if (startup.auto) {
-      await session.setPermission('auto');
-    } else if (startup.yolo) {
-      await session.setPermission('yolo');
+    if (startup.auto || startup.yolo) {
+      try {
+        await session.setPermission(startup.auto ? 'auto' : 'yolo');
+      } catch (error) {
+        this.rejectedStartupModes.permission = true;
+        this.showError(formatErrorMessage(error));
+      }
     }
-    if (startup.plan) {
+    if (!startup.plan) return;
+    try {
       const status = await session.getStatus();
       if (!status.planMode) {
         await session.setPlanMode(true);
       }
+    } catch (error) {
+      this.rejectedStartupModes.plan = true;
+      this.showError(formatErrorMessage(error));
     }
   }
 
-  // Re-apply startup flags that the user explicitly passed on the command line.
-  // syncRuntimeState and session-replay hydration can both read stale persisted
-  // values, so this guarantees the footer reflects the CLI intent.
   private applyStartupPermissionAndPlanToAppState(): void {
     const { startup } = this.options;
-    if (startup.auto) {
-      this.setAppState({ permissionMode: 'auto' });
-    } else if (startup.yolo) {
-      this.setAppState({ permissionMode: 'yolo' });
+    if (!this.rejectedStartupModes.permission) {
+      if (startup.auto) {
+        this.setAppState({ permissionMode: 'auto' });
+      } else if (startup.yolo) {
+        this.setAppState({ permissionMode: 'yolo' });
+      }
     }
-    if (startup.plan) {
+    if (startup.plan && !this.rejectedStartupModes.plan) {
       this.setAppState({ planMode: true });
     }
   }
 
-  // Plan mode is set by createSession — do not re-enter it here.
   private async activateRuntime(): Promise<void> {
     const session = this.requireSession();
     await session.setPermission(this.state.appState.permissionMode);
@@ -2460,14 +3874,16 @@ export class KimiTUI {
     this.sessionEventUnsubscribe?.();
     this.sessionEventUnsubscribe = undefined;
     this.clearReverseRpcPanels();
+    previous?.setStaleReloadHandler(undefined);
     previous?.setApprovalHandler(undefined);
     previous?.setQuestionHandler(undefined);
     this.approvalController.cancelAll(reason);
     this.questionController.cancelAll(reason);
+    this.resetSteerDeliveries();
     this.session = undefined;
     this.state.swarmModeEntry = undefined;
     this.harness.setTelemetryContext({ sessionId: null });
-    this.setAppState({ goal: null });
+    this.setAppState({ goal: null, environment: undefined });
     return previous;
   }
 
@@ -2479,62 +3895,110 @@ export class KimiTUI {
   }
 
   private registerSessionHandlers(session: Session): void {
+    session.setStaleReloadHandler(() => this.refreshAfterStaleReload(session));
     session.setApprovalHandler(
-      createApprovalRequestHandler(this.approvalController, (request, response) => {
-        this.appendApprovalTranscriptEntry(request, response);
-      }),
+      createApprovalRequestHandler(
+        this.approvalController,
+        (request, response) => {
+          this.appendApprovalTranscriptEntry(request, response);
+        },
+        () => this.resolveApprovalEnvironment(),
+        this.programStatus,
+        this.streamingUI.timeline,
+      ),
     );
-    session.setQuestionHandler(createQuestionAskHandler(this.questionController));
+    session.setQuestionHandler(
+      createQuestionAskHandler(this.questionController, this.programStatus),
+    );
   }
 
-  async fetchSessions(scope: 'cwd' | 'all' = this.state.sessionsScope): Promise<void> {
-    this.state.loadingSessions = true;
-    this.state.sessionsScope = scope;
-    this.state.sessionsNextCursor = undefined;
-    this.state.sessionsLoadingMore = false;
-    try {
-      const page = await this.harness.listSessionsPage({
-        workDir: scope === 'all' ? undefined : this.state.appState.workDir,
-        limit: SESSION_LIST_PAGE_SIZE,
-      });
-      this.state.sessionsNextCursor = page.nextCursor;
-      this.state.sessions = sessionRowsForPicker(
+  private async loadSessionPickerPage(
+    scope: SessionsScope,
+    requestToken: number,
+    before?: string,
+  ): Promise<{ readonly rows: SessionRow[]; readonly nextCursor?: string } | undefined> {
+    const projectQueryDir =
+      scope !== 'project' ||
+      this.state.appState.projectRoot === undefined ||
+      (await isDirectoryAsync(this.state.appState.workDir))
+        ? this.state.appState.workDir
+        : this.state.appState.projectRoot;
+    if (requestToken !== this.sessionPickerScopeRequestToken) return undefined;
+    const query =
+      scope === 'project'
+        ? {
+            workDir: projectQueryDir,
+            scope: 'project' as const,
+            limit: SESSION_LIST_PAGE_SIZE,
+            ...(before === undefined ? {} : { before }),
+          }
+        : {
+            workDir: scope === 'all' ? undefined : this.state.appState.workDir,
+            limit: SESSION_LIST_PAGE_SIZE,
+            ...(before === undefined ? {} : { before }),
+          };
+    const page = await this.harness.listSessionsPage(query);
+    if (requestToken !== this.sessionPickerScopeRequestToken) return undefined;
+    const locations = await sessionLocationTags(this.harness, page.items, {
+      isCancelled: () => requestToken !== this.sessionPickerScopeRequestToken,
+    });
+    if (requestToken !== this.sessionPickerScopeRequestToken) return undefined;
+    return {
+      nextCursor: page.nextCursor,
+      rows: sessionRowsForPicker(
         page.items,
         this.state.appState.sessionId,
         this.hasSessionContent(),
-      );
+        locations,
+      ),
+    };
+  }
+
+  async fetchSessions(
+    scope: SessionsScope = this.state.sessionsScope,
+    requestToken: number = ++this.sessionPickerScopeRequestToken,
+  ): Promise<boolean> {
+    this.state.loadingSessions = true;
+    try {
+      const result = await this.loadSessionPickerPage(scope, requestToken);
+      if (result === undefined) return false;
+      this.state.sessionsScope = scope;
+      this.state.sessionsNextCursor = result.nextCursor;
+      this.state.sessionsLoadingMore = false;
+      this.state.sessions = result.rows;
+      return true;
     } catch (error) {
-      // The picker must keep working (it renders the empty state), but a
-      // swallowed failure surfaces as a misleading "No sessions found." —
-      // keep a log trail so the real error stays discoverable.
       log.warn('failed to fetch sessions for picker', { error: String(error) });
+      return false;
     } finally {
-      this.state.loadingSessions = false;
+      if (requestToken === this.sessionPickerScopeRequestToken) {
+        this.state.loadingSessions = false;
+      }
     }
   }
 
-  /**
-   * Pulls the next keyset page into the session picker (scroll-bottom paging).
-   * A scope switch or picker close bumps `sessionPickerScopeRequestToken`,
-   * which makes an in-flight append discard its result. Returns whether a page
-   * was appended — callers draining pages stop on the first `false`.
-   * Scroll triggers pass no argument and are dropped while a fetch is running;
-   * the search drain passes `waitForInFlight` to join the running fetch and
-   * continue with the next page, so a query typed mid-fetch still ends up
-   * covering every session.
-   */
-  private async fetchMoreSessions(waitForInFlight = false): Promise<boolean> {
+  private async fetchMoreSessions(
+    waitForInFlight = false,
+    expectedScope: SessionsScope = this.state.sessionsScope,
+    expectedToken: number = this.sessionPickerScopeRequestToken,
+  ): Promise<boolean> {
     while (this.sessionsPageFetchInFlight !== undefined) {
       if (!waitForInFlight) return false;
       await this.sessionsPageFetchInFlight;
     }
+    if (
+      this.state.loadingSessions ||
+      expectedToken !== this.sessionPickerScopeRequestToken ||
+      expectedScope !== this.state.sessionsScope
+    ) {
+      return false;
+    }
     const cursor = this.state.sessionsNextCursor;
     if (cursor === undefined) return false;
-    const requestToken = this.sessionPickerScopeRequestToken;
     this.state.sessionsLoadingMore = true;
     this.sessionPickerComponent?.setPaging(true, true);
     this.state.ui.requestRender();
-    const run = this.appendNextSessionPage(cursor, requestToken);
+    const run = this.appendNextSessionPage(cursor, expectedScope, expectedToken);
     this.sessionsPageFetchInFlight = run;
     try {
       return await run;
@@ -2543,29 +4007,24 @@ export class KimiTUI {
     }
   }
 
-  private async appendNextSessionPage(cursor: string, requestToken: number): Promise<boolean> {
+  private async appendNextSessionPage(
+    cursor: string,
+    scope: SessionsScope,
+    requestToken: number,
+  ): Promise<boolean> {
     try {
-      const page = await this.harness.listSessionsPage({
-        workDir: this.state.sessionsScope === 'all' ? undefined : this.state.appState.workDir,
-        limit: SESSION_LIST_PAGE_SIZE,
-        before: cursor,
-      });
-      if (requestToken !== this.sessionPickerScopeRequestToken) return false;
-      this.state.sessionsNextCursor = page.nextCursor;
-      const rows = sessionRowsForPicker(
-        page.items,
-        this.state.appState.sessionId,
-        this.hasSessionContent(),
-      );
-      this.state.sessions = [...this.state.sessions, ...rows];
-      this.sessionPickerComponent?.appendSessions(rows);
-      this.sessionPickerComponent?.setPaging(page.nextCursor !== undefined, false);
+      const result = await this.loadSessionPickerPage(scope, requestToken, cursor);
+      if (result === undefined || scope !== this.state.sessionsScope) return false;
+      this.state.sessionsNextCursor = result.nextCursor;
+      this.state.sessions = [...this.state.sessions, ...result.rows];
+      this.sessionPickerComponent?.appendSessions(result.rows);
+      this.sessionPickerComponent?.setPaging(result.nextCursor !== undefined, false);
       return true;
     } catch (error) {
       log.warn('failed to fetch more sessions for picker', { error: String(error) });
       return false;
     } finally {
-      if (requestToken === this.sessionPickerScopeRequestToken) {
+      if (requestToken === this.sessionPickerScopeRequestToken && scope === this.state.sessionsScope) {
         this.state.sessionsLoadingMore = false;
         this.sessionPickerComponent?.setPaging(this.state.sessionsNextCursor !== undefined, false);
         this.state.ui.requestRender();
@@ -2573,18 +4032,17 @@ export class KimiTUI {
     }
   }
 
-  /**
-   * Search covers every session: while a query is active the picker asks for
-   * all remaining pages, drained one at a time in the background. A failed or
-   * superseded fetch stops the drain (the next fresh query re-triggers it).
-   */
-  private async drainSessionsForSearch(): Promise<void> {
-    const requestToken = this.sessionPickerScopeRequestToken;
+  private async drainSessionsForSearch(
+    scope: SessionsScope = this.state.sessionsScope,
+    requestToken: number = this.sessionPickerScopeRequestToken,
+  ): Promise<void> {
     while (
       this.state.sessionsNextCursor !== undefined &&
-      requestToken === this.sessionPickerScopeRequestToken
+      !this.state.loadingSessions &&
+      requestToken === this.sessionPickerScopeRequestToken &&
+      scope === this.state.sessionsScope
     ) {
-      if (!(await this.fetchMoreSessions(true))) return;
+      if (!(await this.fetchMoreSessions(true, scope, requestToken))) return;
     }
   }
 
@@ -2594,12 +4052,16 @@ export class KimiTUI {
     this.state.terminal.setTitle(label);
   }
 
-  resetSessionRuntime(): void {
+  resetSessionRuntime(options?: { readonly keepQueuedMessages?: boolean }): void {
     this.aborted = false;
     this.cacheHint.resetRuntime();
+    this.promptPredictionController.reset();
     this.surveyController.reset();
     this.streamingUI.discardPending();
-    this.clearQueuedMessages();
+    this.streamingUI.resetContinuation();
+    this.resetSteerDeliveries();
+    if (options?.keepQueuedMessages !== true) this.clearQueuedMessages();
+    this.programStatus.resetSession();
     this.state.swarmModeEntry = undefined;
     this.streamingUI.resetToolCallState();
     this.streamingUI.resetToolUi();
@@ -2607,7 +4069,6 @@ export class KimiTUI {
     this.tasksBrowserController.close();
     this.btwPanelController.clear();
     this.state.footer.setBackgroundCounts({ bashTasks: 0, agentTasks: 0 });
-    this.streamingUI.setTodoList([]);
     this.sessionEventHandler.notifications.clear();
     this.streamingUI.setTurnId(undefined);
     this.setAppState({ mcpServersSummary: null });
@@ -2618,6 +4079,10 @@ export class KimiTUI {
 
   private async showResumeOtherWorkDirHint(session: SessionRow): Promise<void> {
     this.hideSessionPicker();
+    if (!(await isDirectoryAsync(session.work_dir))) {
+      this.showStatus(`Selected session's working directory no longer exists:\n  ${session.work_dir}`, 'warning');
+      return;
+    }
     const command = `cd ${quoteShellArg(session.work_dir)} && kimi --resume ${quoteShellArg(session.id)}`;
     const message = `Current session is in a different working directory.\n  To resume, run: ${command}`;
     try {
@@ -2628,154 +4093,255 @@ export class KimiTUI {
     }
   }
 
-  private async resumeSession(targetSessionId: string): Promise<boolean> {
-    // A first-use lazy creation may still be in flight: wait it out so the
-    // checks below see settled state — the pending prompt would otherwise
-    // replace the resumed session when creation completes.
-    await this.waitForLazyCreation();
-    if (targetSessionId === this.state.appState.sessionId) {
-      this.showStatus('Already on this session.');
+  private resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean> {
+    return this.programResume.runHeld(async () => {
+      await this.waitForSessionAssembly();
+      if (targetSessionId === this.state.appState.sessionId) {
+        this.showStatus('Already on this session.');
+        return true;
+      }
+      if (this.state.appState.streamingPhase !== 'idle') {
+        this.showError('Cannot switch sessions while streaming — press Esc or Ctrl-C first.');
+        return false;
+      }
+      if (this.state.appState.isReplaying) {
+        this.showError('Cannot switch sessions while history is replaying.');
+        return false;
+      }
+
+      let session: Session;
+      try {
+        this.showStatus(`Resuming session ${targetSessionId}…`);
+        session = await this.harness.resumeSession({
+          id: targetSessionId,
+          replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
+        });
+        if (plan?.kind === 'switch') {
+          if (
+            !(await this.applyWorkLocationOrRollback(plan.location, {
+              resolveEnvironment: false,
+            }))
+          ) {
+            await Promise.resolve(session.close?.()).catch(() => {});
+            return false;
+          }
+          await this.switchToSession(session, switchedNotice(plan.location.cwd));
+          if (plan.missing) {
+            this.showStatus(missingWorkdirNotice(plan.location.cwd), 'warning');
+          }
+          return true;
+        }
+        await this.switchToSession(session, `Resumed session (${session.id}).`);
+        if (plan?.kind === 'here' && plan.missing) {
+          this.showStatus(missingWorkdirNotice(this.state.appState.workDir), 'warning');
+        }
+      } catch (error) {
+        log.error('failed to resume session', {
+          sessionId: targetSessionId,
+          error,
+          details:
+            isKimiError(error) && error.code === ErrorCodes.WIRE_VERSION_TOO_LOW
+              ? error.details
+              : undefined,
+        });
+        const msg = formatErrorMessage(error);
+        this.showError(`Failed to resume session ${targetSessionId}: ${msg}`);
+        return false;
+      }
       return true;
-    }
-    if (this.state.appState.streamingPhase !== 'idle') {
-      this.showError('Cannot switch sessions while streaming — press Esc or Ctrl-C first.');
-      return false;
-    }
-    if (this.state.appState.isReplaying) {
-      this.showError('Cannot switch sessions while history is replaying.');
-      return false;
-    }
-
-    let session: Session;
-    try {
-      session = await this.harness.resumeSession({
-        id: targetSessionId,
-        replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
-      });
-    } catch (error) {
-      const msg = formatErrorMessage(error);
-      this.showError(`Failed to resume session ${targetSessionId}: ${msg}`);
-      return false;
-    }
-
-    await this.switchToSession(session, `Resumed session (${session.id}).`);
-    return true;
+    });
   }
 
-  async switchToSession(session: Session, statusMessage: string): Promise<void> {
-    this.resetSessionRuntime();
-    await this.setSession(session);
-    await this.syncRuntimeState(session);
-    this.updateTerminalTitle();
-    try {
-      await this.refreshSkillCommands(this.session);
-      await this.refreshPluginCommands(this.session);
-    } catch {
-      /* keep the switched session usable even if dynamic skills fail */
-    }
-    this.clearTranscriptAndRedraw();
-    try {
-      await this.sessionReplay.hydrateFromReplay(session);
-    } catch (error) {
-      const msg = formatErrorMessage(error);
-      this.showError(`Failed to replay session history: ${msg}`);
-    } finally {
-      this.sessionEventHandler.startSubscription();
-    }
-    const resumeState = session.getResumeState();
+  switchToSession(session: Session, statusMessage: string): Promise<void> {
+    return this.programResume.runHeld(async () => {
+      this.resetSessionRuntime();
+      await this.setSession(session);
+      await this.syncRuntimeState(session);
+      this.updateTerminalTitle();
+      try {
+        await this.refreshSkillCommands(this.session);
+        await this.refreshPluginCommands(this.session);
+      } catch {}
+      this.clearTranscriptAndRedraw();
+      try {
+        await this.sessionReplay.hydrateFromReplay(session);
+      } catch (error) {
+        const msg = formatErrorMessage(error);
+        this.showError(`Failed to replay session history: ${msg}`);
+      } finally {
+        this.sessionEventHandler.startSubscription();
+        void this.refreshEnvironmentSlot(session);
+      }
+      this.applyResumedSessionState(session);
+      this.showStatus(statusMessage);
+      void this.showSessionWarnings(session);
+      void this.cacheHint.maybeShowOnResume();
+    });
+  }
+
+  reloadCurrentSessionView(
+    session: Session,
+    statusMessage?: string,
+    options?: { readonly replayHistory?: boolean },
+  ): Promise<void> {
+    return this.programResume.runHeld(async () => {
+      this.sessionEventUnsubscribe?.();
+      this.sessionEventUnsubscribe = undefined;
+      this.clearReverseRpcPanels();
+      session.setApprovalHandler(undefined);
+      session.setQuestionHandler(undefined);
+      this.approvalController.cancelAll('reloading session');
+      this.questionController.cancelAll('reloading session');
+
+      this.resetSessionRuntime({ keepQueuedMessages: true });
+      this.session = session;
+      this.surveyController.seedUserTurnCount(
+        session.getResumeState()?.agents[MAIN_AGENT_ID]?.userTurnCount,
+      );
+      this.harness.setTelemetryContext({ sessionId: session.id });
+      this.registerSessionHandlers(session);
+      try {
+        await this.syncRuntimeState(session);
+        this.updateTerminalTitle();
+        try {
+          await this.refreshSkillCommands(session);
+          await this.refreshPluginCommands(session);
+        } catch {}
+        if (options?.replayHistory === true) {
+          this.clearTranscriptView();
+          try {
+            await this.sessionReplay.hydrateFromReplay(session);
+          } catch (error) {
+            this.showError(`Failed to replay session history: ${formatErrorMessage(error)}`);
+          }
+        }
+      } finally {
+        this.sessionEventHandler.startSubscription();
+      }
+      this.applyResumedSessionState(session);
+      if (statusMessage !== undefined && statusMessage !== '') {
+        this.showStatus(statusMessage);
+      }
+      void this.showSessionWarnings(session);
+    });
+  }
+
+  private applyResumedSessionState(session: Session | undefined): void {
+    const resumeState = session?.getResumeState();
+    this.surveyController.seedFromResumedAgents(resumeState?.sessionMetadata.agents ?? {});
     if (resumeState?.warning !== undefined) {
       this.showStatus(`Warning: ${resumeState.warning}`, 'warning');
     }
-    this.showStatus(statusMessage);
-    void this.showSessionWarnings(session);
-    void this.cacheHint.maybeShowOnResume();
   }
 
-  async reloadCurrentSessionView(session: Session, statusMessage: string): Promise<void> {
-    this.sessionEventUnsubscribe?.();
-    this.sessionEventUnsubscribe = undefined;
-    this.clearReverseRpcPanels();
-    session.setApprovalHandler(undefined);
-    session.setQuestionHandler(undefined);
-    this.approvalController.cancelAll('reloading session');
-    this.questionController.cancelAll('reloading session');
-
-    this.resetSessionRuntime();
-    this.session = session;
-    this.harness.setTelemetryContext({ sessionId: session.id });
-    this.registerSessionHandlers(session);
-    await this.syncRuntimeState(session);
-    this.updateTerminalTitle();
-    try {
-      await this.refreshSkillCommands(session);
-      await this.refreshPluginCommands(session);
-    } catch {
-      /* keep the reloaded session usable even if dynamic skills fail */
-    }
-    this.sessionEventHandler.startSubscription();
-    const resumeState = session.getResumeState();
-    if (resumeState?.warning !== undefined) {
-      this.showStatus(`Warning: ${resumeState.warning}`, 'warning');
-    }
-    this.showStatus(statusMessage);
-    void this.showSessionWarnings(session);
-  }
-
-  async createNewSession(): Promise<void> {
+  async createNewSession(inherited?: {
+    readonly environmentId: string;
+    readonly environmentCwd?: string;
+  }): Promise<void> {
     if (this.state.appState.isReplaying) {
       this.showError('Cannot start a new session while history is replaying.');
       return;
     }
-
-    let session: Session;
-    try {
-      session = await this.createSessionFromCurrentState();
-    } catch (error) {
-      const msg = formatErrorMessage(error);
-      this.showError(`Failed to start a new session: ${msg}`);
-      return;
-    }
-
-    this.resetSessionRuntime();
-    await this.setSession(session);
-    this.setAppState({ sessionId: session.id });
-    try {
-      await this.activateRuntime();
-      await this.syncRuntimeState(session);
-    } catch (error) {
-      this.sessionEventHandler.startSubscription();
-      const msg = formatErrorMessage(error);
-      this.showError(`Post-create setup failed: ${msg}`);
-      return;
-    }
-    try {
-      await this.refreshSkillCommands(this.session);
-      await this.refreshPluginCommands(this.session);
-    } catch {
-      /* keep the new session usable even if dynamic skills fail */
-    }
-    this.sessionEventHandler.startSubscription();
-    this.clearTranscriptAndRedraw();
-    this.showStatus(`Started a new session (${session.id}).`);
-    void this.showSessionWarnings(session);
-    void this.showConfigWarningsIfAny();
+    if (this.newSessionPromise !== null) return this.newSessionPromise;
+    this.newSessionPromise = this.assembleNewSession(inherited).finally(() => {
+      this.newSessionPromise = null;
+      this.modelMigration.retry();
+      this.tuiModePrompt.retry();
+    });
+    return this.newSessionPromise;
   }
 
-  /** Surface config.toml load warnings (degraded or kept-previous config) in the status bar. */
+  private async fallbackToExistingProjectRootIfMissing(environmentId?: string): Promise<boolean> {
+    const resolvedEnvironmentId =
+      environmentId ?? this.environmentIdOf(this.state.appState.environment);
+    if (resolvedEnvironmentId !== 'local') return false;
+    const { workDir, projectRoot } = this.state.appState;
+    if (
+      projectRoot === undefined ||
+      sameDir(workDir, projectRoot) ||
+      (await isDirectoryAsync(workDir)) ||
+      !(await isDirectoryAsync(projectRoot))
+    ) {
+      return false;
+    }
+    const location =
+      (await this.harness.resolveWorkLocation(projectRoot).catch(() => undefined)) ?? {
+        cwd: projectRoot,
+        projectRoot,
+        isGitRepo: this.state.appState.isGitRepo ?? false,
+      };
+    await this.applyWorkLocation(location, { environmentId: 'local' });
+    return true;
+  }
+
+  private async assembleNewSession(inherited?: {
+    readonly environmentId: string;
+    readonly environmentCwd?: string;
+  }): Promise<void> {
+    const releaseResume = this.programResume.hold();
+    const progress = this.showProgressSpinner('Starting a new session…');
+    let ready = false;
+    try {
+      let session: Session;
+      try {
+        const environment = inherited ?? (await this.environmentForNewSession());
+        const fellBack = await this.fallbackToExistingProjectRootIfMissing(
+          environment?.environmentId,
+        );
+        session = await this.createSessionFromCurrentState(
+          false,
+          fellBack ? { environmentId: 'local' } : environment,
+        );
+      } catch (error) {
+        const msg = formatErrorMessage(error);
+        this.showError(`Failed to start a new session: ${msg}`);
+        return;
+      }
+
+      this.resetSessionRuntime();
+      await this.setSession(session, 0);
+      this.setAppState({ sessionId: session.id });
+      try {
+        await this.activateRuntime();
+        await this.syncRuntimeState(session);
+      } catch (error) {
+        this.sessionEventHandler.startSubscription();
+        const msg = formatErrorMessage(error);
+        this.showError(`Post-create setup failed: ${msg}`);
+        return;
+      }
+      try {
+        await this.refreshSkillCommands(this.session);
+        await this.refreshPluginCommands(this.session);
+      } catch {}
+      this.sessionEventHandler.startSubscription();
+      this.clearTranscriptAndRedraw();
+      this.showStatus(`Started a new session (${session.id}).`);
+      void this.showSessionWarnings(session);
+      void this.showConfigWarningsIfAny();
+      ready = true;
+    } finally {
+      progress.stop({ ok: ready, label: ready ? 'New session ready.' : 'New session setup failed.' });
+      releaseResume();
+    }
+  }
+
   private async showConfigWarningsIfAny(): Promise<void> {
+    this.shownConfigWarnings = new Set();
     try {
       const { warnings } = await this.harness.getConfigDiagnostics();
-      for (const warning of warnings) {
-        this.showStatus(warning, 'warning');
-      }
-    } catch {
-      /* diagnostics are best-effort */
-    }
+      this.showNewConfigWarnings(warnings);
+    } catch {}
   }
 
-  // =========================================================================
-  // Transcript Rendering
-  // =========================================================================
+  private showNewConfigWarnings(warnings: readonly string[]): void {
+    const shown = this.shownConfigWarnings;
+    if (shown === undefined) return;
+    this.shownConfigWarnings = new Set(warnings);
+    for (const warning of warnings) {
+      if (!shown.has(warning)) this.showStatus(warning, 'warning');
+    }
+  }
 
   private createTranscriptComponent(entry: TranscriptEntry): Component | null {
     if (entry.compactionData !== undefined) {
@@ -2785,7 +4351,7 @@ export class KimiTUI {
         block.markCanceled();
       } else {
         block.markDone(data.tokensBefore, data.tokensAfter, data.summary);
-        if (this.state.toolOutputExpanded) {
+        if (this.state.transcriptContainer.toolOutputExpanded) {
           block.setExpanded(true);
         }
       }
@@ -2797,7 +4363,17 @@ export class KimiTUI {
         const images = entry.imageAttachmentIds
           ?.map((id) => this.imageStore.get(id))
           .filter((a): a is ImageAttachment => a?.kind === 'image');
-        return new UserMessageComponent(entry.content, images, entry.bullet);
+        const skillNames = new Set(entry.skillNames);
+        for (const [command, skillName] of this.skillCommandMap) {
+          if (entry.skillNames?.includes(skillName)) skillNames.add(command.replace(/^skill:/, ''));
+        }
+        return new UserMessageComponent(
+          entry.content,
+          images,
+          entry.bullet,
+          [...skillNames],
+          entry.steerPending === true,
+        );
       }
       case 'skill_activation':
         return new SkillActivationComponent(
@@ -2817,7 +4393,7 @@ export class KimiTUI {
           return new GoalSetMessageComponent();
         }
         if (entry.goalData?.kind === 'lifecycle') {
-          return buildGoalMarker(entry.goalData.change, this.state.toolOutputExpanded);
+          return buildGoalMarker(entry.goalData.change, this.state.transcriptContainer.toolOutputExpanded);
         }
         return null;
       case 'assistant': {
@@ -2830,7 +4406,7 @@ export class KimiTUI {
       }
       case 'thinking': {
         const thinking = new ThinkingComponent(entry.content, true);
-        if (this.state.toolOutputExpanded) thinking.setExpanded(true);
+        if (this.state.transcriptContainer.toolOutputExpanded) thinking.setExpanded(true);
         return thinking;
       }
       case 'tool_call':
@@ -2841,7 +4417,7 @@ export class KimiTUI {
             this.state.ui,
             this.state.appState.workDir,
           );
-          if (this.state.toolOutputExpanded) tc.setExpanded(true);
+          if (this.state.transcriptContainer.toolOutputExpanded) tc.setExpanded(true);
           return tc;
         }
         if (entry.backgroundAgentStatus !== undefined) {
@@ -2867,18 +4443,37 @@ export class KimiTUI {
   appendTranscriptEntry(entry: TranscriptEntry): void {
     this.state.transcriptEntries.push(entry);
     const component = this.createTranscriptComponent(entry);
-    let advancesTurn = false;
     if (component) {
       markTranscriptComponent(component, entry);
-      advancesTurn = this.isTurnBoundaryComponent(component);
       this.state.transcriptContainer.addChild(component);
     }
     const trimmed = this.trimTranscriptWindow();
     const merged = this.mergeCurrentTurnSteps();
-    if (advancesTurn) this.applyFoldedSummaryExpansionState();
     if (component || trimmed || merged) {
       this.state.ui.requestRender();
     }
+    this.programResume.refresh();
+  }
+
+  replaceTranscriptEntries(entries: readonly TranscriptEntry[]): void {
+    this.state.transcriptEntries.splice(0, this.state.transcriptEntries.length, ...entries);
+    this.programResume.refresh();
+  }
+
+  moveTranscriptEntryToEnd(entry: TranscriptEntry): boolean {
+    const entries = this.state.transcriptEntries;
+    const entryIndex = entries.indexOf(entry);
+    if (entryIndex < 0) return false;
+    entry.turnId = this.streamingUI.getTurnContext().turnId;
+    entries.splice(entryIndex, 1);
+    entries.push(entry);
+    const component = this.state.transcriptContainer.children.find(
+      (child) => getTranscriptComponentEntry(child) === entry,
+    );
+    if (component !== undefined) this.state.transcriptContainer.moveChildToEnd(component);
+    this.trimTranscriptWindow();
+    this.state.ui.requestRender();
+    return true;
   }
 
   private appendApprovalTranscriptEntry(
@@ -2923,7 +4518,8 @@ export class KimiTUI {
       return;
     }
     const welcome = new WelcomeComponent(this.state.appState);
-    this.state.transcriptContainer.addChild(welcome);
+    this.state.transcriptContainer.insertChild(0, welcome);
+    this.state.transcriptContainer.invalidate();
   }
 
   private clearTerminalInlineImages(): void {
@@ -2932,104 +4528,55 @@ export class KimiTUI {
   }
 
   private disposeTranscriptChildren(): void {
-    // Dispose disposable children (e.g. ShellRunComponent's 1s timer,
-    // ThinkingComponent's spinner) before dropping them, so a /clear, session
-    // switch, or shutdown can't leak intervals that keep firing requestRender
-    // on a removed component.
     for (const child of this.state.transcriptContainer.children) {
       if (hasDispose(child)) child.dispose();
     }
+    this.state.transcriptContainer.dispose();
   }
 
   private clearTranscriptAndRedraw(): void {
+    this.staging.deleteStaged(this.imageStore.clear());
+    this.clearTranscriptView();
+  }
+
+  private clearTranscriptView(): void {
     this.streamingUI.discardPending();
     this.state.transcriptEntries = [];
-    this.streamingUI.disposeActiveCompactionBlock();
+    this.streamingUI.clearActiveCompaction();
     this.streamingUI.resetLiveText();
     this.streamingUI.resetToolUi();
     this.sessionEventHandler.stopAllMcpServerStatusSpinners();
     this.disposeTranscriptChildren();
     this.state.transcriptContainer.clear();
+    this.streamingUI.timeline.reset();
+    this.streamingUI.backgroundNotificationTurnIds.clear();
     this.btwPanelController.clear();
     this.clearTerminalInlineImages();
-    this.state.todoPanel.clear();
-    this.state.todoPanelContainer.clear();
     this.sessionEventHandler.notifications.clear();
-    const stagingFileIds = this.imageStore.clear();
-    this.staging.deleteStaged(stagingFileIds);
     this.renderWelcome();
-    // No forced full render on session reset: let the differential renderer
-    // converge on its own (a mass change above the viewport still makes the
-    // engine repaint everything, but nothing is forced destructively here).
     this.state.ui.requestRender();
+    this.programResume.refresh();
   }
 
-  private isTurnBoundaryComponent(child: Component): boolean {
-    if (
-      !(child instanceof UserMessageComponent) &&
-      !(child instanceof SkillActivationComponent) &&
-      !(child instanceof PluginCommandComponent) &&
-      !(child instanceof ReplayTurnBoundaryComponent)
-    ) {
-      return false;
-    }
-    const entry = getTranscriptComponentEntry(child);
-    if (entry === undefined) return false;
-    return this.isTurnBoundaryEntry(entry);
-  }
-
-  private isTurnBoundaryEntry(entry: TranscriptEntry): boolean {
-    if (
-      entry.kind !== 'user' &&
-      entry.kind !== 'skill_activation' &&
-      entry.kind !== 'plugin_command'
-    ) {
-      return false;
-    }
-    // Inline skill cards belong to the following prompt's turn. Counting each
-    // card would shrink expansion and transcript windows for multi-skill prompts.
-    if (entry.kind === 'skill_activation' && entry.bundledWithPrompt === true) return false;
-    // Live user messages / slash activations have an undefined turnId; replayed
-    // ones get a `replay:N` turnId. Both start a new turn. Steer messages carry
-    // a defined non-replay turnId and are not boundaries.
-    return entry.turnId === undefined || entry.turnId.startsWith('replay:');
-  }
-
-  /**
-   * Fold-segment boundary: everything {@link isTurnBoundaryComponent} counts,
-   * plus the cron card. A cron-fired turn mounts no user message, so without
-   * the card as a boundary its output would share the previous user turn's
-   * fold segment — and the completed-turn assistant cap would fold that turn's
-   * final answer into the step summary.
-   */
   private isFoldSegmentBoundaryComponent(child: Component): boolean {
-    return this.isTurnBoundaryComponent(child) || child instanceof CronMessageComponent;
+    return (
+      isTurnBoundaryComponent(child) ||
+      child instanceof CronMessageComponent ||
+      (child instanceof BackgroundAgentStatusComponent && child.phase !== 'started')
+    );
   }
 
   private trimTranscriptWindow(): boolean {
     if (!TRANSCRIPT_WINDOW_ENABLED || TRANSCRIPT_MAX_TURNS <= 0) return false;
-    // Session replay already caps history to its own turn limit; trimming during
-    // replay would shrink it further and fight that limit.
     if (this.state.appState.isReplaying) return false;
 
     const children = this.state.transcriptContainer.children;
-
-    // Trim whole turns by *position* in the child list rather than by entry
-    // lookup — otherwise only the (registered) user message would be removed and
-    // the rest of the turn would be left behind.
-    const boundaries: number[] = [];
-    for (let i = 0; i < children.length; i++) {
-      if (this.isTurnBoundaryComponent(children[i]!)) boundaries.push(i);
-    }
-
-    const turns = groupTurns(this.state.transcriptEntries);
+    const backgroundTurnIds = this.streamingUI.backgroundNotificationTurnIds;
+    const turns = groupTurns(this.state.transcriptEntries, backgroundTurnIds);
 
     const toRemove = turnsToTrim(turns, TRANSCRIPT_MAX_TURNS, TRANSCRIPT_HYSTERESIS);
     if (toRemove.size === 0) return false;
 
-    // Reclaim image bytes referenced by trimmed user messages. The transcript
-    // renders historical thumbnails via imageStore.get(id), so an attachment can
-    // only be dropped once its owning user message leaves the transcript.
     for (const entry of toRemove) {
       if (entry.kind === 'user' && entry.imageAttachmentIds !== undefined) {
         const stagingFileIds = this.imageStore.removeMany(entry.imageAttachmentIds);
@@ -3037,39 +4584,42 @@ export class KimiTUI {
       }
     }
 
-    let boundariesToRemove = 0;
-    for (const entry of toRemove) {
-      if (this.isTurnBoundaryEntry(entry)) boundariesToRemove++;
-    }
-    if (boundariesToRemove === 0) {
-      this.state.transcriptEntries = this.state.transcriptEntries.filter((e) => !toRemove.has(e));
-      return true;
-    }
-
-    let boundariesSeen = 0;
-    let cutoff = 0;
-    for (let i = 0; i < children.length; i++) {
-      if (this.isTurnBoundaryComponent(children[i]!)) {
-        if (boundariesSeen === boundariesToRemove) {
-          cutoff = i;
-          break;
-        }
-        boundariesSeen++;
+    const retainedTurnIds = new Set<string>();
+    const trimmedTurnIds = new Set<string>();
+    for (const turn of turns) {
+      const target = turn.entries.some((entry) => toRemove.has(entry)) ? trimmedTurnIds : retainedTurnIds;
+      for (const entry of turn.entries) {
+        if (entry.turnId !== undefined) target.add(entry.turnId);
       }
     }
+    for (const turnId of retainedTurnIds) trimmedTurnIds.delete(turnId);
+    for (const turnId of trimmedTurnIds) backgroundTurnIds.delete(turnId);
 
-    const componentsToRemove: Component[] = [];
-    for (let i = 0; i < cutoff; i++) {
-      const child = children[i]!;
-      if (child instanceof WelcomeComponent) continue;
-      componentsToRemove.push(child);
-    }
+    const firstRetainedIndex = children.findIndex((child) => {
+      const entry = getTranscriptComponentEntry(child);
+      if (entry !== undefined) return !toRemove.has(entry);
+      const turnId = getTranscriptComponentTurnId(child);
+      return turnId !== undefined && retainedTurnIds.has(turnId);
+    });
+    const unmarkedCutoff = firstRetainedIndex < 0 ? children.length : firstRetainedIndex;
+    const componentsToRemove = children.filter((child, index) => {
+      if (child instanceof WelcomeComponent) return false;
+      const entry = getTranscriptComponentEntry(child);
+      if (entry !== undefined) return toRemove.has(entry);
+      const turnId = getTranscriptComponentTurnId(child);
+      if (turnId !== undefined) {
+        if (retainedTurnIds.has(turnId)) return false;
+        if (trimmedTurnIds.has(turnId)) return true;
+      }
+      return index < unmarkedCutoff;
+    });
     for (const child of componentsToRemove) {
-      // pi-tui Container.removeChild (not a DOM node); `child.remove()` does not exist.
-      // oxlint-disable-next-line unicorn/prefer-dom-node-remove
       this.state.transcriptContainer.removeChild(child);
       if (hasDispose(child)) child.dispose();
     }
+    this.streamingUI.timeline.forget(
+      componentsToRemove.flatMap((child) => (child instanceof ToolCallComponent ? [child.toolCallView.id] : [])),
+    );
 
     this.state.transcriptEntries = this.state.transcriptEntries.filter((e) => !toRemove.has(e));
     return true;
@@ -3082,13 +4632,6 @@ export class KimiTUI {
     );
   }
 
-  /**
-   * Fold the just-finished turn's assistant messages down to the completed-turn
-   * cap: while a turn is live it may keep TRANSCRIPT_KEEP_RECENT_ASSISTANT
-   * messages mounted, but once it ends only the conclusion-bearing tail stays.
-   * Called when a turn finishes; the finished turn is still the current one at
-   * that point (no newer boundary exists yet).
-   */
   mergeCompletedTurnAssistants(): boolean {
     return this.foldCurrentTurnContent(
       TRANSCRIPT_KEEP_RECENT_STEPS,
@@ -3097,10 +4640,10 @@ export class KimiTUI {
   }
 
   private foldCurrentTurnContent(keepSteps: number, keepAssistants: number): boolean {
+    if (transcriptGroupingActiveIn(this.state)) return false;
     if (keepSteps <= 0 && keepAssistants <= 0) return false;
     const children = this.state.transcriptContainer.children;
 
-    // Find the start of the current fold segment.
     let turnStart = -1;
     for (let i = children.length - 1; i >= 0; i--) {
       if (this.isFoldSegmentBoundaryComponent(children[i]!)) {
@@ -3109,8 +4652,6 @@ export class KimiTUI {
       }
     }
     if (turnStart < 0) return false;
-
-    // Locate an existing summary, the assistant messages, and the mergeable steps.
     let summaryIndex = -1;
     const stepIndices: number[] = [];
     const assistantIndices: number[] = [];
@@ -3124,13 +4665,12 @@ export class KimiTUI {
         assistantIndices.push(i);
         continue;
       }
-      stepIndices.push(i);
+      if (!isPinnedToolCallComponent(child)) stepIndices.push(i);
     }
 
-    // Fold the oldest steps / assistant messages beyond their respective caps;
-    // the most recent ones stay mounted. Children are chronological, so the
-    // oldest of each kind sit at the front of their index lists.
-    const stepMergeCount = keepSteps > 0 ? Math.max(0, stepIndices.length - keepSteps) : 0;
+    const stepMergeCount = keepSteps > 0
+      ? Math.max(0, stepIndices.length - keepSteps)
+      : 0;
     const assistantMergeCount =
       keepAssistants > 0 ? Math.max(0, assistantIndices.length - keepAssistants) : 0;
     if (stepMergeCount === 0 && assistantMergeCount === 0) return false;
@@ -3160,10 +4700,11 @@ export class KimiTUI {
       summary.addCounts(thinkingCount, toolCount, assistantMergeCount);
     }
     summary.addFoldedMessages(foldedAssistants);
-    summary.setExpanded(this.state.toolOutputExpanded && TRANSCRIPT_EXPAND_TURNS > 0);
+    markTranscriptComponentTurnId(
+      summary,
+      this.streamingUI.getTurnContext().turnId ?? getTranscriptComponentTurnId(children[turnStart]!),
+    );
 
-    // Rebuild children: keep everything except the merged steps, with the summary
-    // sitting right after the user message.
     const toMergeSet = new Set(toMergeIndices);
     const newChildren: Component[] = [];
     for (let i = 0; i <= turnStart; i++) newChildren.push(children[i]!);
@@ -3179,13 +4720,13 @@ export class KimiTUI {
       if (hasDispose(child)) child.dispose();
     }
 
-    children.splice(0, children.length, ...newChildren);
+    this.state.transcriptContainer.replaceChildren(newChildren);
     return true;
   }
 
   mergeAllTurnSteps(): void {
-    if (TRANSCRIPT_KEEP_RECENT_STEPS <= 0 && TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED <= 0)
-      return;
+    if (transcriptGroupingActiveIn(this.state)) return;
+    if (TRANSCRIPT_KEEP_RECENT_STEPS <= 0 && TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED <= 0) return;
     const children = this.state.transcriptContainer.children;
 
     const boundaries: number[] = [];
@@ -3196,10 +4737,6 @@ export class KimiTUI {
 
     const newChildren: Component[] = [];
     const toDispose: Component[] = [];
-    const expandedTurnStart =
-      TRANSCRIPT_EXPAND_TURNS > 0
-        ? Math.max(0, boundaries.length - TRANSCRIPT_EXPAND_TURNS)
-        : boundaries.length;
     for (let i = 0; i < boundaries[0]!; i++) newChildren.push(children[i]!);
 
     for (let t = 0; t < boundaries.length; t++) {
@@ -3214,15 +4751,13 @@ export class KimiTUI {
         const child = children[i]!;
         if (child instanceof StepSummaryComponent) summaryIndex = i;
         else if (child instanceof AssistantMessageComponent) assistantIndices.push(i);
-        else stepIndices.push(i);
+        else if (!isPinnedToolCallComponent(child)) stepIndices.push(i);
       }
 
       const stepMergeCount =
         TRANSCRIPT_KEEP_RECENT_STEPS > 0
           ? Math.max(0, stepIndices.length - TRANSCRIPT_KEEP_RECENT_STEPS)
           : 0;
-      // Replayed turns are all completed turns, so the stricter completed-turn
-      // assistant cap applies (matching what live turns fold to on turn end).
       const assistantMergeCount =
         TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED > 0
           ? Math.max(0, assistantIndices.length - TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED)
@@ -3251,7 +4786,7 @@ export class KimiTUI {
           summary.addCounts(thinkingCount, toolCount, assistantMergeCount);
         }
         summary.addFoldedMessages(foldedAssistants);
-        summary.setExpanded(this.state.toolOutputExpanded && t >= expandedTurnStart);
+        markTranscriptComponentTurnId(summary, getTranscriptComponentTurnId(children[turnStart]!));
         newChildren.push(summary);
         for (const idx of toMergeIndices) toDispose.push(children[idx]!);
         const toMergeSet = new Set(toMergeIndices);
@@ -3268,7 +4803,7 @@ export class KimiTUI {
     for (const child of toDispose) {
       if (hasDispose(child)) child.dispose();
     }
-    children.splice(0, children.length, ...newChildren);
+    this.state.transcriptContainer.replaceChildren(newChildren);
   }
 
   showStatus(message: string, color?: ColorToken): void {
@@ -3281,21 +4816,34 @@ export class KimiTUI {
     this.state.ui.requestRender();
   }
 
+  exitWithError(message: string): void {
+    this.exitError = message;
+    void this.stop(1);
+  }
+
   showError(message: string): void {
-    this.showStatus(`Error: ${message}`, 'error');
+    this.showStatus(`${ERROR_STATUS_PREFIX}${message}`, 'error');
   }
 
   showLoginProgressSpinner(label: string): LoginProgressSpinnerHandle {
     return this.showProgressSpinner(label);
   }
 
-  showProgressSpinner(label: string): LoginProgressSpinnerHandle {
+  showProgressSpinner(label: string): LoginProgressSpinnerHandle & { dismiss(): void } {
     const tint = (s: string): string => currentTheme.fg('primary', s);
     const spinner = new MoonLoader(this.state.ui, 'braille', tint, label);
-    this.state.transcriptContainer.addChild(new Spacer(1));
+    const spacer = new Spacer(1);
+    this.state.transcriptContainer.addChild(spacer);
     this.state.transcriptContainer.addChild(spinner);
     this.state.ui.requestRender();
     return {
+      dismiss: () => {
+        spinner.stop();
+        this.state.transcriptContainer.removeChild(spacer);
+        this.state.transcriptContainer.removeChild(spinner);
+        this.state.transcriptContainer.invalidate();
+        this.state.ui.requestRender();
+      },
       stop: ({ ok, label: finalLabel }) => {
         spinner.stop();
         const tone = ok ? 'success' : 'error';
@@ -3309,6 +4857,14 @@ export class KimiTUI {
     };
   }
 
+  beginAuthBlock(): () => void {
+    return this.programStatus.beginAuthBlock();
+  }
+
+  setAuthRequired(required: boolean): void {
+    this.programStatus.setAuthRequired(required);
+  }
+
   showLoginAuthorizationPrompt(auth: DeviceAuthorization): LoginProgressSpinnerHandle {
     openUrl(auth.verificationUriComplete);
     this.state.transcriptContainer.addChild(
@@ -3320,20 +4876,24 @@ export class KimiTUI {
       }),
     );
     this.state.ui.requestRender();
-    return this.showLoginProgressSpinner('Waiting for authorization…');
+    const spinner = this.showLoginProgressSpinner('Waiting for authorization…');
+    return {
+      stop: (result) => {
+        spinner.stop(result);
+      },
+      setLabel: (label) => {
+        spinner.setLabel(label);
+      },
+    };
   }
 
-  // =========================================================================
-  // Panes / Presentation State
-  // =========================================================================
+  updateActivityPaneForTranscriptGrouping(): void {
+    if (transcriptGroupingActiveIn(this.state)) this.updateActivityPane();
+  }
 
   updateActivityPane(): void {
     const effectiveMode = this.resolveActivityPaneMode();
     const tipKind = loadingTipKind(effectiveMode);
-    // Pick a fresh loading tip when the loading kind changes. The same kind
-    // covers waiting/tool (both moon spinners) and any intermediate thinking
-    // phase, so a continuous burst of tool calls does not flip tips. Clear the
-    // cache only when there is no loading UI at all.
     if (effectiveMode === 'idle' || effectiveMode === 'session' || effectiveMode === 'hidden') {
       this.currentLoadingTip = undefined;
     } else if (
@@ -3348,26 +4908,31 @@ export class KimiTUI {
     }
     this.syncTerminalProgress(this.shouldShowTerminalProgress(effectiveMode));
     const placeSpinnerInAgentSwarm = this.shouldPlaceActivitySpinnerInAgentSwarm(effectiveMode);
-    // Carry the retry state in the mode key so an incoming/cleared
-    // `turn.step.retrying` rebuilds the waiting pane with fresh label and
-    // detail instead of hitting the cached-pane early return below.
     const retry = effectiveMode === 'waiting' ? this.state.appState.stepRetry : null;
     const retryKey =
       retry === null ? '' : `${formatStepRetryLabel(retry)}|${formatStepRetryDetail(retry)}`;
-    const activityModeKey = `${effectiveMode}:${placeSpinnerInAgentSwarm ? 'swarm' : 'pane'}:${retryKey}`;
+    const hintAt = this.state.transcriptContainer.foldedBashHintAt();
+    const showBackgroundHint = hintAt !== undefined && Date.now() >= hintAt;
+    const activityModeKey = `${effectiveMode}:${placeSpinnerInAgentSwarm ? 'swarm' : 'pane'}:${retryKey}:${String(showBackgroundHint)}`;
 
     if (
       activityModeKey === this.lastActivityMode &&
-      (effectiveMode === 'waiting' || effectiveMode === 'thinking' || effectiveMode === 'tool')
+      (effectiveMode === 'waiting' ||
+        effectiveMode === 'thinking' ||
+        effectiveMode === 'tool' ||
+        effectiveMode === 'compacting')
     ) {
       if (placeSpinnerInAgentSwarm) {
         this.syncAgentSwarmActivitySpinner(this.state.activitySpinner?.instance);
       }
+      this.syncActivityBackgroundHintTimer(hintAt);
       return;
     }
 
     this.lastActivityMode = activityModeKey;
     this.state.activityContainer.clear();
+    const { timeline } = this.streamingUI;
+    const working: SpinnerLabel = (now) => workingLabel(timeline.turn(), instant(now));
 
     switch (effectiveMode) {
       case 'hidden':
@@ -3375,6 +4940,20 @@ export class KimiTUI {
         this.syncAgentSwarmActivitySpinner(undefined);
         this.state.ui.requestRender();
         return;
+      case 'compacting': {
+        const spinner = this.ensureActivitySpinner('braille', 'Compacting…', (s) =>
+          currentTheme.fg('primary', s),
+        );
+        this.syncAgentSwarmActivitySpinner(undefined);
+        this.state.activityContainer.addChild(
+          new ActivityPaneComponent({
+            mode: 'compacting',
+            spinner,
+            tip: this.currentLoadingTip?.tip,
+          }),
+        );
+        break;
+      }
       case 'waiting': {
         const stepRetry = this.state.appState.stepRetry;
         const spinner = this.ensureActivitySpinner('moon', waitingSpinnerLabel(stepRetry));
@@ -3391,12 +4970,21 @@ export class KimiTUI {
         break;
       }
       case 'thinking': {
-        this.stopActivitySpinner();
+        const spinner = this.ensureActivitySpinner('braille', working, (s) =>
+          currentTheme.fg('primary', s),
+        );
         this.syncAgentSwarmActivitySpinner(undefined);
+        this.state.activityContainer.addChild(
+          new ActivityPaneComponent({
+            mode: 'thinking',
+            spinner,
+            tip: this.currentLoadingTip?.tip,
+          }),
+        );
         break;
       }
       case 'composing': {
-        const spinner = this.ensureActivitySpinner('braille', 'working…', (s) =>
+        const spinner = this.ensureActivitySpinner('braille', working, (s) =>
           currentTheme.fg('primary', s),
         );
         this.syncAgentSwarmActivitySpinner(undefined);
@@ -3426,26 +5014,28 @@ export class KimiTUI {
       case 'session': {
         this.stopActivitySpinner();
         this.syncAgentSwarmActivitySpinner(undefined);
-        // Keep a placeholder row so the activity area does not fully shrink
-        // when the spinner is removed at the end of streaming; combined with
-        // pi-tui's clamp, this avoids a destructive full redraw (viewport jump).
         this.state.activityContainer.addChild(new Spacer(1));
+        this.state.activityContainer.addChild(new LastTurnSummary(timeline));
         break;
       }
     }
+    if (showBackgroundHint && !placeSpinnerInAgentSwarm) {
+      const spinner = this.state.activitySpinner?.instance;
+      if (spinner?.currentLabel === '') spinner.setLabel('Working…');
+      spinner?.setTip(` · ${DETACH_HINT_TEXT}`);
+    }
+    this.syncActivityBackgroundHintTimer(hintAt);
     this.state.ui.requestRender();
   }
 
   private resolveActivityPaneMode(): EffectiveActivityPaneMode {
     if (this.state.activeDialog === 'session-picker') return 'hidden';
     if (this.state.livePane.pendingApproval !== null) return 'hidden';
-    if (this.state.appState.isCompacting) return 'hidden';
     if (this.state.livePane.pendingQuestion !== null) return 'hidden';
+    if (this.state.appState.isCompacting) return 'compacting';
 
     const streamingPhase = this.state.appState.streamingPhase;
 
-    // A running `!` shell command shows the moon spinner (same as `waiting`)
-    // until it finishes, signalling that input is busy / queued.
     if (streamingPhase === 'shell') return 'waiting';
 
     if (this.state.livePane.mode === 'idle') {
@@ -3458,105 +5048,41 @@ export class KimiTUI {
   }
 
   updateQueueDisplay(): void {
-    this.state.queueContainer.clear();
-    const queued = this.state.queuedMessages;
-    if (queued.length === 0) return;
-
-    this.state.queueContainer.addChild(
-      new QueuePaneComponent({
-        messages: queued,
-        isCompacting: this.state.appState.isCompacting,
-        isStreaming: this.state.appState.streamingPhase !== 'idle',
-        canSteerImmediately: !this.deferUserMessages,
-      }),
-    );
-  }
-
-  /**
-   * Index of the first transcript child ctrl+o may expand: a component is
-   * expandable only if it sits at or after the start of the
-   * (totalTurns - expandTurns)-th turn, i.e. it belongs to one of the most
-   * recent `expandTurns` turns. Position-based so it also covers streaming
-   * components that have no entry in the metadata map.
-   */
-  private expandCutoff(children: readonly Component[]): number {
-    const boundaries: number[] = [];
-    for (let i = 0; i < children.length; i++) {
-      if (this.isTurnBoundaryComponent(children[i]!)) boundaries.push(i);
+    this.programStatus?.refresh();
+    const { queueContainer, queuePane, queuedMessages } = this.state;
+    if (queuedMessages.length === 0) {
+      queuePane.scrollBodyToTop();
+      queueContainer.clear();
+      return;
     }
-    return expandCutoffIndex(children.length, boundaries, TRANSCRIPT_EXPAND_TURNS);
+    queuePane.setOptions({
+      messages: queuedMessages,
+      isCompacting: this.state.appState.isCompacting,
+      isStreaming: this.state.appState.streamingPhase !== 'idle',
+      canSteerImmediately: !this.deferUserMessages && !this.isSteeringQueuedMessages(),
+      availableModels: this.state.appState.availableModels,
+    });
+    if (queueContainer.children.length === 0) queueContainer.addChild(queuePane);
   }
 
-  /**
-   * What the footer's ctrl+o hint should offer: `expand` while a card in the
-   * expandable window keeps content out of its collapsed form, `collapse`
-   * once the toggle shows it, `null` when ctrl+o would change nothing.
-   */
   private toolOutputExpandHint(): 'expand' | 'collapse' | null {
-    const children = this.state.transcriptContainer.children;
-    if (this.state.toolOutputExpanded) {
-      // Toggling off collapses every expanded card, including one that slid
-      // out of the expansion window since it was expanded, so any expanded
-      // card with hidden content keeps the collapse hint on.
-      for (let i = children.length - 1; i >= 0; i--) {
-        const child = children[i];
-        if (isExpandedComponent(child) && hasHiddenContent(child)) return 'collapse';
-      }
-      return null;
-    }
-    const cutoff = this.expandCutoff(children);
-    for (let i = children.length - 1; i >= cutoff; i--) {
-      if (hasHiddenContent(children[i])) return 'expand';
-    }
-    return null;
+    if (transcriptGroupingActiveIn(this.state)) return null;
+    return this.state.transcriptContainer.toolOutputExpandHint();
   }
 
   toggleToolOutputExpansion(): void {
-    this.state.toolOutputExpanded = !this.state.toolOutputExpanded;
-    this.applyToolOutputExpansionState();
-    // Differential render only — no destructive full redraw on expand/collapse.
-    // (When the expanded region reaches above the viewport, the engine's own
-    // fallback may still do a full render; that path is not forced from here.)
-    this.state.ui.requestRender();
+    this.state.transcriptContainer.toggleToolOutputExpansion();
   }
 
-  private applyToolOutputExpansionState(): void {
-    const children = this.state.transcriptContainer.children;
-    const expandCutoff = this.expandCutoff(children);
-
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]!;
-      if (!isExpandable(child)) continue;
-      child.setExpanded(this.state.toolOutputExpanded && i >= expandCutoff);
-    }
+  openTasksBrowser(): void {
+    void this.tasksBrowserController.show();
   }
 
-  private applyFoldedSummaryExpansionState(): void {
-    const children = this.state.transcriptContainer.children;
-    const expandCutoff = this.expandCutoff(children);
-
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i]!;
-      if (!(child instanceof StepSummaryComponent)) continue;
-      child.setExpanded(this.state.toolOutputExpanded && i >= expandCutoff);
-    }
-  }
-
-  toggleTodoPanelExpansion(): void {
-    this.state.todoPanel.toggleExpanded();
-    this.state.ui.requestRender();
-  }
-
-  toggleNotifyPanelFocus(): boolean {
-    return this.sessionEventHandler.notifications.toggleFocus();
-  }
-
-  handleNotifyPanelKey(key: 'left' | 'right' | 'up' | 'down' | 'escape'): boolean {
-    return this.sessionEventHandler.notifications.handlePanelKey(key);
+  focusNotifyPanel(): boolean {
+    return this.sessionEventHandler.notifications.focusPanel();
   }
 
   private async detachRunningShellCommand(): Promise<void> {
-    // Only one `!` command runs at a time (input is queued while busy).
     const next = this.shellOutputStreams.entries().next();
     if (next.done) {
       this.showDetachHint('No shell command running.');
@@ -3579,20 +5105,13 @@ export class KimiTUI {
       this.showError(`Failed to move to background: ${formatErrorMessage(error)}`);
       return;
     }
-    // Finalize the card as backgrounded and drop the stream so the eventual
-    // runShellCommand resolution (which carries background metadata) is a no-op
-    // instead of overwriting this view.
     stream.component.finishBackgrounded();
     stream.entry.content = 'Moved to background.';
     this.shellOutputStreams.delete(commandId);
-    // The backgrounded command's notification turn (started by the engine via
-    // appendSystemReminderAndNotify) owns the streaming phase and drains the
-    // queue when it completes, so we intentionally leave both untouched here.
     this.showDetachHint('Moved to background. /tasks to view.');
   }
 
   async detachCurrentForegroundTask(): Promise<void> {
-    // A running `!` shell command takes priority over agent foreground tasks.
     if (this.shellOutputStreams.size > 0) {
       await this.detachRunningShellCommand();
       return;
@@ -3606,8 +5125,6 @@ export class KimiTUI {
 
     let tasks: readonly BackgroundTaskInfo[];
     try {
-      // activeOnly defaults to true; foreground running tasks are non-terminal
-      // and therefore included. We filter to `detached === false` ourselves.
       tasks = await session.listBackgroundTasks();
     } catch (error) {
       this.showError(`Failed to list tasks: ${formatErrorMessage(error)}`);
@@ -3645,7 +5162,6 @@ export class KimiTUI {
     this.showDetachHint(hint);
   }
 
-  /** Show a one-shot footer hint that auto-clears after DETACH_HINT_DISPLAY_MS. */
   private showDetachHint(hint: string): void {
     if (this.detachHintClearTimer !== undefined) {
       clearTimeout(this.detachHintClearTimer);
@@ -3654,8 +5170,6 @@ export class KimiTUI {
     this.state.footer.setTransientHint(hint);
     this.detachHintClearTimer = setTimeout(() => {
       this.detachHintClearTimer = undefined;
-      // Don't clobber a newer transient hint (e.g. the exit-confirmation
-      // prompt) that took over while this timer was pending.
       if (this.state.footer.getTransientHint() !== hint) return;
       this.state.footer.setTransientHint(null);
       this.state.ui.requestRender();
@@ -3668,21 +5182,11 @@ export class KimiTUI {
     const isBash = this.state.appState.inputMode === 'bash';
     const highlighted = this.state.appState.planMode || isBash || trimmed.startsWith('/');
     this.state.editor.borderHighlighted = highlighted;
-    // Shell mode gets its own hue; plan-mode and slash context stay primary.
     const borderToken = isBash ? 'shellMode' : highlighted ? 'primary' : 'border';
     this.state.editor.borderColor = (s: string) => currentTheme.fg(borderToken, s);
     this.state.ui.requestRender();
   }
 
-  /**
-   * Live pre-send warning in the footer while the typed `/goal` objective
-   * exceeds the length limit, so the user can trim it (or move it into a
-   * file) before submitting instead of losing the input to a rejection.
-   * `undefined` input means the text cannot be a `/goal` command and is not
-   * measured at all. The footer keeps this warning in its own slot, so
-   * transient hints (exit confirm, detach, image paste) only displace it
-   * temporarily.
-   */
   updateGoalLengthWarning(text: string | undefined): void {
     const warning = text === undefined ? undefined : goalObjectiveLengthWarning(text);
     this.state.footer.setWarningHint(warning ?? null);
@@ -3694,19 +5198,22 @@ export class KimiTUI {
     currentTheme.setPalette(palette);
     this.setAppState({ theme: themeName });
     this.updateEditorBorderHighlight();
-    // Force every historical message to re-render so Markdown/Text caches
-    // (which hold old ANSI colour codes) are cleared.
     this.state.transcriptContainer.invalidate();
     this.state.ui.requestRender(true);
   }
 
   refreshTerminalThemeTracking(): void {
     this.stopTerminalThemeTracking();
-    if (!isBuiltInTheme(this.state.appState.theme) || this.state.appState.theme !== 'auto') return;
-
-    this.terminalThemeTrackingDispose = installTerminalThemeTracking(this.state, (resolved) => {
-      void this.applyResolvedAutoTheme(resolved);
-    });
+    this.terminalThemeTrackingDispose = installTerminalThemeTracking(
+      this.state,
+      (resolved) => {
+        void this.applyResolvedAutoTheme(resolved);
+      },
+      (background) => {
+        currentTheme.setTerminalBackground(background);
+        this.state.ui.requestRender();
+      },
+    );
   }
 
   private stopTerminalThemeTracking(): void {
@@ -3720,8 +5227,6 @@ export class KimiTUI {
     if (currentTheme.palette === palette) return;
     currentTheme.setPalette(palette);
     this.updateEditorBorderHighlight();
-    // Repaint already-rendered transcript entries (status/markdown caches hold
-    // old ANSI codes), matching applyTheme()'s behaviour.
     this.state.transcriptContainer.invalidate();
     this.state.ui.requestRender(true);
   }
@@ -3758,7 +5263,7 @@ export class KimiTUI {
 
   private ensureActivitySpinner(
     style: SpinnerStyle,
-    label = '',
+    label: SpinnerLabel = '',
     colorFn?: (s: string) => string,
   ): MoonLoader {
     if (this.state.activitySpinner?.style !== style) {
@@ -3779,61 +5284,96 @@ export class KimiTUI {
   }
 
   private stopActivitySpinner(): void {
+    this.clearActivityHintTimer();
     if (this.state.activitySpinner !== null) {
       this.state.activitySpinner.instance.stop();
       this.state.activitySpinner = null;
     }
   }
 
-  // =========================================================================
-  // Dialogs / Selectors
-  // =========================================================================
+  private syncActivityBackgroundHintTimer(hintAt: number | undefined): void {
+    this.clearActivityHintTimer();
+    if (hintAt === undefined) return;
+    const delay = hintAt - Date.now();
+    if (delay <= 0) return;
+    this.activityHintTimer = setTimeout(() => {
+      this.activityHintTimer = undefined;
+      this.updateActivityPane();
+    }, delay);
+    this.activityHintTimer.unref?.();
+  }
 
-  mountEditorReplacement(panel: Component & Focusable): void {
-    this.surveyController.closeSilently();
+  private clearActivityHintTimer(): void {
+    if (this.activityHintTimer === undefined) return;
+    clearTimeout(this.activityHintTimer);
+    this.activityHintTimer = undefined;
+  }
+
+  private editorReplacementPanel: (Component & Focusable) | undefined;
+
+  mountEditorReplacement(
+    panel: Component & Focusable,
+    onDisplaced?: () => void,
+    onReplaced?: () => void,
+    owner?: ReverseRpcModalOwner,
+  ): void {
+    const previousOnDisplaced = this.editorReplacementOnDisplaced;
+    const previousOnReplaced = this.editorReplacementOnReplaced;
+    const previousOwner = this.editorReplacementOwner;
+    this.editorReplacementOnDisplaced = onDisplaced;
+    this.editorReplacementOnReplaced = onReplaced;
+    this.editorReplacementOwner = owner;
+    this.surveyController.notifyDisplaced();
+    if (this.state.activeDialog === 'model-switch-confirm') this.state.activeDialog = null;
+    this.disposeEditorReplacement();
     this.state.editorReplacementMounted = true;
-    this.state.editorContainer.clear();
-    this.state.editorContainer.addChild(panel);
-    this.state.ui.setFocus(panel);
+    this.editorReplacementPanel = panel;
+    setEditorSlot(this.state, panel);
+    if (!this.state.notifyPanel.focused) this.state.ui.setFocus(panel);
     this.state.ui.requestRender();
+    previousOnDisplaced?.();
+    const continuingSameOwner = owner !== undefined && previousOwner === owner;
+    if (!continuingSameOwner) previousOnReplaced?.();
   }
 
   restoreEditor(): void {
+    this.disposeEditorReplacement();
+    const onDisplaced = this.editorReplacementOnDisplaced;
+    this.editorReplacementOnDisplaced = undefined;
+    this.editorReplacementOnReplaced = undefined;
+    this.editorReplacementOwner = undefined;
     this.state.editorReplacementMounted = false;
-    this.state.editorContainer.clear();
-    this.state.editorContainer.addChild(this.state.editor);
-    this.state.ui.setFocus(this.state.editor);
-    // Differential render only: closing a tall panel leaves the editor a few
-    // rows above the bottom (blank tail) until the next append, but avoids a
-    // destructive full redraw on every dialog close.
+    setEditorSlot(this.state, this.state.editor);
+    if (!this.state.notifyPanel.focused) this.state.ui.setFocus(this.state.editor);
+    onDisplaced?.();
+    this.modelMigration.retry();
+    this.tuiModePrompt.retry();
     this.state.ui.requestRender();
   }
 
-  restoreInputText(text: string): void {
+  private disposeEditorReplacement(): void {
+    const panel = this.editorReplacementPanel;
+    this.editorReplacementPanel = undefined;
+    if (panel !== undefined && hasDispose(panel)) panel.dispose();
+  }
+
+  restoreInputText(text: string, inlineSkillActivations?: readonly InlineSkillActivation[]): void {
+    this.skillVariantPaths.clear();
     this.restoreEditor();
+    for (const { commandName, path, start } of skillVariantPathsForInput(text, inlineSkillActivations ?? [], this.skillCommandMap)) {
+      this.skillVariantPaths.set(start, { commandName, path });
+    }
     this.state.editor.setText(text);
     this.updateEditorBorderHighlight(text);
     this.state.ui.requestRender();
   }
 
-  /** Latest in-process LLM round-trip; feeds the idle cache-hint scenario. */
   recordSessionActivity(): void {
     this.cacheHint.recordActivity();
   }
 
-  /** Per-step usage for the client-side cache-break detector. */
-  noteStepUsage(usage: TokenUsage | undefined): void {
-    this.cacheHint.noteStepUsage(usage);
-  }
-
-  /** Compaction shrinks the cached prefix — reset the cache-break baseline. */
   noteCompactionFinished(): void {
-    this.cacheHint.resetCacheBreakBaseline();
-  }
-
-  /** /undo cut the context — the next step's cache drop is expected. */
-  noteContextCut(): void {
-    this.cacheHint.resetCacheBreakBaseline();
+    this.programStatus.finishCompaction();
   }
 
   private async runMigrationScreen(plan: MigrationPlan): Promise<MigrationScreenResult> {
@@ -3854,63 +5394,78 @@ export class KimiTUI {
     });
     this.restoreEditor();
     if (result.decision === 'never') {
-      // Persist the skip marker `detectPendingMigration` checks, so "Never ask
-      // again" actually stops the prompt from reappearing every launch.
       try {
         writeFileSync(join(this.harness.homeDir, '.skip-migration-from-kimi-cli'), '', 'utf-8');
-      } catch {
-        // Non-blocking: a failed marker write must never crash startup.
-      }
+      } catch {}
     }
     return result;
   }
 
-  /**
-   * agent-core-v2 startup gate: before any session is created, ask whether to
-   * trust this folder when the workspace is not trusted yet (project-level MCP
-   * servers stay disabled while untrusted). Best-effort throughout — a failed
-   * check or trust write never blocks startup. Choosing "don't trust" (or Esc)
-   * exits the program before any session is created; the prompt reappears on
-   * the next launch: the engine's untrusted state is indistinguishable from
-   * never-trusted. Returns true when the prompt started the event loop (the
-   * caller must not start it again).
-   */
+  private async sessionToResumeHere(): Promise<string | undefined> {
+    const { sessionFlag } = this.options.startup;
+    if (sessionFlag === undefined || sessionFlag === '') return undefined;
+    const session =
+      this.startupResume?.target ?? (await this.harness.listSessions({ sessionId: sessionFlag }))[0];
+    return session !== undefined && sameDir(session.workDir, this.state.appState.workDir) ? session.id : undefined;
+  }
+
   private async maybeRunWorkspaceTrustPrompt(): Promise<boolean> {
     const workDir = this.state.appState.workDir;
+    let sessionId: string | undefined;
     let info: WorkspaceTrustInfo;
     try {
-      info = await this.harness.getWorkspaceTrustInfo(workDir);
-    } catch {
+      sessionId = await this.sessionToResumeHere();
+      info = await this.harness.getWorkspaceTrustInfo(workDir, {
+        sessionId,
+        additionalDirs: this.state.appState.additionalDirs,
+        environmentId: this.options.startup.environment,
+        environmentCwd: this.options.startup.environmentCwd,
+      });
+    } catch (error) {
+      if (isKimiError(error) && error.code === ErrorCodes.SESSION_NOT_FOUND) return false;
+      if (isGitBashMissingError(error)) return false;
+      throw new Error(
+        `Could not check whether this project is trusted: ${formatErrorMessage(error)}\n` +
+          `The project was not opened. Fix the problem and run kimi again; trust settings are kept in ${this.harness.homeDir}.`,
+        { cause: error },
+      );
+    }
+    if (info.trusted) {
       return false;
     }
-    if (info.trusted) return false;
     this.startEventLoop();
-    const choice = await new Promise<TrustPromptChoice>((resolve) => {
-      this.state.activeDialog = 'trust-prompt';
-      this.mountEditorReplacement(
-        new TrustPromptComponent({
-          workDir,
-          gatedMcpServers: info.gatedMcpServers,
-          onSelect: (c) => {
-            resolve(c);
-          },
-        }),
-      );
+    const interaction = this.programStatus.startInteraction({
+      kind: 'permission',
+      message: 'Workspace trust required',
     });
+    let choice: TrustPromptChoice;
+    try {
+      choice = await new Promise<TrustPromptChoice>((resolve) => {
+        this.state.activeDialog = 'trust-prompt';
+        this.mountEditorReplacement(
+          new TrustPromptComponent({
+            info,
+            getAvailableRows: () =>
+              this.state.terminal.rows - (this.state.ui instanceof TuiAltScreen ? 1 : 0),
+            onSelect: (c) => {
+              resolve(c);
+            },
+          }),
+        );
+      });
+    } finally {
+      this.programStatus.endInteraction(interaction);
+    }
     this.state.activeDialog = null;
     if (choice !== 'trust') {
-      // Declining trust exits the program (Claude Code's "No, exit" semantics):
-      // stop() runs the standard shutdown path and ends in process.exit. The
-      // editor is NOT restored first — its frame would linger as an orphaned
-      // input box above the exit message; the prompt stays as the last frame.
       await this.stop();
       return true;
     }
     this.restoreEditor();
     try {
-      await this.harness.trustWorkspace(workDir);
+      if (sessionId === undefined) await this.harness.trustWorkspace(workDir);
+      else await this.harness.trustWorkspace(workDir, { sessionId });
     } catch {
-      // A failed write leaves the workspace untrusted (re-asked next launch).
     }
     return true;
   }
@@ -3920,6 +5475,11 @@ export class KimiTUI {
     this.mountEditorReplacement(
       new HelpPanelComponent({
         commands: this.getSlashCommands(),
+        shortcuts: keyboardShortcuts(
+          resolveFollowUpBehavior(this.state.appState.followUpBehavior),
+          isKittyProtocolActive(),
+          this.state.ui.mode,
+        ),
         onClose: () => {
           this.hideHelpPanel();
         },
@@ -3945,6 +5505,19 @@ export class KimiTUI {
   private sessionPickerComponent: SessionPickerComponent | undefined;
   private sessionsPageFetchInFlight: Promise<boolean> | undefined;
 
+  async showWorktreePanel(): Promise<void> {
+    if (this.environmentIdOf(this.state.appState.environment) !== 'local') {
+      this.track('worktree_entry_selected', { source: 'slash_command', available: false });
+      this.showStatus("Worktrees aren't available for remote environments.", 'warning');
+      return;
+    }
+    this.track('worktree_entry_selected', {
+      source: 'slash_command',
+      available: this.state.appState.isGitRepo ?? false,
+    });
+    await this.worktreePanel.open();
+  }
+
   async showSessionPicker(): Promise<void> {
     await this.openSessionPicker({
       applyStartupModes: false,
@@ -3967,15 +5540,33 @@ export class KimiTUI {
     readonly forwardEditorExit: boolean;
   }): Promise<void> {
     this.sessionPickerOptions = options;
-    await this.fetchSessions('cwd');
+    const requestToken = ++this.sessionPickerScopeRequestToken;
+    const loaded = await this.fetchSessions('cwd', requestToken);
+    if (!loaded && requestToken !== this.sessionPickerScopeRequestToken) return;
+    if (!loaded) {
+      this.state.sessionsScope = 'cwd';
+      this.state.sessionsNextCursor = undefined;
+      this.state.sessions = [];
+      this.showError('Failed to load sessions.');
+    }
     this.remountSessionPicker();
   }
 
-  private async toggleSessionPickerScope(selectedSessionId: string): Promise<void> {
+  private async selectSessionPickerScope(
+    nextScope: SessionsScope,
+    selectedSessionId: string,
+  ): Promise<void> {
     const requestToken = ++this.sessionPickerScopeRequestToken;
-    const nextScope = this.state.sessionsScope === 'cwd' ? 'all' : 'cwd';
-    await this.fetchSessions(nextScope);
-    if (requestToken !== this.sessionPickerScopeRequestToken) return;
+    if (!(await this.fetchSessions(nextScope, requestToken))) {
+      if (
+        requestToken === this.sessionPickerScopeRequestToken &&
+        this.state.activeDialog === 'session-picker'
+      ) {
+        this.sessionPickerComponent?.clearPendingScope();
+        this.showError(`Failed to load ${nextScope} sessions.`);
+      }
+      return;
+    }
     if (this.state.activeDialog !== 'session-picker') return;
     this.remountSessionPicker(selectedSessionId);
   }
@@ -4010,21 +5601,17 @@ export class KimiTUI {
   }
 
   private async deleteSessionFromPicker(session: SessionRow): Promise<void> {
-    // Invalidate any pending scope-toggle remount: it would replace the picker
-    // that is about to lock itself for the delete.
     this.sessionPickerScopeRequestToken += 1;
     try {
-      await this.waitForLazyCreation();
+      await this.waitForSessionAssembly();
       if (session.id === this.state.appState.sessionId && this.session !== undefined) {
         await this.deleteCurrentSessionFromPicker(session);
         return;
       }
       await this.harness.deleteSession(session.id);
-      // fetchSessions swallows refetch errors, so drop the row locally first —
-      // a failed refetch must not resurrect it in the remounted list.
       this.state.sessions = this.state.sessions.filter((row) => row.id !== session.id);
       const requestToken = ++this.sessionPickerScopeRequestToken;
-      await this.fetchSessions(this.state.sessionsScope);
+      await this.fetchSessions(this.state.sessionsScope, requestToken);
       if (requestToken !== this.sessionPickerScopeRequestToken) return;
       if (this.state.activeDialog !== 'session-picker') return;
       this.remountSessionPicker();
@@ -4034,41 +5621,45 @@ export class KimiTUI {
     }
   }
 
-  private async deleteCurrentSessionFromPicker(session: SessionRow): Promise<void> {
-    // The picker stays mounted (locking input) until the replacement session
-    // is ready — restoring the editor mid-flight would let a prompt race the swap.
-    try {
-      // Tear down before deleting so no events from the dying session reach the UI.
-      await this.closeSession('deleting session');
-      await this.harness.deleteSession(session.id);
-    } catch (error) {
-      // The engine aborts a failed delete and keeps the session: reattach,
-      // falling back to a fresh session if it is gone. showError runs after
-      // the switch because switchToSession clears the transcript.
-      const message = `Failed to delete session ${session.id}: ${formatErrorMessage(error)}`;
+  private deleteCurrentSessionFromPicker(session: SessionRow): Promise<void> {
+    return this.programResume.runHeld(async () => {
+      let inherited: { readonly environmentId: string; readonly environmentCwd?: string } | undefined;
+      let inheritError: unknown;
       try {
-        const resumed = await this.harness.resumeSession({
-          id: session.id,
-          replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
-        });
-        await this.switchToSession(resumed, `Resumed session (${resumed.id}).`);
-      } catch {
-        // Reattach failed and the session is already unloaded: detach before
-        // the fallback create so a failed create leaves no ghost UI behind.
+        inherited = await this.environmentForNewSession();
+      } catch (error) {
+        inheritError = error;
+      }
+      const startReplacement = async (): Promise<void> => {
         this.setAppState({ sessionId: '' });
         this.clearTranscriptAndRedraw();
-        await this.createNewSession();
+        if (inheritError !== undefined) {
+          this.showError(`Failed to start a new session: ${formatErrorMessage(inheritError)}`);
+          return;
+        }
+        await this.createNewSession(inherited);
+      };
+      try {
+        await this.closeSession('deleting session');
+        await this.harness.deleteSession(session.id);
+      } catch (error) {
+        const message = `Failed to delete session ${session.id}: ${formatErrorMessage(error)}`;
+        try {
+          const resumed = await this.harness.resumeSession({
+            id: session.id,
+            replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
+          });
+          await this.switchToSession(resumed, `Resumed session (${resumed.id}).`);
+        } catch {
+          await startReplacement();
+        }
+        this.showError(message);
+        this.hideSessionPicker();
+        return;
       }
-      this.showError(message);
+      await startReplacement();
       this.hideSessionPicker();
-      return;
-    }
-    // The session is gone whether or not replacement creation succeeds: detach
-    // first so a failed create leaves no ghost (stale id + transcript) behind.
-    this.setAppState({ sessionId: '' });
-    this.clearTranscriptAndRedraw();
-    await this.createNewSession();
-    this.hideSessionPicker();
+    });
   }
 
   openUndoSelector(): void {
@@ -4080,26 +5671,30 @@ export class KimiTUI {
     readonly onCtrlC?: () => void;
     readonly onCtrlD?: () => void;
     readonly initialSelectedSessionId?: string;
-    // CLI mode flags (--auto/--yolo/--plan) target the session picked at
-    // startup (bare --session); later /sessions switches keep the picked
-    // session's own persisted modes.
     readonly applyStartupModes?: boolean;
   }): void {
     this.state.activeDialog = 'session-picker';
+    const pickerScope = this.state.sessionsScope;
+    const pickerToken = this.sessionPickerScopeRequestToken;
     const picker = new SessionPickerComponent({
       sessions: this.state.sessions,
       loading: this.state.loadingSessions,
       currentSessionId: this.state.appState.sessionId,
-      scope: this.state.sessionsScope,
+      scope: pickerScope,
+      showTabs: this.state.appState.isGitRepo === true,
+      layout:
+        this.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_SESSION_PICKER_ROWS },
       initialSelectedSessionId: options.initialSelectedSessionId,
       pageSize: SESSION_LIST_PAGE_SIZE,
       hasMore: this.state.sessionsNextCursor !== undefined,
       loadingMore: this.state.sessionsLoadingMore,
       onLoadMore: () => {
-        void this.fetchMoreSessions();
+        void this.fetchMoreSessions(false, pickerScope, pickerToken);
       },
       onSearchDrain: () => {
-        void this.drainSessionsForSearch();
+        void this.drainSessionsForSearch(pickerScope, pickerToken);
       },
       onSelect: (session: SessionRow) =>
         this.handleSessionPickerSelect(session, options.applyStartupModes === true).catch(
@@ -4110,8 +5705,17 @@ export class KimiTUI {
       onCancel: options.onCancel,
       onCtrlC: options.onCtrlC,
       onCtrlD: options.onCtrlD,
+      onSelectScope: (scope: SessionsScope, selectedSessionId: string) => {
+        void this.selectSessionPickerScope(scope, selectedSessionId);
+      },
       onToggleScope: (selectedSessionId: string) => {
-        void this.toggleSessionPickerScope(selectedSessionId);
+        void this.selectSessionPickerScope(
+          this.state.sessionsScope === 'all' ? 'cwd' : 'all',
+          selectedSessionId,
+        );
+      },
+      requestRender: () => {
+        this.state.ui.requestRender();
       },
       onDeleteRequest: (session: SessionRow) => this.deleteSessionFromPicker(session),
     });
@@ -4123,16 +5727,19 @@ export class KimiTUI {
     session: SessionRow,
     applyStartupModes: boolean,
   ): Promise<void> {
-    // Invalidate any pending scope-toggle remount: it would replace the picker
-    // and drop the selection lock.
     this.sessionPickerScopeRequestToken += 1;
-    if (resolve(session.work_dir) !== resolve(this.state.appState.workDir)) {
+    const plan = await planResume(
+      this.harness,
+      { workDir: session.work_dir, projectWorkDir: session.project_work_dir },
+      this.state.appState,
+    );
+    if (plan.kind === 'other-project') {
       await this.showResumeOtherWorkDirHint(session);
       if (applyStartupModes) await this.stop(0);
       return;
     }
 
-    const switched = await this.resumeSession(session.id);
+    const switched = await this.resumeSession(session.id, plan);
     if (!switched) return;
     if (applyStartupModes) {
       await this.applyStartupModesToResumedSession(this.requireSession());
@@ -4143,6 +5750,7 @@ export class KimiTUI {
 
   private showApprovalPanel(payload: ApprovalPanelData): void {
     this.patchLivePane({ pendingApproval: { data: payload } });
+    this.sessionEventHandler.notifications.setPrompt(true);
     notifyTerminalOnce(this.state, `approval:${payload.id}`, {
       title: 'Kimi Code approval required',
       body: payload.tool_name,
@@ -4158,26 +5766,35 @@ export class KimiTUI {
       (block) => {
         this.openApprovalPreview(panel, block);
       },
+      {
+        layout:
+          this.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_APPROVAL_ROWS },
+        isTerminalFocused: () => this.state.terminalState.focused,
+        onFocusUpdates: () => this.focusNotifyPanel(),
+      },
     );
     this.activeApprovalPanel = panel;
-    this.mountEditorReplacement(panel);
+    this.mountEditorReplacement(panel, undefined, () => {
+      this.activeApprovalPanel = undefined;
+      this.patchLivePane({ pendingApproval: null });
+      this.approvalController.cancelAll('Approval panel displaced', false);
+    }, 'approval');
+  }
+
+  private resolveApprovalEnvironment(): string | undefined {
+    const environment = this.state.appState.environment;
+    if (environment === undefined || environment.environmentId === 'local') return undefined;
+    return `${environment.type}:${environment.environmentId}`;
   }
 
   private hideApprovalPanel(): void {
-    // If the full-screen preview is open, fold it back first so the saved-
-    // children stack stays consistent with what mountEditorReplacement set up.
     if (this.approvalPreview !== undefined) this.closeApprovalPreview();
     this.activeApprovalPanel = undefined;
     this.patchLivePane({ pendingApproval: null });
+    this.sessionEventHandler.notifications.setPrompt(false);
     this.restoreEditor();
   }
 
-  // Mounts the full-screen approval preview viewer on top of the current
-  // approval panel. Uses the same nested-takeover pattern as
-  // openTaskOutputViewer: beginScreenTakeover swaps the viewer in (root
-  // children in regular mode, layout root in fullscreen) and closing restores
-  // it. The approval panel instance is
-  // kept around in `activeApprovalPanel` so its selection state survives.
   private openApprovalPreview(panel: ApprovalPanelComponent, block: ApprovalPreviewBlock): void {
     if (this.approvalPreview !== undefined) return;
     const viewer = new ApprovalPreviewViewer(
@@ -4185,6 +5802,9 @@ export class KimiTUI {
         block,
         onClose: () => {
           this.closeApprovalPreview();
+        },
+        requestRender: () => {
+          this.state.ui.requestRender();
         },
       },
       this.state.terminal,
@@ -4206,6 +5826,7 @@ export class KimiTUI {
 
   private showQuestionDialog(payload: QuestionPanelData): void {
     this.patchLivePane({ pendingQuestion: { data: payload } });
+    this.sessionEventHandler.notifications.setPrompt(true);
     notifyTerminalOnce(this.state, `question:${payload.id}`, {
       title: 'Kimi Code needs your answer',
       body: payload.questions[0]?.question,
@@ -4219,12 +5840,43 @@ export class KimiTUI {
       () => {
         this.toggleToolOutputExpansion();
       },
+      {
+        layout:
+          this.state.dockContainer === undefined
+            ? undefined
+            : { maxBodyRows: DOCK_QUESTION_ROWS },
+        isTerminalFocused: () => this.state.terminalState.focused,
+        onFocusUpdates: () => this.focusNotifyPanel(),
+      },
     );
-    this.mountEditorReplacement(dialog);
+    this.mountEditorReplacement(dialog, undefined, () => {
+      this.patchLivePane({ pendingQuestion: null });
+      this.questionController.cancelAll('Question panel displaced', false);
+    }, 'question');
   }
 
   private hideQuestionDialog(): void {
     this.patchLivePane({ pendingQuestion: null });
+    this.sessionEventHandler.notifications.setPrompt(false);
     this.restoreEditor();
   }
+}
+
+function isSteerableQueuedMessage(message: QueuedMessage): message is QueuedPromptMessage {
+  return (
+    isPromptQueuedMessage(message) &&
+    message.inlineSkillActivations === undefined &&
+    message.holdUntilTurnEnds !== true
+  );
+}
+
+function toSteerInputItem(message: QueuedPromptMessage): SteerInputItem {
+  return {
+    text: message.text,
+    parts: message.parts,
+    imageAttachmentIds: message.imageAttachmentIds,
+    videoAttachmentIds: message.videoAttachmentIds,
+    mediaSnapshots: message.mediaSnapshots,
+    inlineSkillActivations: message.inlineSkillActivations,
+  };
 }

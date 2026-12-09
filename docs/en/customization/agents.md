@@ -14,7 +14,7 @@ Kimi Code CLI includes three built-in sub-agents, ready to use out of the box, e
 
 Beyond the three types, three conventions govern how sub-agents work: tool boundaries, delegation depth, and completion timing.
 
-A `coder` sub-agent shares most of the main Agent's tool set: it can run shell commands in the background, maintain todo lists, enter Plan mode, and invoke Agent Skills. The three built-in sub-agents cannot dispatch further sub-agents.
+A `coder` sub-agent shares most of the main Agent's tool set: it can run shell commands in the background, maintain todo lists, and invoke Agent Skills. The three built-in sub-agents cannot dispatch further sub-agents.
 
 By default a custom agent inherits the built-in delegation allowlist (`coder`, `explore`, `plan`), whose members cannot dispatch further either, so delegation chains always terminate and unbounded recursive spawning is impossible without an explicit opt-in. A custom agent can opt into deeper chains by declaring an explicit [`subagents`](#agent-file-format) allowlist.
 
@@ -40,6 +40,8 @@ This isolation provides two benefits:
 - **Multiple sub-agents can run in parallel** without interfering with each other.
 
 Note that each sub-agent independently consumes model tokens. For simple tasks, there is no need to dispatch a sub-agent; the main Agent handles them more economically.
+
+For a larger objective that needs separate implementation branches, independent reviews, and gated merges, see [Tower multi-agent collaboration](../guides/tower.md). Tower is an experimental repository-level coordination mode, not an ordinary subagent type.
 
 ## Permission Inheritance
 
@@ -73,7 +75,9 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 **Plugin level**: directories declared in an enabled plugin's manifest `agents` field (when omitted, the `agents/` directory under the plugin root is picked up automatically); see [Plugin Agents](./plugins.md#plugin-agents). Plugin agents outrank only the built-in agents.
 
-**Built-in agents** are distributed with the CLI and have the lowest priority. A directory-discovered file does not override a same-name built-in Agent unless its frontmatter declares `override: true`. A file loaded through `--agent-file` is treated as explicit launch intent, may override a same-name built-in Agent, outranks every directory scope, and applies to the current launch only.
+**Built-in agents** are distributed with the CLI and have the lowest priority. A directory-discovered file does not override a same-name built-in Agent unless its frontmatter declares `override: true`. A file loaded through `--agent-file` is treated as explicit launch intent, may override a same-name built-in Agent, outranks ordinary directory scopes, and applies to the current launch only.
+
+Agents delivered by administrators through [organization-managed plugins](../configuration/managed-policy.md#managed-plugins-plugins) hold the highest priority and override same-named custom agents from every scope, including `--agent-file`.
 
 Separately, `$KIMI_CODE_HOME/SYSTEM.md` permanently overrides the default main agent's system prompt; it is not part of agent-file discovery. Its precedence interactions are covered in the [SYSTEM.md section](#overriding-the-main-agents-system-prompt-with-systemmd).
 
@@ -169,7 +173,7 @@ Like the body of a regular agent file, SYSTEM.md is rendered as a template each 
 
 | Variable | Content |
 | --- | --- |
-| `${skills}` | The merged Agent Skills injection; empty when the `Skill` tool is unavailable |
+| `${skills}` | The merged Agent Skills catalog, including available skill names and descriptions, followed by the root directories that hold them; disabling the `Skill` tool only blocks tool invocation and does not hide the catalog |
 | `${agents_md}` | Content of the workspace instruction files (such as `AGENTS.md`) |
 | `${cwd}` | Current working directory |
 | `${cwd_listing}` | Listing of the working directory |
@@ -193,6 +197,8 @@ ${plugin_sections}
 ```
 
 ## Instruction Files
+
+Administrators of a business workspace can publish organization-level system instructions. After you sign in to that workspace, Kimi Code freezes the currently available version when creating a new session and applies the same version to the main agent and its sub-agents. Resumed sessions keep the version captured when they were created. Organization instructions take priority over personal and project instructions and require no local configuration.
 
 Global Kimi-specific instructions can live at `$KIMI_CODE_HOME/AGENTS.md` (default: `~/.kimi-code/AGENTS.md`). When you relocate the data root with `KIMI_CODE_HOME`, this global instruction file moves with it. Generic cross-tool instructions can still live under `~/.agents/AGENTS.md` in the real OS home, and project-level instructions remain under the project tree, for example `.kimi-code/AGENTS.md` or `AGENTS.md`.
 

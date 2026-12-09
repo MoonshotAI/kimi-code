@@ -12,7 +12,7 @@
  * v2-written import reduce to the same history.
  */
 import type { ContextMessage } from '@moonshot-ai/agent-core-v2';
-import { estimateTokensForMessages } from '@moonshot-ai/agent-core-v2/llm-adapter/contract/tokens';
+import { estimateTokensForMessages } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/tokens';
 
 import { ErrorCodes, KimiError } from '#/errors';
 
@@ -69,7 +69,6 @@ export function buildImportContextMessage(content: string, source: string): Cont
           `${content}\n</imported_context>`,
       },
     ],
-    toolCalls: [],
     origin: { kind: 'user' },
   };
 }

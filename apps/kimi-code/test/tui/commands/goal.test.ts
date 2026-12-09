@@ -1,4 +1,5 @@
-import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk';
+import { ErrorCodes, KimiError } from '@moonshot-ai/kimi-code-sdk/lite';
+import { visibleWidth } from '@moonshot-ai/pi-tui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -85,6 +86,7 @@ function makeHost(
     hasSession?: boolean;
     streaming?: boolean;
     permissionMode?: 'manual' | 'auto' | 'yolo';
+    fullscreen?: boolean;
   } = {},
 ) {
   const session = {
@@ -109,8 +111,12 @@ function makeHost(
         isCompacting: false,
       },
       editor: { getText: vi.fn(() => '') },
+      dockContainer: overrides.fullscreen === true ? {} : undefined,
+      activeDialog: null,
+      livePane: { pendingApproval: null, pendingQuestion: null },
+      notifyPanel: { setPrompt: vi.fn() },
       transcriptContainer,
-      ui: { requestRender: vi.fn() },
+      ui: { mode: overrides.fullscreen === true ? ('fullscreen' as const) : ('regular' as const), requestRender: vi.fn() },
       theme: { palette: getBuiltInPalette('dark') },
     },
     session: hasSession ? session : undefined,
@@ -171,8 +177,6 @@ describe('parseGoalCommand', () => {
   });
 
   it('keeps option-looking tokens as part of the objective (no goal flags)', () => {
-    // Goal command flags are not parsed after `/goal`; stop conditions go in the
-    // objective as natural language, so option-looking text stays objective text.
     expect(parseGoalCommand('--retry-strategy Ship feature X')).toMatchObject({
       kind: 'create',
       objective: '--retry-strategy Ship feature X',
@@ -359,8 +363,33 @@ describe('handleGoalCommand', () => {
     expect(s.createGoal).not.toHaveBeenCalled();
     expect(manualHost.sendNormalUserInput).not.toHaveBeenCalled();
     const text = stripAnsi(mountedPicker(manualHost).render(80).join('\n'));
-    expect(text).toContain('Always Ask mode is not suitable for unattended goal work');
+    expect(text.replaceAll(/\s+/g, ' ')).toContain(
+      'Always Ask mode asks you before Kimi Code runs commands, edits files, or takes other risky actions, and is not suitable for unattended goal work.',
+    );
     expect(text).toContain('Return to the input box with your goal command');
+  });
+
+  it('docks the local goal start prompt in fullscreen with only the selected description', async () => {
+    const { host: manualHost } = makeHost({ permissionMode: 'manual', fullscreen: true });
+
+    await handleGoalCommand(manualHost, 'Ship feature X');
+
+    const text = stripAnsi(mountedPicker(manualHost).render(80).join('\n'));
+    expect(text).toContain('Best if you want Kimi Code to keep working while you are away');
+    expect(text).not.toContain('Tools and plan changes are approved automatically');
+    expect(text).not.toContain('Keep approvals on. Kimi Code will ask before risky actions');
+  });
+
+  it('keeps the goal permission notice within narrow terminal widths', async () => {
+    const { host: manualHost } = makeHost({ permissionMode: 'manual' });
+    await handleGoalCommand(manualHost, 'Ship feature X');
+    const picker = mountedPicker(manualHost);
+
+    for (const width of [1, 2, 4, 10, 20]) {
+      for (const row of picker.render(width)) {
+        expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+      }
+    }
   });
 
   it('defaults to Auto when confirming a Manual-mode goal start', async () => {
@@ -432,13 +461,10 @@ describe('handleGoalCommand', () => {
     picker.handleInput(ENTER);
 
     await vi.waitFor(() => {
-      // Switched to YOLO to run the goal, then restored to Manual on failure.
       expect(s.setPermission).toHaveBeenLastCalledWith('manual');
     });
     expect(s.setPermission).toHaveBeenCalledWith('yolo');
     expect(manualHost.setAppState).toHaveBeenLastCalledWith({ permissionMode: 'manual' });
-    // The permissive-mode notice is deferred until the goal starts, so a failed
-    // start leaves no stale notice behind.
     expect(manualHost.showNotice).not.toHaveBeenCalled();
     expect(manualHost.showStatus).not.toHaveBeenCalledWith(PERMISSION_MODE_DESCRIPTIONS.yolo, 'warning');
   });
@@ -477,7 +503,9 @@ describe('handleGoalCommand', () => {
     expect(s.createGoal).not.toHaveBeenCalled();
     expect(yoloHost.sendNormalUserInput).not.toHaveBeenCalled();
     const text = stripAnsi(mountedPicker(yoloHost).render(80).join('\n'));
-    expect(text).toContain('Ask When Needed mode can still stop for questions');
+    expect(text.replaceAll(/\s+/g, ' ')).toContain(
+      'Ask When Needed mode approves tools automatically, but can still stop for questions.',
+    );
     expect(text).toContain('Keep Ask When Needed and start');
     expect(text).not.toContain('Start in Always Ask');
   });
@@ -744,7 +772,6 @@ describe('handleGoalCommand', () => {
     expect(s.cancel).toHaveBeenCalledOnce();
   });
 
-  // No-goal control commands all read as calm status messages, never red errors.
   it('pausing with no goal shows a friendly status, not an error', async () => {
     session.pauseGoal.mockRejectedValueOnce(new KimiError(ErrorCodes.GOAL_NOT_FOUND, 'No current goal'));
     await handleGoalCommand(host, 'pause');
@@ -835,7 +862,6 @@ describe('dispatchInput /goal integration', () => {
   it('restores the input when the post-creation busy re-check rejects /goal', async () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
-      // A first prompt starts a turn while the lazy session creation awaits.
       ensureSession: vi.fn(async () => {
         host.state.appState.streamingPhase = 'thinking';
         return session;
@@ -858,7 +884,6 @@ describe('dispatchInput /goal integration', () => {
     Object.assign(host, {
       ensureSession: vi.fn(async () => {
         host.state.appState.streamingPhase = 'thinking';
-        // The user kept typing after submitting /goal.
         vi.mocked(host.state.editor.getText).mockReturnValue('a newer draft');
         return session;
       }),
@@ -884,7 +909,7 @@ describe('dispatchInput /goal integration', () => {
     dispatchInput(host, '/goal Ship feature X');
 
     await vi.waitFor(() => {
-      expect(host.restoreInputText).toHaveBeenCalledWith('/goal Ship feature X');
+      expect(host.restoreInputText).toHaveBeenCalledWith('/goal Ship feature X', []);
     });
     expect(session.createGoal).not.toHaveBeenCalled();
   });
@@ -893,7 +918,6 @@ describe('dispatchInput /goal integration', () => {
     const { host, session } = makeHost({ hasSession: false });
     Object.assign(host, {
       ensureSession: vi.fn(async () => {
-        // The user opened a panel (e.g. /help) while creation was pending.
         Object.assign(host.state, { editorReplacementMounted: true });
         return undefined;
       }),
@@ -904,7 +928,6 @@ describe('dispatchInput /goal integration', () => {
     await vi.waitFor(() => {
       expect(host.state.editorReplacementMounted).toBe(true);
     });
-    // Allow the post-creation branch to run before asserting.
     await new Promise((resolve) => setImmediate(resolve));
     expect(session.createGoal).not.toHaveBeenCalled();
     expect(host.restoreInputText).not.toHaveBeenCalled();
@@ -939,12 +962,8 @@ describe('goalArgumentCompletions', () => {
   });
 
   it('suppresses the menu once a token is fully typed and unambiguous', () => {
-    // `status` is the sole match and equals the prefix exactly, so there is
-    // nothing left to complete: the menu hides and Enter submits `/goal status`
-    // instead of confirming a no-op completion.
     expect(values('status')).toBeNull();
     expect(values('pause')).toBeNull();
-    // `re` still has two completions, so the menu stays open.
     expect(values('re')).toEqual(['resume', 'replace']);
   });
 

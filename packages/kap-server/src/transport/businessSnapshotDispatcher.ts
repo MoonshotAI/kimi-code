@@ -2,49 +2,54 @@ import {
   Error2,
   ErrorCodes,
   IAgentLifecycleService,
-  IAgentRuntimeBindingService,
-  IAgentRuntimeService,
+  IAgentEnvironmentBindingService,
+  IAgentEnvironmentService,
   ISessionContext,
-  IWorkspaceInstanceManager,
+  IProjectInstanceManager,
   getLiveSessionById,
-  snapshotAgentRuntimeBinding,
-  snapshotSessionWorkspaceAssociation,
-  type AgentRuntimeBindingSnapshot,
+  snapshotAgentEnvironmentBinding,
+  snapshotSessionProjectAssociation,
+  type AgentEnvironmentBindingSnapshot,
   type Scope,
-  type SessionWorkspaceAssociationSnapshot,
-  type WorkspaceInstanceSnapshot,
-  type WorkspaceInstancesSnapshot,
+  type SessionProjectAssociationSnapshot,
+  type ProjectInstanceSnapshot,
+  type ProjectInstancesSnapshot,
 } from '@moonshot-ai/agent-core-v2';
 
 import { MAIN_AGENT_ID, ensureMainAgent } from './mainAgent';
 
-export function workspaceSnapshots(core: Scope): WorkspaceInstancesSnapshot {
-  return core.accessor.get(IWorkspaceInstanceManager).snapshot();
+export function workspaceSnapshots(core: Scope): ProjectInstancesSnapshot {
+  return core.accessor.get(IProjectInstanceManager).snapshot();
 }
 
 export async function workspaceSnapshot(
   core: Scope,
   workspaceId: string,
-): Promise<WorkspaceInstanceSnapshot> {
-  return (await core.accessor.get(IWorkspaceInstanceManager).getOrCreate({ workspaceId })).snapshot();
+): Promise<ProjectInstanceSnapshot> {
+  const lease = await core.accessor.get(IProjectInstanceManager).acquire({ workspaceId });
+  try {
+    return lease.instance.snapshot();
+  } finally {
+    lease.dispose();
+  }
 }
 
 export function sessionWorkspaceAssociation(
   core: Scope,
   sessionId: string,
-): SessionWorkspaceAssociationSnapshot {
+): SessionProjectAssociationSnapshot {
   const session = getLiveSessionById(core.accessor, sessionId);
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} not found`);
   }
-  return snapshotSessionWorkspaceAssociation(session.accessor.get(ISessionContext));
+  return snapshotSessionProjectAssociation(session.accessor.get(ISessionContext));
 }
 
-export async function agentRuntimeBindingSnapshot(
+export async function agentEnvironmentBindingSnapshot(
   core: Scope,
   sessionId: string,
   agentId: string,
-): Promise<AgentRuntimeBindingSnapshot> {
+): Promise<AgentEnvironmentBindingSnapshot> {
   const session = getLiveSessionById(core.accessor, sessionId);
   if (session === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} not found`);
@@ -58,8 +63,8 @@ export async function agentRuntimeBindingSnapshot(
       `agent ${agentId} not found in session ${sessionId}`,
     );
   }
-  return snapshotAgentRuntimeBinding(
-    agent.accessor.get(IAgentRuntimeBindingService),
-    agent.accessor.get(IAgentRuntimeService),
+  return snapshotAgentEnvironmentBinding(
+    agent.accessor.get(IAgentEnvironmentBindingService),
+    agent.accessor.get(IAgentEnvironmentService),
   );
 }

@@ -1,4 +1,4 @@
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 
 export const HOOK_EVENT_TYPES = [
   'PreToolUse',
@@ -42,7 +42,14 @@ export interface HookResult {
   readonly stderr?: string;
   readonly exitCode?: number;
   readonly timedOut?: boolean;
+  readonly errored?: boolean;
   readonly structuredOutput?: boolean;
+  readonly error?: string;
+  readonly additionalContext?: string;
+  readonly updatedInput?: Record<string, unknown>;
+  readonly invalidUpdatedInput?: string;
+  readonly updatedToolOutput?: string | readonly unknown[];
+  readonly invalidUpdatedToolOutput?: string;
 }
 
 export interface HookBlockDecision {

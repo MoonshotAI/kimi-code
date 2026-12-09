@@ -1,6 +1,6 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 import type { ContextMessage } from '@moonshot-ai/kimi-code-sdk';
-import { isKimiError } from '@moonshot-ai/kimi-code-sdk';
+import { isKimiError } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { WelcomeComponent } from '../components/chrome/welcome';
 import { CompactionComponent } from '../components/dialogs/compaction';
@@ -8,6 +8,7 @@ import {
   UndoSelectorComponent,
   type UndoChoice,
 } from '../components/dialogs/undo-selector';
+import { DOCK_UNDO_ROWS } from '../constant/rendering';
 import { AgentGroupComponent } from '../components/messages/agent-group';
 import { AgentSwarmProgressComponent } from '../components/messages/agent-swarm-progress';
 import { AssistantMessageComponent } from '../components/messages/assistant-message';
@@ -19,16 +20,13 @@ import { PluginCommandComponent } from '../components/messages/plugin-command';
 import { ThinkingComponent } from '../components/messages/thinking';
 import { ToolCallComponent } from '../components/messages/tool-call';
 import { UserMessageComponent } from '../components/messages/user-message';
-import { NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
+import { NO_ACTIVE_SESSION_MESSAGE, UNDO_LIMIT_STATUS_TURN_ID } from '../constant/kimi-tui';
 import type { TranscriptEntry } from '../types';
 import { formatErrorMessage } from '../utils/event-payload';
+import { isSessionOccupiedError, isSessionStaleError } from '../utils/session-lock-errors';
 import { getTranscriptComponentEntry } from '../utils/transcript-component-metadata';
 import { nextTranscriptId } from '../utils/transcript-id';
 import type { SlashCommandHost } from './dispatch';
-
-// ---------------------------------------------------------------------------
-// Undo command
-// ---------------------------------------------------------------------------
 
 interface UndoAvailability {
   readonly maxCount: number;
@@ -38,8 +36,6 @@ interface UndoAvailability {
 type UndoSessionContext = Awaited<
   ReturnType<NonNullable<SlashCommandHost['session']>['getContext']>
 >;
-
-const UNDO_LIMIT_STATUS_TURN_ID = 'undo-limit-status';
 
 export async function handleUndoCommand(
   host: SlashCommandHost,
@@ -90,9 +86,6 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
     showUndoLimitStatus(host, 'Nothing to undo.');
     return false;
   }
-  // When the anchor is a bundled prompt, its skill activation cards sit
-  // before it (contiguous, marked at submission/replay time) and are removed
-  // together with it.
 
   try {
     await session.undoHistory(count);
@@ -102,22 +95,22 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
       showUndoLimitStatus(host, formatUndoLimitMessage(limit.requestedCount, limit));
       return false;
     }
+    if (isSessionOccupiedError(error)) {
+      host.showError(formatErrorMessage(error));
+      return false;
+    }
+    if (isSessionStaleError(error)) {
+      host.showStatus('Loaded updates from another client. Review and run /undo again.', 'warning');
+      return false;
+    }
     const message = formatErrorMessage(error);
     host.showError(`Failed to undo: ${message}`);
     return false;
   }
-  host.noteContextCut?.();
-  await refreshTodoPanel(host);
 
   const children = host.state.transcriptContainer.children;
   const lastUserComponentIndex = findUndoAnchorComponentIndex(children, count);
   if (lastUserComponentIndex !== undefined) {
-    // A hook result may interleave between the bundle's cards and its prompt
-    // and survives undo in the engine, so it is skipped (kept) while the
-    // cards around it are removed. Only the contiguous marked run belongs to
-    // this submission: a standalone `/skill` card is unmarked and never
-    // swept. Structural removal only: the container's ref-checked render
-    // cache detects the child-list change; no tree-wide invalidate needed.
     const groupChildIndices = new Set<number>();
     for (let i = lastUserComponentIndex - 1; i >= 0; i--) {
       const entry = getTranscriptComponentEntry(children[i]!);
@@ -128,7 +121,7 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
       if (entry?.hookResult === true) continue;
       break;
     }
-    removeUndoContextComponents(children, lastUserComponentIndex, groupChildIndices);
+    removeUndoContextComponents(host, children, lastUserComponentIndex, groupChildIndices);
   }
 
   const groupEntryIndices = new Set<number>();
@@ -148,29 +141,18 @@ async function undoByCount(host: SlashCommandHost, count: number): Promise<boole
         isUndoContextEntry(entry)
       ),
   );
-  entries.splice(0, entries.length, ...preservedEntries);
+  if (host.replaceTranscriptEntries !== undefined) {
+    host.replaceTranscriptEntries(preservedEntries);
+  } else {
+    entries.splice(0, entries.length, ...preservedEntries);
+  }
 
-  if (entries.length === 0) {
+  if (preservedEntries.length === 0) {
     renderWelcome(host);
   }
 
   host.state.ui.requestRender();
   return true;
-}
-
-async function refreshTodoPanel(host: SlashCommandHost): Promise<void> {
-  const session = host.session;
-  if (session === undefined) return;
-  try {
-    const todos = await session.getTodos();
-    if (todos.length > 0 && todos.every((todo) => todo.status === 'done')) {
-      host.streamingUI.setTodoList([]);
-      return;
-    }
-    host.streamingUI.setTodoList(todos);
-  } catch {
-    return;
-  }
 }
 
 async function showUndoSelector(host: SlashCommandHost): Promise<void> {
@@ -193,10 +175,14 @@ async function showUndoSelector(host: SlashCommandHost): Promise<void> {
   host.mountEditorReplacement(
     new UndoSelectorComponent({
       choices,
+      layout:
+        host.state.dockContainer === undefined
+          ? undefined
+          : { maxBodyRows: DOCK_UNDO_ROWS, follow: 'end' },
       onSelect: (choice) => {
         void undoByCount(host, choice.count).then((undone) => {
           if (undone) {
-            host.restoreInputText(choice.input);
+            host.restoreInputText(choice.input, choice.inlineSkillActivations);
             return;
           }
           host.restoreEditor();
@@ -304,6 +290,7 @@ function createUndoChoices(
     id: entry.id,
     count: anchors.length - index,
     input: formatUndoChoiceInput(entry),
+    inlineSkillActivations: entry.inlineSkillActivations,
     label: formatUndoChoiceLabel(entry),
   }));
 }
@@ -496,7 +483,8 @@ function findUndoAnchorComponentIndex(
 }
 
 function removeUndoContextComponents(
-  children: Component[],
+  host: SlashCommandHost,
+  children: readonly Component[],
   startIndex: number,
   additionalIndices: ReadonlySet<number>,
 ): void {
@@ -507,7 +495,7 @@ function removeUndoContextComponents(
       (i >= startIndex || additionalIndices.has(i)) &&
       isUndoContextComponent(child)
     ) {
-      children.splice(i, 1);
+      host.state.transcriptContainer.removeChild(child);
     }
   }
 }

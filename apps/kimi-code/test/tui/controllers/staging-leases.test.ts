@@ -58,6 +58,27 @@ describe('StagingLeaseTracker', () => {
   });
 
   describe('turn claiming', () => {
+    it('keeps main and BTW leases separate when their turn ids match', async () => {
+      const { tracker, deleted, warn } = makeTracker();
+      const main = tracker.create([1], [], 'user');
+      const btw = tracker.create([2], [], 'user', undefined, 'agent-btw');
+      tracker.handleTurnStarted(turnStarted(1, 'user'));
+      expect(main?.turnId).toBe('1');
+      expect(btw?.turnId).toBeUndefined();
+      tracker.handleTurnStarted(turnStarted(1, 'user'), 'agent-btw');
+      expect(btw?.turnId).toBe('1');
+      expect(warn).not.toHaveBeenCalled();
+      tracker.handleTurnEnded(turnEnded(1));
+      await tracker.drain();
+      expect(deleted.fileIds).toEqual(['file-1']);
+      tracker.handleTurnEnded(turnEnded(1), 'agent-btw');
+      await tracker.drain();
+      expect(deleted.fileIds).toEqual(['file-1', 'file-2']);
+      tracker.releaseAll();
+      await tracker.drain();
+      expect(deleted.fileIds).toEqual(['file-1', 'file-2']);
+    });
+
     it('claims the earliest unbound lease of the matching origin', () => {
       const { tracker } = makeTracker();
       const first = tracker.create([], ['/cache/a'], 'user');
@@ -98,8 +119,6 @@ describe('StagingLeaseTracker', () => {
       const earlier = tracker.create([], ['/cache/a'], 'user');
       const exact = tracker.create([], ['/cache/b'], 'user', 'sub-2');
 
-      // The exact id wins over the earlier unclaimed same-origin lease, and
-      // the ambiguity warning stays silent.
       tracker.handleTurnStarted(turnStarted(1, 'user', 'sub-2'));
 
       expect(exact?.turnId).toBe('1');
@@ -201,9 +220,6 @@ describe('StagingLeaseTracker', () => {
 
     it('consumes one retain per id occurrence at turn end', () => {
       const { tracker, takeFileIds } = makeTracker();
-      // Multiplicity in the lease's id list is the retain count (creation
-      // sites dedupe per extraction): [7, 7] means two retains, e.g. a
-      // batched steer of two queued messages sharing the image.
       tracker.create([7, 7], [], 'user', 'sub-dup');
       tracker.handleTurnStarted(turnStarted(1, 'user', 'sub-dup'));
 
@@ -214,8 +230,6 @@ describe('StagingLeaseTracker', () => {
   });
 
   describe('abandonment', () => {
-    // Every abandonment entry point deletes daemon uploads and cache copies
-    // immediately, whether or not a turn ever consumed the lease.
     it.each([
       [
         'release',
@@ -253,9 +267,6 @@ describe('StagingLeaseTracker', () => {
     it('consumes only the retain and retires cache copies instead of deleting', () => {
       const { tracker, releaseRetains, deleted } = makeTracker();
 
-      // A recall restores the draft into the editor — not a discard: the
-      // daemon upload stays staged (only the retain is consumed) and the
-      // rewrite channel's cache copy retires to session lifetime.
       tracker.releaseRecalled([2], ['/cache/b']);
 
       expect(releaseRetains).toHaveBeenCalledWith([2]);
@@ -280,8 +291,6 @@ describe('StagingLeaseTracker', () => {
       expect(releaseRetains).not.toHaveBeenCalled();
       expect(deleted).toEqual({ fileIds: [], paths: [] });
 
-      // A deferred lease is gone for good: turn events cannot claim it and
-      // releaseAll does not sweep its media.
       tracker.handleTurnStarted(turnStarted(1, 'user', 'sub-1'));
       expect(lease?.turnId).toBeUndefined();
       tracker.releaseAll();
@@ -316,7 +325,6 @@ describe('StagingLeaseTracker', () => {
       expect(onError).toHaveBeenCalledOnce();
       expect(deleted.fileIds).toEqual(['file-1']);
       expect(deleted.paths).toEqual(['/cache/a']);
-      // A later turn end must not delete again.
       tracker.handleTurnEnded(turnEnded(1));
       tracker.releaseAll();
       expect(deleted.fileIds).toEqual(['file-1']);
@@ -331,10 +339,69 @@ describe('StagingLeaseTracker', () => {
       await tracker.drain();
       expect(deleted.fileIds).toEqual([]);
 
-      // The owning turn still releases it at turn end (uploads deleted, copies retired).
       tracker.handleTurnEnded(turnEnded(7));
       expect(deleted.fileIds).toEqual(['file-1']);
       expect(deleted.paths).toEqual([]);
+    });
+  });
+
+  describe('trackDispatch across turn end', () => {
+    const origin: StagingLeaseOrigin = 'user';
+
+    function pending(): { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } {
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      const promise = new Promise<void>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('holds an in-flight lease past turn end and releases it once the dispatch succeeds', async () => {
+      const { tracker, deleted } = makeTracker();
+      const lease = tracker.create([1], ['/cache/a'], origin);
+      tracker.bindToTurn(lease, '7');
+      const request = pending();
+
+      tracker.trackDispatch(lease, request.promise, vi.fn());
+      tracker.handleTurnEnded(turnEnded(7));
+      expect(deleted.fileIds).toEqual([]);
+
+      request.resolve();
+      await tracker.drain();
+      expect(deleted.fileIds).toEqual(['file-1']);
+      expect(deleted.paths).toEqual([]);
+    });
+
+    it('keeps media a failed in-flight dispatch hands back after its turn ended', async () => {
+      const { tracker, deleted } = makeTracker();
+      const lease = tracker.create([1], ['/cache/a'], origin);
+      tracker.bindToTurn(lease, '7');
+      const request = pending();
+
+      tracker.trackDispatch(lease, request.promise, () => tracker.defer(lease));
+      tracker.handleTurnEnded(turnEnded(7));
+      request.reject(new Error('boom'));
+      await tracker.drain();
+
+      expect(deleted.fileIds).toEqual([]);
+      expect(deleted.paths).toEqual([]);
+    });
+
+    it('deletes media of a failed in-flight dispatch nobody reclaims after its turn ended', async () => {
+      const { tracker, deleted } = makeTracker();
+      const lease = tracker.create([1], ['/cache/a'], origin);
+      tracker.bindToTurn(lease, '7');
+      const request = pending();
+
+      tracker.trackDispatch(lease, request.promise, vi.fn());
+      tracker.handleTurnEnded(turnEnded(7));
+      request.reject(new Error('boom'));
+      await tracker.drain();
+
+      expect(deleted.fileIds).toEqual(['file-1']);
+      expect(deleted.paths).toEqual(['/cache/a']);
     });
   });
 

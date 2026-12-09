@@ -1,0 +1,400 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-oauth';
+import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  clientConfigsBaseUrl,
+  EFFORT_SWITCH_CONFIG_NAME,
+  fetchClientConfig,
+  isRegisteredClientConfig,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+} from '../src/services/clientConfigs';
+import { type RunningServer, startServer } from '../src/start';
+import { authHeaders } from './helpers/auth';
+import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+
+interface Envelope<T> {
+  code: number;
+  msg: string;
+  data: T;
+  request_id: string;
+}
+
+function jsonResponse(body: unknown, ok = true): Response {
+  return {
+    ok,
+    json: async () => body,
+  } as unknown as Response;
+}
+
+describe('clientConfigsBaseUrl', () => {
+  it('prefers the env override and strips trailing slashes', () => {
+    expect(clientConfigsBaseUrl('https://example.com/coding/v1//', 'mainland-cn')).toBe(
+      'https://example.com/coding/v1',
+    );
+  });
+
+  it('falls back to the region profile when the override is missing or blank', () => {
+    expect(clientConfigsBaseUrl(undefined, 'mainland-cn')).toBe(
+      KIMI_REGION_PROFILES['mainland-cn'].baseUrl,
+    );
+    expect(clientConfigsBaseUrl('   ', 'global')).toBe(KIMI_REGION_PROFILES.global.baseUrl);
+  });
+});
+
+describe('fetchClientConfig', () => {
+  it('posts the config name and parses the envelope payload', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        config: {
+          enable: true,
+          rules: [{ session_type: 'old', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
+        },
+      }),
+    );
+    const config = await fetchClientConfig(
+      MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+      'https://example.com/coding/v1',
+      fetchImpl as unknown as typeof fetch,
+    );
+    expect(config).toEqual({
+      enable: true,
+      rules: [{ session_type: 'old', from: 'kimi-k2.5', to: 'kimi-k3', hint: { en: 'heads-up', zh: '注意' } }],
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://example.com/coding/v1/client_configs');
+    expect(init.method).toBe('POST');
+    expect(init.body).toBe(JSON.stringify({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME }));
+    expect((init.headers as Record<string, string>)['content-type']).toBe('application/json');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('returns undefined for an unregistered name without hitting the network', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({}));
+    expect(
+      await fetchClientConfig('nope', 'https://example.com', fetchImpl as unknown as typeof fetch),
+    ).toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('returns undefined when the response is not ok or the envelope mismatches', async () => {
+    const notOk = vi.fn(async () => jsonResponse({}, false));
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        notOk as unknown as typeof fetch,
+      ),
+    ).toBeUndefined();
+
+    const wrongName = vi.fn(async () =>
+      jsonResponse({ name: 'other', config: { enable: true, rules: [] } }),
+    );
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        wrongName as unknown as typeof fetch,
+      ),
+    ).toBeUndefined();
+
+    const garbageBody = vi.fn(async () => jsonResponse('garbage'));
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        garbageBody as unknown as typeof fetch,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('tolerates malformed payloads: invalid rules dropped, invalid enable falls back to false', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        config: {
+          enable: 'yes',
+          rules: [{ session_type: 'old', from: 'a' }, { session_type: 'old', from: 'a', to: 'b' }, 'junk'],
+        },
+      }),
+    );
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).toEqual({ enable: false, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
+
+    const nonObject = vi.fn(async () =>
+      jsonResponse({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: 42 }),
+    );
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        nonObject as unknown as typeof fetch,
+      ),
+    ).toEqual({ enable: false, rules: [] });
+  });
+
+  it('passes id lists through and drops rules with empty or mixed lists', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        config: {
+          enable: true,
+          rules: [
+            { session_type: 'old', from: ['a', 'b'], to: 'c' },
+            { session_type: 'old', from: 'd', to: ['e', 'f'] },
+            { session_type: 'old', from: [], to: 'g' },
+            { session_type: 'old', from: ['a', 1], to: 'c' },
+            { session_type: 'old', from: 'h', to: [1] },
+          ],
+        },
+      }),
+    );
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).toEqual({
+      enable: true,
+      rules: [
+        { session_type: 'old', from: ['a', 'b'], to: 'c' },
+        { session_type: 'old', from: 'd', to: ['e', 'f'] },
+      ],
+    });
+  });
+
+  it('returns undefined when the fetch throws', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new Error('network down');
+    });
+    expect(
+      await fetchClientConfig(
+        MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+        'https://example.com',
+        fetchImpl as unknown as typeof fetch,
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('server-v2 GET /api/v1/client-configs/{name}', () => {
+  let server: RunningServer | undefined;
+  let cloud: KimiServices;
+  let home: string | undefined;
+  let base: string;
+
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-client-configs-'));
+    cloud = await startKimiServices();
+  });
+
+  afterEach(async () => {
+    if (server !== undefined) {
+      await server.close();
+      server = undefined;
+    }
+    await cloud.close();
+    if (home !== undefined) {
+      await rm(home, { recursive: true, force: true });
+      home = undefined;
+    }
+  });
+
+  async function boot(): Promise<void> {
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+      env: { ...process.env, KIMI_CODE_BASE_URL: cloud.baseUrl },
+    });
+    base = `http://127.0.0.1:${server.port}`;
+  }
+
+  async function postClientConfigs(
+    name: string,
+  ): Promise<Envelope<{ name: string; config: unknown }>> {
+    const res = await fetch(`${base}/api/v1/client-configs/${encodeURIComponent(name)}`, {
+      method: 'GET',
+      headers: authHeaders(server as RunningServer),
+    } as never);
+    expect(res.status).toBe(200);
+    return (await res.json()) as Envelope<{ name: string; config: unknown }>;
+  }
+
+  it('preserves session type and warning inside the ok envelope', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [
+        {
+          session_type: 'new',
+          from: 'a',
+          to: 'b',
+          hint: { en: 'hi' },
+          warning: { en: 'warning', zh: '警告' },
+        },
+      ],
+    });
+    await boot();
+    const body = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(body.code).toBe(0);
+    expect(body.msg).toBe('success');
+    expect(typeof body.request_id).toBe('string');
+    expect(body.data).toEqual({
+      name: MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+      config: {
+        enable: true,
+        rules: [
+          {
+            session_type: 'new',
+            from: 'a',
+            to: 'b',
+            hint: { en: 'hi' },
+            warning: { en: 'warning', zh: '警告' },
+          },
+        ],
+      },
+    });
+    cloud.verify();
+  });
+
+  it('preserves effort descriptions and confirm rules inside the ok envelope', async () => {
+    const config = {
+      descriptions: {
+        enable: true,
+        items: {
+          low: { en: 'Light reasoning.', zh: '轻量思考。' },
+          high: { en: 'Deeper reasoning.', zh: '深入思考。' },
+          max: { en: 'Maximum reasoning.', zh: '最大思考强度。' },
+        },
+      },
+      confirm: {
+        enable: true,
+        rules: [
+          {
+            from: 'low',
+            to: 'high',
+            session_type: 'old',
+            hint: { en: 'Switch effort?', zh: '切换思考强度？' },
+            warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
+          },
+        ],
+      },
+    };
+    cloud.clientConfig(EFFORT_SWITCH_CONFIG_NAME, config);
+    await boot();
+
+    const body = await postClientConfigs(EFFORT_SWITCH_CONFIG_NAME);
+
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ name: EFFORT_SWITCH_CONFIG_NAME, config });
+    cloud.verify();
+  });
+
+  it('fetches the cloud on every request, so config changes are picked up immediately', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: 'a', to: 'b' }],
+    });
+    await boot();
+    const first = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(first.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: 'a', to: 'b' }] });
+
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, {
+      enable: true,
+      rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }],
+    });
+    const second = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(second.data.config).toEqual({ enable: true, rules: [{ session_type: 'old', from: ['a', 'c'], to: 'b' }] });
+    expect(cloud.requests('client-configs')).toHaveLength(2);
+    cloud.verify();
+  });
+
+  it('returns null config for an unregistered name', async () => {
+    await boot();
+    const body = await postClientConfigs('no_such_config');
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ name: 'no_such_config', config: null });
+    expect(cloud.requests()).toHaveLength(0);
+    cloud.verify();
+  });
+
+  it('serves the versioned feedback_form with ordered bilingual reply reasons and falls back for invalid updates', async () => {
+    const name = 'feedback_form';
+    const first = { id: 'incorrect_or_incomplete', label: { en: 'Incorrect or incomplete result', zh: '结果不正确或不完整' } };
+    const second = { id: 'other', label: { en: 'Other', zh: '其他' } };
+    const positive = [{ id: 'solved_problem', label: { en: 'Solved my problem', zh: '解决了我的问题' } }];
+    const form = (negative: unknown[]) => ({ version: 1, reply_reasons: { negative, positive } });
+    cloud.clientConfig(name, form([first, second]));
+    await boot();
+    expect((await postClientConfigs(name)).data).toEqual({ name, config: form([first, second]) });
+    expect(cloud.requests('client-configs').map((request) => request.json)).toEqual([{ name }]);
+
+    for (const reasons of [[first, first], [{ id: 'broken', label: { zh: '缺译文' } }]]) {
+      cloud.clientConfig(name, form(reasons));
+      expect((await postClientConfigs(name)).data).toEqual({ name, config: null });
+    }
+    cloud.clientConfig(name, form([]));
+    expect((await postClientConfigs(name)).data).toEqual({ name, config: form([]) });
+    cloud.verify();
+  });
+
+  it('preserves the HTTPS feedback guide for each configured language independently', async () => {
+    const name = 'feedback_form';
+    const reason = { id: 'other', label: { en: 'Other', zh: '其他' } };
+    const form = { version: 1, reply_reasons: { negative: [reason], positive: [] } };
+    const en = 'https://example.com/en/feedback';
+    const zh = 'https://example.com/zh/feedback';
+    await boot();
+    for (const [configured, expected] of [
+      [{ en, zh }, { en, zh }],
+      [{ en, zh: '/relative' }, { en }],
+      [{ en: 'http://example.com/feedback', zh }, { zh }],
+      [{ zh }, { zh }],
+    ]) {
+      cloud.clientConfig(name, { ...form, learn_more_url: configured });
+      expect((await postClientConfigs(name)).data).toEqual({ name, config: { ...form, learn_more_url: expected } });
+    }
+    cloud.clientConfig(name, { ...form, learn_more_url: 'invalid' });
+    expect((await postClientConfigs(name)).data).toEqual({ name, config: form });
+    cloud.verify();
+  });
+
+  it('returns null config when the cloud fetch keeps failing', async () => {
+    cloud.clientConfig(MODEL_SWITCH_CONFIRM_CONFIG_NAME, serviceError(500));
+    await boot();
+    const body = await postClientConfigs(MODEL_SWITCH_CONFIRM_CONFIG_NAME);
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ name: MODEL_SWITCH_CONFIRM_CONFIG_NAME, config: null });
+    cloud.verify();
+  });
+});
+
+describe('client_upgrade_policy', () => {
+  it('is registered and normalizes the cloud payload', async () => {
+    expect(isRegisteredClientConfig('client_upgrade_policy')).toBe(true);
+    const fetchImpl = vi.fn(async () => jsonResponse({
+      name: 'client_upgrade_policy',
+      config: { cli_min_version: '0.6.0', desktop_min_version: '1.2.0' },
+    }));
+
+    await expect(fetchClientConfig('client_upgrade_policy', 'https://example.com/coding/v1', fetchImpl)).resolves.toEqual({
+      cliMinVersion: '0.6.0',
+      desktopMinVersion: '1.2.0',
+      channels: {},
+    });
+  });
+});

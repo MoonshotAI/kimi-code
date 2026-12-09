@@ -1,17 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import type {
-  HostProcessOptions,
-  IHostEnvironment,
-  IHostProcess,
-  IHostProcessService,
-  Runtime,
-  RuntimeProviderHost,
-} from '@moonshot-ai/agent-core-v2';
+import { fakeEnvironment } from '../../agent-core-v2/test/environment/stubs';
+import { makeSessionContext } from '../../agent-core-v2/src/session/sessionContext/sessionContext';
+import type { EnvironmentLease, IHostProcess, IHostProcessService } from '@moonshot-ai/agent-core-v2';
 
 import type { IAcpConnection, IAcpTerminalHandle } from '../src/acp-fs/acpConnection';
-import { AcpHostFileSystem } from '../src/acp-fs/acpFsService';
-import { AcpRuntimeProviderFactory } from '../src/acp-terminal/acpTerminalRunner';
+import { AcpEnvironmentOverlay } from '../src/acp-terminal/acpTerminalRunner';
 
 function makeConnection(
   options: { terminalEnabled?: boolean; createTerminal?: () => IAcpTerminalHandle } = {},
@@ -31,166 +25,93 @@ function makeConnection(
   };
 }
 
-interface LocalSpawnCall {
-  readonly command: string;
-  readonly args: readonly string[];
-  readonly options: HostProcessOptions | undefined;
-}
-
-function makeLocalProcessService(): { local: IHostProcessService; calls: LocalSpawnCall[] } {
-  const calls: LocalSpawnCall[] = [];
-  const local: IHostProcessService = {
-    _serviceBrand: undefined,
-    spawn: async (command, args = [], options) => {
-      calls.push({ command, args, options });
-      return {} as IHostProcess;
-    },
-  };
-  return { local, calls };
-}
-
-function makeEnvironment(overrides: Partial<IHostEnvironment> = {}): IHostEnvironment {
+function makeTerminalHandle(): IAcpTerminalHandle {
   return {
-    _serviceBrand: undefined,
-    osKind: 'macOS',
-    osArch: 'arm64',
-    osVersion: '24.0.0',
-    shellName: 'bash',
-    shellPath: '/bin/bash',
-    pathClass: 'posix',
-    homeDir: '/Users/test',
-    ready: Promise.resolve(),
-    ...overrides,
-  } as IHostEnvironment;
+    id: 'term-1',
+    currentOutput: async () => ({ output: '', truncated: false }),
+    waitForExit: async () => ({ exitCode: 0 }),
+    kill: async () => ({}),
+    release: async () => ({}),
+  };
 }
 
-async function bindRuntime(
-  environment: IHostEnvironment,
-  options: { connection?: IAcpConnection; local?: IHostProcessService } = {},
-): Promise<Runtime> {
-  const runtimes: Runtime[] = [];
-  const host = {
-    registerRuntime: (runtime: Runtime) => {
-      runtimes.push(runtime);
-      return { remove: async () => {} };
-    },
-  } as unknown as RuntimeProviderHost;
-  const factory = new AcpRuntimeProviderFactory(
-    options.connection ?? makeConnection(),
-    environment,
-    options.local ?? makeLocalProcessService().local,
-  );
-  await factory.attach({ id: 'w1' } as never, host);
-  factory.bindSession('w1', 's1', '/repo');
-  const runtime = runtimes[0];
-  if (runtime === undefined) throw new Error('runtime was not registered');
-  return runtime;
+function lease(environmentId: string, process: IHostProcessService): EnvironmentLease {
+  return {
+    environment: Object.assign(fakeEnvironment(environmentId, 'one'), { process }),
+    track: <T,>(resource: T): T => resource,
+    dispose: () => {},
+  };
 }
 
-describe('AcpSessionRuntime', () => {
-  it('mirrors the probed host environment and exposes fs + process capabilities', async () => {
-    const runtime = await bindRuntime(makeEnvironment());
-
-    expect([...runtime.capabilities].sort()).toEqual(['fs', 'process']);
-    expect(runtime.environment).toMatchObject({
-      osKind: 'macOS',
-      osArch: 'arm64',
-      shellName: 'bash',
-      shellPath: '/bin/bash',
-      pathClass: 'posix',
-      homeDir: '/Users/test',
-    });
-    expect(runtime.fs).toBeInstanceOf(AcpHostFileSystem);
-    expect(runtime.path.isAbsolute('/repo')).toBe(true);
-  });
-
-  it('adapts path semantics and shell to a win32 host environment', async () => {
-    const runtime = await bindRuntime(
-      makeEnvironment({
-        osKind: 'Windows',
-        osArch: 'x64',
-        shellName: 'bash',
-        shellPath: 'C:\\Program Files\\Git\\bin\\bash.exe',
-        pathClass: 'win32',
-        homeDir: 'C:\\Users\\test',
-      }),
-    );
-
-    expect(runtime.environment).toMatchObject({
-      osKind: 'Windows',
-      shellPath: 'C:\\Program Files\\Git\\bin\\bash.exe',
-      pathClass: 'win32',
-      homeDir: 'C:\\Users\\test',
-    });
-    expect(runtime.path.separator).toBe('\\');
-    expect(runtime.path.isAbsolute('C:\\repo')).toBe(true);
-    expect(runtime.path.isAbsolute('repo')).toBe(false);
-    expect(runtime.path.resolve('C:\\repo', 'src')).toBe('C:\\repo\\src');
-  });
+const session = makeSessionContext({
+  sessionId: 's1',
+  workspaceId: 'workspace',
+  sessionDir: '/session',
+  sessionScope: 'sessions/s1',
+  cwd: '/repo',
 });
 
-describe('AcpProcessService local fallback', () => {
-  const bashEnv = { NO_COLOR: '1', TERM: 'dumb' };
+const bashEnv = { NO_COLOR: '1', TERM: 'dumb' };
 
-  function makeTerminalHandle(): IAcpTerminalHandle {
-    return {
-      id: 'term-1',
-      currentOutput: async () => ({ output: '', truncated: false }),
-      waitForExit: async () => ({ exitCode: 0 }),
-      kill: async () => ({}),
-      release: async () => ({}),
-    };
-  }
-
-  it('runs Bash-shaped spawns in the client terminal when the capability is advertised', async () => {
+describe('AcpEnvironmentOverlay', () => {
+  it('routes local Bash-shaped spawns through the ACP terminal', async () => {
     let created = 0;
     const connection = makeConnection({
-      terminalEnabled: true,
       createTerminal: () => {
         created += 1;
         return makeTerminalHandle();
       },
     });
-    const { local, calls } = makeLocalProcessService();
-    const runtime = await bindRuntime(makeEnvironment(), { connection, local });
+    const local = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const overlay = new AcpEnvironmentOverlay(session, connection);
+    const decorated = overlay.decorate(lease('local', local));
 
-    await runtime.process!.spawn('/bin/bash', ['-c', 'echo hi'], { env: { ...bashEnv } });
-
+    expect(decorated.environment.identity.environmentId).toBe('local');
+    await decorated.environment.process!.spawn('/bin/bash', ['-c', 'echo hi'], { env: { ...bashEnv } });
     expect(created).toBe(1);
-    expect(calls).toHaveLength(0);
   });
 
-  it('falls back to local execution for Bash-shaped spawns without the terminal capability', async () => {
-    const connection = makeConnection({ terminalEnabled: false });
-    const { local, calls } = makeLocalProcessService();
-    const runtime = await bindRuntime(makeEnvironment(), { connection, local });
-
-    await runtime.process!.spawn('/bin/bash', ['-c', 'echo hi'], { env: { ...bashEnv } });
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      command: '/bin/bash',
-      args: ['-c', 'echo hi'],
-      options: { env: bashEnv, cwd: '/repo' },
-    });
-  });
-
-  it('falls back to local execution for non-Bash spawns even with the terminal capability', async () => {
+  it('delegates non-Bash spawns to the original process service', async () => {
     let created = 0;
-    const connection = makeConnection({
-      terminalEnabled: true,
+    const calls: string[] = [];
+    const local = {
+      _serviceBrand: undefined,
+      spawn: async (command: string) => {
+        calls.push(command);
+        return {} as IHostProcess;
+      },
+    };
+    const decorated = new AcpEnvironmentOverlay(session, makeConnection({
       createTerminal: () => {
         created += 1;
         return makeTerminalHandle();
       },
-    });
-    const { local, calls } = makeLocalProcessService();
-    const runtime = await bindRuntime(makeEnvironment(), { connection, local });
+    })).decorate(lease('local', local));
 
-    await runtime.process!.spawn('rg', ['--files', '--hidden']);
-
+    await decorated.environment.process!.spawn('rg', ['--files']);
+    expect(calls).toEqual(['rg']);
     expect(created).toBe(0);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ command: 'rg', args: ['--files', '--hidden'], options: { cwd: '/repo' } });
+  });
+
+  it('preserves the local environment status getter', () => {
+    const original = lease('local', { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess });
+    const decorated = new AcpEnvironmentOverlay(session, makeConnection()).decorate(original);
+    expect(decorated.environment.status).toBe('ready');
+    expect(Object.getPrototypeOf(decorated.environment)).toBe(Object.getPrototypeOf(original.environment));
+  });
+
+  it('keeps the original process without the terminal capability', async () => {
+    const process = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const decorated = new AcpEnvironmentOverlay(session, makeConnection({ terminalEnabled: false }))
+      .decorate(lease('local', process));
+    expect(decorated.environment.process).toBe(process);
+  });
+
+  it('keeps remote process and environment identity unchanged', async () => {
+    const process = { _serviceBrand: undefined, spawn: async () => ({}) as IHostProcess };
+    const original = lease('test-remote', process);
+    const decorated = new AcpEnvironmentOverlay(session, makeConnection()).decorate(original);
+    expect(decorated).toBe(original);
+    expect(decorated.environment.identity.environmentId).toBe('test-remote');
   });
 });

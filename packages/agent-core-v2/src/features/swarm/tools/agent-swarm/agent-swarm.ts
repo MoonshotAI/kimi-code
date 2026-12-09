@@ -36,12 +36,6 @@ export const AgentSwarmToolInputSchema = z
       .describe(
         `Values used to fill ${PROMPT_TEMPLATE_PLACEHOLDER}. Each item launches one new subagent.`,
       ),
-    fork: z
-      .boolean()
-      .optional()
-      .describe(
-        'Fork the current context for every item-spawned subagent: each starts with a snapshot of this agent\'s completed conversation history instead of zero context, inheriting this agent\'s agent type, tool set, and model. A non-empty resume_agent_ids map is rejected. If subagent_type is provided, it must match this agent\'s type; if model is provided, it must be this agent\'s model or "primary". Different types and model overrides are rejected. Use it only when every item builds on this conversation; keep independent tasks zero-context.',
-      ),
     resume_agent_ids: z
       .record(z.string().trim().min(1), z.string().trim().min(1))
       .optional()
@@ -52,12 +46,15 @@ export const AgentSwarmToolInputSchema = z
       .string()
       .optional()
       .describe(
-        'Which model to run the item-spawned subagents on: one of the aliases listed under "Available models" in this tool description, or "primary" for your current model and thinking level. When omitted, the configured default model is used. Resumed subagents always keep their own model.',
+        'Model alias to run item-spawned subagents on, chosen from the available subagent models announced in <system-reminder>. When omitted, the default subagent model is used. Resumed subagents keep their own model; cannot be set when resuming without items.',
       ),
   })
   .strict();
 
 export type AgentSwarmToolInput = z.infer<typeof AgentSwarmToolInputSchema>;
+
+export const SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE =
+  'Cannot set model when resuming existing agents without items. Resumed subagents keep their existing model.';
 
 export interface IAgentSwarmTool extends AgentTool<AgentSwarmToolInput> { readonly _serviceBrand: undefined }
 export const IAgentSwarmTool = createDecorator<IAgentSwarmTool>('agentSwarmTool');

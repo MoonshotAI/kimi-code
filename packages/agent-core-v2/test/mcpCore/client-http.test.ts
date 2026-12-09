@@ -1,9 +1,14 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ErrorCodes, Error2 } from '#/errors';
-import { buildMcpHttpHeaders, HttpMcpClient, isTerminalTransportError } from '#/mcpCore/client-http';
+import {
+  buildMcpHttpHeaders,
+  HttpMcpClient,
+  isSseReconnectionExhaustedError,
+  isUnauthorizedTransportError,
+} from '#/mcpCore/client-http';
 
-import { startInProcessHttpMcpServer } from './stubs';
+import { startEchoHttpMcpServer } from './stubs';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
@@ -98,25 +103,27 @@ describe('buildMcpHttpHeaders', () => {
     ).toEqual({ Authorization: 'Bearer fresh', 'X-Trace': '1' });
   });
 
-  it('flags errors the SDK uses to signal a dead HTTP transport as terminal', () => {
+  it('flags errors the SDK uses to signal auth loss or a dead push stream', () => {
     const unauthorized = new Error('Unauthorized');
     unauthorized.name = 'UnauthorizedError';
-    expect(isTerminalTransportError(unauthorized)).toBe(true);
-    expect(isTerminalTransportError(new Error('Maximum reconnection attempts (3) exceeded.'))).toBe(
-      true,
-    );
+    expect(isUnauthorizedTransportError(unauthorized)).toBe(true);
+    expect(
+      isSseReconnectionExhaustedError(new Error('Maximum reconnection attempts (3) exceeded.')),
+    ).toBe(true);
   });
 
-  it('does not flag transient SDK errors as terminal', () => {
-    expect(isTerminalTransportError(new Error('SSE stream disconnected: ECONNRESET'))).toBe(false);
-    expect(isTerminalTransportError(new Error('fetch failed'))).toBe(false);
-    expect(isTerminalTransportError(new Error('Connection closed'))).toBe(false);
+  it('does not flag transient SDK errors as session evidence', () => {
+    expect(isUnauthorizedTransportError(new Error('SSE stream disconnected: ECONNRESET'))).toBe(
+      false,
+    );
+    expect(isSseReconnectionExhaustedError(new Error('fetch failed'))).toBe(false);
+    expect(isSseReconnectionExhaustedError(new Error('Connection closed'))).toBe(false);
   });
 });
 
 describe('HttpMcpClient', () => {
   it('connects, lists tools, and round-trips a call over real HTTP', async () => {
-    const server = await startInProcessHttpMcpServer();
+    const server = await startEchoHttpMcpServer();
     cleanups.push(server.close);
 
     const client = new HttpMcpClient({ transport: 'http', url: server.url });
@@ -133,14 +140,36 @@ describe('HttpMcpClient', () => {
     }
   }, 15000);
 
-  it('flips to unexpected-close when the SDK signals a terminal transport error', async () => {
-    const server = await startInProcessHttpMcpServer();
+  it('notifies after the server changes its tool list', async () => {
+    const server = await startEchoHttpMcpServer();
     cleanups.push(server.close);
 
     const client = new HttpMcpClient({ transport: 'http', url: server.url });
-    const closes: Array<{ error?: string }> = [];
-    client.onUnexpectedClose((reason) => {
-      closes.push({ error: reason.error?.message });
+    const listener = vi.fn();
+    client.onToolsChanged(listener);
+    try {
+      await client.connect();
+      const initialTools = await client.listTools();
+      expect(initialTools.map((tool) => tool.name)).toEqual(['echo']);
+      server.addTool({ name: 'added', description: 'Added later', reply: 'added' });
+      await vi.waitFor(() => {
+        expect(listener).toHaveBeenCalledTimes(1);
+      });
+      const tools = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(['echo', 'added']);
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+
+  it('reports weak session evidence when the SDK exhausts push-stream reconnects', async () => {
+    const server = await startEchoHttpMcpServer();
+    cleanups.push(server.close);
+
+    const client = new HttpMcpClient({ transport: 'http', url: server.url });
+    const evidences: Array<{ kind?: string; error?: string }> = [];
+    client.onSessionEvidence((evidence) => {
+      evidences.push({ kind: evidence.kind, error: evidence.reason.error?.message });
     });
     try {
       await client.connect();
@@ -149,20 +178,21 @@ describe('HttpMcpClient', () => {
       }).client;
       internal.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
       await new Promise((r) => setTimeout(r, 25));
-      expect(closes).toHaveLength(1);
-      expect(closes[0]?.error).toContain('Maximum reconnection attempts');
+      expect(evidences).toHaveLength(1);
+      expect(evidences[0]?.kind).toBe('weak');
+      expect(evidences[0]?.error).toContain('Maximum reconnection attempts');
     } finally {
       await client.close();
     }
   }, 15000);
 
   it('ignores transient SDK errors that the transport recovers from', async () => {
-    const server = await startInProcessHttpMcpServer();
+    const server = await startEchoHttpMcpServer();
     cleanups.push(server.close);
 
     const client = new HttpMcpClient({ transport: 'http', url: server.url });
     const closes: number[] = [];
-    client.onUnexpectedClose(() => closes.push(Date.now()));
+    client.onSessionEvidence(() => closes.push(Date.now()));
     try {
       await client.connect();
       const internal = (client as unknown as {
@@ -178,7 +208,7 @@ describe('HttpMcpClient', () => {
   }, 15000);
 
   it('forwards bearer token from envLookup', async () => {
-    const server = await startInProcessHttpMcpServer({ authToken: 'good-token' });
+    const server = await startEchoHttpMcpServer({ bearerToken: 'good-token' });
     cleanups.push(server.close);
 
     const client = new HttpMcpClient(

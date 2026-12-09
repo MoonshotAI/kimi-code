@@ -5,6 +5,8 @@ import {
 	AltScreenSearchIndex,
 	findAltScreenSearchMatches,
 } from "../src/alt-screen-search.ts";
+import { Box } from "../src/components/box.ts";
+import { Editor } from "../src/components/editor.ts";
 import { HStack } from "../src/components/h-stack.ts";
 import { Image } from "../src/components/image.ts";
 import { MouseRegion } from "../src/components/mouse-region.ts";
@@ -20,9 +22,10 @@ import {
 	resetCapabilitiesCache,
 	setCapabilities,
 } from "../src/terminal-image.ts";
-import type { TuiMouseEvent } from "../src/tui.ts";
+import { CURSOR_MARKER, renderFakeCursor, type TuiMouseEvent } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { stripTerminalSequences, visibleWidth } from "../src/utils.ts";
+import { defaultEditorTheme } from "./test-themes.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const OSC133_ZONE_START = "\x1b]133;A\x07";
@@ -62,6 +65,257 @@ class RecordingTerminal extends VirtualTerminal {
 }
 
 describe("TuiAltScreen", () => {
+	it("does not leak cursor markers while selecting after the caret", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { copyOnSelect: false });
+		// Regression for #9257 and #9332: selection slicing must not duplicate cursor markers.
+		tui.addChild({
+			render: () => [`ab${CURSOR_MARKER}cdefghij`],
+			invalidate() {},
+		});
+
+		tui.start();
+		await terminal.waitForRender();
+		const eventCount = terminal.events.length;
+
+		terminal.sendInput("\x1b[<0;5;1M");
+		terminal.sendInput("\x1b[<32;7;1M");
+		await terminal.waitForRender();
+
+		const output = terminal.events
+			.slice(eventCount)
+			.filter((event) => event.type === "write")
+			.map((event) => event.data)
+			.join("");
+		assert.ok(output.includes("\x1b[7m"), "dragged text should be highlighted");
+		assert.ok(!output.includes(CURSOR_MARKER), "internal cursor markers must not reach the terminal");
+		terminal.sendInput("\x1b[<0;7;1m");
+		tui.stop();
+	});
+
+	it("preserves word selections when an effect adds or removes leading content padding", async () => {
+		const terminal = new VirtualTerminal(30, 6);
+		const copied: string[] = [];
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnSelect: false,
+			copySelection: async (text) => {
+				copied.push(text);
+				return true;
+			},
+		});
+		let pinned = false;
+		let requested = false;
+		const body = {
+			render: () => (pinned ? ["alpha", "beta"] : ["", "alpha", "beta"]),
+			invalidate() {},
+		};
+		const header = { render: () => (pinned ? ["heading"] : []), invalidate() {} };
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: header, shrink: 0 },
+				{ component: new ScrollView(body), basis: 0, grow: 1 },
+			]),
+		);
+		tui.addLayoutEffect(() => {
+			if (pinned === requested) return;
+			pinned = requested;
+			tui.requestRender();
+		});
+		tui.start();
+		await terminal.waitForRender();
+		for (let click = 0; click < 2; click++) {
+			terminal.sendInput("\x1b[<0;2;2M");
+			terminal.sendInput("\x1b[<0;2;2m");
+		}
+		requested = true;
+		tui.renderNow();
+		await tui.copyActiveSelectionToClipboard();
+		requested = false;
+		tui.renderNow();
+		await tui.copyActiveSelectionToClipboard();
+		assert.deepStrictEqual(copied, ["alpha", "alpha"]);
+		tui.stop();
+	});
+
+	it("settles layout effects before the first write and coalesces their render requests", async () => {
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		let heading = "";
+		let invalidations = 0;
+		const header = { render: () => (heading ? [heading] : []), invalidate: () => invalidations++ };
+		const scroll = new ScrollView(new Text("one\ntwo\nthree\nfour\nfive\nsix", 0, 0), { follow: "end" });
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: header, shrink: 0 },
+				{ component: scroll, basis: 0, grow: 1 },
+			]),
+		);
+		const observed: number[] = [];
+		const dispose = tui.addLayoutEffect(() => {
+			observed.push(scroll.scrollTop);
+			assert.strictEqual(tui.viewportTop, scroll.scrollTop);
+			const next = `top ${scroll.scrollTop}`;
+			if (next === heading) return;
+			heading = next;
+			tui.requestRender();
+			tui.requestRender();
+		});
+		tui.start();
+		await terminal.waitForRender();
+		assert.deepStrictEqual(observed, [3, 4, 4]);
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["top 4", "five", "six"],
+		);
+		assert.strictEqual(invalidations, 0);
+		const frames = terminal.events.filter((event) => event.type === "write" && event.data.includes("\x1b[?2026h"));
+		assert.strictEqual(frames.length, 1);
+		dispose();
+		scroll.scrollBy(-1);
+		await terminal.waitForRender();
+		assert.deepStrictEqual(observed, [3, 4, 4]);
+		assert.strictEqual(terminal.getViewport()[1]?.trimEnd(), "four");
+		tui.stop();
+	});
+
+	it("honors a forced render requested from a layout effect without scheduling another frame", async () => {
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		const scroll = new ScrollView(new Text("one\ntwo\nthree\nfour\nfive", 0, 0), { follow: "end" });
+		tui.setLayoutRoot(scroll);
+		tui.start();
+		await terminal.waitForRender();
+		const redraws = tui.fullRedraws;
+		terminal.events.length = 0;
+		let force = true;
+		tui.addLayoutEffect(() => {
+			if (!force) return;
+			force = false;
+			tui.requestRender(true);
+		});
+		tui.addLayoutEffect(() => assert.strictEqual(tui.viewportTop, scroll.scrollTop));
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.strictEqual(tui.fullRedraws, redraws + 1);
+		assert.strictEqual(terminal.events.filter((event) => event.type === "write").length, 1);
+		tui.stop();
+	});
+
+	it("bounds layout effects that keep requesting another pass", async () => {
+		const terminal = new VirtualTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		tui.start();
+		await terminal.waitForRender();
+		const dispose = tui.addLayoutEffect(() => tui.requestRender());
+		assert.throws(() => tui.renderNow(), /Layout effects did not stabilize/);
+		dispose();
+		tui.renderNow();
+		tui.stop();
+	});
+
+	it("retains the selected search occurrence when a layout effect shifts content rows", async () => {
+		const terminal = new RecordingTerminal(60, 6);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			searchCurrentMatchStyle: (text) => `\x1b[42m${text}\x1b[49m`,
+		});
+		let searching = false;
+		let pinned = false;
+		const body = {
+			render: () =>
+				pinned ? ["needle first", "needle second", "end"] : ["", "needle first", "needle second", "end"],
+			invalidate() {},
+		};
+		const header = { render: () => (pinned ? ["needle pill"] : []), invalidate() {} };
+		const scroll = new ScrollView(body, { primary: true });
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: header, shrink: 0 },
+				{ component: scroll, basis: 0, grow: 1 },
+			]),
+		);
+		tui.addLayoutEffect(() => {
+			if (!searching || pinned) return;
+			pinned = true;
+			tui.requestRender();
+		});
+		tui.start();
+		await terminal.waitForRender();
+		terminal.events.length = 0;
+		searching = true;
+		terminal.sendInput("\x1b[102;6u");
+		terminal.sendInput("needle");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+		assert.ok(
+			terminal.events.some(
+				(event) => event.type === "write" && event.data.includes("\x1b[42mneedle\x1b[49m first"),
+			),
+		);
+		assert.ok(
+			terminal.events.every(
+				(event) => event.type !== "write" || !event.data.includes("\x1b[42mneedle\x1b[49m pill"),
+			),
+		);
+		tui.stop();
+	});
+
+	it("coalesces view-only scroll requests made inside layout effects and re-renders when an effect changes content after scrolling", async () => {
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		let heading = "";
+		let bodyRenders = 0;
+		const bodyText = new Text("one\ntwo\nthree\nfour\nfive\nsix", 0, 0);
+		const body = {
+			render: (width: number) => {
+				bodyRenders += 1;
+				return bodyText.render(width);
+			},
+			invalidate: () => bodyText.invalidate(),
+		};
+		const header = { render: () => (heading ? [heading] : []), invalidate: () => {} };
+		const scroll = new ScrollView(body, { follow: "end", primary: true });
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: header, shrink: 0 },
+				{ component: scroll, basis: 0, grow: 1 },
+			]),
+		);
+		let snapToTopOnce = false;
+		tui.addLayoutEffect(() => {
+			if (snapToTopOnce && scroll.scrollTop !== 0) {
+				snapToTopOnce = false;
+				tui.scrollToTop();
+				return;
+			}
+			const next = scroll.scrollTop === 0 ? "at top" : `top ${scroll.scrollTop}`;
+			if (next === heading) return;
+			heading = next;
+			tui.requestRender();
+		});
+		tui.start();
+		await terminal.waitForRender();
+		assert.strictEqual(terminal.getViewport()[0]?.trimEnd(), "top 4");
+
+		terminal.events.length = 0;
+		snapToTopOnce = true;
+		tui.scrollBy(-1);
+		await terminal.waitForRender();
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["at top", "one", "two"],
+		);
+		const frames = terminal.events.filter((event) => event.type === "write" && event.data.includes("\x1b[?2026h"));
+		assert.strictEqual(frames.length, 1);
+
+		// Scrolling when the layout effect leaves content unchanged keeps body render count O(viewport).
+		const rendersBeforeNoOpScroll = bodyRenders;
+		tui.addLayoutEffect(() => {});
+		tui.scrollBy(0);
+		await terminal.waitForRender();
+		assert.strictEqual(bodyRenders, rendersBeforeNoOpScroll);
+		tui.stop();
+	});
+
 	it("renders a terminal-height viewport and preserves manual scroll position", async () => {
 		const terminal = new VirtualTerminal(20, 4);
 		const tui = new TuiAltScreen(terminal);
@@ -138,7 +392,51 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
-	it("leaves the scrollbar clickable when the jump-to-end indicator spans the transcript", async () => {
+	it("keeps the jump-to-end indicator centered as the auto scrollbar hides and reappears", async () => {
+		// Regression test for #9136: auto scrollbar visibility must not move the indicator.
+		const terminal = new VirtualTerminal(80, 6);
+		const label = " ↓ Jump to latest message · End ";
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			scrollToEndIndicator: () => label,
+		});
+		const transcript = new ScrollView(
+			new Text(Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0),
+			{ follow: "end", primary: true, scrollbar: "auto", scrollbarHideDelayMs: 0 },
+		);
+		tui.setLayoutRoot(transcript);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			// Scrolling over the track keeps the scrollbar visible until the pointer leaves.
+			terminal.sendInput("\x1b[<64;80;1M");
+			await terminal.waitForRender();
+			assert.strictEqual(transcript.isScrollbarVisible, true);
+			assert.strictEqual(transcript.isFollowingEnd, false);
+			const scrollTop = transcript.scrollTop;
+			const visibleColumn = terminal.getViewport()[5].indexOf(label);
+
+			// Leaving the track lets the auto-hide timer expire without changing the content.
+			terminal.sendInput("\x1b[<35;79;1M");
+			await terminal.waitForRender();
+			assert.strictEqual(transcript.isScrollbarVisible, false);
+			assert.strictEqual(transcript.scrollTop, scrollTop);
+			const hiddenColumn = terminal.getViewport()[5].indexOf(label);
+
+			terminal.sendInput("\x1b[<35;80;1M");
+			await terminal.waitForRender();
+			assert.strictEqual(transcript.isScrollbarVisible, true);
+			assert.strictEqual(transcript.scrollTop, scrollTop);
+			const revealedColumn = terminal.getViewport()[5].indexOf(label);
+
+			assert.deepStrictEqual([visibleColumn, hiddenColumn, revealedColumn], [24, 24, 24]);
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("leaves the scrollbar visible and clickable when the jump-to-end indicator spans the transcript", async () => {
+		// Regression coverage for #9136: centering must not paint or capture clicks over the scrollbar.
 		const terminal = new VirtualTerminal(30, 6);
 		const tui = new TuiAltScreen(terminal, undefined, undefined, {
 			scrollToEndIndicator: () => "↓".repeat(30),
@@ -161,6 +459,7 @@ describe("TuiAltScreen", () => {
 		assert.strictEqual(transcript.isFollowingEnd, false);
 
 		// The indicator must not intercept a press on the scrollbar's last column.
+		assert.strictEqual(terminal.getViewport()[3], `${"↓".repeat(29)}┃`);
 		terminal.sendInput("\x1b[<0;30;4M");
 		terminal.sendInput("\x1b[<0;30;4m");
 		await terminal.waitForRender();
@@ -273,6 +572,42 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	// #9549: re-rendering a long transcript on every wheel event saturated a core.
+	it("scrolls without re-rendering components until content changes", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		const text = new Text(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0);
+		let renders = 0;
+		const counted = {
+			render: (width: number) => {
+				renders += 1;
+				return text.render(width);
+			},
+			invalidate: () => text.invalidate(),
+		};
+		tui.setLayoutRoot(new ScrollView(counted, { follow: "end", primary: true }));
+		tui.start();
+		await terminal.waitForRender();
+		const initialRenders = renders;
+
+		terminal.sendInput("\x1b[<64;1;1M");
+		await terminal.waitForRender();
+		tui.scrollBy(-1);
+		await terminal.waitForRender();
+		assert.strictEqual(renders, initialRenders);
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["line 5", "line 6", "line 7", "line 8"],
+		);
+
+		text.setText("changed");
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.ok(renders > initialRenders);
+		assert.strictEqual(terminal.getViewport()[0]?.trimEnd(), "changed");
+		tui.stop();
+	});
+
 	it("scrolls faster while Alt is held during wheel input", async () => {
 		const terminal = new VirtualTerminal(20, 4);
 		const tui = new TuiAltScreen(terminal);
@@ -373,7 +708,7 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
-	it("invokes the right-click paste handler only on Windows outside VS Code", () => {
+	it("invokes the right-click paste handler only on Windows outside terminals that paste on right-click", () => {
 		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 		const termProgram = process.env.TERM_PROGRAM;
 		assert.ok(platformDescriptor);
@@ -393,6 +728,10 @@ describe("TuiAltScreen", () => {
 			assert.strictEqual(pasteCount, 1);
 
 			process.env.TERM_PROGRAM = "vscode";
+			terminal.sendInput("\x1b[<2;1;1M");
+			assert.strictEqual(pasteCount, 1);
+
+			process.env.TERM_PROGRAM = "Tabby";
 			terminal.sendInput("\x1b[<2;1;1M");
 			assert.strictEqual(pasteCount, 1);
 
@@ -459,6 +798,31 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	// #9758: wheel line counts can change at runtime; Alt keeps its multiplier.
+	it("applies runtime wheel line count updates", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { wheelScrollLines: 3 });
+		const deltas: Array<number | undefined> = [];
+		tui.addChild(
+			new MouseRegion(new Text("wheel target", 0, 0), (event) => {
+				if (event.type !== "wheel") return undefined;
+				deltas.push(event.wheelDelta);
+				return { handled: true };
+			}),
+		);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+			terminal.sendInput("\x1b[<64;1;1M");
+			tui.setWheelScrollLines(2);
+			terminal.sendInput("\x1b[<65;1;1M");
+			terminal.sendInput("\x1b[<72;1;1M");
+			assert.deepStrictEqual(deltas, [-3, 2, -10]);
+		} finally {
+			tui.stop();
+		}
+	});
+
 	it("chains unused wheel delta to an outer scroll view", async () => {
 		const terminal = new VirtualTerminal(20, 4);
 		const tui = new TuiAltScreen(terminal, undefined, undefined, { wheelScrollLines: 3 });
@@ -506,14 +870,14 @@ describe("TuiAltScreen", () => {
 			["line 5", "line 6", "line 7", "line 8", "line 9", "line 10", "line 11", "line 12"],
 		);
 
-		terminal.sendInput("\x1bOH");
+		terminal.sendInput("\x1b[7^");
 		await terminal.waitForRender();
 		assert.deepStrictEqual(
 			terminal.getViewport().map((line) => line.trimEnd()),
 			["line 1", "line 2", "line 3", "line 4", "line 5", "line 6", "line 7", "line 8"],
 		);
 
-		terminal.sendInput("\x1bOF");
+		terminal.sendInput("\x1b[8^");
 		await terminal.waitForRender();
 		assert.deepStrictEqual(
 			terminal.getViewport().map((line) => line.trimEnd()),
@@ -576,13 +940,13 @@ describe("TuiAltScreen", () => {
 		assert.match(lines[0] ?? "", /^┌─+┐$/);
 		assert.match(lines[1] ?? "", /^│ Find in transcript +│$/);
 		assert.ok(rendered[1]?.includes("\x1b[2m"));
-		assert.match(lines[2] ?? "", /^└─+ ↑ Shift\+Enter · ↓ Enter ─┘$/);
+		assert.match(lines[2] ?? "", /^└─+ ↑ Previous · ↓ Next ─┘$/);
 		const controls = lines[2] ?? "";
 		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("↑")), -1);
-		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("Shift+Enter") + 5), -1);
+		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("Previous") + 4), -1);
 		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("·")), undefined);
 		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("↓")), 1);
-		assert.strictEqual(component.getNavigationDirectionAt(2, controls.lastIndexOf("Enter") + 2), 1);
+		assert.strictEqual(component.getNavigationDirectionAt(2, controls.indexOf("Next") + 2), 1);
 
 		component.handleInput("n");
 		component.setResult(0, 2);
@@ -592,6 +956,249 @@ describe("TuiAltScreen", () => {
 		assert.ok(populated[1]?.includes("1/2"));
 		assert.ok(populatedRender[1]?.includes("\x1b[2m 1/2 \x1b[22m"));
 		assert.ok(!populated.some((line) => line.includes("Find in transcript")));
+	});
+
+	it("formats custom search controls, handles narrow fallback, and suppresses whitespace no-matches", () => {
+		const originalKeybindings = getKeybindings();
+		const changes: string[] = [];
+		const component = new AltScreenSearchComponent((query) => changes.push(query));
+		try {
+			const narrow = component.render(20).map((line) => stripTerminalSequences(line));
+			const narrowControls = narrow[2] ?? "";
+			assert.match(narrowControls, /^└─+ ↑ ↓ ─┘$/);
+			assert.strictEqual(component.getNavigationDirectionAt(2, narrowControls.indexOf("↑")), -1);
+			assert.strictEqual(component.getNavigationDirectionAt(2, narrowControls.indexOf("↑") + 1), undefined);
+			assert.strictEqual(component.getNavigationDirectionAt(2, narrowControls.indexOf("↓")), 1);
+
+			setKeybindings(
+				new KeybindingsManager(TUI_KEYBINDINGS, {
+					"tui.altScreen.searchPrevious": ["shift+enter", "ctrl+shift+g"],
+					"tui.altScreen.searchNext": ["enter", "ctrl+g"],
+				}),
+			);
+			const keyNameLines = component.render(48).map((line) => stripTerminalSequences(line));
+			const keyNameControls = keyNameLines[2] ?? "";
+			assert.match(keyNameControls, /^└─+ ↑ Shift\+Enter · ↓ Enter ─┘$/);
+			assert.strictEqual(component.getNavigationDirectionAt(2, keyNameControls.indexOf("Shift+Enter") + 5), -1);
+			assert.strictEqual(component.getNavigationDirectionAt(2, keyNameControls.lastIndexOf("Enter") + 2), 1);
+
+			setKeybindings(
+				new KeybindingsManager(TUI_KEYBINDINGS, {
+					"tui.altScreen.searchPrevious": "down",
+					"tui.altScreen.searchNext": "up",
+				}),
+			);
+			const reversedLines = component.render(48).map((line) => stripTerminalSequences(line));
+			assert.match(reversedLines[2] ?? "", /^└─+ ↑ Down · ↓ Up ─┘$/);
+
+			component.setQuery("   ");
+			component.setResult(-1, 0);
+			assert.deepStrictEqual(changes, []);
+			const whitespaceLines = component.render(48).map((line) => stripTerminalSequences(line));
+			assert.ok(!whitespaceLines.some((line) => line.includes("No matches")));
+
+			component.setQuery("missing");
+			component.setResult(-1, 0);
+			const missingLines = component.render(48).map((line) => stripTerminalSequences(line));
+			assert.ok(missingLines.some((line) => line.includes("No matches")));
+		} finally {
+			setKeybindings(originalKeybindings);
+		}
+	});
+
+	it("toggles transcript search with Ctrl+F or Ctrl+Shift+F and navigates with Up/Down by default", async () => {
+		const terminal = new VirtualTerminal(100, 6);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text("needle one\nmiddle\nneedle two\nend", 0, 0));
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			terminal.sendInput("\x06");
+			terminal.sendInput("needle");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+			assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+
+			terminal.sendInput("\x1b[B");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("2/2")));
+
+			terminal.sendInput("\x1b[A");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+
+			terminal.sendInput("\x06");
+			await terminal.waitForRender();
+			assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+
+			terminal.sendInput("\x1b[102;6u");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+
+			terminal.sendInput("\x1b[102;6u");
+			await terminal.waitForRender();
+			assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("opens search empty or prefilled with cursor at end via openSearch", async () => {
+		const terminal = new VirtualTerminal(80, 6);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(
+			new Text(
+				[
+					"line 1",
+					"line 2 needl short",
+					"line 3",
+					"line 4",
+					"line 5 needle one",
+					"line 6",
+					"line 7",
+					"line 8",
+					"line 9",
+					"line 10 needle two",
+					"line 11",
+					"line 12",
+				].join("\n"),
+				0,
+				0,
+			),
+		);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			tui.openSearch();
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("Find in transcript")));
+
+			terminal.sendInput("\x1b");
+			await terminal.waitForRender();
+			assert.ok(!terminal.getViewport().some((line) => line.includes("Find in transcript")));
+
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")));
+
+			terminal.sendInput("\x7f");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("needl ") && line.includes("3/3")));
+		} finally {
+			tui.stop();
+		}
+	});
+
+	it("refocuses, replaces, recenters same queries, and sanitizes multiline queries in openSearch", async () => {
+		const terminal = new RecordingTerminal(80, 6);
+		const tui = new TuiAltScreen(terminal);
+		const transcript = new ScrollView(
+			new Text(
+				[
+					"line 1",
+					"line 2 needle one",
+					"line 3 alpha target",
+					"line 4",
+					"line 5",
+					"line 6",
+					"quick",
+					"brown",
+					"fox end",
+					"line 10",
+					"line 11",
+					"line 12",
+					"line 13 needle two",
+					"line 14",
+					"line 15",
+				].join("\n"),
+				0,
+				0,
+			),
+			{ follow: "end", primary: true },
+		);
+		const editorInputs: string[] = [];
+		const editor = {
+			focused: false,
+			render: () => ["editor"],
+			invalidate: () => {},
+			handleInput: (data: string) => editorInputs.push(data),
+		};
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: transcript, basis: 0, grow: 1, minSize: 1 },
+				{ component: editor, basis: 1, shrink: 0 },
+			]),
+		);
+		tui.setFocus(editor);
+		tui.start();
+		try {
+			await terminal.waitForRender();
+
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")));
+
+			tui.setFocus(null);
+			tui.setFocus(editor);
+			terminal.sendInput("z");
+			assert.deepStrictEqual(editorInputs, ["z"]);
+
+			tui.openSearch();
+			await terminal.waitForRender();
+			assert.notStrictEqual(tui.getFocusedComponent(), editor);
+			assert.ok(terminal.getViewport().some((line) => line.includes("needle") && line.includes("2/2")));
+			terminal.sendInput("\x07");
+			await terminal.waitForRender();
+			assert.deepStrictEqual(editorInputs, ["z"]);
+			assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+			terminal.sendInput("\x1b[103;6u");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("2/2")));
+
+			tui.scrollToTop();
+			await terminal.waitForRender();
+			assert.strictEqual(transcript.scrollTop, 0);
+			assert.ok(terminal.getViewport().some((line) => line.includes("2/2")));
+
+			const sameQueryEventCount = terminal.events.length;
+			tui.openSearch("needle");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+			assert.ok(terminal.getViewport().some((line) => line.includes("line 2 needle one")));
+			assert.ok(
+				terminal.events
+					.slice(sameQueryEventCount)
+					.every((event) => event.type !== "write" || !event.data.includes("No matches")),
+			);
+
+			tui.openSearch("alpha");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("alpha") && line.includes("1/1")));
+			assert.ok(terminal.getViewport().some((line) => line.includes("line 3 alpha target")));
+
+			tui.scrollToBottom();
+			await terminal.waitForRender();
+			assert.ok(!terminal.getViewport().some((line) => line.includes("line 3 alpha target")));
+
+			const recenterEventCount = terminal.events.length;
+			tui.openSearch("alpha");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("alpha") && line.includes("1/1")));
+			assert.ok(terminal.getViewport().some((line) => line.includes("line 3 alpha target")));
+			assert.ok(
+				terminal.events
+					.slice(recenterEventCount)
+					.every((event) => event.type !== "write" || !event.data.includes("No matches")),
+			);
+
+			tui.openSearch("quick\r\nbrown\nfox\tend");
+			await terminal.waitForRender();
+			assert.ok(terminal.getViewport().some((line) => line.includes("quick brown fox end") && line.includes("1/1")));
+		} finally {
+			tui.stop();
+		}
 	});
 
 	it("navigates transcript search with hoverable arrow buttons and toggles it with its shortcut", async () => {
@@ -608,10 +1215,10 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		let viewport = terminal.getViewport();
 		assert.ok(viewport.some((line) => line.includes("1/2")));
-		assert.ok(viewport.some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(viewport.some((line) => line.includes("↑ Previous · ↓ Next")));
 
 		let arrowRow = viewport.findIndex((line) => line.includes("↑") && line.includes("↓"));
-		let arrowColumn = viewport[arrowRow]?.lastIndexOf("Enter") ?? -1;
+		let arrowColumn = viewport[arrowRow]?.lastIndexOf("Next") ?? -1;
 		assert.ok(arrowRow >= 0 && arrowColumn >= 0);
 		const hoverEventCount = terminal.events.length;
 		terminal.sendInput(`\x1b[<35;${arrowColumn + 1};${arrowRow + 1}M`);
@@ -619,25 +1226,25 @@ describe("TuiAltScreen", () => {
 		assert.ok(
 			terminal.events
 				.slice(hoverEventCount)
-				.some((event) => event.type === "write" && event.data.includes("\x1b[45m↓ Enter\x1b[49m")),
+				.some((event) => event.type === "write" && event.data.includes("\x1b[45m↓ Next\x1b[49m")),
 		);
 		terminal.sendInput(`\x1b[<0;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
 		viewport = terminal.getViewport();
 		assert.ok(viewport.some((line) => line.includes("2/2")));
-		assert.ok(viewport.some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(viewport.some((line) => line.includes("↑ Previous · ↓ Next")));
 
 		arrowRow = viewport.findIndex((line) => line.includes("↑") && line.includes("↓"));
-		arrowColumn = (viewport[arrowRow]?.indexOf("Shift+Enter") ?? -3) + 3;
+		arrowColumn = (viewport[arrowRow]?.indexOf("Previous") ?? -3) + 3;
 		assert.ok(arrowRow >= 0 && arrowColumn >= 0);
 		terminal.sendInput(`\x1b[<0;${arrowColumn + 1};${arrowRow + 1}M`);
 		await terminal.waitForRender();
 		assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
-		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
 
 		terminal.sendInput("\x1b[102;6u");
 		await terminal.waitForRender();
-		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
 		tui.stop();
 	});
 
@@ -704,6 +1311,40 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	// #9549: scroll frames reuse earlier output; search must still see content that changed in between.
+	it("keeps search matches current across view-only scroll frames and content changes", async () => {
+		const terminal = new RecordingTerminal(60, 8);
+		const tui = new TuiAltScreen(terminal);
+		const lines = Array.from({ length: 12 }, (_, index) => (index === 4 ? "line 5 needle one" : `line ${index + 1}`));
+		const transcriptText = new Text(lines.join("\n"), 0, 0);
+		const transcript = new ScrollView(transcriptText, { follow: "end", primary: true });
+		tui.setLayoutRoot(transcript);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[102;6u");
+		terminal.sendInput("needle");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("1/1")));
+
+		for (let index = 0; index < 3; index++) terminal.sendInput("\x1b[<65;1;4M");
+		await terminal.waitForRender();
+		const scrolledTop = transcript.scrollTop;
+		assert.ok(scrolledTop > 0);
+
+		lines[10] = "line 11 needle two";
+		transcriptText.setText(lines.join("\n"));
+		tui.requestRender();
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("1/2")));
+
+		terminal.sendInput("\x1b[103;6u");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("2/2")));
+		assert.ok(terminal.getViewport().some((line) => line.includes("line 11 needle two")));
+		tui.stop();
+	});
+
 	it("searches the transcript with Ctrl+Shift+F and restores editor focus on close", async () => {
 		const terminal = new RecordingTerminal(60, 8);
 		const tui = new TuiAltScreen(terminal);
@@ -739,7 +1380,7 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		assert.strictEqual(transcript.isFollowingEnd, false);
 		assert.ok(terminal.getViewport().some((line) => line.includes("2/2")));
-		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
 		assert.ok(terminal.getViewport().some((line) => line.includes("line 10 needle two")));
 		assert.deepStrictEqual(editorInputs, []);
 		assert.ok(
@@ -764,7 +1405,7 @@ describe("TuiAltScreen", () => {
 		terminal.sendInput("\x1b");
 		terminal.sendInput("x");
 		await terminal.waitForRender();
-		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Shift+Enter · ↓ Enter")));
+		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
 		assert.deepStrictEqual(editorInputs, ["x"]);
 
 		tui.stop();
@@ -855,6 +1496,84 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async (context) => {
+		context.mock.timers.enable({ apis: ["Date"] });
+		context.mock.timers.setTime(1_000);
+		const terminal = new VirtualTerminal(20, 2);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, { refocusMouseGuardMs: 300 });
+		let clicks = 0;
+		tui.addChild(
+			new MouseRegion(new Text("clickable", 0, 0), (event) => {
+				if (event.type !== "click") return undefined;
+				clicks += 1;
+				return { handled: true };
+			}),
+		);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[O");
+		terminal.sendInput("\x1b[I");
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("\x1b[<0;2;1m");
+		assert.strictEqual(clicks, 0);
+
+		context.mock.timers.setTime(1_300);
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("\x1b[<0;2;1m");
+		assert.strictEqual(clicks, 1);
+		tui.stop();
+	});
+
+	it("keeps refocusing clicks enabled when the guard is not configured", async () => {
+		const terminal = new VirtualTerminal(20, 2);
+		const tui = new TuiAltScreen(terminal);
+		let clicks = 0;
+		tui.addChild(
+			new MouseRegion(new Text("clickable", 0, 0), (event) => {
+				if (event.type !== "click") return undefined;
+				clicks += 1;
+				return { handled: true };
+			}),
+		);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[O");
+		terminal.sendInput("\x1b[I");
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("\x1b[<0;2;1m");
+		assert.strictEqual(clicks, 1);
+		tui.stop();
+	});
+
+	it("does not open an OSC 8 hyperlink with the refocusing gesture", async (context) => {
+		context.mock.timers.enable({ apis: ["Date"] });
+		context.mock.timers.setTime(1_000);
+		const terminal = new VirtualTerminal(20, 3);
+		const openedUrls: string[] = [];
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			refocusMouseGuardMs: 300,
+			openUrl: (url) => openedUrls.push(url),
+		});
+		const url = "https://example.test";
+		tui.addChild(new Text(hyperlink("link", url), 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[O");
+		terminal.sendInput("\x1b[I");
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("\x1b[<0;2;1m");
+		assert.deepStrictEqual(openedUrls, []);
+
+		context.mock.timers.setTime(1_300);
+		terminal.sendInput("\x1b[<0;2;1M");
+		terminal.sendInput("\x1b[<0;2;1m");
+		assert.deepStrictEqual(openedUrls, [url]);
+		tui.stop();
+	});
+
 	it("scrolls the transcript by one line with custom bindings", async () => {
 		const originalKeybindings = getKeybindings();
 		const terminal = new VirtualTerminal(20, 10);
@@ -884,7 +1603,7 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
-	it("routes Ctrl-modified viewport navigation to the focused component", async () => {
+	it("routes Home and End to the focused component and Ctrl+Home/End to the transcript", async () => {
 		const terminal = new VirtualTerminal(20, 6);
 		const tui = new TuiAltScreen(terminal);
 		const transcript = new ScrollView(
@@ -908,22 +1627,34 @@ describe("TuiAltScreen", () => {
 		tui.start();
 		await terminal.waitForRender();
 
-		terminal.sendInput("\x1bOH");
+		const bottom = transcript.scrollTop;
+		assert.ok(bottom > 0);
+
+		// #10314: unmodified Home/End belong to the editor in every UI mode.
+		const editorKeys = ["\x1bOH", "\x1b[F", "\x1b[57423u", "\x1b[5;5~", "\x1b[6;5~"];
+		for (const input of editorKeys) terminal.sendInput(input);
+		await terminal.waitForRender();
+		assert.strictEqual(transcript.scrollTop, bottom);
+		assert.deepStrictEqual(editorInputs, editorKeys);
+
+		terminal.sendInput("\x1b[1;5H");
 		await terminal.waitForRender();
 		assert.strictEqual(transcript.scrollTop, 0);
-		assert.deepStrictEqual(editorInputs, []);
 
-		const modifiedInputs = ["\x1b[1;5H", "\x1b[1;5F", "\x1b[5;5~", "\x1b[6;5~", "\x1b[57423;5u"];
-		for (const input of modifiedInputs) terminal.sendInput(input);
+		terminal.sendInput("\x1b[1;5F");
+		await terminal.waitForRender();
+		assert.strictEqual(transcript.scrollTop, bottom);
+		assert.strictEqual(transcript.isFollowingEnd, true);
+
+		terminal.sendInput("\x1b[57423;5u");
 		terminal.sendInput("\x1b[57423;5:3u");
 		await terminal.waitForRender();
 		assert.strictEqual(transcript.scrollTop, 0);
-		assert.deepStrictEqual(editorInputs, modifiedInputs);
 
 		terminal.sendInput("\x1b[6~");
 		await terminal.waitForRender();
 		assert.strictEqual(transcript.scrollTop, 1);
-		assert.deepStrictEqual(editorInputs, modifiedInputs);
+		assert.deepStrictEqual(editorInputs, editorKeys);
 
 		tui.stop();
 	});
@@ -1046,6 +1777,153 @@ describe("TuiAltScreen", () => {
 		);
 
 		tui.stop();
+	});
+
+	it("crops a Kitty image in a padded, colored box whose first line is above the viewport", async () => {
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		const imageId = 11271;
+		const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+		registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+		const box = new Box({ padding: { left: 1, right: 1 } });
+		box.addChild({
+			render: () => [`\x1b[44m${imageLine}\x1b[49m`, "", ""],
+			invalidate: () => {},
+		});
+		tui.addChild({ render: () => ["before"], invalidate: () => {} });
+		tui.addChild(box);
+		tui.addChild({ render: () => ["after", "end"], invalidate: () => {} });
+		tui.start();
+		await terminal.waitForRender();
+
+		assert.strictEqual(tui.viewportTop, 3);
+		assert.ok(
+			terminal.events.some(
+				(event) => event.type === "write" && event.data.includes("i=11271") && event.data.includes("y=66,h=34,r=1"),
+			),
+		);
+
+		tui.stop();
+	});
+
+	it("crops a Kitty image whose placeholder rows contain text when its first line is above the viewport", async () => {
+		// Regression test for #11271: borders or side-by-side text on placeholder rows stopped the search.
+		const terminal = new RecordingTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		const imageId = 11272;
+		const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+		registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+		tui.addChild({ render: () => ["before", imageLine, "   | side", "   | side"], invalidate: () => {} });
+		tui.addChild({ render: () => ["after", "end"], invalidate: () => {} });
+		tui.start();
+		await terminal.waitForRender();
+
+		assert.strictEqual(tui.viewportTop, 3);
+		assert.ok(
+			terminal.events.some(
+				(event) => event.type === "write" && event.data.includes("i=11272") && event.data.includes("y=66,h=34,r=1"),
+			),
+		);
+
+		tui.stop();
+	});
+
+	it("redraws Kitty images after writes to covered rows", async () => {
+		// Regression test for #10319: in WezTerm, a scrollbar update below an unchanged image anchor erased its cells.
+		let tui: TuiAltScreen | undefined;
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			const terminal = new RecordingTerminal(20, 4);
+			const imageId = 10319;
+			const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+			registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+			let coveredLine = "";
+			tui = new TuiAltScreen(terminal);
+			tui.setLayoutRoot({
+				render: () => [imageLine, coveredLine, "", "after"],
+				invalidate: () => {},
+			});
+			tui.start();
+			await terminal.waitForRender();
+			const eventCount = terminal.events.length;
+
+			coveredLine = "changed";
+			tui.requestRender();
+			await terminal.waitForRender();
+			const redrawWrites = terminal.events
+				.slice(eventCount)
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+			const placementIndex = redrawWrites.indexOf("\x1b_Ga=p,q=2");
+			assert.ok(redrawWrites.includes("\x1b_Ga=d,d=a,q=2\x1b\\"));
+			assert.ok(placementIndex > redrawWrites.indexOf("changed"));
+			assert.ok(!redrawWrites.includes("\x1b_Ga=T"));
+		} finally {
+			tui?.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("keeps uploaded Kitty images across a full redraw", async () => {
+		// Regression test for #12010: Kitty frees image data without placements on ED 2, so a full redraw
+		// that deleted placements and then cleared the screen left placement-only reuse pointing at nothing.
+		let tui: TuiAltScreen | undefined;
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			const terminal = new RecordingTerminal(20, 6);
+			const imageId = 12010;
+			const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+			registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+			tui = new TuiAltScreen(terminal);
+			tui.setLayoutRoot({ render: () => ["before", imageLine, "", "", "after"], invalidate: () => {} });
+			tui.start();
+			await terminal.waitForRender();
+			const eventCount = terminal.events.length;
+
+			terminal.resize(20, 8);
+			await terminal.waitForRender();
+			const redrawWrites = terminal.events
+				.slice(eventCount)
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+			assert.ok(redrawWrites.includes("\x1b_Ga=p,q=2"));
+			assert.ok(!redrawWrites.includes("\x1b_Ga=T"));
+			assert.ok(!redrawWrites.includes("\x1b[2J"));
+			assert.ok(terminal.getViewport().some((line) => line.trimEnd() === "after"));
+		} finally {
+			tui?.stop();
+			resetCapabilitiesCache();
+		}
+	});
+
+	it("draws Kitty images after clearing the rows they cover", async () => {
+		// Regression test for #11835: Orca's xterm.js image addon stores images in cells, so clearing
+		// the covered rows after the placement erased all but the first image row.
+		let tui: TuiAltScreen | undefined;
+		setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+		try {
+			const terminal = new RecordingTerminal(20, 5);
+			const imageId = 11835;
+			const imageLine = encodeKitty("AAAA", { columns: 2, rows: 3, imageId, moveCursor: false });
+			registerKittyImageMetadata({ imageId, columns: 2, rows: 3, widthPx: 100, heightPx: 100 });
+			tui = new TuiAltScreen(terminal);
+			tui.setLayoutRoot({ render: () => ["before", imageLine, "", "", "after"], invalidate: () => {} });
+			tui.start();
+			await terminal.waitForRender();
+
+			const writes = terminal.events
+				.filter((event): event is { type: "write"; data: string } => event.type === "write")
+				.map((event) => event.data)
+				.join("");
+			const transmitIndex = writes.indexOf("\x1b_Ga=T");
+			assert.ok(transmitIndex > writes.lastIndexOf("\x1b[4;1H\x1b[2K"));
+			assert.ok(transmitIndex > writes.indexOf("after"));
+		} finally {
+			tui?.stop();
+			resetCapabilitiesCache();
+		}
 	});
 
 	it("reuses moved Kitty images without dropping HStack siblings", async () => {
@@ -1295,6 +2173,26 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("keeps the selection highlight after a fake cursor cell", async () => {
+		const terminal = new RecordingTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(`> ${renderFakeCursor("a")}bcd`, 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;6;1M");
+		terminal.sendInput("\x1b[<3;6;1m");
+		await terminal.waitForRender();
+
+		assert.ok(
+			terminal.events.some((event) => event.type === "write" && event.data.includes("\x1b[27m\x1b[7mbcd")),
+			"selection inverse must be reapplied after the fake cursor ends",
+		);
+
+		tui.stop();
+	});
+
 	it("uses an injected copySelection handler instead of OSC 52 and reports success", async () => {
 		const terminal = new RecordingTerminal(20, 4);
 		const copied: string[] = [];
@@ -1407,6 +2305,36 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("flashes a specific error returned by the injected copySelection handler", async () => {
+		// Regression test for #9618.
+		const terminal = new RecordingTerminal(80, 4);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copyOnSelect: false,
+			copySelection: async () => "Clipboard unavailable: install wl-clipboard",
+		});
+		let flashDuration: number | undefined;
+		const flash = tui.flash.bind(tui);
+		tui.flash = (message, durationMs) => {
+			flashDuration = durationMs;
+			flash(message, durationMs);
+		};
+		tui.addChild(new Text("alpha\nbeta\ngamma\ndelta", 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[<0;1;1M");
+		terminal.sendInput("\x1b[<32;4;2M");
+		terminal.sendInput("\x1b[<0;4;2m");
+		await terminal.waitForRender();
+		assert.strictEqual(await tui.copyActiveSelectionToClipboard(), false);
+		await terminal.waitForRender();
+
+		assert.ok(terminal.getViewport().some((line) => line.includes("Clipboard unavailable: install wl-clipboard")));
+		assert.ok(terminal.getViewport().every((line) => !line.includes("Copy failed")));
+		assert.strictEqual(flashDuration, 5000);
+		tui.stop();
+	});
+
 	it("does not append whitespace to double-click word highlighting", async () => {
 		const terminal = new RecordingTerminal(20, 1);
 		const tui = new TuiAltScreen(terminal);
@@ -1427,6 +2355,9 @@ describe("TuiAltScreen", () => {
 		for (const { line, needle } of [
 			{ line: "extensions/starline/fixed-editor/compositor.ts", needle: "starline" },
 			{ line: "earendil-works/pi-tui", needle: "works" },
+			{ line: "~/.pi/agent/settings.json", needle: "agent" },
+			{ line: "~\\Documents\\pi", needle: "Documents" },
+			{ line: "foo+bar", needle: "bar" },
 		]) {
 			const copied: string[] = [];
 			const terminal = new RecordingTerminal(80, 1);
@@ -1745,6 +2676,26 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	// #10769
+	it("scrolls the transcript on wheel input a focused overlay does not handle", async () => {
+		const terminal = new VirtualTerminal(20, 6);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		const overlay = new InputOverlay();
+		tui.start();
+		await terminal.waitForRender();
+		const topBefore = tui.viewportTop;
+		tui.showOverlay(overlay, { anchor: "top-left", width: 10 });
+		await terminal.waitForRender();
+		assert.strictEqual(overlay.focused, true);
+
+		terminal.sendInput("\x1b[<64;3;1M");
+		await terminal.waitForRender();
+		assert.ok(tui.viewportTop < topBefore);
+		assert.deepStrictEqual(overlay.inputs, []);
+		tui.stop();
+	});
+
 	it("focuses and captures drag gestures for mouse-aware components", async () => {
 		const terminal = new VirtualTerminal(20, 2);
 		const tui = new TuiAltScreen(terminal);
@@ -1884,7 +2835,7 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
-	it("gives wheel and viewport keys to a focused overlay", async () => {
+	it("gives viewport keys to a focused overlay", async () => {
 		const terminal = new VirtualTerminal(20, 6);
 		const tui = new TuiAltScreen(terminal);
 		tui.addChild(new Text(Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
@@ -1896,8 +2847,7 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		assert.strictEqual(overlay.focused, true);
 
-		const wheel = "\x1b[<64;10;3M";
-		const keys = ["\x1b[5~", "\x1b[6~", "\x1bOH", "\x1bOF", wheel];
+		const keys = ["\x1b[5~", "\x1b[6~", "\x1bOH", "\x1bOF"];
 		for (const key of keys) terminal.sendInput(key);
 		await terminal.waitForRender();
 
@@ -1959,6 +2909,316 @@ describe("TuiAltScreen", () => {
 		await terminal.waitForRender();
 		assert.ok(tui.viewportTop < topBefore);
 		assert.ok(terminal.getViewport().some((line) => line.includes("↑ ↓")));
+		tui.stop();
+	});
+
+	it("defers viewport keys to a focused list instead of scrolling the transcript (#7629)", async () => {
+		const terminal = new VirtualTerminal(20, 6);
+		const tui = new TuiAltScreen(terminal);
+		const list = new SelectList(
+			Array.from({ length: 12 }, (_, index) => ({ value: `item-${index}`, label: `item-${index}` })),
+			3,
+			{
+				selectedPrefix: (text) => text,
+				selectedText: (text) => text,
+				description: (text) => text,
+				scrollInfo: (text) => text,
+				noMatch: (text) => text,
+			},
+		);
+		tui.addChild(new Text(Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		tui.addChild(list);
+		tui.setFocus(list);
+		tui.start();
+		await terminal.waitForRender();
+		const topBefore = tui.viewportTop;
+
+		terminal.sendInput("\x1b[6~"); // PageDown
+		terminal.sendInput("\x1b[1;5H"); // Ctrl+Home
+		await terminal.waitForRender();
+		assert.strictEqual(list.getSelectedItem()?.value, "item-3");
+		assert.strictEqual(tui.viewportTop, topBefore);
+		tui.stop();
+	});
+
+	it("gives viewport keys back to the transcript when editor autocomplete closes (#7629)", async () => {
+		const terminal = new VirtualTerminal(40, 8);
+		const tui = new TuiAltScreen(terminal);
+		const editor = new Editor(tui, defaultEditorTheme);
+		let submitted = "";
+		editor.onSubmit = (text) => {
+			submitted = text;
+		};
+		editor.setAutocompleteProvider({
+			getSuggestions: async () => ({
+				items: Array.from({ length: 12 }, (_, index) => ({
+					value: `/command-${index}`,
+					label: `command-${index}`,
+				})),
+				prefix: "/",
+			}),
+			applyCompletion: (lines, cursorLine, _cursorCol, item) => ({
+				lines: lines.map((line, index) => (index === cursorLine ? item.value : line)),
+				cursorLine,
+				cursorCol: item.value.length,
+			}),
+		});
+		tui.addChild(new Text(Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		tui.addChild(editor);
+		tui.setFocus(editor);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("/");
+		await Promise.resolve();
+		await Promise.resolve();
+		await terminal.waitForRender();
+		assert.strictEqual(editor.isShowingAutocomplete(), true);
+		const topWithMenu = tui.viewportTop;
+		terminal.sendInput("\x1b[6~"); // PageDown pages the menu
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, topWithMenu);
+
+		terminal.sendInput("\r");
+		await terminal.waitForRender();
+		assert.strictEqual(submitted, "/command-5");
+		assert.strictEqual(editor.isShowingAutocomplete(), false);
+		const topWithoutMenu = tui.viewportTop;
+		terminal.sendInput("\x1b[5~"); // PageUp scrolls the transcript again
+		await terminal.waitForRender();
+		assert.ok(tui.viewportTop < topWithoutMenu);
+		tui.stop();
+	});
+
+	it("defers search shortcut and ignores openSearch when layoutRoot has no scroll view, but keeps search for short scrollable layouts", async () => {
+		const terminal = new VirtualTerminal(60, 8);
+		const tui = new TuiAltScreen(terminal);
+		const takeover = new InputOverlay();
+		tui.setLayoutRoot(takeover);
+		tui.setFocus(takeover);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x06");
+		await terminal.waitForRender();
+		assert.deepStrictEqual(takeover.inputs, ["\x06"]);
+		assert.ok(!terminal.getViewport().some((line) => line.includes("Find in transcript")));
+
+		tui.openSearch("alpha");
+		await terminal.waitForRender();
+		assert.ok(!terminal.getViewport().some((line) => line.includes("Find in transcript")));
+		assert.ok(!terminal.getViewport().some((line) => line.includes("No matches")));
+
+		const shortScrollView = new ScrollView(new Text("short alpha line", 0, 0), { primary: true });
+		tui.setLayoutRoot(new VStack([{ component: shortScrollView, basis: 0, grow: 1 }]));
+		await terminal.waitForRender();
+		assert.strictEqual(shortScrollView.canScroll, false);
+
+		terminal.sendInput("\x06");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("Find in transcript")));
+		tui.stop();
+	});
+
+	it("opens and closes search with Kitty Ctrl+F when Caps Lock is active", async () => {
+		const terminal = new VirtualTerminal(60, 8);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text("alpha\nbeta", 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[70;69u");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("Find in transcript")));
+
+		terminal.sendInput("\x1b[70;69u");
+		await terminal.waitForRender();
+		assert.ok(!terminal.getViewport().some((line) => line.includes("Find in transcript")));
+		tui.stop();
+	});
+
+	it("closes active search when clicking a focusable editor while keeping search open on scroll, wheel focus results, selection, and search-box clicks", async () => {
+		const terminal = new VirtualTerminal(80, 12);
+		const tui = new TuiAltScreen(terminal);
+		const scrollView = new ScrollView(
+			new Text(Array.from({ length: 20 }, (_, index) => `alpha line ${index + 1}`).join("\n"), 0, 0),
+			{ primary: true },
+		);
+		const wheelFocusRegion = new MouseRegion(new Text("wheel strip", 0, 0), (event) =>
+			event.type === "wheel" ? { handled: true, focus: true } : undefined,
+		);
+		const editor = new Editor(tui, defaultEditorTheme);
+		tui.setLayoutRoot(new VStack([{ component: scrollView, basis: 0, grow: 1 }, wheelFocusRegion, editor]));
+		tui.setFocus(editor);
+		tui.start();
+		await terminal.waitForRender();
+
+		tui.openSearch("alpha");
+		await terminal.waitForRender();
+		assert.strictEqual(editor.focused, false);
+		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+
+		const wheelStripRow = terminal.getViewport().findIndex((line) => line.includes("wheel strip"));
+		assert.ok(wheelStripRow >= 0);
+		terminal.sendInput(`\x1b[<64;3;${wheelStripRow + 1}M`);
+		terminal.sendInput("\x1b[<64;5;3M");
+		terminal.sendInput("\x1b[<0;2;2M");
+		terminal.sendInput("\x1b[<32;6;2M");
+		terminal.sendInput("\x1b[<0;6;2m");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+		assert.notStrictEqual(tui.getFocusedComponent(), wheelFocusRegion);
+
+		const searchRow = terminal.getViewport().findIndex((line) => line.includes("alpha") && line.includes("/20"));
+		assert.ok(searchRow >= 0);
+		const searchCol = terminal.getViewport()[searchRow]!.indexOf("alpha") + 1;
+		terminal.sendInput(`\x1b[<0;${searchCol};${searchRow + 1}M`);
+		terminal.sendInput(`\x1b[<0;${searchCol};${searchRow + 1}m`);
+		terminal.sendInput("x");
+		await terminal.waitForRender();
+		assert.ok(terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+		assert.strictEqual(editor.getText(), "");
+
+		const editorRow = wheelStripRow + 3;
+		terminal.sendInput(`\x1b[<0;5;${editorRow}M`);
+		terminal.sendInput(`\x1b[<0;5;${editorRow}m`);
+		await terminal.waitForRender();
+		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+		assert.strictEqual(editor.focused, true);
+		assert.strictEqual(tui.getFocusedComponent(), editor);
+
+		terminal.sendInput("hello");
+		await terminal.waitForRender();
+		assert.strictEqual(editor.getText(), "hello");
+		assert.ok(!terminal.getViewport().some((line) => line.includes("↑ Previous · ↓ Next")));
+
+		terminal.sendInput(`\x1b[<64;3;${wheelStripRow + 1}M`);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.getFocusedComponent(), wheelFocusRegion);
+		tui.stop();
+	});
+
+	it("contains wheel overscroll inside a ScrollView with overscroll contain without scrolling primary", async () => {
+		const terminal = new VirtualTerminal(20, 6);
+		const tui = new TuiAltScreen(terminal);
+		const primary = new ScrollView(new Text("p1\np2\np3\np4\np5\np6\np7\np8", 0, 0), {
+			follow: "end",
+			primary: true,
+		});
+		const dockScroll = new ScrollView(new Text("d1\nd2\nd3\nd4", 0, 0), {
+			overscroll: "contain",
+		});
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: primary, basis: 0, grow: 1, shrink: 1 },
+				{ component: dockScroll, basis: 2, shrink: 0 },
+			]),
+		);
+		tui.start();
+		await terminal.waitForRender();
+		assert.strictEqual(primary.scrollTop, 4);
+		assert.strictEqual(dockScroll.scrollTop, 0);
+
+		terminal.sendInput("\x1b[<64;2;5M");
+		terminal.sendInput("\x1b[<64;2;5M");
+		await terminal.waitForRender();
+		assert.strictEqual(primary.scrollTop, 4);
+		assert.strictEqual(dockScroll.scrollTop, 0);
+		tui.stop();
+	});
+
+	it("synthesizes click with 1-column horizontal tolerance while rejecting wider horizontal or vertical drift", async () => {
+		const terminal = new VirtualTerminal(20, 3);
+		const tui = new TuiAltScreen(terminal);
+		const clicks: Array<{ x: number; y: number; count: number }> = [];
+		tui.addChild({
+			render: () => ["[ Confirm ]", "second row"],
+			invalidate: () => {},
+			handleMouse: (event) => {
+				if (event.type === "press") return { handled: true };
+				if (event.type === "click") {
+					clicks.push({ x: event.x, y: event.y, count: event.clickCount ?? 1 });
+					return { handled: true };
+				}
+				return undefined;
+			},
+		});
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[<0;4;1M");
+		terminal.sendInput("\x1b[<0;5;1m");
+		terminal.sendInput("\x1b[<0;5;1M");
+		terminal.sendInput("\x1b[<0;4;1m");
+		terminal.sendInput("\x1b[<0;11;1M");
+		terminal.sendInput("\x1b[<0;12;1m");
+		terminal.sendInput("\x1b[<0;4;1M");
+		terminal.sendInput("\x1b[<0;6;1m");
+		terminal.sendInput("\x1b[<0;4;1M");
+		terminal.sendInput("\x1b[<0;4;2m");
+		await terminal.waitForRender();
+
+		assert.deepStrictEqual(clicks, [
+			{ x: 3, y: 0, count: 1 },
+			{ x: 4, y: 0, count: 2 },
+			{ x: 10, y: 0, count: 1 },
+		]);
+		tui.stop();
+	});
+
+	it("copies only inner ScrollView text without Box side borders when drag-selecting inside a Box or its padding, and routes wheel on Box frame", async () => {
+		let copied = "";
+		const terminal = new VirtualTerminal(16, 6);
+		const tui = new TuiAltScreen(terminal, undefined, undefined, {
+			copySelection: async (text) => {
+				copied = text;
+				return true;
+			},
+		});
+		const primary = new ScrollView(new Text("p1\np2\np3\np4\np5\np6", 0, 0), {
+			primary: true,
+		});
+		const scrollView = new ScrollView(new Text("alpha\nbeta\ngamma\ndelta", 0, 0), {
+			overscroll: "contain",
+		});
+		const box = new Box({ border: true, padding: { left: 1 } });
+		box.addChild(scrollView);
+		tui.setLayoutRoot(
+			new VStack([
+				{ component: primary, basis: 2, shrink: 0 },
+				{ component: box, basis: 4, shrink: 0 },
+			]),
+		);
+		tui.start();
+		await terminal.waitForRender();
+
+		terminal.sendInput("\x1b[<0;2;4M");
+		terminal.sendInput("\x1b[<32;7;5M");
+		terminal.sendInput("\x1b[<0;7;5m");
+		await terminal.waitForRender();
+		assert.strictEqual(copied, "alpha\nbeta");
+
+		terminal.sendInput("\x1b[<65;2;4M");
+		terminal.sendInput("\x1b[<65;1;3M");
+		terminal.sendInput("\x1b[<65;1;3M");
+		await terminal.waitForRender();
+		assert.strictEqual(scrollView.scrollTop, 2);
+		assert.strictEqual(primary.scrollTop, 0);
+
+		const narrow = new VirtualTerminal(4, 2);
+		const narrowTui = new TuiAltScreen(narrow);
+		const squeezedBox = new Box({ border: { left: true }, padding: { left: 1 } });
+		squeezedBox.addChild(new Text("Z", 0, 0));
+		narrowTui.setLayoutRoot(
+			new HStack([
+				{ component: squeezedBox, basis: 1, shrink: 0 },
+				{ component: new Text("OK", 0, 0), basis: 3, shrink: 0 },
+			]),
+		);
+		narrowTui.start();
+		await narrow.waitForRender();
+		assert.strictEqual(narrow.getViewport()[0]?.replace(/\x1b\[[0-9;]*m/g, "").trimEnd(), "│OK");
+		narrowTui.stop();
 		tui.stop();
 	});
 });

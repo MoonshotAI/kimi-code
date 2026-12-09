@@ -1,11 +1,9 @@
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
-import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IAgentPlanService } from '#/features/plan/plan';
 import type { PlanData } from '#/features/plan/plan';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 
 import DESCRIPTION from './exit-plan-mode.md?raw';
 import {
@@ -19,24 +17,42 @@ type ResolvePlanResult =
   | { readonly ok: true; readonly plan: string; readonly path?: string | undefined }
   | { readonly ok: false; readonly error: ExecutableToolResult };
 
+type PlanReviewOption = NonNullable<ExitPlanModeInput['options']>[number];
+
+interface PlanReviewApproval {
+  readonly selectedLabel?: string;
+}
+
+function planReviewApproval(metadata: unknown): PlanReviewApproval | undefined {
+  if (typeof metadata !== 'object' || metadata === null) return undefined;
+  const review = (metadata as { planReview?: unknown }).planReview;
+  if (typeof review !== 'object' || review === null) return undefined;
+  const selectedLabel = (review as { selectedLabel?: unknown }).selectedLabel;
+  return { selectedLabel: typeof selectedLabel === 'string' ? selectedLabel : undefined };
+}
+
+function selectedOption(
+  options: readonly PlanReviewOption[] | undefined,
+  label: string | undefined,
+): PlanReviewOption | undefined {
+  if (options === undefined || label === undefined) return undefined;
+  return options.find((option) => option.label === label);
+}
+
 export class ExitPlanModeTool implements IExitPlanModeTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'ExitPlanMode' as const;
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(ExitPlanModeInputSchema);
 
-  constructor(
-    @IAgentPlanService private readonly planMode: IAgentPlanService,
-    @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
-    @ITelemetryService private readonly telemetry: ITelemetryService,
-  ) {}
+  constructor(@IAgentPlanService private readonly planMode: IAgentPlanService) {}
 
   async resolveExecution(args: ExitPlanModeInput): Promise<ToolExecution> {
     return {
       description: 'Presenting plan and exiting plan mode',
       display: await this.resolvePlanReviewDisplay(args),
       approvalRule: this.name,
-      execute: () => this.execution(args),
+      execute: (ctx) => this.execution(args, ctx),
     };
   }
 
@@ -57,7 +73,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     const display: ToolInputDisplay = {
       kind: 'plan_review',
       plan: data.content,
-      path: data.path,
+      path: data.path ?? undefined,
     };
     if (args.options !== undefined && args.options.length >= 2) {
       display.options = args.options;
@@ -65,42 +81,44 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     return display;
   }
 
-  private async execution(args: ExitPlanModeInput): Promise<ExecutableToolResult> {
+  private async execution(
+    args: ExitPlanModeInput,
+    ctx: ExecutableToolContext,
+  ): Promise<ExecutableToolResult> {
     const status = await this.planMode.status();
     if (status === null) {
       return {
         isError: true,
         output:
-          'ExitPlanMode can only be called while plan mode is active. Use EnterPlanMode (or /plan) first.',
+          'ExitPlanMode can only be called while plan mode is active. Only the user can turn plan mode on.',
       };
     }
 
     const resolvedPlan = await this.resolvePlan();
     if (!resolvedPlan.ok) return resolvedPlan.error;
 
-    this.telemetry.track2('plan_submitted', {
-      has_options: args.options !== undefined && args.options.length >= 2,
-    });
+    const approval = planReviewApproval(ctx.metadata);
+    if (approval === undefined) {
+      return {
+        isError: true,
+        output:
+          'The plan could not be shown to the user for review, so plan mode is still active. Call ExitPlanMode again.',
+      };
+    }
 
     const failed = this.exitPlanMode();
     if (failed !== undefined) return failed;
 
-    if (this.permissionMode.mode === 'auto') {
-      this.telemetry.track2('plan_resolved', {
-        outcome: 'auto_approved',
-      });
-      return {
-        isError: false,
-        output: `Exited plan mode. ${formatAutoApprovedPlanForOutput(resolvedPlan.plan, resolvedPlan.path)}`,
-      };
-    }
-
-    this.telemetry.track2('plan_resolved', {
-      outcome: 'approved',
-    });
+    const selected = selectedOption(args.options, approval.selectedLabel);
+    const optionPrefix =
+      selected === undefined
+        ? ''
+        : `Selected approach: ${selected.label}\nExecute ONLY the selected approach. Do not execute any unselected alternatives.\n\n`;
+    const savedTo =
+      resolvedPlan.path !== undefined ? `Plan saved to: ${resolvedPlan.path}\n\n` : '';
     return {
       isError: false,
-      output: `Exited plan mode. ${formatPlanForOutput(resolvedPlan.plan, resolvedPlan.path)}`,
+      output: `Exited plan mode. ${optionPrefix}Plan mode deactivated. All tools are now available.\n${savedTo}## Approved Plan:\n${resolvedPlan.plan}`,
     };
   }
 
@@ -120,7 +138,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     let source: ExitPlanModePlanSource | null;
     try {
       const data = await this.planMode.status();
-      source = data === null ? null : { plan: data.content, path: data.path };
+      source = data === null ? null : { plan: data.content, path: data.path ?? undefined };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to read plan file.';
       return {
@@ -150,14 +168,4 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
       },
     };
   }
-}
-
-function formatAutoApprovedPlanForOutput(plan: string, path: string | undefined): string {
-  const savedTo = path !== undefined ? `Plan saved to: ${path}\n\n` : '';
-  return `Plan mode deactivated. All tools are now available.\nNote: this plan was auto-approved without user review — the user has NOT explicitly approved it. Follow the user's original instructions on whether to proceed with execution; if they asked you to stop, wait, or only summarize after planning, do not start executing.\n${savedTo}## Plan (auto-approved, not user-reviewed):\n${plan}`;
-}
-
-function formatPlanForOutput(plan: string, path: string | undefined): string {
-  const savedTo = path !== undefined ? `Plan saved to: ${path}\n\n` : '';
-  return `Plan mode deactivated. All tools are now available.\n${savedTo}## Approved Plan:\n${plan}`;
 }

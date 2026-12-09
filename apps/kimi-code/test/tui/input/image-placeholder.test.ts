@@ -1,25 +1,23 @@
-/**
- * Media placeholder expansion and rewrite contracts, including dispatch-time
- * fallback from expiring daemon uploads to bytes retained by the TUI.
- */
-
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
-import { parseDaemonFileUrl } from '@moonshot-ai/kimi-code-sdk';
+import { parseDaemonFileUrl, type PromptPart, type Session } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import { KIMI_CODE_HOME_ENV } from '#/constant/app';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import {
   extractMediaAttachments,
   makeExtractionResendable,
+  omitExpiredVideoFileRefs,
   pendingMediaIngestions,
   persistOriginalImageSync,
   refreshExpiringImageFileRefs,
   resolveOriginalCaptions,
+  resolveSessionOriginalCaptions,
+  makeSessionExtractionResendable,
   rewriteMediaPlaceholders,
 } from '#/tui/utils/image-placeholder';
 import { getCacheDir } from '#/utils/paths';
@@ -34,15 +32,11 @@ function storeWith(
   return { store, placeholder: att.placeholder };
 }
 
-/** Point `getCacheDir()` at a fresh temp home for the duration of a test. */
 function setupTempCache(): { cleanup: () => void } {
   const home = mkdtempSync(join(tmpdir(), 'kimi-home-'));
-  const prev = process.env[KIMI_CODE_HOME_ENV];
-  process.env[KIMI_CODE_HOME_ENV] = home;
+  vi.stubEnv(KIMI_CODE_HOME_ENV, home);
   return {
     cleanup: () => {
-      if (prev === undefined) delete process.env[KIMI_CODE_HOME_ENV];
-      else process.env[KIMI_CODE_HOME_ENV] = prev;
       rmSync(home, { recursive: true, force: true });
     },
   };
@@ -54,9 +48,6 @@ function makeTempDir(): string {
 
 type VideoUrlPart = { type: 'video_url'; videoUrl: { url: string } };
 
-// Prompt-attached videos are emitted as a `video_url` part whose url is a
-// bare `kimi-file://` daemon reference (the paste was uploaded at paste
-// time); pull the url out for assertions.
 function videoUrlFromParts(parts: unknown[]): string {
   const part = parts.find(
     (p): p is VideoUrlPart => (p as VideoUrlPart).type === 'video_url',
@@ -65,7 +56,51 @@ function videoUrlFromParts(parts: unknown[]): string {
   return part.videoUrl.url;
 }
 
+describe('omitExpiredVideoFileRefs', () => {
+  it('omits an expired video only when its skill argument has a cached copy', () => {
+    const store = new ImageAttachmentStore();
+    const expired = store.addVideo('video/mp4', '/tmp/expired.mp4');
+    const live = store.addVideo('video/mp4', '/tmp/live.mp4');
+    store.completeVideo(expired, { fileId: 'file-expired', fileExpiresAt: Date.now() - 1 });
+    store.completeVideo(live, { fileId: 'file-live', fileExpiresAt: Date.now() + 3600_000 });
+    const parts: PromptPart[] = [
+      { type: 'text', text: 'describe these videos' },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-expired' } },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-live' } },
+      { type: 'video_url', videoUrl: { url: 'kimi-file://file-uncached' } },
+      { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } },
+    ];
+    expect(omitExpiredVideoFileRefs(parts, [expired, live])).toEqual([
+      parts[0], parts[2], parts[3], parts[4],
+    ]);
+    expect(omitExpiredVideoFileRefs(parts, [])).toEqual(parts);
+  });
+});
+
 describe('extractMediaAttachments', () => {
+  it('uses captured argument media after a reset without retaining a reused attachment id', () => {
+    const { cleanup } = setupTempCache();
+    try {
+      const store = new ImageAttachmentStore();
+      const original = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
+      const extraction = extractMediaAttachments(original.placeholder, store);
+      store.clear();
+      const current = store.addImage(new Uint8Array([2]), 'image/png', 1, 1, undefined, 'file-current');
+      expect(current.id).toBe(original.id);
+      const later = store.addImage(new Uint8Array([3]), 'image/png', 1, 1);
+      const rewrite = rewriteMediaPlaceholders(
+        `${original.placeholder} ${later.placeholder}`, store, 'plain', extraction.mediaSnapshots,
+      );
+      expect(rewrite.text).toContain(later.placeholder);
+      expect(rewrite.hasMedia).toBe(true);
+      expect(readFileSync(rewrite.stagingPaths[0]!)).toEqual(Buffer.from([1]));
+      expect(rewrite.imageAttachmentIds).toEqual([]);
+      expect(rewrite.videoAttachmentIds).toEqual([]);
+      expect(store.takeFileIds([current.id])).toEqual(['file-current']);
+    } finally {
+      cleanup();
+    }
+  });
   it('returns no parts and hasMedia=false for plain text', () => {
     const store = new ImageAttachmentStore();
     const r = extractMediaAttachments('hello world', store);
@@ -151,9 +186,6 @@ describe('extractMediaAttachments', () => {
       expect(r.parts).toHaveLength(1);
       const part = r.parts[0] as VideoUrlPart;
       expect(part.type).toBe('video_url');
-      // No cache copy and no `?path=`: the engine's prompt intake
-      // materializes the session copy and rewrites the reference — the part
-      // is self-contained.
       expect(parseDaemonFileUrl(part.videoUrl.url)).toEqual({ fileId: 'file-v1' });
       expect(existsSync(getCacheDir())).toBe(false);
     } finally {
@@ -164,7 +196,7 @@ describe('extractMediaAttachments', () => {
   it('refuses a video whose upload is still in flight', () => {
     const store = new ImageAttachmentStore();
     const att = store.addVideo('video/mp4', '/tmp/sample.mp4');
-    att.pending = new Promise<void>(() => undefined); // never settles
+    att.pending = new Promise<void>(() => undefined);
     expect(() => extractMediaAttachments(att.placeholder, store)).toThrow(
       /still uploading/,
     );
@@ -200,7 +232,6 @@ describe('extractMediaAttachments', () => {
 
     const r = extractMediaAttachments(`look ${att.placeholder}`, store);
 
-    // Extraction stays persistence-free: no caption part, no original path.
     expect(r.parts).toEqual([
       { type: 'text', text: 'look ' },
       { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQID' } },
@@ -223,17 +254,12 @@ describe('extractMediaAttachments', () => {
       const r = extractMediaAttachments(`describe ${att.placeholder} please`, store);
       expect(r.hasMedia).toBe(true);
       expect(r.imageAttachmentIds).toEqual([1]);
-      // No tag text part and no `?path=`: the engine's prompt intake
-      // materializes the session copy and rewrites the reference with its
-      // path — the part is self-contained, no paired tag is authored.
       expect(r.parts).toEqual([
         { type: 'text', text: 'describe ' },
         { type: 'image_url', imageUrl: { url: 'kimi-file://file-1' } },
         { type: 'text', text: ' please' },
       ]);
       expect(parseDaemonFileUrl('kimi-file://file-1')).toEqual({ fileId: 'file-1' });
-      // The edge stages no local copy for an uploaded image — the cache dir
-      // is never even created.
       expect(existsSync(getCacheDir())).toBe(false);
     } finally {
       cleanup();
@@ -304,9 +330,6 @@ describe('extractMediaAttachments', () => {
         },
         'file-1',
       );
-      // The session reset clears the store, so the snapshot is the only place
-      // the original survives — the resend must persist it into the NEW
-      // session's originals dir and author the caption itself.
       const extraction = extractMediaAttachments(att.placeholder, store);
 
       const resend = makeExtractionResendable(extraction, dir);
@@ -332,9 +355,6 @@ describe('extractMediaAttachments', () => {
   it('keeps expanding an uploaded image as a bare reference when the cache dir is broken', () => {
     const { cleanup } = setupTempCache();
     try {
-      // A file at the cache dir path breaks local cache copies, but neither
-      // form stages one: an uploaded image expands to a bare reference and
-      // the inline (no fileId) form embeds its bytes.
       writeFileSync(getCacheDir(), 'occupied');
       const store = new ImageAttachmentStore();
       const uploaded = store.addImage(new Uint8Array([1]), 'image/png', 10, 10, undefined, 'file-1');
@@ -362,9 +382,6 @@ describe('extractMediaAttachments', () => {
       expect(() =>
         extractMediaAttachments(`${first.placeholder} ${missing.placeholder}`, store),
       ).toThrow(/could not be uploaded/);
-      // The prompt path stages no cache copies at all, so the throw leaves
-      // no local cleanup behind — the first video's daemon upload is owned
-      // by its retain, not by a staging path.
       expect(existsSync(getCacheDir())).toBe(false);
     } finally {
       cleanup();
@@ -442,8 +459,6 @@ describe('resolveOriginalCaptions', () => {
       const r = extractMediaAttachments(att.placeholder, store);
       resolveOriginalCaptions(r.parts, r.imageAttachmentIds, store, dir);
 
-      // The on-disk copy is the original from here on; the caption still
-      // renders the original size from the retained metadata.
       expect(att.original?.bytes).toBeUndefined();
       const again = resolveOriginalCaptions(
         r.parts,
@@ -477,6 +492,7 @@ describe('resolveOriginalCaptions', () => {
       if (caption?.type !== 'text') throw new Error('expected caption text part');
       expect(caption.text).toContain('Image compressed');
       expect(caption.text).toContain(att.original!.path!);
+      expect(caption.text).not.toContain('ReadMediaFile');
       expect(resolved[1]).toEqual({
         type: 'image_url',
         imageUrl: { url: 'kimi-file://file-2' },
@@ -504,7 +520,6 @@ describe('resolveOriginalCaptions', () => {
       expect(twice).toHaveLength(2);
       expect(twice[0]?.type).toBe('text');
       expect(twice[1]?.type).toBe('image_url');
-      // The content-addressed original was persisted exactly once.
       expect(att.original?.path?.startsWith(dir)).toBe(true);
       expect(readdirSync(dir)).toHaveLength(1);
     } finally {
@@ -541,7 +556,6 @@ describe('resolveOriginalCaptions', () => {
   it('notes an unpreserved original when persistence fails, then retries at a later dispatch', () => {
     const dir = makeTempDir();
     try {
-      // A file where the target directory must be created breaks persistence.
       const occupied = join(dir, 'occupied');
       writeFileSync(occupied, 'x');
       const { store, att } = storeWithOriginal({
@@ -563,8 +577,6 @@ describe('resolveOriginalCaptions', () => {
       const caption = failed[0];
       if (caption?.type !== 'text') throw new Error('expected caption text part');
       expect(caption.text).toMatch(/not preserved/i);
-      // The failure is not terminal: the path stays unset and the bytes are
-      // retained, so a later dispatch retries the write.
       expect(att.original?.path).toBeUndefined();
       expect(att.original?.bytes).toBeDefined();
 
@@ -584,12 +596,8 @@ describe('resolveOriginalCaptions', () => {
     try {
       const store = new ImageAttachmentStore();
       const rawBytes = new Uint8Array([1, 2, 3, 4]);
-      // Extraction raced the background ingestion: the part encodes the raw
-      // paste bytes…
       const att = store.addImage(rawBytes, 'image/png', 2600, 2600);
       const r = extractMediaAttachments(att.placeholder, store);
-      // …then ingestion completed, recording the compressed form. Captioning
-      // now would describe an image the model did not receive.
       store.completeImage(att, {
         bytes: new Uint8Array([1, 2, 3]),
         mime: 'image/png',
@@ -622,7 +630,6 @@ describe('persistOriginalImageSync', () => {
     try {
       const first = persistOriginalImageSync(new Uint8Array(6).fill(1), 'image/png', dir);
       expect(first).not.toBeNull();
-      // Pin the first file far into the past so eviction order is deterministic.
       const old = new Date(Date.now() - 60_000);
       utimesSync(first!, old, old);
 
@@ -725,11 +732,8 @@ describe('rewriteMediaPlaceholders', () => {
       const r = rewriteMediaPlaceholders(`look at ${placeholder}`, store, 'plain');
       expect(r.hasMedia).toBe(true);
       expect(r.imageAttachmentIds).toEqual([1]);
-      // Skill args pass through XML escaping, so the reference must not
-      // contain any tag/attribute boundary characters.
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m =
-        /^look at Attached image file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^look at Attached image file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(m[1]!.startsWith(getCacheDir())).toBe(true);
       expect(new Uint8Array(readFileSync(m[1]!))).toEqual(bytes);
@@ -750,7 +754,7 @@ describe('rewriteMediaPlaceholders', () => {
       expect(r.hasMedia).toBe(true);
       expect(r.videoAttachmentIds).toEqual([1]);
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {
@@ -763,16 +767,13 @@ describe('rewriteMediaPlaceholders', () => {
     const { cleanup } = setupTempCache();
     const srcDir = makeTempDir();
     try {
-      // The video label keeps the original filename, and sanitizeVideoLabel
-      // allows `<>&"`; skill args are XML-escaped, so the plain reference
-      // would point at a path that no longer matches the file on disk.
-      const srcVideo = join(srcDir, 'clip<1>&.mov');
+      const srcVideo = join(srcDir, 'clip.mov');
       writeFileSync(srcVideo, 'video-bytes');
       const store = new ImageAttachmentStore();
-      const att = store.addVideo('video/quicktime', srcVideo);
+      const att = store.addVideo('video/quicktime', srcVideo, 'clip<1>&.mov');
       const r = rewriteMediaPlaceholders(att.placeholder, store, 'plain');
       expect(r.text).not.toMatch(/[<>&"]/);
-      const m = /^Attached video file: (\S+) \(open it with ReadMediaFile\)$/.exec(r.text);
+      const m = /^Attached video file: (.+)$/.exec(r.text);
       if (!m) throw new Error(`no plain reference found in: ${r.text}`);
       expect(readFileSync(m[1]!, 'utf8')).toBe('video-bytes');
     } finally {
@@ -800,8 +801,6 @@ describe('pendingMediaIngestions', () => {
     let finish!: () => void;
     att.pending = new Promise<void>((resolve) => {
       finish = () => {
-        // Complete like the background ingestion would: land the upload id,
-        // then resolve and clear the pending marker.
         att.fileId = 'file-1';
         att.fileExpiresAt = Date.now() + 60 * 60 * 1000;
         att.pending = undefined;
@@ -853,7 +852,7 @@ describe('pendingMediaIngestions', () => {
     const { store, placeholder } = storeWith(new Uint8Array([0xaa, 0xbb]));
     const att = store.get(1);
     if (att?.kind !== 'image') throw new Error('expected image attachment');
-    att.pending = new Promise<void>(() => undefined); // never settles
+    att.pending = new Promise<void>(() => undefined);
 
     const start = Date.now();
     const waited = pendingMediaIngestions(`describe ${placeholder}`, store, 20);
@@ -865,5 +864,52 @@ describe('pendingMediaIngestions', () => {
     const part = r.parts.find((p) => p.type === 'image_url');
     if (part?.type !== 'image_url') throw new Error('expected an image part');
     expect(part.imageUrl.url.startsWith('data:image/png;base64,')).toBe(true);
+  });
+});
+
+describe('session-owned pasted originals', () => {
+  it('uses a stable attachment reference and registers again in a new session', async () => {
+    const dir = makeTempDir();
+    const bytes = new Uint8Array([9, 8, 7]);
+    const store = new ImageAttachmentStore();
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 100, 100, {
+      bytes, width: 200, height: 200, byteLength: bytes.length, mime: 'image/png',
+    });
+    const extraction = extractMediaAttachments(attachment.placeholder, store);
+    const attachFile = vi.fn(async () => 'kimi-file://f_original');
+    const session = { id: 's1', summary: { sessionDir: dir }, attachFile } as unknown as Session;
+    try {
+      const parts = await resolveSessionOriginalCaptions(extraction.parts, extraction.imageAttachmentIds, store, session);
+      expect(parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('kimi-file://f_original') });
+      expect((parts[0] as { text: string }).text).not.toContain(dir);
+      await resolveSessionOriginalCaptions(parts, extraction.imageAttachmentIds, store, session);
+      expect(attachFile).toHaveBeenCalledTimes(1);
+      await resolveSessionOriginalCaptions(parts, extraction.imageAttachmentIds, store, { id: 's2', summary: { sessionDir: dir }, attachFile } as unknown as Session);
+      expect(attachFile).toHaveBeenCalledTimes(2);
+      expect(attachFile).toHaveBeenLastCalledWith(Buffer.from(bytes), { name: 'original.png', mimeType: 'image/png' });
+      const snapshot = extractMediaAttachments(attachment.placeholder, store);
+      expect(snapshot.imageSnapshots[0]?.original?.bytes).toEqual(Buffer.from(bytes));
+      store.clear();
+      const rebuilt = await makeSessionExtractionResendable({ ...snapshot, parts }, { id: 's3', summary: { sessionDir: dir }, attachFile } as unknown as Session);
+      expect(rebuilt.parts).toHaveLength(2);
+      expect(rebuilt.parts[0]).toMatchObject({ type: 'text', text: expect.stringContaining('kimi-file://f_original') });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('reports attachment persistence failure and retries without advertising a local path', async () => {
+    const dir = makeTempDir();
+    const store = new ImageAttachmentStore();
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 100, 100, {
+      bytes: new Uint8Array([9]), width: 200, height: 200, byteLength: 1, mime: 'image/png',
+    });
+    const extraction = extractMediaAttachments(attachment.placeholder, store);
+    const attachFile = vi.fn().mockRejectedValueOnce(new Error('disk full')).mockResolvedValue('kimi-file://f_retry');
+    const session = { id: 's1', summary: { sessionDir: dir }, attachFile } as unknown as Session;
+    try {
+      await expect(resolveSessionOriginalCaptions(extraction.parts, extraction.imageAttachmentIds, store, session)).rejects.toThrow('disk full');
+      const retried = await resolveSessionOriginalCaptions(extraction.parts, extraction.imageAttachmentIds, store, session);
+      expect(retried[0]).toMatchObject({ type: 'text', text: expect.stringContaining('kimi-file://f_retry') });
+      expect((retried[0] as { text: string }).text).not.toContain(dir);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

@@ -1,13 +1,17 @@
 import { assign, fromCallback, setup } from 'xstate';
 
 import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
+import { sameDir } from '#/_base/utils/workdir-slug';
 import {
   AgentActorService,
   type AgentActorContext,
   type AgentActorRestoreEvent,
 } from '#/agent/actorService/agentActorService';
-import { IAgentProfileService } from '#/agent/profile/profile';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { IAgentWorkdirMoveService } from '#/features/worktree/agent/workdirMove';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type {
   ContextInjectionContext,
@@ -38,15 +42,27 @@ interface DateChangeDiscloseEvent {
   readonly seed: DateDisclosure;
 }
 
+let cachedLocalDateFormat: { readonly timeZone: string; readonly format: Intl.DateTimeFormat } | undefined;
+
+function localDateFormat(timeZone: string): Intl.DateTimeFormat {
+  if (cachedLocalDateFormat?.timeZone !== timeZone) {
+    cachedLocalDateFormat = {
+      timeZone,
+      format: new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }),
+    };
+  }
+  return cachedLocalDateFormat.format;
+}
+
 function currentDateDisclosure(clock: IHostClock): Omit<DateDisclosure, 'renderGeneration'> {
   const date = clock.now();
   const timeZone = clock.timeZone();
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
+  const parts = localDateFormat(timeZone).formatToParts(date);
   const part = (type: Intl.DateTimeFormatPartTypes): string =>
     parts.find((candidate) => candidate.type === type)?.value ?? '';
   return {
@@ -64,16 +80,35 @@ const dateChangeInjection = fromCallback(({
 }) => {
   const runtime = input.runtime;
   const reminder = runtime.get(IAgentReminderService);
-  const profile = runtime.get(IAgentProfileService);
+  const profile = runtime.get(IAgentLoopService);
   const clock = runtime.get(IHostClock);
   const sessionContext = runtime.get(ISessionContext);
+  const binding = (): { readonly environmentId: string; readonly cwd?: string } | undefined => {
+    try {
+      return runtime.get(IAgentEnvironmentBindingService).current;
+    } catch {
+      return undefined;
+    }
+  };
+  const relocatedOriginCwd = (): string | undefined => {
+    try {
+      return runtime.get(IAgentWorkdirMoveService).originCwd;
+    } catch {
+      return undefined;
+    }
+  };
   const belongsToCurrentCwd = (): boolean => {
     const environment = profile.data().environmentDisclosure;
-    return !(
-      environment !== undefined &&
-      environment.cwd !== '' &&
-      environment.cwd !== sessionContext.cwd
-    );
+    if (environment === undefined || environment.cwd === '') return true;
+    const currentBinding = binding();
+    const originCwd =
+      (currentBinding?.environmentId ?? LOCAL_ENVIRONMENT_ID) === LOCAL_ENVIRONMENT_ID
+        ? relocatedOriginCwd()
+        : undefined;
+    if (originCwd !== undefined && sameDir(environment.cwd, originCwd)) {
+      return true;
+    }
+    return sameDir(environment.cwd, currentBinding?.cwd ?? sessionContext.cwd);
   };
   const registration = reminder.register<DateInjectionDisclosure>(
     DATE_CHANGE_INJECTION_VARIANT,
@@ -88,7 +123,7 @@ const dateChangeInjection = fromCallback(({
       const baseline = pickDisclosureBaseline<DateDisclosure>(lastDisclosure, seed);
       if (baseline !== undefined && baseline.localDate !== current.localDate) {
         return {
-          content: `The date has changed. Today's date is now ${current.localDate}. Rely on this reminder over any earlier date statement for the current date. DO NOT mention this to the user explicitly.`,
+          content: `The date has changed. Today's date is now ${current.localDate}, in the local client machine's timezone (${current.timeZone}). Rely on this reminder over any earlier date statement for the current date. DO NOT mention this to the user explicitly.`,
           disclosure: {
             kind: 'date',
             renderGeneration,
@@ -105,7 +140,7 @@ const dateChangeInjection = fromCallback(({
         });
       }
       return {
-        content: `Today's date is ${current.localDate}. The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.`,
+        content: `Today's date is ${current.localDate}, in the local client machine's timezone (${current.timeZone}). The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.`,
         disclosure: {
           kind: 'date',
           renderGeneration,

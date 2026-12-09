@@ -5,6 +5,8 @@ import type {
   ToolCall,
 } from "@moonshot-ai/kimi-code-sdk";
 
+import { withoutUserPromptSubmitHookParts } from "./hook-parts";
+
 const INTERNAL_ORIGINS = new Set<PromptOrigin["kind"]>([
   "injection",
   "system_trigger",
@@ -151,9 +153,7 @@ function formatToolCallMarkdown(call: ToolCall, hint: string): string {
   let args = call.arguments ?? "{}";
   try {
     args = JSON.stringify(JSON.parse(args), null, 2);
-  } catch {
-    // Preserve malformed arguments exactly as recorded.
-  }
+  } catch {}
   const suffix = hint ? ` (\`${hint}\`)` : "";
   return `#### Tool Call: ${call.name}${suffix}\n<!-- call_id: ${call.id} -->\n\`\`\`json\n${args}\n\`\`\``;
 }
@@ -177,9 +177,7 @@ function stringifyToolCall(call: ToolCall): string {
   let args = call.arguments ?? "{}";
   try {
     args = JSON.stringify(JSON.parse(args));
-  } catch {
-    // Preserve malformed arguments exactly as recorded.
-  }
+  } catch {}
   return `Tool Call: ${call.name}(${args})`;
 }
 
@@ -200,7 +198,7 @@ function formatPartMarkdown(part: ContentPart): string {
 }
 
 function stringifyParts(parts: readonly ContentPart[]): string {
-  return parts.map((part) => {
+  return withoutUserPromptSubmitHookParts(parts).map((part) => {
     if (part.type === "text") return part.text;
     if (part.type === "think") return part.think.trim() ? `<thinking>\n${part.think}\n</thinking>` : "";
     if (part.type === "image_url") return "[image]";

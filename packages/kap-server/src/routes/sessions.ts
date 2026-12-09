@@ -1,154 +1,156 @@
 import {
   ErrorCodes,
-  IAgentContextMemoryService,
-  IAgentProfileService,
-  IAgentConversationUndoService,
+  IAgentChangeNotifierService,
+  IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
-  IAgentLoopService,
+  IAgentPluginService,
+  IAgentTaskService,
   IAuthSummaryService,
+  IBootstrapService,
+  IConfigService,
+  IPluginService,
   ISessionActivityView,
   ISessionBtwService,
   ISessionContext,
   ISessionIndex,
   ISessionMetadata,
-  ISessionLegacyService,
+  ISessionPromptPredictionService,
+  type SessionMeta,
   ISessionTitleService,
   IEventService,
   SessionCreated,
-  IWorkspaceAliases,
   ISessionManager,
-  IWorkspaceService,
+  patchSessionMetadata,
+  IHostFileSystem,
+  IProjectService,
+  IWireService,
+  closeSessionById,
+  drainSessionMetadataWrites,
+  followSessionLifecycles,
   getLiveSessionById,
+  getOrRestoreAgent,
+  interactions,
   programForSession,
+  reloadOnStale,
+  reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
-  isError2,
+  toDisposable,
   Error2,
-  type ContextMessage,
+  LOCAL_ENVIRONMENT_ID,
   type IAgentScopeHandle,
+  type IDisposable,
   type ISessionScopeHandle,
   type Scope,
   type SessionSummary,
 } from '@moonshot-ai/agent-core-v2';
+import type { ServerResponse } from 'node:http';
+import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
+import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
+import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
+import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
+import {
+  legacySessionMetaScopeOf,
+  sessionScopeOf,
+  projectPersistenceScope,
+} from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/internal/addressing';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
+import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
-import { pageResponseSchema } from '../protocol/pagination';
-import { toProtocolMessage } from '../services/messages/messageProjection';
+import { listPendingInteractions } from '../protocol/interaction-wire';
+import type { PendingInteraction } from '../protocol/interaction';
+import type { ConversationService } from '../services/conversation/conversationService';
+import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
+import { findOnHosts, hostGet, HostSourceError, type HostSources } from '../services/hosts/hostFanout';
+import { workspaceRootOf } from '../services/workspaceVisibility';
 import {
   archiveSessionResponseSchema,
+  cancelPromptPredictionRequestSchema,
+  cancelPromptPredictionResponseSchema,
+  cancelSessionRequestSchema,
   compactSessionRequestSchema,
   compactSessionResponseSchema,
-  createSessionChildRequestSchema,
   createSessionRequestSchema,
+  DEFAULT_SESSION_WAIT_TIMEOUT_MS,
   deleteSessionResponseSchema,
   forkSessionRequestSchema,
-  getSessionGoalResponseSchema,
-  listSessionChildrenResponseSchema,
-  sessionAbortResponseSchema,
-  sessionStatusResponseSchema,
+  MAX_SESSION_WAIT_TIMEOUT_MS,
+  predictPromptRequestSchema,
+  predictPromptResponseSchema,
+  sessionCancelResponseSchema,
+  sessionContinueResponseSchema,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
   updateSessionProfileRequestSchema,
+  updateSessionProfileResponseSchema,
+  waitSessionRequestSchema,
+  waitSessionResponseSchema,
+  type SessionAction,
 } from '../protocol/rest-session';
 import {
-  emptySessionUsage,
   sessionSchema,
   type Session,
+  type SessionCreate,
+  type SessionGit,
   type SessionPendingInteraction,
 } from '../protocol/session';
-import { workspaceIdSchema } from '../protocol/workspace';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
-import { readLegacyStatus } from '../services/legacyStatus/legacyStatus';
+import { requestClientKind } from '../lib/requestClientKind';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
+import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
-import { applySessionAgentConfig } from './sessionAgentConfig';
-import { updateSessionProfile } from './sessionProfile';
+import { sendEnvironmentError } from './environment';
+import {
+  sendMappedError as sendSessionMappedError,
+  sessionConflictErrors,
+} from './sessionErrors';
+import {
+  agentConfigErrors,
+  applyAgentConfigToSession,
+  applySessionAgentConfig,
+  creationMainAgentBinding,
+} from './sessionAgentConfig';
+import { customSessionMetadata, updateSessionProfile } from './sessionProfile';
+import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
+import { stateInvalid } from '../services/worktrees/worktreeError';
+import {
+  SESSION_WORKTREE_METADATA_KEY,
+  sessionWorktreeWire,
+  storedSessionWorktree,
+  withStoredSessionWorktree,
+  withoutHeldPrompt,
+} from '../services/worktrees/sessionWorktreeState';
 
-interface SessionRouteHost {
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown; headers: Record<string, unknown> },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
-
-const booleanQueryParam = z.preprocess((value) => {
-  if (value === 'true' || value === '1' || value === 1 || value === true) return true;
-  if (value === 'false' || value === '0' || value === 0 || value === false) return false;
-  return value;
-}, z.boolean().optional());
-
-const DEFAULT_SESSION_LIST_PAGE_SIZE = 20;
-
-const sessionsListQueryCoercion = z
-  .object({
-    before_id: z.string().min(1).optional(),
-    after_id: z.string().min(1).optional(),
-    page_size: z.coerce.number().int().min(1).max(100).optional(),
-    busy: booleanQueryParam,
-    include_archive: booleanQueryParam,
-    exclude_empty: booleanQueryParam,
-    archived_only: booleanQueryParam,
-    workspace_id: workspaceIdSchema.optional(),
-  })
-  .superRefine((value, ctx) => {
-    if (value.before_id !== undefined && value.after_id !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'before_id and after_id are mutually exclusive',
-        path: ['before_id'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
-    }
-    if (value.archived_only === true && value.include_archive === true) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'archived_only and include_archive are mutually exclusive',
-        path: ['archived_only'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
-    }
-  });
+type SessionRouteHost = GetRouteHost & PostRouteHost;
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
 });
 
-const sessionChildrenListQueryCoercion = z
-  .object({
-    before_id: z.string().min(1).optional(),
-    after_id: z.string().min(1).optional(),
-    page_size: z.coerce.number().int().min(1).max(100).optional(),
-    busy: booleanQueryParam,
-  })
-  .superRefine((value, ctx) => {
-    if (value.before_id !== undefined && value.after_id !== undefined) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'before_id and after_id are mutually exclusive',
-        path: ['before_id'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
+const sessionGetQuerySchema = z.object({ hosts: z.literal('include').optional() });
+
+const hostSessionSchema = sessionSchema;
+
+async function sessionOnHosts(hosts: HostSources, id: string) {
+  return findOnHosts(hosts, async (session) => {
+    try {
+      return await hostGet<Session>(session, `/api/v1/sessions/${encodeURIComponent(id)}`);
+    } catch (error) {
+      if (error instanceof HostSourceError && error.code === ErrorCode.SESSION_NOT_FOUND) return undefined;
+      throw error;
     }
   });
+}
 
 const sessionActionTailParamSchema = z.object({
   tail: z.string().min(1),
@@ -159,22 +161,30 @@ const sessionActionRequestSchema = z.preprocess(
   z.object({
     title: z.string().min(1).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
+    turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     instruction: z.string().optional(),
+    turn_id: z.string().min(1).optional(),
+    agent_id: z.string().min(1).optional(),
+    include_background: z.boolean().optional(),
+    timeout_ms: z.number().int().min(0).max(MAX_SESSION_WAIT_TIMEOUT_MS).optional(),
     count: z.number().int().positive().optional(),
     page_size: z.number().int().min(1).max(100).optional(),
+    prediction_id: z.string().min(1).optional(),
+    expected_turn_id: z.number().int().nonnegative().optional(),
+    reason: cancelPromptPredictionRequestSchema.shape.reason,
+    remove_worktree: z.boolean().optional(),
+    delete_branch: z.boolean().optional(),
   }),
 );
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 
-export interface SessionsRoutesDeps {
-  readonly sessionEventCursor: (sessionId: string) => Promise<{ seq: number; epoch: string }>;
-}
-
 export function registerSessionsRoutes(
   app: SessionRouteHost,
   core: Scope,
-  deps: SessionsRoutesDeps,
+  conversations: ConversationService,
+  worktrees: SessionWorktreeService,
+  hosts?: HostSources,
 ): void {
   const createRoute = defineRoute(
     {
@@ -186,25 +196,40 @@ export function registerSessionsRoutes(
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
+        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
+        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
+        [ErrorCode.WORKTREE_UNSUPPORTED]: {},
+        ...agentConfigErrors,
       },
-      description: 'Create a new session',
+      description:
+        'Create a new session. With worktree, the session is returned at once at the workspace root with worktree.setup.status "running"; the setup continues in the background and each change is published as a session "updated" event',
       tags: ['sessions'],
     },
     async (req, reply) => {
       const body = req.body;
-      const callerCwd = typeof body.metadata?.cwd === 'string' ? body.metadata.cwd : undefined;
-      const workspaceId = body.workspace_id;
-      if (workspaceId === undefined && callerCwd === undefined) {
+      const requestedRoots = requestedWorkspaceRoots(body);
+      const requestedRoot = requestedRoots.at(-1);
+      const conflictingRoot = requestedRoots.find(
+        (root) => requestedRoot !== undefined && !sameDir(root.value, requestedRoot.value),
+      );
+      if (requestedRoot !== undefined && conflictingRoot !== undefined) {
         reply.send(
           buildValidationEnvelope(
-            [{ path: 'metadata.cwd', message: 'either workspace_id or metadata.cwd is required' }],
+            [
+              {
+                path: conflictingRoot.path,
+                message: `${conflictingRoot.path} (${conflictingRoot.value}) must equal ${requestedRoot.path} (${requestedRoot.value})`,
+              },
+            ],
             req.id,
           ),
         );
         return;
       }
+      const rootPath = requestedRoots[0]?.path ?? 'workspace_root';
+      const workspaceId = body.workspace_id;
 
-      const registry = core.accessor.get(IWorkspaceService);
+      const registry = core.accessor.get(IProjectService);
       let workDir: string;
       if (workspaceId !== undefined) {
         const workspace = await registry.get(workspaceId);
@@ -218,13 +243,26 @@ export function registerSessionsRoutes(
           );
           return;
         }
-        if (callerCwd !== undefined && callerCwd !== workspace.root) {
+        if (
+          requestedRoot !== undefined &&
+          !sameDir(requestedRoot.value, workspace.root) &&
+          !(await isDirectory(core, requestedRoot.value))
+        ) {
+          reply.send(
+            buildValidationEnvelope(
+              [{ path: rootPath, message: `${rootPath} (${requestedRoot.value}) is not an existing directory` }],
+              req.id,
+            ),
+          );
+          return;
+        }
+        if (requestedRoot !== undefined && !(await registry.acceptsWorkDir(workspace, requestedRoot.value))) {
           reply.send(
             buildValidationEnvelope(
               [
                 {
-                  path: 'metadata.cwd',
-                  message: `metadata.cwd (${callerCwd}) must equal workspace root (${workspace.root})`,
+                  path: rootPath,
+                  message: `${rootPath} (${requestedRoot.value}) must equal workspace root (${workspace.root}), or be inside it or its counterpart in another checkout of the same git repository`,
                 },
               ],
               req.id,
@@ -232,29 +270,64 @@ export function registerSessionsRoutes(
           );
           return;
         }
-        workDir = workspace.root;
+        workDir = requestedRoot?.value ?? workspace.root;
+      } else if (requestedRoot !== undefined) {
+        workDir = requestedRoot.value;
       } else {
-        workDir = callerCwd as string;
+        reply.send(
+          buildValidationEnvelope(
+            [{ path: rootPath, message: 'either workspace_id or workspace_root is required' }],
+            req.id,
+          ),
+        );
+        return;
       }
 
       try {
-        const touched = await registry.createOrTouch(workDir);
+        const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
+        const clientKind = requestClientKind(core, req);
+        const planned =
+          body.worktree === undefined
+            ? undefined
+            : await worktrees.planCreate(
+                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                body.worktree,
+              );
+        const clientCustom = customSessionMetadata(body.metadata);
+        const custom =
+          planned === undefined
+            ? clientCustom
+            : withStoredSessionWorktree(clientCustom, planned.stored);
+        const agentConfig = body.agent_config ?? {};
+        const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
+        const { profile: _profile, model: _model, thinking: _thinking, ...settings } = agentConfig;
+        const appliesSettings = Object.keys(settings).some((key) => key !== 'tower_base');
         const handle = await core.accessor.get(ISessionManager).create({
-          workspaceId: touched.id,
+          workspaceId: planned?.workspaceId ?? workspaceId,
           workDir,
+          environmentId: planned === undefined ? body.environment_id : LOCAL_ENVIRONMENT_ID,
+          environmentCwd: body.environment_cwd,
+          mainAgentBinding,
+          ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
+          clientKind,
+          prepare: async (session) => {
+            if (Object.keys(custom).length > 0) {
+              await session.accessor.get(ISessionMetadata).update({ custom });
+            }
+            if (appliesSettings) await applyAgentConfigToSession(session, settings);
+          },
         });
         if (typeof body.title === 'string') {
-          await handle.accessor.get(ISessionMetadata).setTitle(body.title);
+          await handle.accessor.get(ISessionMetadata).update(
+            { title: body.title, titleKind: 'custom' },
+            { touchUpdatedAt: false },
+          );
         }
-        const meta = await handle.accessor.get(ISessionMetadata).read();
-        const session = toWireSession(
-          { ...meta, workspaceId: touched.id },
-          touched.root,
-          { busy: false, mainTurnActive: false, pendingInteraction: 'none' },
-        );
+        const session = await toLiveWireSession(core, handle);
         core.accessor.get(IEventService).publish(
           new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
         );
+        if (planned !== undefined) worktrees.start(session.id, planned);
         reply.send(okEnvelope(session, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -267,162 +340,50 @@ export function registerSessionsRoutes(
     createRoute.handler as Parameters<SessionRouteHost['post']>[2],
   );
 
-  const listRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions',
-      querystring: sessionsListQueryCoercion,
-      success: { data: pageResponseSchema(sessionSchema) },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
-      },
-      description: 'List sessions',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      const raw = req.query;
-      const archivedOnly = raw.archived_only === true;
-
-      const workspaces = await core.accessor.get(IWorkspaceService).list();
-      const roots = new Map(workspaces.map((w) => [w.id, w.root]));
-
-      if (raw.workspace_id !== undefined && !roots.has(raw.workspace_id)) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.WORKSPACE_NOT_FOUND,
-            `workspace ${raw.workspace_id} does not exist`,
-            req.id,
-          ),
-        );
-        return;
-      }
-
-      const workspaceIds =
-        raw.workspace_id === undefined
-          ? undefined
-          : await core.accessor.get(IWorkspaceAliases).resolveAliasIds(raw.workspace_id);
-      const index = core.accessor.get(ISessionIndex);
-      const includeArchived = archivedOnly ? true : raw.include_archive;
-
-      interface Eligible {
-        readonly summary: SessionSummary;
-        readonly cwd: string;
-        readonly facts?: SessionFacts;
-      }
-
-      const collect = async (pageSize: number): Promise<{ visible: Eligible[]; hasMore: boolean }> => {
-        const wanted = pageSize + 1;
-        const collected: Eligible[] = [];
-        let before = raw.before_id;
-        const after = raw.after_id;
-        const afterCursor = after !== undefined ? await index.get(after) : undefined;
-        const newerThanCursor = (summary: SessionSummary): boolean =>
-          afterCursor === undefined ||
-          summary.updatedAt > afterCursor.updatedAt ||
-          (summary.updatedAt === afterCursor.updatedAt && summary.id > afterCursor.id);
-        while (collected.length < wanted) {
-          const page = await index.listRecent({
-            workspaceIds,
-            includeArchived,
-            limit: wanted - collected.length,
-            before,
-            after: before === undefined ? after : undefined,
-          });
-          if (page.items.length === 0) break;
-          let exhausted = false;
-          for (const summary of page.items) {
-            if (!newerThanCursor(summary)) {
-              exhausted = true;
-              break;
-            }
-            const cwd = summary.cwd ?? roots.get(summary.workspaceId);
-            if (cwd === undefined) continue;
-            if (raw.exclude_empty === true && (summary.lastPrompt ?? '').length === 0) continue;
-            if (archivedOnly) {
-              if (!summary.archived) continue;
-              const facts = resolveSessionFacts(core, summary.id);
-              if (raw.busy !== undefined && facts.busy !== raw.busy) continue;
-              collected.push({ summary, cwd, facts });
-            } else {
-              collected.push({ summary, cwd });
-            }
-          }
-          if (exhausted || page.nextCursor === undefined) break;
-          before = page.nextCursor;
-        }
-        return { visible: collected.slice(0, pageSize), hasMore: collected.length > pageSize };
-      };
-
-      if (!archivedOnly && raw.page_size === undefined) {
-        const page = await index.listRecent({
-          workspaceIds,
-          includeArchived,
-          before: raw.before_id,
-          after: raw.after_id,
-        });
-        const eligible: Eligible[] = [];
-        for (const summary of page.items) {
-          const cwd = summary.cwd ?? roots.get(summary.workspaceId);
-          if (cwd === undefined) continue;
-          if (raw.exclude_empty === true && (summary.lastPrompt ?? '').length === 0) continue;
-          eligible.push({ summary, cwd });
-        }
-        const projected = eligible.map(({ summary, cwd }) =>
-          toWireSession(summary, cwd, resolveSessionFacts(core, summary.id)),
-        );
-        const items =
-          raw.busy !== undefined
-            ? projected.filter((session) => session.busy === raw.busy)
-            : projected;
-        reply.send(okEnvelope({ items, has_more: false }, req.id));
-        return;
-      }
-
-      const pageSize = raw.page_size ?? DEFAULT_SESSION_LIST_PAGE_SIZE;
-      const { visible, hasMore } = await collect(pageSize);
-      const projected = visible.map(({ summary, cwd, facts }) =>
-        toWireSession(summary, cwd, facts ?? resolveSessionFacts(core, summary.id)),
-      );
-      const items =
-        raw.busy !== undefined && !archivedOnly
-          ? projected.filter((session) => session.busy === raw.busy)
-          : projected;
-      reply.send(okEnvelope({ items, has_more: hasMore }, req.id));
-    },
-  );
-  app.get(
-    listRoute.path,
-    listRoute.options,
-    listRoute.handler as Parameters<SessionRouteHost['get']>[2],
-  );
-
   const getRoute = defineRoute(
     {
       method: 'GET',
       path: '/sessions/{session_id}',
       params: sessionIdParamSchema,
-      success: { data: sessionSchema },
+      querystring: sessionGetQuerySchema,
+      success: { data: hostSessionSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.HOST_UNAVAILABLE]: {},
       },
-      description: 'Get a session by ID',
+      description:
+        'Get a session by ID. hosts=include also looks the session up on each SSH host and tags it with host_id; when it is not found and a host cannot answer, the result is HOST_UNAVAILABLE',
       tags: ['sessions'],
     },
     async (req, reply) => {
       const { session_id } = req.params;
-      const cursor = await deps.sessionEventCursor(session_id);
       const summary = await core.accessor.get(ISessionIndex).get(session_id);
+      if (summary === undefined && req.query.hosts === 'include' && hosts !== undefined) {
+        const lookup = await sessionOnHosts(hosts, session_id);
+        if (lookup.found !== undefined) {
+          reply.send(okEnvelope(lookup.found, req.id));
+        } else if (lookup.unavailable.length > 0) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.HOST_UNAVAILABLE,
+              `session ${session_id} may be on an unavailable host: ${lookup.unavailable.join(', ')}`,
+              req.id,
+            ),
+          );
+        } else {
+          reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id));
+        }
+        return;
+      }
       if (summary === undefined) {
         reply.send(
           errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
         );
         return;
       }
-      const cwd =
-        summary.cwd ?? (await core.accessor.get(IWorkspaceService).get(summary.workspaceId))?.root;
-      if (cwd === undefined) {
+      const session = await readWireSession(core, worktrees, session_id);
+      if (session === undefined) {
         reply.send(
           errEnvelope(
             ErrorCode.SESSION_NOT_FOUND,
@@ -432,12 +393,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(
-        okEnvelope(
-          toWireSession(summary, cwd, resolveSessionFacts(core, session_id), cursor.seq),
-          req.id,
-        ),
-      );
+      reply.send(okEnvelope(session, req.id));
     },
   );
   app.get(
@@ -446,61 +402,19 @@ export function registerSessionsRoutes(
     getRoute.handler as Parameters<SessionRouteHost['get']>[2],
   );
 
-  const getProfileRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions/{session_id}/profile',
-      params: sessionIdParamSchema,
-      success: { data: sessionSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-      },
-      description: 'Get session profile',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      const { session_id } = req.params;
-      const summary = await core.accessor.get(ISessionIndex).get(session_id);
-      if (summary === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
-        );
-        return;
-      }
-      const cwd =
-        summary.cwd ?? (await core.accessor.get(IWorkspaceService).get(summary.workspaceId))?.root;
-      if (cwd === undefined) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.SESSION_NOT_FOUND,
-            `session ${session_id} has no recoverable cwd`,
-            req.id,
-          ),
-        );
-        return;
-      }
-      reply.send(
-        okEnvelope(toWireSession(summary, cwd, resolveSessionFacts(core, session_id)), req.id),
-      );
-    },
-  );
-  app.get(
-    getProfileRoute.path,
-    getProfileRoute.options,
-    getProfileRoute.handler as Parameters<SessionRouteHost['get']>[2],
-  );
-
   const updateProfileRoute = defineRoute(
     {
       method: 'POST',
       path: '/sessions/{session_id}/profile',
       params: sessionIdParamSchema,
       body: updateSessionProfileRequestSchema,
-      success: { data: sessionSchema },
+      success: { data: updateSessionProfileResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.TOWER_MODE_INVALID]: {},
+        ...agentConfigErrors,
+        ...sessionConflictErrors,
       },
       description: 'Update session profile (title, metadata, agent_config)',
       tags: ['sessions'],
@@ -514,19 +428,27 @@ export function registerSessionsRoutes(
           await applySessionAgentConfig(core, session_id, agent_config);
         }
         const session = toWireSession(fields, fields.root, resolveSessionFacts(core, fields.id));
-        if (typeof req.body.title === 'string' && req.body.title.trim().length > 0) {
+        const main =
+          agent_config !== undefined
+            ? await resolveMainAgent(core, session_id)
+            : await resolveExistingMainAgent(core, session_id);
+        const agent = readAgentState(main, session.activity === 'turn');
+        if (
+          (typeof req.body.title === 'string' && req.body.title.trim().length > 0) ||
+          (req.body.metadata !== undefined && Object.keys(req.body.metadata).length > 0)
+        ) {
           core.accessor.get(IEventService).publish(
             new SessionMetaUpdated({
               payload: {
                 agentId: 'main',
                 sessionId: session_id,
                 title: session.title,
-                patch: { title: session.title, isCustomTitle: true },
+                patch: { title: session.title, isCustomTitle: Boolean(session.title) },
               },
             }),
           );
         }
-        reply.send(okEnvelope(session, req.id));
+        reply.send(okEnvelope({ session, agent }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
       }
@@ -554,6 +476,7 @@ export function registerSessionsRoutes(
       errors: {
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.SESSION_TITLE_UNAVAILABLE]: {},
+        ...sessionConflictErrors,
       },
       description: 'Generate the session title via the managed chat_title tool',
       tags: ['sessions'],
@@ -604,18 +527,30 @@ export function registerSessionsRoutes(
           sessionSchema,
           compactSessionResponseSchema,
           undoSessionResponseSchema,
-          sessionAbortResponseSchema,
+          sessionCancelResponseSchema,
+          sessionContinueResponseSchema,
           startBtwSessionResponseSchema,
+          predictPromptResponseSchema,
+          cancelPromptPredictionResponseSchema,
           archiveSessionResponseSchema,
           deleteSessionResponseSchema,
+          takeoverSessionResponseSchema,
+          waitSessionResponseSchema,
         ]),
       },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.AUTH_PROVISIONING_REQUIRED]: {},
+        [ErrorCode.AUTH_TOKEN_MISSING]: {},
+        [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
         [ErrorCode.SESSION_NOT_FOUND]: {},
         [ErrorCode.SESSION_BUSY]: {},
+        ...sessionConflictErrors,
         [ErrorCode.COMPACTION_UNABLE]: {},
         [ErrorCode.SESSION_UNDO_UNAVAILABLE]: {},
+        [ErrorCode.TURN_NOT_FOUND]: {},
+        [ErrorCode.TURN_NOT_CONTINUABLE]: {},
+        [ErrorCode.WORKTREE_STATE_INVALID]: {},
       },
       description: 'Run a session action',
       tags: ['sessions'],
@@ -627,7 +562,7 @@ export function registerSessionsRoutes(
           tail: req.params.tail,
           actions: sessionActions,
           resourceLabel: 'session',
-          extra: { core, req, reply },
+          extra: { core, conversations, worktrees, req, reply },
           body: req.body,
           onUnsupported: (message) => {
             reply.send(buildValidationEnvelope([{ path: 'session_id', message }], req.id));
@@ -644,170 +579,6 @@ export function registerSessionsRoutes(
     sessionActionRoute.handler as Parameters<SessionRouteHost['post']>[2],
   );
 
-  const listChildrenRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions/{session_id}/children',
-      params: sessionIdParamSchema,
-      querystring: sessionChildrenListQueryCoercion,
-      success: { data: listSessionChildrenResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-      },
-      description: 'List child sessions',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      try {
-        const { session_id } = req.params;
-        const exists =
-          getLiveSessionById(core.accessor, session_id) !== undefined ||
-          (await core.accessor.get(ISessionIndex).get(session_id)) !== undefined;
-        if (!exists) {
-          throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${session_id} does not exist`);
-        }
-
-        const pageSize = req.query.page_size ?? 100;
-        const page = await core.accessor.get(ISessionIndex).listRecent({
-          childOf: session_id,
-          before: req.query.before_id,
-          after: req.query.after_id,
-          limit: pageSize + 1,
-        });
-        const window = page.items.slice(0, pageSize);
-
-        const roots = new Map(
-          (await core.accessor.get(IWorkspaceService).list()).map((w) => [w.id, w.root]),
-        );
-        const projected = window.map((summary) =>
-          toWireSession(
-            summary,
-            summary.cwd ?? roots.get(summary.workspaceId) ?? '',
-            resolveSessionFacts(core, summary.id),
-          ),
-        );
-        const items =
-          req.query.busy !== undefined
-            ? projected.filter((session) => session.busy === req.query.busy)
-            : projected;
-        reply.send(okEnvelope({ items, has_more: page.nextCursor !== undefined }, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
-    },
-  );
-  app.get(
-    listChildrenRoute.path,
-    listChildrenRoute.options,
-    listChildrenRoute.handler as Parameters<SessionRouteHost['get']>[2],
-  );
-
-  const createChildRoute = defineRoute(
-    {
-      method: 'POST',
-      path: '/sessions/{session_id}/children',
-      params: sessionIdParamSchema,
-      body: createSessionChildRequestSchema,
-      success: { data: sessionSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-        [ErrorCode.SESSION_BUSY]: {},
-      },
-      description: 'Create a child session',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      try {
-        const { session_id } = req.params;
-        const childHandler = await programForSession(core.accessor, session_id);
-        if (childHandler === undefined) {
-          throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${session_id} does not exist`);
-        }
-        const meta = await core.accessor.get(ISessionManager).createChild({
-          sourceSessionId: session_id,
-          title: req.body.title,
-          metadata: req.body.metadata,
-        });
-        const session = toWireSession(
-          { ...meta, workspaceId: childHandler.workspaceId },
-          meta.cwd ?? '',
-          resolveSessionFacts(core, meta.id),
-        );
-        core.accessor.get(IEventService).publish(
-          new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
-        );
-        reply.send(okEnvelope(session, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
-    },
-  );
-  app.post(
-    createChildRoute.path,
-    createChildRoute.options,
-    createChildRoute.handler as Parameters<SessionRouteHost['post']>[2],
-  );
-
-  const statusRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions/{session_id}/status',
-      params: sessionIdParamSchema,
-      success: { data: sessionStatusResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-      },
-      description: 'Get realtime session status (best-effort in this slice)',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      try {
-        const { session_id } = req.params;
-        const status = await core.accessor.get(ISessionLegacyService).status(session_id);
-        reply.send(okEnvelope(status, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
-    },
-  );
-  app.get(
-    statusRoute.path,
-    statusRoute.options,
-    statusRoute.handler as Parameters<SessionRouteHost['get']>[2],
-  );
-
-  const goalRoute = defineRoute(
-    {
-      method: 'GET',
-      path: '/sessions/{session_id}/goal',
-      params: sessionIdParamSchema,
-      success: { data: getSessionGoalResponseSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-      },
-      description: 'Get the current session goal (null when none is active)',
-      tags: ['sessions'],
-    },
-    async (req, reply) => {
-      try {
-        const { session_id } = req.params;
-        const goal = await core.accessor.get(ISessionLegacyService).goal(session_id);
-        reply.send(okEnvelope(goal, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
-    },
-  );
-  app.get(
-    goalRoute.path,
-    goalRoute.options,
-    goalRoute.handler as Parameters<SessionRouteHost['get']>[2],
-  );
-
   const sessionWarningsRoute = defineRoute(
     {
       method: 'GET',
@@ -817,6 +588,7 @@ export function registerSessionsRoutes(
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.WIRE_VERSION_TOO_LOW]: {},
       },
       description: 'Get session-level warnings (e.g. oversized AGENTS.md)',
       tags: ['sessions'],
@@ -832,17 +604,18 @@ export function registerSessionsRoutes(
       }
       try {
         const agent = await ensureMainAgent(session);
-        const agentsMdWarning = agent.accessor.get(IAgentProfileService).getAgentsMdWarning();
-        const warnings =
-          agentsMdWarning === undefined
+        const loop = agent.accessor.get(IAgentLoopService);
+        const agentsMdWarning = loop.getAgentsMdWarning();
+        const warnings = [
+          ...(agentsMdWarning === undefined
             ? []
-            : [
-                {
-                  code: 'agents-md-oversized',
-                  message: agentsMdWarning,
-                  severity: 'warning' as const,
-                },
-              ];
+            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
+          ...loop.getManagedFallbackWarnings().map((message) => ({
+            code: 'managed-policy-fallback',
+            message,
+            severity: 'warning' as const,
+          })),
+        ];
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);
@@ -856,20 +629,23 @@ export function registerSessionsRoutes(
   );
 }
 
-type SessionAction =
-  | 'fork'
-  | 'compact'
-  | 'undo'
-  | 'abort'
-  | 'btw'
-  | 'restore'
-  | 'archive'
-  | 'delete';
-
 interface SessionActionExtra {
   readonly core: Scope;
-  readonly req: { readonly id: string };
-  readonly reply: { readonly send: (payload: unknown) => unknown };
+  readonly conversations: ConversationService;
+  readonly worktrees: SessionWorktreeService;
+  readonly req: {
+    readonly id: string;
+    readonly headers: Record<string, unknown>;
+    readonly raw?: {
+      readonly aborted: boolean;
+      once(event: 'aborted', listener: () => void): unknown;
+      off(event: 'aborted', listener: () => void): unknown;
+    };
+  };
+  readonly reply: {
+    readonly raw?: ServerResponse;
+    readonly send: (payload: unknown) => unknown;
+  };
 }
 
 type SessionActionCtx<TBody = unknown> = SessionActionExtra & {
@@ -881,49 +657,264 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   fork: { body: forkSessionRequestSchema, handle: forkSessionAction },
   compact: { body: compactSessionRequestSchema, handle: compactSessionAction },
   undo: { body: undoSessionRequestSchema, handle: undoSessionAction },
-  abort: { handle: abortSessionAction },
+  cancel: { body: cancelSessionRequestSchema, handle: cancelSessionAction },
+  wait: { body: waitSessionRequestSchema, handle: waitSessionAction },
+  continue: { handle: continueSessionAction },
   btw: { handle: btwSessionAction },
+  'predict-prompt': {
+    body: predictPromptRequestSchema,
+    handle: predictPromptAction,
+  },
+  'cancel-prompt-prediction': {
+    body: cancelPromptPredictionRequestSchema,
+    handle: cancelPromptPredictionAction,
+  },
   restore: { handle: restoreSessionAction },
   archive: { handle: archiveSessionAction },
-  delete: { handle: deleteSessionAction },
+  delete: { body: deleteSessionRequestSchema, handle: deleteSessionAction },
+  reload: { handle: reloadSessionAction },
+  takeover: { handle: takeoverSessionAction },
 };
+
+async function readWaitSnapshot(
+  core: Scope,
+  id: string,
+): Promise<{
+  session: Session;
+  pendingInteractions: PendingInteraction[];
+  settled: boolean;
+  live: ISessionScopeHandle | undefined;
+}> {
+  const live = getLiveSessionById(core.accessor, id);
+  const pendingInteractions = listPendingInteractions(id);
+  let baseSession: Session;
+  if (live !== undefined) {
+    baseSession = await toLiveWireSession(core, live);
+  } else {
+    const summary = await core.accessor.get(ISessionIndex).get(id);
+    if (summary === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+    }
+    const cwd = await sessionCwd(core, summary);
+    if (cwd === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} has no recoverable cwd`);
+    }
+    baseSession = toWireSession(
+      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.workspaceId) },
+      cwd,
+      resolveSessionFacts(core, id),
+    );
+  }
+  const session =
+    pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
+      ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
+      : baseSession;
+  const settled =
+    session.activity !== 'turn' ||
+    session.pending_interaction !== 'none' ||
+    pendingInteractions.length > 0;
+  return { session, pendingInteractions, settled, live };
+}
+
+async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
+  if (live === undefined) return;
+  const agents = live.accessor.get(IAgentLifecycleService);
+  for (const agent of agents.list()) {
+    await agents.handleOf(agent.agentId)?.accessor.get(IWireService).flush();
+  }
+  await drainSessionMetadataWrites();
+}
+
+async function waitSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof waitSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const timeoutMs = body.timeout_ms ?? DEFAULT_SESSION_WAIT_TIMEOUT_MS;
+  const initial = await readWaitSnapshot(core, id);
+  if (initial.settled) {
+    await persistSessionWrites(initial.live);
+    reply.send(
+      okEnvelope(
+        {
+          session: initial.session,
+          pending_interactions: initial.pendingInteractions,
+          timed_out: false,
+        },
+        req.id,
+      ),
+    );
+    return;
+  }
+  if (timeoutMs === 0 || initial.live === undefined) {
+    reply.send(
+      okEnvelope(
+        {
+          session: initial.session,
+          pending_interactions: initial.pendingInteractions,
+          timed_out: initial.live !== undefined,
+        },
+        req.id,
+      ),
+    );
+    return;
+  }
+
+  const liveHandle = initial.live;
+  const raw = reply.raw;
+  const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
+    let done = false;
+    const disposables: IDisposable[] = [];
+    const onClose = (): void => {
+      if (raw?.writableFinished === true) return;
+      finish('aborted');
+    };
+    const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
+      if (done) return;
+      done = true;
+      raw?.off('close', onClose);
+      for (const d of disposables.splice(0)) d.dispose();
+      resolve(result);
+    };
+
+    raw?.once('close', onClose);
+    if (raw?.destroyed === true && !raw.writableFinished) {
+      finish('aborted');
+      return;
+    }
+
+    try {
+      disposables.push(
+        liveHandle.accessor.get(ISessionActivityView).onDidChange(({ state }) => {
+          if (!state.mainTurnActive || state.pendingInteraction !== 'none') {
+            finish('settled');
+          }
+        }),
+      );
+    } catch {
+      finish('settled');
+      return;
+    }
+
+    disposables.push(
+      toDisposable(
+        interactions.onDidChangePending(() => {
+          if (listPendingInteractions(id).length > 0) {
+            finish('settled');
+          }
+        }),
+      ),
+      followSessionLifecycles(core.accessor, (service) => {
+        const closeSub = service.onDidCloseSession((event) => {
+          if (event.sessionId === id) finish('settled');
+        });
+        const archiveSub = service.onDidArchiveSession((event) => {
+          if (event.sessionId === id) finish('settled');
+        });
+        return {
+          dispose: () => {
+            closeSub.dispose();
+            archiveSub.dispose();
+          },
+        };
+      }),
+    );
+    const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+      if (event.sessionId === id) finish('settled');
+    });
+    if (deleteSub !== undefined) disposables.push(deleteSub);
+
+    const timer = setTimeout(() => finish('timeout'), timeoutMs);
+    disposables.push(toDisposable(() => clearTimeout(timer)));
+
+    const recheck = resolveSessionFacts(core, id);
+    if (
+      !recheck.mainTurnActive ||
+      recheck.pendingInteraction !== 'none' ||
+      listPendingInteractions(id).length > 0
+    ) {
+      finish('settled');
+    }
+  });
+
+  if (outcome === 'aborted') {
+    return;
+  }
+
+  const after = await readWaitSnapshot(core, id);
+  if (after.settled) await persistSessionWrites(after.live);
+  reply.send(
+    okEnvelope(
+      {
+        session: after.session,
+        pending_interactions: after.pendingInteractions,
+        timed_out: outcome === 'timeout' && !after.settled,
+      },
+      req.id,
+    ),
+  );
+}
 
 async function forkSessionAction(
   ctx: SessionActionCtx<z.infer<typeof forkSessionRequestSchema>>,
 ): Promise<void> {
-  const { core, req, reply, id, body } = ctx;
-  const forkHandler = await programForSession(core.accessor, id);
-  if (forkHandler === undefined) {
+  const { core, req, reply, id, body, worktrees } = ctx;
+  const lease = await programForSession(core.accessor, id);
+  if (lease === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  const meta = await core.accessor.get(ISessionManager).fork({
-    sourceSessionId: id,
-    title: body.title,
-    metadata: body.metadata,
-  });
-  const session = toWireSession(
-    { ...meta, workspaceId: forkHandler.workspaceId },
-    meta.cwd ?? '',
-    resolveSessionFacts(core, meta.id),
-  );
-  core.accessor
-    .get(IEventService)
-    .publish(new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }));
-  requestLog(req)?.info(
-    { session_id: id, action: 'fork', new_session_id: session.id },
-    'session action completed',
-  );
-  reply.send(okEnvelope(session, req.id));
+  try {
+    if ((await worktrees.read(id))?.setup.status === 'running') {
+      throw stateInvalid('wait for worktree setup to finish before forking this session');
+    }
+    const forked = await core.accessor.get(ISessionManager).fork({
+      sourceSessionId: id,
+      title: body.title,
+      metadata: body.metadata,
+      turnIndex: body.turn_index,
+      clientKind: requestClientKind(core, req),
+    });
+    const inherited = storedSessionWorktree(forked.custom);
+    const meta =
+      inherited?.held_prompt === undefined
+        ? forked
+        : ((await patchSessionMetadata(core.accessor, forked.id, (current) => ({
+            custom: withStoredSessionWorktree(current.custom, withoutHeldPrompt(inherited)),
+          }))) ?? forked);
+    const workspaceId = lease.instance.program.workspaceId;
+    const session = toWireSession(
+      { ...meta, workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
+      sessionWorkDir(meta, lease.instance.root),
+      resolveSessionFacts(core, meta.id),
+    );
+    core.accessor
+      .get(IEventService)
+      .publish(new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }));
+    requestLog(req)?.info(
+      { session_id: id, action: 'fork', new_session_id: session.id },
+      'session action completed',
+    );
+    reply.send(okEnvelope(session, req.id));
+  } finally {
+    lease.dispose();
+  }
 }
 
 async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const agent = await resolveMainAgent(core, id);
-  agent.accessor
-    .get(IAgentFullCompactionService)
-    .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
+  await reloadOnStale(core.accessor, id, async () => {
+    const agent = await resolveMainAgent(core, id);
+    const started = agent.accessor
+      .get(IAgentFullCompactionService)
+      .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
+    if (!started) {
+      throw new Error2(
+        ErrorCodes.COMPACTION_UNABLE,
+        'A compaction is already running. Wait for it to finish, then retry.',
+      );
+    }
+  });
   requestLog(req)?.info({ session_id: id, action: 'compact' }, 'session action completed');
   reply.send(okEnvelope({}, req.id));
 }
@@ -931,33 +922,205 @@ async function compactSessionAction(
 async function undoSessionAction(
   ctx: SessionActionCtx<z.infer<typeof undoSessionRequestSchema>>,
 ): Promise<void> {
-  const { core, req, reply, id, body } = ctx;
-  const agent = await resolveMainAgent(core, id);
-  await agent.accessor.get(IAgentConversationUndoService).undo(body.count);
-  const history = agent.accessor.get(IAgentContextMemoryService).get();
-  requestLog(req)?.info({ session_id: id, action: 'undo' }, 'session action completed');
-  const legacy = core.accessor.get(ISessionLegacyService);
-  const [summary, status] = await Promise.all([
-    core.accessor.get(ISessionIndex).get(id),
-    legacy.status(id),
-  ]);
-  reply.send(
-    okEnvelope(
-      {
-        messages: pageUndoMessages(id, summary?.createdAt ?? 0, history, body.page_size),
-        status,
-      },
-      req.id,
-    ),
+  const { core, conversations, req, reply, id, body } = ctx;
+  const removed = await reloadOnStale(
+    core.accessor,
+    id,
+    async () => (await conversations.feed(id, body.agent_id ?? MAIN_AGENT_ID)).undo(body.turn_id),
+    { retry: false },
   );
+  requestLog(req)?.info({ session_id: id, action: 'undo' }, 'session action completed');
+  reply.send(okEnvelope({ removed_turn_ids: removed }, req.id));
 }
 
-async function abortSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
-  const agent = await resolveMainAgent(core, id);
-  agent.accessor.get(IAgentLoopService).cancel();
-  requestLog(req)?.info({ session_id: id, action: 'abort' }, 'session action completed');
-  reply.send(okEnvelope({ aborted: true }, req.id));
+async function cancelSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof cancelSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const targetAgentId = body.agent_id ?? MAIN_AGENT_ID;
+  let live = getLiveSessionById(core.accessor, id);
+  if (live === undefined) {
+    try {
+      await core.accessor.get(ISessionManager).whenResumeSettled(id);
+    } catch {
+    }
+    live = getLiveSessionById(core.accessor, id);
+  }
+  if (live === undefined) {
+    const summary = await core.accessor.get(ISessionIndex).get(id);
+    if (summary === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+    }
+    if (targetAgentId !== MAIN_AGENT_ID) {
+      const docs = core.accessor.get(IAtomicDocumentStore);
+      const metaScope = sessionScopeOf(
+        projectPersistenceScope(
+          core.accessor.get(IBootstrapService).scope('sessions'),
+          summary.workspaceId,
+        ),
+        id,
+      );
+      const raw =
+        (await docs.get<SessionMeta>(metaScope, 'state.json')) ??
+        (await docs.get<SessionMeta>(legacySessionMetaScopeOf(metaScope), 'state.json'));
+      if (raw?.agents?.[targetAgentId] === undefined) {
+        throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${targetAgentId} does not exist`);
+      }
+    }
+    requestLog(req)?.info({ session_id: id, action: 'cancel', cancelled: false }, 'session action completed');
+    reply.send(okEnvelope({ cancelled: false }, req.id));
+    return;
+  }
+
+  const lifecycle = live.accessor.get(IAgentLifecycleService);
+  let agent = lifecycle.handleOf(targetAgentId);
+  if (agent === undefined) {
+    await lifecycle.whenCreateSettled?.(targetAgentId);
+    agent = lifecycle.handleOf(targetAgentId);
+  }
+  if (targetAgentId !== MAIN_AGENT_ID && agent === undefined) {
+    const persisted = (await live.accessor.get(ISessionMetadata).read()).agents?.[targetAgentId];
+    if (persisted === undefined) {
+      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${targetAgentId} does not exist`);
+    }
+    requestLog(req)?.info(
+      { session_id: id, action: 'cancel', agent_id: targetAgentId, include_background: body.include_background === true, cancelled: false },
+      'session action completed',
+    );
+    reply.send(okEnvelope({ cancelled: false }, req.id));
+    return;
+  }
+
+  let cancelled = agent !== undefined ? agent.accessor.get(IAgentLoopService).cancel() : false;
+  if (body.include_background === true) {
+    const handles: IAgentScopeHandle[] = [];
+    if (body.agent_id !== undefined) {
+      if (agent !== undefined) handles.push(agent);
+    } else {
+      await lifecycle.whenCreateSettled?.();
+      for (const entry of lifecycle.list()) {
+        const handle = lifecycle.handleOf(entry.agentId);
+        if (handle !== undefined) handles.push(handle);
+      }
+    }
+    for (const handle of handles) {
+      const taskService = handle.accessor.get(IAgentTaskService);
+      for (const task of taskService.list(true)) {
+        if (task.detached) {
+          await taskService.stopByUser(task.taskId);
+          cancelled = true;
+        }
+      }
+    }
+  }
+
+  requestLog(req)?.info(
+    { session_id: id, action: 'cancel', agent_id: targetAgentId, include_background: body.include_background === true, cancelled },
+    'session action completed',
+  );
+  reply.send(okEnvelope({ cancelled }, req.id));
+}
+
+const CONTINUE_INTERRUPTED_REMINDER =
+  'No new user message was sent. Continue the interrupted work from where it stopped; do not repeat steps that already completed.';
+
+async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
+  const { core, conversations, req, reply, id } = ctx;
+  await reloadOnStale(core.accessor, id, async () => {
+    const session = await resumeSessionById(core.accessor, id);
+    if (session === undefined) {
+      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+    }
+    const agent = await ensureMainAgent(session);
+    const loop = agent.accessor.get(IAgentLoopService);
+    await loop.ready();
+
+    const assertIdle = (): void => {
+      const snap = loop.snapshot();
+      const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+      if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
+        throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
+      }
+    };
+
+    assertIdle();
+    session.accessor.get(ISessionRunGate).begin();
+    const feed = await conversations.feed(id, MAIN_AGENT_ID);
+
+    const resolveContinuableState = (): {
+      continuable: boolean;
+      ownerPromptId?: string;
+    } => {
+      if (feed.hasTrailingRejectedPrompt()) {
+        return { continuable: false };
+      }
+      const turns = feed.turns();
+      const latestTurn = turns.findLast((turn) => turn.kind === 'agent');
+      if (latestTurn === undefined) {
+        return { continuable: false };
+      }
+      let ownerPromptId = feed.latestPromptId();
+      if (ownerPromptId === undefined) {
+        const firstItem = latestTurn.items[0];
+        if (firstItem?.type === 'notification') {
+          ownerPromptId = firstItem.item_id;
+        }
+      }
+      if (ownerPromptId === undefined) {
+        for (let i = turns.length - 1; i >= 0; i -= 1) {
+          for (let j = turns[i]!.items.length - 1; j >= 0; j -= 1) {
+            const item = turns[i]!.items[j]!;
+            if (item.type === 'user_message' && item.prompt_ids.length > 0) {
+              ownerPromptId = item.prompt_ids.at(-1);
+              break;
+            }
+          }
+          if (ownerPromptId !== undefined) break;
+        }
+      }
+      return {
+        continuable:
+          latestTurn.status === 'ended' &&
+          (latestTurn.outcome === 'interrupted' ||
+            (latestTurn.outcome === 'failed' && latestTurn.end_reason !== 'blocked')),
+        ownerPromptId,
+      };
+    };
+
+    if (!resolveContinuableState().continuable) {
+      throw new Error2(
+        ErrorCodes.TURN_NOT_CONTINUABLE,
+        `session ${id} has no interrupted or failed turn to continue`,
+      );
+    }
+
+    const sessionModel = loop.getModel();
+    await core.accessor.get(IAuthSummaryService).ensureReady(sessionModel || undefined);
+
+    assertIdle();
+    session.accessor.get(ISessionRunGate).begin();
+    const finalState = resolveContinuableState();
+    if (!finalState.continuable) {
+      throw new Error2(
+        ErrorCodes.TURN_NOT_CONTINUABLE,
+        `session ${id} has no interrupted or failed turn to continue`,
+      );
+    }
+
+    loop.continueTurn([
+      historyEntryFromContext({
+        role: 'user',
+        content: [{ type: 'text', text: wrapSystemReminder(CONTINUE_INTERRUPTED_REMINDER) }],
+        origin: {
+          kind: 'injection',
+          variant: 'turn_continue',
+          ownerPromptId: finalState.ownerPromptId,
+        },
+      }),
+    ]);
+    requestLog(req)?.info({ session_id: id, action: 'continue' }, 'session action completed');
+    reply.send(okEnvelope({ continued: true }, req.id));
+  });
 }
 
 async function btwSessionAction(ctx: SessionActionCtx): Promise<void> {
@@ -967,10 +1130,53 @@ async function btwSessionAction(ctx: SessionActionCtx): Promise<void> {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
   const agent = await ensureMainAgent(session);
-  const sessionModel = agent.accessor.get(IAgentProfileService).getModel();
+  const sessionModel = agent.accessor.get(IAgentLoopService).getModel();
   await core.accessor.get(IAuthSummaryService).ensureReady(sessionModel || undefined);
   const agentId = await session.accessor.get(ISessionBtwService).start();
   reply.send(okEnvelope({ agent_id: agentId }, req.id));
+}
+
+async function resumePromptPredictionService(core: Scope, id: string): Promise<ISessionPromptPredictionService> {
+  const session = await resumeSessionById(core.accessor, id);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  return session.accessor.get(ISessionPromptPredictionService);
+}
+
+async function predictPromptAction(
+  ctx: SessionActionCtx<z.infer<typeof predictPromptRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const service = await resumePromptPredictionService(core, id);
+  const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
+  const onAborted = (): void => {
+    service.cancel(body.prediction_id, 'disconnect');
+  };
+  req.raw?.once('aborted', onAborted);
+  reply.raw?.once('close', onAborted);
+  try {
+    if (disconnected()) return;
+    const prediction = await service.predict({
+      predictionId: body.prediction_id,
+      expectedTurnId: body.expected_turn_id,
+    });
+    if (!disconnected()) {
+      reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction }), req.id));
+    }
+  } finally {
+    req.raw?.off('aborted', onAborted);
+    reply.raw?.off('close', onAborted);
+  }
+}
+
+async function cancelPromptPredictionAction(
+  ctx: SessionActionCtx<z.infer<typeof cancelPromptPredictionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const service = await resumePromptPredictionService(core, id);
+  const cancelled = service.cancel(body.prediction_id, body.reason);
+  reply.send(okEnvelope(cancelPromptPredictionResponseSchema.parse({ cancelled }), req.id));
 }
 
 async function restoreSessionAction(ctx: SessionActionCtx): Promise<void> {
@@ -979,13 +1185,7 @@ async function restoreSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (restored === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  const meta = await restored.accessor.get(ISessionMetadata).read();
-  const sessionCtx = restored.accessor.get(ISessionContext);
-  const session = toWireSession(
-    { ...meta, workspaceId: sessionCtx.workspaceId },
-    sessionCtx.cwd,
-    resolveSessionFacts(core, meta.id),
-  );
+  const session = await toLiveWireSession(core, restored);
   requestLog(req)?.info({ session_id: id, action: 'restore' }, 'session action completed');
   reply.send(okEnvelope(session, req.id));
 }
@@ -1001,54 +1201,189 @@ async function archiveSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ archived: true }, req.id));
 }
 
-async function deleteSessionAction(ctx: SessionActionCtx): Promise<void> {
+async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
   const { core, req, reply, id } = ctx;
-  await core.accessor.get(ISessionManager).delete(id);
-  requestLog(req)?.info({ session_id: id, action: 'delete' }, 'session action completed');
-  reply.send(okEnvelope({ deleted: true }, req.id));
+  const summary = await core.accessor.get(ISessionManager).status(id);
+  if (summary === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  core.accessor.get(ISessionLockService).takeover(id);
+  requestLog(req)?.info({ session_id: id, action: 'takeover' }, 'session action completed');
+  reply.send(okEnvelope({ taken_over: true }, req.id));
 }
 
-export interface SessionWireFields {
-  readonly id: string;
-  readonly workspaceId: string;
-  readonly title?: string;
-  readonly lastPrompt?: string;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-  readonly archived: boolean;
-  readonly archivedAt?: number;
-  readonly custom?: Record<string, unknown>;
-  readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+async function deleteSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof deleteSessionRequestSchema>>,
+): Promise<void> {
+  const { core, worktrees, req, reply, id, body } = ctx;
+  await worktrees.stopSetup(id);
+  const directory =
+    body.remove_worktree === true
+      ? (await core.accessor.get(ISessionIndex).get(id))?.cwd
+      : undefined;
+  await core.accessor.get(ISessionManager).delete(id);
+  const worktree =
+    directory === undefined
+      ? undefined
+      : await worktrees.inventory.removeAfterSessionDeletion(directory, body.delete_branch === true);
+  requestLog(req)?.info(
+    { session_id: id, action: 'delete', worktree: worktree?.outcome },
+    'session action completed',
+  );
+  reply.send(okEnvelope({ deleted: true, worktree }, req.id));
+}
+
+async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
+  const { core, req, reply, id } = ctx;
+  const live = getLiveSessionById(core.accessor, id);
+  const indexEntry =
+    live === undefined ? await core.accessor.get(ISessionIndex).get(id) : undefined;
+  if (live !== undefined) {
+    const agentLifecycle = live.accessor.get(IAgentLifecycleService);
+    for (const agent of agentLifecycle.list()) {
+      const agentHandle = agentLifecycle.handleOf(agent.agentId);
+      if (agentHandle === undefined) continue;
+      if (agentHandle.accessor.get(IAgentLoopService).snapshot().state === 'running') {
+        throw new Error2(
+          ErrorCodes.SESSION_BUSY,
+          `Session "${id}" cannot be reloaded while a turn is running`,
+          { details: { sessionId: id } },
+        );
+      }
+      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+        throw new Error2(
+          ErrorCodes.SESSION_BUSY,
+          `Session "${id}" cannot be reloaded while compaction is running`,
+          { details: { sessionId: id } },
+        );
+      }
+    }
+  } else if (indexEntry === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  const reloadGuard = live
+    ?.accessor.get(IAgentLifecycleService)
+    .handleOf(MAIN_AGENT_ID)
+    ?.accessor.get(IAgentChangeNotifierService)
+    .prepareForReload();
+  try {
+    await core.accessor.get(IConfigService).reload();
+    await core.accessor.get(IPluginService).reloadPlugins();
+    await refreshWorkspaceCatalogs(core, id);
+  } catch (error) {
+    await reloadGuard?.restoreAfterFailure();
+    throw error;
+  }
+  if (live !== undefined) {
+    await closeSessionById(core.accessor, id);
+  }
+  const handle = await resumeSessionById(core.accessor, id);
+  if (handle === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  const main = handle.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+  await main?.accessor.get(IAgentPluginService).refreshSessionStart();
+  if (main !== undefined) {
+    await main
+      .accessor.get(IAgentChangeNotifierService)
+      .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+    main.accessor.get(IAgentLoopService).flushReminders();
+  }
+  const session = await toLiveWireSession(core, handle);
+  requestLog(req)?.info({ session_id: id, action: 'reload' }, 'session action completed');
+  reply.send(okEnvelope(session, req.id));
+}
+
+async function refreshWorkspaceCatalogs(core: Scope, sessionId: string): Promise<void> {
+  await reloadProgramForSession(core.accessor, sessionId);
+  const sessions = core.accessor.get(ISessionManager).list();
+  await Promise.all(
+    sessions.map(async (session) => {
+      if (session.id === sessionId) return;
+      const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) return;
+      await main.accessor.get(IAgentPluginService).refreshSessionStart();
+    }),
+  );
+}
+
+export interface SessionWireFields extends Omit<SessionSummary, 'cwd'> {
+  readonly workspaceRoot?: string;
+}
+
+async function isDirectory(core: Scope, path: string): Promise<boolean> {
+  try {
+    return (await core.accessor.get(IHostFileSystem).stat(path)).isDirectory;
+  } catch {
+    return false;
+  }
+}
+
+async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
+  const workspace = await core.accessor.get(IProjectService).get(summary.workspaceId);
+  return sessionWorkDir(summary, workspace?.root);
 }
 
 export function toWireSession(
   fields: SessionWireFields,
   cwd: string,
   facts: SessionFacts,
-  lastSeq?: number,
+  git?: SessionGit,
 ): Session {
+  const lastTurnReason =
+    facts.lastTurnReason ?? (facts.live === false ? fields.lastTurnReason : undefined);
+  const lastTurnOutcome =
+    lastTurnReason === 'cancelled' ? 'interrupted' : lastTurnReason;
+  const activity = facts.mainTurnActive ? 'turn' : facts.busy ? 'background' : 'idle';
   return {
     id: fields.id,
     workspace_id: fields.workspaceId,
+    workspace_root: fields.workspaceRoot,
+    cwd,
+    environment_id: fields.environmentId ?? LOCAL_ENVIRONMENT_ID,
+    environment_cwd: fields.environmentCwd,
     title: fields.title ?? '',
     created_at: new Date(fields.createdAt).toISOString(),
     updated_at: new Date(fields.updatedAt).toISOString(),
     archived_at:
       fields.archivedAt === undefined ? undefined : new Date(fields.archivedAt).toISOString(),
-    busy: facts.busy,
-    main_turn_active: facts.mainTurnActive,
+    activity,
     pending_interaction: facts.pendingInteraction,
-    last_turn_reason:
-      facts.lastTurnReason ?? (facts.live === false ? fields.lastTurnReason : undefined),
+    last_turn_outcome: lastTurnOutcome,
     archived: fields.archived,
     last_prompt: fields.lastPrompt,
-    metadata: buildWireMetadata(fields.custom, cwd),
-    agent_config: { model: facts.model ?? '' },
-    usage: emptySessionUsage(),
-    permission_rules: [],
-    message_count: 0,
-    last_seq: lastSeq ?? 0,
+    metadata: buildWireMetadata(fields.custom),
+    git,
+    worktree: sessionWorktreeWire(fields.custom),
+    client_kind: fields.clientKind,
+    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
   };
+}
+
+export async function readWireSession(
+  core: Scope,
+  worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
+  sessionId: string,
+): Promise<Session | undefined> {
+  const summary = await core.accessor.get(ISessionIndex).get(sessionId);
+  if (summary === undefined) return undefined;
+  const cwd = await sessionCwd(core, summary);
+  if (cwd === undefined) return undefined;
+  await worktrees.refreshFacts([summary]);
+  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  return toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, sessionId));
+}
+
+async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Promise<Session> {
+  const metadata = session.accessor.get(ISessionMetadata);
+  const meta = await metadata.read();
+  const { workspaceId } = session.accessor.get(ISessionContext);
+  const workspaceRoot = await workspaceRootOf(core, workspaceId);
+  return toWireSession(
+    { ...meta, workspaceId, workspaceRoot },
+    metadata.effectiveCwd,
+    resolveSessionFacts(core, meta.id),
+  );
 }
 
 export interface SessionFacts {
@@ -1057,30 +1392,22 @@ export interface SessionFacts {
   readonly pendingInteraction: SessionPendingInteraction;
   readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
   readonly live?: boolean;
-  readonly model?: string;
 }
+
+export const CLOSED_SESSION_FACTS: SessionFacts = {
+  busy: false,
+  mainTurnActive: false,
+  pendingInteraction: 'none',
+  live: false,
+};
 
 export function resolveSessionFacts(core: Scope, sessionId: string): SessionFacts {
   const handle = getLiveSessionById(core.accessor, sessionId);
-  if (handle === undefined) {
-    return {
-      busy: false,
-      mainTurnActive: false,
-      pendingInteraction: 'none',
-      live: false,
-    };
-  }
+  if (handle === undefined) return CLOSED_SESSION_FACTS;
   return {
     ...handle.accessor.get(ISessionActivityView).state(),
     live: true,
-    model: readLiveSessionModel(handle),
   };
-}
-
-function readLiveSessionModel(session: ISessionScopeHandle): string | undefined {
-  const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
-  if (main === undefined) return undefined;
-  return readLegacyStatus(main)?.model;
 }
 
 async function resolveMainAgent(core: Scope, sessionId: string): Promise<IAgentScopeHandle> {
@@ -1091,42 +1418,47 @@ async function resolveMainAgent(core: Scope, sessionId: string): Promise<IAgentS
   return ensureMainAgent(session);
 }
 
+async function resolveExistingMainAgent(
+  core: Scope,
+  sessionId: string,
+): Promise<IAgentScopeHandle | undefined> {
+  const session = await resumeSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
+  }
+  return getOrRestoreAgent(session, MAIN_AGENT_ID);
+}
+
 function normalizeOptional(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const trimmed = value.trim();
   return trimmed.length === 0 ? undefined : trimmed;
 }
 
-const DEFAULT_UNDO_MESSAGE_PAGE_SIZE = 50;
-const MAX_UNDO_MESSAGE_PAGE_SIZE = 100;
+interface RequestedWorkspaceRoot {
+  readonly path: string;
+  readonly value: string;
+}
 
-function pageUndoMessages(
-  sessionId: string,
-  sessionCreatedAtMs: number,
-  history: readonly ContextMessage[],
-  requestedPageSize: number | undefined,
-): { items: ReturnType<typeof toProtocolMessage>[]; has_more: boolean } {
-  const pageSize = Math.min(
-    Math.max(requestedPageSize ?? DEFAULT_UNDO_MESSAGE_PAGE_SIZE, 1),
-    MAX_UNDO_MESSAGE_PAGE_SIZE,
-  );
-  const all = history.map((message, index) =>
-    toProtocolMessage(sessionId, index, message, sessionCreatedAtMs),
-  );
-  const desc = all.toReversed();
-  return {
-    items: desc.slice(0, pageSize),
-    has_more: desc.length > pageSize,
-  };
+function requestedWorkspaceRoots(body: SessionCreate): RequestedWorkspaceRoot[] {
+  const metadataCwd = body.metadata?.cwd;
+  return [
+    { path: 'cwd', value: body.cwd },
+    { path: 'metadata.cwd', value: typeof metadataCwd === 'string' ? metadataCwd : undefined },
+    { path: 'workspace_root', value: body.workspace_root },
+  ].filter((root): root is RequestedWorkspaceRoot => root.value !== undefined);
 }
 
 function buildWireMetadata(
   custom: Record<string, unknown> | undefined,
-  cwd: string,
-): { cwd: string; [key: string]: unknown } {
-  if (custom === undefined) return { cwd };
-  const { goal: _drop, ...rest } = custom as { goal?: unknown; [key: string]: unknown };
-  return { ...rest, cwd };
+): Record<string, unknown> | undefined {
+  if (custom === undefined) return undefined;
+  const {
+    goal: _goal,
+    [SESSION_WORKTREE_METADATA_KEY]: _worktree,
+    ...rest
+  } = custom as { goal?: unknown; [key: string]: unknown };
+  return Object.keys(rest).length === 0 ? undefined : rest;
 }
 
 function buildValidationEnvelope(
@@ -1158,69 +1490,8 @@ function buildValidationEnvelope(
 function sendMappedError(
   reply: { send(payload: unknown): unknown },
   req: { id: string },
-  err: unknown,
+  error: unknown,
 ): void {
-  const requestId = req.id;
-  const log = requestLog(req);
-  if (isError2(err)) {
-    switch (err.code) {
-      case 'session.not_found':
-      case 'agent.not_found':
-        reply.send(errEnvelope(ErrorCode.SESSION_NOT_FOUND, err.message, requestId, err.stack));
-        return;
-      case 'session.fork_active_turn':
-      case ErrorCodes.SESSION_BUSY:
-        reply.send(errEnvelope(ErrorCode.SESSION_BUSY, err.message, requestId, err.stack));
-        return;
-      case 'compaction.unable':
-        reply.send(errEnvelope(ErrorCode.COMPACTION_UNABLE, err.message, requestId, err.stack));
-        return;
-      case 'session.undo_unavailable':
-        reply.send({
-          code: ErrorCode.SESSION_UNDO_UNAVAILABLE,
-          msg: err.message,
-          data: (err as { details?: unknown }).details ?? null,
-          request_id: requestId,
-          stack: err.stack,
-        });
-        return;
-      case ErrorCodes.GOAL_ALREADY_EXISTS:
-        reply.send(errEnvelope(ErrorCode.GOAL_ALREADY_EXISTS, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.GOAL_NOT_FOUND:
-        reply.send(errEnvelope(ErrorCode.GOAL_NOT_FOUND, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.GOAL_STATUS_INVALID:
-        reply.send(errEnvelope(ErrorCode.GOAL_STATUS_INVALID, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.GOAL_NOT_RESUMABLE:
-        reply.send(errEnvelope(ErrorCode.GOAL_NOT_RESUMABLE, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.GOAL_OBJECTIVE_EMPTY:
-        reply.send(errEnvelope(ErrorCode.GOAL_OBJECTIVE_EMPTY, err.message, requestId, err.stack));
-        return;
-      case ErrorCodes.GOAL_OBJECTIVE_TOO_LONG:
-        reply.send(
-          errEnvelope(ErrorCode.GOAL_OBJECTIVE_TOO_LONG, err.message, requestId, err.stack),
-        );
-        return;
-      case ErrorCodes.FS_PATH_NOT_FOUND:
-        reply.send(errEnvelope(ErrorCode.FS_PATH_NOT_FOUND, err.message, requestId, err.stack));
-        return;
-      case 'request.invalid':
-      case 'validation.failed':
-      case ErrorCodes.CONFIG_INVALID:
-        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId, err.stack));
-        return;
-    }
-  }
-  log?.error({ err }, 'session request failed');
-  reply.send(
-    errEnvelope(
-      ErrorCode.INTERNAL_ERROR,
-      err instanceof Error ? err.message : String(err),
-      requestId,
-      err instanceof Error ? err.stack : undefined,
-    ),
-  );
+  if (sendEnvironmentError(reply, req.id, error)) return;
+  sendSessionMappedError(reply, req, error);
 }

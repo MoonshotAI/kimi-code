@@ -5,69 +5,62 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  call,
+  createFakeModel,
+  held,
+  reply,
+  say,
+  type FakeModel,
+  type Lane,
+  type ModelRequest,
+  type RequestFacts,
+} from '@moonshot-ai/testkit/model';
+
 import { createKimiHarness, type Event, type KimiHarness } from '#/index';
 
 import { TEST_IDENTITY } from './test-identity';
+import { waitForAgentWireEvent } from './session-runtime-helpers';
 
-const MODEL_URL = 'https://model.example.test/v1/chat/completions';
-
-const fakeProviderState = vi.hoisted(() => ({
-  calls: [] as Array<{
-    readonly systemPrompt: string;
-    readonly history: unknown;
-  }>,
-  responseText: 'hello from fake provider',
-}));
-
-function sseChunk(delta: Record<string, unknown>, finishReason: string | null = null): string {
-  return `data: ${JSON.stringify({
-    id: 'chatcmpl-stub',
-    object: 'chat.completion.chunk',
-    created: 0,
-    model: 'fake-model',
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-  })}`;
-}
-
-function sseBody(text: string): string {
-  return [sseChunk({ role: 'assistant', content: text }), sseChunk({}, 'stop'), 'data: [DONE]']
-    .map((line) => `${line}\n\n`)
-    .join('');
-}
-
+let model: FakeModel;
+let catchAll: Lane | undefined;
 let fetchStub: ReturnType<typeof vi.spyOn> | undefined;
+
+function replies(): Lane {
+  catchAll ??= model.route('session', () => true);
+  return catchAll;
+}
+
+function userMentions(request: RequestFacts, text: string): boolean {
+  return request.texts('user').some((content) => content.includes(text));
+}
+
+function systemPromptOf(request: ModelRequest | undefined): string {
+  return request?.texts('system').join('\n') ?? '';
+}
+
+function historyOf(request: ModelRequest | undefined): string {
+  return JSON.stringify((request?.body as { readonly messages?: unknown } | undefined)?.messages ?? []);
+}
 
 const tempDirs: string[] = [];
 
 beforeEach(() => {
-  fakeProviderState.calls.length = 0;
-  fakeProviderState.responseText = 'hello from fake provider';
-  fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (url !== MODEL_URL) {
-      throw new Error(`Unexpected fetch: ${url}`);
-    }
-    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as {
-      readonly messages?: ReadonlyArray<{ readonly role: string; readonly content: unknown }>;
-    };
-    const messages = body.messages ?? [];
-    const system = messages.find((message) => message.role === 'system');
-    fakeProviderState.calls.push({
-      systemPrompt: typeof system?.content === 'string' ? system.content : '',
-      history: messages,
-    });
-    return new Response(sseBody(fakeProviderState.responseText), {
-      status: 200,
-      headers: { 'Content-Type': 'text/event-stream' },
-    });
-  });
+  model = createFakeModel();
+  catchAll = undefined;
+  fetchStub = vi.spyOn(globalThis, 'fetch').mockImplementation(model.fetch);
 });
 
 afterEach(async () => {
   fetchStub?.mockRestore();
   fetchStub = undefined;
-  for (const dir of tempDirs.splice(0)) {
-    await removeTempDir(dir);
+  try {
+    model.verify();
+  } finally {
+    await model.close();
+    for (const dir of tempDirs.splice(0)) {
+      await removeTempDir(dir);
+    }
   }
 });
 
@@ -100,43 +93,19 @@ describe('Session.prompt events', () => {
     vi.stubEnv('KIMI_CODE_EXPERIMENTAL_NOTIFY_USER', '');
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
-    const requests: Array<{ tools: unknown; messages: Array<{ role: string; content: unknown }> }> =
-      [];
-    fetchStub!.mockImplementation(
-      async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]) => {
-        const url =
-          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url !== MODEL_URL) throw new Error(`Unexpected fetch: ${url}`);
-        if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body');
-        requests.push(JSON.parse(init.body));
-        const body =
-          requests.length % 2 === 1
-            ? [
-                sseChunk({
-                  role: 'assistant',
-                  tool_calls: [
-                    {
-                      index: 0,
-                      id: `notify-${requests.length}`,
-                      type: 'function',
-                      function: {
-                        name: 'NotifyUser',
-                        arguments: JSON.stringify({ message: 'Checking the work.' }),
-                      },
-                    },
-                  ],
-                }),
-                sseChunk({}, 'tool_calls'),
-                'data: [DONE]',
-              ]
-                .map((line) => `${line}\n\n`)
-                .join('')
-            : sseBody('Work completed.');
-        return new Response(body, {
-          status: 200,
-          headers: { 'Content-Type': 'text/event-stream' },
-        });
-      },
+    const notify = (id: string) =>
+      call(
+        'NotifyUser',
+        { title: 'Checking the work', message: 'Reviewing the changed files.' },
+        { id },
+      );
+    replies().script(
+      notify('notify-1'),
+      say('Work completed.'),
+      notify('notify-3'),
+      say('Work completed.'),
+      notify('notify-5'),
+      say('Work completed.'),
     );
     let harness = createKimiHarness({
       identity: TEST_IDENTITY,
@@ -145,12 +114,12 @@ describe('Session.prompt events', () => {
     });
     try {
       await configureFakeProvider(harness);
-      await harness.setConfig({ experimental: { notify_user: true } });
+      await harness.setConfig({ experimental: { cli: { notify_user: true } } });
       let session = await harness.createSession({ id: 'ses_notify_continue', workDir });
       const events: Event[] = [];
       let unsubscribe = session.onEvent((event) => events.push(event));
       for (let turn = 0; turn < 3; turn++) {
-        if (turn === 1) await harness.setConfig({ experimental: { notify_user: false } });
+        if (turn === 1) await harness.setConfig({ experimental: { cli: { notify_user: false } } });
         if (turn === 2) {
           unsubscribe();
           await harness.close();
@@ -163,6 +132,9 @@ describe('Session.prompt events', () => {
         expect(await done).toMatchObject({ reason: 'completed' });
       }
       unsubscribe();
+      const requests = model.requests().map(
+        (request) => request.body as { tools: unknown; messages: Array<{ role: string; content: unknown }> },
+      );
       expect(requests).toHaveLength(6);
       const system = (request: (typeof requests)[number]) =>
         request.messages.filter((message) => message.role === 'system');
@@ -179,7 +151,6 @@ describe('Session.prompt events', () => {
       );
     } finally {
       await harness.close();
-      vi.unstubAllEnvs();
     }
   });
 
@@ -225,6 +196,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('first reply'), say('second reply'), say('image reply'));
       const session = await harness.createSession({ id: 'ses_prompt_meta', workDir });
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
@@ -289,6 +261,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('hello from fake provider'));
       const session = await harness.createSession({ id: 'ses_prompt_events', workDir });
       const events: Event[] = [];
       const done = waitForEvent(session, (event) => event.type === 'turn.ended');
@@ -317,8 +290,8 @@ describe('Session.prompt events', () => {
           reason: 'completed',
         }),
       );
-      expect(fakeProviderState.calls[0]?.systemPrompt).toContain('You are Kimi Code CLI');
-      expect(fakeProviderState.calls[0]?.systemPrompt).toContain('Available skills');
+      expect(systemPromptOf(model.requests()[0])).toContain('You are Kimi Code CLI');
+      expect(systemPromptOf(model.requests()[0])).toContain('Available skills');
     } finally {
       await harness.close();
     }
@@ -334,6 +307,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('hello from fake provider'));
       const session = await harness.createSession({ id: 'ses_prompt_unsubscribe', workDir });
       const unsubscribedEvents: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
@@ -361,6 +335,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('AGENTS.md written.'));
       const session = await harness.createSession({ id: 'ses_init_rpc', workDir });
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
@@ -391,7 +366,7 @@ describe('Session.prompt events', () => {
           type: 'session.meta.updated',
         }),
       );
-      expect(JSON.stringify(fakeProviderState.calls[0]?.history)).toContain('Task requirements:');
+      expect(historyOf(model.requests()[0])).toContain('Task requirements:');
     } finally {
       await harness.close();
     }
@@ -407,6 +382,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('AGENTS.md written.'));
       const session = await harness.createSession({ id: 'ses_init_rpc_v2', workDir });
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
@@ -431,20 +407,120 @@ describe('Session.prompt events', () => {
     }
   });
 
-  it('includes persisted subagent replay only when resume explicitly requests it', async () => {
+  it('includes cancelled subagent output in persisted replay only when resume explicitly requests it', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    const childPrompt = 'Find why the parser never terminates.';
+    const bgWorkerPrompt = 'Keep streaming in background across fork and close.';
+    const finding = 'Found the loop at src/parser.ts:42; not verified yet.';
+    const draft = 'Drafting the report: the loop never advances.';
+    const parentAfterChild = Promise.withResolvers<void>();
+    const childDraft = model.hold('child-draft');
+    const bgWorkerDraft = model.hold('bg-worker');
 
     try {
       await configureFakeProvider(harness);
+      model
+        .route('bg-worker', (request) => userMentions(request, bgWorkerPrompt))
+        .script(held('bg-worker', reply(say('working'), say(' still working')), 1));
+      const bgParent = model
+        .route('bg-parent', (request) => userMentions(request, 'Start background worker and finish turn'))
+        .script(
+          call(
+            'Agent',
+            { description: 'bg worker', prompt: bgWorkerPrompt, run_in_background: true },
+            { id: 'call_bg_worker' },
+          ),
+          say('Worker running in background.'),
+        );
+      const child = model
+        .route('child', (request) => userMentions(request, childPrompt))
+        .script(
+          call('TaskList', {}, { id: 'child_tasks', text: finding }),
+          held('child-draft', reply(say(draft), say(' and the rest')), 1),
+        );
+
       const session = await harness.createSession({ id: 'ses_subagent_replay', workDir });
+      await session.setPermission('yolo');
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => events.push(event));
-      await session.init();
+      await runPrompt(session, 'seed completed boundary', 'seed answer');
+      replies().script(
+        call(
+          'Agent',
+          { description: 'trace parser loop', prompt: childPrompt, run_in_background: true },
+          { id: 'call_agent' },
+        ),
+        async (request) => {
+          await childDraft.reached();
+          await parentAfterChild.promise;
+          const taskId = /task_id: (agent-[0-9a-z]+)/.exec(request.rawBody)?.[1];
+          if (taskId === undefined) throw new Error('Expected a background task id');
+          return call('TaskStop', { task_id: taskId }, { id: 'call_stop' });
+        },
+        say('Stopped the subagent.'),
+      );
+      await session.prompt('Stop the subagent after it writes a draft.');
+      await childDraft.reached();
+
+      const runningFork = await harness.forkSession({ id: session.id });
+      expect(runningFork.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 2 });
+      expect(visibleReplayText(runningFork.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:seed completed boundary',
+        'assistant:seed answer',
+        'user:Stop the subagent after it writes a draft.',
+      ]);
+      expect(Object.keys(runningFork.getResumeState()?.sessionMetadata.agents ?? {})).toEqual([
+        'main',
+      ]);
+      await runningFork.close();
+
+      parentAfterChild.resolve();
+      await vi.waitFor(
+        () => {
+          expect(
+            replies().requests().filter((request) => userMentions(request, 'Stop the subagent')),
+          ).toHaveLength(3);
+          expect(events).toContainEqual(
+            expect.objectContaining({ type: 'turn.ended', agentId: 'main', reason: 'completed' }),
+          );
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              type: 'background.task.terminated',
+              info: expect.objectContaining({ status: 'killed' }),
+            }),
+          );
+        },
+        { timeout: 10_000, interval: 10 },
+      );
       unsubscribe();
+
       const spawned = events.find((event) => event.type === 'subagent.spawned');
       if (spawned?.type !== 'subagent.spawned') throw new Error('Expected persisted subagent');
+      expect(child.requests()).toHaveLength(2);
+      const stopResults = events.filter(
+        (event) => event.type === 'tool.result' && event.toolCallId === 'call_stop',
+      );
+      expect(stopResults).toHaveLength(1);
+      expect(JSON.stringify(stopResults[0])).toContain('status: killed');
+      expect(JSON.stringify(stopResults[0])).toContain('Stopped by TaskStop');
+      const terminated = events.find(
+        (event) => event.type === 'background.task.terminated' && event.info.status === 'killed',
+      );
+      if (terminated?.type !== 'background.task.terminated') {
+        throw new Error('Expected a killed background task notification');
+      }
+      const stoppedOutput = await session.getBackgroundTaskOutput(terminated.info.taskId);
+      expect(stoppedOutput).toContain('[partial output]');
+      expect(stoppedOutput).toContain(finding);
+      expect(stoppedOutput.split(draft)).toHaveLength(2);
+      const terminalEvents = events.filter(
+        (event) => event.type === 'subagent.cancelled' || event.type === 'subagent.failed',
+      );
+      expect(terminalEvents).toEqual([
+        expect.objectContaining({ type: 'subagent.cancelled', subagentId: spawned.subagentId }),
+      ]);
       await session.close();
 
       const defaultResume = await harness.resumeSession({ id: session.id });
@@ -455,13 +531,64 @@ describe('Session.prompt events', () => {
         id: session.id,
         includeSubagents: true,
       });
-      expect(fullResume.getResumeState()?.agents[spawned.subagentId]?.replay).toContainEqual(
+      const agents = fullResume.getResumeState()?.agents ?? {};
+      const childReplay = agents[spawned.subagentId]?.replay ?? [];
+      expect(childReplay).toContainEqual(
         expect.objectContaining({
           type: 'message',
           message: expect.objectContaining({ role: 'assistant' }),
         }),
       );
+      expect(JSON.stringify(childReplay).split(finding)).toHaveLength(2);
+      expect(JSON.stringify(childReplay).split(draft)).toHaveLength(2);
+      expect(agents['main']?.replay).toContainEqual(
+        expect.objectContaining({
+          type: 'message',
+          message: expect.objectContaining({
+            origin: expect.objectContaining({ kind: 'task', status: 'killed' }),
+          }),
+        }),
+      );
+      await fullResume.close();
+
+      const bgSession = await harness.createSession({ id: 'ses_bg_reconcile', workDir });
+      await bgSession.setPermission('yolo');
+      const bgTurnEnded = waitForEvent(
+        bgSession,
+        (event) => event.type === 'turn.ended' && event.agentId === 'main',
+      );
+      await bgSession.prompt('Start background worker and finish turn');
+      await bgTurnEnded;
+      await bgWorkerDraft.reached();
+      expect(bgParent.requests()).toHaveLength(2);
+
+      const idleFork = await harness.forkSession({ id: bgSession.id });
+      expect(bgParent.requests()).toHaveLength(2);
+      await vi.waitFor(async () => {
+        expect(await idleFork.listBackgroundTasks({ activeOnly: false })).toEqual([
+          expect.objectContaining({ status: 'lost' }),
+        ]);
+        expect((await idleFork.getContext()).history).toContainEqual(
+          expect.objectContaining({
+            origin: expect.objectContaining({ kind: 'task', status: 'lost' }),
+          }),
+        );
+      });
+      await idleFork.close();
+
+      await bgSession.close();
+      const coldBgResume = await harness.resumeSession({ id: bgSession.id });
+      expect(bgParent.requests()).toHaveLength(2);
+      await vi.waitFor(async () => {
+        expect((await coldBgResume.getContext()).history).toContainEqual(
+          expect.objectContaining({
+            origin: expect.objectContaining({ kind: 'task', status: 'killed' }),
+          }),
+        );
+      });
+      await coldBgResume.close();
     } finally {
+      parentAfterChild.resolve();
       await harness.close();
     }
   });
@@ -476,6 +603,7 @@ describe('Session.prompt events', () => {
 
     try {
       await configureFakeProvider(harness);
+      replies().script(say('hello from fake provider'));
       const session = await harness.createSession({ id: 'ses_btw_rpc', workDir });
       const events: Event[] = [];
       const unsubscribe = session.onEvent((event) => {
@@ -486,7 +614,7 @@ describe('Session.prompt events', () => {
       await session.prompt('main task context');
       await done;
 
-      fakeProviderState.responseText = 'The main agent is working from the existing context.';
+      replies().script(say('The main agent is working from the existing context.'));
       events.length = 0;
       done = waitForEvent(
         session,
@@ -524,50 +652,184 @@ describe('Session.prompt events', () => {
           type: 'session.meta.updated',
         }),
       );
-      expect(fakeProviderState.calls[1]?.systemPrompt).toBe(
-        fakeProviderState.calls[0]?.systemPrompt,
-      );
-      const btwHistoryText = JSON.stringify(fakeProviderState.calls[1]?.history);
+      expect(systemPromptOf(model.requests()[1])).toBe(systemPromptOf(model.requests()[0]));
+      const btwHistoryText = historyOf(model.requests()[1]);
       expect(btwHistoryText).toContain('main task context');
       expect(btwHistoryText).toContain('What are you working on right now?');
 
       await harness.closeSession(session.id);
       const resumed = await harness.resumeSession({ id: session.id });
       const resumeState = resumed.getResumeState();
-      expect(resumeState?.agents).toMatchObject({ main: expect.any(Object) });
+      expect(resumeState?.agents).toMatchObject({ main: { userTurnCount: 1 } });
       expect(resumeState?.agents).not.toHaveProperty(agentId);
     } finally {
       await harness.close();
     }
   });
 
-  it('persists only conversation through the selected turn across resume', async () => {
+  it('preserves started user turns through resume, undo, compaction and reload', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
 
     try {
       await configureFakeProvider(harness);
-      const source = await harness.createSession({ id: 'ses_turn_fork_source', workDir });
+      const source = await harness.createSession({ id: 'ses_user_turn_count', workDir });
       await runPrompt(source, 'first question', 'first answer');
       await runPrompt(source, 'second question', 'second answer');
       await runPrompt(source, 'third question', 'third answer');
+      model.expectCacheBreak('undo rewrites the history', { at: 'history' });
+      await source.undoHistory(1);
+      await source.close();
 
-      const fork = await harness.forkSession({
-        id: source.id,
-        forkId: 'ses_turn_fork_child',
-        turnIndex: 1,
-      });
-      await fork.close();
-      const resumed = await harness.resumeSession({ id: fork.id });
-      const replayText = visibleReplayText(resumed.getResumeState()?.agents['main']?.replay ?? []);
+      const resumed = await harness.resumeSession({ id: source.id, replayTurnLimit: 1 });
+      expect(resumed.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 3 });
+      expect(visibleReplayText(resumed.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:second question',
+        'assistant:second answer',
+      ]);
 
-      expect(replayText).toEqual([
+      const snapshot = resumed.getResumeState()!;
+      const { userTurnCount, ...legacyMain } = snapshot.agents['main']!;
+      const legacySnapshot: typeof snapshot = {
+        ...snapshot,
+        agents: { ...snapshot.agents, main: legacyMain },
+      };
+      expect(userTurnCount).toBe(3);
+      expect(legacySnapshot.agents['main']?.userTurnCount).toBeUndefined();
+
+      replies().script(say('Compacted summary.'));
+      await resumed.compact();
+      await waitForAgentWireEvent(homeDir, source.id, 'context.apply_compaction');
+      const compacted = await harness.reloadSession({ id: source.id });
+      expect(compacted.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 3 });
+      await runPrompt(compacted, 'follow-up question', 'follow-up answer');
+      const reloaded = await harness.reloadSession({ id: source.id });
+      expect(reloaded.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 4 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('starts the history again after clearContext and keeps the cleared history across turns and a resume', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_clear_context', workDir });
+      await runPrompt(session, 'first question', 'first answer');
+      await runPrompt(session, 'second question', 'second answer');
+      await session.clearContext();
+      model.expectCacheBreak('the user cleared the context, so the history starts again', { at: 'history' });
+      await runPrompt(session, 'question after clearing', 'answer after clearing');
+      await runPrompt(session, 'next question', 'next answer');
+      await session.close();
+
+      const resumed = await harness.resumeSession({ id: session.id });
+      await runPrompt(resumed, 'question after resuming', 'answer after resuming');
+
+      const requests = model.requests();
+      const afterClear = requests.find((request) => userMentions(request, 'question after clearing'));
+      const afterResume = requests.find((request) => userMentions(request, 'question after resuming'));
+      expect(afterClear).toBeDefined();
+      expect(userMentions(afterClear!, 'first question')).toBe(false);
+      expect(afterResume).toBeDefined();
+      expect(userMentions(afterResume!, 'next question')).toBe(true);
+      expect(userMentions(afterResume!, 'second question')).toBe(false);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('persists completed turns and the active prompt when forking a running source across resume', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    try {
+      await configureFakeProvider(harness);
+      const source = await harness.createSession({ id: 'ses_turn_fork_source', workDir });
+      await source.setPermission('yolo');
+      await runPrompt(source, 'first question', 'first answer');
+      await runPrompt(source, 'second question', 'second answer');
+
+      const toolStarted = waitForEvent(
+        source,
+        (event) => event.type === 'tool.call.started' && event.turnId === 2,
+      );
+      const activeEnded = waitForEvent(
+        source,
+        (event) => event.type === 'turn.ended' && event.turnId === 2,
+        5_000,
+      );
+      const queuedEnded = waitForEvent(
+        source,
+        (event) => event.type === 'turn.ended' && event.turnId === 3,
+        5_000,
+      );
+      replies().script(
+        call('Bash', { command: 'node -e "setTimeout(() => {}, 2000)"' }, { id: 'running-fork-shell' }),
+        say('third answer'),
+        say('queued answer'),
+      );
+      await source.prompt('third question');
+      await toolStarted;
+      await source.prompt('queued question');
+
+      const fullFork = await harness.forkSession({ id: source.id });
+      expect(fullFork.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 3 });
+      expect(visibleReplayText(fullFork.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
         'user:first question',
         'assistant:first answer',
         'user:second question',
         'assistant:second answer',
+        'user:third question',
       ]);
+      await fullFork.close();
+
+      await expect(
+        harness.forkSession({ id: source.id, turnIndex: 2 }),
+      ).rejects.toMatchObject({
+        name: 'KimiError',
+        code: 'request.invalid',
+        details: { turnIndex: 2, availableTurns: 2 },
+      });
+
+      const fork = await harness.forkSession({
+        id: source.id,
+        forkId: 'ses_turn_fork_child',
+        turnIndex: 0,
+      });
+      expect(fork.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 1 });
+      expect(visibleReplayText(fork.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:first question',
+        'assistant:first answer',
+      ]);
+
+      await activeEnded;
+      await queuedEnded;
+      await source.close();
+      const completedSource = await harness.resumeSession({ id: source.id });
+      expect(completedSource.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 4 });
+      expect(
+        visibleReplayText(completedSource.getResumeState()?.agents['main']?.replay ?? []),
+      ).toEqual([
+        'user:first question',
+        'assistant:first answer',
+        'user:second question',
+        'assistant:second answer',
+        'user:third question',
+        'assistant:',
+        'assistant:third answer',
+        'user:queued question',
+        'assistant:queued answer',
+      ]);
+
+      await fork.close();
+      const resumed = await harness.resumeSession({ id: fork.id });
+      await runPrompt(resumed, 'fork follow-up', 'fork answer');
+      const reloaded = await harness.reloadSession({ id: fork.id });
+      expect(reloaded.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 2 });
     } finally {
       await harness.close();
     }
@@ -626,13 +888,14 @@ describe('Session.prompt events', () => {
       await runPrompt(source, 'kept prompt one', 'kept answer one');
       await runPrompt(source, 'kept prompt two', 'kept answer two');
       await runPrompt(source, 'retracted prompt', 'retracted answer');
+      model.expectCacheBreak('undo rewrites the history', { at: 'history' });
       await source.undoHistory(1);
       await runPrompt(source, 'follow-up prompt', 'follow-up answer');
 
       const fork = await harness.forkSession({
         id: source.id,
         forkId: 'ses_turn_fork_undo_child',
-        turnIndex: 2,
+        turnIndex: 3,
       });
       await fork.close();
       const resumed = await harness.resumeSession({ id: fork.id });
@@ -693,6 +956,7 @@ describe('Session.prompt events', () => {
       const fork = await harness.forkSession({ id: source.id, turnIndex: 0 });
       const started = waitForEvent(fork, (event) => event.type === 'turn.started');
       const ended = waitForEvent(fork, (event) => event.type === 'turn.ended');
+      replies().script(say('branch answer'));
 
       await fork.prompt('branch continuation');
 
@@ -713,6 +977,7 @@ describe('Session.prompt events', () => {
       const source = await harness.createSession({ id: 'ses_turn_fork_agents_source', workDir });
       await runPrompt(source, 'kept prompt', 'kept answer');
       await runPrompt(source, 'future prompt', 'future answer');
+      replies().script(say('AGENTS.md written.'));
       await source.init();
 
       const fork = await harness.forkSession({ id: source.id, turnIndex: 0 });
@@ -742,31 +1007,92 @@ describe('Session.prompt events', () => {
     }
   });
 
-  it('rejects an out-of-range historical turn without creating the fork', async () => {
+  it('forks the active user prompt while the first turn is still running', async () => {
     const homeDir = await makeTempDir();
     const workDir = await makeTempDir();
     const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    const firstReply = model.hold('first-reply');
 
     try {
       await configureFakeProvider(harness);
       const source = await harness.createSession({ id: 'ses_turn_fork_range_source', workDir });
-      await runPrompt(source, 'only question', 'only answer');
+      replies().script(held('first-reply', say('hello from fake provider')));
+      const started = waitForEvent(source, (event) => event.type === 'turn.started');
+      const ended = waitForEvent(source, (event) => event.type === 'turn.ended');
+      await source.prompt('only question');
+      await started;
 
-      await expect(
-        harness.forkSession({
-          id: source.id,
-          forkId: 'ses_turn_fork_range_child',
-          turnIndex: 1,
-        }),
-      ).rejects.toMatchObject({
-        name: 'KimiError',
-        code: 'request.invalid',
-        details: { turnIndex: 1, availableTurns: 1 },
+      const fork = await harness.forkSession({
+        id: source.id,
+        forkId: 'ses_turn_fork_range_child',
       });
+      expect(fork.summary).toMatchObject({ lastPrompt: 'only question', lastTurnReason: 'cancelled' });
+      expect(visibleReplayText(fork.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:only question',
+      ]);
       await expect(
         harness.listSessions({ sessionId: 'ses_turn_fork_range_child' }),
-      ).resolves.toEqual([]);
+      ).resolves.toHaveLength(1);
+      await fork.close();
+
+      firstReply.release();
+      await ended;
+      await source.close();
+      const completedSource = await harness.resumeSession({ id: source.id });
+      expect(visibleReplayText(completedSource.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:only question',
+        'assistant:hello from fake provider',
+      ]);
+
+      const resumed = await harness.resumeSession({ id: fork.id });
+      await runPrompt(resumed, 'fork question', 'fork answer');
+      await resumed.close();
+      const reloaded = await harness.resumeSession({ id: fork.id });
+      expect(reloaded.getResumeState()?.agents['main']).toMatchObject({ userTurnCount: 2 });
+      expect(visibleReplayText(reloaded.getResumeState()?.agents['main']?.replay ?? [])).toEqual([
+        'user:only question',
+        'user:fork question',
+        'assistant:fork answer',
+      ]);
     } finally {
+      firstReply.release();
+      await harness.close();
+    }
+  });
+
+  it('cancels only the prompt a cancel names while another turn keeps running', async () => {
+    const homeDir = await makeTempDir();
+    const workDir = await makeTempDir();
+    const harness = createKimiHarness({ identity: TEST_IDENTITY, homeDir });
+    const firstReply = model.hold('first-reply');
+
+    try {
+      await configureFakeProvider(harness);
+      const session = await harness.createSession({ id: 'ses_cancel_named_prompt', workDir });
+      replies().script(held('first-reply', say('first answer')));
+      const started = waitForEvent(session, (event) => event.type === 'turn.started');
+      await session.prompt('first question');
+      await started;
+      const queued = waitForEvent(session, (event) => event.type === 'prompt.queued');
+      await session.prompt('queued question', { promptId: 'queued-prompt' });
+      await queued;
+
+      const aborted = waitForEvent(
+        session,
+        (event) => event.type === 'prompt.aborted' && event.promptId === 'queued-prompt',
+      );
+      await session.cancel({ promptId: 'queued-prompt' });
+      await aborted;
+      await expect(session.cancel({ promptId: 'queued-prompt' })).rejects.toMatchObject({
+        code: 'prompt.not_found',
+      });
+      const ended = waitForEvent(session, (event) => event.type === 'turn.ended');
+      firstReply.release();
+
+      await expect(ended).resolves.toMatchObject({ reason: 'completed' });
+      expect(model.requests().map((request) => request.firstUserText)).toEqual(['first question']);
+    } finally {
+      firstReply.release();
       await harness.close();
     }
   });
@@ -796,7 +1122,7 @@ async function runPrompt(
   input: string,
   response: string,
 ): Promise<void> {
-  fakeProviderState.responseText = response;
+  replies().script(say(response));
   const done = waitForEvent(session, (event) => event.type === 'turn.ended');
   await session.prompt(input);
   await done;
@@ -831,7 +1157,7 @@ async function configureFakeProvider(harness: KimiHarness): Promise<void> {
   await harness.setConfig({
     providers: {
       local: {
-        type: 'openai',
+        type: 'kimi',
         baseUrl: 'https://model.example.test/v1',
         apiKey: 'sk-test',
       },
@@ -852,12 +1178,13 @@ function waitForEvent(
     onEvent(listener: (event: Event) => void): () => void;
   },
   predicate: (event: Event) => boolean,
+  timeoutMs = 1_000,
 ): Promise<Event> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       unsubscribe();
       reject(new Error('Timed out waiting for session event'));
-    }, 1_000);
+    }, timeoutMs);
     const unsubscribe = session.onEvent((event) => {
       if (!predicate(event)) return;
       clearTimeout(timeout);

@@ -1,8 +1,9 @@
 import type { IEventService } from '#/app/event/event';
+import type { VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { titleFromPromptMetadataText } from '#/agent/prompt/promptMetadataText';
 
-import type { ISessionMetadata, SessionTitleKind } from './sessionMetadata';
+import type { ISessionMetadata } from './sessionMetadata';
 import { SessionMetaUpdated } from './sessionMetaEvents';
 
 export function isUntitled(title: string | undefined): boolean {
@@ -13,32 +14,44 @@ export interface PromptMetadataUpdateTarget {
   readonly metadata: ISessionMetadata;
   readonly eventService: IEventService;
   readonly sessionId: string;
+  readonly clientKind?: VisibilityClientKind;
 }
 
 export async function applyPromptMetadataUpdate(
   target: PromptMetadataUpdateTarget,
   text: string | undefined,
 ): Promise<void> {
-  if (text === undefined) return;
-  const current = await target.metadata.read();
-  const patch: { lastPrompt: string; title?: string; titleKind?: SessionTitleKind } = {
-    lastPrompt: text,
-  };
-  if (current.titleKind !== 'custom' && isUntitled(current.title)) {
-    patch.title = titleFromPromptMetadataText(text);
-    patch.titleKind = 'replaceable';
+  const visibility =
+    target.clientKind === undefined
+      ? undefined
+      : await target.metadata.addVisibleClients([target.clientKind]);
+  if (text === undefined) {
+    if (visibility !== undefined) {
+      target.eventService.publish(
+        new SessionMetaUpdated({
+          payload: {
+            agentId: 'main',
+            sessionId: target.sessionId,
+            patch: { visibility },
+          },
+        }),
+      );
+    }
+    return;
   }
-  await target.metadata.update(patch);
+  const title = titleFromPromptMetadataText(text);
+  const applied = await target.metadata.applyPromptMetadata(text, title);
   target.eventService.publish(
     new SessionMetaUpdated({
       payload: {
         agentId: 'main',
         sessionId: target.sessionId,
-        title: patch.title,
+        title: applied ? title : undefined,
         patch: {
-          title: patch.title,
-          isCustomTitle: patch.titleKind === undefined ? undefined : false,
+          title: applied ? title : undefined,
+          isCustomTitle: applied ? false : undefined,
           lastPrompt: text,
+          visibility,
         },
       },
     }),

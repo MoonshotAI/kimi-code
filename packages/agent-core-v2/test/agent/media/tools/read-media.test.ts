@@ -1,28 +1,28 @@
 import * as posixPath from 'node:path/posix';
 import { Readable } from 'node:stream';
 
-import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-adapter/contract/capability';
-import type { ContentPart } from '#human/llm/message';
-import { VideoUploadUnsupportedError } from '#/llm-adapter/contract/errors';
+import type { ModelCapability, LlmFiles } from '@moonshot-ai/core/llm/request';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { Jimp } from 'jimp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Emitter } from '#/_base/event';
-import {
-  resetUnexpectedErrorHandler,
-  setUnexpectedErrorHandler,
-} from '#/_base/errors/unexpectedError';
+import { Emitter, Event } from '#/_base/event';
+import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import type { IAgentRuntimeService } from '#/agent/runtimeBinding/agentRuntime';
-import type { Runtime } from '#/runtime/runtime';
+import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
+import type { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { stubAgentEnvironment } from '../../../environment/stubs';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import {
   ReadMediaFileInputSchema,
   type ReadMediaFileInput,
-  type VideoUploader,
 } from '#/agent/tools/read-media-file/read-media-file';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
+import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import {
   MAX_IMAGE_DECODE_BYTES,
   setConfiguredReadImageByteBudget,
@@ -31,6 +31,10 @@ import { createVideoUploader, registerMediaTools } from '#/agent/media/registerM
 import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
+import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
+import type { IFileService } from '#/app/file/fileService';
+import type { IBlobStore } from '#/persistence/interface/blobStore';
+import { makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
@@ -43,14 +47,14 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import type { IAgentProfileService } from '#/agent/profile/profile';
-import type { IModelCatalog } from '#/llm-adapter/model/catalog';
-import type { ModelRequester } from '#/llm-adapter/model/model-requester';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
+import { stubFlag } from '../../../app/flag/stubs';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -112,6 +116,9 @@ interface TelemetryRecord {
 function recordingTelemetry(records: TelemetryRecord[]): ITelemetryService {
   const telemetry: ITelemetryService = {
     _serviceBrand: undefined,
+    track(event, properties) {
+      records.push({ event, properties });
+    },
     track2(event, properties) {
       records.push({ event, properties: properties as TelemetryProperties });
     },
@@ -134,7 +141,6 @@ function capabilities(overrides: Partial<ModelCapability> = {}): ModelCapability
     audio_in: false,
     thinking: false,
     tool_use: true,
-    max_context_tokens: 0,
     ...overrides,
   };
 }
@@ -176,47 +182,48 @@ function createTestEnv(): IHostEnvironment {
   };
 }
 
-function runtimeFor(fs: IHostFileSystem, env: IHostEnvironment = createTestEnv()): IAgentRuntimeService {
-  const runtime = {
-    identity: { workspaceId: 'workspace', runtimeId: 'local', generation: 'test' },
+function environmentFor(fs: IHostFileSystem, env: IHostEnvironment = createTestEnv()): IAgentEnvironmentService {
+  const environment = {
+    identity: { environmentId: 'local', generation: 'test' },
     capabilities: new Set(['fs'] as const),
-    environment: env,
+    host: env,
     path: posixPath,
     workspace: { mapRoots: (roots: { workDir: string; additionalDirs?: readonly string[] }) => roots },
     fs,
     status: 'ready',
     onDidChangeStatus: () => ({ dispose: () => {} }),
     dispose: () => {},
-  } as unknown as Runtime;
-  return {
-    _serviceBrand: undefined,
-    onDidChange: () => ({ dispose: () => {} }),
-    isAvailable: (required = []) => required.every((capability) => runtime.capabilities.has(capability)),
-    inspect: () => runtime,
-    acquire: () => ({
-      runtime,
-      track: (resource) => resource,
-      dispose: () => {},
+  } as unknown as Environment;
+  return stubAgentEnvironment(environment, {
+    isAvailable: (required = []) => required.every((capability) => environment.capabilities.has(capability)),
+  });
+}
+
+function testMediaStore(): ISessionMediaStore {
+  const storage = new InMemoryStorageService();
+  return new SessionMediaStoreService(
+    makeSessionContext({
+      sessionId: 'session',
+      workspaceId: 'workspace',
+      cwd: '/workspace',
+      sessionDir: '/session',
+      sessionScope: 'session',
     }),
-  };
+    storage,
+    new JsonAtomicDocumentStore(storage),
+  );
 }
 
 function makeTool(
   files: Record<string, FakeFile>,
-  caps: ModelCapability = capabilities(),
-  videoUploader?: VideoUploader,
   telemetry?: ITelemetryService,
-  inlineVideoSupported?: boolean,
-  providerType?: string,
+  attachmentStore: ISessionMediaStore = testMediaStore(),
 ): ReadMediaFileTool {
   return new ReadMediaFileTool(
-    runtimeFor(createTestFs(files)),
+    environmentFor(createTestFs(files)),
     WORKSPACE,
-    caps,
-    videoUploader,
+    attachmentStore,
     telemetry,
-    inlineVideoSupported,
-    providerType,
   );
 }
 
@@ -242,13 +249,20 @@ function outputParts(result: ExecutableToolResult): ContentPart[] {
   return result.output as ContentPart[];
 }
 
+function mediaUrl(part: ContentPart | undefined): string {
+  if (part === undefined || (part.type !== 'image_url' && part.type !== 'audio_url' && part.type !== 'video_url')) {
+    throw new Error('expected media content');
+  }
+  return mediaUrlOf(part);
+}
+
 function noteText(result: ExecutableToolResult): string {
   expect(typeof result.note).toBe('string');
   return result.note as string;
 }
 
 describe('ReadMediaFileTool', () => {
-  it('has name, parameters, and a path-scoped read access', () => {
+  it('has name, parameters, and a path-scoped read access', async () => {
     const tool = makeTool({ '/workspace/sample.png': { data: pngBuffer() } });
 
     expect(tool.name).toBe('ReadMediaFile');
@@ -282,7 +296,7 @@ describe('ReadMediaFileTool', () => {
       properties: { path: { type: 'string' } },
     });
 
-    const execution = tool.resolveExecution({ path: '/workspace/sample.png' }) as Extract<
+    const execution = (await tool.resolveExecution({ path: '/workspace/sample.png' })) as Extract<
       ToolExecution,
       { execute: unknown }
     >;
@@ -290,19 +304,10 @@ describe('ReadMediaFileTool', () => {
     expect(execution.approvalRule).toBe('ReadMediaFile(/workspace/sample.png)');
   });
 
-  it('reflects model capabilities in its description', () => {
-    expect(makeTool({}, capabilities({ image_in: true, video_in: true })).description).toContain(
-      'image and video files',
-    );
-    expect(makeTool({}, capabilities({ image_in: true, video_in: false })).description).toContain(
-      'Video files are not supported',
-    );
-    expect(makeTool({}, capabilities({ image_in: false, video_in: true })).description).toContain(
-      'Image files are not supported',
-    );
-    expect(makeTool({}, capabilities({ image_in: false, video_in: false })).description).toContain(
-      'does not support image or video input',
-    );
+  it('describes media support without model capability claims', () => {
+    const description = makeTool({}).description;
+    expect(description).toContain('image and video files');
+    expect(description).not.toContain('current model');
   });
 
   it('rejects empty paths', async () => {
@@ -344,10 +349,8 @@ describe('ReadMediaFileTool', () => {
     const parts = outputParts(result);
     expect(parts).toHaveLength(3);
     expect(parts[0]).toEqual({ type: 'text', text: '<image path="/workspace/sample.png">' });
-    expect(parts[1]).toMatchObject({
-      type: 'image_url',
-      imageUrl: { url: expect.stringContaining('data:image/png;base64,') },
-    });
+    expect(parts[1]?.type).toBe('image_url');
+    expect(mediaUrl(parts[1])).toContain('kimi-file://');
     expect(parts[2]).toEqual({ type: 'text', text: '</image>' });
   });
 
@@ -357,22 +360,23 @@ describe('ReadMediaFileTool', () => {
     );
     expect(sniffImageDimensions(big)).toEqual({ width: 2200, height: 2200 });
 
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-    });
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png' },
+    );
 
     const systemText = noteText(result);
     expect(systemText).toContain('2200x2200');
     expect(systemText).toContain(`${String(big.length)} bytes`);
     expect(systemText).toMatch(/The attached image was downsampled to 2000x2000/);
-    expect(systemText).toMatch(/fine detail/i);
-    expect(systemText).toContain('region');
+    expect(systemText).toMatch(/fine detail may be lost/i);
+    expect(systemText).not.toContain('region');
+    expect(systemText).not.toContain('ReadMediaFile');
 
-    const parts = outputParts(result);
-    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(url);
-    expect(match).not.toBeNull();
-    const dims = sniffImageDimensions(Buffer.from(match![2]!, 'base64'));
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toMatch(/^image\//);
+    const dims = sniffImageDimensions(Buffer.from(stored!.bytes));
     expect(Math.max(dims!.width, dims!.height)).toBeLessThanOrEqual(2000);
   });
 
@@ -390,7 +394,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -406,7 +410,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -414,7 +418,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(runtimeFor(fs), WORKSPACE, capabilities());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, { path: '/workspace/huge.png' });
 
@@ -424,7 +428,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -435,7 +439,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/large.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(runtimeFor(fs), WORKSPACE, capabilities());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, { path: '/workspace/large.png' });
 
@@ -448,7 +452,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(runtimeFor(fs), WORKSPACE, capabilities());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -461,7 +465,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -484,15 +488,13 @@ describe('ReadMediaFileTool', () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),
     );
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-      region: { x: 100, y: 50, width: 400, height: 300 },
-    });
-    const parts = outputParts(result);
-    const url = (parts[1] as { imageUrl: { url: string } }).imageUrl.url;
-    const match = /^data:(image\/[a-z]+);base64,(.+)$/.exec(url);
-    expect(match).not.toBeNull();
-    expect(sniffImageDimensions(Buffer.from(match![2]!, 'base64'))).toEqual({
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', region: { x: 100, y: 50, width: 400, height: 300 } },
+    );
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(sniffImageDimensions(Buffer.from(stored!.bytes))).toEqual({
       width: 400,
       height: 300,
     });
@@ -519,22 +521,47 @@ describe('ReadMediaFileTool', () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 1050, color: 0x3366ccff }).getBuffer('image/png'),
     );
-    const result = await execute(makeTool({ '/workspace/big.png': { data: big } }), {
-      path: '/workspace/big.png',
-      full_resolution: true,
-    });
-
-    const parts = outputParts(result);
-    expect((parts[1] as { imageUrl: { url: string } }).imageUrl.url).toBe(
-      `data:image/png;base64,${big.toString('base64')}`,
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/big.png': { data: big } }, undefined, store),
+      { path: '/workspace/big.png', full_resolution: true },
     );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes)).toEqual(big);
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('returns the existing full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the read byte budget without compressing it', async () => {
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/screenshot.png': { data } }, undefined, store),
+      { path: '/workspace/screenshot.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+    expect(noteText(result)).toMatch(/native resolution/);
+  });
+
+  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/huge.png': { data } }, undefined, store),
+      { path: '/workspace/huge.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+  });
+
+  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
-    const tool = new ReadMediaFileTool(runtimeFor(fs), WORKSPACE, capabilities());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -555,7 +582,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(runtimeFor(fs), WORKSPACE, capabilities());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -568,7 +595,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -634,8 +661,6 @@ describe('ReadMediaFileTool', () => {
     );
     const tool = makeTool(
       { '/workspace/big.png': { data: big } },
-      capabilities(),
-      undefined,
       recordingTelemetry(records),
     );
 
@@ -655,19 +680,16 @@ describe('ReadMediaFileTool', () => {
     expect(records[1]!.properties?.['ok']).toBe(true);
   });
 
-  it('errors when reading an image without image input capability', async () => {
+  it('puts an image without checking model capabilities during execution', async () => {
     const result = await execute(
-      makeTool(
-        { '/workspace/sample.png': { data: pngBuffer() } },
-        capabilities({ image_in: false, video_in: true }),
-      ),
+      makeTool({ '/workspace/sample.png': { data: pngBuffer() } }),
       { path: '/workspace/sample.png' },
     );
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('does not support image input');
+    expect(result.isError).not.toBe(true);
+    expect(mediaUrl(outputParts(result)[1])).toContain('kimi-file://');
   });
 
-  it('wraps a video as a data URL when no uploader is provided', async () => {
+  it('wraps a video as a kimi-file reference', async () => {
     const result = await execute(makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }), {
       path: '/workspace/clip.mp4',
     });
@@ -679,10 +701,8 @@ describe('ReadMediaFileTool', () => {
     const parts = outputParts(result);
     expect(parts).toHaveLength(3);
     expect(parts[0]).toEqual({ type: 'text', text: '<video path="/workspace/clip.mp4">' });
-    expect(parts[1]).toMatchObject({
-      type: 'video_url',
-      videoUrl: { url: expect.stringContaining('data:video/mp4;base64,') },
-    });
+    expect(parts[1]?.type).toBe('video_url');
+    expect(mediaUrl(parts[1])).toContain('kimi-file://');
     expect(parts[2]).toEqual({ type: 'text', text: '</video>' });
   });
 
@@ -703,91 +723,148 @@ describe('ReadMediaFileTool', () => {
     expect(withFullResolution.output).toMatch(/image files/i);
   });
 
-  it('uses the video uploader when provided', async () => {
-    const uploadResult = {
-      type: 'video_url' as const,
-      videoUrl: { url: 'https://example.com/uploaded.mp4' },
+  it('stores a video as a kimi-file part without uploading during execution', async () => {
+    const store = testMediaStore();
+    const put = vi.spyOn(store, 'put');
+    const result = await execute(
+      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, undefined, store),
+      { path: '/workspace/clip.mp4' },
+    );
+
+    const parts = outputParts(result);
+    expect(put).toHaveBeenCalledOnce();
+    expect(mediaUrl(parts[1])).toMatch(/^kimi-file:\/\//);
+    expect(put.mock.calls[0]?.[0]).toMatchObject({ mimeType: 'video/mp4', filename: 'clip.mp4' });
+  });
+
+  it('passes the execution abort signal to media storage', async () => {
+    const controller = new AbortController();
+    const store = testMediaStore();
+    const put = vi.spyOn(store, 'put').mockImplementation(async (input) =>
+      new Promise<string>((_resolve, reject) => {
+        input.signal?.addEventListener('abort', () => {
+          reject(new Error('storage cancelled'));
+        }, { once: true });
+      }),
+    );
+    const tool = makeTool(
+      { '/workspace/clip.mp4': { data: mp4Buffer() } },
+      undefined,
+      store,
+    );
+    const execution = await tool.resolveExecution({ path: '/workspace/clip.mp4' });
+    if (!('execute' in execution)) throw new Error('Expected an executable tool call');
+
+    const pending = execution.execute({ turnId: 1, toolCallId: 'call_media', signal: controller.signal });
+    await vi.waitFor(() => {
+      expect(put).toHaveBeenCalledOnce();
+    });
+    controller.abort();
+
+    expect(put.mock.calls[0]?.[0].signal).toBe(controller.signal);
+    await expect(pending).rejects.toThrow('storage cancelled');
+  });
+
+  it('reads stored video bytes and metadata for deferred resolution', async () => {
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, undefined, store),
+      { path: '/workspace/clip.mp4' },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toBe('video/mp4');
+    expect(stored?.filename).toBe('clip.mp4');
+    expect(Buffer.from(stored!.bytes)).toEqual(mp4Buffer());
+  });
+
+  it('does not perform an auth-bearing upload during execution', async () => {
+    const result = await execute(makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }), {
+      path: '/workspace/clip.mp4',
+    });
+
+    expect(result.isError).not.toBe(true);
+    expect(mediaUrl(outputParts(result)[1])).toMatch(/^kimi-file:\/\//);
+  });
+
+  it('defers video upload and video_upload telemetry to the next LLM request', async () => {
+    const records: TelemetryRecord[] = [];
+    const telemetry = recordingTelemetry(records);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, telemetry, store),
+      { path: '/workspace/clip.mp4' },
+    );
+    expect(records.filter((record) => record.event === 'video_upload')).toEqual([]);
+
+    const upload = vi.fn(async () => ({ url: 'ms://prov-1', id: 'prov-1' }));
+    const files: LlmFiles = { kinds: new Set(['video']), upload };
+    const model: Model = {
+      id: 'm',
+      aliases: [],
+      protocol: 'openai',
+      spec: {
+        provider: 'kimi',
+        name: 'stub',
+        capability: capabilities(),
+        thinking: { alwaysThinking: false },
+        maxContextSize: 1000,
+      },
+      endpoint: { baseUrl: 'https://example.test', headers: {} },
+      providerName: 'p',
+      providerType: 'kimi',
     };
-    const videoUploader = vi.fn<VideoUploader>().mockResolvedValue(uploadResult);
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    const parts = outputParts(result);
-    expect(videoUploader).toHaveBeenCalledOnce();
-    expect(videoUploader).toHaveBeenCalledWith(
-      expect.objectContaining({ mimeType: 'video/mp4', filename: 'clip.mp4' }),
-    );
-    expect(parts[1]).toEqual(uploadResult);
-  });
-
-  it('falls back to an inline base64 video part when the upload fails', async () => {
-    const videoUploader = vi.fn<VideoUploader>().mockRejectedValue(new Error('404 route not found'));
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).not.toBe(true);
-    const parts = outputParts(result);
-    expect(videoUploader).toHaveBeenCalledOnce();
-    expect(parts[1]).toEqual({
-      type: 'video_url',
-      videoUrl: { url: `data:video/mp4;base64,${mp4Buffer().toString('base64')}` },
-    });
-  });
-
-  it('surfaces auth rejections from the upload channel instead of falling back', async () => {
-    const videoUploader = vi
-      .fn<VideoUploader>()
-      .mockRejectedValue(Object.assign(new Error('401 Unauthorized'), { statusCode: 401 }));
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('401 Unauthorized');
-  });
-
-  it('surfaces the by-design no-hook error instead of falling back to inline', async () => {
-    const videoUploader = vi
-      .fn<VideoUploader>()
-      .mockRejectedValue(
-        new VideoUploadUnsupportedError(
-          'Model "stub" (protocol=openai) does not support video upload',
-        ),
-      );
-    const result = await execute(
-      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, capabilities(), videoUploader),
-      { path: '/workspace/clip.mp4' },
-    );
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('does not support video upload');
-  });
-
-  it('falls back to inline for a no-hook provider whose wire carries video', async () => {
-    const videoUploader = vi
-      .fn<VideoUploader>()
-      .mockRejectedValue(
-        new VideoUploadUnsupportedError(
-          'Model "gemini-stub" (protocol=google-genai) does not support video upload',
-        ),
-      );
-    const result = await execute(
-      makeTool(
-        { '/workspace/clip.mp4': { data: mp4Buffer() } },
-        capabilities(),
-        videoUploader,
-        undefined,
-        true,
+    const resolver = new AgentMediaResolverService(
+      {} as IFileService,
+      { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+      telemetry,
+      new AgentStateService(),
+      store,
+      { dispatch: async () => {} } as unknown as IEventDispatcher,
+      makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      {
+        _serviceBrand: undefined,
+        current: { environmentId: LOCAL_ENVIRONMENT_ID },
+        onDidChange: Event.None,
+        bind: () => {
+          throw new Error('unused');
+        },
+        rebindLocalWorkDir: async () => {
+          throw new Error('unused');
+        },
+      } as IAgentEnvironmentBindingService,
+      new AgentBlobServiceImpl(
+        { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+        makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
       ),
+    );
+    const resolved = await resolver.resolve(
+      [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],
+      new ProviderCatalogService().createRequester(model).with({ endpoint: { files } }).request({ content: { messages: [] } }),
+    );
+
+    expect(upload).toHaveBeenCalledOnce();
+    expect(resolved[0]?.content[1]).toEqual({
+      type: 'video_url',
+      videoUrl: { url: 'ms://prov-1', id: 'prov-1' },
+    });
+    expect(records.filter((record) => record.event === 'video_upload')).toEqual([
+      expect.objectContaining({
+        event: 'video_upload',
+        properties: expect.objectContaining({ outcome: 'success' }),
+      }),
+    ]);
+  });
+
+  it('preserves video bytes for providers that inline on a later request', async () => {
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/clip.mp4': { data: mp4Buffer() } }, undefined, store),
       { path: '/workspace/clip.mp4' },
     );
-    expect(result.isError).not.toBe(true);
-    const parts = outputParts(result);
-    expect(parts[1]).toEqual({
-      type: 'video_url',
-      videoUrl: { url: `data:video/mp4;base64,${mp4Buffer().toString('base64')}` },
-    });
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes)).toEqual(mp4Buffer());
   });
 
   it('rejects empty files', async () => {
@@ -814,48 +891,50 @@ describe('registerMediaTools', () => {
   const fs = createTestFs({});
   const env = createTestEnv();
 
-  it('registers ReadMediaFile when the model supports image input', () => {
+  it('registers ReadMediaFile by default and unregisters on dispose', () => {
     const registry = new AgentToolRegistryService();
     const disposable = registerMediaTools(registry, {
-      runtime: runtimeFor(fs, env),
+      environment: environmentFor(fs, env),
       workspace: WORKSPACE,
-      capabilities: capabilities({ image_in: true, video_in: false }),
+      attachmentStore: testMediaStore(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     disposable.dispose();
     expect(registry.resolve('ReadMediaFile')).toBeUndefined();
   });
 
-  it('registers ReadMediaFile when the model supports video input', () => {
+  it('puts a video through the default-registered tool', async () => {
     const registry = new AgentToolRegistryService();
     registerMediaTools(registry, {
-      runtime: runtimeFor(fs, env),
+      environment: environmentFor(createTestFs({ '/workspace/clip.mp4': { data: mp4Buffer() } }), env),
       workspace: WORKSPACE,
-      capabilities: capabilities({ image_in: false, video_in: true }),
+      attachmentStore: testMediaStore(),
     });
-    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
+    const result = await execute(registry.resolve('ReadMediaFile') as ReadMediaFileTool, { path: '/workspace/clip.mp4' });
+    expect(result.isError).not.toBe(true);
+    expect(mediaUrl(outputParts(result)[1])).toContain('kimi-file://');
   });
 
-  it('does not register anything when the model lacks media capability', () => {
+  it('registers without requiring media capability metadata', () => {
     const registry = new AgentToolRegistryService();
     const disposable = registerMediaTools(registry, {
-      runtime: runtimeFor(fs, env),
+      environment: environmentFor(fs, env),
       workspace: WORKSPACE,
-      capabilities: capabilities({ image_in: false, video_in: false }),
+      attachmentStore: testMediaStore(),
     });
-    expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     expect(() => disposable.dispose()).not.toThrow();
   });
 
-  it('does not register when the runtime lacks filesystem availability', () => {
+  it('keeps attachment reads available when the environment lacks filesystem availability', () => {
     const registry = new AgentToolRegistryService();
-    const availableRuntime = runtimeFor(fs, env);
+    const availableEnvironment = environmentFor(fs, env);
     registerMediaTools(registry, {
-      runtime: { ...availableRuntime, isAvailable: () => false },
+      environment: { ...availableEnvironment, isAvailable: () => false },
       workspace: WORKSPACE,
-      capabilities: capabilities({ image_in: true, video_in: true }),
+      attachmentStore: testMediaStore(),
     });
-    expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
   });
 });
 
@@ -867,111 +946,103 @@ describe('AgentMediaToolsRegistrar', () => {
 
   function createRegistrarHarness(
     files: Record<string, FakeFile> = {},
-    providerTypes: Record<string, string> = {},
     attachmentStore?: ISessionMediaStore,
   ) {
     const registry = new AgentToolRegistryService();
     const eventBus = new EventBusService();
+    let runAfterRestore = (): void | Promise<void> => {};
+    const dispatcher = {
+      afterRestore: (_id: string, task: () => void | Promise<void>) => {
+        runAfterRestore = task;
+        return { dispose: () => {} };
+      },
+    } as unknown as IEventDispatcher;
     const agentContext = stubAgentContext('main', 1);
     eventBus.activateAgent(agentContext);
     const state: ProfileState = {
       alias: '',
       capabilities: capabilities({ image_in: false, video_in: false }),
     };
-    const profile = {
-      getModelCapabilities: () => state.capabilities,
-      getModel: () => state.alias,
-    } as unknown as IAgentProfileService;
-    const brokenAliases = new Set<string>();
-    const catalogModel = (id: string) => {
-      if (brokenAliases.has(id)) {
-        throw new Error(`Model "${id}" is not configured in config.toml.`);
-      }
-      return {
-        id,
-        name: id,
-        providerName: 'test',
-        protocol: 'openai',
-        providerType: providerTypes[id],
-      };
-    };
-    const modelCatalog = {
-      get: catalogModel,
-      getRequester: (id: string) => ({ model: catalogModel(id) }),
-    } as unknown as IModelCatalog;
     const workspaceCtx = {
       workDir: '/workspace',
       additionalDirs: [],
     } as unknown as ISessionWorkspaceContext;
-    const baseRuntime = runtimeFor(createTestFs(files));
-    const runtimeChanges = new Emitter<void>();
-    let runtimeAvailable = true;
-    const runtime: IAgentRuntimeService = {
+    const baseEnvironment = environmentFor(createTestFs(files));
+    const environmentChanges = new Emitter<void>();
+    let environmentAvailable = true;
+    const environment: IAgentEnvironmentService = {
       _serviceBrand: undefined,
-      onDidChange: runtimeChanges.event,
-      isAvailable: (required = []) => runtimeAvailable && baseRuntime.isAvailable(required),
+      onDidChange: environmentChanges.event,
+      isAvailable: (required = []) => environmentAvailable && baseEnvironment.isAvailable(required),
       inspect: () => {
-        if (!runtimeAvailable) throw new Error('runtime unavailable');
-        return baseRuntime.inspect();
+        if (!environmentAvailable) throw new Error('environment unavailable');
+        return baseEnvironment.inspect();
       },
-      acquire: (required = []) => baseRuntime.acquire(required),
+      acquire: (required = []) => baseEnvironment.acquire(required),
+      acquireWhenReady: async (required = []) => baseEnvironment.acquire(required),
+      workspaceRoots: () => ({ workDir: '/workspace', additionalDirs: [] }),
     };
     const registrar = new AgentMediaToolsRegistrar(
       registry,
-      profile,
-      modelCatalog,
       eventBus,
-      runtime,
+      dispatcher,
+      environment,
       workspaceCtx,
       recordingTelemetry([]),
       new AgentStateService(),
+      attachmentStore ?? testMediaStore(),
+      { _serviceBrand: undefined, merged: () => false },
+      stubFlag(),
       undefined,
-      attachmentStore,
     );
-    const bindModel = (alias: string, caps: ModelCapability): void => {
+    const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
       state.alias = alias;
-      state.capabilities = caps;
+      state.capabilities = caps ?? {};
       eventBus.publish(
         new AgentStatusUpdated({
           agentId: 'main',
           model: alias,
-          maxContextTokens: caps.max_context_tokens,
+          maxContextTokens: 0,
         }),
         agentContext,
       );
     };
-    const setRuntimeAvailable = (available: boolean): void => {
-      runtimeAvailable = available;
-      runtimeChanges.fire();
+    const setEnvironmentAvailable = (available: boolean): void => {
+      environmentAvailable = available;
+      environmentChanges.fire();
     };
-    const breakAlias = (alias: string): void => {
-      brokenAliases.add(alias);
-    };
-    const healAlias = (alias: string): void => {
-      brokenAliases.delete(alias);
-    };
-    return { registry, registrar, bindModel, setRuntimeAvailable, breakAlias, healAlias };
+    return { registry, registrar, state, runAfterRestore: () => runAfterRestore(), bindModel, setEnvironmentAvailable };
   }
 
-  it('registers nothing until a media-capable model binds, then registers ReadMediaFile', () => {
+  it('registers before model binding and keeps the same tool across model updates', () => {
     const { registry, bindModel } = createRegistrarHarness();
-    expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+    const first = registry.resolve('ReadMediaFile');
+    expect(first).toBeInstanceOf(ReadMediaFileTool);
 
     bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
-    const tool = registry.resolve('ReadMediaFile');
-    expect(tool).toBeInstanceOf(ReadMediaFileTool);
-    expect((tool as ReadMediaFileTool).description).toContain('Video files are not supported');
+    const second = registry.resolve('ReadMediaFile');
+    expect(second).toBe(first);
+    expect((second as ReadMediaFileTool).description).not.toContain('current model');
   });
 
-  it('hands the bound model provider type to ReadMediaFile', async () => {
+  it('keeps ReadMediaFile registered after a silent profile restore', async () => {
+    const { registry, state, runAfterRestore } = createRegistrarHarness();
+    state.alias = 'vision-model';
+    state.capabilities = capabilities({ image_in: true, video_in: false });
+    const first = registry.resolve('ReadMediaFile');
+    expect(first).toBeInstanceOf(ReadMediaFileTool);
+
+    await runAfterRestore();
+
+    expect(registry.resolve('ReadMediaFile')).toBe(first);
+  });
+
+  it('puts HEIC independently of the bound provider', async () => {
     const heic = Buffer.from([
       0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00,
       0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00,
     ]);
-    const { registry, bindModel } = createRegistrarHarness(
-      { '/workspace/photo.heic': { data: heic } },
-      { 'kimi-vision': 'kimi' },
-    );
+    const { registry, bindModel } = createRegistrarHarness({ '/workspace/photo.heic': { data: heic } });
     const readWith = async (alias: string) => {
       bindModel(alias, capabilities({ image_in: true, video_in: false }));
       const tool = registry.resolve('ReadMediaFile') as ReadMediaFileTool;
@@ -979,52 +1050,41 @@ describe('AgentMediaToolsRegistrar', () => {
     };
 
     expect((await readWith('kimi-vision')).isError).toBeFalsy();
-    expect((await readWith('other-vision')).isError).toBe(true);
+    expect((await readWith('other-vision')).isError).toBeFalsy();
   });
 
-  it('rebuilds ReadMediaFile when a reload changes the provider type behind the same alias', async () => {
-    const heic = Buffer.from([
-      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00,
-      0x68, 0x65, 0x69, 0x63, 0x00, 0x00, 0x00, 0x00,
-    ]);
-    const providerTypes: Record<string, string> = {};
-    const { registry, bindModel } = createRegistrarHarness(
-      { '/workspace/photo.heic': { data: heic } },
-      providerTypes,
-    );
-    const read = async () => {
-      bindModel('vision', capabilities({ image_in: true, video_in: false }));
-      const tool = registry.resolve('ReadMediaFile') as ReadMediaFileTool;
-      return execute(tool, { path: '/workspace/photo.heic' });
-    };
+  it('keeps the same ReadMediaFile instance when the model alias changes', () => {
+    const { registry, bindModel } = createRegistrarHarness();
+    bindModel('vision', capabilities({ image_in: true, video_in: false }));
+    const first = registry.resolve('ReadMediaFile');
 
-    expect((await read()).isError).toBe(true);
-    providerTypes['vision'] = 'kimi';
-    expect((await read()).isError).toBeFalsy();
+    bindModel('other-vision', capabilities({ image_in: true, video_in: false }));
+    expect(registry.resolve('ReadMediaFile')).toBe(first);
   });
 
-  it('drops the tool when the model loses media input', () => {
+  it('keeps the tool registered when the model loses media input', () => {
     const { registry, bindModel } = createRegistrarHarness();
     bindModel('vision-model', capabilities({ image_in: true, video_in: true }));
-    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
+    const first = registry.resolve('ReadMediaFile');
+    expect(first).toBeInstanceOf(ReadMediaFileTool);
 
     bindModel('text-model', capabilities({ image_in: false, video_in: false }));
-    expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+    expect(registry.resolve('ReadMediaFile')).toBe(first);
   });
 
-  it('combines model media support with runtime filesystem availability', () => {
-    const { registry, bindModel, setRuntimeAvailable } = createRegistrarHarness();
+  it('keeps attachment reads available across environment filesystem changes', () => {
+    const { registry, bindModel, setEnvironmentAvailable } = createRegistrarHarness();
     bindModel('vision-model', capabilities({ image_in: true, video_in: true }));
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
 
-    setRuntimeAvailable(false);
-    expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+    setEnvironmentAvailable(false);
+    expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
 
-    setRuntimeAvailable(true);
+    setEnvironmentAvailable(true);
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
   });
 
-  it('keeps session-image reads available while the workspace runtime is unavailable', async () => {
+  it.each([undefined, { x: 0, y: 0, width: 16, height: 16 }])('keeps session-image reads available while the workspace environment is unavailable (region=%j)', async (region) => {
     const storage = new InMemoryStorageService();
     const store = new SessionMediaStoreService(makeSessionContext({
       sessionId: 'session', workspaceId: 'workspace', cwd: '/workspace',
@@ -1032,27 +1092,25 @@ describe('AgentMediaToolsRegistrar', () => {
     }), storage, new JsonAtomicDocumentStore(storage));
     const bytes = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
     await store.materialize({ fileId: 'f_picture', name: 'picture.png', mimeType: 'image/png', size: bytes.length, stream: () => Readable.from([bytes]) });
-    const { registry, bindModel, setRuntimeAvailable } = createRegistrarHarness({}, {}, store);
+    const { registry, bindModel, setEnvironmentAvailable } = createRegistrarHarness({}, store);
     bindModel('vision-model', capabilities({ image_in: true, video_in: false }));
-    setRuntimeAvailable(false);
+    setEnvironmentAvailable(false);
     const tool = registry.resolve('ReadMediaFile');
     expect(tool).toBeDefined();
-    const execution = await tool!.resolveExecution({ path: 'kimi-file://f_picture' });
+    const execution = await tool!.resolveExecution({ path: 'kimi-file://f_picture', region });
     if (execution.isError === true) throw new Error('expected runnable attachment read');
     const result = await execution.execute({ turnId: 1, toolCallId: 'image', signal: new AbortController().signal });
     expect(result.isError).not.toBe(true);
     expect(outputParts(result).some((part) => part.type === 'image_url')).toBe(true);
   });
 
-  it('swaps the tool instance when the model alias changes', () => {
+  it('keeps the same tool instance across media capability changes', () => {
     const { registry, bindModel } = createRegistrarHarness();
     bindModel('vision-a', capabilities({ image_in: true, video_in: true }));
     const first = registry.resolve('ReadMediaFile');
 
-    bindModel('vision-b', capabilities({ image_in: true, video_in: true }));
-    const second = registry.resolve('ReadMediaFile');
-    expect(second).toBeInstanceOf(ReadMediaFileTool);
-    expect(second).not.toBe(first);
+    bindModel('text-only', capabilities({ image_in: false, video_in: false }));
+    expect(registry.resolve('ReadMediaFile')).toBe(first);
   });
 
   it('keeps the same instance across unrelated status updates', () => {
@@ -1064,23 +1122,14 @@ describe('AgentMediaToolsRegistrar', () => {
     expect(registry.resolve('ReadMediaFile')).toBe(first);
   });
 
-  it('survives an unconfigured bound alias and recovers when it resolves again', () => {
-    const unexpected: unknown[] = [];
-    setUnexpectedErrorHandler((err) => unexpected.push(err));
-    try {
-      const { registry, bindModel, breakAlias, healAlias } = createRegistrarHarness();
-      breakAlias('stale-model');
-      bindModel('stale-model', UNKNOWN_CAPABILITY);
-      expect(unexpected).toHaveLength(0);
-      expect(registry.resolve('ReadMediaFile')).toBeUndefined();
+  it('stays registered for unknown model capabilities', () => {
+    const { registry, bindModel } = createRegistrarHarness();
+    bindModel('unconfigured-model', undefined);
+    const first = registry.resolve('ReadMediaFile');
+    expect(first).toBeInstanceOf(ReadMediaFileTool);
 
-      healAlias('stale-model');
-      bindModel('stale-model', capabilities({ image_in: true, video_in: true }));
-      expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
-      expect(unexpected).toHaveLength(0);
-    } finally {
-      resetUnexpectedErrorHandler();
-    }
+    bindModel('vision-model', capabilities({ image_in: true, video_in: true }));
+    expect(registry.resolve('ReadMediaFile')).toBe(first);
   });
 
   it('unregisters on dispose', () => {
@@ -1102,13 +1151,13 @@ describe('createVideoUploader', () => {
   };
   const input = { data: new Uint8Array(2048), mimeType: 'video/mp4', filename: 'clip.mp4' };
 
-  function modelWith(uploadVideo: ModelRequester['uploadVideo']): Pick<ModelRequester, 'uploadVideo'> {
-    return { uploadVideo } as Pick<ModelRequester, 'uploadVideo'>;
+  function modelWith(uploadVideo: VideoUploader | undefined): VideoUploader | undefined {
+    return uploadVideo;
   }
 
   it('returns undefined when the model does not support video upload', () => {
     expect(createVideoUploader(undefined)).toBeUndefined();
-    expect(createVideoUploader({} as Pick<ModelRequester, 'uploadVideo'>)).toBeUndefined();
+    expect(createVideoUploader(undefined)).toBeUndefined();
   });
 
   it('binds uploadVideo without telemetry', async () => {
@@ -1174,16 +1223,16 @@ describe('createVideoUploader', () => {
     ]);
   }
 
-  it('refuses HEIC with a conversion command for the execution environment', async () => {
-    const result = await execute(makeTool({ '/workspace/photo.heic': { data: heicBytes() } }), {
+  it('puts HEIC for format negotiation during resolution', async () => {
+    const store = testMediaStore();
+    const result = await execute(makeTool({ '/workspace/photo.heic': { data: heicBytes() } }, undefined, store), {
       path: '/workspace/photo.heic',
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('image/heic');
-    expect(result.output).toContain('Convert it to JPEG first');
-    expect(result.output).toContain('/workspace/photo.jpg');
-    expect(result.output).toMatch(/sips -s format jpeg|heif-convert|magick/);
+    expect(result.isError).toBeFalsy();
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toBe('image/heic');
+    expect(Buffer.from(stored!.bytes)).toEqual(heicBytes());
   });
 
   function ftypBytes(brand: string): Buffer {
@@ -1195,68 +1244,69 @@ describe('createVideoUploader', () => {
     return buf;
   }
 
-  it('refuses every format outside the provider-accepted set, not just HEIC', async () => {
-    const result = await execute(makeTool({ '/workspace/photo.avif': { data: ftypBytes('avif') } }), {
+  it('puts AVIF without consulting a provider-accepted set during execution', async () => {
+    const store = testMediaStore();
+    const result = await execute(makeTool({ '/workspace/photo.avif': { data: ftypBytes('avif') } }, undefined, store), {
       path: '/workspace/photo.avif',
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('image/avif');
-    expect(result.output).toContain('Convert it to JPEG first');
-    expect(result.output).toContain('/workspace/photo.jpg');
-    expect(result.output).toMatch(/sips -s format jpeg|magick/);
-    expect(result.output).not.toContain('heif-convert');
+    expect(result.isError).toBeFalsy();
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toBe('image/avif');
   });
 
-  function kimiTool(files: Record<string, FakeFile>): ReadMediaFileTool {
-    return makeTool(files, capabilities(), undefined, undefined, undefined, 'kimi');
+  function mediaTool(
+    files: Record<string, FakeFile>,
+    store: ISessionMediaStore = testMediaStore(),
+  ): ReadMediaFileTool {
+    return makeTool(files, undefined, store);
   }
 
-  it('sends HEIC untouched when the provider is kimi', async () => {
-    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heicBytes() } }), {
+  it('stores HEIC untouched during execution', async () => {
+    const store = testMediaStore();
+    const result = await execute(mediaTool({ '/workspace/photo.heic': { data: heicBytes() } }, store), {
       path: '/workspace/photo.heic',
     });
 
     expect(result.isError).toBeFalsy();
-    const parts = outputParts(result);
-    expect(parts[1]).toEqual({
-      type: 'image_url',
-      imageUrl: { url: `data:image/heic;base64,${heicBytes().toString('base64')}` },
-    });
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toBe('image/heic');
+    expect(Buffer.from(stored!.bytes)).toEqual(heicBytes());
     expect(noteText(result)).toContain('Mime type: image/heic.');
   });
 
-  it('passes a HEIC above the read budget through inline up to the kimi limit', async () => {
+  it('preserves a HEIC above the read budget for deferred inline resolution', async () => {
     const heic = Buffer.concat([heicBytes(), Buffer.alloc(4 * 1024 * 1024, 1)]);
-    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heic } }), {
+    const store = testMediaStore();
+    const result = await execute(mediaTool({ '/workspace/photo.heic': { data: heic } }, store), {
       path: '/workspace/photo.heic',
     });
 
     expect(result.isError).toBeFalsy();
-    const url = (outputParts(result)[1] as { imageUrl: { url: string } }).imageUrl.url;
-    expect(url).toBe(`data:image/heic;base64,${heic.toString('base64')}`);
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored!.bytes.byteLength).toBe(heic.byteLength);
+    expect(Buffer.compare(Buffer.from(stored!.bytes), heic)).toBe(0);
   });
 
-  it('refuses a HEIC above the kimi inline limit with a conversion command', async () => {
+  it('preserves a HEIC above the former provider inline budget', async () => {
     const heic = Buffer.concat([heicBytes(), Buffer.alloc(5 * 1024 * 1024, 1)]);
-    const result = await execute(kimiTool({ '/workspace/photo.heic': { data: heic } }), {
+    const store = testMediaStore();
+    const result = await execute(mediaTool({ '/workspace/photo.heic': { data: heic } }, store), {
       path: '/workspace/photo.heic',
     });
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('image/heic');
-    expect(result.output).toContain(String(5 * 1024 * 1024));
-    expect(result.output).not.toContain('does not accept');
-    expect(result.output).toContain('/workspace/photo.jpg');
-    expect(result.output).toMatch(/sips -s format jpeg|heif-convert|magick/);
+    expect(result.isError).toBeFalsy();
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored!.bytes.byteLength).toBe(heic.byteLength);
+    expect(Buffer.compare(Buffer.from(stored!.bytes), heic)).toBe(0);
   });
 
-  it('still refuses formats outside the kimi set with conversion guidance', async () => {
-    const tool = kimiTool({ '/workspace/photo.avif': { data: ftypBytes('avif') } });
-    const result = await execute(tool, { path: '/workspace/photo.avif' });
+  it('puts AVIF for capability and format handling during resolution', async () => {
+    const result = await execute(mediaTool({ '/workspace/photo.avif': { data: ftypBytes('avif') } }), {
+      path: '/workspace/photo.avif',
+    });
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('image/avif');
-    expect(result.output).toContain('Convert it to JPEG first');
+    expect(result.isError).toBeFalsy();
+    expect(mediaUrl(outputParts(result)[1])).toContain('kimi-file://');
   });
 });

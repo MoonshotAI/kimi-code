@@ -1,5 +1,5 @@
 import {
-  flushSync,
+  getDefaultTelemetryClient,
   getSink,
   setContext,
   setEnabled,
@@ -18,12 +18,6 @@ export function setTelemetryContext(patch: TelemetryContextIds): void {
   setContext(patch);
 }
 
-/**
- * Reconcile the attached sink's model after the real session model is known
- * (e.g. a resumed session whose stored model differs from the configured
- * default). Applies to events accepted after the call; a no-op when undefined
- * or when no sink is attached (telemetry disabled or not yet initialized).
- */
 export function setTelemetryModel(model: string | undefined): void {
   if (model === undefined) return;
   getSink()?.setModel(model);
@@ -37,14 +31,22 @@ export function withTelemetryContext(patch: TelemetryContextIds): TelemetryClien
   return withContext(patch);
 }
 
-export function flushTelemetrySync(): void {
-  flushSync();
+export async function flushTelemetry(
+  options: { readonly timeoutMs?: number } = {},
+): Promise<void> {
+  try {
+    await getDefaultTelemetryClient().flush(
+      options.timeoutMs === undefined ? undefined : AbortSignal.timeout(options.timeoutMs),
+    );
+  } catch {}
 }
 
 export async function shutdownTelemetry(
   options: { readonly timeoutMs?: number } = {},
 ): Promise<void> {
-  await shutdown(options);
+  try {
+    await shutdown(options);
+  } catch {}
 }
 
 export { initializeTelemetry, isTelemetryDisabledByEnv, shouldEnableTelemetry } from './bootstrap';
@@ -52,8 +54,6 @@ export type { TelemetryBootstrapOptions } from './bootstrap';
 
 export { installCrashHandlers, setCrashPhase } from './crash';
 export type { CrashPhase } from './crash';
-
-export { normalizeRemote } from './remote';
 
 export type { TelemetryPrimitive, TelemetryProperties } from './types';
 export type { TelemetryClient, TelemetryContextIds } from './client';

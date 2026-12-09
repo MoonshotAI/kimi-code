@@ -2,6 +2,7 @@ import { getDefaultTelemetryClient } from './client';
 import { EventSink } from './sink';
 import { SystemMetricsCollector } from './systemMetrics';
 import { AsyncTransport } from './transport';
+import type { TelemetryRegion, TelemetryRegionResolution } from './types';
 
 export const TELEMETRY_DISABLE_ENV = 'KIMI_DISABLE_TELEMETRY';
 
@@ -20,19 +21,12 @@ export interface TelemetryBootstrapOptions {
   readonly buildSha?: string;
   readonly terminal?: string;
   readonly locale?: string;
+  readonly region?: TelemetryRegion;
+  readonly regionSource?: string;
+  readonly resolveRegion?: () => TelemetryRegionResolution;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
-  /**
-   * Invoked when a tracked property is dropped for not being a primitive.
-   * Telemetry stays silent by default; hosts wire this to their logger.
-   */
   readonly onUnexpectedError?: (error: Error) => void;
-  /**
-   * Region-aware endpoint derived by the composition root (this package stays
-   * dependency-free and keeps the cn default in `TELEMETRY_ENDPOINT`). A
-   * resolver is invoked per flush so an in-process region switch takes effect
-   * without re-initialization.
-   */
-  readonly endpoint?: string | (() => string);
+  readonly endpoint?: string | (() => string | undefined);
 }
 
 export function isTelemetryDisabledByEnv(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -69,6 +63,7 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   });
   const sink = new EventSink({
     transport,
+    resolveRegion: options.resolveRegion,
     context: {
       appName: options.appName,
       version: options.version,
@@ -77,6 +72,8 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
       buildSha: options.buildSha,
       terminal: options.terminal,
       locale: options.locale,
+      region: options.region,
+      regionSource: options.regionSource,
     },
   });
 

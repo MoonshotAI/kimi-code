@@ -157,7 +157,6 @@ export class TelemetryClient {
     const timer = setTimeout(() => {
       controller.abort();
     }, options.timeoutMs);
-    timer.unref?.();
     try {
       await sink.flush(controller.signal);
     } catch {
@@ -269,10 +268,6 @@ export function withContext(input: TelemetryContextIds): TelemetryClient {
 
 export function getSink(): EventSink | null {
   return defaultClient.getSink();
-}
-
-export function flushSync(): void {
-  defaultClient.flushSync();
 }
 
 export async function shutdown(options: TelemetryShutdownOptions = {}): Promise<void> {
