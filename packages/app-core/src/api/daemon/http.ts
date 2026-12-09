@@ -133,6 +133,7 @@ async function readResponsePreview(response: Response): Promise<string | undefin
 async function readStreamChunksWithLimit(
   body: ReadableStream<Uint8Array>,
   limit: number,
+  awaitCancel: boolean,
 ): Promise<{ chunks: Uint8Array<ArrayBuffer>[]; size: number }> {
   const reader = body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
@@ -149,7 +150,8 @@ async function readStreamChunksWithLimit(
     }
     return { chunks, size };
   } finally {
-    await reader.cancel().catch(() => {});
+    if (awaitCancel) await reader.cancel().catch(() => {});
+    else void reader.cancel().catch(() => {});
     reader.releaseLock();
   }
 }
@@ -157,7 +159,7 @@ async function readStreamChunksWithLimit(
 async function readJsonWithLimit(response: Response): Promise<unknown> {
   if (response.body === null) return undefined;
   try {
-    const { chunks, size } = await readStreamChunksWithLimit(response.body, ERROR_ENVELOPE_MAX_BYTES);
+    const { chunks, size } = await readStreamChunksWithLimit(response.body, ERROR_ENVELOPE_MAX_BYTES, false);
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) {
@@ -296,7 +298,7 @@ export class DaemonHttpClient {
         msg: '',
       });
       if (limit !== undefined && response.body !== null) {
-        const { chunks } = await readStreamChunksWithLimit(response.body, limit);
+        const { chunks } = await readStreamChunksWithLimit(response.body, limit, true);
         return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
       }
       return response.blob();

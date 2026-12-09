@@ -430,6 +430,30 @@ describe('DaemonHttpClient.getBlob maxBytes', () => {
     ).rejects.toMatchObject({ name: 'FileTooLargeError', limit: 10 });
     expect(cancelled).toBe(true);
   });
+
+  it('downloads a chunked JSON body larger than the error-envelope preview limit without stalling', async () => {
+    const chunkSize = 16 * 1024;
+    const chunkCount = 10;
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= chunkCount) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(chunkSize).fill(0x61));
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(stream, { status: 200, headers: { 'content-type': 'application/json' } })),
+    );
+    const client = makeClient({});
+
+    const blob = await client.getBlob('/fs:content', { path: '/large.json' });
+    expect(blob.size).toBe(chunkSize * chunkCount);
+  });
 });
 
 describe('DaemonHttpClient.getBlob error envelopes', () => {
