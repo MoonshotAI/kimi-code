@@ -136,9 +136,9 @@ describe('composer link tooltip', () => {
 
     move(pill, 20, 20);
     await vi.runOnlyPendingTimersAsync();
-    const editBtn = [...document.querySelectorAll<HTMLButtonElement>('.mention-tip-link button')]
-      .find((btn) => btn.textContent?.trim() === 'Edit link');
-    expect(editBtn).toBeDefined();
+    expect(document.querySelector('.mention-tip')?.classList.contains('mention-tip--card')).toBe(true);
+    const editBtn = document.querySelector<HTMLButtonElement>('.link-card .link-card-edit');
+    expect(editBtn?.textContent).toBe('Edit link');
     editBtn!.click();
     expect(openLinkEdit).toHaveBeenCalledWith(
       { href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat' },
@@ -166,10 +166,9 @@ describe('composer link tooltip', () => {
 
     move(pill, 20, 20);
     await vi.runOnlyPendingTimersAsync();
-    const card = document.querySelector<HTMLElement>('.mention-tip-link');
-    expect(card?.textContent).toContain('Text:');
-    expect(card?.textContent).toContain('#5501 Add link pills');
-    expect(card?.textContent).toContain('https://github.com/example-org/example-repo/pull/5501');
+    const values = [...document.querySelectorAll<HTMLElement>('.link-card .link-card-value')].map((el) => el.textContent);
+    expect([...document.querySelectorAll('.link-card .link-card-key')].map((el) => el.textContent)).toEqual(['Text:', 'URL:']);
+    expect(values).toEqual(['#5501 Add link pills', 'https://github.com/example-org/example-repo/pull/5501']);
 
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     editor.dispatchEvent(enter);
@@ -189,8 +188,9 @@ describe('composer link tooltip', () => {
 
     move(pill, 20, 20);
     await vi.runOnlyPendingTimersAsync();
-    expect(document.querySelector('.mention-tip-link')).not.toBeNull();
-    expect(document.querySelector('.mention-tip-media-open')).toBeNull();
+    expect(document.querySelector('.link-card')).not.toBeNull();
+    expect(document.querySelector('.link-card-edit')).toBeNull();
+    expect(document.querySelectorAll('.link-card-icon')).toHaveLength(1);
   });
 });
 

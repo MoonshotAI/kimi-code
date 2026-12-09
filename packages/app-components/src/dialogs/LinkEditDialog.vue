@@ -57,7 +57,6 @@ function onKeydown(event: KeyboardEvent): void {
   <Dialog
     :open="linkEditDialogState !== null"
     :title="t('composer.linkEditTitle')"
-    size="lg"
     panel-class="link-edit-dialog"
     :initial-focus="() => labelInput?.el ?? null"
     @update:open="onOpenChange"
@@ -121,5 +120,11 @@ function onKeydown(event: KeyboardEvent): void {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+</style>
+
+<style>
+.ui-dialog.link-edit-dialog {
+  width: min(520px, 100%);
 }
 </style>

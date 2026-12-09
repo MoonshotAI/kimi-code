@@ -446,7 +446,21 @@ export function buildPastedTextTooltip(
   return card;
 }
 
-export function buildLinkTooltip(
+function buildLinkCardButton(className: string, label: string, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    run(button);
+  });
+  return button;
+}
+
+export function buildLinkCard(
   attrs: LinkAttrs,
   opts: {
     textLabel?: string;
@@ -460,75 +474,52 @@ export function buildLinkTooltip(
   } = {},
 ): HTMLElement {
   const card = document.createElement('div');
-  card.className = 'mention-tip-link';
-  const row = (label: string | undefined, value: string, className: string): void => {
-    const line = document.createElement('div');
-    line.className = 'mention-tip-link-row';
-    if (label !== undefined && label !== '') {
-      const key = document.createElement('span');
-      key.className = 'mention-tip-link-key';
-      key.textContent = label;
-      line.append(key);
-    }
-    const val = document.createElement('span');
-    val.className = className;
-    val.textContent = value;
-    line.append(val);
-    card.append(line);
-  };
-  row(opts.textLabel, attrs.label, 'mention-tip-name');
-  row(opts.urlLabel, attrs.href, 'mention-tip-link-url');
+  card.className = 'link-card';
+  const rows = document.createElement('div');
+  rows.className = 'link-card-rows';
+  const textKey = document.createElement('span');
+  textKey.className = 'link-card-key';
+  textKey.textContent = opts.textLabel ?? 'Text:';
+  const textValue = document.createElement('span');
+  textValue.className = 'link-card-value';
+  textValue.textContent = attrs.label;
+  textValue.title = attrs.label;
+  const urlKey = document.createElement('span');
+  urlKey.className = 'link-card-key';
+  urlKey.textContent = opts.urlLabel ?? 'URL:';
+  const urlValue = buildLinkCardButton('link-card-value link-card-url', opts.openLabel ?? 'Open link', () => {
+    window.open(attrs.href, '_blank', 'noopener');
+  });
+  urlValue.textContent = attrs.href;
+  urlValue.title = attrs.href;
+  rows.append(textKey, textValue, urlKey, urlValue);
+  card.append(rows);
+
   const actions = document.createElement('div');
-  actions.className = 'mention-tip-media-actions';
-  if (opts.onRemove !== undefined) {
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.className = 'mention-tip-open';
-    remove.setAttribute('aria-label', opts.removeLabel ?? 'Remove link');
-    remove.title = opts.removeLabel ?? 'Remove link';
-    remove.innerHTML = iconSvg('close', 'sm');
-    const onRemove = opts.onRemove;
-    remove.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      onRemove();
-    });
-    actions.append(remove);
-  }
-  const copyLabel = opts.copyLabel ?? 'Copy link';
-  const copy = document.createElement('button');
-  copy.type = 'button';
-  copy.className = 'mention-tip-open';
-  copy.setAttribute('aria-label', copyLabel);
-  copy.title = copyLabel;
-  copy.innerHTML = iconSvg('copy', 'sm');
-  copy.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
+  actions.className = 'link-card-actions';
+  const copyIcon = iconSvg('copy', 'sm');
+  const copy = buildLinkCardButton('link-card-icon', opts.copyLabel ?? 'Copy link', (button) => {
     void (async () => {
       if (!(await copyTextToClipboard(attrs.href))) return;
-      copy.innerHTML = iconSvg('check', 'sm');
+      button.innerHTML = iconSvg('check', 'sm');
       window.setTimeout(() => {
-        copy.innerHTML = iconSvg('copy', 'sm');
+        button.innerHTML = copyIcon;
       }, COPY_FEEDBACK_MS());
     })();
   });
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'mention-tip-open';
-  const openLabel = opts.openLabel ?? 'Open link';
-  open.setAttribute('aria-label', openLabel);
-  open.title = openLabel;
-  open.innerHTML = iconSvg('external-link', 'sm');
-  open.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    window.open(attrs.href, '_blank', 'noopener');
-  });
-  actions.append(copy, open);
+  copy.innerHTML = copyIcon;
+  actions.append(copy);
+  if (opts.onRemove !== undefined) {
+    const onRemove = opts.onRemove;
+    const remove = buildLinkCardButton('link-card-icon', opts.removeLabel ?? 'Remove link', () => onRemove());
+    remove.innerHTML = iconSvg('close', 'sm');
+    actions.append(remove);
+  }
   if (opts.onEdit !== undefined) {
     const onEdit = opts.onEdit;
-    actions.append(buildTipAction(opts.editLabel ?? 'Edit link', iconSvg('file-edit', 'sm'), onEdit));
+    const edit = buildLinkCardButton('link-card-edit', opts.editLabel ?? 'Edit link', () => onEdit());
+    edit.textContent = opts.editLabel ?? 'Edit link';
+    actions.append(edit);
   }
   card.append(actions);
   return card;
@@ -792,7 +783,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       if (attrs !== null) {
         const inComposer = pill.closest('.ProseMirror') !== null;
         const openLinkEdit = host.openLinkEdit;
-        return buildLinkTooltip(attrs, {
+        return buildLinkCard(attrs, {
           textLabel: host.linkTextLabel?.(),
           urlLabel: host.linkUrlLabel?.(),
           editLabel: host.editLinkLabel?.(),
@@ -1021,6 +1012,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     setBubbleContent(contentFor(pill));
     bubble.classList.toggle('mention-tip--media', bubble.querySelector('.mention-tip-media') !== null);
     bubble.classList.toggle('mention-tip--actions', bubble.querySelector('.mention-tip-pasted-text .mention-tip-media-actions') !== null);
+    bubble.classList.toggle('mention-tip--card', bubble.querySelector('.link-card') !== null);
     bubble.classList.remove('positioned');
     position(pill);
     bubble.classList.add('positioned');
