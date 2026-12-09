@@ -13,7 +13,7 @@ scenario(
   },
   async ({ product, model, workspace }) => {
     await product.expectTerminalRestored();
-    expect(model.requests('main')).toEqual([]);
+    expect(model.requests('main'), '不信任文件夹就退出，不向模型发送任何请求').toEqual([]);
     await workspace.expectFile('AGENTS.md', instructions);
   },
 );

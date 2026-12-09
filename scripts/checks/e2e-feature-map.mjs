@@ -35,7 +35,7 @@ const FLAG_REGISTRATION = /\bregisterFlagDefinition\(\s*([A-Za-z_$][\w$]*)\s*\)/
 const FLAG_ID_CONSTANT = /\bexport const ([A-Z][A-Z0-9_]*) = '([a-z0-9_]+)'/g;
 const FEATURE_ID = /^(?:[A-Z]\d{2,3}|\d{2,3})$/;
 const JOURNEY_ID = /^J\d+$/;
-const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'note'];
+const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'lowerLayer', 'note'];
 const SCENARIO_FIELDS = ['file', 'features'];
 const JOURNEY_FIELDS = ['id', 'name', 'risk', 'surfaces', 'projects', 'golden', 'features', 'dimensions', 'note'];
 const DIMENSION_FIELDS = ['dimension', 'scenarios', 'gap', 'notApplicable'];
@@ -229,9 +229,10 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
       else if (!exists(test)) problems.push(`${name}: tests lists ${test}, which does not exist`);
     }
     if (feature?.flag !== undefined && !flags.has(feature.flag)) problems.push(`${name}: flag ${feature.flag} is not a registered experimental flag`);
-    for (const field of ['blocked', 'note']) {
+    for (const field of ['blocked', 'lowerLayer', 'note']) {
       if (feature?.[field] !== undefined && !filled(feature[field])) problems.push(`${name}: ${field} must be a non-empty string when present`);
     }
+    if (feature?.lowerLayer !== undefined) problems.push(...lowerLayerProblems(feature, name, scenarioFeatures(map.scenarios)));
   }
   for (const item of entries) {
     if (!claimed.has(item.key)) {
@@ -239,6 +240,18 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
     }
   }
   problems.push(...indexProblems(map.scenarios, specs, ids), ...journeyProblems(map.journeys, map.scenarios, ids, projects));
+  return problems;
+}
+
+function scenarioFeatures(scenarios) {
+  return new Set(scenarios.flatMap((scenario) => (Array.isArray(scenario?.features) ? scenario.features : [])));
+}
+
+function lowerLayerProblems(feature, name, indexed) {
+  const problems = [];
+  if (!Array.isArray(feature.tests) || feature.tests.length === 0) problems.push(`${name}: lowerLayer says the lower layer is enough, so tests must list the lower-layer tests that guard it`);
+  if (feature.blocked !== undefined) problems.push(`${name}: has both blocked and lowerLayer; blocked means E2E cannot build it, lowerLayer means E2E is not the right layer, so keep the one that holds`);
+  if (indexed.has(feature.id)) problems.push(`${name}: has lowerLayer, but a scenario in ${SCENARIO_INDEX} covers it; drop lowerLayer`);
   return problems;
 }
 

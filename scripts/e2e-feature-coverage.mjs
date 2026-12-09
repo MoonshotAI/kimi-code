@@ -45,9 +45,10 @@ export function featureCoverage({ map, nights }) {
     cells: journeys.filter((journey) => journey.risk === 'P0').flatMap((journey) => journey.cells.filter((cell) => cell.state !== 'covered' && cell.state !== 'not_applicable').map((cell) => ({ journey: journey.id, ...cell }))),
     untested: p0.filter((feature) => layerOf(feature) === 'none').map(({ id, feature }) => ({ id, feature })),
     dimensions: journeys.filter((journey) => journey.risk === 'P0').flatMap((journey) => journey.dimensionGaps.map((item) => ({ journey: journey.id, ...item }))),
-    lowerOnly: p0.filter((feature) => layerOf(feature) === 'lower' && feature.blocked === undefined).map(({ id, feature }) => ({ id, feature })),
+    lowerOnly: p0.filter((feature) => layerOf(feature) === 'lower' && feature.blocked === undefined && feature.lowerLayer === undefined).map(({ id, feature }) => ({ id, feature })),
   };
-  return { nights: known.length, journeys, features: byRisk, gaps, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
+  const lowerLayer = p0.filter((feature) => layerOf(feature) === 'lower' && feature.lowerLayer !== undefined).map(({ id, feature, lowerLayer: reason }) => ({ id, feature, reason }));
+  return { nights: known.length, journeys, features: byRisk, gaps, lowerLayer, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
 }
 
 function cellOf(journey, surface, platform, nights) {
@@ -150,5 +151,6 @@ export function featureCoverageMarkdown(coverage) {
   if (untested.length > 0) lines.push('', '哪层都没测的 P0 功能：', '', ...listed(untested, (feature) => `- ${feature.id} ${feature.feature}`));
   if (dimensions.length > 0) lines.push('', '旅程的故障维度还没有场景的：', '', ...listed(dimensions, (item) => `- ${item.journey} \`${item.dimension}\`：${item.gap}`));
   if (lowerOnly.length > 0) lines.push('', `只在低层测、没有 E2E 的 P0 功能有 ${lowerOnly.length} 个，清单见 \`scorecard.json\`。`);
+  if (coverage.lowerLayer.length > 0) lines.push('', `另有 ${coverage.lowerLayer.length} 个 P0 功能写明了在低层测就够、不需要 E2E，理由见功能地图的 \`lowerLayer\`，不算缺口。`);
   return `${lines.join('\n')}\n`;
 }

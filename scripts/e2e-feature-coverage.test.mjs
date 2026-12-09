@@ -105,6 +105,17 @@ await test('counts features by the layer that tests them and leaves flagged feat
   assert.deepEqual(coverage.gaps.dimensions, [{ journey: 'J1', dimension: 'two-clients', gap: '还没有两个客户端的场景' }]);
 });
 
+await test('lists a P0 feature whose lower layer is enough apart from the gaps, with its reason', () => {
+  const marked = map();
+  marked.features[1].feature.lowerLayer = '只有外部客户端用，由协议层测试守';
+  const coverage = featureCoverage({ map: marked, nights: NIGHTS });
+  assert.deepEqual(coverage.gaps.lowerOnly, []);
+  assert.deepEqual(coverage.lowerLayer, [{ id: 'T02', feature: '功能 T02', reason: '只有外部客户端用，由协议层测试守' }]);
+  assert.deepEqual(coverage.features[0], { risk: 'P0', total: 3, e2e: 1, lower: 1, none: 1 });
+  assert.match(featureCoverageMarkdown(coverage), /另有 1 个 P0 功能写明了在低层测就够/);
+  assert.doesNotMatch(featureCoverageMarkdown(featureCoverage({ map: map(), nights: NIGHTS })), /另有/);
+});
+
 await test('looks at no more than seven recorded nights', () => {
   const failedLongAgo = night([['linux', 'tui', 'failed']]);
   const passed = night([['linux', 'tui', 'passed']]);

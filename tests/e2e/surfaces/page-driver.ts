@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -86,8 +86,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
 
-  async signIn(): Promise<void> {
-    await this.window().signIn();
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    await this.window().signIn(ending);
+    if (ending !== 'signed-in') return;
     const finish = this.unfinishedSetup;
     this.unfinishedSetup = undefined;
     if (finish !== undefined) await finish();
@@ -538,7 +539,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [...(existsSync(this.trace) ? [{ name: `${this.name}-trace`, path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
+    return [...(existsSync(this.trace) ? [{ name: 'trace', path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
   }
 
   protected pageProblems(): readonly string[] {

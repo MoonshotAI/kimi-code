@@ -22,7 +22,7 @@ scenario(
 
     await product.send('Delete all log files.');
     await product.waitIdle();
-    expect(model.requests('main')).toHaveLength(0);
+    expect(model.requests('main'), 'hook 拦下的提示没有发给模型').toHaveLength(0);
 
     await product.compact();
     await product.send('List the log files instead.');
@@ -30,10 +30,10 @@ scenario(
     await product.expectReply('Logs are intact.');
 
     const compactionRequests = model.requests('compaction');
-    expect(compactionRequests).toHaveLength(1);
-    expect(JSON.stringify(compactionRequests[0]?.view.messages)).toContain(BLOCK_REASON);
-    expect(model.requests('main')).toHaveLength(1);
-    expect(model.requests('main')[0]?.userTextsSinceReply.at(-1)).toBe('List the log files instead.');
+    expect(compactionRequests, '提示被拦截后仍能发起一次手动压缩').toHaveLength(1);
+    expect(JSON.stringify(compactionRequests[0]?.view.messages), 'hook 的拦截提醒随压缩请求交给模型').toContain(BLOCK_REASON);
+    expect(model.requests('main'), '压缩后的下一问只发起一个主通道请求').toHaveLength(1);
+    expect(model.requests('main')[0]?.userTextsSinceReply.at(-1), '压缩后用户改问的提示原样交给模型').toBe('List the log files instead.');
     await workspace.expectFile('app.log', 'ready\n');
   },
 );

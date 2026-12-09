@@ -140,6 +140,7 @@ export interface KimiServices {
   listen(): Promise<string>;
   signIns(): readonly SignIn[];
   declineNextSignIn(): void;
+  approveCancelledSignIn(userCode: string): void;
   expireAccessToken(): void;
   title(...replies: readonly TitleReply[]): void;
   uploadMethod(method: string): void;
@@ -221,6 +222,7 @@ interface DeviceGrant {
   readonly deviceCode: string;
   readonly verificationUrl: string;
   readonly declines: boolean;
+  cancelled: boolean;
   state: SignInState;
 }
 
@@ -296,6 +298,14 @@ class KimiServicesImpl implements KimiServices {
 
   declineNextSignIn(): void {
     this.declining = true;
+  }
+
+  approveCancelledSignIn(userCode: string): void {
+    const grant = this.deviceGrants.find((candidate) => candidate.userCode === userCode);
+    if (grant === undefined) throw new TestkitError(`approveCancelledSignIn() got user code ${JSON.stringify(userCode)}, which no device authorization handed out`);
+    if (grant.state !== 'pending') throw new TestkitError(`approveCancelledSignIn() needs a pending sign-in, but the sign-in with code ${userCode} is ${grant.state}`);
+    grant.cancelled = true;
+    grant.state = 'approved';
   }
 
   expireAccessToken(): void {
@@ -399,7 +409,7 @@ class KimiServicesImpl implements KimiServices {
       else if (state.gate.pending) problems.push(`a hold on ${state.endpoint} request #${String(request.index)} was reached but never released`);
     }
     for (const grant of this.deviceGrants) {
-      if (grant.state === 'approved') problems.push(`the sign-in with code ${grant.userCode} was approved, but the product never collected its token`);
+      if (grant.state === 'approved' && !grant.cancelled) problems.push(`the sign-in with code ${grant.userCode} was approved, but the product never collected its token`);
     }
     this.log.verify('The fake Kimi services', problems);
   }
@@ -579,6 +589,7 @@ class KimiServicesImpl implements KimiServices {
       deviceCode: `testkit-device-${String(this.issuedDeviceCodes)}`,
       verificationUrl: `${page}?user_code=${encodeURIComponent(userCode)}`,
       declines: this.declining,
+      cancelled: false,
       state: 'pending',
     };
     this.declining = false;
@@ -619,6 +630,11 @@ class KimiServicesImpl implements KimiServices {
       const why = grant === undefined ? 'no device authorization handed out' : 'was already exchanged for a token';
       this.log.problem(`request #${String(request.index)} polled for device code ${JSON.stringify(deviceCode)}, which ${why}`);
       respond(sink, 400, { error: 'invalid_grant' });
+      return;
+    }
+    if (grant.cancelled) {
+      this.log.problem(`request #${String(request.index)} polled for device code ${JSON.stringify(deviceCode)}, whose sign-in the product had cancelled; the user approved it in the browser afterwards, and the product must not sign in with it`);
+      respond(sink, 400, { error: 'access_denied', error_description: 'the product cancelled this sign-in' });
       return;
     }
     if (grant.state === 'pending') {

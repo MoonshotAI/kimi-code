@@ -2,13 +2,28 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { bashPathOf, createTestHome, slashPathOf, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import {
+  bashPathOf,
+  corpusProblems,
+  createTestHome,
+  installCorpus,
+  installedCorpusPath,
+  recipeOf,
+  releasedCorpora,
+  RELEASED_ANSWER,
+  RELEASED_PROMPT,
+  slashPathOf,
+  until,
+  writeKimiConfig,
+  type ReleasedCorpus,
+  type TestHome,
+} from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapSocket, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, held, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base } from 'vitest';
 
-import { corpusProblems, installCorpus, recipeOf, releasedCorpora, RELEASED_ANSWER, RELEASED_PROMPT, untilTurnEndedOnDisk, type ReleasedCorpus } from './support/released-corpus';
+import { untilTurnEndedOnDisk } from './support/released-corpus';
 
 const test = base.extend<ModelFixtures>(modelFixtures());
 const corpora = await releasedCorpora();
@@ -180,7 +195,7 @@ test('keeps a released session without an environment cwd following the current 
     } finally {
       await server.close();
     }
-    const state = join(home.dataDir, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/state.json'))!);
+    const state = installedCorpusPath(corpus, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/state.json'))!, home);
     expect(JSON.parse(await readFile(state, 'utf8')), 'state.json of the released session').not.toHaveProperty('environmentCwd');
   } finally {
     await home.remove();

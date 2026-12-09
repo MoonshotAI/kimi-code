@@ -148,6 +148,74 @@ describe('server-v2 worktree inventory', () => {
     );
   });
 
+  it('attributes worktrees to the project of their sessions and sessionless ones to the directory', async () => {
+    const root = await createRepo('attribution');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    const managed = await projects.create({ root, name: 'Managed Project', clientKind: 'desktop' });
+    const implicit = await projects.resolveImplicit(root, 'desktop');
+
+    const managedSession = await settledWorktree(managed.id);
+    const managedPath = managedSession.worktree!.path!;
+
+    const implicitPath = join(fixture.scratch, 'attribution-implicit');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'implicit-wt', implicitPath);
+    const implicitSession = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: implicitPath,
+      clientKind: 'desktop',
+    });
+
+    const sharedPath = join(fixture.scratch, 'attribution-shared');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'shared-wt', sharedPath);
+    await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    const archivedManaged = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: managed.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    await post(`/sessions/${archivedManaged.id}:archive`);
+
+    const externalPath = join(fixture.scratch, 'attribution-external');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'external-wt', externalPath);
+
+    const managedOnlyRoot = await createRepo('attribution-managed-only');
+    const managedOnly = await projects.create({ root: managedOnlyRoot, name: 'Only Managed', clientKind: 'desktop' });
+    const managedOnlyExternal = join(fixture.scratch, 'attribution-managed-only-external');
+    gitOutput(managedOnlyRoot, 'worktree', 'add', '-q', '-b', 'external-wt', managedOnlyExternal);
+
+    const listed = await listWorktrees();
+    const byPath = new Map(listed.items.map((item) => [item.path, item]));
+
+    expect(byPath.get(slashPathOf(managedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(implicitPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [{ id: implicitSession.id, title: '', archived: false, busy: false }],
+    });
+    expect(byPath.get(slashPathOf(sharedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(externalPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [],
+    });
+    expect(byPath.get(slashPathOf(managedOnlyExternal))).toMatchObject({
+      repo_root: slashPathOf(managedOnlyRoot),
+      workspace_id: managedOnly.id,
+      workspace_name: 'Only Managed',
+      sessions: [],
+    });
+  });
+
   it('reports what removing a worktree would lose', async () => {
     const { root, workspaceId } = await project('inspect');
     addRemote(root);

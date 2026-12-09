@@ -22,10 +22,10 @@ scenario(
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['failed', 'finished']);
-    expect(requests[1]?.userTextsSinceReply).toEqual([prompt]);
-    expect(requests[1]?.remindersSinceReply.at(-1)).toBe(CONTINUE_REMINDER);
-    expect(requests[1]?.texts('user').some((text) => text.trim() === 'Continue')).toBe(false);
+    expect(requests.map((request) => request.state), '继续操作让失败后的下一次请求成功').toEqual(['failed', 'finished']);
+    expect(requests[1]?.userTextsSinceReply, '继续操作仍围绕原问题进行').toEqual([prompt]);
+    expect(requests[1]?.remindersSinceReply.at(-1), '继续操作提醒模型接着未完工作').toBe(CONTINUE_REMINDER);
+    expect(requests[1]?.texts('user').some((text) => text.trim() === 'Continue'), '继续操作不伪造用户发送的 Continue 消息').toBe(false);
     await product.expectReply('The project is on track.');
   },
 );

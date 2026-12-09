@@ -511,6 +511,8 @@ export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
 export type TerminalCloseAnswer = 'cancel' | 'terminate';
 
+export type SignInEnding = 'signed-in' | 'declined' | 'cancelled';
+
 export type { TodoItem };
 
 export type TodoStatus = TodoItem['status'];
@@ -644,7 +646,7 @@ interface VerbSignatures {
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
-  signIn(): Promise<void>;
+  signIn(ending?: SignInEnding): Promise<void>;
   signOut(): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
@@ -748,4 +750,5 @@ export interface SurfaceLaunch {
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];
   readonly terminalLagMs?: number;
+  readonly configuredModel?: string;
 }

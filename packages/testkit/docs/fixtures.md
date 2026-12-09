@@ -2,6 +2,12 @@
 
 测试配置加载、文件读写或消息格式时，可以单独导入 `@moonshot-ai/testkit/fixtures`。Vitest 用例通过 `@moonshot-ai/testkit/vitest` 的 `homeFixtures()` 获取独立目录。需要启动引擎、发送 prompt 时，使用[已有的 KAP 场景夹具](kap-scenarios.md)。
 
+## Released session corpora
+
+Sessions written by published `@moonshot-ai/kimi-code` versions live in [corpus/](../corpus/). From `@moonshot-ai/testkit/fixtures`, use `releasedCorpora()` to list them, `releasedCorpus(version)` to select a version, or `latestRichCorpus()` to select the highest numeric version with the rich recipe. `installCorpus(corpus, home)` installs its product data into a test home with relocated paths, leaving expected snapshots in the corpus. `installedCorpusText(corpus, file, home)` reads a corpus file with the same path replacements. The captured session lives under a `sessions/wd_<folder>_<hash>/` folder named after the workspace it was written in; installing renames that folder, and every mention of it, to the name the product derives from the test home's workspace, the same way an upgraded user's workspace keeps its folder. `installedCorpusPath(corpus, file, home)` gives where a corpus file ends up.
+
+Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Published corpora are never rewritten.
+
 ## 给每个用例独立的配置和工作区
 
 下面是可以放进 `packages/testkit/test/` 的完整 Vitest 文件。它写入真实的 TOML 文件，并检查读取方会看到的权限配置。
@@ -32,7 +38,7 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 
 只需要检查序列化结果时，可以对 `kimiConfigToml(config)` 返回的字符串做断言。需要测试损坏的配置时，用 `raw` 附加故意写坏的 TOML。覆盖已有配置用 `mergeKimiConfig(base, override)`。同名 provider 或 model 的配置项会整体替换，hooks 数组会依次拼接。[配置写入与合并](../src/fixtures/config.ts)
 
-要让产品连上假模型，用 `@moonshot-ai/testkit/model` 的 `fakeModelConfig(model, options)` 生成一份 provider 加 model 的配置，再交给 `writeKimiConfig`。`type` 选协议（默认 `kimi`），`capabilities`、`supportEfforts`、`defaultEffort` 写进这个 model 的表。只测配置界面、从不发 prompt 的用例不必启动假模型，传一个 `{ origin, baseUrl }` 地址即可。要第二个模型，再调用一次并传 `alias` 和指向同一 provider 的 `providerAlias`，把两份的 `models` 合在一起。顶层的 `defaultPermissionMode`、`defaultPlanMode` 直接写在 `KimiConfig` 上。[假模型配置](../src/model/provider-config.ts) · [ACP 配置界面用例](../../acp-server/test/config.test.ts)
+要让产品连上假模型，用 `@moonshot-ai/testkit/model` 的 `fakeModelConfig(model, options)` 生成一份 provider 加 model 的配置，再交给 `writeKimiConfig`。第三个参数可以模拟 Windows 记事本存的文件：`{ bom: true, lineEndings: 'crlf' }` 在开头加 UTF-8 字节顺序标记、把换行换成 CRLF。`type` 选协议（默认 `kimi`），`capabilities`、`supportEfforts`、`defaultEffort` 写进这个 model 的表。只测配置界面、从不发 prompt 的用例不必启动假模型，传一个 `{ origin, baseUrl }` 地址即可。要第二个模型，再调用一次并传 `alias` 和指向同一 provider 的 `providerAlias`，把两份的 `models` 合在一起。顶层的 `defaultPermissionMode`、`defaultPlanMode` 直接写在 `KimiConfig` 上。[假模型配置](../src/model/provider-config.ts) · [ACP 配置界面用例](../../acp-server/test/config.test.ts)
 
 需要真实的 git 仓库时，用 `await createGitRepository(dir, { files })`：它在 `dir` 初始化仓库，写入 `files`（相对路径到内容）并提交一次。要验证 worktree 相关的行为，用 `await createGitWorktree({ main, worktree }, { files })`：它在 `main` 建同样的仓库，再用 `git worktree add` 在 `worktree` 检出新分支。两者都调用系统的 `git`，提交身份和关闭签名用命令行参数指定，不改动全局 git 配置。同一个文件里要建很多份相同仓库时，先 `const template = await createGitRepositoryTemplate({ files })`，每个用例用 `await template.copyTo(dir)` 复制一份独立的仓库，比每次 `git init` 加提交快；用完调用 `template.dispose()`。用例里直接跑 git 命令并断言输出时，用同步的 `gitOutput(dir, ...args)`：它带上同样的提交身份，返回去掉末尾换行的 stdout，命令失败时抛错。要测拉取远端时卡住的情况（超时、取消），用 `const remote = await startHangingGitRemote()` 在本机回环地址起一个只接受连接、永不回应的 `git://` 服务，`remote.addTo(dir)` 把它加成 `origin`，并让 `origin/main` 指向当前 `HEAD`；`remote.connections` 是已接受的连接数，用完调用 `await remote.close()`。断言 Bash 工具打印的工作目录时，用 `bashPathOf(path)` 把本机路径换成 Git Bash 的写法：Windows 上 `C:\Users\me\app` 写成 `/c/Users/me/app`，其他平台原样返回。[git 夹具](../src/fixtures/git.ts)
 

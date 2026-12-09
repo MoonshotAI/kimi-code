@@ -22,7 +22,7 @@ scenario(
 
     await product.restart();
     await product.expectSessions([]);
-    await expect(product.removeWorkspace()).rejects.toThrow('found no project');
+    await expect(product.removeWorkspace(), '重启后仍无项目可移除，已移除的项目未回来').rejects.toThrow('found no project');
     await workspace.expectFile('notes.txt', 'keep me\n');
   },
 );
