@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, fileTypeIcon, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
@@ -296,10 +296,12 @@ const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
 
+const unsupportedFileIsImage = computed(() => fileTypeIcon(openTargetPath.value) === 'ft-image');
+
 const unsupportedFileLabel = computed(() => {
   const kind = officeDocumentKind(openTargetPath.value);
-  if (kind === null) return t('filePreview.unsupportedFile');
-  return t('filePreview.unsupportedDocument', { kind: t(`filePreview.documentKinds.${kind}`) });
+  if (kind !== null) return t('filePreview.unsupportedDocument', { kind: t(`filePreview.documentKinds.${kind}`) });
+  return unsupportedFileIsImage.value ? t('filePreview.unsupportedImage') : t('filePreview.unsupportedFile');
 });
 
 const unsupportedFileMeta = computed(() => {
@@ -650,7 +652,7 @@ function menuDownload(): void {
         <div v-else class="fp-body fp-binary-wrap" data-panel-content>
           <div class="fp-binary-card">
             <span class="fp-binary-icon">
-              <Icon name="file-off" size="lg" />
+              <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
             </span>
             <span class="fp-binary-text">
               <span class="fp-binary-label">{{ unsupportedFileLabel }}</span>
@@ -896,7 +898,8 @@ function menuDownload(): void {
 .fp-empty,
 .fp-loading { font-family: var(--font-ui); }
 .fp-binary-card { border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-md); }
-.fp-binary-label { font-family: var(--font-ui); }
+.fp-binary-label,
+.fp-binary-meta { font-family: var(--font-ui); }
 .fp-image { border-radius: var(--radius-md); }
 .seg-btn { font-family: var(--font-ui); }
 </style>
