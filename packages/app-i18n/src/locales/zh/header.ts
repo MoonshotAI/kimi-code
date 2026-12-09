@@ -39,5 +39,4 @@ export default {
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
   debugContextMenu: '显示隐藏上下文',
-  debugContextMenuCount: '显示隐藏上下文（{count}）',
 };

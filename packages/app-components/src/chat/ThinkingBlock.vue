@@ -2,7 +2,7 @@
 import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '@moonshot-ai/app-ui';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
@@ -15,9 +15,8 @@ const props = withDefaults(
     startedAt?: string;
     durationMs?: number;
     instantReveal?: boolean;
-    hidden?: boolean;
   }>(),
-  { mobile: false, streaming: false, startedAt: undefined, durationMs: undefined, instantReveal: false, hidden: false },
+  { mobile: false, streaming: false, startedAt: undefined, durationMs: undefined, instantReveal: false },
 );
 
 const open = useHistoryState('thinking:open', false);
@@ -88,7 +87,6 @@ function onHeadClick(): void {
     >
       <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
       <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
-      <Badge v-if="hidden" size="sm" variant="neutral">{{ t('inspector.debug.hiddenThinking') }}</Badge>
       <span v-if="elapsedLabel" class="think-time">{{ elapsedLabel }}</span>
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>

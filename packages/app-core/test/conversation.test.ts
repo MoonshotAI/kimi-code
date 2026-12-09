@@ -756,6 +756,17 @@ describe('conversationToTurns', () => {
     ]);
   });
 
+  it('carries the note the model received after a tool result onto the projected tool', () => {
+    const [noted, plain] = toolsOf(project([turn(0, [
+      opener('p0', 'list'),
+      tool('c0', { note: '<system-reminder>Output truncated to 100 lines.</system-reminder>' }),
+      tool('c1'),
+    ])]));
+
+    expect(noted?.note).toBe('<system-reminder>Output truncated to 100 lines.</system-reminder>');
+    expect(plain?.note).toBeUndefined();
+  });
+
   it('renders a pending prompt bubble from the submitted parts', () => {
     const bubble = pendingPromptTurn({
       id: 'msg_opt_1',

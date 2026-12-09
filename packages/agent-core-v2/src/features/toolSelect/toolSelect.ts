@@ -74,19 +74,6 @@ export interface IAgentToolSelectService {
     deferred?: readonly Tool[],
   ): readonly ContextMessage[];
 
-  previewHistory(
-    messages: readonly ContextMessage[],
-    disclosure?: boolean,
-    tools?: readonly Tool[],
-    deferred?: readonly Tool[],
-  ): readonly ContextMessage[];
-
-  previewRequest(
-    base: readonly Tool[] | undefined,
-    messages: readonly ContextMessage[],
-    disclosure?: boolean,
-  ): { readonly tools: readonly Tool[]; readonly messages: readonly ContextMessage[] };
-
   load(names: readonly string[]): LoadToolsResult;
 
   loadableToolsAnnouncement(

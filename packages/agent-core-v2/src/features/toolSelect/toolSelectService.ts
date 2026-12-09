@@ -226,28 +226,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
     return shaped;
   }
 
-  previewHistory(
-    messages: readonly ContextMessage[],
-    disclosure = this.enabled(),
-    tools = this.defaultTools(disclosure),
-    deferred?: readonly Tool[],
-  ): readonly ContextMessage[] {
-    return this.shapeHistoryForDisclosure(messages, disclosure, tools, deferred);
-  }
-
-  previewRequest(
-    base: readonly Tool[] | undefined,
-    messages: readonly ContextMessage[],
-    disclosure = this.enabled(),
-  ): { readonly tools: readonly Tool[]; readonly messages: readonly ContextMessage[] } {
-    const deferred = disclosure ? (base ?? []).filter((tool) => tool.deferred === true) : undefined;
-    const tools = this.requestTools(base, disclosure);
-    return {
-      tools,
-      messages: this.previewHistory(messages, disclosure, tools, deferred),
-    };
-  }
-
   load(names: readonly string[]): LoadToolsResult {
     const current = this.currentTools();
     const loadable = new Set(this.loadableToolNames());

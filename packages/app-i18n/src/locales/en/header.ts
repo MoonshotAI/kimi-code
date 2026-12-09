@@ -39,5 +39,4 @@ export default {
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
   debugContextMenu: 'Show hidden context',
-  debugContextMenuCount: 'Show hidden context ({count})',
 };

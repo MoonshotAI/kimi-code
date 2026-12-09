@@ -1064,12 +1064,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     sessionId: string,
     itemId: string,
     agentId?: string,
-    options?: ReadRequestOptions,
   ): Promise<SessionContextItemDetail> {
     return this.http.get<SessionContextItemDetail>(
       `/sessions/${encodeURIComponent(sessionId)}/context/items/${encodeURIComponent(itemId)}`,
       { agent_id: agentId },
-      options,
     );
   }
 

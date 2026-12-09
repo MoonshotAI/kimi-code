@@ -27,12 +27,10 @@ const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
   debugContextEnabled?: boolean;
   debugContextActive?: boolean;
-  debugContextCount?: number;
 }>(), {
   sessionInfoEnabled: true,
   debugContextEnabled: false,
   debugContextActive: false,
-  debugContextCount: 0,
 });
 
 const emit = defineEmits<{
@@ -51,11 +49,6 @@ const archived = client.activeSessionArchived;
 const pinned = computed(() => sessionViews.activeSessionPinned);
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
-);
-const debugContextLabel = computed(() =>
-  props.debugContextActive && props.debugContextCount > 0
-    ? t('header.debugContextMenuCount', { count: props.debugContextCount })
-    : t('header.debugContextMenu'),
 );
 const debugContextShortcutKeys = computed(() => resolvedBindingKeys('toggleDebugContext'));
 
@@ -102,7 +95,7 @@ const nativeMenu = registerBrowserOverlayMenu({
       {
         kind: 'item' as const,
         id: 'toggle-debug-context',
-        label: debugContextLabel.value,
+        label: t('header.debugContextMenu'),
         icon: 'microscope',
         selected: props.debugContextActive,
         shortcut: debugContextShortcutKeys.value,
@@ -130,7 +123,7 @@ watch(nativeMenu.open, value => {
   if (!value) resetCopyFeedback();
 });
 watch(
-  () => [props.debugContextEnabled, props.debugContextActive, props.debugContextCount] as const,
+  () => [props.debugContextEnabled, props.debugContextActive] as const,
   () => { if (menuOpen.value) nativeMenu.refresh(); },
 );
 watch([sessionId, panelRoot], () => { menuContext = randomUUID(); closeMenu(); }, { flush: 'sync' });
@@ -447,7 +440,7 @@ const isDev = import.meta.env.DEV;
             @click="onToggleDebugContext"
           >
             <Icon name="microscope" size="sm" />
-            <span class="ch-menu-grow">{{ debugContextLabel }}</span>
+            <span class="ch-menu-grow">{{ t('header.debugContextMenu') }}</span>
             <Icon v-if="debugContextActive" class="ch-menu-check" name="check" size="sm" />
             <Kbd v-if="debugContextShortcutKeys.length" :keys="debugContextShortcutKeys" />
           </MenuItem>

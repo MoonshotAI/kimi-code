@@ -1,7 +1,6 @@
 
 import type { AppTask, SessionPlan } from '../api/types';
 import type { ConversationRequestDebug } from '../conversation/types';
-import type { DebugContextCue } from '../lib/debugContext';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
@@ -100,8 +99,6 @@ export interface ToolCall {
   output?: string[];
   resultText?: string;
   note?: string;
-  debugTokens?: number;
-  debugCues?: readonly DebugContextCue[];
   media?: ToolMedia;
   defaultExpanded?: boolean;
   planPath?: string;
@@ -222,11 +219,9 @@ export type TurnBlock = (
       thinking: string;
       startedAt?: string;
       durationMs?: number;
-      hidden?: boolean;
     }
   | { kind: 'tool'; tool: ToolCall }
   | { kind: 'notification'; notification: TaskNotification }
-  | { kind: 'context'; cue: DebugContextCue }
 ) & { streaming?: boolean; debug?: readonly ConversationRequestDebug[] };
 
 export interface TurnAttachment {
@@ -272,9 +267,6 @@ export interface ChatTurn {
   pluginCommand?: { pluginId: string; commandName: string; args?: string };
   cron?: CronTurnData;
   goalContinuation?: boolean;
-  debugCompactedOut?: boolean;
-  debugLeadingCues?: readonly DebugContextCue[];
-  debugUserCues?: readonly DebugContextCue[];
 }
 
 export interface TodoView {

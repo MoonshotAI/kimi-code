@@ -43,7 +43,7 @@ export * from './useContextSwitchFrame';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
-export * from './useDebugContext';
+export * from './useDebugContextOverlay';
 export * from './useGoalActions';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';

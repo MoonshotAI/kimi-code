@@ -1,6 +1,6 @@
 import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
-import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName, type DebugContextCue } from '@moonshot-ai/app-core/lib';
+import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
 
@@ -91,8 +91,7 @@ export function turnHasOutput(turn: ChatTurn): boolean {
       (b.kind === 'thinking' && b.thinking.trim().length > 0) ||
       (b.kind === 'text' && b.text.trim().length > 0) ||
       b.kind === 'tool' ||
-      b.kind === 'notification' ||
-      b.kind === 'context',
+      b.kind === 'notification',
   );
 }
 
@@ -119,17 +118,16 @@ export type ToolStackItem = {
 type RequestDebugs = { debug?: readonly ConversationRequestDebug[] };
 
 export type ActivityItem = (
-  | { kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; hidden?: boolean; sourceIndex: number }
+  | { kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; sourceIndex: number }
   | { kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number }
 ) & RequestDebugs;
 
 export type AssistantRenderBlock =
-  | ({ kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; hidden?: boolean; sourceIndex: number } & RequestDebugs)
+  | ({ kind: 'thinking'; thinking: string; startedAt?: string; durationMs?: number; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'text'; text: string; final?: boolean; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number } & RequestDebugs)
   | { kind: 'activity-run'; items: ActivityItem[] }
-  | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number }
-  | { kind: 'context'; cue: DebugContextCue; sourceIndex: number };
+  | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number };
 
 export function rendersToolCard(block: Extract<TurnBlock, { kind: 'tool' }>): boolean {
   if (block.tool.name === BROWSER_TOOL_NAME) return true;
@@ -185,7 +183,6 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
         thinking: block.thinking,
         startedAt: block.startedAt,
         durationMs: block.durationMs,
-        hidden: block.hidden,
         sourceIndex,
         debug: block.debug,
       });
@@ -214,8 +211,6 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       });
     } else if (block.kind === 'tool') {
       rendered.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
-    } else if (block.kind === 'context') {
-      rendered.push({ kind: 'context', cue: block.cue, sourceIndex });
     }
   });
 
@@ -380,7 +375,6 @@ export function renderBlockKey(block: AssistantRenderBlock, index: number): stri
     return `activity-run-${block.items[0]?.sourceIndex ?? index}`;
   }
   if (block.kind === 'tool') return toolStackKey({ tool: block.tool, sourceIndex: block.sourceIndex });
-  if (block.kind === 'context') return block.cue.id || `context-${block.sourceIndex}`;
   return `${block.kind}-${block.sourceIndex}`;
 }
 

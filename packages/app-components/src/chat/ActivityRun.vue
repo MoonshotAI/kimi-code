@@ -8,7 +8,7 @@ import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
-import ContextCueRow from './ContextCueRow.vue';
+import ToolNoteRow from './ToolNoteRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
@@ -75,15 +75,6 @@ watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
-const nestedCueCount = computed(() => {
-  let count = 0;
-  for (const item of props.items) {
-    if (item.kind === 'thinking' && item.hidden) count += 1;
-    else if (item.kind === 'tool' && item.tool.debugCues) count += item.tool.debugCues.length;
-  }
-  return count;
-});
-
 const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 
 const pinScroll = inject(PinScrollKey, () => {});
@@ -212,7 +203,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
                 >{{ frag.text }}</span
               >
             </template>
-            <span v-if="showDebugContext && nestedCueCount > 0 && !effectiveOpen" class="ar-faint"> · +{{ nestedCueCount }} ctx</span>
           </span>
           <Icon v-if="!forceOpen" class="ar-car" name="chevron-right" size="sm" aria-hidden="true" />
         </component>
@@ -230,7 +220,6 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
             :streaming="isThinkingStreaming(item)"
             :started-at="item.startedAt"
             :duration-ms="item.durationMs"
-            :hidden="item.hidden"
             :instant-reveal="forceOpen"
           />
           <BrowserRetryRun
@@ -249,10 +238,11 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
               @open-media="emit('openMedia', $event)"
               @detach="emit('detach', $event)"
             />
-            <ContextCueRow
-              v-for="cue in item.tool.debugCues ?? []"
-              :key="cue.id"
-              :cue="cue"
+            <ToolNoteRow
+              v-if="showDebugContext && item.tool.note"
+              :tool-id="item.tool.id"
+              :tool-name="item.tool.name"
+              :note="item.tool.note"
             />
           </template>
           <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>

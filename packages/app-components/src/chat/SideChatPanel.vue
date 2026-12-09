@@ -184,7 +184,6 @@ defineExpose({ focusInput });
       </EmptyState>
       <ChatPane
         v-else
-        :agent-id="agentId"
         :turns="turns"
         :approvals="[]"
         :turn-active="running"

@@ -9,7 +9,7 @@ import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
 import ToolCall from './ToolCall.vue';
-import ContextCueRow from './ContextCueRow.vue';
+import ToolNoteRow from './ToolNoteRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
@@ -56,7 +56,7 @@ const emit = defineEmits<{
 const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
-const { debugModeEnabled } = useDebugContextOverlay();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live && !props.parked);
 const visibleItems = computed(() => props.items.filter(block => block.kind !== 'text' || block.text));
@@ -179,7 +179,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             :streaming="isBlockStreaming(blk)"
             :started-at="blk.startedAt"
             :duration-ms="blk.durationMs"
-            :hidden="blk.hidden"
           />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg">
             <Markdown
@@ -210,13 +209,13 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
               @open-media="emit('openMedia', $event)"
               @detach="emit('detach', $event)"
             />
-            <ContextCueRow
-              v-for="cue in blk.tool.debugCues ?? []"
-              :key="cue.id"
-              :cue="cue"
+            <ToolNoteRow
+              v-if="showDebugContext && blk.tool.note"
+              :tool-id="blk.tool.id"
+              :tool-name="blk.tool.name"
+              :note="blk.tool.note"
             />
           </template>
-          <ContextCueRow v-else-if="blk.kind === 'context'" :cue="blk.cue" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>

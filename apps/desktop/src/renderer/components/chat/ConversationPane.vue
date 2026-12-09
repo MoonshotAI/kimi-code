@@ -119,7 +119,7 @@ const screenshotProps = computed(() => ({
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
-const { debugModeEnabled, showDebugContext, hiddenCueCount, toggleDebugContext } = useDebugContextOverlay();
+const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
 const turns = client.turns;
 const approvals = client.pendingApprovals;
@@ -844,7 +844,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
-      :debug-context-count="hiddenCueCount"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"

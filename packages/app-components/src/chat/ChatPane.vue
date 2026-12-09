@@ -21,8 +21,7 @@ import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
-import ContextCueRow from './ContextCueRow.vue';
-import SessionContextPrelude from './SessionContextPrelude.vue';
+import ToolNoteRow from './ToolNoteRow.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
@@ -47,15 +46,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import {
-  DebugContextEnsureDetailKey,
-  useActivityRunFolding,
-  useConfirmDialog,
-  useDebugContextOverlay,
-  useInlineDebugContext,
-  useIsMobile,
-  useTurnFolding,
-} from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
@@ -123,7 +114,6 @@ const props = withDefaults(
   defineProps<{
     turns: ChatTurn[];
     sessionId?: string | null;
-    agentId?: string;
     forkEnabled?: boolean;
     forkPending?: boolean;
     cwd?: string;
@@ -177,24 +167,10 @@ const props = withDefaults(
     turnFailed: false,
     turnError: null,
     turnRetry: null,
-    agentId: undefined,
   },
 );
 
-const {
-  showDebugContext,
-  prelude: debugPrelude,
-  turns: effectiveTurns,
-  ensureItemDetailById,
-} = useInlineDebugContext({
-  sessionId: () => props.sessionId ?? client.activeSessionId.value,
-  agentId: () => props.agentId,
-  turns: () => props.turns,
-  working: () => props.working,
-  historyTruncated: () => props.hasMoreMessages,
-});
-provide(DebugContextEnsureDetailKey, ensureItemDetailById);
-const { debugModeEnabled } = useDebugContextOverlay();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const worktreeAnchorTurnId = computed<string | null>(() => {
   if (props.worktree === null || props.hasMoreMessages) return null;
@@ -1179,12 +1155,12 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
   ? {
       is: TranscriptList,
       key: `v2:${props.sessionId ?? 'empty'}`,
-      props: { scope: props.sessionId ?? 'empty', state: historyState, items: effectiveTurns.value, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
+      props: { scope: props.sessionId ?? 'empty', state: historyState, items: props.turns, itemKey: historyTurnKey, estimate: historyTurnEstimate, kind: historyTurnKind, renderAll: props.renderAllHistory },
     }
   : {
       is: BlockList,
       key: `blocks:${props.sessionId ?? 'empty'}`,
-      props: { items: effectiveTurns.value, itemKey: historyTurnKey },
+      props: { items: props.turns, itemKey: historyTurnKey },
     });
 const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
@@ -1476,10 +1452,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Spinner size="sm" />
       <span class="chat-loading-text">{{ t('conversation.loading') }}</span>
     </div>
-    <SessionContextPrelude
-      v-if="!sessionLoading && effectiveTurns.length === 0 && debugPrelude"
-      :prelude="debugPrelude"
-    />
     <div v-if="!sessionLoading && turns.length === 0 && (!approvals || approvals.length === 0)" class="chat-empty" />
 
     <div
@@ -1505,14 +1477,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
     <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyList.props">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
-      <div class="chat-row" :class="{ 'is-compacted-out': turn.debugCompactedOut }" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
-      <SessionContextPrelude
-        v-if="ti === 0 && !hasMoreMessages && debugPrelude"
-        :prelude="debugPrelude"
-      />
-      <div v-if="turn.debugLeadingCues?.length" class="debug-cues debug-cues--leading">
-        <ContextCueRow v-for="cue in turn.debugLeadingCues" :key="cue.id" :cue="cue" />
-      </div>
+      <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
           <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id }" :data-turn-id="turn.id">
@@ -1680,9 +1645,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             <Icon name="chevron-right" size="sm" />
           </span>
         </component>
-        <div v-if="showDebugContext" class="cd-debug-hint">
-          {{ t('inspector.debug.compactedHistoryHint') }}
-        </div>
       </div>
 
       <!-- Cron notice — a turn triggered by a scheduled reminder, rendered as
@@ -1714,7 +1676,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           @detach="onDetach"
         />
         <BlockList :items="assistantVisibleBlocks(turn)" :item-key="renderBlockKey" :enabled="windowHistory" scope="visible-blocks"><template #default="{ item: blk, index: bi }">
-          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :started-at="blk.startedAt" :duration-ms="blk.durationMs" :hidden="blk.hidden" :instant-reveal="inspector" />
+          <ThinkingBlock v-if="blk.kind === 'thinking'" :data-block-key="renderBlockKey(blk, bi)" :text="blk.thinking" mobile :streaming="isStreamingRenderBlock(turn, blk)" :started-at="blk.startedAt" :duration-ms="blk.durationMs" :instant-reveal="inspector" />
           <div v-else-if="blk.kind === 'text' && blk.text" class="msg" :data-block-key="renderBlockKey(blk, bi)"><Markdown :text="blk.text" :streaming="isStreamingRenderBlock(turn, blk)" :state-key="renderBlockKey(blk, bi)" :open-file="panelApi?.openFile" :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" /></div>
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"
@@ -1731,9 +1693,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           />
           <template v-else-if="blk.kind === 'tool'">
             <ToolCall :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
-            <ContextCueRow v-for="cue in blk.tool.debugCues ?? []" :key="cue.id" :cue="cue" />
+            <ToolNoteRow v-if="showDebugContext && blk.tool.note" :tool-id="blk.tool.id" :tool-name="blk.tool.name" :note="blk.tool.note" />
           </template>
-          <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
@@ -1805,9 +1766,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <span class="cd-line" aria-hidden="true" />
         <span class="cd-label" role="status">{{ t('conversation.turnInterrupted') }}</span>
         <span class="cd-line" aria-hidden="true" />
-      </div>
-      <div v-if="turn.debugUserCues?.length" class="debug-cues debug-cues--turn">
-        <ContextCueRow v-for="cue in turn.debugUserCues" :key="cue.id" :cue="cue" />
       </div>
       </div>
       </template>
@@ -2062,24 +2020,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .chat-row {
   padding-top: var(--chat-turn-gap);
-}
-.debug-cues {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.debug-cues--leading {
-  margin-bottom: var(--space-2);
-}
-.debug-cues--turn {
-  margin-top: var(--space-2);
-}
-.cd-debug-hint {
-  margin-top: 6px;
-  text-align: center;
-  color: var(--color-text-faint);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
 }
 .chat-row[data-row-kind='assistant'] {
   padding-top: var(--chat-assistant-gap);
