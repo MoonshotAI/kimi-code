@@ -12,6 +12,8 @@ import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
 const ADDRESS = /^\s*Local:\s+(http:\/\/127\.0\.0\.1:(\d+)\/#token=\S+)\s*$/;
+const TOKEN = /^\s*Token:\s+(\S+)\s*$/;
+const SERVER_TOKEN_DIALOG = 'Server token required';
 const SERVER_TERMINAL = { columns: 400, rows: 50 };
 const VIEWPORTS: Readonly<Record<WindowSize, { readonly width: number; readonly height: number }>> = {
   normal: { width: 1440, height: 900 },
@@ -27,6 +29,7 @@ interface WebLaunch {
   readonly lastPrompt: string | undefined;
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly overLan: boolean;
+  readonly typedToken: boolean;
 }
 
 interface ServerAddress {
@@ -54,6 +57,17 @@ async function addressOf(server: TerminalProcess): Promise<ServerAddress> {
   return { address, port };
 }
 
+async function tokenOf(server: TerminalProcess): Promise<string> {
+  const line = await server.waitForLine((text) => TOKEN.test(text), 'the server token kimi web prints');
+  const [, token] = TOKEN.exec(line) ?? [];
+  if (token === undefined) throw new Error(`kimi web printed a token line the driver could not read: ${line}`);
+  return token;
+}
+
+function withoutToken(address: string): string {
+  return `${new URL(address).origin}/`;
+}
+
 function onLanHost(address: string): string {
   const url = new URL(address);
   url.hostname = LAN_HOSTNAME;
@@ -71,10 +85,11 @@ class WebDriver extends PageDriver {
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly overLan: boolean;
+  private readonly typedToken: boolean;
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan }: WebLaunch) {
+  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken }: WebLaunch) {
     super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
     this.size = size;
     this.server = server;
@@ -85,6 +100,7 @@ class WebDriver extends PageDriver {
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
     this.overLan = overLan;
+    this.typedToken = typedToken;
   }
 
   async stopServer(): Promise<void> {
@@ -244,17 +260,38 @@ class WebDriver extends PageDriver {
     await this.startTrace();
     const page = await this.context.newPage();
     this.show(page, this.home.workspace, () => Promise.resolve(page));
-    await page.goto(address, { timeout: TIMEOUTS.server });
+    await page.goto(this.typedToken ? withoutToken(address) : address, { timeout: TIMEOUTS.server });
     if (this.overLan) await this.expectInsecureContext(page);
+    if (this.typedToken && !this.reopening) await this.typeServerToken(page);
     if (this.reopening) {
-      await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-      await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-      await this.awaitResumed(this.lastPrompt);
+      try {
+        await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+        await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+        await this.awaitResumed(this.lastPrompt);
+      } catch (error) {
+        if (this.typedToken && (await page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG }).isVisible())) {
+          throw new Error(`The Web UI asked for the server token again after kimi web restarted, although the user typed it in this browser before.\n${this.describe()}`, { cause: error });
+        }
+        throw error;
+      }
       return;
     }
     if (await this.keepWelcomeForSignIn(page, () => this.finishStartup(page))) return;
     await this.skipWelcome(page);
     await this.finishStartup(page);
+  }
+
+  private async typeServerToken(page: Page): Promise<void> {
+    const dialog = page.getByRole('dialog', { name: SERVER_TOKEN_DIALOG });
+    await dialog.waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    const token = await tokenOf(this.server);
+    await dialog.getByPlaceholder('Token').fill(token);
+    await dialog.getByRole('button', { name: 'Connect' }).click();
+    try {
+      await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
+    } catch (error) {
+      throw new Error(`The Web UI still asks for the server token after the user typed the token kimi web printed and pressed Connect.\n${this.describe()}`, { cause: error });
+    }
   }
 
   private async expectInsecureContext(page: Page): Promise<void> {
@@ -320,7 +357,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
@@ -351,7 +388,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       locale: 'en-US',
       viewport: VIEWPORTS[size],
     });
-    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan });
+    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken === 'typed' });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {

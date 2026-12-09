@@ -11,6 +11,7 @@ export {
   type TomlValue,
 } from '#/fixtures/config';
 export { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { installKimiCliSession, type KimiCliSession } from '#/fixtures/kimi-cli';
 export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
 export {
   bashPathOf,
@@ -111,11 +112,13 @@ export {
   corpusProblems,
   installCorpus,
   installedCorpusPath,
+  installNewerReleaseSession,
   installedCorpusText,
   latestRichCorpus,
   recipeOf,
   releasedCorpora,
   releasedCorpus,
+  NEWER_RELEASE_SESSION_PROBLEM,
   RELEASED_ANSWER,
   RELEASED_PACKAGE,
   RELEASED_PROMPT,
@@ -129,6 +132,7 @@ export {
   type CapturedPaths,
   type CorpusManifest,
   type CorpusRecipe,
+  type NewerReleaseSession,
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';

@@ -24,6 +24,8 @@ import {
   type SessionBadge,
   type SubagentConversation,
   type SubagentExpectation,
+  type SwarmMemberStatus,
+  type SwarmModeState,
   type TaskExpectation,
   type TaskPanelExpectation,
   type WaitExpectation,
@@ -250,6 +252,15 @@ const PLAN_ITEM = /^Plan/;
 const ADD_FILES = /^Files\b/;
 const ATTACHMENT_REMOVE = /^Remove /;
 const PLAN_PILL = 'Plan';
+const SWARM_ITEM = /^Swarm/;
+const SWARM_PILL = 'Swarm';
+const SWARM_OFF = 'Turn off Swarm';
+const SWARM_CARD = '.sw-content';
+const SWARM_TITLE = '.sw-title';
+const SWARM_COUNT = '.sw-count';
+const SWARM_MEMBER_STATE = '.sw-row .sw-state';
+const SWARM_WAITING = 'Waiting for subagents…';
+const SWARM_MEMBER_LABELS: { readonly [S in SwarmMemberStatus]: string } = { running: 'Running', finished: 'Finished' };
 const GOAL_ITEM = /^Goal\b/;
 const GOAL_PLACEHOLDER = 'What should the agent achieve?';
 const GOAL_START_DIALOG = 'Start goal?';
@@ -365,6 +376,10 @@ function reasonOf(error: unknown): string {
 
 function containing(text: string): RegExp {
   return new RegExp(text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`));
+}
+
+function exactly(text: string): RegExp {
+  return new RegExp(String.raw`^\s*${containing(text).source}\s*$`);
 }
 
 function wholly(text: string): RegExp {
@@ -1936,6 +1951,57 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the message input to show that plan mode is ${state}`, async () => ((await this.planShown()) === wanted ? true : undefined));
   }
 
+  async setSwarmMode(state: SwarmModeState): Promise<void> {
+    const verb = 'setSwarmMode()';
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const wanted = state === 'on';
+    const composerArea = this.composerArea();
+    const off = composerArea.getByRole('button', { name: SWARM_OFF, exact: true });
+    if ((await off.isVisible()) === wanted) {
+      throw new Error(`${verb} asked to turn Swarm mode ${state}, but Swarm mode is already ${state}.\n${await this.describe()}`);
+    }
+    if (wanted) {
+      await this.press(verb, ADD_MENU, composerArea.getByRole('button', { name: ADD_MENU, exact: true }));
+      await this.press(verb, SWARM_PILL, composerArea.getByRole('menuitem', { name: SWARM_ITEM }));
+    } else {
+      await this.press(verb, SWARM_OFF, off);
+    }
+    await this.wait(`the message input to show that Swarm mode is ${state}`, async () => ((await off.isVisible()) === wanted ? true : undefined));
+  }
+
+  async expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    const verb = 'expectSwarm()';
+    const finished = members.filter((status) => status === 'finished').length;
+    const wanted = `${finished} / ${members.length}; ${members.map((status) => SWARM_MEMBER_LABELS[status]).join(', ')}`;
+    const card = this.page.locator(`${SWARM_CARD}${SHOWN}`).filter({ has: this.page.locator(SWARM_TITLE, { hasText: exactly(description) }) }).last();
+    const read = async (): Promise<string> => {
+      if ((await card.count()) === 0) return 'no Swarm card';
+      const [count] = await card.locator(SWARM_COUNT).allInnerTexts();
+      const states = (await card.locator(SWARM_MEMBER_STATE).allInnerTexts()).map((state) => state.trim());
+      const waiting = (await card.getByText(SWARM_WAITING, { exact: true }).count()) > 0;
+      return `${count?.trim() ?? 'no count'}; ${states.length > 0 ? states.join(', ') : waiting ? SWARM_WAITING : 'no members'}`;
+    };
+    let shown = 'no Swarm card';
+    let settled: 'found' | 'over';
+    try {
+      settled = await this.settleConversation(
+        `the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}`,
+        async () => {
+          shown = await read();
+          return shown === wanted;
+        },
+        [card],
+      );
+    } catch (cause) {
+      throw new Error(`${verb} wanted the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}, but it shows ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
+    }
+    if (settled === 'over') {
+      throw new Error(`${verb} wanted the Swarm card ${JSON.stringify(description)} to show ${JSON.stringify(wanted)}, but the turn ended and it shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    }
+  }
+
   async btw(question: string, reply: string): Promise<void> {
     if (!(await this.idle())) {
       throw new Error(`btw() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
@@ -2260,8 +2326,40 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   async openSession(title: string): Promise<void> {
+    const target = await this.otherSessionTitled('openSession()', title);
+    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
+    await this.showOpenedSession('openSession()', title, target);
+  }
+
+  async openBrokenSession(title: string, problem: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`openBrokenSession() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    const target = await this.otherSessionTitled('openBrokenSession()', title);
+    await this.closeNotices(`the notices showing ${JSON.stringify(problem)} left from earlier`, this.notices(problem));
+    await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
+    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const prompt = firstPromptOf(title);
+    let outcome: 'told' | 'opened';
+    try {
+      outcome = await this.wait(`a notice that the session ${JSON.stringify(title)} cannot be opened because ${JSON.stringify(problem)}`, async () => {
+        if ((await this.notices(problem).count()) > 0) return 'told' as const;
+        return this.openSessionId() === target && (await this.userMessages(1, prompt).count()) > 0 ? ('opened' as const) : undefined;
+      });
+    } catch (cause) {
+      throw new Error(
+        `openBrokenSession() opened the session ${JSON.stringify(title)}, which this release cannot read, but no notice told the user why (${JSON.stringify(problem)}); the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`,
+        { cause },
+      );
+    }
+    if (outcome === 'opened') {
+      throw new Error(`openBrokenSession() expected the session ${JSON.stringify(title)} to fail to open with ${JSON.stringify(problem)}, but it opened and shows its conversation.\n${await this.describe()}`);
+    }
+  }
+
+  private async otherSessionTitled(verb: string, title: string): Promise<string> {
     if (await this.questionShown()) {
-      throw new Error(`openSession() cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
+      throw new Error(`${verb} cannot leave the open session while a question waits for an answer; answer or dismiss it first.\n${await this.describe()}`);
     }
     const current = this.openSessionId();
     let previous: string | undefined;
@@ -2281,11 +2379,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
           : rows.some((row) => row.title === title)
             ? `found that the session titled ${JSON.stringify(title)} is the session already open; go back to another session`
             : `found no session titled ${JSON.stringify(title)} in the sidebar`;
-      throw new Error(`openSession() ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
+      throw new Error(`${verb} ${problem}. The sidebar lists ${describeRows(rows, current)}.\n${await this.describe()}`);
     }
-    const target = others[0]!.id;
-    await this.press('openSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target).locator(SESSION_TITLE));
-    await this.showOpenedSession('openSession()', title, target);
+    return others[0]!.id;
   }
 
   async searchSession(query: string, title: string): Promise<void> {

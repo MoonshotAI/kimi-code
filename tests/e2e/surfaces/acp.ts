@@ -77,6 +77,7 @@ import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-br
 
 const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 const EDITOR_NAME = 'e2e-editor';
+const HISTORY_UPDATES: ReadonlySet<SessionUpdate['sessionUpdate']> = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update']);
 const WIRE_LOG_LINES = 4000;
 const RECENT_WIRE_LINES = 20;
 const LONGEST_FRAME_LINE = 300;
@@ -384,7 +385,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private openedConfig: readonly SessionConfigOption[] = [];
   private modeBeforePlan: string | undefined;
   private restored = false;
-  private reopens: { readonly list: boolean; readonly load: boolean; readonly fork: boolean; readonly delete: boolean } = { list: false, load: false, fork: false, delete: false };
+  private reopens: { readonly list: boolean; readonly load: boolean; readonly resume: boolean; readonly fork: boolean; readonly delete: boolean } = { list: false, load: false, resume: false, fork: false, delete: false };
   private readonly leftSessions = new Set<string>();
   private leftSessionUpdates = 0;
   private turn: Turn | undefined;
@@ -432,7 +433,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       });
   }
 
-  async open(resume: string | undefined): Promise<void> {
+  async open(resume: string | undefined, method: 'load' | 'resume' = 'load'): Promise<void> {
     const initialized = await this.response(
       'the agent to answer initialize',
       this.connection.agent.request(methods.agent.initialize, {
@@ -448,6 +449,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.reopens = {
       list: (sessions?.list ?? undefined) !== undefined,
       load: offered?.loadSession === true,
+      resume: (sessions?.resume ?? undefined) !== undefined,
       fork: (sessions?.fork ?? undefined) !== undefined,
       delete: (sessions?.delete ?? undefined) !== undefined,
     };
@@ -469,6 +471,10 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       this.openedConfig = session.configOptions ?? [];
       return;
     }
+    if (method === 'resume') {
+      await this.resume(resume);
+      return;
+    }
     if (initialized.agentCapabilities?.loadSession !== true) {
       throw new Error(`kimi acp does not offer session/load, so an editor cannot reopen session ${resume}.\n${this.describe()}`);
     }
@@ -480,6 +486,25 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.restored = true;
     this.openedMode = loaded.modes?.currentModeId;
     this.openedConfig = loaded.configOptions ?? [];
+  }
+
+  private async resume(sessionId: string): Promise<void> {
+    if (!this.reopens.resume) {
+      throw new Error(`kimi acp does not offer session/resume, so an editor that keeps its conversation cannot reconnect to session ${sessionId}.\n${this.describe()}`);
+    }
+    const resumed = await this.response(
+      `the agent to resume session ${sessionId}`,
+      this.connection.agent.request(methods.agent.session.resume, { sessionId, cwd: this.home.workspace, mcpServers: this.mcpServers }),
+    );
+    const replayed = this.updates.filter((update) => HISTORY_UPDATES.has(update.sessionUpdate));
+    if (replayed.length > 0) {
+      throw new Error(
+        `kimi acp sent ${replayed.length} history updates (${[...new Set(replayed.map((update) => update.sessionUpdate))].join(', ')}) before it answered session/resume; resuming must restore the session without replaying it, because the editor still shows the conversation.\n${this.describe()}`,
+      );
+    }
+    this.sessionId = sessionId;
+    this.openedMode = resumed.modes?.currentModeId;
+    this.openedConfig = resumed.configOptions ?? [];
   }
 
   idle(): Promise<boolean> {
@@ -935,24 +960,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   }
 
   async openSession(title: string): Promise<void> {
-    if (!this.turnOver() || this.permissions.length > 0) {
-      throw new Error(`openSession() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
-    }
-    if (!this.reopens.list || !this.reopens.load) {
-      throw new Error(`kimi acp does not offer both session/list and session/load, so an editor cannot show its earlier sessions and reopen one.\n${this.describe()}`);
-    }
-    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
-    const listed = await this.response('the agent to list its sessions', this.connection.agent.request(methods.agent.session.list, {}));
-    const titled = listed.sessions.filter((session) => session.title === title);
-    const target = titled[0];
-    if (target === undefined || titled.length > 1) {
-      const shown = listed.sessions.map((session) => `- ${JSON.stringify(session.title ?? null)} (${session.sessionId})`).join('\n');
-      const problem = target === undefined ? `found no session titled ${JSON.stringify(title)}` : `found ${titled.length} sessions titled ${JSON.stringify(title)}`;
-      throw new Error(`openSession() ${problem} in session/list. The agent lists:\n${shown === '' ? '(no sessions)' : shown}\n${this.describe()}`);
-    }
-    if (target.sessionId === this.sessionId) {
-      throw new Error(`openSession() found that the session titled ${JSON.stringify(title)} is the session already open (${this.sessionId}); go back to another session.\n${this.describe()}`);
-    }
+    const target = await this.otherListedSession('openSession()', title);
     this.leftSessions.add(this.sessionId);
     this.leftSessions.delete(target.sessionId);
     this.sessionStart = this.updates.length;
@@ -970,6 +978,40 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     if (!userTextsOf(this.sessionUpdates()).some((text) => text.trim() === firstPromptOf(title))) {
       throw new Error(`openSession() loaded session ${target.sessionId}, but its replay shows no user message ${JSON.stringify(title)}:\n${this.conversation().join('\n')}\n${this.describe()}`);
     }
+  }
+
+  async openBrokenSession(title: string, problem: string): Promise<void> {
+    const target = await this.otherListedSession('openBrokenSession()', title);
+    const loading = this.connection.agent.request(methods.agent.session.load, { sessionId: target.sessionId, cwd: this.home.workspace, mcpServers: this.mcpServers });
+    const failure = await this.failureOf(`the agent to answer session/load for ${target.sessionId}`, loading);
+    if (failure === undefined) {
+      throw new Error(`openBrokenSession() asked kimi acp to load ${target.sessionId}, which this release cannot read, but it loaded the session instead of failing with ${JSON.stringify(problem)}.\n${this.describe()}`);
+    }
+    if (!failure.includes(problem)) {
+      throw new Error(`openBrokenSession() saw kimi acp refuse to load ${target.sessionId}, but its error does not tell the editor ${JSON.stringify(problem)}; it says: ${failure}\n${this.describe()}`);
+    }
+  }
+
+  private async otherListedSession(verb: string, title: string): Promise<{ readonly sessionId: string }> {
+    if (!this.turnOver() || this.permissions.length > 0) {
+      throw new Error(`${verb} needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
+    }
+    if (!this.reopens.list || !this.reopens.load) {
+      throw new Error(`kimi acp does not offer both session/list and session/load, so an editor cannot show its earlier sessions and reopen one.\n${this.describe()}`);
+    }
+    await this.wait('the agent to send every session/update it announced', () => (this.handledUpdates() >= this.receivedUpdates ? true : undefined));
+    const listed = await this.response('the agent to list its sessions', this.connection.agent.request(methods.agent.session.list, {}));
+    const titled = listed.sessions.filter((session) => session.title === title);
+    const target = titled[0];
+    if (target === undefined || titled.length > 1) {
+      const shown = listed.sessions.map((session) => `- ${JSON.stringify(session.title ?? null)} (${session.sessionId})`).join('\n');
+      const problem = target === undefined ? `found no session titled ${JSON.stringify(title)}` : `found ${titled.length} sessions titled ${JSON.stringify(title)}`;
+      throw new Error(`${verb} ${problem} in session/list. The agent lists:\n${shown === '' ? '(no sessions)' : shown}\n${this.describe()}`);
+    }
+    if (target.sessionId === this.sessionId) {
+      throw new Error(`${verb} found that the session titled ${JSON.stringify(title)} is the session already open (${this.sessionId}); go back to another session.\n${this.describe()}`);
+    }
+    return target;
   }
 
   async stop(): Promise<void> {
@@ -1577,6 +1619,21 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     throw new Error(`The agent refused session/prompt as invalid: ${reasonOf(rejection)}\n${this.describe()}`);
   }
 
+  private async failureOf(label: string, request: Promise<unknown>): Promise<string | undefined> {
+    const settled: { done: boolean; failure?: string } = { done: false };
+    void request.then(
+      () => {
+        settled.done = true;
+      },
+      (error: unknown) => {
+        settled.failure = `${reasonOf(error)} ${JSON.stringify(error)}`;
+        settled.done = true;
+      },
+    );
+    await this.wait(label, () => (settled.done ? true : undefined));
+    return settled.failure;
+  }
+
   private async response<T>(label: string, request: Promise<T>): Promise<T> {
     const settled: { done: boolean; value?: T; error?: unknown } = { done: false };
     void request.then(
@@ -1676,7 +1733,7 @@ export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAc
   });
   const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? [], kimiAccount === undefined ? undefined : { account: kimiAccount, browser, env });
   try {
-    await driver.open(reopen?.state.sessionId);
+    await driver.open(reopen?.state.sessionId, reopen?.resume === true ? 'resume' : 'load');
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();

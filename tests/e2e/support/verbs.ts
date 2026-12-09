@@ -91,6 +91,16 @@ const ONLY_THE_WEB_UI_HAS_AN_ADDRESS = {
   acp: 'An ACP editor starts the agent over stdio; there is no address a user opens it at.',
   desktop: 'Desktop opens its own window on the server it starts and gives that server a new port on every launch, so restart() already reopens it on another port.',
 };
+const ONLY_AN_EDITOR_RESUMES = {
+  tui: 'The terminal UI shows the conversation it replays itself; there is no editor that keeps it while the agent restarts.',
+  desktop: 'Desktop shows the conversation the server replays; there is no editor that keeps it while the agent restarts.',
+  web: 'The Web UI shows the conversation the server replays; there is no editor that keeps it while the agent restarts.',
+};
+const ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL = {
+  acp: 'An ACP editor starts kimi acp itself; the user types no command to reopen a session.',
+  desktop: 'Desktop is opened from the system, not from a command the user types with a session ID or --session.',
+  web: 'The Web UI reopens a session from its address and session list, not from a command the user types.',
+};
 const NO_CONTINUE = {
   tui: 'The terminal UI has no way to continue a failed turn; a user sends another message instead.',
   acp: 'ACP has no request to continue a failed turn.',
@@ -103,6 +113,10 @@ const NO_ADD_DIR = {
 const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   tui: 'The terminal UI has no dock of background agents and no view of a sub agent conversation; its /tasks browser lists sub agents with the other tasks and shows their recent activity.',
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
+};
+const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
+  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
+  acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
@@ -162,6 +176,8 @@ export const VERBS = {
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
+  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
   expectTurnChanges: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_TURN_CHANGES, checksInterface: true },
@@ -196,6 +212,8 @@ export const VERBS = {
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
+  reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
+  relaunch: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL, checksInterface: false, bySession: true },
   pinSession: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: false },
   expectPinned: { on: ['desktop', 'web'], absentBecause: NO_SESSION_LIST, checksInterface: true },
   newSession: { on: SURFACES, checksInterface: false },
@@ -231,6 +249,7 @@ export const VERBS = {
     checksInterface: true,
   },
   openSession: { on: SURFACES, checksInterface: false },
+  openBrokenSession: { on: SURFACES, checksInterface: true },
   searchSession: {
     on: ['tui', 'desktop', 'web'],
     absentBecause: { acp: 'ACP has no search: session/list takes only a folder and a cursor, and the editor filters the list itself.' },
@@ -382,9 +401,11 @@ export function describeTool(expectation: ToolExpectation): string {
 }
 
 const FORK_TITLE = 'Fork: ';
+const IMPORTED_TITLE = '[imported] ';
 
 export function firstPromptOf(title: string): string {
-  return title.startsWith(FORK_TITLE) ? firstPromptOf(title.slice(FORK_TITLE.length)) : title;
+  if (title.startsWith(FORK_TITLE)) return firstPromptOf(title.slice(FORK_TITLE.length));
+  return title.startsWith(IMPORTED_TITLE) ? title.slice(IMPORTED_TITLE.length) : title;
 }
 
 export type SessionBadge = 'unread' | 'approval' | 'question' | 'none';
@@ -506,6 +527,10 @@ export type PageDialogAnswerer = 'agent' | 'user';
 
 export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type PlanModeState = 'on' | 'off';
+
+export type SwarmModeState = 'on' | 'off';
+
+export type SwarmMemberStatus = 'running' | 'finished';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
@@ -555,6 +580,8 @@ interface VerbSignatures {
   openTask(description: string): Promise<void>;
   expectTaskPanel(expectation: TaskPanelExpectation): Promise<void>;
   expectSubagents(agents: readonly SubagentExpectation[]): Promise<void>;
+  setSwarmMode(state: SwarmModeState): Promise<void>;
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void>;
   expectSubagentConversation(description: string, conversation: SubagentConversation): Promise<void>;
   expectComposerLayout(): Promise<void>;
   expectTurnChanges(files: TurnChanges): Promise<void>;
@@ -589,6 +616,8 @@ interface VerbSignatures {
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
+  reconnect(): Promise<void>;
+  relaunch(how: Relaunch): Promise<void>;
   pinSession(): Promise<void>;
   expectPinned(): Promise<void>;
   newSession(): Promise<void>;
@@ -609,6 +638,7 @@ interface VerbSignatures {
   exit(): Promise<void>;
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
+  openBrokenSession(title: string, problem: string): Promise<void>;
   searchSession(query: string, title: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
@@ -673,8 +703,11 @@ export type Frame = { readonly kind: 'image'; readonly png: Buffer } | { readonl
 
 type SessionVerb = { [Name in Verb]: (typeof VERBS)[Name] extends { readonly bySession: true } ? Name : never }[Verb];
 
+export type Relaunch = 'printed-resume-command' | { readonly pick: string; readonly model?: string };
+
 export interface ReopenState {
   readonly sessionId?: string;
+  readonly resumeCommand?: readonly string[];
   readonly port?: string;
   readonly size?: WindowSize;
   readonly models?: readonly string[];
@@ -685,6 +718,8 @@ export interface Reopen {
   readonly lastPrompt: string | undefined;
   readonly state: ReopenState;
   readonly anotherPort?: true;
+  readonly resume?: true;
+  readonly relaunch?: Relaunch;
 }
 
 export interface SurfaceControls {
@@ -751,4 +786,6 @@ export interface SurfaceLaunch {
   readonly editorMcpServers?: readonly EditorMcpServer[];
   readonly terminalLagMs?: number;
   readonly configuredModel?: string;
+  readonly serverToken?: 'typed';
+  readonly kimiCliMigration?: 'with-sessions';
 }

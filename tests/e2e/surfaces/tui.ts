@@ -51,6 +51,7 @@ import {
   type KimiAccount,
   type SignInEnding,
   type PlanModeState,
+  type Reopen,
   type ReopenState,
   type SurfaceDriver,
   StartupFailure,
@@ -298,6 +299,16 @@ const SESSION_POINTER = '❯ ';
 const SESSION_CURRENT = '← current';
 const SESSION_TITLE_END = '  ';
 const SESSION_RESUMED = 'Resumed session (';
+const RESUME_HINT = 'To resume this session:';
+const PRINTED_RESUME = /^To resume this session: kimi\s*(-[A-Za-z])\s*(\S+)$/;
+const MIGRATION_ASK = 'Migrate this data to kimi-code?';
+const MIGRATION_SESSIONS_ASK = 'Migrate chat sessions too? (they are bulky and slower)';
+const MIGRATE_NOW = /^Migrate now$/;
+const MIGRATE_SESSIONS = /^Config \+ \d+ sessions$/;
+const MIGRATION_POINTER = '❯ ';
+const MIGRATION_CHOICES = 3;
+const MIGRATION_DONE = 'Migration complete';
+const MIGRATED_SESSIONS = /^✓ \d+ sessions migrated$/;
 const SESSION_SWITCHED = 'to resume this session.';
 const WELCOME_SESSION = /^│\s*Session:\s+(\S+)/;
 const SESSION_RESUME_FAILURES = ['Failed to resume session', 'Failed to replay session history', 'Cannot switch sessions'] as const;
@@ -519,6 +530,30 @@ type Settled<T> = { readonly found: T } | { readonly over: Screen };
 
 function namesSessionModel(line: string, models: readonly string[]): boolean {
   return [FAKE_PROVIDER_DEFAULTS.modelName, ...models].some((name) => line.includes(name)) || line.trimStart().startsWith(`${FAKE_PROVIDER_DEFAULTS.alias}  `);
+}
+
+function reopenArgs({ relaunch, state }: Reopen): readonly string[] {
+  if (relaunch === undefined) return ['--continue'];
+  if (relaunch === 'printed-resume-command') {
+    if (state.resumeCommand === undefined) {
+      throw new Error('relaunch() found no "To resume this session: kimi …" line in what the terminal UI printed when it exited, so the user has no command to reopen the session with.');
+    }
+    return state.resumeCommand;
+  }
+  return ['-S', ...(relaunch.model === undefined ? [] : ['-m', relaunch.model])];
+}
+
+function printedResumeCommand(screen: Screen): readonly string[] | undefined {
+  const rows = screen.text.split('\n');
+  const start = rows.findLastIndex((row) => row.trim().startsWith(RESUME_HINT));
+  if (start < 0) return undefined;
+  let printed = rows[start]!.trim();
+  for (const row of rows.slice(start + 1)) {
+    if (row.trim() === '' || /^\s/.test(row)) break;
+    printed += row.trimEnd();
+  }
+  const found = PRINTED_RESUME.exec(printed);
+  return found === null ? undefined : [found[1]!, found[2]!];
 }
 
 function modelFlag(args: readonly string[]): string | undefined {
@@ -1476,6 +1511,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private closed = false;
   private released = false;
   private left = false;
+  private resumeCommand: readonly string[] | undefined;
   private size: WindowSize;
   private fullRedraws = 0;
   private screenClears = 0;
@@ -1556,7 +1592,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
   }
 
-  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust']): Promise<void> {
+  async ready(workspaceTrust?: SurfaceLaunch['workspaceTrust'], pick?: string, migration?: SurfaceLaunch['kimiCliMigration']): Promise<void> {
+    if (migration !== undefined) await this.migrateKimiCliData();
     if (workspaceTrust !== undefined) {
       await this.wait('the workspace trust prompt', (screen) =>
         screen.viewport.some((line) => line.includes('Trust this project?')) &&
@@ -1576,6 +1613,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       );
       this.write(KEYS.enter);
     }
+    if (pick !== undefined) await this.pickStartupSession(pick);
     await this.wait('the TUI to show its editor and the session model', (screen) =>
       screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, this.models) || (this.account?.only === true && line.includes(NO_MODEL))) ? true : undefined,
     );
@@ -1586,12 +1624,50 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
+  private async migrateKimiCliData(): Promise<void> {
+    await this.chooseMigration(MIGRATION_ASK, MIGRATE_NOW);
+    await this.chooseMigration(MIGRATION_SESSIONS_ASK, MIGRATE_SESSIONS);
+    await this.wait('the migration to finish and count the migrated sessions', (screen) =>
+      screen.viewport.some((row) => row.trim() === MIGRATION_DONE) && screen.viewport.some((row) => MIGRATED_SESSIONS.test(row.trim())) ? true : undefined,
+    );
+    this.write(KEYS.enter);
+  }
+
+  private async chooseMigration(question: string, choice: RegExp): Promise<void> {
+    const options = (screen: Screen): readonly string[] | undefined => {
+      const rows = screen.viewport.map((row) => row.trim());
+      const asked = rows.indexOf(question);
+      return asked < 0 ? undefined : rows.slice(asked + 1).filter((row) => row !== '').slice(0, MIGRATION_CHOICES);
+    };
+    let shown = await this.wait(`the migration screen to ask ${JSON.stringify(question)}`, options);
+    for (let moves = 0; !shown.some((row) => row.startsWith(MIGRATION_POINTER) && choice.test(row.slice(MIGRATION_POINTER.length))); moves += 1) {
+      if (moves > MIGRATION_CHOICES) throw this.failure(`The migration screen offers no choice matching ${String(choice)} for ${JSON.stringify(question)}.`, await this.read());
+      const left = shown.find((row) => row.startsWith(MIGRATION_POINTER));
+      this.write(KEYS.down);
+      shown = await this.wait('the migration screen to move its selection', (screen) => {
+        const now = options(screen);
+        return now !== undefined && now.find((row) => row.startsWith(MIGRATION_POINTER)) !== left ? now : undefined;
+      });
+    }
+    this.write(KEYS.enter);
+  }
+
+  private async pickStartupSession(title: string): Promise<void> {
+    const cards = await this.showProjectSessions(await this.wait('kimi -S to show the session picker', (screen) => sessionCards(screen)));
+    const target = cards.find((card) => card.title === title);
+    if (target === undefined) {
+      const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => card.title).join('\n');
+      throw this.failure(`relaunch() found no session titled ${JSON.stringify(title)} in the picker kimi -S showed. It lists:\n${listed}`, await this.read());
+    }
+    await this.resumePickedSession('relaunch()', title, cards, target);
+  }
+
   async idle(): Promise<boolean> {
     return this.turnOver(await this.read());
   }
 
   reopenState(): ReopenState {
-    return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }) };
+    return { size: this.size, ...(this.models.length === 0 ? {} : { models: this.models }), ...(this.resumeCommand === undefined ? {} : { resumeCommand: this.resumeCommand }) };
   }
 
   async expectTranscript(text: string): Promise<void> {
@@ -1888,9 +1964,33 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async openSession(title: string): Promise<void> {
+    const { cards, target } = await this.otherSessionCard('openSession()', title);
+    await this.resumePickedSession('openSession()', title, cards, target);
+  }
+
+  async openBrokenSession(title: string, problem: string): Promise<void> {
+    const { target } = await this.otherSessionCard('openBrokenSession()', title);
+    await this.selectSessionCard('openBrokenSession()', target.id);
     const before = await this.read();
-    if (!this.turnOver(before)) throw this.failure('openSession() needs an idle product: a turn is running, a message is queued or an approval is pending.', before);
-    this.assertEmptyInput('openSession()', before);
+    const told = (shown: Screen): number => notices(shown, problem);
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the terminal UI to say it cannot resume ${target.id} because ${JSON.stringify(problem)}`, (screen) => {
+      if (resumedSession(screen, target.id)) return 'resumed' as const;
+      return told(screen) > told(before) || this.appeared(before, screen, told) ? ('told' as const) : undefined;
+    });
+    if (outcome === 'resumed') {
+      this.turn = undefined;
+      this.queued = [];
+      this.recalled = undefined;
+      throw this.failure(`openBrokenSession() picked ${JSON.stringify(title)}, which this release cannot read, but the terminal UI resumed it instead of saying ${JSON.stringify(problem)}.`, await this.read());
+    }
+    if (sessionCards(await this.read()) !== undefined) await this.closeSessionPicker();
+  }
+
+  private async otherSessionCard(verb: string, title: string): Promise<{ readonly cards: readonly SessionCard[]; readonly target: SessionCard }> {
+    const before = await this.read();
+    if (!this.turnOver(before)) throw this.failure(`${verb} needs an idle product: a turn is running, a message is queued or an approval is pending.`, before);
+    this.assertEmptyInput(verb, before);
     this.write(paste(SESSIONS_COMMAND));
     this.write(KEYS.enter);
     const cards = await this.showProjectSessions(await this.wait('the session picker to list the sessions', (screen) => sessionCards(screen)));
@@ -1899,13 +1999,13 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const listed = cards.length === 0 ? '(no sessions)' : cards.map((card) => `${card.title}${card.current ? ` ${SESSION_CURRENT}` : ''}`).join('\n');
       const problem =
         target === undefined
-          ? `openSession() found no session titled ${JSON.stringify(title)} in the session picker. It lists:\n${listed}`
-          : `openSession() found that the session titled ${JSON.stringify(title)} is the session already open; go back to another session.`;
+          ? `${verb} found no session titled ${JSON.stringify(title)} in the session picker. It lists:\n${listed}`
+          : `${verb} found that the session titled ${JSON.stringify(title)} is the session already open; go back to another session.`;
       this.write(KEYS.escape);
       await this.wait('the session picker to close', (screen) => (screen.input === 'editor' ? true : undefined));
       throw this.failure(problem, await this.read());
     }
-    await this.resumePickedSession('openSession()', title, cards, target);
+    return { cards, target };
   }
 
   async searchSession(query: string, title: string): Promise<void> {
@@ -3232,6 +3332,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       throw new Error(`The CLI did not exit cleanly after ${action}.\n${await this.describe()}`, { cause });
     }
     if (this.exitCode() !== 0) throw new Error(`The CLI exited with status ${String(this.exitCode())}.\n${await this.describe()}`);
+    this.resumeCommand = printedResumeCommand(await this.read());
     this.left = true;
   }
 
@@ -3760,7 +3861,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, configuredModel, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, configuredModel, kimiCliMigration, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -3769,7 +3870,8 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
   const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
-  const args = [...preloads, command.entry, ...(reopen === undefined ? given : ['--continue'])];
+  const cliArgs = reopen === undefined ? given : reopenArgs(reopen);
+  const args = [...preloads, command.entry, ...cliArgs];
   const { spawn } = await loadNodePty();
   const size = reopen?.state.size ?? 'normal';
   const env = productEnv(home, kimiAccount, {
@@ -3801,11 +3903,11 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     await writeFile(launcher, [[process.execPath, ...args].map(quote).join(' '), `printf '\\n${exitMarker}%s\\n' "$?"`, 'stty -a', ''].join('\n'));
     pty = spawn('/bin/sh', [launcher], options);
   }
-  const flagged = modelFlag(given);
+  const flagged = modelFlag(cliArgs);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
   const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
   try {
-    await driver.ready(reopen === undefined ? workspaceTrust : undefined);
+    await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();

@@ -33,7 +33,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "从 kimi-cli 迁移 `~/.kimi` 后第一次启动没有 E2E，迁移只有 packages/migration-legacy 的单测；带着旧版本数据第一次启动、打开旧会话接着聊见 J3 的 old-session"
+          "scenarios": [
+            "startup/kimi-cli-session-carries-on-after-migration.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
@@ -545,6 +547,7 @@
         {
           "dimension": "mid-turn-event",
           "scenarios": [
+            "agents/swarm-card-shows-each-member-while-it-runs.spec.ts",
             "turn/background-subagent-notification-keeps-the-earlier-reply.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
@@ -555,8 +558,7 @@
             "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
           ]
         }
-      ],
-      "note": "Swarm 面板（#4922 漏到用户手里的情形）没有场景"
+      ]
     },
     {
       "id": "J11",

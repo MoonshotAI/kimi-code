@@ -11,7 +11,11 @@ import {
   gate,
   directoryChanges,
   installCorpus,
+  installKimiCliSession,
+  installNewerReleaseSession,
+  type KimiCliSession,
   latestRichCorpus,
+  NEWER_RELEASE_SESSION_PROBLEM,
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
@@ -71,6 +75,8 @@ import {
   type Diagnostic,
   type Frame,
   type ProductOn,
+  type Relaunch,
+  type Reopen,
   type Surface,
   type SubagentConversation,
   type SubagentExpectation,
@@ -125,6 +131,8 @@ export interface ScenarioOptions {
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true;
+  readonly newerReleaseSession?: string;
+  readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
@@ -136,6 +144,7 @@ export interface ScenarioOptions {
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
+  readonly serverToken?: 'typed';
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -166,6 +175,11 @@ export interface ReleasedSession {
   readonly continueAnswer: string;
 }
 
+export interface NewerReleaseSession {
+  readonly title: string;
+  readonly problem: string;
+}
+
 export interface ScenarioContext<S extends Surface> {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
@@ -175,6 +189,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
+  readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
@@ -190,6 +205,7 @@ interface RunningContext {
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
   readonly releasedSession: ReleasedSession;
+  readonly newerReleaseSession: NewerReleaseSession;
   readonly clock: (time: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
@@ -217,7 +233,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'fork']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -634,6 +650,7 @@ class ScenarioSession {
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
+  private serverToken: 'typed' | undefined;
   private configuredModel: string | undefined;
   private exceptPlatforms: readonly string[] = [];
   private options: ScenarioOptions = {};
@@ -651,6 +668,7 @@ class ScenarioSession {
     this.options = options;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
+    this.serverToken = options.serverToken;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -665,6 +683,8 @@ class ScenarioSession {
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
     const released = options.releasedSession === true ? await installReleasedSession(home) : undefined;
+    const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
+    if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
@@ -678,12 +698,24 @@ class ScenarioSession {
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
-    const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
+    const startupStep =
+      options.kimiCliSession !== undefined
+        ? '启动产品，选择把 kimi-cli 的配置和会话都迁移过来'
+        : this.workspaceTrust === undefined
+          ? '启动产品，等到可以输入'
+          : '启动产品，处理工作区信任提示';
     await base.step(
       startupStep,
       async () => {
         const launched = performance.now();
-        this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
+        this.driver = await this.launch({
+          home,
+          model,
+          workspaceTrust: this.workspaceTrust,
+          ...(options.args === undefined ? {} : { args: options.args }),
+          ...(options.kimiCliSession === undefined ? {} : { kimiCliMigration: 'with-sessions' }),
+          ...this.launchOptions(),
+        });
         this.startupMs = performance.now() - launched;
         this.baseline = await this.workTreeSnapshot(home.workspace);
         if (frames === 'every-step') await this.show('00 启动完成');
@@ -711,6 +743,10 @@ class ScenarioSession {
       get releasedSession(): ReleasedSession {
         if (released === undefined) throw new Error('releasedSession is the session the last released version wrote; give the scenario the releasedSession option to install it.');
         return released;
+      },
+      get newerReleaseSession(): NewerReleaseSession {
+        if (newer === undefined) throw new Error('newerReleaseSession is a session a newer release wrote; give the scenario the newerReleaseSession option to install it.');
+        return { title: newer.title, problem: NEWER_RELEASE_SESSION_PROBLEM };
       },
       clock: (time) =>
         base.step(
@@ -897,6 +933,14 @@ class ScenarioSession {
       await this.reopenOnAnotherPort();
       return;
     }
+    if (verb === 'reconnect') {
+      await this.reconnect();
+      return;
+    }
+    if (verb === 'relaunch') {
+      await this.relaunch(args[0] as Relaunch);
+      return;
+    }
     const driver = this.driver;
     if (driver === undefined) throw new Error(`${verb}() was called while the product is not running.`);
     const method: unknown = Reflect.get(driver, verb);
@@ -940,7 +984,7 @@ class ScenarioSession {
     return diagnostic.name === TRACE ? diagnostic : { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel' | 'serverToken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -950,6 +994,7 @@ class ScenarioSession {
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
+      ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
     };
   }
 
@@ -978,7 +1023,24 @@ class ScenarioSession {
         'reopenOnAnotherPort() needs an idle product: a user lets the turn end, or stops it, and answers any approval before closing the app.',
       );
     }
-    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), true);
+    await this.reopen('reopenOnAnotherPort', running, () => running.driver.close(), { anotherPort: true });
+  }
+
+  private async reconnect(): Promise<void> {
+    const running = this.running('reconnect');
+    if (!(await running.driver.idle())) {
+      throw new Error('reconnect() needs an idle product: an editor restarts the agent after the turn ends and every approval is answered.');
+    }
+    await this.reopen('reconnect', running, () => running.driver.close(), { resume: true });
+  }
+
+  private async relaunch(how: Relaunch): Promise<void> {
+    const running = this.running('relaunch');
+    if (!(await running.driver.idle())) {
+      throw new Error('relaunch() needs an idle product: a user lets the turn end, or stops it, and answers any approval before quitting the terminal UI.');
+    }
+    if (how !== 'printed-resume-command') this.conversation = this.conversations.find((conversation) => conversation.title === how.pick) ?? { title: how.pick };
+    await this.reopen('relaunch', running, () => running.driver.close(), { relaunch: how });
   }
 
   private running(verb: string): RunningProduct {
@@ -987,9 +1049,10 @@ class ScenarioSession {
     return { home, model, driver };
   }
 
-  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, anotherPort = false): Promise<void> {
-    const state = driver.reopenState();
+  private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, how: Pick<Reopen, 'anotherPort' | 'resume' | 'relaunch'> = {}): Promise<void> {
+    const before = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
+    const state = how.relaunch === undefined ? before : driver.reopenState();
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push(this.earlier(diagnostic));
     problems.push(...(await this.killProduct(driver)));
     this.driver = undefined;
@@ -999,7 +1062,7 @@ class ScenarioSession {
       home,
       model,
       workspaceTrust: this.workspaceTrust,
-      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...(anotherPort ? { anotherPort: true as const } : {}) },
+      reopen: { launch: this.launches, lastPrompt: this.conversation.lastPrompt, state, ...how },
       ...this.launchOptions(),
     });
   }
@@ -1339,6 +1402,12 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
     if (owned.length > 0) {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
     }
+  }
+  if (options.serverToken !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web')) {
+    throw new Error(`Scenario "${title}" makes the user type the server token, which only the Web UI asks for when its address has none; limit the scenario to Web.`);
+  }
+  if (options.kimiCliSession !== undefined && (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui')) {
+    throw new Error(`Scenario "${title}" migrates kimi-cli data, which only the terminal UI offers to do when it starts; limit the scenario to the TUI.`);
   }
   if (options.terminalLagMs !== undefined) {
     if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {

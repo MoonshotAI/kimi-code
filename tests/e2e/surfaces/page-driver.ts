@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -354,6 +354,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openSession(title);
   }
 
+  openBrokenSession(title: string, problem: string): Promise<void> {
+    return this.window().openBrokenSession(title, problem);
+  }
+
   searchSession(query: string, title: string): Promise<void> {
     return this.window().searchSession(query, title);
   }
@@ -384,6 +388,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   setPlanMode(state: PlanModeState): Promise<void> {
     return this.window().setPlanMode(state);
+  }
+
+  setSwarmMode(state: SwarmModeState): Promise<void> {
+    return this.window().setSwarmMode(state);
+  }
+
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    return this.window().expectSwarm(description, members);
   }
 
   btw(question: string, reply: string): Promise<void> {
