@@ -250,4 +250,17 @@ describe('groupWorktreesByProject', () => {
       ['/other/thing', 'thing', ['/wt/x'], undefined],
     ]);
   });
+
+  it('separates managed and directory worktrees of the same repository', () => {
+    const groups = groupWorktreesByProject([
+      item('/wt/managed', { workspaceId: 'wm_1', workspaceName: 'Project 1', sizeBytes: 10 }),
+      item('/wt/implicit', { workspaceId: 'wd_1', workspaceName: 'repo', sizeBytes: 5 }),
+      item('/repo/.tmp/external', { sizeBytes: 3 }),
+    ]);
+    expect(groups.map((group) => [group.key, group.name, group.items.map((entry) => entry.path), group.sizeBytes])).toEqual([
+      ['wm_1', 'Project 1', ['/wt/managed'], 10],
+      ['wd_1', 'repo', ['/wt/implicit'], 5],
+      ['/repo', 'repo', ['/repo/.tmp/external'], 3],
+    ]);
+  });
 });
