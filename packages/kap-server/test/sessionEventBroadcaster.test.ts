@@ -576,7 +576,7 @@ function makeCore(
         return {
           get: async (sessionId: string) => ({
             id: sessionId,
-            workspaceId: 'wd_aaa_000000000000',
+            projectId: 'wd_aaa_000000000000',
             cwd: '/repo/a',
             createdAt: 1,
             updatedAt: 2,
