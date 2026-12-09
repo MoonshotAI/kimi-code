@@ -6,10 +6,11 @@ import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
-import { buildLinkInsertion, isLongPastedText, pastedTextNode } from '../model';
+import { buildLinkInsertion, isLongPastedText, linkNode, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
 import { buildLinkPill, updateLinkPillElement } from '../features/link/pill';
-import { parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
+import { createLinkAttrs, parseGitHubReference, parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
+import { takePendingLinkText, trackPendingLinkText } from '../features/link/pending';
 import { setLinkTitleResolver } from '../features/link/resolver';
 import { orderedDocAttachments } from '../features/attachment/registry';
 import {
@@ -162,7 +163,13 @@ function parseUriListUrl(raw: string): string | undefined {
   return lines.length === 1 && parseHttpUrl(lines[0]!) !== null ? lines[0] : undefined;
 }
 
-function parseHtmlLink(raw: string): { href: string; label?: string } | null {
+interface ClipboardLink {
+  href: string;
+  text: string;
+  label?: string;
+}
+
+function parseHtmlLink(raw: string): ClipboardLink | null {
   if (!/<a\s/i.test(raw) || typeof DOMParser === 'undefined') return null;
   const doc = new DOMParser().parseFromString(raw, 'text/html');
   const anchors = doc.body.querySelectorAll('a[href]');
@@ -172,15 +179,16 @@ function parseHtmlLink(raw: string): { href: string; label?: string } | null {
   if ((doc.body.textContent?.trim() ?? '') !== text) return null;
   const href = anchor.getAttribute('href') ?? '';
   if (parseHttpUrl(href) === null) return null;
-  return { href, label: text === '' || text === href ? undefined : text };
+  return { href, text: href, label: text === '' || text === href ? undefined : text };
 }
 
-function clipboardLinkData(data: DataTransfer | null): { href: string; label?: string } | null {
+function clipboardLinkData(data: DataTransfer | null): ClipboardLink | null {
   if (!data) return null;
-  const plainUrl = parseSingleHttpUrl(data.getData('text/plain'));
-  if (plainUrl !== null) return { href: plainUrl.toString() };
+  const plain = data.getData('text/plain');
+  const plainUrl = parseSingleHttpUrl(plain);
+  if (plainUrl !== null) return { href: plainUrl.toString(), text: plain.trim() };
   const uriList = parseUriListUrl(data.getData('text/uri-list'));
-  if (uriList !== undefined) return { href: uriList };
+  if (uriList !== undefined) return { href: uriList, text: uriList };
   const html = data.getData('text/html');
   return html !== '' ? parseHtmlLink(html) : null;
 }
@@ -411,6 +419,40 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     }).catch(() => {});
   };
 
+  const convertPendingLink = (id: number, label: string | null): void => {
+    if (destroyed) return;
+    const taken = takePendingLinkText(view.state, id);
+    if (taken === null) return;
+    const attrs = taken.link === null || label === null ? null : createLinkAttrs(taken.link.href);
+    if (taken.link === null || attrs === null || label === null) {
+      view.dispatch(taken.tr.setMeta('addToHistory', false));
+      return;
+    }
+    view.dispatch(closeHistory(taken.tr.replaceWith(taken.link.from, taken.link.to, linkNode({ ...attrs, label }))));
+  };
+
+  const insertClipboardLink = (link: ClipboardLink, at?: number): boolean => {
+    const insertion = buildLinkInsertion(view.state, link.href, { label: link.label, from: at, to: at });
+    if (insertion === null) return false;
+    const { attrs } = insertion;
+    if (attrs.customLabel === true || parseGitHubReference(parseHttpUrl(attrs.href)!) !== null) {
+      view.dispatch(insertion.tr);
+      if (attrs.customLabel !== true) resolveLinkLabels(attrs.href, attrs.label);
+      return true;
+    }
+    const tr = view.state.tr;
+    if (at !== undefined) tr.setSelection(TextSelection.create(tr.doc, at));
+    const resolver = options.resolveLinkTitle;
+    if (resolver === undefined) {
+      view.dispatch(tr.insertText(link.text).scrollIntoView());
+      return true;
+    }
+    const id = trackPendingLinkText(tr, attrs.href, link.text);
+    view.dispatch(tr.scrollIntoView());
+    void resolver(attrs.href).then((label) => convertPendingLink(id, label), () => convertPendingLink(id, null));
+    return true;
+  };
+
   const leadingSlashCommand = (state: EditorState) => {
     if (!recognizeSlashCommands || !mayStartWithSlashCommand(docText(state.doc))) return null;
     return analyzeLeadingSlashCommand(normalizedDocText(state.doc), slashCommands);
@@ -527,14 +569,9 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
         return true;
       }
       const linkData = clipboardLinkData(event.clipboardData);
-      if (linkData !== null) {
-        const insertion = buildLinkInsertion(view.state, linkData.href, { label: linkData.label });
-        if (insertion !== null) {
-          event.preventDefault();
-          view.dispatch(insertion.tr);
-          if (insertion.attrs.customLabel !== true) resolveLinkLabels(insertion.attrs.href, insertion.attrs.label);
-          return true;
-        }
+      if (linkData !== null && insertClipboardLink(linkData)) {
+        event.preventDefault();
+        return true;
       }
       const plain = event.clipboardData?.getData('text/plain');
       if (plain) {
@@ -572,14 +609,9 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       const linkData = clipboardLinkData(event.dataTransfer);
       if (linkData !== null) {
         const dropPos = view.posAtCoords({ left: event.clientX, top: event.clientY });
-        if (dropPos) {
-          const insertion = buildLinkInsertion(view.state, linkData.href, { label: linkData.label, from: dropPos.pos, to: dropPos.pos });
-          if (insertion !== null) {
-            event.preventDefault();
-            view.dispatch(insertion.tr);
-            if (insertion.attrs.customLabel !== true) resolveLinkLabels(insertion.attrs.href, insertion.attrs.label);
-            return true;
-          }
+        if (dropPos && insertClipboardLink(linkData, dropPos.pos)) {
+          event.preventDefault();
+          return true;
         }
       }
       const text = event.dataTransfer?.getData('text/plain');

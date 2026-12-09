@@ -32,6 +32,7 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const DEFAULT_MAX_BYTES = 256 * 1024;
 const MAX_REDIRECT_HOPS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const LOGIN_PATH_PATTERN = /log-?in|sign-?in|sign_in|logon|sso|oauth|authorize/i;
 
 function parseHttpUrl(raw: string): URL {
   let parsed: URL;
@@ -68,6 +69,15 @@ interface ByteStreamReader {
   cancel(): Promise<void>;
 }
 
+function isLoginRedirect(original: URL, final: URL): boolean {
+  if (LOGIN_PATH_PATTERN.test(final.pathname)) return true;
+  const target = `${original.host}${original.pathname}`;
+  for (const value of final.searchParams.values()) {
+    if (value.includes(target)) return true;
+  }
+  return false;
+}
+
 async function readHeadPrefix(response: Response, maxBytes: number): Promise<string> {
   const decoder = new TextDecoder('utf-8');
   const body = response.body as unknown as { getReader(): ByteStreamReader } | null;
@@ -95,7 +105,8 @@ export async function fetchUrlMetadata(rawUrl: string, options: FetchUrlMetadata
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout]);
-  let current = parseHttpUrl(rawUrl).toString();
+  const original = parseHttpUrl(rawUrl);
+  let current = original.toString();
   for (let redirects = 0; ; redirects += 1) {
     const response = await fetchImpl(current, {
       method: 'GET',
@@ -119,6 +130,10 @@ export async function fetchUrlMetadata(rawUrl: string, options: FetchUrlMetadata
     }
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (contentType !== '' && !contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+      await response.body?.cancel().catch(() => {});
+      return { url: current, title: null, siteName: null };
+    }
+    if (redirects > 0 && isLoginRedirect(original, new URL(current))) {
       await response.body?.cancel().catch(() => {});
       return { url: current, title: null, siteName: null };
     }

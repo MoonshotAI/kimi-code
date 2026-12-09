@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposerEditor } from '../../src/runtime/createEditor';
-import { updateComposerLink } from '../../src/runtime/editorRegistry';
+import { runComposerMenuEdit, updateComposerLink } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi, ComposerEditorOptions } from '../../src/runtime/contracts';
 const editors: ComposerEditorApi[] = [];
 
@@ -119,16 +119,84 @@ describe('pasting links into the composer', () => {
     expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkLabel).toBe('custom issue label');
   });
 
-  it('edits and unlinks branded Kimi links through the tooltip registry path', () => {
-    const editor = mountEditor();
+  it('keeps a pasted web URL as plain text until its title resolves, then converts it in place', async () => {
+    let resolveTitle!: (label: string | null) => void;
+    const editor = mountEditor({
+      initialText: 'see ',
+      resolveLinkTitle: () => new Promise<string | null>((resolve) => { resolveTitle = resolve; }),
+    });
+    editor.setSelectionRange(4, 4);
+    const url = 'https://docs.example.com/guide';
+    pasteData(editor, { 'text/plain': `${url}\n` });
+    expect(editor.getText()).toBe(`see ${url}`);
+    expect(editor.dom.querySelector('.link-pill')).toBeNull();
+
+    editor.insertTextAt(editor.getText().length, ' now');
+    resolveTitle('Getting started');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(editor.getText()).toBe(`see [Getting started](${url}) now`);
+    expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkKind).toBe('web');
+  });
+
+  it('leaves a pasted web URL as plain text when the title cannot be resolved', async () => {
+    const failing = mountEditor({ resolveLinkTitle: async () => { throw new Error('offline'); } });
+    pasteData(failing, { 'text/plain': 'https://example.feishu.cn/docx/abc' });
+    const empty = mountEditor({ resolveLinkTitle: async () => null });
+    pasteData(empty, { 'text/plain': 'https://www.kimi.com/chat/123' });
+    const unresolved = mountEditor();
+    pasteData(unresolved, { 'text/uri-list': 'https://example.com/a' });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(failing.getText()).toBe('https://example.feishu.cn/docx/abc');
+    expect(empty.getText()).toBe('https://www.kimi.com/chat/123');
+    expect(unresolved.getText()).toBe('https://example.com/a');
+    for (const editor of [failing, empty, unresolved]) expect(editor.dom.querySelector('.link-pill')).toBeNull();
+  });
+
+  it('does not convert a pending URL the user edited before its title arrived', async () => {
+    let resolveTitle!: (label: string | null) => void;
+    const editor = mountEditor({
+      resolveLinkTitle: () => new Promise<string | null>((resolve) => { resolveTitle = resolve; }),
+    });
+    pasteData(editor, { 'text/plain': 'https://example.com/page' });
+    editor.replaceTextRange({ start: 20, end: 24 }, 'other');
+    resolveTitle('Example page');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(editor.getText()).toBe('https://example.com/other');
+    expect(editor.dom.querySelector('.link-pill')).toBeNull();
+  });
+
+  it('undoes an automatic conversion back to the plain URL', async () => {
+    const editor = mountEditor({ resolveLinkTitle: async () => 'Example page' });
+    const url = 'https://example.com/page';
+    pasteData(editor, { 'text/plain': url });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(editor.getText()).toBe(`[Example page](${url})`);
+
+    runComposerMenuEdit(editor.dom, 'undo');
+    expect(editor.getText()).toBe(url);
+    runComposerMenuEdit(editor.dom, 'undo');
+    expect(editor.getText()).toBe('');
+  });
+
+  it('edits and unlinks branded Kimi links through the tooltip registry path', async () => {
+    const editor = mountEditor({ resolveLinkTitle: async () => 'Kimi Chat' });
     const url = 'https://www.kimi.com/chat/123';
     pasteData(editor, { 'text/plain': url });
+    await Promise.resolve();
+    await Promise.resolve();
     const pill = editor.dom.querySelector<HTMLElement>('.link-pill')!;
     expect(pill.dataset.linkKind).toBe('kimi');
     expect(updateComposerLink(pill, { href: url, label: 'Renamed Kimi chat', kind: 'kimi', customLabel: true })).toBe(true);
-    expect(editor.getText()).toBe(`[Renamed Kimi chat](${url}) `);
+    expect(editor.getText()).toBe(`[Renamed Kimi chat](${url})`);
     expect(updateComposerLink(editor.dom.querySelector<HTMLElement>('.link-pill')!, null)).toBe(true);
-    expect(editor.getText().trimEnd()).toBe(url);
+    expect(editor.getText()).toBe(url);
   });
 
   it('unlinks back to a plain URL and re-resolves when the URL is edited without a custom label', async () => {

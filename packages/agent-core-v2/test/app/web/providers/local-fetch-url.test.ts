@@ -36,6 +36,24 @@ describe('fetchUrlMetadata', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('drops the title when a redirect lands on a sign-in page', async () => {
+    const loginByQuery = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'https://accounts.example.test/page?redirect_uri=https%3A%2F%2Fdocs.example.test%2Fdoc%2Fabc' },
+      }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Welcome</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://docs.example.test/doc/abc', { fetchImpl: loginByQuery })).title).toBeNull();
+
+    const loginByPath = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://id.example.test/login' } }))
+      .mockResolvedValueOnce(htmlResponse('<head><title>Log in</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://wiki.example.test/page/1', { fetchImpl: loginByPath })).title).toBeNull();
+
+    const direct = vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('<head><title>Login flow design</title></head>', 'text/html'));
+    expect((await fetchUrlMetadata('https://example.test/docs/login', { fetchImpl: direct })).title).toBe('Login flow design');
+  });
+
   it('returns null title for non-HTML responses and upstream errors', async () => {
     const nonHtml = await fetchUrlMetadata('http://127.0.0.1:1337/a.pdf', {
       fetchImpl: vi.fn<typeof fetch>().mockResolvedValue(htmlResponse('%PDF-1.7', 'application/pdf')),
