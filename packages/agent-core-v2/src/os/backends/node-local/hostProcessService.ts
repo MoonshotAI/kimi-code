@@ -12,10 +12,12 @@ import {
   IHostProcessService,
   type HostProcessOptions,
   type IHostProcess,
+  type IHostProcessGroup,
 } from '#/os/interface/hostProcess';
 
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
+const PROCESS_GROUP_POLL_MS = 1_000;
 
 function buildSpawnOptions(options: HostProcessOptions): SpawnOptions {
   const detached = options.detached ?? !isWindows;
@@ -110,9 +112,12 @@ class HostProcess implements IHostProcess {
   readonly pid: number;
 
   private readonly _child: ChildProcess;
+  private readonly _stdoutPipe: BufferedReadable;
+  private readonly _stderrPipe: BufferedReadable;
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
+  private _groupAdopted = false;
 
   constructor(child: ChildProcess, mergeStderr: boolean) {
     if (child.stdin === null || child.stdout === null) {
@@ -130,10 +135,12 @@ class HostProcess implements IHostProcess {
 
     this._child = child;
     this.stdin = child.stdin;
-    this.stdout = new BufferedReadable(child.stdout);
-    this.stderr = mergeStderr
-      ? this.stdout
+    this._stdoutPipe = new BufferedReadable(child.stdout);
+    this._stderrPipe = mergeStderr
+      ? this._stdoutPipe
       : new BufferedReadable(child.stderr as Readable);
+    this.stdout = this._stdoutPipe;
+    this.stderr = this._stderrPipe;
     this.pid = child.pid ?? -1;
 
     this._exitPromise = new Promise<number>((resolve, reject) => {
@@ -237,12 +244,14 @@ class HostProcess implements IHostProcess {
   isProcessGroupAlive(): boolean {
     if (this.pid <= 0) return false;
     if (isWindows) return this._exitCode === null;
-    try {
-      process.kill(-this.pid, 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-    }
+    return processGroupExists(this.pid);
+  }
+
+  adoptProcessGroup(killGraceMs: number): IHostProcessGroup | undefined {
+    if (isWindows || this._groupAdopted || this._exitCode === null || !this.isProcessGroupAlive()) return undefined;
+    this._groupAdopted = true;
+    const pipes = [...new Set([this._stdoutPipe, this._stderrPipe])].flatMap((pipe) => pipe.releaseSource() ?? []);
+    return new HostProcessGroup(this.pid, pipes, killGraceMs);
   }
 
   dispose(): void {
@@ -253,6 +262,77 @@ class HostProcess implements IHostProcess {
     if (this.stderr !== this.stdout) {
       this.stderr.destroy();
     }
+  }
+}
+
+class HostProcessGroup implements IHostProcessGroup {
+  private alive = true;
+  private readonly exited: Promise<void>;
+  private resolveExited: () => void = () => {};
+  private readonly poll: ReturnType<typeof setInterval>;
+  private forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(
+    readonly pgid: number,
+    private readonly pipes: readonly Readable[],
+    private readonly killGraceMs: number,
+  ) {
+    this.exited = new Promise<void>((resolve) => {
+      this.resolveExited = resolve;
+    });
+    for (const pipe of pipes) {
+      pipe.on('error', () => {});
+      pipe.resume();
+    }
+    this.poll = setInterval(() => {
+      this.refresh();
+    }, PROCESS_GROUP_POLL_MS);
+    this.poll.unref?.();
+  }
+
+  wait(): Promise<void> {
+    return this.exited;
+  }
+
+  forceKillSync(): void {
+    if (this.refresh()) signalProcessGroup(this.pgid, 'SIGKILL');
+  }
+
+  dispose(): void {
+    if (!this.refresh()) return;
+    signalProcessGroup(this.pgid, 'SIGTERM');
+    if (this.forceKillTimer !== undefined) return;
+    this.forceKillTimer = setTimeout(() => {
+      this.forceKillSync();
+    }, this.killGraceMs);
+    this.forceKillTimer.unref?.();
+  }
+
+  private refresh(): boolean {
+    if (!this.alive) return false;
+    if (processGroupExists(this.pgid)) return true;
+    this.alive = false;
+    clearInterval(this.poll);
+    clearTimeout(this.forceKillTimer);
+    for (const pipe of this.pipes) pipe.destroy();
+    this.resolveExited();
+    return false;
+  }
+}
+
+function processGroupExists(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+function signalProcessGroup(pgid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pgid, signal);
+  } catch {
   }
 }
 

@@ -1,6 +1,10 @@
+import { existsSync } from 'node:fs';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough, Readable, type Writable } from 'node:stream';
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   IAgentTaskService,
@@ -15,6 +19,8 @@ import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { EnvironmentRegistry } from '#/environment/environmentRegistry';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { stubAgentEnvironment } from '../../../../environment/stubs';
@@ -1939,5 +1945,95 @@ describe('BashTool prompt / environment consistency', () => {
       expect(promptToolNames).toContain(name);
     }
     expect(errorToolNames.length).toBeGreaterThan(0);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('BashTool processes a command leaves running', () => {
+  let dir: string;
+  let registry: EnvironmentRegistry;
+  const pids: number[] = [];
+
+  beforeEach(async () => {
+    dir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-bash-leftovers-')));
+    registry = new EnvironmentRegistry();
+    registry.register(Object.assign(
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      { host: posixEnv, process: new HostProcessService() },
+    ));
+  });
+
+  afterEach(async () => {
+    await registry.dispose();
+    for (const pid of pids.splice(0)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  async function runLeavingBehind(command: string): Promise<number> {
+    const channel = createTaskChannel();
+    const ctx = createTestCtx(dir);
+    const environment: IAgentEnvironmentService = {
+      ...stubAgentEnvironment(registry.inspect({ environmentId: 'local' }), { workDir: dir }),
+      acquire: (required) => registry.acquire({ environmentId: 'local' }, required),
+      acquireWhenReady: (required) => registry.acquireWhenReady({ environmentId: 'local' }, required),
+    };
+    const tool = new BashTool(environment, ctx, stubWorkspaceContext(dir), channel.toolExecutor, channel.outputs, stubToolPolicy(), stubConfig());
+    channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
+    channelsByTool.set(tool, channel);
+
+    const result = await executeTool(tool, context({ command: `${command} & echo $!`, timeout: 60 }));
+
+    expect(result.isError).toBe(false);
+    expect(typeof result.output).toBe('string');
+    const pid = Number((result.output as string).trim());
+    pids.push(pid);
+    expect(isAlive(pid)).toBe(true);
+    return pid;
+  }
+
+  it('keeps a process started with & running after the command returns, until its session is drained', async () => {
+    const pid = await runLeavingBehind('sleep 30 > /dev/null 2>&1');
+
+    expect(registry.retainsSession('s')).toBe(true);
+    expect(registry.retainsSession('another-session')).toBe(false);
+    expect(isAlive(pid)).toBe(true);
+
+    await registry.drainSession('s');
+    expect(registry.retainsSession('s')).toBe(false);
+    await expect.poll(() => isAlive(pid)).toBe(false);
+  });
+
+  it('keeps a process started with & alive while it writes to the inherited output', async () => {
+    const marker = join(dir, 'wrote-late-output');
+    const pid = await runLeavingBehind(`(sleep 0.3; echo late output; touch '${marker}'; exec sleep 30)`);
+
+    await expect.poll(() => existsSync(marker)).toBe(true);
+    expect(isAlive(pid)).toBe(true);
+  });
+
+  it('ends processes a command left running when the host exits', async () => {
+    const pid = await runLeavingBehind("(trap '' TERM; sleep 30) > /dev/null 2>&1");
+
+    registry.killTrackedProcessesSync();
+    await expect.poll(() => isAlive(pid)).toBe(false);
+  });
+
+  it('stops retaining the session once the processes exit on their own', async () => {
+    const pid = await runLeavingBehind('sleep 0.3 > /dev/null 2>&1');
+
+    await expect.poll(() => isAlive(pid)).toBe(false);
+    await expect.poll(() => registry.retainsSession('s'), { timeout: 3_000 }).toBe(false);
   });
 });
