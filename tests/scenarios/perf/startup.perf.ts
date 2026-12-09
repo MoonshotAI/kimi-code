@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PerfReport } from '../support/perf-metrics';
 import { median, ratio } from '../support/perf-stats';
 
-const STARTUP_LIMIT = 1.25;
+const STARTUP_LIMIT = 1.15;
 const PATHS = ['version', 'print', 'web', 'acp'] as const;
 type StartupPath = typeof PATHS[number];
 
