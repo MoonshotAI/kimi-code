@@ -1912,36 +1912,6 @@ describe('panel tab persistence', () => {
     scope.stop();
   });
 
-  it('remembers per context whether session info sits beside the panel, across reloads', async () => {
-    const storage = memoryStorage();
-    const scope = effectScope();
-    const client = createClient();
-    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
-    panel.openFilesPanel();
-    panel.sessionInfoBesidePanel.value = true;
-    await nextTick();
-
-    client.activeSessionId.value = 'session-2';
-    await nextTick();
-    expect(panel.sessionInfoBesidePanel.value).toBe(false);
-    client.activeSessionId.value = 'session-1';
-    await nextTick();
-    expect(panel.sessionInfoBesidePanel.value).toBe(true);
-
-    panel.closeAllTabs();
-    await nextTick();
-    expect(storage.values.get('kimi-web.panel-tabs.v1:session-1')).toContain('"sessionInfo":true');
-    scope.stop();
-
-    const restoredScope = effectScope();
-    const restored = restoredScope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage }))!;
-    expect(restored.sessionInfoBesidePanel.value).toBe(true);
-    restored.sessionInfoBesidePanel.value = false;
-    await nextTick();
-    expect(storage.values.has('kimi-web.panel-tabs.v1:session-1')).toBe(false);
-    restoredScope.stop();
-  });
-
   it('marks panel changes made through its actions as animated and restored layouts as snapped', async () => {
     const storage = memoryStorage();
     const scope = effectScope();

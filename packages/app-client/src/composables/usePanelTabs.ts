@@ -146,7 +146,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
-  const sessionInfoBesidePanel = ref(false);
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
@@ -1018,7 +1017,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     activeIndex: number | null;
     visible: boolean;
     expanded: boolean;
-    sessionInfo?: boolean;
   }
 
   const snapshotBySession = shallowReactive<Record<string, PanelSnapshot>>({});
@@ -1132,7 +1130,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     const restorable = panelTabs.value.filter(
       (tab) => panelRegistry[tab.type].restorable,
     );
-    if (restorable.length === 0 && !panelVisible.value && !sessionInfoBesidePanel.value) {
+    if (restorable.length === 0 && !panelVisible.value) {
       discardSnapshot(sessionId, false);
       writePanelSnapshot(storage, sessionId, { tabs: [], activeIndex: null, visible: false, expanded: false });
       return;
@@ -1144,7 +1142,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       activeIndex: activeIndex === -1 ? null : activeIndex,
       visible: panelVisible.value,
       expanded: panelExpanded.value,
-      ...(sessionInfoBesidePanel.value ? { sessionInfo: true } : {}),
     };
     writePanelSnapshot(storage, sessionId, snapshotBySession[sessionId]!);
     touchSnapshot(sessionId);
@@ -1198,7 +1195,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       }
       if (!snap) return;
       discardSnapshot(sessionId, false);
-      sessionInfoBesidePanel.value = snap.sessionInfo === true;
       const liveSideTargets = client.sideChatTargetsOfSession(sessionId);
       let restoredActiveId: string | null = null;
       const survivorByKey = new Map<string, string>();
@@ -1283,7 +1279,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       } else if (!surviving.some((tab) => tab.id === activeTabId.value)) {
         activeTabId.value = surviving.at(-1)!.id;
       }
-      if (!promotion) sessionInfoBesidePanel.value = false;
       resetDiffState();
       client.clearFileDiff();
       syncAgentConversation();
@@ -1368,7 +1363,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         activeTabId.value = null;
         panelVisible.value = false;
         panelExpanded.value = false;
-        sessionInfoBesidePanel.value = false;
       });
       syncAgentConversation();
       resetDiffState();
@@ -1422,7 +1416,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   });
   restoreSnapshot(displayedContextKey);
   const saveCurrent = (): void => captureSnapshot(displayedContextKey);
-  watch([panelTabs, activeTabId, panelVisible, panelExpanded, sessionInfoBesidePanel], saveCurrent, { flush: 'post' });
+  watch([panelTabs, activeTabId, panelVisible, panelExpanded], saveCurrent, { flush: 'post' });
   if (typeof window !== 'undefined') window.addEventListener('pagehide', saveCurrent);
   if (getCurrentScope() !== undefined) onScopeDispose(() => {
     saveCurrent();
@@ -1457,7 +1451,6 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelCanExpand,
     panelMotion: readonly(panelMotion),
     withoutMotion,
-    sessionInfoBesidePanel,
     conversationWidth,
     panelInteractionVersion: readonly(panelInteractionVersion),
     revealedTabId: readonly(revealedTabId),

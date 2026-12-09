@@ -1,5 +1,5 @@
 import { computed, readonly, ref, watch, type Ref } from 'vue';
-import { loadSessionInfoPanelEnabled, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
+import { loadSessionInfoBesidePanel, loadSessionInfoPanelEnabled, saveSessionInfoBesidePanel, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
 
 export const SESSION_INFO_SIDEBAR_WIDTH = 280;
 export const SESSION_INFO_MIN_CONVERSATION_WIDTH = 680;
@@ -23,21 +23,21 @@ export function useSessionInfoLayout(input: {
   conversationWidth: Readonly<Ref<number>>;
   activeSessionId: Readonly<Ref<string | undefined>>;
   rightPanelOpen: Readonly<Ref<boolean>>;
-  besidePanel: Ref<boolean>;
   eligible: Readonly<Ref<boolean>>;
 }) {
   const enabled = ref(loadSessionInfoPanelEnabled());
+  const besidePanel = ref(loadSessionInfoBesidePanel());
   const floatingOpen = ref(false);
   const mode = computed<SessionInfoMode>(() => sessionInfoModeForWidth(input.conversationWidth.value));
 
-  watch([mode, input.rightPanelOpen, input.activeSessionId], () => {
+  watch([mode, input.rightPanelOpen], () => {
     floatingOpen.value = false;
   }, { flush: 'sync' });
 
   const visible = computed(() => sessionInfoPanelVisible({
     enabled: mode.value === 'floating'
       ? floatingOpen.value
-      : enabled.value && (!input.rightPanelOpen.value || input.besidePanel.value),
+      : enabled.value && (!input.rightPanelOpen.value || besidePanel.value),
     eligible: input.eligible.value,
     activeSessionId: input.activeSessionId.value,
   }));
@@ -57,8 +57,9 @@ export function useSessionInfoLayout(input: {
       setEnabled(!enabled.value);
       return;
     }
-    const show = !(enabled.value && input.besidePanel.value);
-    input.besidePanel.value = show;
+    const show = !(enabled.value && besidePanel.value);
+    besidePanel.value = show;
+    saveSessionInfoBesidePanel(show);
     if (show && !enabled.value) setEnabled(true);
   }
 

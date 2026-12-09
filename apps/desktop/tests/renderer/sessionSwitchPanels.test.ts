@@ -303,8 +303,6 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
           rightPanelOpen: panel.panelVisible.value,
           conversationWidth: panel.conversationWidth.value,
           layoutMoving: motion.layoutMoving.value,
-          sessionInfoBesidePanel: panel.sessionInfoBesidePanel.value,
-          'onUpdate:sessionInfoBesidePanel': (value: boolean) => { panel.sessionInfoBesidePanel.value = value; },
           mainView: 'chat',
           panelTabs: panel.panelTabs.value,
           availableTabs: [],
@@ -364,7 +362,7 @@ describe('session switch panel transitions', () => {
     expect(host.querySelector('.session-info-slide-leave-active')).not.toBeNull();
   });
 
-  it('remembers per session whether session info sits beside the open right panel', async () => {
+  it('keeps one beside-the-panel session info choice across sessions', async () => {
     const { panel, host } = mountShell({});
     panel.openFilesPanel();
     await nextTick();
@@ -381,7 +379,7 @@ describe('session switch panel transitions', () => {
     panel.openFilesPanel();
     await nextTick();
     await settleTransitions();
-    expect(host.querySelector('.session-info')).toBeNull();
+    expect(host.querySelector('.session-info.is-sidebar')).not.toBeNull();
 
     activeSessionId.value = 'session-a';
     await nextTick();
@@ -390,7 +388,7 @@ describe('session switch panel transitions', () => {
     expect(host.querySelector('.session-info-slide-enter-active')).toBeNull();
   });
 
-  it('closes the floating session info when switching sessions', async () => {
+  it('keeps the floating session info open across session switches', async () => {
     setViewportWidth(1000);
     const { host } = mountShell({});
     await nextTick();
@@ -400,10 +398,10 @@ describe('session switch panel transitions', () => {
 
     activeSessionId.value = 'session-b';
     await nextTick();
-    expect(host.querySelector('.session-info')).toBeNull();
+    expect(host.querySelector('.session-info.is-floating')).not.toBeNull();
     activeSessionId.value = 'session-a';
     await nextTick();
-    expect(host.querySelector('.session-info')).toBeNull();
+    expect(host.querySelector('.session-info.is-floating')).not.toBeNull();
   });
 
   it('keeps a closing panel’s content until its slide ends and drops it at once on a session switch', async () => {

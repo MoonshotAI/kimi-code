@@ -11,7 +11,6 @@ export interface StoredPanelSnapshot {
   activeIndex: number | null;
   visible: boolean;
   expanded: boolean;
-  sessionInfo?: boolean;
 }
 
 export type PanelStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
@@ -57,7 +56,6 @@ export function removeStoredBtwTab(storage: PanelStorage | undefined, sessionId:
     activeIndex,
     visible,
     expanded: visible && current.expanded,
-    ...(current.sessionInfo === true ? { sessionInfo: true } : {}),
   });
   return true;
 }
@@ -172,7 +170,7 @@ export function readPanelSnapshot(storage: PanelStorage | undefined, key: string
       if (index === data['activeIndex']) activeIndex = tabs.length;
       tabs.push({ type, payload });
     }
-    return { ...(typeof data['workspaceId'] === 'string' ? { workspaceId: data['workspaceId'] } : {}), tabs, activeIndex, visible: data['visible'], expanded: data['expanded'] === true, ...(data['sessionInfo'] === true ? { sessionInfo: true } : {}) };
+    return { ...(typeof data['workspaceId'] === 'string' ? { workspaceId: data['workspaceId'] } : {}), tabs, activeIndex, visible: data['visible'], expanded: data['expanded'] === true };
   } catch { return undefined; }
 }
 
@@ -189,7 +187,7 @@ export function writePanelSnapshot(storage: PanelStorage | undefined, key: strin
   if (!storage) return;
   const storageKey = PREFIX + key;
   try {
-    if (snapshot.tabs.length === 0 && !snapshot.visible && snapshot.sessionInfo !== true) { storage.removeItem(storageKey); return; }
+    if (snapshot.tabs.length === 0 && !snapshot.visible) { storage.removeItem(storageKey); return; }
     let inlineBudget = INLINE_SNAPSHOT_LIMIT;
     const tabs = snapshot.tabs.map(tab => {
       const payload = payloadOf(tab.type, tab.payload ?? {});

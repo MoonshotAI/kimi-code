@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type StoredPanelSnapshot } from '../src/panel/panelPersistence';
+import { readPanelSnapshot, writePanelSnapshot, type StoredPanelSnapshot } from '../src/panel/panelPersistence';
 
 const snapshot: StoredPanelSnapshot = {
   tabs: [{ type: 'file', payload: { path: '/new.md', content: 'preview' } }, { type: 'diff', payload: {} }],
@@ -40,23 +40,6 @@ describe('bounded panel snapshots', () => {
     writePanelSnapshot(storage, 'session', { ...snapshot, tabs: [{ type: 'file', payload: { path: '/new.md', content: 'x'.repeat(1000) } }, snapshot.tabs[1]!] });
     expect(readPanelSnapshot(storage, 'session')).toEqual({ ...snapshot, tabs: [{ type: 'file', payload: { path: '/new.md' } }, snapshot.tabs[1]] });
     expect(storage.setItem).toHaveBeenCalledTimes(2);
-  });
-
-  it('keeps the session info choice even without tabs and drops it from snapshots written before it existed', () => {
-    const storage = memoryStorage();
-    writePanelSnapshot(storage, 'session', { tabs: [], activeIndex: null, visible: false, expanded: false, sessionInfo: true });
-    expect(readPanelSnapshot(storage, 'session')).toEqual({ tabs: [], activeIndex: null, visible: false, expanded: false, sessionInfo: true });
-    storage.values.set('kimi-web.panel-tabs.v1:legacy', JSON.stringify(snapshot));
-    expect(readPanelSnapshot(storage, 'legacy')).toEqual(snapshot);
-    writePanelSnapshot(storage, 'session', { tabs: [], activeIndex: null, visible: false, expanded: false });
-    expect(storage.values.has('kimi-web.panel-tabs.v1:session')).toBe(false);
-  });
-
-  it('keeps the session info choice when a side chat tab is removed from a stored snapshot', () => {
-    const storage = memoryStorage();
-    writePanelSnapshot(storage, 'session', { tabs: [{ type: 'btw', payload: { parentId: 'session', agentId: 'side-1', seq: 1 } }], activeIndex: 0, visible: true, expanded: false, sessionInfo: true });
-    expect(removeStoredBtwTab(storage, 'session', 'side-1')).toBe(true);
-    expect(readPanelSnapshot(storage, 'session')).toEqual({ tabs: [], activeIndex: null, visible: false, expanded: false, sessionInfo: true });
   });
 
   it('removes stale state if even minimal descriptors cannot be written', () => {

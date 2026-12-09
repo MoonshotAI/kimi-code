@@ -2629,7 +2629,6 @@ function openPr(url: string): void {
       :right-panel-open="panel.panelVisible.value"
       :conversation-width="panel.conversationWidth.value"
       :layout-moving="layoutMotion.layoutMoving.value"
-      v-model:session-info-beside-panel="panel.sessionInfoBesidePanel.value"
       :main-view="mainView"
       :session-id="activeSessionId"
       :supports-reply-feedback="supportsReplyFeedback"

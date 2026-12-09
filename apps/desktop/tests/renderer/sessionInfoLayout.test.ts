@@ -12,11 +12,10 @@ function setupLayout(initial: { width?: number; rightPanelOpen?: boolean } = {})
   const conversationWidth = ref(initial.width ?? 1200);
   const activeSessionId = ref<string | undefined>('s1');
   const rightPanelOpen = ref(initial.rightPanelOpen ?? false);
-  const besidePanel = ref(false);
   const eligible = ref(true);
   const scope = effectScope();
-  const layout = scope.run(() => useSessionInfoLayout({ conversationWidth, activeSessionId, rightPanelOpen, besidePanel, eligible }))!;
-  return { scope, layout, conversationWidth, activeSessionId, rightPanelOpen, besidePanel, eligible };
+  const layout = scope.run(() => useSessionInfoLayout({ conversationWidth, activeSessionId, rightPanelOpen, eligible }))!;
+  return { scope, layout, conversationWidth, activeSessionId, rightPanelOpen, eligible };
 }
 
 describe('session info layout rules', () => {
@@ -78,21 +77,27 @@ describe('session info layout rules', () => {
     test.scope.stop();
   });
 
-  it('keeps showing session info beside the reopened right panel once the user chose to', () => {
+  it('remembers one beside-the-panel choice for every session and across restarts', () => {
     const test = setupLayout();
     test.rightPanelOpen.value = true;
     expect(test.layout.visible.value).toBe(false);
     test.layout.toggle();
-    expect(test.besidePanel.value).toBe(true);
+    expect(localStorage.getItem('kimi-web.session-info-beside-panel')).toBe('true');
     test.rightPanelOpen.value = false;
     test.rightPanelOpen.value = true;
     expect(test.layout.visible.value).toBe(true);
-
-    test.besidePanel.value = false;
-    expect(test.layout.visible.value).toBe(false);
-    test.rightPanelOpen.value = false;
+    test.activeSessionId.value = 's2';
     expect(test.layout.visible.value).toBe(true);
     test.scope.stop();
+
+    const restarted = setupLayout({ rightPanelOpen: true });
+    expect(restarted.layout.visible.value).toBe(true);
+    restarted.layout.toggle();
+    expect(restarted.layout.visible.value).toBe(false);
+    expect(localStorage.getItem('kimi-web.session-info-beside-panel')).toBe('false');
+    restarted.rightPanelOpen.value = false;
+    expect(restarted.layout.visible.value).toBe(true);
+    restarted.scope.stop();
   });
 
   it('keeps a hidden sidebar preference after temporarily opening the floating panel', () => {
@@ -116,16 +121,15 @@ describe('session info layout rules', () => {
     test.scope.stop();
   });
 
-  it('closes the floating panel when the session, the right panel or the mode changes', () => {
+  it('keeps the floating panel open across sessions and closes it when the right panel or the mode changes', () => {
     const test = setupLayout({ width: 900 });
     test.layout.toggle();
     expect(test.layout.visible.value).toBe(true);
     test.activeSessionId.value = 's2';
-    expect(test.layout.visible.value).toBe(false);
+    expect(test.layout.visible.value).toBe(true);
     test.activeSessionId.value = 's1';
-    expect(test.layout.visible.value).toBe(false);
+    expect(test.layout.visible.value).toBe(true);
 
-    test.layout.toggle();
     test.rightPanelOpen.value = true;
     expect(test.layout.visible.value).toBe(false);
     test.layout.toggle();

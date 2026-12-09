@@ -73,7 +73,6 @@ const props = defineProps<{
   rightPanelOpen?: boolean;
   conversationWidth?: number;
   layoutMoving?: boolean;
-  sessionInfoBesidePanel?: boolean;
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
@@ -102,7 +101,6 @@ const emit = defineEmits<{
   openTab: [type: PanelLauncherType];
   showTabs: [];
   togglePin: [id: string];
-  'update:sessionInfoBesidePanel': [value: boolean];
 }>();
 
 const screenshotSupported = (
@@ -197,10 +195,6 @@ const {
   conversationWidth,
   activeSessionId,
   rightPanelOpen,
-  besidePanel: computed({
-    get: () => props.sessionInfoBesidePanel === true,
-    set: (value) => emit('update:sessionInfoBesidePanel', value),
-  }),
   eligible: sessionInfoEligible,
 });
 
