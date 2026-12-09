@@ -24,6 +24,20 @@ export type ModelsFetchImpl = (req: {
 
 export const FETCH_MODELS_TIMEOUT_MS = 15000;
 
+export function defaultModelsBaseUrl(type: string): string | undefined {
+  switch (type) {
+    case 'openai':
+    case 'openai_responses':
+      return 'https://api.openai.com/v1';
+    case 'anthropic':
+      return 'https://api.anthropic.com';
+    case 'google-genai':
+      return 'https://generativelanguage.googleapis.com';
+    default:
+      return undefined;
+  }
+}
+
 const KNOWN_COMPAT_SUFFIXES = [
   '/api/claudecode',
   '/api/anthropic',

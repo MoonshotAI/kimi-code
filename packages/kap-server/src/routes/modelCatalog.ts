@@ -310,6 +310,9 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           if (entry.display_name !== undefined) alias.displayName = entry.display_name;
           if (entry.capabilities !== undefined) alias.capabilities = [...entry.capabilities];
           if (entry.protocol !== undefined) alias.protocol = entry.protocol;
+          if (entry.base_url !== undefined && entry.base_url !== '') {
+            alias.baseUrl = entry.base_url;
+          }
           if (entry.max_input_size !== undefined) alias.maxInputSize = entry.max_input_size;
           if (entry.max_output_size !== undefined) alias.maxOutputSize = entry.max_output_size;
           if (entry.support_efforts !== undefined)
@@ -522,6 +525,12 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           alias.capabilities =
             entry.capabilities !== undefined ? [...entry.capabilities] : undefined;
           alias.protocol = entry.protocol !== undefined ? entry.protocol : previous?.protocol;
+          alias.baseUrl =
+            entry.base_url === undefined
+              ? previous?.baseUrl
+              : entry.base_url === ''
+                ? undefined
+                : entry.base_url;
           alias.maxInputSize = entry.max_input_size ?? previous?.maxInputSize;
           alias.maxOutputSize = entry.max_output_size ?? previous?.maxOutputSize;
           if (entry.support_efforts !== undefined) {

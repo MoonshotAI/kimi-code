@@ -1,4 +1,5 @@
 
+import { LOCALE_STORAGE_KEY } from '@moonshot-ai/app-i18n/constants';
 import { UI_PREFERENCE_KEYS, type UiPreferenceKey } from '@moonshot-ai/kimi-code-product/ui-preferences';
 
 import type { WorkspaceSortMode } from './workspaceOrder';
@@ -43,7 +44,7 @@ export const STORAGE_KEYS = {
   notifyEnabled: 'kimi-web.notify-enabled',
   notifySound: 'kimi-web.notify-sound',
   inputHistory: 'kimi-web.input-history',
-  locale: 'kimi-locale',
+  locale: LOCALE_STORAGE_KEY,
   clientId: 'kimi-web.client-id',
   debug: 'kimi-web.debug',
   openInDefaultTarget: 'kimi-web.open-in.default-target',

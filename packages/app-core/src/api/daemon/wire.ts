@@ -480,6 +480,7 @@ export interface WireCreateProviderModel {
   display_name?: string;
   capabilities?: string[];
   protocol?: 'anthropic' | 'openai' | 'openai_responses';
+  base_url?: string;
   max_input_size?: number;
   max_output_size?: number;
   support_efforts?: string[];

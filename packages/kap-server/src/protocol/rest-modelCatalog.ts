@@ -43,6 +43,7 @@ export const createProviderModelSchema = z.object({
   off_effort: z.string().min(1).optional(),
   adaptive_thinking: z.boolean().optional(),
   protocol: z.enum(ProtocolSchema.options).optional(),
+  base_url: z.string().optional(),
 });
 export type CreateProviderModel = z.infer<typeof createProviderModelSchema>;
 

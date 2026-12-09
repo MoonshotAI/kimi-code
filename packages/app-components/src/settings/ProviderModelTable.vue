@@ -39,16 +39,81 @@ function removeRow(row: ModelRow): void {
   emit('change');
 }
 
+const CAPABILITY_OPTIONS: readonly string[] = [
+  'tool_use',
+  'thinking',
+  'always_thinking',
+  'image_in',
+  'video_in',
+  'audio_in',
+  'pdf_in',
+  'dynamically_loaded_tools',
+];
+const EFFORT_OPTIONS: readonly string[] = ['low', 'medium', 'high', 'max', 'xhigh'];
+const OFF_EFFORT_OPTIONS: readonly string[] = ['none'];
+const SUGGESTED_EFFORTS = ['low', 'medium', 'high'] as const;
+
 const listDrafts = new WeakMap<
   ModelRow,
   Partial<Record<'capabilities' | 'supportEfforts', string>>
 >();
 
-function listValue(row: ModelRow, key: 'capabilities' | 'supportEfforts'): string {
-  return listDrafts.get(row)?.[key] ?? row[key].join(', ');
+function customValues(row: ModelRow, key: 'capabilities' | 'supportEfforts'): string[] {
+  const canonical = new Set(key === 'capabilities' ? CAPABILITY_OPTIONS : EFFORT_OPTIONS);
+  return row[key].filter((value) => !canonical.has(value));
 }
 
-function onListInput(
+function customValue(row: ModelRow, key: 'capabilities' | 'supportEfforts'): string {
+  return listDrafts.get(row)?.[key] ?? customValues(row, key).join(', ');
+}
+
+function splitCustom(value: string): string[] {
+  return value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+function toggleCapability(row: ModelRow, capability: string, checked: boolean): void {
+  const custom = customValues(row, 'capabilities');
+  const canonical = new Set(CAPABILITY_OPTIONS);
+  const selected = new Set(row.capabilities.filter((value) => canonical.has(value)));
+  if (checked) selected.add(capability);
+  else selected.delete(capability);
+  row.capabilities = [
+    ...CAPABILITY_OPTIONS.filter((value) => selected.has(value)),
+    ...custom,
+  ];
+  emit('change');
+}
+
+function toggleEffort(row: ModelRow, effort: string, checked: boolean): void {
+  const custom = customValues(row, 'supportEfforts');
+  const canonical = new Set(EFFORT_OPTIONS);
+  const selected = new Set(row.supportEfforts.filter((value) => canonical.has(value)));
+  if (checked) selected.add(effort);
+  else selected.delete(effort);
+  row.supportEfforts = [...EFFORT_OPTIONS.filter((value) => selected.has(value)), ...custom];
+  emit('change');
+}
+
+function setDefaultEfforts(row: ModelRow, checked: boolean): void {
+  if (!checked) return;
+  row.supportEfforts = [];
+  emit('change');
+}
+
+function useSuggestedEfforts(row: ModelRow): void {
+  row.supportEfforts = [...SUGGESTED_EFFORTS];
+  emit('change');
+}
+
+function hasThinking(row: ModelRow): boolean {
+  const capabilities = new Set(row.capabilities);
+  return capabilities.has('thinking') || capabilities.has('always_thinking');
+}
+
+function onCustomListInput(
   row: ModelRow,
   key: 'capabilities' | 'supportEfforts',
   value: string,
@@ -56,20 +121,43 @@ function onListInput(
   const draft = listDrafts.get(row) ?? {};
   draft[key] = value;
   listDrafts.set(row, draft);
-  row[key] = value
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.length > 0);
+  const canonical = key === 'capabilities' ? CAPABILITY_OPTIONS : EFFORT_OPTIONS;
+  const canonicalSet = new Set(canonical);
+  const selected = row[key].filter((item) => canonicalSet.has(item));
+  const selectedSet = new Set(selected);
+  row[key] = [...canonical.filter((item) => selectedSet.has(item)), ...splitCustom(value)];
   emit('change');
 }
 
-function onListBlur(row: ModelRow, key: 'capabilities' | 'supportEfforts'): void {
+function onCustomListBlur(row: ModelRow, key: 'capabilities' | 'supportEfforts'): void {
   const draft = listDrafts.get(row);
   if (draft !== undefined) {
     delete draft[key];
     listDrafts.set(row, draft);
   }
   row[key] = [...row[key]];
+}
+
+function effortListId(row: ModelRow): string {
+  return `pmt-efforts-${rowKey(row)}`;
+}
+
+function offEffortListId(row: ModelRow): string {
+  return `pmt-off-efforts-${rowKey(row)}`;
+}
+
+function effortOptions(row: ModelRow): string[] {
+  const values = new Set(row.supportEfforts);
+  const current = row.defaultEffort?.trim();
+  if (current !== undefined && current.length > 0) values.add(current);
+  return [...values];
+}
+
+function offEffortOptions(row: ModelRow): string[] {
+  const values = new Set(OFF_EFFORT_OPTIONS);
+  const current = row.offEffort?.trim();
+  if (current !== undefined && current.length > 0) values.add(current);
+  return [...values];
 }
 
 function setOptionalNumber(
@@ -192,47 +280,89 @@ const protocolOptions = computed(() => [
             <Input
               :model-value="row.defaultEffort ?? ''"
               size="sm"
+              :list="effortListId(row)"
               :placeholder="t('providers.effortPlaceholder')"
               autocomplete="off"
               spellcheck="false"
               @update:model-value="setOptionalString(row, 'defaultEffort', $event)"
             />
+            <datalist :id="effortListId(row)">
+              <option v-for="value in effortOptions(row)" :key="value" :value="value" />
+            </datalist>
           </label>
           <label class="pmt-field">
             <span>{{ t('providers.colOffEffort') }}</span>
             <Input
               :model-value="row.offEffort ?? ''"
               size="sm"
+              :list="offEffortListId(row)"
               :placeholder="t('providers.effortPlaceholder')"
               autocomplete="off"
               spellcheck="false"
               @update:model-value="setOptionalString(row, 'offEffort', $event)"
             />
+            <datalist :id="offEffortListId(row)">
+              <option v-for="value in offEffortOptions(row)" :key="value" :value="value" />
+            </datalist>
           </label>
-          <label class="pmt-field">
+          <div class="pmt-field pmt-field-wide">
             <span>{{ t('providers.colCapabilities') }}</span>
+            <div class="pmt-options">
+              <Checkbox
+                v-for="capability in CAPABILITY_OPTIONS"
+                :key="capability"
+                :model-value="row.capabilities.includes(capability)"
+                @update:model-value="toggleCapability(row, capability, $event)"
+              >
+                {{ t(`providers.capability.${capability}`) }}
+              </Checkbox>
+            </div>
             <Input
-              :model-value="listValue(row, 'capabilities')"
+              :model-value="customValue(row, 'capabilities')"
               size="sm"
-              :placeholder="t('providers.capabilitiesPlaceholder')"
+              :placeholder="t('providers.customCapabilities')"
               autocomplete="off"
               spellcheck="false"
-              @update:model-value="onListInput(row, 'capabilities', $event)"
-              @blur="onListBlur(row, 'capabilities')"
+              @update:model-value="onCustomListInput(row, 'capabilities', $event)"
+              @blur="onCustomListBlur(row, 'capabilities')"
             />
-          </label>
-          <label class="pmt-field">
+          </div>
+          <div class="pmt-field pmt-field-wide">
             <span>{{ t('providers.colSupportEfforts') }}</span>
+            <div class="pmt-options">
+              <Checkbox
+                :model-value="row.supportEfforts.length === 0"
+                @update:model-value="setDefaultEfforts(row, $event)"
+              >
+                {{ t('providers.defaultEffortsState') }}
+              </Checkbox>
+              <Checkbox
+                v-for="effort in EFFORT_OPTIONS"
+                :key="effort"
+                :model-value="row.supportEfforts.includes(effort)"
+                @update:model-value="toggleEffort(row, effort, $event)"
+              >
+                {{ t(`providers.effort.${effort}`) }}
+              </Checkbox>
+              <Button
+                v-if="row.supportEfforts.length === 0 && hasThinking(row)"
+                variant="ghost"
+                size="sm"
+                @click="useSuggestedEfforts(row)"
+              >
+                {{ t('providers.useSuggestedEfforts') }}
+              </Button>
+            </div>
             <Input
-              :model-value="listValue(row, 'supportEfforts')"
+              :model-value="customValue(row, 'supportEfforts')"
               size="sm"
-              :placeholder="t('providers.supportEffortsPlaceholder')"
+              :placeholder="t('providers.customEfforts')"
               autocomplete="off"
               spellcheck="false"
-              @update:model-value="onListInput(row, 'supportEfforts', $event)"
-              @blur="onListBlur(row, 'supportEfforts')"
+              @update:model-value="onCustomListInput(row, 'supportEfforts', $event)"
+              @blur="onCustomListBlur(row, 'supportEfforts')"
             />
-          </label>
+          </div>
           <label class="pmt-field">
             <span>{{ t('providers.colProtocol') }}</span>
             <Select
@@ -240,6 +370,17 @@ const protocolOptions = computed(() => [
               size="sm"
               :options="protocolOptions"
               @update:model-value="setProtocol(row, $event)"
+            />
+          </label>
+          <label class="pmt-field">
+            <span>{{ t('providers.colModelBaseUrl') }}</span>
+            <Input
+              v-model="row.baseUrl"
+              size="sm"
+              :placeholder="t('providers.modelBaseUrlPlaceholder')"
+              autocomplete="off"
+              spellcheck="false"
+              @input="emit('change')"
             />
           </label>
           <label class="pmt-check">
@@ -294,6 +435,13 @@ const protocolOptions = computed(() => [
   gap: var(--space-1);
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+}
+.pmt-field-wide { grid-column: 1 / -1; }
+.pmt-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
 }
 .pmt-check {
   display: flex;

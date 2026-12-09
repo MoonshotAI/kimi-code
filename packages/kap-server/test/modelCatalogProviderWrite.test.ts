@@ -266,6 +266,52 @@ describe('server-v2 /api/v1 provider write endpoints', () => {
     ]);
   });
 
+  it('persists a per-model endpoint and drops it when an update clears the field', async () => {
+    await boot();
+    const { status } = await postJson<unknown>('/api/v1/providers', {
+      ...CREATE_BODY,
+      id: 'per-model-endpoint',
+      models: [
+        {
+          ...CREATE_BODY.models[0],
+          protocol: 'openai_responses',
+          base_url: 'https://gateway.example/v1',
+        },
+        CREATE_BODY.models[1],
+      ],
+    });
+    expect(status).toBe(201);
+
+    const created = await readConfigToml();
+    expect(
+      (created['models'] as Record<string, Record<string, unknown>>)[
+        'per-model-endpoint/gpt-4.1'
+      ],
+    ).toMatchObject({
+      protocol: 'openai_responses',
+      base_url: 'https://gateway.example/v1',
+    });
+
+    const replaced = await putJson<unknown>('/api/v1/providers/per-model-endpoint', {
+      type: 'openai',
+      api_key: 'sk-test-openai',
+      base_url: 'https://api.openai.example/v1',
+      default_model: 'gpt-4.1',
+      models: [
+        { model: 'gpt-4.1', max_context_size: 1047576, base_url: '' },
+        CREATE_BODY.models[1],
+      ],
+    });
+    expect(replaced.status).toBe(200);
+
+    const updated = await readConfigToml();
+    expect(
+      (updated['models'] as Record<string, Record<string, unknown>>)[
+        'per-model-endpoint/gpt-4.1'
+      ],
+    ).not.toHaveProperty('base_url');
+  });
+
   it('creates a credential-less provider (env-resolved types may omit api_key)', async () => {
     await boot();
     const { status, body } = await postJson<unknown>('/api/v1/providers', {

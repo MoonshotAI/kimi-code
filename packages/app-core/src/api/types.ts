@@ -759,6 +759,7 @@ export interface AddProviderModelInput {
   displayName?: string;
   capabilities?: string[];
   protocol?: ProviderModelProtocol;
+  baseUrl?: string;
   maxInputSize?: number;
   maxOutputSize?: number;
   supportEfforts?: string[];

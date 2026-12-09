@@ -23,6 +23,7 @@ function modelRow(overrides: Partial<ModelRow> = {}): ModelRow {
     capabilities: ['tool_use', 'thinking'],
     supportEfforts: [],
     adaptiveThinking: true,
+    baseUrl: '',
     ...overrides,
   };
 }
@@ -135,13 +136,14 @@ describe('buildAddProviderInput', () => {
       id: 'my-openai',
       type: 'openai',
       models: [
-        { model: 'gpt-4.1', maxContextSize: 1047576 },
+        { model: 'gpt-4.1', maxContextSize: 1047576, baseUrl: '' },
         {
           model: 'gpt-4.1-mini',
           maxContextSize: 1047576,
           displayName: 'Mini',
           capabilities: ['tool_use', 'thinking'],
           adaptiveThinking: true,
+          baseUrl: '',
         },
       ],
     });
@@ -390,8 +392,41 @@ describe('providerModelRows', () => {
         capabilities: ['thinking', 'always_thinking', 'tool_use'],
         supportEfforts: ['low', 'max'],
         adaptiveThinking: true,
+        baseUrl: '',
       },
     ]);
+  });
+
+  it('keeps a per-model endpoint through a form round trip', () => {
+    const rows = providerModelRows(provider, {
+      'mock/kimi-highspeed': {
+        provider: 'mock-anthropic',
+        model: 'mock kimi',
+        maxContextSize: 262144,
+        protocol: 'openai_responses',
+        baseUrl: 'https://gateway.example.test/v1',
+      },
+      'mock/plain': { provider: 'mock-anthropic', model: 'plain', maxContextSize: 1000 },
+    });
+    expect(rows.map((row) => row.baseUrl)).toEqual(['https://gateway.example.test/v1', '']);
+
+    const input = buildUpdateProviderInput(
+      {
+        id: provider.id,
+        displayName: 'Renamed',
+        type: 'anthropic',
+        apiKey: '',
+        baseUrl: 'https://api.example.test/v1',
+        models: rows,
+      },
+      provider,
+    );
+    expect(input.models[0]).toMatchObject({
+      model: 'mock kimi',
+      protocol: 'openai_responses',
+      baseUrl: 'https://gateway.example.test/v1',
+    });
+    expect(input.models[1]?.baseUrl).toBe('');
   });
 
   it('keeps a model protocol and output limit through a save that only renames the provider', () => {
@@ -434,7 +469,14 @@ describe('providerModelRows', () => {
   it('ignores other providers and tolerates missing record fields', () => {
     expect(providerModelRows(provider, { 'a/b': { provider: 'other', model: 'b' } })).toEqual([]);
     expect(providerModelRows(provider, { 'a/b': { provider: 'mock-anthropic' } })).toEqual([
-      { model: '', maxContextSize: '', displayName: '', capabilities: [], supportEfforts: [] },
+      {
+        model: '',
+        maxContextSize: '',
+        displayName: '',
+        capabilities: [],
+        supportEfforts: [],
+        baseUrl: '',
+      },
     ]);
     expect(providerModelRows(provider, undefined)).toEqual([]);
   });
@@ -449,6 +491,7 @@ describe('emptyModelRow', () => {
       capabilities: ['tool_use', 'thinking'],
       supportEfforts: [],
       adaptiveThinking: true,
+      baseUrl: '',
     });
   });
 });

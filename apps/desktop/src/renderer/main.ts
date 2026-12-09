@@ -96,7 +96,7 @@ const app = createApp(App).use(i18n);
 app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
 app.use(clientPinia);
 const kimiI18n: KimiI18nApi = {
-  t: (key, params) => i18n.global.t(key, params as never),
+  t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
 };
 app.provide(KimiI18nKey, kimiI18n);
 app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);

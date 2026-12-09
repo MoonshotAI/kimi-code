@@ -28,6 +28,7 @@ export interface ModelRow {
   offEffort?: string;
   adaptiveThinking?: boolean;
   protocol?: ProviderModelProtocol;
+  baseUrl: string;
   maxInputSize?: number;
   maxOutputSize?: number;
 }
@@ -74,6 +75,7 @@ export function emptyModelRow(): ModelRow {
     capabilities: ['tool_use', 'thinking'],
     supportEfforts: [],
     adaptiveThinking: true,
+    baseUrl: '',
   };
 }
 
@@ -98,6 +100,7 @@ export function providerModelRows(
       maxContextSize:
         typeof record['maxContextSize'] === 'number' ? String(record['maxContextSize']) : '',
       displayName: typeof displayName === 'string' ? displayName : '',
+      baseUrl: typeof record['baseUrl'] === 'string' ? record['baseUrl'] : '',
       capabilities: Array.isArray(record['capabilities'])
         ? record['capabilities'].filter((c): c is string => typeof c === 'string')
         : [],
@@ -176,6 +179,7 @@ export function catalogModelToRow(model: AppCatalogModel): ModelRow {
     capabilities: [...(model.capabilities ?? ['tool_use', 'thinking'])],
     supportEfforts: [],
     adaptiveThinking: true,
+    baseUrl: '',
   };
 }
 
@@ -211,6 +215,7 @@ export function validateProviderForm(
 function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
   return rows.map((row) => {
     const displayName = row.displayName.trim();
+    const baseUrl = row.baseUrl.trim();
     return {
       model: row.model.trim(),
       maxContextSize: Number(row.maxContextSize.trim()),
@@ -218,6 +223,7 @@ function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
       ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
+      baseUrl,
       ...(row.maxInputSize !== undefined ? { maxInputSize: row.maxInputSize } : {}),
       ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),
       ...(row.defaultEffort !== undefined ? { defaultEffort: row.defaultEffort } : {}),

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   buildModelsRequestHeaders,
   buildModelsUrlCandidates,
+  defaultModelsBaseUrl,
   fetchProviderModels,
   parseModelsResponseBody,
   type ModelsFetchImpl,
@@ -23,6 +24,20 @@ function implReturning(responses: { status: number; body: string }[]): {
     },
   };
 }
+
+describe('defaultModelsBaseUrl', () => {
+  it('returns the official endpoint for wires that support model listing', () => {
+    expect(defaultModelsBaseUrl('openai')).toBe('https://api.openai.com/v1');
+    expect(defaultModelsBaseUrl('openai_responses')).toBe('https://api.openai.com/v1');
+    expect(defaultModelsBaseUrl('anthropic')).toBe('https://api.anthropic.com');
+    expect(defaultModelsBaseUrl('google-genai')).toBe('https://generativelanguage.googleapis.com');
+  });
+
+  it('returns undefined for wires without a safe default', () => {
+    expect(defaultModelsBaseUrl('kimi')).toBeUndefined();
+    expect(defaultModelsBaseUrl('vertexai')).toBeUndefined();
+  });
+});
 
 describe('buildModelsUrlCandidates', () => {
   it('appends /v1/models to a plain root', () => {

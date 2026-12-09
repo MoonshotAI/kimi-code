@@ -8,6 +8,7 @@ import {
   buildAddProviderInput,
   buildUpdateProviderInput,
   catalogModelToRow,
+  defaultModelsBaseUrl,
   formatKeyValueLines,
   emptyModelRow,
   fetchProviderModels,
@@ -243,6 +244,18 @@ const canFetchModels = computed(
     form.baseUrl.trim() !== '' &&
     !fetchingModels.value,
 );
+
+const isModelListEmpty = computed(
+  () => form.models.length === 1 && (form.models[0]?.model.trim() ?? '') === '',
+);
+
+const officialBaseUrl = computed(() => defaultModelsBaseUrl(form.type) ?? '');
+
+function useOfficialBaseUrl(): void {
+  if (officialBaseUrl.value === '') return;
+  form.baseUrl = officialBaseUrl.value;
+  contentTouched.value = true;
+}
 
 watch(
   () => [form.type, form.baseUrl, form.apiKey, form.apiKeyEnv],
@@ -526,6 +539,11 @@ const persistedModelCount = computed(() => {
         spellcheck="false"
         @input="contentTouched = true"
       />
+      <div v-if="!managed && officialBaseUrl !== '' && form.baseUrl.trim() === ''" class="pf-base-url-actions">
+        <Button variant="ghost" size="sm" @click="useOfficialBaseUrl">
+          {{ t('providers.useOfficialBaseUrl') }}
+        </Button>
+      </div>
     </div>
 
     <div class="pf-field">
@@ -572,13 +590,30 @@ const persistedModelCount = computed(() => {
         <span class="spacer" />
         <Button
           v-if="!managed"
-          variant="ghost"
+          variant="secondary"
           size="sm"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
           @click="runFetchModels"
         >
+          <Icon name="refresh" size="sm" />
+          {{ t('providers.fetchModels.button') }}
+        </Button>
+      </div>
+      <div v-if="!managed && !canFetchModels && !fetchingModels" class="pf-hint-inline">
+        {{ t(form.type === 'vertexai' ? 'providers.fetchModels.unsupportedType' : 'providers.fetchModels.needBaseUrl') }}
+      </div>
+      <div v-if="isModelListEmpty && !managed && props.mode !== 'preset'" class="pf-models-empty">
+        <span>{{ t('providers.fetchModels.emptyState') }}</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          :loading="fetchingModels"
+          :disabled="!canFetchModels"
+          @click="runFetchModels"
+        >
+          <Icon name="refresh" size="sm" />
           {{ t('providers.fetchModels.button') }}
         </Button>
       </div>
@@ -690,6 +725,18 @@ const persistedModelCount = computed(() => {
   color: var(--color-text-faint);
   font-weight: var(--weight-regular);
 }
+.pf-models-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: var(--p-hairline) dashed var(--color-line-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.pf-base-url-actions { display: flex; }
 .pf-key-wrap { position: relative; }
 .pf-key-wrap :deep(.ui-input) { padding-right: calc(var(--icon-button-sm) + var(--space-2)); }
 .pf-key-eye { position: absolute; right: var(--space-1); top: 50%; transform: translateY(-50%); }

@@ -5,12 +5,14 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./browser": "./src/browser.ts"
+    "./browser": "./src/browser.ts",
+    "./constants": "./src/constants.ts"
   },
   "scripts": {
     "test": "bun test"
   },
   "dependencies": {
+    "@moonshot-ai/i18n-shared": "workspace:^",
     "vue-i18n": "^11.4.5"
   },
   "peerDependencies": {
@@ -19,7 +21,6 @@
   "devDependencies": {
     "typescript": "6.0.2",
     "vue": "^3.5.35",
-    "vue-i18n": "^11.4.5",
     "vue-tsc": "~3.2.0"
   }
 }

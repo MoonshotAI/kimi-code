@@ -10,9 +10,16 @@ export type LocaleCode = (typeof availableLocales)[number]['code'];
 
 export const i18n = createKimiI18n({ locale: detect() });
 
+function syncDocumentLang(locale: string): void {
+  if (typeof document !== 'undefined') document.documentElement.lang = locale;
+}
+
+syncDocumentLang(i18n.global.locale.value);
+
 export function setLocale(l: LocaleCode): void {
   i18n.global.locale.value = l;
   safeSetString(STORAGE_KEYS.locale, l);
+  syncDocumentLang(l);
 }
 
 export default i18n;
