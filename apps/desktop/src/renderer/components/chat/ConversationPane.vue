@@ -1150,6 +1150,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 <style scoped>
 .con {
   --read-max: 760px;
+  --transcript-gutter: 36px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1187,6 +1188,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 }
 .panes.is-transcript {
   container-type: inline-size;
+}
+.con:not(.mobile) .panes.is-transcript {
+  padding-inline: var(--transcript-gutter);
 }
 
 .panes::-webkit-scrollbar {

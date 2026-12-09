@@ -25,6 +25,7 @@ import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInf
 import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
+import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
 import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
 import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
 import pullRequestStateSource from '../../../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
@@ -1090,6 +1091,14 @@ describe('Wide table session info layout', () => {
   it('keeps the conversation directory in place while a table is expanded', () => {
     expect(conversationPaneSource).not.toContain('table-expanded');
     expect(conversationPaneSource).not.toContain('useWideTableToc');
+  });
+
+  it('reserves a symmetric gutter beside the transcript and the composer for the conversation outline', () => {
+    expect(conversationPaneSource).toContain('--transcript-gutter: 36px;');
+    expect(conversationPaneSource).toMatch(/\.con:not\(\.mobile\) \.panes\.is-transcript \{\s*padding-inline: var\(--transcript-gutter\);/);
+    expect(chatDockSource).toContain('--dock-inline-left: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('--dock-inline-right: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));');
   });
 
   it.each([
