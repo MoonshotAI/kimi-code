@@ -93,7 +93,6 @@ export interface ToolCall {
   name: string;
   arg: string;
   status: ToolStatus;
-  autoReviewing?: boolean;
   agentId?: string;
   startedAt?: string;
   timing?: string;

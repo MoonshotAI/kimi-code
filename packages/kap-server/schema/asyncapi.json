@@ -1224,9 +1224,6 @@
                       },
                       "type": "array"
                     },
-                    "auto_review": {
-                      "type": "boolean"
-                    },
                     "created_at": {
                       "type": "string"
                     },
@@ -2075,9 +2072,6 @@
                     "type": "object"
                   },
                   "type": "array"
-                },
-                "auto_review": {
-                  "type": "boolean"
                 },
                 "created_at": {
                   "type": "string"
@@ -5381,9 +5375,6 @@
                                 "type": "object"
                               },
                               "type": "array"
-                            },
-                            "auto_review": {
-                              "type": "boolean"
                             },
                             "created_at": {
                               "type": "string"

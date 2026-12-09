@@ -43,10 +43,7 @@ export type {
   ToolCallDeltaEvent,
   ToolUpdatedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-export type {
-  AutoReviewCompletedEvent,
-  AutoReviewStartedEvent,
-} from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
+export type { AutoReviewCompletedEvent } from '@moonshot-ai/agent-core-v2/features/autoReview/autoReviewEvents';
 export type { McpOAuthAuthorizationUrlUpdateData } from '@moonshot-ai/agent-core-v2/agent/mcp/tools/auth';
 
 export type { ToolCallRequest, ToolCallResponse } from '#/interaction';

@@ -15104,9 +15104,6 @@
                                               },
                                               "type": "array"
                                             },
-                                            "auto_review": {
-                                              "type": "boolean"
-                                            },
                                             "created_at": {},
                                             "debug": {
                                               "$ref": "#/components/schemas/GetSessionsAgentsTurnsResponseOkTurnItemUserMessageDebug"

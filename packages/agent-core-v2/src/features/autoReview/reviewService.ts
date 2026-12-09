@@ -31,7 +31,6 @@ import type { Message } from '@moonshot-ai/core/llm/message';
 import {
   AutoReviewAncestryRecorded,
   AutoReviewCompleted,
-  AutoReviewStarted,
   autoReviewAncestryKey,
   autoReviewCallDecisionsKey,
   type AutoReviewAncestry,
@@ -156,12 +155,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     trigger: string,
   ): Promise<AutoReviewOutcome> {
     const startedAt = Date.now();
-    void this.dispatcher.dispatch(new AutoReviewStarted({
-      agentId: this.scopeContext.agentId,
-      turnId: context.turnId,
-      toolCallId: context.toolCall.id,
-      toolName: context.toolCall.name,
-    }));
     const timeoutMs = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION)?.timeoutMs ?? 30000;
     let modelAlias = '';
     let outcome: AutoReviewOutcome;

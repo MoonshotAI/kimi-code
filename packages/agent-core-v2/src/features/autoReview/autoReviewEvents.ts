@@ -9,23 +9,6 @@ import { defineState } from '#/state/state';
 
 import type { ReviewCallDecision, ReviewCallDecisions, ReviewText } from './context';
 
-export interface AutoReviewStartedPayload {
-  readonly agentId: string;
-  readonly turnId: number;
-  readonly toolCallId: string;
-  readonly toolName: string;
-}
-
-export class AutoReviewStarted extends AgentEvent2<AutoReviewStartedPayload> {
-  static override readonly type = 'auto_review.started';
-  static override readonly observable = true;
-}
-export interface AutoReviewStarted extends AutoReviewStartedPayload {}
-
-export interface AutoReviewStartedEvent extends Omit<AutoReviewStartedPayload, 'agentId'> {
-  readonly type: 'auto_review.started';
-}
-
 const autoReviewCompletedSchema = z.object({
   agentId: z.string(),
   turnId: z.number().int().nonnegative(),
@@ -72,7 +55,6 @@ export interface AutoReviewAncestryRecorded extends AutoReviewAncestry {
   readonly agentId: string;
 }
 
-registerEvent2Class(AutoReviewStarted);
 registerEvent2Class(AutoReviewCompleted);
 registerEvent2Class(AutoReviewAncestryRecorded);
 
