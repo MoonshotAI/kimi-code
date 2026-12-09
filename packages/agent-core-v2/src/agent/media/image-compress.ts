@@ -31,6 +31,10 @@ const MIN_DOWNSCALE_EDGE_PX = 256;
 
 const PNG_RESCALE_FLOOR_PX = 1000;
 
+const PNG_COLOR_TYPE_RGB = 2;
+
+const PNG_COLOR_TYPE_RGBA = 6;
+
 const MAX_DECODE_PIXELS = 100_000_000;
 
 export const MAX_IMAGE_DECODE_BYTES = 64 * 1024 * 1024;
@@ -94,12 +98,17 @@ export async function compressImageForModel(
     originalByteLength: bytes.length,
     finalByteLength: bytes.length,
   });
-  const finish = (outcome: CompressOutcome, result: CompressImageResult): CompressImageResult => {
+  const finish = (
+    outcome: CompressOutcome,
+    result: CompressImageResult,
+    jpegQuality?: number,
+  ): CompressImageResult => {
     reportCompressEvent(options.telemetry, options.telemetrySource, {
       outcome,
       startedAt,
       inputMime: normalizedMime,
       exifTransposed: dims?.transposed === true,
+      jpegQuality,
       result,
     });
     return result;
@@ -140,17 +149,21 @@ export async function compressImageForModel(
     const shrankPixels = finalPixels < originalPixels;
     if (!shrankBytes && !shrankPixels) return finish('passthrough_unhelpful', passthrough());
 
-    return finish('compressed', {
-      data: encoded.data,
-      mimeType: encoded.mimeType,
-      width: encoded.width,
-      height: encoded.height,
-      originalWidth: decodedWidth,
-      originalHeight: decodedHeight,
-      changed: true,
-      originalByteLength: bytes.length,
-      finalByteLength: encoded.data.length,
-    });
+    return finish(
+      'compressed',
+      {
+        data: encoded.data,
+        mimeType: encoded.mimeType,
+        width: encoded.width,
+        height: encoded.height,
+        originalWidth: decodedWidth,
+        originalHeight: decodedHeight,
+        changed: true,
+        originalByteLength: bytes.length,
+        finalByteLength: encoded.data.length,
+      },
+      encoded.jpegQuality,
+    );
   } catch {
     return finish('passthrough_error', passthrough());
   }
@@ -606,6 +619,7 @@ interface EncodedImage {
   readonly mimeType: string;
   readonly width: number;
   readonly height: number;
+  readonly jpegQuality?: number;
 }
 
 interface EncodeOptions {
@@ -629,44 +643,69 @@ async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<
 async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
   const { preferLossless, byteBudget } = opts;
   const preserveAlpha = preferLossless && image.hasAlpha();
+  const edges = downscaleEdges(Math.max(image.width, image.height));
   let smallest: EncodedImage | null = null;
-  let tryPng = preferLossless;
 
-  const consider = (data: Buffer, mimeType: string): EncodedImage | null => {
-    const candidate: EncodedImage = { data, mimeType, width: image.width, height: image.height };
+  const consider = (candidate: EncodedImage): EncodedImage | null => {
     if (smallest === null || candidate.data.length < smallest.data.length) {
       smallest = candidate;
     }
     return candidate.data.length <= byteBudget ? candidate : null;
   };
+  const tryPng = async (scaled: JimpImage): Promise<EncodedImage | null> =>
+    consider({
+      data: await scaled.getBuffer('image/png', {
+        deflateLevel: 9,
+        colorType: preserveAlpha ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
+      }),
+      mimeType: 'image/png',
+      width: scaled.width,
+      height: scaled.height,
+    });
 
-  while (true) {
-    if (tryPng) {
-      const png = consider(await image.getBuffer('image/png', { deflateLevel: 9 }), 'image/png');
+  if (preserveAlpha) {
+    for (const edge of edges) {
+      const png = await tryPng(scaledToEdge(image, edge));
       if (png !== null) return png;
-      if (!preserveAlpha || Math.max(image.width, image.height) < PNG_RESCALE_FLOOR_PX) {
-        tryPng = false;
-      } else {
-        if (!downscale(image)) break;
-        continue;
-      }
+      if (edge < PNG_RESCALE_FLOOR_PX) break;
     }
+  } else if (preferLossless) {
+    const png = await tryPng(image);
+    if (png !== null) return png;
+  }
 
+  for (const edge of edges) {
+    const scaled = scaledToEdge(image, edge);
     for (const quality of JPEG_QUALITY_STEPS) {
-      const jpeg = consider(await image.getBuffer('image/jpeg', { quality }), 'image/jpeg');
+      const jpeg = consider({
+        data: await scaled.getBuffer('image/jpeg', { quality }),
+        mimeType: 'image/jpeg',
+        width: scaled.width,
+        height: scaled.height,
+        jpegQuality: quality,
+      });
       if (jpeg !== null) return jpeg;
     }
-
-    if (!downscale(image)) break;
   }
 
   return smallest!;
 }
 
-function downscale(image: JimpImage): boolean {
-  const longest = Math.max(image.width, image.height);
-  if (longest <= MIN_DOWNSCALE_EDGE_PX) return false;
-  return fitWithinEdge(image, Math.max(MIN_DOWNSCALE_EDGE_PX, Math.floor(longest * DOWNSCALE_RATIO)));
+function downscaleEdges(longest: number): number[] {
+  const edges = [longest];
+  let edge = longest;
+  while (edge > MIN_DOWNSCALE_EDGE_PX) {
+    edge = Math.max(MIN_DOWNSCALE_EDGE_PX, Math.floor(edge * DOWNSCALE_RATIO));
+    edges.push(edge);
+  }
+  return edges;
+}
+
+function scaledToEdge(image: JimpImage, edge: number): JimpImage {
+  if (Math.max(image.width, image.height) <= edge) return image;
+  const scaled = image.clone();
+  fitWithinEdge(scaled, edge);
+  return scaled;
 }
 
 function fitWithinEdge(image: JimpImage, edge: number): boolean {
@@ -707,6 +746,7 @@ function reportCompressEvent(
     readonly startedAt: number;
     readonly inputMime: string;
     readonly exifTransposed: boolean;
+    readonly jpegQuality?: number;
     readonly result: CompressEventResult;
   },
 ): void {
@@ -724,6 +764,7 @@ function reportCompressEvent(
       final_width: input.result.width,
       final_height: input.result.height,
       exif_transposed: input.exifTransposed,
+      jpeg_quality: input.jpegQuality,
       duration_ms: Date.now() - input.startedAt,
     };
     telemetry.track2('image_compress', event);

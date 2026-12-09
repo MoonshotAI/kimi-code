@@ -485,6 +485,57 @@ describe('ReadMediaFileTool', () => {
     expect(noteText(result)).not.toMatch(/downsampled/i);
   });
 
+  it('says an image kept at its original resolution was re-encoded rather than downsampled', async () => {
+    const image = new Jimp({ width: 1200, height: 800, color: 0x000000ff });
+    let seed = 1;
+    for (let offset = 0; offset < image.bitmap.data.length; offset += 4) {
+      seed = (seed * 1_103_515_245 + 12_345) >>> 0;
+      image.bitmap.data[offset] = seed >>> 24;
+      image.bitmap.data[offset + 1] = (seed >>> 16) & 0xff;
+      image.bitmap.data[offset + 2] = (seed >>> 8) & 0xff;
+    }
+    const png = Buffer.from(await image.getBuffer('image/png'));
+    const budget = (await image.getBuffer('image/jpeg', { quality: 60 })).length + 256;
+    expect(png.length).toBeGreaterThan(budget);
+    setConfiguredReadImageByteBudget(budget);
+
+    const result = await execute(makeTool({ '/workspace/shot.png': { data: png } }), {
+      path: '/workspace/shot.png',
+    });
+
+    const systemText = noteText(result);
+    expect(systemText).toContain('Original dimensions: 1200x800');
+    expect(systemText).toMatch(
+      /The attached image was re-encoded as image\/jpeg \(\d+ KB\) at its original resolution to fit model limits; fine detail may be lost\./,
+    );
+    expect(systemText).not.toMatch(/downsampled/i);
+  });
+
+  it('does not claim lossy re-encoding when the image only became a smaller lossless PNG', async () => {
+    const image = new Jimp({ width: 800, height: 600, color: 0x000000ff });
+    for (let y = 0; y < 600; y++) {
+      for (let x = 0; x < 800; x++) {
+        const offset = (y * 800 + x) * 4;
+        image.bitmap.data[offset] = (x * 3 + y) & 0xff;
+        image.bitmap.data[offset + 1] = (x + y * 5) & 0xff;
+        image.bitmap.data[offset + 2] = (x * y) & 0xff;
+      }
+    }
+    const png = Buffer.from(await image.getBuffer('image/png'));
+    const rgbSize = (await image.getBuffer('image/png', { deflateLevel: 9, colorType: 2 })).length;
+    expect(png.length).toBeGreaterThan(rgbSize);
+    setConfiguredReadImageByteBudget(rgbSize);
+
+    const store = testMediaStore();
+    const result = await execute(makeTool({ '/workspace/ui.png': { data: png } }, undefined, store), {
+      path: '/workspace/ui.png',
+    });
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(stored?.mimeType).toBe('image/png');
+    expect(noteText(result)).not.toMatch(/re-encoded|downsampled/i);
+  });
+
   it('reads image regions at native resolution', async () => {
     const big = Buffer.from(
       await new Jimp({ width: 2100, height: 2100, color: 0x3366ccff }).getBuffer('image/png'),

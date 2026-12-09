@@ -48,7 +48,7 @@ function buildDescription(): string {
 }
 
 interface ImageDelivery {
-  readonly kind: 'untouched' | 'downsampled' | 'crop' | 'full';
+  readonly kind: 'untouched' | 'downsampled' | 'reencoded' | 'crop' | 'full';
   readonly width: number;
   readonly height: number;
   readonly byteLength: number;
@@ -79,6 +79,12 @@ function buildMediaNote(input: {
     parts.push(
       `The attached image was downsampled to ${String(delivery.width)}x${String(delivery.height)} pixels ` +
         `(${delivery.mimeType}, ${formatByteSize(delivery.byteLength)}) to fit model limits; ` +
+        'fine detail may be lost.',
+    );
+  } else if (delivery?.kind === 'reencoded') {
+    parts.push(
+      `The attached image was re-encoded as ${delivery.mimeType} ` +
+        `(${formatByteSize(delivery.byteLength)}) at its original resolution to fit model limits; ` +
         'fine detail may be lost.',
     );
   } else if (delivery?.kind === 'crop' && delivery.region) {
@@ -400,8 +406,12 @@ export async function readMediaFileContent(
         }
         mediaBytes = compressed.data;
         mediaMimeType = compressed.mimeType;
+        const keptResolution =
+          compressed.width === compressed.originalWidth && compressed.height === compressed.originalHeight;
+        const pixelsUnchanged =
+          !compressed.changed || (keptResolution && compressed.mimeType === 'image/png');
         delivery = {
-          kind: compressed.changed ? 'downsampled' : 'untouched',
+          kind: pixelsUnchanged ? 'untouched' : keptResolution ? 'reencoded' : 'downsampled',
           width: compressed.width,
           height: compressed.height,
           byteLength: compressed.finalByteLength,

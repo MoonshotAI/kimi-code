@@ -594,6 +594,7 @@ export interface ImageCompressEvent {
   final_width: number;
   final_height: number;
   exif_transposed: boolean;
+  jpeg_quality?: number;
   duration_ms: number;
 }
 
@@ -1570,6 +1571,7 @@ export const telemetryEventDefinitions = {
       final_width: 'Output width in pixels',
       final_height: 'Output height in pixels',
       exif_transposed: 'Whether EXIF orientation was applied',
+      jpeg_quality: 'JPEG quality of the sent image; absent unless the output was re-encoded as JPEG',
       duration_ms: 'Compression wall-clock time in milliseconds',
     },
   }),

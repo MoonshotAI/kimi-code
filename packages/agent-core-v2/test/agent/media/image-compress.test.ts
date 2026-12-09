@@ -325,6 +325,66 @@ describe('compressImageForModel — byte budget', () => {
     15_000,
   );
 
+  it(
+    'falls back to JPEG at the highest resolution once no lossless size keeps a transparent PNG within budget',
+    async () => {
+      const png = await texturedPng(1920, 1080, true);
+      const probe = await Jimp.fromBuffer(Buffer.from(png));
+      const nativeQ20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
+      const budget = nativeQ20Size + 256;
+      const belowFloor = probe.clone();
+      belowFloor.resize({ w: 810, h: 456 });
+      const belowFloorPngSize = (await belowFloor.getBuffer('image/png', { deflateLevel: 9 })).length;
+      expect(belowFloorPngSize).toBeGreaterThan(budget);
+
+      const result = await compressImageForModel(png, 'image/png', { byteBudget: budget });
+      expect(result.changed).toBe(true);
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.width).toBe(1920);
+      expect(result.height).toBe(1080);
+    },
+    20_000,
+  );
+
+  it(
+    'resizes each fallback size from the capped image instead of from the previous size',
+    async () => {
+      const png = await randomNoisePng(1920, 1080);
+      const capped = await Jimp.fromBuffer(Buffer.from(png));
+      const firstStep = capped.clone();
+      firstStep.resize({ w: 1440, h: 810 });
+      const firstStepQ20Size = (await firstStep.getBuffer('image/jpeg', { quality: 20 })).length;
+      const secondStep = capped.clone();
+      secondStep.resize({ w: 1080, h: 608 });
+      const secondStepQ20 = await secondStep.getBuffer('image/jpeg', { quality: 20 });
+      expect(firstStepQ20Size).toBeGreaterThan(secondStepQ20.length + 256);
+
+      const result = await compressImageForModel(png, 'image/png', {
+        byteBudget: secondStepQ20.length + 256,
+      });
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.width).toBe(1080);
+      expect(result.height).toBe(608);
+      expect(Buffer.from(result.data).equals(secondStepQ20)).toBe(true);
+    },
+    20_000,
+  );
+
+  it('writes opaque PNG output without an alpha channel so more images stay lossless', async () => {
+    const png = await texturedPng(800, 600);
+    const image = await Jimp.fromBuffer(Buffer.from(png));
+    const rgbaSize = (await image.getBuffer('image/png', { deflateLevel: 9 })).length;
+    const rgbSize = (await image.getBuffer('image/png', { deflateLevel: 9, colorType: 2 })).length;
+    expect(rgbSize).toBeLessThan(rgbaSize);
+
+    const result = await compressImageForModel(png, 'image/png', { byteBudget: rgbSize });
+    expect(result.changed).toBe(true);
+    expect(result.mimeType).toBe('image/png');
+    expect(result.width).toBe(800);
+    expect(result.height).toBe(600);
+    expect(result.data[25]).toBe(2);
+  });
+
   it('fits the capped 2000px edge in lossless PNG before trying lossy fallbacks', async () => {
     const png = await randomNoisePng(2400, 600);
     const probe = await compressImageForModel(png, 'image/png', {
@@ -1377,6 +1437,8 @@ interface CapturedEvent {
   readonly props: Readonly<Record<string, unknown>>;
 }
 
+const JPEG_QUALITY_LADDER: readonly unknown[] = [80, 60, 40, 20];
+
 function captureTelemetry(): { telemetry: ITelemetryService; events: CapturedEvent[] } {
   const events: CapturedEvent[] = [];
   return {
@@ -1411,7 +1473,21 @@ describe('compressImageForModel — telemetry', () => {
     expect(props['final_width']).toBe(2000);
     expect(props['final_height']).toBe(1000);
     expect(props['exif_transposed']).toBe(false);
+    expect(props['jpeg_quality']).toBeUndefined();
     expect(typeof props['duration_ms']).toBe('number');
+  });
+
+  it('reports the JPEG quality of a re-encoded JPEG output', async () => {
+    const { telemetry, events } = captureTelemetry();
+    const result = await compressImageForModel(await noisePng(500, 500), 'image/png', {
+      byteBudget: 8 * 1024,
+      telemetry,
+      telemetrySource: 'read_media',
+    });
+    expect(result.mimeType).toBe('image/jpeg');
+
+    expect(events).toHaveLength(1);
+    expect(JPEG_QUALITY_LADDER).toContain(events[0]!.props['jpeg_quality']);
   });
 
   it('reports the fast path as passthrough_fast', async () => {
