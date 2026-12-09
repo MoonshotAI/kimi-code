@@ -185,8 +185,9 @@ describe('FileBody', () => {
     const file = join(directory, 'not-a-directory');
     await writeFile(file, 'file');
     const output = new FileBody(join(file, 'nested', 'failed-task.log')).open();
-    expect(output.append('x')).toBeUndefined();
+    expect(output.append('x')).toBe(process.platform === 'win32' ? 0 : undefined);
     await expect(output.flush()).rejects.toThrow();
+    expect(output.append('x')).toBeUndefined();
     expect(output.error()).toBeTypeOf('string');
   });
 

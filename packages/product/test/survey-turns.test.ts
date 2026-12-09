@@ -46,49 +46,38 @@ function userPrompt(): TurnPrompt {
 }
 
 describe('survey history attachment', () => {
-  it('does not count history twice when undo overlaps late attachment', async () => {
+  it('does not count history twice when attached while an undo restore is in progress', async () => {
     const persistence = new InMemoryWireRecordPersistence([]);
     const ctx = modelledAgent(persistence);
     const early = mountSurveyTurnCounter(ctx.dispatcher);
     await ctx.restorePersisted();
     await runUserTurn(ctx, 'one');
     await runUserTurn(ctx, 'two');
-    const lateRead = barrier();
-    const lateEntered = barrier();
-    const restoreRead = barrier();
-    const read = persistence.read.bind(persistence);
-    let firstRead = true;
-    persistence.read = async function* () {
-      const late = firstRead;
-      firstRead = false;
-      if (!late && ctx.dispatcher.restorePhase === 'restoring') await restoreRead.promise;
-      yield* read();
-      if (late) {
-        lateEntered.release();
-        await lateRead.promise;
-      }
-    };
-    const counter = mountSurveyTurnCounter(ctx.dispatcher);
-    await lateEntered.promise;
+    const restoreFlush = barrier();
+    const flush = persistence.flush.bind(persistence);
+    persistence.flush = () => (
+      ctx.dispatcher.restorePhase === 'restoring' ? restoreFlush.promise : flush()
+    );
     modelOf(ctx).expectCacheBreak('undo rewrites the history', { at: 'history' });
     const undo = ctx.rpc.undoHistory({ count: 1 });
+    let counter: ReturnType<typeof mountSurveyTurnCounter> | undefined;
     try {
       await vi.waitFor(() => {
         expect(ctx.dispatcher.restorePhase).toBe('restoring');
       });
-      lateRead.release();
+      counter = mountSurveyTurnCounter(ctx.dispatcher);
       await counter.whenAttached;
-      restoreRead.release();
+      expect(counter.count).toBeUndefined();
+      restoreFlush.release();
       await undo;
       expect([early.count, counter.count]).toEqual([2, 2]);
       await runUserTurn(ctx, 'three');
       expect([early.count, counter.count]).toEqual([3, 3]);
     } finally {
-      lateRead.release();
-      restoreRead.release();
+      restoreFlush.release();
       await undo;
       early.dispose();
-      counter.dispose();
+      counter?.dispose();
     }
   });
 
@@ -141,33 +130,39 @@ describe('survey history attachment', () => {
     replacement.dispose();
   });
 
-  it('keeps queued prompts running when optional history catch-up fails', async () => {
+  it('keeps live dispatches running when attaching after a failed restore rejects', async () => {
     const persistence = new InMemoryWireRecordPersistence([userPrompt().serialize()]);
     const ctx = testAgent({ persistence, autoConfigure: false });
     await ctx.restorePersisted();
     persistence.flush = () => Promise.reject(new Error('history unavailable'));
+    await expect(ctx.dispatcher.restore()).rejects.toThrow('history unavailable');
+
     const counter = mountSurveyTurnCounter(ctx.dispatcher);
     const prompt = ctx.dispatcher.dispatch(userPrompt());
-    await expect(counter.whenAttached).rejects.toThrow('history unavailable');
+    await expect(counter.whenAttached).rejects.toThrow("phase 'failed'");
     await expect(prompt).resolves.toBeUndefined();
+    expect(counter.count).toBeUndefined();
     counter.dispose();
-    persistence.flush = () => Promise.resolve();
-    const replacement = mountSurveyTurnCounter(ctx.dispatcher);
-    await replacement.whenAttached;
-    expect(replacement.count).toBe(2);
-    replacement.dispose();
   });
 
   it('does not invent a count when history IO fails and can retry with a new counter', async () => {
     const persistence = new InMemoryWireRecordPersistence([userPrompt().serialize()]);
+    const read = persistence.read.bind(persistence);
+    persistence.read = async function* () {
+      yield* [];
+      throw new Error('history unavailable');
+    };
     const ctx = testAgent({ persistence, autoConfigure: false });
-    await ctx.restorePersisted();
-    persistence.flush = () => Promise.reject(new Error('history unavailable'));
     const failed = mountSurveyTurnCounter(ctx.dispatcher);
-    await expect(failed.whenAttached).rejects.toThrow('history unavailable');
+    await expect(ctx.restorePersisted()).rejects.toThrow('history unavailable');
+    await failed.whenAttached;
+    expect(failed.count).toBeUndefined();
     failed.dispose();
-    persistence.flush = () => Promise.resolve();
-    const replacement = mountSurveyTurnCounter(ctx.dispatcher);
+
+    persistence.read = read;
+    const resumed = testAgent({ persistence, autoConfigure: false });
+    const replacement = mountSurveyTurnCounter(resumed.dispatcher);
+    await resumed.restorePersisted();
     await replacement.whenAttached;
     expect([failed.count, replacement.count]).toEqual([undefined, 1]);
     replacement.dispose();

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { FakeModelClosedError, FakeModelVerificationError, TestkitError } from '#/errors';
 import { deferred } from '#/fixtures/wait';
+import { requestCost } from '#/model/cost';
 import { createFakeModel, type FakeModel } from '#/model/fake-model';
 import {
   after,
@@ -27,7 +28,7 @@ import {
   thinkSigned,
   withUsage,
 } from '#/model/steps';
-import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal } from '#/model/tools';
+import { agent, bash, exitPlanMode, read, taskStop, todoList, updateGoal, write, writePlan } from '#/model/tools';
 import type { ModelRequest, ReplyStep, StepContext } from '#/model/types';
 import { historyFeatures } from '#/model/view';
 
@@ -478,6 +479,24 @@ describe('requests', () => {
     model.verify();
   });
 
+  it('measures the system prompt, the tool definitions and the messages of a request apart', async () => {
+    const model = fakeModel();
+    model.script(say('ok'));
+    const system: ChatCompletionMessageParam = { role: 'system', content: 'You are a test.' };
+    const user: ChatCompletionMessageParam = { role: 'user', content: 'hello' };
+    await collect(clientOf(model), [system, user]);
+    const request = model.request(0);
+    expect(requestCost(request)).toEqual({
+      lane: 'main',
+      bytes: Buffer.byteLength(request.rawBody),
+      systemBytes: Buffer.byteLength(JSON.stringify(system)),
+      toolCount: 1,
+      toolBytes: Buffer.byteLength(JSON.stringify(TOOLS[0])),
+      messageCount: 1,
+      messageBytes: Buffer.byteLength(JSON.stringify(user)),
+    });
+  });
+
   it('names the kinds of history items a request carries', async () => {
     const model = fakeModel();
     model.script(say('ok'));
@@ -601,6 +620,30 @@ describe('requests', () => {
       { type: 'text', text: 'Delegating' },
       { type: 'call', call: { name: 'Agent', args: { prompt: 'look', description: 'scout' } } },
     ]);
+  });
+
+  it('writes the plan to the plan file that the latest reminder names', async () => {
+    const model = fakeModel();
+    model.script(say('Planning.'));
+    await collect(clientOf(model), [
+      { role: 'user', content: 'Plan it.\n<system-reminder>\nPlan mode is active.\n\nPlan file: /plans/first.md\n</system-reminder>' },
+      { role: 'assistant', content: 'Noted.' },
+      { role: 'user', content: '<system-reminder>\nPlan mode is still active.\n\nPlan file: /plans/second.md\n</system-reminder>' },
+    ]);
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(await writePlan('# Plan\n')(request, context)).toEqual(write({ path: '/plans/second.md', content: '# Plan\n' }));
+  });
+
+  it('refuses to write a plan when no reminder names a plan file', async () => {
+    const model = fakeModel();
+    model.script(say('Hello.'));
+    await collect(clientOf(model));
+    const [request] = model.requests();
+    if (request === undefined) throw new Error('the model recorded no request');
+    const context: StepContext = { lane: 'main', call: 0, signal: new AbortController().signal };
+    expect(() => writePlan('# Plan\n')(request, context)).toThrow(/found no "Plan file: <path>" line/);
   });
 
   it('waits for requests by index or predicate with a clear timeout', async () => {

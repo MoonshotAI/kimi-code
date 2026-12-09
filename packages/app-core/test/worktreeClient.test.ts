@@ -147,6 +147,22 @@ describe('worktree mappers', () => {
       branches: [{ name: 'feat', committed_at: '2026-11-17T00:00:00.000Z', remote_ref: 'fork/feat', remote: 'fork', remote_source: 'same_name' }],
     });
     expect(branches.branches[0]?.remoteRef).toBe('fork/feat');
+    expect(branches).not.toHaveProperty('worktreeUnavailableReason');
+    expect(
+      toWorkspaceGitBranches({
+        is_repo: false,
+        dirty: false,
+        remotes: [],
+        branches: [],
+        worktree_unavailable_reason: 'repo_subdirectory',
+      }),
+    ).toEqual({
+      isRepo: false,
+      dirty: false,
+      remotes: [],
+      branches: [],
+      worktreeUnavailableReason: 'repo_subdirectory',
+    });
     const list = toWorktreeList({ items: [{ path: '/wt/a', name: 'a', repo_root: '/repo', origin: 'product', sessions: [] }], total_size_bytes: 42 });
     expect(list.items[0]?.repoRoot).toBe('/repo');
     const lookup = toWorktreeLookup({

@@ -32,6 +32,10 @@ function killExitedProcessGroup(pid: number): void {
   try { process.kill(-pid, 'SIGKILL'); } catch { return; }
 }
 
+export function nodeShellCommand(source: string): string {
+  return `node -e "eval(Buffer.from('${Buffer.from(source).toString('base64')}', 'base64').toString())"`;
+}
+
 export interface NodeCommand {
   readonly entry: string;
   readonly imports?: readonly string[];

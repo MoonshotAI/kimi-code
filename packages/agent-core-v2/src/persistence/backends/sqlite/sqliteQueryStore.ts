@@ -20,14 +20,22 @@ import {
   visibilityMask,
 } from '#/app/clientKind/clientKind';
 import { LifecycleScope } from '#/app/scopes';
-import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
 import {
+  SESSION_COLLECTION,
+  SESSION_INDEX_SCHEMA_VERSION,
+} from '#/app/sessionIndex/sessionIndexModel';
+import {
+  decodeGroupCursor,
+  encodeGroupCursor,
   IQueryStore,
   QueryStoreRebuiltError,
   QueryStoreVersionMismatchError,
   type Checkpoint,
   type ColumnBounds,
   type ColumnPageQuery,
+  type GroupPage,
+  type GroupPageQuery,
+  type GroupPageRow,
   type IndexDef,
   type IQuery,
   type Page,
@@ -38,7 +46,7 @@ import {
 } from '#/persistence/interface/queryStore';
 
 const CHECKPOINT_COLLECTION = '__checkpoint__';
-export const SESSION_INDEX_STORE_FILE = 'session-index-v1.sqlite';
+export const SESSION_INDEX_STORE_FILE = `session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`;
 export const SESSION_INDEX_WAL_ENV = 'KIMI_CODE_SESSION_INDEX_WAL';
 const SUPPORTED_USER_VERSION = 1;
 const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
@@ -491,6 +499,13 @@ function matchCond(value: unknown, cond: unknown): boolean {
           return false;
         }
         break;
+      case '$notVisibleTo':
+        if (!isVisibilityClientKind(arg) || isVisibleToClient(parseVisibility(value), arg)) return false;
+        break;
+      case '$like':
+        if (typeof arg !== 'string' || typeof value !== 'string') return false;
+        if (!value.toLowerCase().includes(arg.toLowerCase())) return false;
+        break;
       case '$contains':
         if (!Array.isArray(value) || !value.includes(arg)) return false;
         break;
@@ -731,6 +746,10 @@ function sessionFieldSql(field: string): string {
   return `json_extract(extra, ${sqlString(jsonPath(field))})`;
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replaceAll(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 function compileSessionCond(
   columnSql: string,
   cond: unknown,
@@ -789,6 +808,21 @@ function compileSessionCond(
         }
         clauses.push(`(${columnSql} = 0 OR (${columnSql} & ?) != 0)`);
         params.push(visibilityBit(arg));
+        break;
+      }
+      case '$notVisibleTo': {
+        if (arg === undefined) break;
+        if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(`(${columnSql} != 0 AND (${columnSql} & ?) = 0)`);
+        params.push(visibilityBit(arg));
+        break;
+      }
+      case '$like': {
+        if (typeof arg !== 'string') return undefined;
+        clauses.push(`${columnSql} LIKE ? ESCAPE '\\'`);
+        params.push(`%${escapeLikePattern(arg)}%`);
         break;
       }
       default:
@@ -894,7 +928,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     @ILogService private readonly log: ILogService,
   ) {
     super();
-    this.file = join(this.bootstrap.cacheDir, SESSION_INDEX_STORE_FILE);
+    this.file = join(this.bootstrap.homeDir, 'database', SESSION_INDEX_STORE_FILE);
     this._register(
       toDisposable(() => {
         const pending = this.close().catch(() => {});
@@ -1225,6 +1259,100 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
         if (items.length >= query.limit) break;
       }
       return { items };
+    });
+  }
+
+  async pageByGroup<T>(collection: string, query: GroupPageQuery): Promise<GroupPage<T>> {
+    if (!isSessionCollection(collection)) {
+      throw new Error('pageByGroup is only supported for the session collection');
+    }
+    return this.withDb('pageByGroup', (db) => {
+      const compiled = compileSessionFilter(query.filter);
+      const groupDirSql = `COALESCE(NULLIF(${sessionFieldSql(query.groupBy)}, ''), ${sessionFieldSql(query.groupFallback)})`;
+      const groupKeySql = `CASE WHEN ${groupDirSql} GLOB '[A-Za-z]:/*' OR ${groupDirSql} LIKE '//%' THEN LOWER(${groupDirSql}) ELSE ${groupDirSql} END`;
+      const where = compiled.where.length > 0 ? ` WHERE ${compiled.where}` : '';
+      const limit = Math.max(0, query.limit);
+      const target = limit + 1;
+      const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+      const cursorWhere =
+        cursor === undefined
+          ? ''
+          : ` WHERE (
+              group_latest_at < ?
+              OR (group_latest_at = ? AND group_key > ?)
+              OR (group_latest_at = ? AND group_key = ? AND updated_at < ?)
+              OR (group_latest_at = ? AND group_key = ? AND updated_at = ? AND id > ?)
+            )`;
+      const cursorParams: SQLInputValue[] =
+        cursor === undefined
+          ? []
+          : [
+              cursor.groupLatestAt,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.updatedAt,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.updatedAt,
+              cursor.id,
+            ];
+      const rowLimit = compiled.residual === undefined ? target : Number.MAX_SAFE_INTEGER;
+      const sql = `
+        WITH filtered AS (
+          SELECT rowid AS row_id, id, updated_at, ${groupKeySql} AS group_key
+          FROM ${sessionTableSql(compiled)}${where}
+        ),
+        grouped AS (
+          SELECT row_id, id, updated_at, group_key,
+            MAX(updated_at) OVER (PARTITION BY group_key) AS group_latest_at,
+            COUNT(*) OVER (PARTITION BY group_key) AS group_total,
+            COUNT(*) OVER () AS total_count
+          FROM filtered
+        ),
+        page AS (
+          SELECT * FROM grouped${cursorWhere}
+          ORDER BY group_latest_at DESC, group_key ASC, updated_at DESC, id ASC
+          LIMIT ?
+        )
+        SELECT session_summary.*, page.group_key, page.group_latest_at, page.group_total, page.total_count
+        FROM page JOIN session_summary ON session_summary.rowid = page.row_id
+        ORDER BY page.group_latest_at DESC, page.group_key ASC, page.updated_at DESC, page.id ASC
+      `;
+      const rows = db
+        .prepare(sql)
+        .iterate(...compiled.params, ...cursorParams, rowLimit) as Iterable<
+        SessionSummaryRow & {
+          readonly group_key: string;
+          readonly group_latest_at: number;
+          readonly group_total: number;
+          readonly total_count: number;
+        }
+      >;
+      const items: GroupPageRow<T>[] = [];
+      let total = 0;
+      for (const row of rows) {
+        total = row.total_count;
+        const value = decodeSessionRow(row) as T;
+        if (compiled.residual !== undefined && !match(value, compiled.residual)) continue;
+        items.push({
+          value,
+          groupKey: row.group_key,
+          groupLatestAt: row.group_latest_at,
+          groupTotal: row.group_total,
+          cursor: {
+            groupLatestAt: row.group_latest_at,
+            groupKey: row.group_key,
+            updatedAt: row.updated_at,
+            id: row.id,
+          },
+        });
+        if (items.length >= target) break;
+      }
+      if (items.length <= limit) return { items, total };
+      items.length = limit;
+      return { items, total, nextCursor: encodeGroupCursor(items.at(-1)!.cursor) };
     });
   }
 

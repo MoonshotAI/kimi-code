@@ -3,7 +3,8 @@ import { app, clipboard, shell } from 'electron';
 import { browserUserAgentOverride } from '../../../src/shared/browser-user-agent';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureBrowserDebugger, setBrowserInputActive, suspendBrowserMouseTouch } from '../../../src/main/browser/browser-debugger';
 import * as control from '../../../src/main/browser/browser-control';
@@ -4587,7 +4588,7 @@ it('attaches a restored page at its final bounds in a single insert', async () =
 
 describe('browser-view local HTML files', () => {
   const browserId = 'browser-local';
-  const page = 'file:///Users/me/site/index.html';
+  const page = pathToFileURL(resolve('/Users/me/site/index.html')).href;
   let host: ReturnType<typeof createHost>;
 
   beforeEach(() => {
@@ -4648,9 +4649,10 @@ describe('browser-view local HTML files', () => {
     const state = await navigateBrowser(browserId, `${page}?tab=1#top`, { localFile: true });
     expect(state).toMatchObject({ url: `${page}?tab=1#top`, loading: false });
     expect(mocks.FakeWebContentsView.instances.at(-1)!.webContents.loadURL).toHaveBeenLastCalledWith(`${page}?tab=1#top`);
-    await navigateBrowser(browserId, '/Users/me/site/other page.png', { localFile: true });
-    expect(getBrowserState(browserId).url).toBe('file:///Users/me/site/other%20page.png');
-    await expect(navigateBrowser(browserId, `/Users/${'x'.repeat(5_000)}`, { localFile: true })).rejects.toThrow('too long');
+    const image = resolve('/Users/me/site/other page.png');
+    await navigateBrowser(browserId, image, { localFile: true });
+    expect(getBrowserState(browserId).url).toBe(pathToFileURL(image).href);
+    await expect(navigateBrowser(browserId, resolve('/Users', 'x'.repeat(5_000)), { localFile: true })).rejects.toThrow('too long');
   });
 
   it('marks a local file page as refused for agents until local files are allowed', async () => {

@@ -106,7 +106,11 @@ export async function installCorpus(corpus: ReleasedCorpus, home: TestHome): Pro
 
 export async function untilTurnEndedOnDisk(corpus: ReleasedCorpus, home: TestHome, turnNumber: unknown): Promise<void> {
   const wire = join(home.dataDir, Object.keys(corpus.manifest.files).find((name) => name.endsWith('/agents/main/wire.jsonl'))!);
-  await until(`the turn continuing ${corpus.manifest.writer} is on disk before the process is killed`, async () => (await readFile(wire, 'utf8')).trimEnd().split('\n').some((line) => {
+  await untilTurnEndedInWire(wire, corpus.manifest.writer, turnNumber);
+}
+
+export async function untilTurnEndedInWire(wire: string, writer: string, turnNumber: unknown): Promise<void> {
+  await until(`the turn continuing ${writer} is on disk before the process is killed`, async () => (await readFile(wire, 'utf8')).trimEnd().split('\n').some((line) => {
     const record = JSON.parse(line) as { type: string; turnId?: number; reason?: string };
     return record.type === 'turn.ended' && record.turnId === turnNumber && record.reason === 'completed';
   }));

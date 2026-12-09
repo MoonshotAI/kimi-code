@@ -95,8 +95,6 @@ export abstract class AgentModel<S> implements DomainResourceRuntime {
     return this.bridge.readHistory();
   }
 
-  onUndo?(count: number): void;
-
   dispose(): void | Promise<void> {}
 
   _seal(): void {
@@ -108,6 +106,10 @@ export abstract class AgentModel<S> implements DomainResourceRuntime {
   }
 
   _state(): S {
+    const window = this.window;
+    if (window !== undefined && window.ctx.silent) {
+      return window.draft as S;
+    }
     return this.committedState;
   }
 

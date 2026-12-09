@@ -162,7 +162,7 @@ describe('HostProcessService on Windows', () => {
   let crossSpawnCalls: Array<{
     command: string;
     args: readonly string[];
-    options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean };
+    options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean; detached?: boolean };
   }>;
   let crossSpawnError: (Error & { code: string }) | undefined;
   let autoSpawn: boolean;
@@ -185,7 +185,7 @@ describe('HostProcessService on Windows', () => {
       default: (
         command: string,
         args: readonly string[],
-        options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean },
+        options: { cwd?: string; env?: Record<string, string>; windowsHide?: boolean; detached?: boolean },
       ) => {
         crossSpawnCalls.push({ command, args, options });
         if (crossSpawnError !== undefined) throw crossSpawnError;
@@ -250,6 +250,38 @@ describe('HostProcessService on Windows', () => {
     crossSpawnChild?.emit('exit', 1);
     proc.forceKillSync?.();
     expect(syncSpawns).toHaveLength(1);
+  });
+
+  it('reports Windows process group liveness until the child exits without probing a negative PID', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const kill = vi.spyOn(process, 'kill').mockImplementation(() => {
+      throw Object.assign(new Error('no process group'), { code: 'ESRCH' });
+    });
+    const proc = await new WindowsHostProcessService().spawn('fake-tool');
+    try {
+      expect(proc.isProcessGroupAlive?.()).toBe(true);
+      crossSpawnChild!.emit('exit', 0);
+      expect(proc.isProcessGroupAlive?.()).toBe(false);
+      expect(kill).not.toHaveBeenCalled();
+    } finally {
+      kill.mockRestore();
+      await proc.dispose();
+    }
+  });
+
+  it.each([true, false])('preserves an explicit detached value of %s on Windows', async (detached) => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('fake-tool', [], { detached });
+    try {
+      expect(crossSpawnCalls).toHaveLength(1);
+      expect(crossSpawnCalls[0]!.options.detached).toBe(detached);
+    } finally {
+      await proc.dispose();
+    }
   });
 
   it('stops waiting for a taskkill that never exits and terminates it', async () => {

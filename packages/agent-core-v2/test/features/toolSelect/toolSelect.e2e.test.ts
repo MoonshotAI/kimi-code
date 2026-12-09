@@ -23,9 +23,10 @@ import { MCP_SECTION } from '#/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  createTestAgent,
   mcpServices,
+  openTestAgent,
   sessionService,
   testkitAgentFixtures,
   useTestkitModel,
@@ -168,6 +169,7 @@ describe('progressive tool disclosure end-to-end', () => {
       connectionManager: new McpConnectionManager(),
       isBaselineServer: () => true,
     }));
+    await ctx.open();
     ctx.get(IAgentToolSelectService);
     ctx.get(IAgentToolSelectAnnouncementsService);
     ctx.get(IAgentToolExecutorService);
@@ -849,8 +851,7 @@ describe('same-turn MCP tool replacement', () => {
       cancel: async () => {},
     });
     const manager = new McpConnectionManager({ oauthService });
-    const ctx = createTestAgent({ model: model() }, mcpServices({ manager }));
-    if (deferred) ctx.expectResumeBreak('the authenticate tool result of a deferred MCP server gains a Wall time header only after a resume');
+    const ctx = await openTestAgent({ model: model() }, mcpServices({ manager }));
     const authenticate = 'mcp__srv__authenticate';
     const echo = 'mcp__srv__echo';
     try {
@@ -965,7 +966,7 @@ describe('MCP startup reconciliation on session restore', () => {
     deferred: boolean,
   ): Promise<InMemoryWireRecordPersistence> {
     const manager = new McpConnectionManager();
-    const ctx = createTestAgent(mcpServices({ manager }), { model });
+    const ctx = await openTestAgent(mcpServices({ manager }), { model });
     try {
       ctx.get(IAgentToolSelectService);
       ctx.get(IAgentToolSelectAnnouncementsService);
@@ -1016,6 +1017,7 @@ describe('MCP startup reconciliation on session restore', () => {
           }),
           { model },
         );
+        await resumed.wire.open();
         resumed.get(IAgentToolSelectService);
         resumed.get(IAgentToolSelectAnnouncementsService);
         resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });
@@ -1081,6 +1083,7 @@ describe('MCP startup reconciliation on session restore', () => {
           }),
           { model },
         );
+        await resumed.wire.open();
         resumed.get(IAgentToolSelectService);
         resumed.get(IAgentToolSelectAnnouncementsService);
         resumed.configure({ modelCapabilities: DISCLOSURE_CAPABILITIES });

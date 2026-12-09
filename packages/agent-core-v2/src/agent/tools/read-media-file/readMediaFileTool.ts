@@ -19,6 +19,7 @@ import {
   sniffImageDimensions,
 } from '#/agent/media/file-type';
 import {
+  IMAGE_BYTE_BUDGET,
   MAX_IMAGE_DECODE_BYTES,
   compressImageForModel,
   cropImageForModel,
@@ -299,15 +300,16 @@ export async function readMediaFileContent(
       readByteBudget: resolveReadImageByteBudget(),
       maxEdge: resolveMaxImageEdgePx(),
     };
+    const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
     if (
       fileType.kind === 'image' &&
       args.region === undefined &&
       args.full_resolution === true &&
-      stat.size > imageDeliveryLimits.readByteBudget
+      stat.size > fullResolutionByteLimit
     ) {
       return {
         isError: true,
-        output: buildFullResolutionLimitError(args.path, stat.size, imageDeliveryLimits.readByteBudget),
+        output: buildFullResolutionLimitError(args.path, stat.size, fullResolutionByteLimit),
       };
     }
     if (
@@ -354,14 +356,10 @@ export async function readMediaFileContent(
         };
         dimensions = { width: outcome.originalWidth, height: outcome.originalHeight };
       } else if (args.full_resolution === true) {
-        if (data.length > imageDeliveryLimits.readByteBudget) {
+        if (data.length > fullResolutionByteLimit) {
           return {
             isError: true,
-            output: buildFullResolutionLimitError(
-              args.path,
-              data.length,
-              imageDeliveryLimits.readByteBudget,
-            ),
+            output: buildFullResolutionLimitError(args.path, data.length, fullResolutionByteLimit),
           };
         }
         mediaBytes = data;

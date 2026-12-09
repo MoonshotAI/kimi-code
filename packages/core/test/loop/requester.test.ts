@@ -116,6 +116,93 @@ describe('loop requester compatibility', () => {
   });
 });
 
+describe('loop seedProfile', () => {
+  const readTool = { name: 'Read', description: 'read', parameters: { type: 'object', properties: {} } };
+  const bashTool = { name: 'Bash', description: 'bash', parameters: { type: 'object', properties: {} } };
+
+  it('replaces the profile silently and settles tools on the first turn request', async () => {
+    const seen: LlmRequest[] = [];
+    const events: LoopEmitted[] = [];
+    const loop = createLoop({
+      requester: fullRequester((request) => {
+        seen.push(request);
+        return done('ok');
+      }),
+      executor,
+      input: {
+        messages: [createUserMessage('restored')],
+        profile: { systemPrompt: 'old system', tools: [readTool] },
+      },
+    });
+    try {
+      const gate = loop.acquireGate();
+      loop.subscribe((event) => events.push(event));
+      const seededTools = [bashTool];
+      loop.seedProfile({ systemPrompt: 'seeded system', tools: seededTools });
+      seededTools.push(readTool);
+
+      expect(events).toEqual([]);
+      expect(loop.state.profile).toEqual({ systemPrompt: 'seeded system', tools: [bashTool] });
+      expect(loop.state.messages.map((message) => extractText(message))).toEqual(['restored']);
+
+      gate?.dispose();
+      loop.submit(createUserMessage('hello'));
+      await loop.waitForIdle();
+
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.profile).toEqual({ systemPrompt: 'seeded system', tools: [bashTool] });
+      expect(events.filter((event) => event.type === 'tools.settled')).toEqual([
+        expect.objectContaining({ type: 'tools.settled', tools: [bashTool] }),
+      ]);
+      expect(events.some((event) => event.type === 'system_prompt.settled')).toBe(false);
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('keeps setSystemPrompt recorded after seeding', async () => {
+    const events: LoopEmitted[] = [];
+    const loop = createLoop({ requester: fullRequester(() => done('ok')), executor });
+    try {
+      loop.subscribe((event) => events.push(event));
+      loop.seedProfile({ systemPrompt: 'initial', tools: [readTool] });
+      expect(events).toEqual([]);
+      loop.setSystemPrompt('updated');
+      expect(events).toEqual([
+        expect.objectContaining({ type: 'system_prompt.settled', systemPrompt: 'updated' }),
+      ]);
+      expect(loop.state.profile).toEqual({ systemPrompt: 'updated', tools: [readTool] });
+    } finally {
+      await loop.close();
+    }
+  });
+
+  it('validates input, requires an idle loop, and ignores closed loops', async () => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loop = createLoop({
+      requester: fullRequester(async () => {
+        await blocked;
+        return done('ok');
+      }),
+      executor,
+    });
+    try {
+      expect(() => loop.seedProfile({ systemPrompt: 1 as unknown as string })).toThrow(TypeError);
+      const turn = loop.runTurn(createUserMessage('hi'));
+      expect(() => loop.seedProfile({ systemPrompt: 'busy' })).toThrow('Loop seedProfile requires an idle open loop');
+      release();
+      await turn;
+    } finally {
+      release();
+      await loop.close();
+    }
+    expect(() => loop.seedProfile({ systemPrompt: 'closed' })).not.toThrow();
+  });
+});
+
 describe('loop side requester', () => {
   it('applies base, live, part, and rest priorities while sharing base recovery memory', async () => {
     const attempts: { readonly request: LlmRequest; readonly recoveries: readonly LlmRecoveryRecord[] }[] = [];

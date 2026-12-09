@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
 import { call, reply, say } from '@moonshot-ai/testkit/model';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -13,7 +14,7 @@ import { type SkillCatalog, type SkillDefinition } from '#/features/skill/catalo
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {
   InMemoryWireRecordPersistence,
-  createTestAgent,
+  openTestAgent,
   skillServices,
   telemetryServices,
   useTestkitModel,
@@ -64,8 +65,8 @@ describe('ToolManager SkillTool registration', () => {
   let profile: IAgentLoopService;
   let tools: IAgentToolRegistryService;
 
-  beforeEach(() => {
-    ctx = createTestAgent();
+  beforeEach(async () => {
+    ctx = await openTestAgent();
     profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -94,10 +95,10 @@ describe('ToolManager SkillTool registration with an empty model skill catalog',
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('private', { disableModelInvocation: true }));
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -126,11 +127,11 @@ describe('ToolManager SkillTool registration with inline skills', () => {
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     skills.register(makeSkill('flow-only', { type: 'flow' }));
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -163,7 +164,7 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
   let tools: IAgentToolRegistryService;
   let skills: SkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const skill = makeSkill('review');
     skills = {
       getSkill: (name) => (name === skill.name ? skill : undefined),
@@ -177,7 +178,7 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
       getSkippedByPolicy: () => [],
       getModelSkillListing: () => '- review: desc for review',
     };
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
     profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
@@ -231,7 +232,7 @@ describe('SkillTool nested variants', () => {
       activate: vi.fn(),
       promptWithSkills: vi.fn(),
       recordModelToolActivation: vi.fn(),
-      modelToolContext: () => ({ queryDepth: 0 }),
+      modelToolContext: () => ({}),
     };
 
     const reminders: unknown[] = [];
@@ -241,7 +242,6 @@ describe('SkillTool nested variants', () => {
       { remind: (...entries: unknown[]) => reminders.push(...entries) } as unknown as IAgentLoopService,
       stubToolResultTruncationService(),
       { skill: 'parent.child' },
-      1,
       'session-1',
       'call_skill',
       '/work/B',
@@ -260,12 +260,11 @@ describe('ToolManager SkillTool wire behavior', () => {
   let profile: IAgentLoopService;
   let persistence: InMemoryWireRecordPersistence;
   let skills: InMemorySkillCatalog;
-
-  function setup(options: TestAgentOptions = {}): void {
+  async function setup(options: TestAgentOptions = {}): Promise<void> {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { model: model() },
       options,
       skillServices(skills),
@@ -276,8 +275,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     profile.update({ activeToolNames: ['Skill'] });
   }
 
-  beforeEach(() => {
-    setup();
+  beforeEach(async () => {
+    await setup();
   });
 
   afterEach(async () => {
@@ -356,10 +355,11 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
-  it('uses the resolved depth for sibling nested calls', async () => {
+  it('keeps the parent workspace for sibling calls after a nested call', async () => {
     const names = ['parent', 'first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
@@ -386,7 +386,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     for (const name of names.slice(1)) {
       expect(JSON.stringify(nested)).toContain(`${name} from B`);
       expect(JSON.stringify(nested)).toContain(`/work/B/${name}/SKILL.md`);
-      expect(JSON.stringify(nested)).toContain('nested-skill');
+      expect(JSON.stringify(nested)).toContain('model-tool');
+      expect(JSON.stringify(nested)).not.toContain('nested-skill');
     }
   });
   it('keeps the bundled parent workspace for nested model-tool calls', async () => {
@@ -409,7 +410,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
   it('uses one context for all skill calls in the same assistant response', async () => {
@@ -436,7 +438,7 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(JSON.stringify(siblings[0])).not.toContain('child from B');
     expect(JSON.stringify(siblings[0])).not.toContain('nested-skill');
   });
-  it('resets depth for sibling root calls after a batch', async () => {
+  it('keeps sibling root calls after a batch as model-tool calls', async () => {
     const names = ['first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
@@ -457,7 +459,7 @@ describe('ToolManager SkillTool wire behavior', () => {
   });
   it('clears the parent workspace after a cross-workspace root batch', async () => {
     await ctx.dispose();
-    setup({ model: repeatedLoadModel() });
+    await setup({ model: repeatedLoadModel() });
     skills.register({ ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' });
     skills.registerVariants([
       { ...makeSkill('parent'), path: '/work/A/parent/SKILL.md', dir: '/work/A/parent', content: 'parent from A', workspaceDir: '/work/A' },
@@ -492,12 +494,12 @@ describe('ToolManager SkillTool restore behavior', () => {
   let emit: ReturnType<typeof vi.spyOn>;
   let track: ReturnType<typeof vi.spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     const telemetry = recordingTelemetry([]);
     track = vi.spyOn(telemetry, 'track2');
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices(skills),
       telemetryServices(telemetry),
     );
@@ -572,7 +574,7 @@ describe('ToolManager SkillTool workspace refresh', () => {
     };
     skills.register(skill);
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { cwd: workDir },
       skillServices(skills),
     );
@@ -588,7 +590,7 @@ describe('ToolManager SkillTool workspace refresh', () => {
       try {
         await ctx.dispose();
       } finally {
-        await rm(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
+        await removeDirectory(tmp);
       }
     }
   });

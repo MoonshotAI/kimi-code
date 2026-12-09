@@ -3,12 +3,15 @@ import type { z } from 'zod';
 import { IInstantiationService } from '#/_base/di/instantiation';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { agentTaskInfo } from '#/agent/task/handler';
+import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { isToolDetachAck, LegacyExecutableToolAdapter } from '#/tool/executor';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import {
@@ -75,6 +78,16 @@ const MAIN_READ_METHODS = [
   'inbox.ack',
 ] as const;
 const WORKER_READ_METHODS = ['status', 'missions', 'inbox.list', 'inbox.ack'] as const;
+const PROGRESS_ACTIONS: ReadonlySet<string> = new Set([
+  'plan',
+  'spawn',
+  'merge',
+  'rebase',
+  'teardown',
+  'send',
+  'review',
+  'finding',
+]);
 const PASSIVE_READ_METHODS: ReadonlySet<string> = new Set([
   'status',
   'missions',
@@ -159,6 +172,7 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
+    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
     const worker = this.isWorker;
@@ -198,7 +212,8 @@ export class TowerExecTool implements ITowerExecTool {
       return { output: TOWER_MODE_USER_ENABLED_ONLY, isError: true };
     }
     const inflight = new Set<AgentToolExecutionHandler>();
-    const step = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const callerStep = (ctx as ExecutableToolContext & { readonly step?: number }).step;
+    const step = callerStep === undefined ? -1 : -(callerStep + 1);
     let ops = 0;
     let sequence = 0;
 
@@ -228,6 +243,17 @@ export class TowerExecTool implements ITowerExecTool {
           return `${ctx.toolCallId}:${String(sequence)}`;
         },
       );
+      if (
+        !this.isWorker &&
+        outcome.ok &&
+        (PROGRESS_ACTIONS.has(method) ||
+          (method === 'mission' &&
+            typeof payload === 'object' &&
+            payload !== null &&
+            Object.keys(payload).some((key) => key !== 'id')))
+      ) {
+        this.tower.noteProgress();
+      }
       return JSON.stringify(outcome);
     };
 
@@ -318,6 +344,7 @@ export class TowerExecTool implements ITowerExecTool {
     }
     const options = parseTowerInput(method, TowerInboxAckInputSchema, input);
     const remaining = await store.ackInbox(caller, options.message_ids);
+    if (!this.isWorker && options.message_ids.length > 0) this.tower.noteProgress();
     return { remaining };
   }
 
@@ -329,7 +356,7 @@ export class TowerExecTool implements ITowerExecTool {
     inflight: Set<AgentToolExecutionHandler>,
     nextCallId: () => string,
   ): Promise<TowerActionOutcome> {
-    const handler = this.toolExecutor.executor.execute(
+    const handler: AgentToolExecutionHandler = this.toolExecutor.executor.execute(
       {
         type: 'function',
         id: nextCallId(),
@@ -360,6 +387,31 @@ export class TowerExecTool implements ITowerExecTool {
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join('');
       if (isToolDetachAck(response)) {
+        if (handler.snapshot().fields.task !== undefined) {
+          void this.dispatcher.dispatch(
+            new TaskStarted({
+              agentId: this.scopeContext.agentId,
+              info: {
+                ...agentTaskInfo(handler),
+                status: 'running',
+                endedAt: null,
+                terminalNotificationSuppressed: true,
+              },
+            }),
+          );
+          void handler
+            .wait()
+            .catch(() => {})
+            .finally(() => {
+              if (handler.snapshot().fields.task === undefined) return;
+              void this.dispatcher.dispatch(
+                new TaskTerminated({
+                  agentId: this.scopeContext.agentId,
+                  info: { ...agentTaskInfo(handler), terminalNotificationSuppressed: true },
+                }),
+              );
+            });
+        }
         return { ok: true, detached: true, output, fields: handler.snapshot().fields };
       }
       return {

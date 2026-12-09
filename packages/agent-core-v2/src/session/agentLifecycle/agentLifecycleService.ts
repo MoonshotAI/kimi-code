@@ -34,7 +34,7 @@ import {
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
@@ -48,7 +48,6 @@ import {
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
@@ -258,6 +257,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       wireView = wire;
       stage = 'seal';
       await wire.seal();
+      await wire.open();
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -275,6 +275,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
             }],
             [IAgentBlobService, blobView],
             [IWireService, wire],
+            [IAgentLoopSeed, {
+              _serviceBrand: undefined,
+              initialTools: opts.initialTools,
+            }],
           ],
           configureContainer: (container) => {
             container.anchorKernelEntry(
@@ -334,7 +338,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         );
       }
       stage = 'restore';
-      handle.accessor.get(IAgentPermissionRulesService);
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);
@@ -350,7 +353,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.start(opts.initialTools);
+      if (shouldStartImmediately) await loop.ready();
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -424,7 +427,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
     const source = sourceManaged.handle;
     const sourceLoop = source.accessor.get(IAgentLoopService);
-    await sourceLoop.start();
+    await sourceLoop.ready();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
     const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;

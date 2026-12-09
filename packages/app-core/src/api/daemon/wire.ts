@@ -199,12 +199,21 @@ export interface WireGitBranch {
   remote_source?: 'upstream' | 'same_name';
 }
 
+export type WireWorktreeUnavailableReason =
+  | 'not_git_repo'
+  | 'repo_subdirectory'
+  | 'invalid_git_metadata'
+  | 'empty_repo'
+  | 'git_unavailable'
+  | 'git_check_failed';
+
 export interface WireWorkspaceGitBranches {
   is_repo: boolean;
   head_branch?: string;
   dirty: boolean;
   remotes: string[];
   branches: WireGitBranch[];
+  worktree_unavailable_reason?: WireWorktreeUnavailableReason;
 }
 
 export interface WireListWorktreesResponse {

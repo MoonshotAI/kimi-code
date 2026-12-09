@@ -47,6 +47,7 @@ export interface CallOptions {
   readonly argumentChunks?: number;
   readonly invalid?: boolean;
   readonly extras?: Readonly<Record<string, unknown>>;
+  readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 export function call(name: string, args: Readonly<Record<string, unknown>>, options: CallOptions = {}): ReplyStep {
@@ -61,6 +62,7 @@ export function call(name: string, args: Readonly<Record<string, unknown>>, opti
     argumentChunks: options.argumentChunks,
     invalid: options.invalid,
     extras: options.extras,
+    extensions: options.extensions,
   };
   const parts: ReplyPart[] = options.text === undefined ? [] : [{ type: 'text', text: options.text }];
   parts.push({ type: 'call', call: spec });
