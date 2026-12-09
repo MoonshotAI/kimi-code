@@ -16699,6 +16699,30 @@ describe('activity bar', () => {
       expect(activityRows()).toEqual(['']);
     });
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      await withFixedClock(async () => {
+        const { driver, emit, activityRows } = await makeActivityDriver(tuiMode);
+        driver.handleUserInput('hello');
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        vi.advanceTimersByTime(3_000);
+        emit({ type: 'turn.ended', reason: 'completed' });
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        emit({ type: 'session.meta.updated', title: 'Parser walkthrough' });
+        const { sessionPickerComponent: picker } = driver as unknown as {
+          sessionPickerComponent: { handleInput(data: string): void };
+        };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+      });
+    },
+  );
 });
 
 describe('KimiTUI session rating survey', () => {
