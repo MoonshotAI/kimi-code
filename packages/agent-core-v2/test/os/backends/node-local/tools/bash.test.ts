@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough, Readable, type Writable } from 'node:stream';
@@ -1981,7 +1981,7 @@ describe.skipIf(process.platform === 'win32')('BashTool processes a command leav
     }
   };
 
-  async function runLeavingBehind(command: string): Promise<number> {
+  function realBashTool(config: IConfigService = stubConfig()): BashTool {
     const channel = createTaskChannel();
     const ctx = createTestCtx(dir);
     const environment: IAgentEnvironmentService = {
@@ -1989,11 +1989,14 @@ describe.skipIf(process.platform === 'win32')('BashTool processes a command leav
       acquire: (required) => registry.acquire({ environmentId: 'local' }, required),
       acquireWhenReady: (required) => registry.acquireWhenReady({ environmentId: 'local' }, required),
     };
-    const tool = new BashTool(environment, ctx, stubWorkspaceContext(dir), channel.toolExecutor, channel.outputs, stubToolPolicy(), stubConfig());
+    const tool = new BashTool(environment, ctx, stubWorkspaceContext(dir), channel.toolExecutor, channel.outputs, stubToolPolicy(), config);
     channel.raw.addExecute(new LegacyExecutableToolAdapter(tool));
     channelsByTool.set(tool, channel);
+    return tool;
+  }
 
-    const result = await executeTool(tool, context({ command: `${command} & echo $!`, timeout: 60 }));
+  async function runLeavingBehind(command: string): Promise<number> {
+    const result = await executeTool(realBashTool(), context({ command: `${command} & echo $!`, timeout: 60 }));
 
     expect(result.isError).toBe(false);
     expect(typeof result.output).toBe('string');
@@ -2035,5 +2038,30 @@ describe.skipIf(process.platform === 'win32')('BashTool processes a command leav
 
     await expect.poll(() => isAlive(pid)).toBe(false);
     await expect.poll(() => registry.retainsSession('s'), { timeout: 3_000 }).toBe(false);
+  });
+
+  const stoppedCommands: Array<[string, Partial<BashInput>, boolean]> = [
+    ['is stopped', { timeout: 60 }, true],
+    ['hits its timeout', { timeout: 1 }, false],
+  ];
+
+  it.each(stoppedCommands)('ends a SIGTERM-ignoring process that keeps printing when the command %s', async (_label, args, abort) => {
+    const pidFile = join(dir, 'pid');
+    const tool = realBashTool(stubConfig({ task: { killGracePeriodMs: 1_000, bashAutoBackgroundOnTimeout: false } }));
+    const controller = new AbortController();
+    const running = executeTool(tool, context({
+      command: `(trap '' TERM; exec sh -c 'echo $$ > "$0"; while :; do echo tick; sleep 0.1; done' '${pidFile}') & wait`,
+      ...args,
+    }, controller.signal));
+    await expect.poll(() => existsSync(pidFile)).toBe(true);
+    const pid = Number((await readFile(pidFile, 'utf8')).trim());
+    pids.push(pid);
+    expect(isAlive(pid)).toBe(true);
+
+    if (abort) controller.abort();
+    await expect(running).resolves.toMatchObject({ isError: true });
+
+    await expect.poll(() => isAlive(pid), { timeout: 5_000 }).toBe(false);
+    expect(registry.retainsSession('s')).toBe(false);
   });
 });
