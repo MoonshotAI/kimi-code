@@ -1,6 +1,5 @@
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import {
-  Container,
   Editor,
   Input,
   isKeyRelease,
@@ -8,18 +7,44 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
+  type Component,
   type Focusable,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 export type FeedbackInputDialogResult =
   | { readonly kind: 'ok'; readonly value: string; readonly contact?: string }
   | { readonly kind: 'cancel' };
 
 type FeedbackDialogField = 'content' | 'contact';
+
+interface DialogMouseLayout {
+  readonly width: number;
+  readonly contentStartRow: number;
+  readonly contentFieldStartRow: number;
+  readonly contentFieldEndRow: number;
+  readonly contentEditorX: number;
+  readonly contentEditorYOffset: number;
+  readonly contentEditorWidth: number;
+  readonly contentEditorHeight: number;
+  readonly contactStartRow: number;
+  readonly contactEndRow: number;
+  readonly contactInputRow: number;
+  readonly contactInputX: number;
+  readonly contactInputWidth: number;
+}
+
+interface HandledFieldPress {
+  readonly field: FeedbackDialogField;
+  readonly x: number;
+  readonly y: number;
+}
 
 const TITLE = 'Send feedback to Kimi Code';
 const SUBTITLE_DEFAULT = "Tell us what's working or what's not.";
@@ -42,7 +67,7 @@ class FeedbackField extends Editor {
   }
 }
 
-export class FeedbackInputDialogComponent extends Container implements Focusable {
+export class FeedbackInputDialogComponent implements Component, Focusable {
   focused = false;
 
   private readonly input: FeedbackField;
@@ -52,9 +77,10 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
   private done = false;
   private emptyHinted = false;
   private contactError: string | undefined;
+  private mouseLayout: DialogMouseLayout | undefined;
+  private handledFieldPress: HandledFieldPress | undefined;
 
   constructor(tui: TUI, onDone: (result: FeedbackInputDialogResult) => void) {
-    super();
     this.onDone = onDone;
     this.input = new FeedbackField(tui, createEditorTheme(), { paddingX: 1 });
     this.input.onSubmit = (value) => {
@@ -99,20 +125,42 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
     this.input.handleInput(key);
   }
 
-  override invalidate(): void {
-    super.invalidate();
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.done) return undefined;
+    if (event.type === 'wheel' || event.type === 'move') return undefined;
+
+    const layout = this.ensureMouseLayout(event.width);
+    if (layout === undefined) return this.focused ? undefined : focusOnUnfocusedMouse(event);
+
+    if (event.y >= layout.contactStartRow && event.y < layout.contactEndRow) {
+      return this.handleFieldMouse('contact', event, layout);
+    }
+    if (event.y >= layout.contentStartRow && event.y < layout.contentFieldEndRow) {
+      return this.handleFieldMouse('content', event, layout);
+    }
+
+    if (event.type === 'press' || event.type === 'release' || event.type === 'drag') {
+      this.handledFieldPress = undefined;
+    }
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  invalidate(): void {
     this.input.invalidate();
     this.contactInput.invalidate();
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const contentFocused = this.focused && !this.done && this.activeField === 'content';
     const contactFocused = this.focused && !this.done && this.activeField === 'contact';
     this.input.focused = contentFocused;
     this.contactInput.focused = contactFocused;
 
     const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
+    if (safeWidth <= 0) {
+      this.mouseLayout = undefined;
+      return [''];
+    }
 
     const rule = currentTheme.fg('primary', '─'.repeat(safeWidth));
     const title = truncateToWidth(currentTheme.boldFg('primary', ` ${TITLE}`), safeWidth);
@@ -144,6 +192,29 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
         ? []
         : [truncateToWidth(currentTheme.fg('error', ` ${this.contactError}`), safeWidth)];
 
+    const contentStartRow = 2 + hintLines.length + 1;
+    const contentFieldStartRow = contentStartRow + 1;
+    const contentFieldEndRow = contentFieldStartRow + field.length;
+    const contactStartRow = contentFieldEndRow + 1;
+    const contactFieldStartRow = contactStartRow + 1;
+    const contactEndRow = contactFieldStartRow + contactField.length + contactErrorLine.length;
+    const hasFieldBorder = fieldWidth >= 4;
+    this.mouseLayout = {
+      width: safeWidth,
+      contentStartRow,
+      contentFieldStartRow,
+      contentFieldEndRow,
+      contentEditorX: hasFieldBorder ? 2 : 1,
+      contentEditorYOffset: hasFieldBorder ? 0 : 1,
+      contentEditorWidth: hasFieldBorder ? fieldWidth - 2 : Math.max(1, fieldWidth),
+      contentEditorHeight: hasFieldBorder ? field.length : field.length + 2,
+      contactStartRow,
+      contactEndRow,
+      contactInputRow: hasFieldBorder ? contactFieldStartRow + 1 : contactFieldStartRow,
+      contactInputX: hasFieldBorder ? 3 : 1,
+      contactInputWidth: hasFieldBorder ? Math.max(1, fieldWidth - 4) : Math.max(1, fieldWidth),
+    };
+
     return [
       rule,
       title,
@@ -158,6 +229,114 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
       '',
       rule,
     ].map((line) => truncateToWidth(line, safeWidth));
+  }
+
+  private ensureMouseLayout(width: number): DialogMouseLayout | undefined {
+    if (this.mouseLayout !== undefined && (width <= 0 || this.mouseLayout.width === width)) {
+      return this.mouseLayout;
+    }
+    if (width <= 0) return this.mouseLayout;
+    this.render(width);
+    return this.mouseLayout;
+  }
+
+  private handleFieldMouse(
+    field: FeedbackDialogField,
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+  ): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'drag') {
+      this.handledFieldPress = undefined;
+      return undefined;
+    }
+    if (event.type === 'release') return undefined;
+    if (event.type === 'press') {
+      if (field === 'content' && this.focused && this.activeField === 'content') {
+        this.handledFieldPress = undefined;
+        return undefined;
+      }
+      const switched = this.activeField !== field;
+      this.activeField = field;
+      this.handledFieldPress = { field, x: event.x, y: event.y };
+      const positioned = this.positionFieldCursor(field, event, layout, switched);
+      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+    }
+    if (event.type === 'click') {
+      if (this.consumeHandledPress(field, event)) {
+        return { handled: true, focus: true, render: !this.focused };
+      }
+      const switched = this.activeField !== field;
+      this.activeField = field;
+      const positioned = this.positionFieldCursor(field, event, layout, switched);
+      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+    }
+    return undefined;
+  }
+
+  private positionFieldCursor(
+    field: FeedbackDialogField,
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+    switched: boolean,
+  ): boolean {
+    return field === 'contact'
+      ? this.positionContactCursor(event, layout, switched)
+      : this.positionContentCursor(event, layout);
+  }
+
+  private consumeHandledPress(field: FeedbackDialogField, event: TuiMouseEvent): boolean {
+    const previous = this.handledFieldPress;
+    this.handledFieldPress = undefined;
+    return (
+      previous !== undefined &&
+      previous.field === field &&
+      previous.x === event.x &&
+      previous.y === event.y
+    );
+  }
+
+  private positionContactCursor(
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+    switched: boolean,
+  ): boolean {
+    if (event.y !== layout.contactInputRow) return false;
+    if (switched && visibleWidth(this.contactInput.getValue()) >= layout.contactInputWidth) {
+      return false;
+    }
+    const localX = Math.max(0, Math.min(layout.contactInputWidth, event.x - layout.contactInputX));
+    return (
+      this.contactInput.handleMouse({
+        ...event,
+        type: 'press',
+        x: localX,
+        y: 0,
+        width: layout.contactInputWidth,
+        height: 1,
+      }) !== undefined
+    );
+  }
+
+  private positionContentCursor(event: TuiMouseEvent, layout: DialogMouseLayout): boolean {
+    if (event.y < layout.contentFieldStartRow || event.y >= layout.contentFieldEndRow) {
+      return false;
+    }
+    const localX = Math.max(
+      0,
+      Math.min(layout.contentEditorWidth - 1, event.x - layout.contentEditorX),
+    );
+    const localY = event.y - layout.contentFieldStartRow + layout.contentEditorYOffset;
+    return (
+      this.input.handleMouse({
+        ...event,
+        type: 'click',
+        x: localX,
+        y: localY,
+        width: layout.contentEditorWidth,
+        height: layout.contentEditorHeight,
+      }) !== undefined
+    );
   }
 
   private renderField(width: number, active: boolean): string[] {
