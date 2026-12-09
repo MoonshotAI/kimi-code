@@ -673,7 +673,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     (socket as Socket).setNoDelay(true);
     if (wss === undefined) {
-      await proxyDeviceWebSocket(deviceManager, deviceProxyTarget!, req, socket, head);
+      await proxyDeviceWebSocket(deviceManager, deviceProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
     if (isV1) deviceManager.activate();
@@ -742,6 +742,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       app,
       deviceManager,
       encodeClientIdentityHeader(core.accessor.get(IClientIdentity)),
+      opts.clientKind,
     );
 
     app.get('/asyncapi.json', async (_req, reply) => {

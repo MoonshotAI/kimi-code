@@ -1,5 +1,7 @@
+import type { ClientKind } from '@moonshot-ai/agent-core-v2';
 import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
 
+import { CALLER_CLIENT_KIND_HEADER } from '../../lib/requestClientKind';
 import type { DeviceSession } from './deviceSession';
 
 export type DeviceQuery = Readonly<Record<string, string | number | boolean | readonly string[] | undefined>>;
@@ -44,8 +46,9 @@ export function deviceGet<T>(
   path: string,
   query: DeviceQuery = {},
   timeoutMs?: number,
+  clientKind?: ClientKind,
 ): Promise<T> {
-  return deviceRequest<T>(session, 'GET', `${path}${queryString(query)}`, timeoutMs);
+  return deviceRequest<T>(session, 'GET', `${path}${queryString(query)}`, timeoutMs, clientKind);
 }
 
 export async function deviceRequest<T>(
@@ -53,8 +56,14 @@ export async function deviceRequest<T>(
   method: string,
   path: string,
   timeoutMs?: number,
+  clientKind?: ClientKind,
 ): Promise<T> {
-  const response = await session.request({ method, path, headers: { accept: 'application/json' }, timeoutMs });
+  const response = await session.request({
+    method,
+    path,
+    headers: { accept: 'application/json', [CALLER_CLIENT_KIND_HEADER]: clientKind },
+    timeoutMs,
+  });
   let body: { code?: number; msg?: string; data?: T };
   try {
     body = JSON.parse(response.body.toString('utf8')) as typeof body;
@@ -67,8 +76,8 @@ export async function deviceRequest<T>(
   return body.data;
 }
 
-export async function deviceProjects<T>(session: DeviceSession): Promise<T[]> {
-  const data = await deviceGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, DEVICE_PROJECTS_TIMEOUT_MS);
+export async function deviceProjects<T>(session: DeviceSession, clientKind?: ClientKind): Promise<T[]> {
+  const data = await deviceGet<{ items: T[] }>(session, '/api/v1/workspaces', {}, DEVICE_PROJECTS_TIMEOUT_MS, clientKind);
   return data.items;
 }
 

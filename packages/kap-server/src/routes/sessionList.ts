@@ -606,18 +606,19 @@ export function registerSessionListAndBatchRoutes(
         [ErrorCode.DEVICE_UNAVAILABLE]: {},
       },
       description:
-        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. devices=include merges the sessions each device lists for its own clients.",
+        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. devices=include merges the sessions every device lists for the caller's client kind.",
       tags: ['sessions'],
     },
     async (req, reply) => {
       const raw = req.query;
       const { devices: includeDevices, ...query } = raw;
-      const view = visibilityClientKind(callerClientKind(core, req.headers));
+      const caller = callerClientKind(core, req.headers);
+      const view = visibilityClientKind(caller);
       const local = (next: Omit<ListSessionsQuery, 'devices'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
       const outcome = includeDevices === 'include' && devices !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
-          ? await listAllSessionsAcrossDevices(query, devices, local)
-          : await listSessionsAcrossDevices(raw, devices, local)
+          ? await listAllSessionsAcrossDevices(query, devices, local, caller)
+          : await listSessionsAcrossDevices(raw, devices, local, caller)
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

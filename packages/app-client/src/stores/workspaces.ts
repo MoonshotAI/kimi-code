@@ -12,7 +12,7 @@ import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
   followUiPreferences,
-  isListedToClient,
+  isVisibleToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
@@ -247,7 +247,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     const devices = devicesStore();
     const kind = useHostProfile().visibilityKind.value;
     return sessionsStore().sessions.filter((session) =>
-      isListedToClient(session, kind) &&
+      isVisibleToClient(session.visibility, kind) &&
       (session.deviceId === undefined || !devices.loaded || devices.deviceFor(session.deviceId) !== undefined),
     );
   });
@@ -270,7 +270,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspacesView = computed<WorkspaceView[]>(() => {
     const kind = useHostProfile().visibilityKind.value;
     const views = mergedWorkspaces.value
-      .filter((w) => isListedToClient(w, kind))
+      .filter((w) => isVisibleToClient(w.visibility, kind))
       .map((w) => ({
         id: w.id,
         name: w.name,

@@ -188,7 +188,7 @@ describe('client visibility filtering', () => {
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
   });
 
-  it('lists the terminal sessions of a connected device as that device lists them, and still hides this computer\'s own', () => {
+  it('hides the terminal sessions of a connected device the same way it hides this computer\'s own', () => {
     setServerHostProfile('desktop');
     const devices = devicesStore();
     devices.byId = { devbox: { id: 'devbox', connection: 'ssh', host: 'devbox', status: 'ready' } };
@@ -206,9 +206,9 @@ describe('client visibility filtering', () => {
     ]);
 
     const views = sessionViewsStore();
-    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-remote-terminal', 's-own']);
-    expect(workspacesStore().workspacesView.map((w) => w.id)).toContain(remoteDir);
-    expect(views.recentSessionsForWorkspace(remoteDir, 10, []).map((s) => s.id)).toEqual(['s-remote-terminal']);
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-own']);
+    expect(workspacesStore().workspacesView.map((w) => w.id)).not.toContain(remoteDir);
+    expect(views.recentSessionsForWorkspace(remoteDir, 10, []).map((s) => s.id)).toEqual([]);
     expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).toEqual(['s-own']);
   });
 });

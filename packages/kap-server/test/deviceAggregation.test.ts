@@ -207,7 +207,7 @@ describe('sessions across devices', () => {
     expect(ids(page)).toEqual(['r2', 'r3', 'r4']);
   });
 
-  it('lists the terminal sessions of a device, under its own id for a directory that also exists here, and routes a project filter to the right machine', async () => {
+  it('lists the sessions a device returns from an implicit project under its own id for a directory that also exists here, and routes a project filter to the right machine', async () => {
     const requests: string[] = [];
     const terminal: FakeSession[] = [{ id: 'cli', workspace: 'wd_local', updated: 85 }];
     const devices = sourcesOf([{ id: 'dev', session: fakeDevice([{ id: 'wd_local', kind: 'implicit' }], terminal, requests) }]);
@@ -238,7 +238,7 @@ describe('sessions across devices', () => {
     ]);
   });
 
-  it('leaves the client kind of remote workspace and session queries to the device', async () => {
+  it('forwards the caller client kind to remote workspace and session queries', async () => {
     const seenHeaders: Array<Record<string, unknown>> = [];
     const session: DeviceSession = {
       request: async (req: DeviceHttpRequest) => {
@@ -253,10 +253,11 @@ describe('sessions across devices', () => {
       { devices: 'include', page_size: 5 } as ListSessionsQuery,
       sourcesOf([{ id: 'dev', session }]),
       localList(local),
+      'desktop',
     );
     expect(outcome.ok).toBe(true);
     expect(seenHeaders).toHaveLength(2);
-    expect(seenHeaders.some((h) => 'x-kimi-caller-client-kind' in h)).toBe(false);
+    expect(seenHeaders.every((h) => h['x-kimi-caller-client-kind'] === 'desktop')).toBe(true);
   });
 
   it('forwards the text query to the local listing and every device', async () => {
