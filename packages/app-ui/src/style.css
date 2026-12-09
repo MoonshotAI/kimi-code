@@ -1488,7 +1488,7 @@ a.mention-folder {
   height: var(--p-ic-sm);
   display: block;
 }
-.link-card-edit {
+.link-card .link-card-edit {
   margin-left: var(--space-1);
   padding: var(--space-1) var(--space-3);
   border: var(--p-hairline) solid var(--color-line-strong);
@@ -1541,15 +1541,15 @@ a.mention-folder {
   color: var(--color-danger);
   font-size: var(--text-xs);
 }
-.link-edit-save {
+.link-card .link-edit-save {
   border-color: transparent;
   background: var(--color-send-bg);
   color: var(--color-send-icon);
 }
-.link-edit-save:not(:disabled):hover {
+.link-card .link-edit-save:not(:disabled):hover {
   background: var(--color-send-bg-hover);
 }
-.link-edit-save:disabled {
+.link-card .link-edit-save:disabled {
   background: var(--color-send-bg-disabled);
   color: var(--color-send-icon-disabled);
   cursor: default;
