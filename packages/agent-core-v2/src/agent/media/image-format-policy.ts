@@ -1,5 +1,6 @@
-import { providerImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { BASELINE_IMAGE_POLICY, type ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 
+import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { IMAGE_MIME_BY_SUFFIX, sniffMediaFromMagic } from './file-type';
 
 const IMAGE_FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -11,6 +12,11 @@ const IMAGE_FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   'image/heic': 'HEIC',
   'image/heif': 'HEIF',
 });
+
+function providerImagePolicy(providerType: string | undefined): ProviderImagePolicy {
+  const declared = providerType === undefined ? undefined : getProviderDefinition(providerType)?.imagePolicy;
+  return declared ?? BASELINE_IMAGE_POLICY;
+}
 
 function acceptedFormatsText(providerType: string | undefined): string {
   const labels = [...providerImagePolicy(providerType).acceptedMimes].map(

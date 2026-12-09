@@ -1,5 +1,5 @@
 import { hasPassthrough, readToolLifecycleMeta, type Message, type ToolDescription, type ContentPart } from '#/llm/message';
-import { providerImagePolicy } from '#/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES, type ProviderImagePolicy } from '#/llm/protocol/kit/media';
 import { requestIdFromHeader } from '#/llm/protocol/kit/http';
 import type { LlmErrorDiagnosticsInput } from '#/llm/protocol/protocol';
 import type { LlmModelSpec, ThinkingRequestOptions } from '#/llm/request';
@@ -120,7 +120,10 @@ function applyKimiMessageExtras(
   return native;
 }
 
-const kimiImageMimes = providerImagePolicy('kimi').acceptedMimes;
+export const KIMI_IMAGE_POLICY: ProviderImagePolicy = {
+  acceptedMimes: new Set([...BASELINE_IMAGE_MIMES, 'image/bmp', 'image/heic', 'image/heif']),
+  inlineByteBudget: 5 * 1024 * 1024,
+};
 
 function withKimiErrors(base: {
   readonly decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage;
@@ -188,7 +191,7 @@ export const kimiAnthropicProtocol = anthropicProtocol.with((base) => ({
             output_config: thinking.effort === 'on' ? undefined : { effort: thinking.effort },
             betaFeatures: [CONTEXT_MANAGEMENT_BETA],
           },
-  message: (message) => lowerAnthropicMessage(message, kimiImageMimes),
+  message: (message) => lowerAnthropicMessage(message, KIMI_IMAGE_POLICY.acceptedMimes),
   decodeError: withKimiErrors(base),
 }));
 
