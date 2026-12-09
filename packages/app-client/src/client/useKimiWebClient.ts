@@ -1406,7 +1406,7 @@ function observeAutoResumeTurn(entry: ConversationEntry, turn: ConversationTurn)
   }
   if (turn.turn_id === submitState.failedTurnId) return;
   if (turnOpenerItem(turn) !== undefined && submitState.launchedTurnId === undefined) {
-    quotaAutoResumeController.cancelSession(entry.sessionId);
+    quotaAutoResumeController.cancelOtherTurns(entry.sessionId, turn.turn_id, turn.ordinal);
   }
 }
 
@@ -1417,8 +1417,8 @@ function observeMainTurnForAutoResume(entry: ConversationEntry, turn: Conversati
     if (!isBlockedAutoResumeTurn(turn)) {
       quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
     }
-  } else if (quotaAutoResumeController.pendingReservationForSession(entry.sessionId)?.failedTurnId !== turn.turn_id) {
-    quotaAutoResumeController.cancelSession(entry.sessionId);
+  } else {
+    quotaAutoResumeController.cancelOtherTurns(entry.sessionId, turn.turn_id, turn.ordinal);
   }
 }
 
@@ -1455,6 +1455,12 @@ function reconcileQuotaAutoResumePage(
     quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(latest));
     return;
   }
+  if (latest !== undefined && latest.turn_id !== reservation.failedTurnId) {
+    quotaAutoResumeController.cancelOtherTurns(entry.sessionId, latest.turn_id, latest.ordinal);
+    if (quotaAutoResumeController.pendingReservationForSession(entry.sessionId)?.failedTurnId !== reservation.failedTurnId) {
+      return;
+    }
+  }
   quotaAutoResumeController.cancelSession(entry.sessionId);
 }
 
@@ -1462,8 +1468,10 @@ function isCancelledAutoResumeTurn(turn: ConversationTurnHeader): boolean {
   return turn.end_reason === 'user_cancelled' || turn.end_reason === 'aborted';
 }
 
-function cancelQuotaAutoResumeForTurnActivity(sessionId: string): void {
-  if (!autoResumeSubmitStates.has(sessionId)) quotaAutoResumeController.cancelSession(sessionId);
+function cancelQuotaAutoResumeForTurnActivity(sessionId: string, turn: ConversationTurn): void {
+  if (!autoResumeSubmitStates.has(sessionId)) {
+    quotaAutoResumeController.cancelOtherTurns(sessionId, turn.turn_id, turn.ordinal);
+  }
 }
 
 async function submitQuotaAutoResume(
@@ -2975,7 +2983,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
       }
     }
   } else {
-    cancelQuotaAutoResumeForTurnActivity(sessionId);
+    cancelQuotaAutoResumeForTurnActivity(sessionId, turn);
     quotaAutoResumeController.clearTurnObservation(sessionId, turn.turn_id);
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     if (pinKey !== activeQuotaResumePinKey) quotaResumeIdentityPins.delete(pinKey);

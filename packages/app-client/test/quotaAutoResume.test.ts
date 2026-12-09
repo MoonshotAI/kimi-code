@@ -10560,4 +10560,142 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabB.clearAll();
     vi.clearAllTimers();
   });
+
+  it('preserves turn cancel snapshots across two windows observing the same normal turn start or non-initial page', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const shared = new Map<string, string>();
+    const winB = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+    const winA = await bootClient({
+      enabled: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+
+    winA.startLiveTurn('s1', 't-same-start');
+    await flushAsync();
+    winB.startLiveTurn('s1', 't-same-start');
+    await flushAsync();
+
+    winA.failLiveTurn('s1', 't-same-start', QUOTA_403);
+    await flushAsync();
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(winA.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(winB.submitPrompt).not.toHaveBeenCalled();
+
+    const nextResetAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    winA.getUsage.mockResolvedValue(quotaOk({ limit5h: { usedRatio: 1, resetAt: nextResetAt } }));
+    winA.startLiveTurn('s1', 't-same-page');
+    await flushAsync();
+    winB.pushTurnsPage('s1', [
+      {
+        turn_id: 't-same-page',
+        ordinal: 1,
+        kind: 'agent',
+        status: 'running',
+        started_at: new Date(Date.now()).toISOString(),
+        steps: [],
+      },
+    ]);
+    await flushAsync();
+
+    winA.failLiveTurn('s1', 't-same-page', QUOTA_403);
+    await flushAsync();
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(winA.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(winB.submitPrompt).not.toHaveBeenCalled();
+  });
+
+  it('fences prior turns across tabs with cancelOtherTurns without invalidating the active turn or erasing explicit stops', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseManagedT0!: (managed: boolean) => void;
+    const submitA = vi.fn(async () => true);
+    const submitB = vi.fn(async () => true);
+    const submitC = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitA,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitB,
+      random: () => 0,
+    });
+    const tabC = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () =>
+        new Promise<boolean>((resolve) => {
+          releaseManagedT0 = resolve;
+        }),
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: submitC,
+      random: () => 0,
+    });
+
+    tabB.cancelOtherTurns('s1', 't0', 0);
+    tabB.observeTurnRunning('s1', 't0');
+    expect(tabB.handleTurnFailed('s1', 't0', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(tabB.hasPending()).toBe(true);
+    expect(storedPending()?.failedTurnId).toBe('t0');
+
+    tabC.observeTurnRunning('s1', 't0-inflight');
+    expect(tabC.handleTurnFailed('s1', 't0-inflight', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    tabA.cancelOtherTurns('s1', 't1', 1);
+    tabA.observeTurnRunning('s1', 't1');
+    expect(storedPending()).toBeNull();
+
+    releaseManagedT0(true);
+    await flushAsync();
+    expect(tabC.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    tabB.cancelOtherTurns('s1', 't1', 1);
+    tabB.observeTurnRunning('s1', 't1');
+    expect(tabB.hasPending()).toBe(false);
+
+    tabB.cancelOtherTurns('s1', 't0', 0);
+
+    expect(tabA.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.failedTurnId).toBe('t1');
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitA).toHaveBeenCalledTimes(1);
+    expect(submitB).not.toHaveBeenCalled();
+    expect(submitC).not.toHaveBeenCalled();
+
+    tabA.cancelOtherTurns('s2', 't2', 0);
+    tabA.observeTurnRunning('s2', 't2');
+    tabB.cancelSession('s2');
+    tabB.cancelOtherTurns('s2', 't2', 0);
+    expect(tabA.handleTurnFailed('s2', 't2', QUOTA_403)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    tabA.clearAll();
+    tabB.clearAll();
+    tabC.clearAll();
+    vi.clearAllTimers();
+  });
 });
