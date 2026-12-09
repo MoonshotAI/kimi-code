@@ -185,7 +185,6 @@ const sessionInfoEligible = computed(() =>
   !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
 );
 const {
-  hostWidth: conversationHostWidth,
   mode: sessionInfoMode,
   visible: sessionInfoVisible,
   switching: sessionInfoSwitching,
@@ -479,8 +478,6 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
 );
 
 const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value));
-const sessionInfoPanelVisible = computed(() => sessionInfoVisible.value && !wideTableActive.value);
 
 function syncWideTableToc(): void {
   syncWideTable(panesRef.value);
@@ -540,6 +537,7 @@ watch(
 );
 const {
   panesRef,
+  transcriptWidth,
   dockRef,
   bindChatPane,
   bindDock,
@@ -573,6 +571,7 @@ const {
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
+const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, transcriptWidth.value));
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
@@ -851,8 +850,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   <section ref="conversationRootRef" class="con" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
-      :session-info-enabled="sessionInfoPanelVisible"
-      :session-info-disabled="wideTableActive"
+      :session-info-enabled="sessionInfoVisible"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
       @copy-final-summary="(onCopied) => chatPaneRef?.copyFinalSummary(onCopied)"
       @toggle-pin="(id) => emit('togglePin', id)"
@@ -882,6 +880,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :ref="bindChatPane"
         class="panes chat-scroll"
         :class="{
+          'is-transcript': !isEmptyDraft,
           'is-following': following,
           scrolling: panesScrolling,
         }"
@@ -1116,7 +1115,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       </div>
       <Transition name="session-info-slide" :css="!sessionInfoSwitching">
       <SessionInfoPanel
-        v-if="sessionInfoPanelVisible"
+        v-if="sessionInfoVisible"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
@@ -1196,6 +1195,9 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
+}
+.panes.is-transcript {
+  container-type: inline-size;
 }
 
 .panes::-webkit-scrollbar {

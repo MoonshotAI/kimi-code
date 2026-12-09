@@ -1072,20 +1072,21 @@ describe('ActivityNotice compaction timer', () => {
 });
 
 describe('Wide table session info layout', () => {
-  it('yields session info and disables its toggle while a table is expanded', () => {
+  it('leaves session info under user control while a table is expanded', () => {
     const source = conversationPaneSource;
-    expect(source).toContain('isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value)');
-    expect(source).toContain('sessionInfoVisible.value && !wideTableActive.value');
-    expect(source).toContain('v-if="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-enabled="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-disabled="wideTableActive"');
-    expect(source).toContain(':table-expanded="wideTableActive"');
+    expect(source).toContain('v-if="sessionInfoVisible"');
+    expect(source).toContain(':session-info-enabled="sessionInfoVisible"');
+    expect(source).not.toContain('!wideTableActive');
+    expect(source).not.toContain('session-info-disabled');
+    expect(chatHeaderSource).not.toContain('sessionInfoDisabled');
   });
 
-  it('exposes the temporary session info state', () => {
-    const source = chatHeaderSource;
-    expect(source).toContain(':disabled="sessionInfoDisabled"');
-    expect(source).toContain("props.sessionInfoDisabled) return t('header.sessionInfoWideTable')");
+  it('sizes expanded tables against the transcript column instead of the whole conversation', () => {
+    const source = conversationPaneSource;
+    expect(source).toMatch(/\.panes\.is-transcript \{\s*container-type: inline-size;/);
+    expect(source).toContain("'is-transcript': !isEmptyDraft");
+    expect(source).toContain('isWideTableLayoutActive(tocHiddenByWideTable.value, transcriptWidth.value)');
+    expect(source).toContain(':table-expanded="wideTableActive"');
   });
 
   it.each([
