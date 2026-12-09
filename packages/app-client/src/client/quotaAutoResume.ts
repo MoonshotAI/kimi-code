@@ -91,7 +91,9 @@ interface ParsedExplicitCancelRecord {
 
 interface ParsedObservedSessionRecord {
   readonly fenceGen: string | null;
+  readonly createdEvictToken: string | null;
   readonly updatedAt: number;
+  readonly seq: number;
   readonly maxOrdinal: number | undefined;
   readonly seenTurns: readonly string[];
 }
@@ -304,47 +306,55 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function parseObservedSessionRecord(raw: string | null): ParsedObservedSessionRecord {
-    if (raw === null || raw === '') {
-      return {
-        fenceGen: null,
-        updatedAt: -Infinity,
-        maxOrdinal: undefined,
-        seenTurns: [],
-      };
+    const empty: ParsedObservedSessionRecord = {
+      fenceGen: null,
+      createdEvictToken: null,
+      updatedAt: -Infinity,
+      seq: -Infinity,
+      maxOrdinal: undefined,
+      seenTurns: [],
+    };
+    if (raw === null || raw === '') return empty;
+    const parts = raw.split(':');
+    if (parts.length !== 6) return empty;
+    const turnAt = Number(parts[0]);
+    const seq = Number(parts[1]);
+    const fenceGen = parts[2] ?? '';
+    const createdEvictRaw = parts[3] ?? '';
+    const ordinalRaw = parts[4] ?? '';
+    const turnsRaw = parts[5] ?? '';
+    if (!Number.isFinite(turnAt) || !Number.isFinite(seq) || fenceGen === '') return empty;
+    let createdEvictToken: string | null = null;
+    if (createdEvictRaw !== '') {
+      try {
+        createdEvictToken = decodeURIComponent(createdEvictRaw);
+      } catch {
+        return empty;
+      }
     }
-    const firstColon = raw.indexOf(':');
-    const secondColon = firstColon === -1 ? -1 : raw.indexOf(':', firstColon + 1);
-    const thirdColon = secondColon === -1 ? -1 : raw.indexOf(':', secondColon + 1);
-    if (firstColon <= 0 || secondColon <= firstColon + 1 || thirdColon <= secondColon) {
-      return {
-        fenceGen: null,
-        updatedAt: -Infinity,
-        maxOrdinal: undefined,
-        seenTurns: [],
-      };
-    }
-    const turnAt = Number(raw.slice(0, firstColon));
-    const fenceGen = raw.slice(firstColon + 1, secondColon);
-    const ordinalRaw = raw.slice(secondColon + 1, thirdColon);
     const parsedOrdinal = ordinalRaw === '' ? NaN : Number(ordinalRaw);
     const maxOrdinal = Number.isInteger(parsedOrdinal) && parsedOrdinal >= 0 ? parsedOrdinal : undefined;
-    const seenTurns = parseEncodedTurnList(raw.slice(thirdColon + 1));
     return {
-      fenceGen: fenceGen === '' ? null : fenceGen,
-      updatedAt: Number.isFinite(turnAt) ? turnAt : -Infinity,
+      fenceGen,
+      createdEvictToken,
+      updatedAt: turnAt,
+      seq,
       maxOrdinal,
-      seenTurns,
+      seenTurns: parseEncodedTurnList(turnsRaw),
     };
   }
 
   function formatObservedSessionRecord(
     turnAt: number,
+    seq: number,
     fenceGen: string,
+    createdEvictToken: string | null,
     maxOrdinal: number | undefined,
     seenTurns: readonly string[],
   ): string {
+    const createdEvictPart = createdEvictToken === null ? '' : encodeURIComponent(createdEvictToken);
     const ordinalPart = maxOrdinal === undefined ? '' : String(maxOrdinal);
-    return `${Math.trunc(turnAt)}:${fenceGen}:${ordinalPart}:${encodeTurnList(seenTurns)}`;
+    return `${Math.trunc(turnAt)}:${Math.trunc(seq)}:${fenceGen}:${createdEvictPart}:${ordinalPart}:${encodeTurnList(seenTurns)}`;
   }
 
   function readCancelToken(key: string): string | null {
@@ -402,7 +412,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function listStoredObservedSessions(): StoredCancelSessionEntry[] {
     return listStoredSessionEntries(OBSERVED_SESSION_KEY_PREFIX, (raw) => {
       const parsed = parseObservedSessionRecord(raw);
-      return { at: parsed.updatedAt, seq: 0 };
+      return { at: parsed.updatedAt, seq: parsed.seq };
     });
   }
 
@@ -589,7 +599,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     } else if (snapshot.sessionFenceGen !== null) {
       if (currentObserved.fenceGen !== snapshot.sessionFenceGen) return true;
     } else if (readCancelToken(OBSERVED_EVICT_STORAGE_KEY) !== snapshot.observedEvictToken) {
-      return true;
+      if (currentObserved.fenceGen === null || currentObserved.createdEvictToken !== snapshot.observedEvictToken) {
+        return true;
+      }
     }
     if (failedTurnId !== undefined) {
       const localTurns = readLocalObservedTurns(sessionId, observedRaw, explicitRaw, currentExplicit)?.seenTurns ?? [];
@@ -2609,10 +2621,15 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       nextStoredTurns.push(activeTurnId);
     }
     const currentNow = now();
-    const fenceGen = stored.fenceGen ?? `${(cancelWriteSeq += 1)}-${randomCancelToken()}`;
+    const seq = (cancelWriteSeq += 1);
+    const fenceGen = stored.fenceGen ?? `${seq}-${randomCancelToken()}`;
+    const createdEvictToken =
+      stored.fenceGen === null ? readCancelToken(OBSERVED_EVICT_STORAGE_KEY) : stored.createdEvictToken;
     const nextValue = formatObservedSessionRecord(
       currentNow,
+      seq,
       fenceGen,
+      createdEvictToken,
       nextMaxOrdinal,
       nextStoredTurns,
     );
