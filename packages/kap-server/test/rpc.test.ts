@@ -247,7 +247,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
     await createMainAgent(sessionId);
     const summary = await server!.core.accessor.get(ISessionIndex).get(sessionId);
     expect(summary).toBeDefined();
-    const workspaceId = summary!.workspaceId;
+    const workspaceId = summary!.projectId;
 
     const workspace = await call<ProjectInstanceSnapshot>(
       'GET',
