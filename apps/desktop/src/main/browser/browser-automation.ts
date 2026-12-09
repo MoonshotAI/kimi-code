@@ -214,7 +214,6 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
         try { context?.run?.assertActive(); }
         catch (error) { reject(error); return; }
         if (context?.sessionId) {
-          if (response.state !== undefined && context.run === undefined) browserControlOwnership.observeTurn(context.sessionId, response.state.turnId);
           if (!refreshing) {
             const allowRelease = context.run !== undefined && (command.action === 'release_tab' || command.action === 'close_tab');
             try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease); }
