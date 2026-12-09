@@ -166,7 +166,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   let running: PendingResume | undefined;
   const unverifiedConsumptions = new Set<PendingResume>();
   let unsettledDispatch: PendingResume | undefined;
-  const checkingSessions = new Map<string, number>();
+  const checkingSessions = new Map<string, { readonly token: number; readonly failedTurnId: string; readonly promptId: string }>();
   let checkSeq = 0;
   let ticker: ReturnType<typeof setInterval> | undefined;
   let consumedResetAtMs: number[] = [];
@@ -1864,8 +1864,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const parsedEndedAt = endedAt === undefined ? NaN : Date.parse(endedAt);
     const failedAt = Number.isFinite(parsedEndedAt) ? Math.min(parsedEndedAt, currentNow) : currentNow;
     const cancelSnap = snapshotCancelState(sessionId, currentNow);
+    const promptId = stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`);
     const token = (checkSeq += 1);
-    checkingSessions.set(sessionId, token);
+    checkingSessions.set(sessionId, { token, failedTurnId, promptId });
     host.onAdmissionChecking?.(sessionId, failedTurnId, true);
     const settleAdmission = (admitted: boolean): void => {
       host.onAdmissionChecking?.(sessionId, failedTurnId, false);
@@ -1890,7 +1891,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           identityCaptureFailed = true;
         }
       }
-      if (checkingSessions.get(sessionId) !== token) {
+      if (checkingSessions.get(sessionId)?.token !== token) {
         settleAdmission(false);
         return;
       }
@@ -1916,7 +1917,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const task: PendingResume = {
         sessionId,
         failedTurnId,
-        promptId: stablePromptId(`kimi-quota-auto-resume:${sessionId}:${failedTurnId}`),
+        promptId,
         failedAt,
         identity,
         resetAt: null,
@@ -2011,12 +2012,42 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     maybeStopWatchdog();
   }
 
+  function pendingReservationForSession(
+    sessionId: string,
+  ): { readonly failedTurnId: string; readonly promptId: string } | undefined {
+    const task =
+      pending?.sessionId === sessionId ? pending : running?.sessionId === sessionId ? running : undefined;
+    if (task !== undefined) {
+      return task.dispatchedAtMs === undefined
+        ? { failedTurnId: task.failedTurnId, promptId: task.promptId }
+        : undefined;
+    }
+    const checking = checkingSessions.get(sessionId);
+    if (checking !== undefined) {
+      return { failedTurnId: checking.failedTurnId, promptId: checking.promptId };
+    }
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (
+      stored === null ||
+      stored.sessionId !== sessionId ||
+      stored.consumedAt !== undefined ||
+      stored.dispatchedAt !== undefined
+    ) {
+      return undefined;
+    }
+    return {
+      failedTurnId: stored.failedTurnId,
+      promptId: stored.promptId ?? stablePromptId(`kimi-quota-auto-resume:${stored.sessionId}:${stored.failedTurnId}`),
+    };
+  }
+
   return {
     handleTurnFailed,
     markTurnStarted,
     cancelSession,
     clearAll,
     restore,
+    pendingReservationForSession,
     hasPending: () => pending !== undefined || running !== undefined,
   };
 }

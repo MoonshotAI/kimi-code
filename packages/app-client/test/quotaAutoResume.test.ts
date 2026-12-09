@@ -5805,6 +5805,185 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
       expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
     },
   );
+
+  it.each([
+    {
+      label: 'a running normal turn on reconnect',
+      replayTurns: (failedAt: string): ConversationTurnHeader[] => [
+        {
+          turn_id: 't-fail',
+          ordinal: 0,
+          kind: 'agent',
+          status: 'ended',
+          outcome: 'failed',
+          started_at: failedAt,
+          ended_at: failedAt,
+          steps: [],
+          error: QUOTA_403,
+        },
+        {
+          turn_id: 't-cli-running',
+          ordinal: 1,
+          kind: 'agent',
+          status: 'running',
+          started_at: new Date(BASE_MS + 5_000).toISOString(),
+          steps: [],
+        },
+      ],
+    },
+    {
+      label: 'an already-failed normal turn on reconnect',
+      replayTurns: (failedAt: string): ConversationTurnHeader[] => [
+        {
+          turn_id: 't-fail',
+          ordinal: 0,
+          kind: 'agent',
+          status: 'ended',
+          outcome: 'failed',
+          started_at: failedAt,
+          ended_at: failedAt,
+          steps: [],
+          error: QUOTA_403,
+        },
+        {
+          turn_id: 't-cli-failed',
+          ordinal: 1,
+          kind: 'agent',
+          status: 'ended',
+          outcome: 'failed',
+          started_at: new Date(BASE_MS + 5_000).toISOString(),
+          ended_at: new Date(BASE_MS + 6_000).toISOString(),
+          steps: [],
+          error: QUOTA_403,
+        },
+      ],
+    },
+    {
+      label: 'a same-ordinal replacement turn after undo on reconnect',
+      replayTurns: (): ConversationTurnHeader[] => [
+        {
+          turn_id: 't-cli-replaced',
+          ordinal: 0,
+          kind: 'agent',
+          status: 'running',
+          started_at: new Date(BASE_MS + 5_000).toISOString(),
+          steps: [],
+        },
+      ],
+    },
+  ])(
+    'cancels a pending reservation when replay observes $label so another session can claim the slot',
+    async ({ replayTurns }) => {
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const h = await bootClient({
+        enabled: true,
+        managedAuth: true,
+        usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      });
+      h.startLiveTurn('s1', 't-fail');
+      h.failLiveTurn('s1', 't-fail');
+      await flushAsync();
+      expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+        sessionId: 's1',
+        failedTurnId: 't-fail',
+      });
+
+      h.pushTurnsPage('s1', replayTurns(new Date(BASE_MS).toISOString()));
+      await flushAsync();
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+
+      await h.client.selectSession('s2');
+      await flushAsync();
+      h.startLiveTurn('s2', 't-s2');
+      h.failLiveTurn('s2', 't-s2');
+      await flushAsync();
+      expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+        sessionId: 's2',
+        failedTurnId: 't-s2',
+      });
+
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      await flushAsync();
+      expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(h.submitPrompt.mock.calls[0]![0]).toBe('s2');
+    },
+  );
+
+  it('keeps a pending reservation when reconnect still ends on the same failed turn, and cancels once superseded after eviction', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      sessionCount: 6,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-fail');
+    h.failLiveTurn('s1', 't-fail');
+    await flushAsync();
+
+    h.pushTurnsPage('s1', [
+      {
+        turn_id: 't-fail',
+        ordinal: 0,
+        kind: 'agent',
+        status: 'ended',
+        outcome: 'failed',
+        started_at: new Date(BASE_MS).toISOString(),
+        ended_at: new Date(BASE_MS).toISOString(),
+        steps: [],
+        error: QUOTA_403,
+      },
+    ]);
+    await flushAsync();
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't-fail',
+    });
+
+    for (const sid of ['s2', 's3', 's4', 's5', 's6']) {
+      await h.client.selectSession(sid);
+      await flushAsync();
+    }
+    expect(h.connection.unsubscribeConversation).toHaveBeenCalledWith('s1', ['main']);
+
+    vi.mocked(h.connection.subscribeConversation).mockImplementationOnce((sid: string) => {
+      queueMicrotask(() => {
+        h.emitConversation(sid, {
+          type: 'turns',
+          turns: [
+            {
+              turn_id: 't-fail',
+              ordinal: 0,
+              kind: 'agent',
+              status: 'ended',
+              outcome: 'failed',
+              started_at: new Date(BASE_MS).toISOString(),
+              ended_at: new Date(BASE_MS).toISOString(),
+              steps: [],
+              error: QUOTA_403,
+              items: [],
+            },
+            {
+              turn_id: 't-after-evict',
+              ordinal: 1,
+              kind: 'agent',
+              status: 'running',
+              started_at: new Date(BASE_MS + 10_000).toISOString(),
+              steps: [],
+              items: [],
+            },
+          ],
+          has_more: false,
+        });
+      });
+    });
+
+    await h.client.selectSession('s1');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+  });
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {

@@ -1249,12 +1249,7 @@ async function readQuotaResumeRemoteSnapshot(
   const serverModel = agent.missingModel ?? agent.model ?? '';
   if (pinnedIdentity.model !== undefined && pinnedIdentity.model !== serverModel) return null;
   if (turnsResult.status === 'rejected') throw turnsResult.reason;
-  const latest = turnsResult.value.turns.findLast(
-    (turn) =>
-      !isBlockedAutoResumeTurn(turn) ||
-      turnOpenerHasPrompt(turn, promptId) ||
-      !hasQuotaAutoResumeMetadata(turn),
-  );
+  const latest = latestRelevantQuotaResumeTurn(turnsResult.value.turns, promptId);
   if (latest?.turn_id !== failedTurnId || latest.status !== 'ended' || latest.outcome !== 'failed') return null;
   return {
     userId: current.userId,
@@ -1379,6 +1374,18 @@ type AutoResumeSubmitState = {
 
 const autoResumeSubmitStates = new Map<string, AutoResumeSubmitState>();
 
+function latestRelevantQuotaResumeTurn(
+  turns: readonly ConversationTurn[],
+  promptId: string,
+): ConversationTurn | undefined {
+  return turns.findLast(
+    (turn) =>
+      !isBlockedAutoResumeTurn(turn) ||
+      turnOpenerHasPrompt(turn, promptId) ||
+      !hasQuotaAutoResumeMetadata(turn),
+  );
+}
+
 function observeAutoResumeTurn(entry: ConversationEntry, turn: ConversationTurn): void {
   const submitState = autoResumeSubmitStates.get(entry.sessionId);
   if (submitState === undefined) return;
@@ -1392,6 +1399,54 @@ function observeAutoResumeTurn(entry: ConversationEntry, turn: ConversationTurn)
   if (turnOpenerItem(turn) !== undefined && submitState.launchedTurnId === undefined) {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }
+}
+
+function observeMainTurnForAutoResume(entry: ConversationEntry, turn: ConversationTurn): void {
+  if (autoResumeSubmitStates.has(entry.sessionId)) {
+    observeAutoResumeTurn(entry, turn);
+  } else if (hasQuotaAutoResumeMetadata(turn)) {
+    if (!isBlockedAutoResumeTurn(turn)) {
+      quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
+    }
+  } else {
+    quotaAutoResumeController.cancelSession(entry.sessionId);
+  }
+}
+
+function reconcileQuotaAutoResumePage(
+  entry: ConversationEntry,
+  previous: readonly ConversationTurn[],
+  initial: boolean,
+): void {
+  if (autoResumeSubmitStates.has(entry.sessionId)) return;
+  const reservation = quotaAutoResumeController.pendingReservationForSession(entry.sessionId);
+  if (reservation === undefined) return;
+  const turns = entry.view.turns;
+  if (turns.length === 0) {
+    if (!initial && previous.some((turn) => turn.turn_id === reservation.failedTurnId)) {
+      quotaAutoResumeController.cancelSession(entry.sessionId);
+    }
+    return;
+  }
+  const latest = latestRelevantQuotaResumeTurn(turns, reservation.promptId);
+  if (
+    latest !== undefined &&
+    latest.turn_id === reservation.failedTurnId &&
+    latest.status === 'ended' &&
+    latest.outcome === 'failed'
+  ) {
+    return;
+  }
+  if (
+    latest !== undefined &&
+    hasQuotaAutoResumeMetadata(latest) &&
+    !isBlockedAutoResumeTurn(latest) &&
+    turnOpenerHasPrompt(latest, reservation.promptId)
+  ) {
+    quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(latest));
+    return;
+  }
+  quotaAutoResumeController.cancelSession(entry.sessionId);
 }
 
 function isCancelledAutoResumeTurn(turn: ConversationTurnHeader): boolean {
@@ -2818,12 +2873,13 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     const opener = openerPromptId(turn);
     const ours = opener !== undefined && pending.has(opener);
     const fresh = phase === 'running' || (phase === undefined && (turn.ordinal > frontier || ours));
-    if (fresh && phase === undefined) observeAutoResumeTurn(entry, turn);
+    if (fresh && phase === undefined) observeMainTurnForAutoResume(entry, turn);
     if (turn.status === 'running') {
       phases.set(turn.turn_id, 'running');
     } else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
+  reconcileQuotaAutoResumePage(entry, previous, initial);
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
     pruneEchoedPrompts(sessionId);
     return;
@@ -2849,13 +2905,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
   pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
-  if (autoResumeSubmitStates.has(entry.sessionId)) {
-    observeAutoResumeTurn(entry, turn);
-  } else if (hasQuotaAutoResumeMetadata(turn)) {
-    quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
-  } else {
-    quotaAutoResumeController.cancelSession(entry.sessionId);
-  }
+  observeMainTurnForAutoResume(entry, turn);
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
   scheduleSessionRowRefresh(entry.sessionId);
