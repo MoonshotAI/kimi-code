@@ -205,6 +205,7 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const STEER_RECEIPT = /^(?:Unread|Read)$/;
+const SENDING_BUBBLE = '[data-turn-id^="msg_opt_"]';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
@@ -746,7 +747,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if ((await message.count()) === 0 || (await this.queuedMessage(text).count()) > 0) return false;
       const receipt = message.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: STEER_RECEIPT });
       const continuation = message.locator('xpath=following-sibling::*[@role="listitem"]');
-      return (await receipt.count()) > 0 || (await continuation.count()) > 0;
+      if ((await receipt.count()) > 0 || (await continuation.count()) > 0) return true;
+      return (await message.locator(SENDING_BUBBLE).count()) === 0 && (await message.locator('.u-steer-receipt').count()) === 0;
     };
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);

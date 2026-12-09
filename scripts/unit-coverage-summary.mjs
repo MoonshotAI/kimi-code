@@ -17,7 +17,7 @@ export function packageOf(file) {
 export function coverageFiles(summary, root) {
   return Object.entries(summary)
     .filter(([path]) => path !== 'total')
-    .map(([path, entry]) => ({ file: relative(root, path).split(sep).join('/'), lines: entry.lines }))
+    .map(([path, entry]) => ({ file: relative(root, path).split(sep).join('/'), lines: entry.lines, ...(entry.functions === undefined ? {} : { functions: entry.functions }) }))
     .filter(entry => entry.lines.total > 0)
     .toSorted((left, right) => left.file.localeCompare(right.file));
 }
