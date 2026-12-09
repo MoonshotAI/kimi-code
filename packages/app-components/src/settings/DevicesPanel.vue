@@ -1,0 +1,260 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import type { AppDevice } from '@moonshot-ai/app-core/api';
+import { isLongOffline, LONG_OFFLINE_DAYS } from '@moonshot-ai/app-core/lib';
+import { track } from '@moonshot-ai/app-client/contracts';
+import { authStore, devicesStore, type MyDevice } from '@moonshot-ai/app-client/stores';
+import { Banner, Button, Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
+import { useDeviceRowReveal } from '../composables/useDeviceRowReveal';
+import AccountDeviceRow from './AccountDeviceRow.vue';
+import DeviceHelpPopover from './DeviceHelpPopover.vue';
+import SshDeviceEditor from './SshDeviceEditor.vue';
+import SshDeviceRow from './SshDeviceRow.vue';
+
+defineProps<{
+  openSshConfig?: (path: string) => void;
+  pickIdentityFile?: (defaultPath?: string) => Promise<string | undefined>;
+  createProject?: (deviceId: string) => void;
+}>();
+
+const emit = defineEmits<{
+  login: [];
+}>();
+
+type ListedDevice =
+  | { readonly id: string; readonly kind: 'account'; readonly row: MyDevice }
+  | { readonly id: string; readonly kind: 'ssh'; readonly device: AppDevice };
+
+type ListNotice = 'signedOut' | 'loading' | 'loadFailed' | 'empty' | 'noneRecent';
+
+const RC_COMMAND = 'kimi rc --background';
+
+const { t } = useI18n();
+const store = devicesStore();
+const signedIn = computed(() => authStore().signedIn);
+const rootEl = ref<HTMLElement>();
+const { flashId, reveal } = useDeviceRowReveal(rootEl);
+const editor = ref<{ deviceId?: string } | null>(null);
+const expandedId = ref('');
+const foldOpen = ref(false);
+const error = ref('');
+const loadFailed = ref(false);
+const now = ref(Date.now());
+
+const accountRows = computed(() => (signedIn.value ? store.myDevices : []));
+const folded = computed(() => accountRows.value.filter((row) => (
+  row.device === undefined && row.registration !== undefined && isLongOffline(row.registration, now.value)
+)));
+const listed = computed<ListedDevice[]>(() => [
+  ...accountRows.value.filter((row) => !folded.value.includes(row)).map((row) => ({ id: row.id, kind: 'account' as const, row })),
+  ...store.devices.filter((device) => device.connection === 'ssh').map((device) => ({ id: device.id, kind: 'ssh' as const, device })),
+]);
+const ordered = computed(() => listed.value.toSorted((a, b) => Number(isConnected(b)) - Number(isConnected(a))));
+const notice = computed<ListNotice | undefined>(() => {
+  if (!signedIn.value) return 'signedOut';
+  if (store.registrationsError !== null) return 'loadFailed';
+  if (store.registrations === null) return 'loading';
+  if (listed.value.length > 0) return undefined;
+  return folded.value.length > 0 ? 'noneRecent' : 'empty';
+});
+const usage = computed(() => {
+  const registrations = store.registrations;
+  if (!signedIn.value || registrations === null || store.maxDevices === undefined || registrations.length < store.maxDevices) return '';
+  return t('settings.devices.deviceLimit', { max: store.maxDevices });
+});
+
+function isConnected(entry: ListedDevice): boolean {
+  const device = entry.kind === 'account' ? entry.row.device : entry.device;
+  return device !== undefined && device.enabled !== false;
+}
+
+onMounted(() => {
+  void reload();
+  if (signedIn.value) void store.loadRegistrations();
+});
+
+watch(signedIn, (value) => {
+  if (value) void store.loadRegistrations();
+});
+
+function applyFocus(): void {
+  const targetId = store.focusDeviceId;
+  const openAdd = store.addIfEmpty;
+  if ((targetId === null && !openAdd) || !store.loaded) return;
+  store.requestFocus(null);
+  if (openAdd && !store.devices.some((device) => device.connection === 'ssh')) {
+    openEditor();
+    return;
+  }
+  if (targetId === null) return;
+  editor.value = null;
+  if (folded.value.some((row) => row.id === targetId)) foldOpen.value = true;
+  expandedId.value = targetId;
+  reveal(targetId);
+}
+
+watch(() => [store.focusDeviceId, store.addIfEmpty, store.loaded] as const, applyFocus, { immediate: true });
+
+async function reload(): Promise<void> {
+  loadFailed.value = false;
+  try {
+    await store.load();
+  } catch {
+    loadFailed.value = true;
+  }
+}
+
+function refresh(): void {
+  track('remote_control_action', { action: 'refresh_devices' });
+  now.value = Date.now();
+  if (signedIn.value) void store.loadRegistrations();
+  void reload();
+}
+
+function openEditor(deviceId?: string): void {
+  error.value = '';
+  editor.value = deviceId === undefined ? {} : { deviceId };
+}
+
+function onSaved(deviceId: string, expandOnFailure: boolean): void {
+  editor.value = null;
+  if (expandOnFailure) expandedId.value = deviceId;
+  reveal(deviceId);
+}
+
+function toggleExpanded(deviceId: string): void {
+  expandedId.value = expandedId.value === deviceId ? '' : deviceId;
+}
+
+function showError(message: string): void {
+  error.value = message;
+}
+</script>
+
+<template>
+  <div ref="rootEl" class="dp">
+    <section v-if="$slots['this-device']" v-show="editor === null" class="dp-section dp-this-device" :aria-label="t('settings.devices.thisDevice')">
+      <h3 class="dp-title">{{ t('settings.devices.thisDevice') }}</h3>
+      <slot name="this-device" />
+    </section>
+
+    <SshDeviceEditor
+      v-if="editor"
+      :device-id="editor.deviceId"
+      :open-ssh-config="openSshConfig"
+      :pick-identity-file="pickIdentityFile"
+      @close="editor = null"
+      @saved="onSaved"
+    />
+    <section v-else class="dp-section dp-others" :aria-label="t('settings.devices.myDevices')">
+      <div class="dp-head">
+        <span class="dp-title-row">
+          <h3 class="dp-title">{{ t('settings.devices.myDevices') }}</h3>
+          <DeviceHelpPopover :command="RC_COMMAND" />
+        </span>
+        <span class="dp-head-actions">
+          <span v-if="usage" class="dp-usage">{{ usage }}</span>
+          <IconButton
+            class="dp-refresh"
+            size="sm"
+            :label="t('remoteControl.refreshDevices')"
+            :tooltip="t('remoteControl.refresh')"
+            :disabled="store.registrationsLoading"
+            @click="refresh"
+          >
+            <Spinner v-if="store.registrationsLoading" size="xs" />
+            <Icon v-else name="refresh" />
+          </IconButton>
+          <Button class="dp-add" variant="secondary" size="sm" @click="openEditor()">
+            <Icon name="plus" size="sm" />{{ t('settings.devices.add') }}
+          </Button>
+        </span>
+      </div>
+
+      <div class="settings-group dp-list">
+        <div v-if="notice === 'signedOut'" class="dp-notice">
+          <span class="dp-notice-text">{{ t('settings.devices.myDevicesSignedOut') }}</span>
+          <Button class="dp-log-in" variant="secondary" size="xs" @click="emit('login')">{{ t('settings.devices.logIn') }}</Button>
+        </div>
+        <div v-else-if="notice === 'loading'" class="dp-notice dp-notice--center" role="status">
+          <Spinner size="sm" />
+        </div>
+        <div v-else-if="notice === 'loadFailed'" class="dp-notice dp-notice--danger">
+          <span class="dp-notice-text" :title="store.registrationsError ?? undefined">{{ t('remoteControl.devicesLoadFailed') }}</span>
+          <Button class="dp-retry" variant="secondary" size="xs" @click="refresh">{{ t('remoteControl.retry') }}</Button>
+        </div>
+        <div v-else-if="notice === 'empty'" class="dp-notice dp-notice--empty">
+          {{ t('settings.devices.myDevicesEmpty', { command: RC_COMMAND }) }}
+        </div>
+        <div v-else-if="notice === 'noneRecent'" class="dp-notice dp-notice--empty">
+          {{ t('settings.devices.myDevicesNoneRecent', { days: LONG_OFFLINE_DAYS, command: RC_COMMAND }) }}
+        </div>
+
+        <div v-if="ordered.length > 0 || folded.length > 0" class="dp-devices" role="list" :aria-label="t('settings.devices.myDevices')">
+          <template v-for="entry in ordered" :key="entry.id">
+            <AccountDeviceRow
+              v-if="entry.kind === 'account'"
+              :row="entry.row"
+              :flash="flashId === entry.id"
+              :create-project="createProject"
+              @error="showError"
+            />
+            <SshDeviceRow
+              v-else
+              :device="entry.device"
+              :expanded="expandedId === entry.id"
+              :flash="flashId === entry.id"
+              :create-project="createProject"
+              @toggle="toggleExpanded(entry.id)"
+              @edit="openEditor(entry.id)"
+              @error="showError"
+            />
+          </template>
+          <template v-if="folded.length > 0">
+            <button type="button" class="dp-fold" :aria-expanded="foldOpen" @click="foldOpen = !foldOpen">
+              <Icon :name="foldOpen ? 'chevron-down' : 'chevron-right'" size="sm" />
+              <span>{{ t('settings.devices.longOffline', { n: folded.length, days: LONG_OFFLINE_DAYS }) }}</span>
+            </button>
+            <template v-if="foldOpen">
+              <AccountDeviceRow
+                v-for="row in folded"
+                :key="row.id"
+                :row="row"
+                :flash="flashId === row.id"
+                :create-project="createProject"
+                @error="showError"
+              />
+            </template>
+          </template>
+        </div>
+      </div>
+
+      <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
+      <Banner v-if="loadFailed" variant="warning">{{ t('settings.devices.statusFailed') }}</Banner>
+    </section>
+  </div>
+</template>
+
+<style scoped src="./settings-common.css"></style>
+
+<style scoped>
+.dp { display: flex; flex-direction: column; gap: var(--space-8); }
+.dp-section { display: flex; flex-direction: column; gap: var(--space-3); }
+.dp-title { margin: 0; color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); font-weight: var(--weight-medium); }
+.dp-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.dp-title-row { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
+.dp-usage { color: var(--color-text-faint); font-family: var(--font-ui); font-size: var(--text-xs); }
+.dp-head-actions { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+.dp-notice { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); color: var(--color-text-muted); font-family: var(--font-ui); font-size: var(--text-sm); }
+.dp-notice-text { flex: 1; overflow: hidden; min-width: 0; text-overflow: ellipsis; }
+.dp-notice--center { justify-content: center; }
+.dp-notice--danger .dp-notice-text { color: var(--color-danger); }
+.dp-notice--empty { justify-content: center; padding: var(--space-4); color: var(--color-text-faint); font-size: var(--text-xs); line-height: var(--leading-normal); text-align: center; }
+.dp-notice + .dp-devices { border-top: var(--p-hairline) solid var(--color-line); }
+.dp-fold { display: flex; align-items: center; gap: var(--space-1); width: 100%; min-height: 40px; padding: 0 var(--space-4); border: none; border-top: var(--p-hairline) solid var(--color-line); background: transparent; color: var(--color-text-muted); font-family: var(--font-ui); font-size: var(--text-xs); text-align: left; cursor: pointer; }
+.dp-fold:first-child { border-top: none; }
+.dp-fold + :deep(.dr) { border-top: var(--p-hairline) solid var(--color-line); }
+.dp-fold:hover { background: var(--color-hover); color: var(--color-text); }
+.dp-fold:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+</style>

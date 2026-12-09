@@ -91,7 +91,7 @@ export function sessionWorkingDirectory(session: Pick<AppSession, 'cwd' | 'workt
 
 export type NewSessionEnvironment = 'local' | 'worktree';
 
-export type WorktreeAvailability = 'available' | 'loading' | 'notGitRepo' | 'remoteHost' | 'failed';
+export type WorktreeAvailability = 'available' | 'loading' | 'notGitRepo' | 'remoteDevice' | 'failed';
 
 export type WorktreeAvailabilityId = 'available' | 'loading' | 'not_git_repo' | 'remote_host' | 'check_failed';
 
@@ -99,7 +99,7 @@ const WORKTREE_AVAILABILITY_IDS: Record<WorktreeAvailability, WorktreeAvailabili
   available: 'available',
   loading: 'loading',
   notGitRepo: 'not_git_repo',
-  remoteHost: 'remote_host',
+  remoteDevice: 'remote_host',
   failed: 'check_failed',
 };
 
@@ -114,7 +114,7 @@ export function worktreeUnavailableReason(input: {
 }): WorktreeUnavailableReason | undefined {
   if (input.availability === 'available') return undefined;
   if (input.availability === 'loading') return 'loading';
-  if (input.availability === 'remoteHost') return 'remote_host';
+  if (input.availability === 'remoteDevice') return 'remote_host';
   if (input.info?.worktreeUnavailableReason !== undefined) return input.info.worktreeUnavailableReason;
   if (input.availability === 'notGitRepo') return 'not_git_repo';
   if (input.info !== undefined && resolveWorktreeSource(input.info) === null) return 'repo_check_failed';

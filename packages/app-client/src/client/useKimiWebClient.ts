@@ -140,7 +140,7 @@ import { warningsStore, warningDetail } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
 import { configStore, setConfigHooks } from '../stores/config';
 import { setUiPreferencesHooks, uiPreferencesStore } from '../stores/uiPreferences';
-import { hostsStore, setHostsHooks } from '../stores/hosts';
+import { devicesStore, setDevicesHooks } from '../stores/devices';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore, setAuthHooks } from '../stores/auth';
@@ -739,7 +739,7 @@ async function writeSessionProfile(
 }
 
 async function whenSessionProfileSettled(sid: string): Promise<boolean> {
-  if (chatHostId(sid) === undefined && authStore().switchingWorkspaceKey !== null) {
+  if (chatDeviceId(sid) === undefined && authStore().switchingWorkspaceKey !== null) {
     await authStore().waitForWorkspaceSwitch();
     if (authStore().businessMembershipRevokedOpen) return false;
   }
@@ -1258,7 +1258,7 @@ interface SkillRootsRefreshState {
 const refreshedSkillRootsByWorkspace = new Map<string, SkillRootsRefreshState>();
 
 function skillRootsKey(workspace: AppWorkspace): string {
-  return JSON.stringify([workspace.hostId ?? null, workspace.root, ...(workspace.additionalDirs ?? [])]);
+  return JSON.stringify([workspace.deviceId ?? null, workspace.root, ...(workspace.additionalDirs ?? [])]);
 }
 
 function hasFailedSkillsRefresh(workspace: AppWorkspace): boolean {
@@ -1313,31 +1313,38 @@ function refreshSkillsForRoots(workspace: AppWorkspace, previousWorkspace?: AppW
   });
 }
 
-function loadHostSessions(hostId: string): void {
+function loadDeviceSessions(deviceId: string): void {
   for (const workspace of workspacesStore().workspaces) {
-    if (workspace.hostId === hostId) void sessionListStore().loadFirstWorkspacePage(workspace.id);
+    if (workspace.deviceId === deviceId) void sessionListStore().loadFirstWorkspacePage(workspace.id);
   }
 }
 
-function loadActiveHostModels(hostId: string): void {
-  if (hostId !== workspacesStore().visibleWorkspace?.hostId) return;
-  void modelsStore().loadHostCatalog(hostId).catch((err: unknown) => {
-    logWarn('[kimi-code] loading models from SSH host failed', hostId, err);
+function loadActiveDeviceModels(deviceId: string): void {
+  if (deviceId !== workspacesStore().visibleWorkspace?.deviceId) return;
+  void modelsStore().loadDeviceCatalog(deviceId).catch((err: unknown) => {
+    logWarn('[kimi-code] loading models from device failed', deviceId, err);
   });
 }
 
 watch(
-  () => workspacesStore().visibleWorkspace?.hostId,
-  (hostId) => {
-    modelsStore().setActiveHost(hostId);
-    if (hostId !== undefined && hostsStore().hostFor(hostId)?.status === 'ready') loadActiveHostModels(hostId);
+  () => workspacesStore().visibleWorkspace?.deviceId,
+  (deviceId) => {
+    modelsStore().setActiveDevice(deviceId);
+    if (deviceId !== undefined && devicesStore().deviceFor(deviceId)?.status === 'ready') loadActiveDeviceModels(deviceId);
   },
   { immediate: true },
 );
 
-function refreshActiveHostWorkspace(hostId: string): void {
+watch(
+  () => devicesStore().devices.map((device) => device.id),
+  (ids, previous) => {
+    if (previous.some((id) => !ids.includes(id))) void loadWorkspaces();
+  },
+);
+
+function refreshActiveDeviceWorkspace(deviceId: string): void {
   const workspace = workspacesStore().workspaces.find(
-    (candidate) => candidate.id === activeWorkspaceId.value && candidate.hostId === hostId,
+    (candidate) => candidate.id === activeWorkspaceId.value && candidate.deviceId === deviceId,
   );
   if (workspace === undefined) return;
   if (activeWorkspaceTrust.value === undefined) observeWorkspace(workspace.id);
@@ -1354,15 +1361,15 @@ function refreshActiveHostWorkspace(hostId: string): void {
   }
 }
 
-function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
+function applyDeviceAccountEvent(deviceId: string, event: AppEvent): boolean {
   switch (event.type) {
     case 'modelCatalogChanged':
-      loadActiveHostModels(hostId);
-      void hostsStore().loadAccount(hostId);
+      loadActiveDeviceModels(deviceId);
+      void devicesStore().loadAccount(deviceId);
       return true;
     case 'configChanged':
-      modelsStore().setHostDefaultModel(hostId, event.config.defaultModel ?? null);
-      void hostsStore().loadAccount(hostId);
+      modelsStore().setDeviceDefaultModel(deviceId, event.config.defaultModel ?? null);
+      void devicesStore().loadAccount(deviceId);
       return true;
     case 'pluginsChanged':
     case 'capabilityChanged':
@@ -1375,20 +1382,20 @@ function applyHostAccountEvent(hostId: string, event: AppEvent): boolean {
 function createOnEventHandler(): KimiEventHandlers['onEvent'] {
   return (appEvent, meta) => {
     if (appEvent.type === 'uiPreferencesChanged') {
-      if (meta.hostId === undefined) uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
+      if (meta.deviceId === undefined) uiPreferencesStore().applyServerEvent(appEvent.revision, appEvent.changed);
       return;
     }
-    if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
-    if (appEvent.type === 'hostsChanged') {
-      const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
+    if (meta.deviceId !== undefined && applyDeviceAccountEvent(meta.deviceId, appEvent)) return;
+    if (appEvent.type === 'devicesChanged') {
+      const { becameReady: ready } = devicesStore().applySnapshot(appEvent.devices);
       if (ready.length > 0) {
         void loadWorkspaces().then(() => {
-          for (const hostId of ready) loadHostSessions(hostId);
+          for (const deviceId of ready) loadDeviceSessions(deviceId);
         });
       }
-      for (const hostId of ready) {
-        refreshActiveHostWorkspace(hostId);
-        loadActiveHostModels(hostId);
+      for (const deviceId of ready) {
+        refreshActiveDeviceWorkspace(deviceId);
+        loadActiveDeviceModels(deviceId);
       }
       return;
     }
@@ -1488,14 +1495,14 @@ function createOnErrorHandler(): KimiEventHandlers['onError'] {
 }
 
 function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChange'] {
-  return (connected, hostId) => {
+  return (connected, deviceId) => {
     traceKeyEvent('ws:connection', {
       status: connected ? 'connected' : 'disconnected',
     });
     if (connected) {
       agentStatesStore().forgetProfileRevisions((sessionId) => {
         const listed = rawState.sessions.some((row) => row.id === sessionId);
-        return (listed ? chatHostId(sessionId) : undefined) === hostId;
+        return (listed ? chatDeviceId(sessionId) : undefined) === deviceId;
       });
       const disconnectedAt = connectionStore().markConnected();
       if (disconnectedAt !== null) {
@@ -1536,7 +1543,7 @@ function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConvers
     const entry = mainConversationOf(sessionId);
     if (!entry?.loaded) return;
     const turn = entry.view.turns.findLast(candidate => candidate.turn_id === frame.turn_id);
-    autoOpen(frame, turn, isUserWatching(sessionId) && rawState.sessions.some(row => row.id === sessionId) && chatHostId(sessionId) === undefined);
+    autoOpen(frame, turn, isUserWatching(sessionId) && rawState.sessions.some(row => row.id === sessionId) && chatDeviceId(sessionId) === undefined);
   };
 }
 
@@ -2064,7 +2071,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
 }
 
 function isLocalManagedSession(sessionId: string): boolean {
-  if (!authStore().signedIn || chatHostId(sessionId) !== undefined) return false;
+  if (!authStore().signedIn || chatDeviceId(sessionId) !== undefined) return false;
   const session = rawState.sessions.find((row) => row.id === sessionId);
   const store = modelsStore();
   const modelId = session?.model ?? store.defaultModel;
@@ -2398,11 +2405,11 @@ function resolveGateChatModel(
   return { chatModel, chatModelManaged: entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID };
 }
 
-function chatHostId(sessionId = rawState.activeSessionId): string | undefined {
+function chatDeviceId(sessionId = rawState.activeSessionId): string | undefined {
   const session = rawState.sessions.find((row) => row.id === sessionId);
   const workspaces = workspacesStore();
   const workspaceId = session === undefined ? workspaces.activeWorkspaceId : workspaces.workspaceIdForSession(session);
-  return session?.hostId ?? (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.hostId);
+  return session?.deviceId ?? (workspaceId === null ? undefined : workspaces.workspaceById.get(workspaceId)?.deviceId);
 }
 
 function gateVerdictInput(): ChatGateInput {
@@ -2430,7 +2437,7 @@ function activeSessionModelUnknown(): boolean {
 }
 
 const chatGateVerdict = computed<ChatGateVerdict>(() => {
-  if (chatHostId() !== undefined) return 'ok';
+  if (chatDeviceId() !== undefined) return 'ok';
   const verdict = computeGateVerdict(gateVerdictInput());
   if (verdict === 'pick-model' && activeSessionModelUnknown()) return 'ok';
   return verdict;
@@ -2450,7 +2457,7 @@ function beginModelSelect(sessionId: string | null | undefined): number {
 }
 
 function saveModelSelection(modelId: string): Promise<boolean> {
-  if (chatHostId() !== undefined) return Promise.resolve(false);
+  if (chatDeviceId() !== undefined) return Promise.resolve(false);
   const model = modelsStore().activeModels.find((m) => m.id === modelId);
   const level = rawState.thinking;
   const thinking =
@@ -2665,7 +2672,7 @@ function ensureChatReady(): Promise<EnsureChatReadyResult> {
 }
 
 async function runEnsureChatReady(): Promise<EnsureChatReadyResult> {
-  if (chatHostId() !== undefined) return 'ok';
+  if (chatDeviceId() !== undefined) return 'ok';
   const pendingSid = rawState.activeSessionId;
   const waitedForWorkspaceSwitch =
     authStore().switchingWorkspaceKey !== null && (await authStore().waitForWorkspaceSwitch());
@@ -2699,7 +2706,7 @@ async function runEnsureChatReady(): Promise<EnsureChatReadyResult> {
 }
 
 async function ensureSideChatReady(sid: string): Promise<EnsureChatReadyResult> {
-  if (chatHostId(sid) !== undefined) return 'ok';
+  if (chatDeviceId(sid) !== undefined) return 'ok';
   if (authStore().switchingWorkspaceKey !== null) {
     await authStore().waitForWorkspaceSwitch();
   }
@@ -2735,7 +2742,7 @@ function dismissSendFailureVerdict(): void {
 }
 
 async function mapSendAuthFailure(err: unknown, sid?: string): Promise<ChatGateVerdict | null> {
-  if (chatHostId(sid) !== undefined) return null;
+  if (chatDeviceId(sid) !== undefined) return null;
   const initial = mapDaemonAuthError(err, { hasModels: modelsStore().hasModels });
   if (initial === null) return null;
   const generation = ++sendFailureMapGeneration;
@@ -2789,7 +2796,7 @@ function mentionCandidatesFrom(sessions: readonly AppSession[]): SessionMentionC
 }
 
 const sessionMentionsAvailable = computed(
-  () => useSessionMentions().sessionMentions.value && visibleWorkspace.value?.hostId === undefined,
+  () => useSessionMentions().sessionMentions.value && visibleWorkspace.value?.deviceId === undefined,
 );
 
 const sessionMentionCandidates = computed<SessionMentionCandidate[]>(() => {
@@ -2876,10 +2883,10 @@ watch(
     [
       workspacesStore().mergedWorkspaces.map((w) => w.id).join('\0'),
       rawState.loading,
-      hostsStore().loaded && hostsStore().hosts.every((host) => host.status === 'ready'),
+      devicesStore().loaded && devicesStore().devices.every((device) => device.status === 'ready'),
     ] as const,
-  ([idsKey, loading, everyHostListed]) => {
-    if (loading || !everyHostListed) return;
+  ([idsKey, loading, everyDeviceListed]) => {
+    if (loading || !everyDeviceListed) return;
     const current = idsKey ? idsKey.split('\0') : [];
     workspacesStore().reconcileOrder(current);
   },
@@ -2929,7 +2936,7 @@ const documentBaseTitle = useDocumentTitle({
 
 const sessionsForView = computed<Session[]>(() => sessionViewsStore().sessionsForView);
 const flatSessionsAll = computed<Session[]>(() => sessionViewsStore().flatSessionsAll);
-const sidebarFlatSessionsAll = computed<Session[]>(() => sessionViewsStore().unpinnedFlatSessionsAll);
+const sidebarFlatSessionsAll = computed<Session[]>(() => sessionViewsStore().sidebarFlatSessionsAll);
 const workspaceGroups = computed<WorkspaceGroup[]>(() => sessionViewsStore().workspaceGroups);
 const pendingBySession = computed<Record<string, { approvals: number; questions: number }>>(
   () => sessionViewsStore().pendingBySession,
@@ -3024,7 +3031,7 @@ function loadMoreSidebarFlatSessions(): void {
   ) {
     void sessionListStore().loadMoreFlatSessions({
       excludePinnedWorkspaces: true,
-      minUnpinnedCount: sidebarFlatVisibleCount.value,
+      minSidebarCount: sidebarFlatVisibleCount.value,
     });
   }
 }
@@ -3033,9 +3040,12 @@ const doneVisibleCount = ref(FLAT_SESSIONS_PAGE_SIZE);
 
 const doneSessionsAll = computed<Session[]>(() => {
   const _trackedClock = sessionViewsStore().sessionTimeClock;
-  const { visibleWorkspaceIds, workspaceById } = workspacesStore();
+  const { visibleWorkspaceIds, workspaceById, isInDeviceScope } = workspacesStore();
   return rawState.doneSessions
-    .filter((s) => visibleWorkspaceIds.has(workspaceIdForSession(s)))
+    .filter((s) => {
+      const workspaceId = workspaceIdForSession(s);
+      return visibleWorkspaceIds.has(workspaceId) && isInDeviceScope(workspaceId, s.deviceId);
+    })
     .map((s) => {
       const workspaceId = workspaceIdForSession(s);
       const ws = workspaceById.get(workspaceId);
@@ -3055,7 +3065,7 @@ const doneSessionsAll = computed<Session[]>(() => {
         updatedAt,
         workspaceId,
         workspaceName: ws?.name,
-        hostId: ws?.hostId,
+        deviceId: ws?.deviceId,
         archived: true,
         cwdLabel: s.cwd ? basename(s.cwd) : '-',
         pullRequest: s.pullRequest,
@@ -3238,22 +3248,26 @@ setConfigHooks({
 });
 setUiPreferencesHooks({ pushOperationFailure });
 setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
-setHostsHooks({
-  onHostsChanged: ({ removed, becameDisabled }) => {
+setDevicesHooks({
+  signedIn: () => authStore().signedIn,
+  localDeviceId: () => configStore().deviceId,
+  pushWarning: (warning) => warningsStore().pushWarning(warning),
+  pushOperationFailure,
+  onDevicesChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
-      const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed);
+      const removedWorkspaces = workspacesStore().removeDeviceWorkspaces(removed);
       for (const workspaceId of removedWorkspaces) {
         refreshedSkillRootsByWorkspace.delete(workspaceId);
         modelProvider.invalidateSkillsForWorkspace(workspaceId);
       }
-      const removedSessions = sessionListStore().removeHostSessions(removed, removedWorkspaces);
+      const removedSessions = sessionListStore().removeDeviceSessions(removed, removedWorkspaces);
       for (const sessionId of removedSessions) {
         modelProvider.invalidateSkillsForSession(sessionId);
         forgetSession(sessionId);
       }
     }
     if (becameDisabled.length > 0) {
-      workspacesStore().handleUnavailableHosts(becameDisabled);
+      workspacesStore().handleUnavailableDevices(becameDisabled);
     }
   },
 });

@@ -27,7 +27,7 @@ import '@moonshot-ai/agent-core-v2/agent/toolPolicy/configSection';
 import '@moonshot-ai/agent-core-v2/agent/tools/os/read/configSection';
 import '@moonshot-ai/agent-core-v2/app/agentIdentity/configSection';
 import '@moonshot-ai/agent-core-v2/app/flag/flag';
-import '@moonshot-ai/agent-core-v2/app/hostsConfig/configSection';
+import '@moonshot-ai/agent-core-v2/app/devicesConfig/configSection';
 import '@moonshot-ai/agent-core-v2/app/update/configSection';
 import '@moonshot-ai/agent-core-v2/app/watch/configSection';
 import '@moonshot-ai/agent-core-v2/features/cron/configSection';

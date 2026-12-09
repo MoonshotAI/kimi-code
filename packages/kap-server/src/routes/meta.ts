@@ -8,6 +8,7 @@ import type {
   MetaFeature,
   MetaResponse,
 } from '../protocol/rest-meta';
+import { DEVICE_API_LEVEL } from '../services/devices/deviceProtocol';
 
 interface RouteHost {
   get(
@@ -23,11 +24,13 @@ interface RouteHost {
 export interface MetaRouteOptions {
   readonly serverVersion: string;
   readonly product?: string;
+  readonly deviceId: string;
   readonly serverId: string;
   readonly startedAt: string;
   readonly homeDir: string;
   readonly dangerousBypassAuth: boolean;
   readonly webTitle?: string;
+  readonly systemUpgrade?: boolean;
   readonly getExperimentalFlags: () => Record<string, boolean> | Promise<Record<string, boolean>>;
   readonly getExperimentalBeta?: () => MetaExperimentalBeta | Promise<MetaExperimentalBeta>;
   readonly getExperimentalFeatures?: () =>
@@ -44,6 +47,8 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
     kimi_agent_protocol_version: KIMI_AGENT_PROTOCOL_VERSION,
     server_version: opts.serverVersion,
     product,
+    device_id: opts.deviceId,
+    device_api_level: DEVICE_API_LEVEL,
     capabilities: Object.freeze({
       websocket: true as const,
       file_upload: true as const,
@@ -55,6 +60,8 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
       session_wait: true as const,
       agent_close: true as const,
       session_continue: true as const,
+      system_upgrade: opts.systemUpgrade === true ? (true as const) : undefined,
+      system_stats: true as const,
     }),
     server_id: opts.serverId,
     started_at: opts.startedAt,

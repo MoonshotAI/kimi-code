@@ -63,7 +63,7 @@ async function suggestAtRoots(
 }
 
 function workspaceMachineApi(workspaceId: string | null | undefined) {
-  return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.hostId : undefined);
+  return getDeviceApi(workspaceId ? workspacesStore().workspaceById.get(workspaceId)?.deviceId : undefined);
 }
 
 export function useWorkspaceFiles() {
@@ -181,7 +181,7 @@ export function useWorkspaceFiles() {
     const workspace = workspacesStore().visibleWorkspace;
     if (!workspace?.root) return null;
     const absolutePath = isAbsoluteLocalPath(path) ? path : `${workspace.root.replace(/[\\/]+$/, '')}/${path}`;
-    return getDeviceApi(workspace.hostId).downloadHostFile(absolutePath, opts);
+    return getDeviceApi(workspace.deviceId).downloadHostFile(absolutePath, opts);
   }
 
   async function readHostFileContent(path: string) {

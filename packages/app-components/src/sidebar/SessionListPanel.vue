@@ -25,8 +25,9 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { cliSessionImportStore, devicesStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
+import { openDeviceSettings } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '@moonshot-ai/app-ui';
 import PinnedSessionList from '../PinnedSessionList.vue';
@@ -34,6 +35,7 @@ import SessionRow from '../SessionRow.vue';
 import WorkspaceGroup from '../WorkspaceGroup.vue';
 import WorkspaceMenu from './WorkspaceMenu.vue';
 import WorkspaceDirectory from './WorkspaceDirectory.vue';
+import DeviceScopeSwitcher from './DeviceScopeSwitcher.vue';
 import WorkspaceHoverCard from './WorkspaceHoverCard.vue';
 import SidebarSectionHeader from './SidebarSectionHeader.vue';
 import { useWorkspaceHoverCard } from './useWorkspaceHoverCard';
@@ -75,8 +77,12 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
+const deviceScope = computed(() => workspaces.deviceScope);
+const scopeBlocked = computed(() => deviceScope.value !== undefined && devicesStore().blocked(deviceScope.value));
+
 const allGroups = computed(() => sessionViews.workspaceGroups);
-const groups = computed(() => sessionViews.unpinnedWorkspaceGroups);
+const scopedGroups = computed(() => allGroups.value.filter((group) => group.workspace.deviceId === deviceScope.value));
+const groups = computed(() => sessionViews.unpinnedWorkspaceGroups.filter((group) => group.workspace.deviceId === deviceScope.value));
 const pinnedWorkspaceGroups = computed(() => sessionViews.pinnedWorkspaceGroups);
 const pinnedSessions = computed(() => sessionViews.pinnedSessions);
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
@@ -104,7 +110,9 @@ const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = computed(() => {
   if (client.sidebarFlatSessions) return client.sidebarFlatSessions.value;
   const pinned = new Set(workspaces.pinnedWorkspaceIds);
-  return client.flatSessions.value.filter((session) => !pinned.has(session.workspaceId ?? ''));
+  return client.flatSessions.value.filter(
+    (session) => !pinned.has(session.workspaceId ?? '') && workspaces.isInDeviceScope(session.workspaceId, session.deviceId),
+  );
 });
 const flatHasMore = computed(() =>
   client.sidebarFlatSessionsHasMore
@@ -119,6 +127,18 @@ function loadMoreSidebarFlat(): void {
 const doneSessions = client.doneSessions;
 const doneHasMore = client.doneSessionsHasMore;
 const doneLoadingMore = client.doneSessionsLoadingMore;
+
+watch(activeId, (id) => {
+  if (id === '') return;
+  const session = sessionStore.sessions.find((candidate) => candidate.id === id);
+  if (session === undefined) return;
+  const workspaceId = workspaces.workspaceIdForSession(session);
+  const deviceId = workspaces.workspaceById.get(workspaceId)?.deviceId;
+  if (deviceId === deviceScope.value) return;
+  if (sessionStore.pinnedSessionIds.includes(id) || workspaces.pinnedWorkspaceIds.includes(workspaceId)) return;
+  workspaces.setDeviceScope(deviceId);
+  if (workspaces.workspaceById.has(workspaceId)) workspaces.selectWorkspace(workspaceId);
+});
 const initialized = client.initialized;
 
 const {
@@ -244,22 +264,23 @@ function toggleCollapse(id: string): void {
 
 function collapseAllWorkspaces(): void {
   setSessionsCollapsed(false);
-  const next = new Set(allGroups.value.map((g) => g.workspace.id));
+  const next = new Set([...collapsedIds.value, ...scopedGroups.value.map((g) => g.workspace.id)]);
   collapsedIds.value = next;
   saveCollapsedWorkspaces(next);
 }
 
 function expandAllWorkspaces(): void {
   setSessionsCollapsed(false);
-  const next = new Set<string>();
+  const scoped = new Set(scopedGroups.value.map((g) => g.workspace.id));
+  const next = new Set([...collapsedIds.value].filter((id) => !scoped.has(id)));
   collapsedIds.value = next;
   saveCollapsedWorkspaces(next);
 }
 
 const allCollapsed = computed(
   () =>
-    allGroups.value.length > 0 &&
-    allGroups.value.every((g) => collapsedIds.value.has(g.workspace.id)),
+    scopedGroups.value.length > 0 &&
+    scopedGroups.value.every((g) => collapsedIds.value.has(g.workspace.id)),
 );
 
 const visibleLimits = ref<Map<string, number>>(new Map());
@@ -389,7 +410,7 @@ const siblingOrder = computed<string[]>(() => {
     if (listMode.value === 'flat') return doneSessions.value.map((s) => s.id);
     return doneGroups.value.flatMap((g) => g.sessions.map((s) => s.id));
   }
-  return allGroups.value.map((g) => g.workspace.id);
+  return scopedGroups.value.map((g) => g.workspace.id);
 });
 
 function groupOfSession(id: string): string | null {
@@ -444,7 +465,7 @@ const pendingByOpenGroup = computed(() => scopePendingByGroup(displayedOpenGroup
 const unreadByOpenGroup = computed(() => scopeUnreadByGroup(displayedOpenGroups.value, unreadBySession.value));
 
 const doneGroups = computed(() =>
-  allGroups.value
+  scopedGroups.value
     .map((g) => ({
       workspace: g.workspace,
       sessions: doneSessions.value
@@ -473,6 +494,7 @@ watch(
     () => initialized.value,
     () => props.statusTab === 'open' && listMode.value === 'flat',
     () => workspaces.pinnedWorkspaceIds.join('\0'),
+    () => deviceScope.value,
   ],
   ([ready, flatActive]) => {
     if (!ready || !flatActive) return;
@@ -512,6 +534,7 @@ function openSessionAdmin(): void {
 }
 
 const cliImport = cliSessionImportStore();
+const showCliImport = computed(() => cliImport.desktopApp && deviceScope.value === undefined);
 
 function openCliSessionImport(): void {
   closeViewMenu();
@@ -806,6 +829,9 @@ defineExpose({
         actions-class="side-section-actions"
         @toggle="toggleSessionsCollapsed"
       >
+        <template #title-suffix>
+          <DeviceScopeSwitcher />
+        </template>
         <template #actions>
           <Tooltip v-if="statusTab === 'workspaces'" :text="t('sidebar.newWorkspace')">
             <IconButton
@@ -869,6 +895,10 @@ defineExpose({
       @mouseenter="onSessionsListMouseEnter"
       @mouseleave="onSessionsListMouseLeave"
     >
+      <div v-if="scopeBlocked" class="empty">
+        {{ t('sidebar.deviceUnreachable') }} ·
+        <button type="button" class="side-device-details" @click="openDeviceSettings(deviceScope)">{{ t('sidebar.deviceDetails') }}</button>
+      </div>
       <template v-if="statusTab === 'open'">
         <template v-if="listMode === 'flat'">
           <SessionRow
@@ -896,7 +926,7 @@ defineExpose({
             @pin="onPinSession"
           />
           <div
-            v-if="flatSessions.length === 0 && !flatHasMore && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0"
+            v-if="flatSessions.length === 0 && !flatHasMore && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0 && !scopeBlocked"
             class="empty"
           >
             {{ t('sidebar.noSessions') }}
@@ -915,7 +945,7 @@ defineExpose({
           </div>
         </template>
         <template v-else>
-          <div v-if="groups.length === 0 && pinnedWorkspaceGroups.length === 0" class="empty">
+          <div v-if="groups.length === 0 && pinnedWorkspaceGroups.length === 0" v-show="!scopeBlocked" class="empty">
             {{ t('workspace.noWorkspace') }}
           </div>
           <div v-else-if="openGroups.length === 0 && pinnedSessions.length === 0 && pinnedWorkspaceGroups.length === 0" class="empty">
@@ -982,13 +1012,13 @@ defineExpose({
           <div v-for="g in doneGroups" :key="g.workspace.id" class="done-group">
             <div
               class="done-gh"
-              :class="{ 'host-unavailable': hostsStore().unavailable(g.workspace.hostId) }"
+              :class="{ 'device-unavailable': devicesStore().unavailable(g.workspace.deviceId) }"
               @click="toggleCollapse(g.workspace.id)"
               @mouseenter="onWorkspaceHoverMouseEnter(g.workspace, $event)"
               @mouseleave="scheduleWorkspaceHoverClose"
               @contextmenu="openGhMenu(g.workspace, $event)"
             >
-              <WorkspaceIcon v-if="g.workspace.hostId !== undefined" class="done-gh-folder" :host-id="g.workspace.hostId" status="all" />
+              <WorkspaceIcon v-if="g.workspace.deviceId !== undefined" class="done-gh-folder" :device-id="g.workspace.deviceId" status="all" />
               <Icon v-else-if="isCollapsed(g.workspace.id)" class="done-gh-folder" name="folder-closed" />
               <Icon v-else class="done-gh-folder" name="folder" />
               <span class="done-gh-name">{{ g.workspace.name }}</span>
@@ -1029,7 +1059,7 @@ defineExpose({
             </div>
           </div>
         </template>
-        <div v-if="doneSessions.length === 0 && !doneHasMore" class="empty">
+        <div v-if="doneSessions.length === 0 && !doneHasMore && !scopeBlocked" class="empty">
           {{ t('sidebar.noDoneSessions') }}
         </div>
         <div v-if="doneHasMore" class="show-more-row">
@@ -1137,7 +1167,7 @@ defineExpose({
             {{ t('sidebar.sessionAdmin') }}
           </MenuItem>
         </template>
-        <template v-if="cliImport.desktopApp">
+        <template v-if="showCliImport">
           <MenuItem separator />
           <MenuItem class="view-menu-import-cli" @click="openCliSessionImport">
             <Icon name="download" size="sm" />
@@ -1183,6 +1213,9 @@ defineExpose({
 }
 .sessions-head--scrolled::after { opacity: 1; }
 
+.side-section-label :deep(.side-section-title) {
+  flex: none;
+}
 .sessions-head .pinned + .side-section-label {
   margin-top: var(--space-1);
 }
@@ -1196,7 +1229,6 @@ defineExpose({
   width: 13px;
   height: 13px;
 }
-
 .sessions {
   flex: 1;
   overflow-y: auto;
@@ -1284,7 +1316,7 @@ defineExpose({
   flex: none;
   color: var(--color-text-muted);
 }
-.done-gh.host-unavailable .done-gh-name { color: var(--color-text-faint); }
+.done-gh.device-unavailable .done-gh-name { color: var(--color-text-faint); }
 .done-gh-name {
   flex: 1;
   min-width: 0;
@@ -1331,6 +1363,19 @@ defineExpose({
     opacity var(--duration-fast) var(--ease-out),
     visibility 0s linear var(--duration-fast);
 }
+
+.side-device-details {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.side-device-details:hover { color: var(--color-text); }
+.side-device-details:focus-visible { outline: none; border-radius: var(--radius-sm); box-shadow: var(--p-focus-ring); }
 
 .show-more-row {
   display: flex;

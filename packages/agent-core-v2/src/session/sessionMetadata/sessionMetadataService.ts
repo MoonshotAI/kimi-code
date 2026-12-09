@@ -372,6 +372,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
+      clientIdentity: this.ctx.clientIdentity,
       clientKind,
       visibility,
     };

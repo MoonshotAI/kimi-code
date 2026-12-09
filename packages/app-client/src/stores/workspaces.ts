@@ -11,12 +11,12 @@ import { useHostProfile } from '@moonshot-ai/app-core/composables';
 import {
   buildWorkspaceRecencyKeys,
   currentActivityKeys,
-  filterListedSessions,
   followUiPreferences,
-  isVisibleToClient,
+  isListedToClient,
   loadActiveWorkspace,
   loadHiddenWorkspaceIds,
   loadPinnedWorkspaces,
+  loadSidebarDeviceScope,
   loadWorkspaceNameOverridesById,
   loadWorkspaceOrder,
   loadWorkspaceRecencyFloor,
@@ -33,6 +33,7 @@ import {
   saveActiveWorkspace,
   saveHiddenWorkspaceIds,
   savePinnedWorkspaces,
+  saveSidebarDeviceScope,
   saveWorkspaceNameOverridesById,
   saveWorkspaceOrder,
   saveWorkspaceRecencyFloor,
@@ -48,7 +49,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../contracts';
 import { sessionsStore } from './sessions';
-import { hostsStore } from './hosts';
+import { devicesStore } from './devices';
 import { clientPinia } from './pinia';
 
 export const SESSIONS_INITIAL_PAGE_SIZE = 5;
@@ -242,10 +243,19 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     );
   }
 
+  const listedSessions = computed(() => {
+    const devices = devicesStore();
+    const kind = useHostProfile().visibilityKind.value;
+    return sessionsStore().sessions.filter((session) =>
+      isListedToClient(session, kind) &&
+      (session.deviceId === undefined || !devices.loaded || devices.deviceFor(session.deviceId) !== undefined),
+    );
+  });
+
   const mergedWorkspaces = computed<AppWorkspace[]>(() =>
     mergeWorkspaces({
       workspaces: workspaces.value,
-      sessions: filterListedSessions(sessionsStore().sessions, useHostProfile().visibilityKind.value),
+      sessions: listedSessions.value,
       hiddenWorkspaceIds: hiddenWorkspaceIds.value,
       sessionsHasMoreByWorkspace: sessionsHasMoreByWorkspace.value,
     }),
@@ -260,13 +270,13 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   const workspacesView = computed<WorkspaceView[]>(() => {
     const kind = useHostProfile().visibilityKind.value;
     const views = mergedWorkspaces.value
-      .filter((w) => isVisibleToClient(w.visibility, kind))
+      .filter((w) => isListedToClient(w, kind))
       .map((w) => ({
         id: w.id,
         name: w.name,
         root: w.root,
-        hostId: w.hostId,
-        shortPath: w.hostId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
+        deviceId: w.deviceId,
+        shortPath: w.deviceId === undefined ? shortenHome(w.root, fsHome.value) : nativePath(w.root),
         additionalDirs: w.additionalDirs,
         sessionCount: w.sessionCount,
       }));
@@ -281,13 +291,13 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   );
 
   const visibleWorkspaceIds = computed<ReadonlySet<string>>(
-    () => new Set(workspacesView.value.filter((w) => !hostsStore().unavailable(w.hostId)).map((w) => w.id)),
+    () => new Set(workspacesView.value.filter((w) => !devicesStore().unavailable(w.deviceId)).map((w) => w.id)),
   );
 
   const activeWorkspaceId = computed<string | null>(() => {
     const id = storedActiveWorkspaceId.value;
     if (id && visibleWorkspaceIds.value.has(id)) return id;
-    return workspacesView.value.find((w) => !hostsStore().unavailable(w.hostId))?.id ?? null;
+    return workspacesView.value.find((w) => !devicesStore().unavailable(w.deviceId))?.id ?? null;
   });
 
   const visibleWorkspace = computed<WorkspaceView | null>(() => {
@@ -295,7 +305,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return id ? workspaceById.value.get(id) ?? null : null;
   });
 
-  const isLocalWorkspace = computed<boolean>(() => visibleWorkspace.value?.hostId === undefined);
+  const isLocalWorkspace = computed<boolean>(() => visibleWorkspace.value?.deviceId === undefined);
 
   function sessionPanelRoots(session: AppSession): PanelRoots {
     const id = workspaceIdForSession(session);
@@ -347,8 +357,8 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     if (nextCounts !== undefined) sessionsInitialCountByWorkspace.value = nextCounts;
   }
 
-  function inspectHostSelection(
-    hostSet: ReadonlySet<string>,
+  function inspectDeviceSelection(
+    deviceSet: ReadonlySet<string>,
     affectedWorkspaceIds: ReadonlySet<string>,
   ): { sessionAffected: boolean; workspaceAffected: boolean } {
     const activeSid = sessionsStore().activeSessionId;
@@ -356,22 +366,22 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     const sessionWsId =
       activeSession?.workspaceId ??
       (activeSession?.cwd !== undefined ? workspaceIdForSession(activeSession) : undefined);
-    const sessionHostId =
-      activeSession?.hostId ??
-      (sessionWsId ? mergedWorkspaces.value.find((w) => w.id === sessionWsId)?.hostId : undefined);
+    const sessionDeviceId =
+      activeSession?.deviceId ??
+      (sessionWsId ? mergedWorkspaces.value.find((w) => w.id === sessionWsId)?.deviceId : undefined);
     const storedId = storedActiveWorkspaceId.value;
-    const storedHostId = storedId ? workspaceById.value.get(storedId)?.hostId : undefined;
+    const storedDeviceId = storedId ? workspaceById.value.get(storedId)?.deviceId : undefined;
     return {
       sessionAffected:
-        (sessionHostId !== undefined && hostSet.has(sessionHostId)) ||
+        (sessionDeviceId !== undefined && deviceSet.has(sessionDeviceId)) ||
         (sessionWsId !== undefined && affectedWorkspaceIds.has(sessionWsId)),
       workspaceAffected:
-        (storedHostId !== undefined && hostSet.has(storedHostId)) ||
+        (storedDeviceId !== undefined && deviceSet.has(storedDeviceId)) ||
         (storedId !== null && affectedWorkspaceIds.has(storedId)),
     };
   }
 
-  function applyHostSelectionExit(
+  function applyDeviceSelectionExit(
     selection: { sessionAffected: boolean; workspaceAffected: boolean },
     excludedWorkspaceIds?: ReadonlySet<string>,
   ): void {
@@ -379,30 +389,29 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     if (selection.sessionAffected || selection.workspaceAffected) workspacesHooks?.leaveToDraft();
   }
 
-  function handleUnavailableHosts(hostIds: readonly string[]): void {
-    if (hostIds.length === 0) return;
-    const hostSet = new Set(hostIds);
+  function devicesAffecting(deviceIds: readonly string[]) {
+    const deviceSet = new Set(deviceIds);
     const affected = mergedWorkspaces.value
-      .filter((w) => w.hostId !== undefined && hostSet.has(w.hostId))
+      .filter((w) => w.deviceId !== undefined && deviceSet.has(w.deviceId))
       .map((w) => w.id);
     const affectedSet = new Set(affected);
-    const selection = inspectHostSelection(hostSet, affectedSet);
-    clearWorkspaceTrustState(affected);
-    applyHostSelectionExit(selection, affectedSet);
+    return { deviceSet, affected, affectedSet, selection: inspectDeviceSelection(deviceSet, affectedSet) };
   }
 
-  function removeHostWorkspaces(hostIds: readonly string[]): string[] {
-    if (hostIds.length === 0) return [];
-    const hostSet = new Set(hostIds);
-    const affected = mergedWorkspaces.value
-      .filter((w) => w.hostId !== undefined && hostSet.has(w.hostId))
-      .map((w) => w.id);
-    const affectedSet = new Set(affected);
-    const selection = inspectHostSelection(hostSet, affectedSet);
-    workspaces.value = workspaces.value.filter((w) => w.hostId === undefined || !hostSet.has(w.hostId));
+  function handleUnavailableDevices(deviceIds: readonly string[]): void {
+    if (deviceIds.length === 0) return;
+    const { affected, affectedSet, selection } = devicesAffecting(deviceIds);
+    clearWorkspaceTrustState(affected);
+    applyDeviceSelectionExit(selection, affectedSet);
+  }
+
+  function removeDeviceWorkspaces(deviceIds: readonly string[]): string[] {
+    if (deviceIds.length === 0) return [];
+    const { deviceSet, affected, affectedSet, selection } = devicesAffecting(deviceIds);
+    workspaces.value = workspaces.value.filter((w) => w.deviceId === undefined || !deviceSet.has(w.deviceId));
     clearWorkspaceTrustState(affected, true);
     clearWorkspacePaginationState(affected);
-    applyHostSelectionExit(selection, affectedSet);
+    applyDeviceSelectionExit(selection, affectedSet);
     return affected;
   }
 
@@ -441,6 +450,28 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function selectWorkspace(id: string): void {
     storedActiveWorkspaceId.value = id;
     saveActiveWorkspace(id);
+  }
+
+  const storedDeviceScope = ref<string | undefined>(loadSidebarDeviceScope());
+
+  const deviceScope = computed<string | undefined>(() => {
+    const id = storedDeviceScope.value;
+    if (id === undefined) return undefined;
+    const device = devicesStore().byId[id];
+    return device !== undefined && device.enabled !== false ? id : undefined;
+  });
+
+  function isInDeviceScope(workspaceId: string | undefined, fallbackDeviceId?: string): boolean {
+    const workspace = workspaceId === undefined ? undefined : workspaceById.value.get(workspaceId);
+    return (workspace === undefined ? fallbackDeviceId : workspace.deviceId) === deviceScope.value;
+  }
+
+  function setDeviceScope(deviceId: string | undefined): void {
+    storedDeviceScope.value = deviceId;
+    saveSidebarDeviceScope(deviceId);
+    if (sessionsStore().activeSessionId !== undefined || visibleWorkspace.value?.deviceId === deviceId) return;
+    const next = workspacesView.value.find((workspace) => workspace.deviceId === deviceId);
+    if (next !== undefined) selectWorkspace(next.id);
   }
 
   function setWorkspaceSortMode(mode: WorkspaceSortMode): void {
@@ -569,7 +600,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function migrateActiveWorkspaceAfterRemoval(excludedIds?: ReadonlySet<string>): void {
     const nextWorkspace =
       workspacesView.value.find(
-        (w) => !excludedIds?.has(w.id) && !hostsStore().unavailable(w.hostId),
+        (w) => !excludedIds?.has(w.id) && !devicesStore().unavailable(w.deviceId),
       )?.id ?? null;
     storedActiveWorkspaceId.value = nextWorkspace;
     if (nextWorkspace) saveActiveWorkspace(nextWorkspace);
@@ -664,7 +695,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     workspaceId: string,
     opts?: { entry?: 'newChat' | 'workspace' },
   ): boolean {
-    if (hostsStore().blocked(mergedWorkspaces.value.find((workspace) => workspace.id === workspaceId)?.hostId)) return false;
+    if (devicesStore().blocked(mergedWorkspaces.value.find((workspace) => workspace.id === workspaceId)?.deviceId)) return false;
     selectWorkspace(workspaceId);
     workspacesHooks?.openDraft(opts?.entry);
     return true;
@@ -673,17 +704,17 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function openNewSessionDraft(): boolean {
     const wsId = activeWorkspaceId.value;
     if (wsId && openWorkspaceDraft(wsId, { entry: 'newChat' })) return true;
-    const fallback = workspacesView.value.find((workspace) => !hostsStore().blocked(workspace.hostId));
+    const fallback = workspacesView.value.find((workspace) => !devicesStore().blocked(workspace.deviceId));
     if (fallback) return openWorkspaceDraft(fallback.id, { entry: 'newChat' });
     if (wsId) return false;
     workspacesHooks?.openDraft();
     return true;
   }
 
-  function defaultCreateHostId(): string | undefined {
-    const currentHostId = visibleWorkspace.value?.hostId;
-    const usable = hostsStore().hosts.filter((host) => !hostsStore().blocked(host.id));
-    if (currentHostId !== undefined && usable.some((host) => host.id === currentHostId)) return currentHostId;
+  function defaultCreateDeviceId(): string | undefined {
+    const currentDeviceId = deviceScope.value;
+    const usable = devicesStore().devices.filter((device) => !devicesStore().blocked(device.id));
+    if (currentDeviceId !== undefined && usable.some((device) => device.id === currentDeviceId)) return currentDeviceId;
     if (workspacesView.value.length === 0 && usable.length === 1 && usable[0]?.status === 'ready') {
       return usable[0].id;
     }
@@ -693,13 +724,13 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function removeWorkspaceMessage(id: string, tr: (key: string, params?: Record<string, unknown>) => string): string {
     const workspace = mergedWorkspaces.value.find((w) => w.id === id);
     const name = workspaceById.value.get(id)?.name ?? id;
-    const hostId = workspace?.hostId;
-    if (hostId !== undefined) {
-      const device = hostsStore().hostLabel(hostId, tr);
+    const deviceId = workspace?.deviceId;
+    if (deviceId !== undefined) {
+      const device = devicesStore().deviceLabel(deviceId, tr);
       return tr(
-        hostsStore().unavailable(hostId)
-          ? 'workspace.removeWorkspaceConfirmHostOffline'
-          : 'workspace.removeWorkspaceConfirmHost',
+        devicesStore().unavailable(deviceId)
+          ? 'workspace.removeWorkspaceConfirmDeviceOffline'
+          : 'workspace.removeWorkspaceConfirmDevice',
         { name, device },
       );
     }
@@ -709,7 +740,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   function openMostRecentWorkspaceByRoot(root: string, newChat = false): AppWorkspace | undefined {
     const rootKey = workspaceRootKey(root);
     const candidates = mergedWorkspaces.value.filter(
-      (workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey,
+      (workspace) => workspace.deviceId === undefined && workspaceRootKey(workspace.root) === rootKey,
     );
     const existing = sortWorkspacesByRecent(candidates, workspaceRecencyKeys.value)[0];
     if (existing === undefined) return undefined;
@@ -803,6 +834,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     activePanelRoots,
     activePanelRoot,
     selectWorkspace,
+    deviceScope,
+    isInDeviceScope,
+    setDeviceScope,
     setWorkspaceSortMode,
     reorderWorkspaces,
     setPinnedWorkspaceIds,
@@ -819,8 +853,8 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     upsertWorkspacePreserveOrder,
     hideWorkspace,
     removeWorkspaceEntries,
-    handleUnavailableHosts,
-    removeHostWorkspaces,
+    handleUnavailableDevices,
+    removeDeviceWorkspaces,
     migrateActiveWorkspaceAfterRemoval,
     applyWorkspaceRename,
     overrideWorkspaceName,
@@ -834,7 +868,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     applyWorkspaceEvent,
     openWorkspaceDraft,
     openNewSessionDraft,
-    defaultCreateHostId,
+    defaultCreateDeviceId,
     removeWorkspaceMessage,
     openMostRecentWorkspaceByRoot,
     takeAddWorkspaceCancelled,

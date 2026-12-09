@@ -16,14 +16,21 @@ const fakes = vi.hoisted(() => ({
     pendingBySession: Record<string, { approvals: number; questions: number }>;
     unreadBySession: Record<string, boolean>;
   },
-  sessions: null as unknown as { activeSessionId: string | null },
+  sessions: null as unknown as { activeSessionId: string | null; sessions: unknown[]; pinnedSessionIds: string[] },
   workspaces: null as unknown as {
     activeWorkspaceId: string | null;
     workspaceSortMode: string;
     pinnedWorkspaceIds: string[];
     workspaces: Array<{ id: string }>;
+    workspaceById: Map<string, unknown>;
+    deviceScope: string | undefined;
+    isInDeviceScope: (workspaceId: string | undefined, fallbackDeviceId?: string) => boolean;
+    setDeviceScope: (deviceId: string | undefined) => void;
   },
   client: null as unknown as Record<string, unknown>,
+  devices: [] as Array<{ id: string; connection: string; name: string }>,
+  deviceStates: {} as Record<string, string>,
+  openDeviceSettings: vi.fn(),
   cliImport: {
     desktopApp: false,
     candidateCount: 0,
@@ -31,11 +38,22 @@ const fakes = vi.hoisted(() => ({
   },
 }));
 
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@moonshot-ai/app-client/composables')>(),
+  openDeviceSettings: fakes.openDeviceSettings,
+}));
+
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionViewsStore: () => fakes.views,
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
-  hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
+  devicesStore: () => ({
+    devices: fakes.devices,
+    displayName: (id: string) => fakes.devices.find((device) => device.id === id)?.name,
+    displayState: (id: string | undefined) => (id === undefined ? 'local' : fakes.deviceStates[id] ?? 'local'),
+    unavailable: () => false,
+    blocked: (id: string | undefined) => id !== undefined && fakes.deviceStates[id] !== undefined && fakes.deviceStates[id] !== 'ready',
+  }),
   cliSessionImportStore: () => fakes.cliImport,
 }));
 
@@ -134,13 +152,23 @@ beforeEach(() => {
     pendingBySession: {},
     unreadBySession: {},
   });
-  fakes.sessions = reactive({ activeSessionId: 's-0-0' });
+  fakes.sessions = reactive({ activeSessionId: 's-0-0', sessions: [], pinnedSessionIds: [] });
   fakes.workspaces = reactive({
     activeWorkspaceId: 'ws-0',
     workspaceSortMode: 'recent',
     pinnedWorkspaceIds: [],
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
+    workspaceById: new Map(),
+    deviceScope: undefined,
+    isInDeviceScope(workspaceId: string | undefined, fallbackDeviceId?: string) {
+      const workspace = workspaceId === undefined ? undefined : (this.workspaceById.get(workspaceId) as { deviceId?: string } | undefined);
+      return (workspace === undefined ? fallbackDeviceId : workspace.deviceId) === this.deviceScope;
+    },
+    setDeviceScope: vi.fn(),
   });
+  fakes.devices = [];
+  fakes.deviceStates = {};
+  fakes.openDeviceSettings.mockClear();
   fakes.client = {
     flatSessions: ref([]),
     flatSessionsHasMore: ref(false),
@@ -166,6 +194,77 @@ afterEach(() => {
   app = null;
   renders.restore();
   host.remove();
+});
+
+describe('SessionListPanel device scope', () => {
+  function remoteGroup(groupIndex: number, deviceId: string): WorkspaceGroupView {
+    const value = group(groupIndex);
+    return { ...value, workspace: { ...value.workspace, deviceId } } as WorkspaceGroupView;
+  }
+
+  function listedWorkspaceIds(): (string | null)[] {
+    return [...host.querySelectorAll('[data-ws-id]')].map((el) => el.getAttribute('data-ws-id'));
+  }
+
+  it('lists only the projects of the selected device', async () => {
+    fakes.views.workspaceGroups = [group(0), remoteGroup(1, 'dev-1')];
+    fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    await nextTick();
+    expect(listedWorkspaceIds()).toEqual(['ws-0']);
+
+    fakes.workspaces.deviceScope = 'dev-1';
+    await nextTick();
+    expect(listedWorkspaceIds()).toEqual(['ws-1']);
+  });
+
+  it('hides the switcher without other devices, switches devices from the project row, and opens device settings to connect another one', async () => {
+    expect(host.querySelector('.dss')).toBeNull();
+
+    app?.unmount();
+    fakes.devices = [{ id: 'dev-1', connection: 'ssh', name: 'GPU box' }];
+    Object.assign(fakes.views, { sessionsForView: [] });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.dss-name')?.textContent).toBe('This computer');
+    host.querySelector<HTMLButtonElement>('.dss')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dss-menu')).not.toBeNull());
+    const items = [...host.querySelectorAll<HTMLElement>('.dss-menu .dss-item')];
+    expect(items.map((item) => item.querySelector('.dss-label')?.textContent)).toEqual(['This computer', 'GPU box']);
+    items[1]!.click();
+    expect(fakes.workspaces.setDeviceScope).toHaveBeenCalledExactlyOnceWith('dev-1');
+
+    host.querySelector<HTMLButtonElement>('.dss')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dss-menu .dss-connect')).not.toBeNull());
+    const connect = host.querySelector<HTMLButtonElement>('.dss-menu .dss-connect')!;
+    expect(connect.textContent?.trim()).toBe('Connect another device…');
+    connect.click();
+    expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith();
+  });
+
+  it('says a device cannot connect instead of reporting no projects and links to its details', async () => {
+    app?.unmount();
+    fakes.devices = [{ id: 'dev-1', connection: 'account', name: 'Work Mac' }];
+    fakes.deviceStates = { 'dev-1': 'outdated' };
+    fakes.views.workspaceGroups = [group(0)];
+    fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    Object.assign(fakes.views, { sessionsForView: [] });
+    fakes.workspaces.deviceScope = 'dev-1';
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+    await nextTick();
+
+    const visibleEmpty = [...host.querySelectorAll<HTMLElement>('.empty')].filter((empty) => empty.style.display !== 'none');
+    expect(visibleEmpty.map((empty) => empty.textContent?.replace(/\s+/g, ' ').trim())).toEqual(["Can't connect to this device · View details"]);
+    visibleEmpty[0]!.querySelector<HTMLButtonElement>('.side-device-details')!.click();
+    expect(fakes.openDeviceSettings).toHaveBeenCalledExactlyOnceWith('dev-1');
+
+    host.querySelector<HTMLButtonElement>('.dss')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.dss-menu')).not.toBeNull());
+    const workMac = [...host.querySelectorAll<HTMLElement>('.dss-menu .dss-item')].find((item) => item.querySelector('.dss-label')?.textContent === 'Work Mac')!;
+    expect(workMac.querySelector('.dss-hint--unavailable')?.textContent).toBe('Outdated');
+  });
 });
 
 describe('SessionListPanel re-render scope', () => {
@@ -247,6 +346,29 @@ describe('SessionListPanel re-render scope', () => {
 
     importItem?.click();
     expect(fakes.cliImport.openDialog).toHaveBeenCalledTimes(desktopApp ? 1 : 0);
+  });
+
+  it('leaves the import entry out while the sidebar shows another device, since it imports sessions of this computer', async () => {
+    app?.unmount();
+    fakes.cliImport.desktopApp = true;
+    fakes.devices = [{ id: 'dev-1', connection: 'ssh', name: 'Build box' }];
+    fakes.deviceStates = { 'dev-1': 'ready' };
+    fakes.workspaces.deviceScope = 'dev-1';
+    Object.assign(fakes.views, { sessionsForView: [] });
+    onTestFinished(() => {
+      fakes.cliImport.desktopApp = false;
+      fakes.workspaces.deviceScope = undefined;
+    });
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', canEditWorkspace: true }));
+    app.mount(host);
+
+    host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.view-menu')).not.toBeNull());
+    expect(host.querySelector('.view-menu .view-menu-import-cli')).toBeNull();
+
+    fakes.workspaces.deviceScope = undefined;
+    await nextTick();
+    expect(host.querySelector('.view-menu .view-menu-import-cli')).not.toBeNull();
   });
 
   it('shows pinned workspaces in the pinned section with working group actions', async () => {

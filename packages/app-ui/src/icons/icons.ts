@@ -152,6 +152,7 @@ import TablerSquare from '~icons/tabler/square';
 import TablerTextWrap from '~icons/tabler/text-wrap';
 import TablerTextWrapDisabled from '~icons/tabler/text-wrap-disabled';
 import TablerTypography from '~icons/tabler/typography';
+import TablerLinkOff from '~icons/tabler/link-off';
 import TablerListNumbers from '~icons/tabler/list-numbers';
 import TablerZoomScan from '~icons/tabler/zoom-scan';
 import TablerCrosshair from '~icons/tabler/crosshair';
@@ -395,6 +396,7 @@ import RawTablerSquare from '~icons/tabler/square?raw';
 import RawTablerTextWrap from '~icons/tabler/text-wrap?raw';
 import RawTablerTextWrapDisabled from '~icons/tabler/text-wrap-disabled?raw';
 import RawTablerTypography from '~icons/tabler/typography?raw';
+import RawTablerLinkOff from '~icons/tabler/link-off?raw';
 import RawTablerListNumbers from '~icons/tabler/list-numbers?raw';
 import RawTablerZoomScan from '~icons/tabler/zoom-scan?raw';
 import RawTablerCrosshair from '~icons/tabler/crosshair?raw';
@@ -555,6 +557,7 @@ export type IconName =
   | 'list-numbers'
   | 'refresh'
   | 'link'
+  | 'link-off'
   | 'external-link'
   | 'pip'
   | 'download'
@@ -814,6 +817,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'list-numbers': entry(TablerListNumbers, RawTablerListNumbers),
   'refresh': entry(TablerRefresh, RawTablerRefresh),
   link: entry(KimiLink, RawKimiLink),
+  'link-off': entry(TablerLinkOff, RawTablerLinkOff),
   'external-link': entry(RiExternalLinkLine, RawExternalLinkLine),
   pip: entry(TablerPictureInPicture, RawTablerPictureInPicture),
   download: entry(KimiDownload, RawKimiDownload),

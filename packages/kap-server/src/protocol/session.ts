@@ -50,7 +50,7 @@ export const sessionSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   git: sessionGitSchema.optional(),
   worktree: sessionWorktreeSchema.optional(),
-  host_id: z.string().optional(),
+  device_id: z.string().optional(),
   client_kind: clientKindSchema.optional(),
   visibility: z.array(visibilityClientKindSchema).optional(),
 });

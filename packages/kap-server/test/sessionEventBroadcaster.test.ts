@@ -1187,10 +1187,11 @@ describe('SessionEventBroadcaster', () => {
       }
     });
 
-    it('leaves visibility filtering of host-bridged connections to the proxying host', async () => {
+    it('applies its own client kind to every global connection, including ones opened through a device bridge', async () => {
       const widened = new FakeLifecycle('s-widened');
       widened.visibility = ['vscode', 'desktop'];
       sessions.set('s-widened', widened);
+      sessions.set('s-cli', new FakeLifecycle('s-cli'));
       const cliBc = new SessionEventBroadcaster({
         core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
         conversations: conversationService(conversations),
@@ -1198,7 +1199,7 @@ describe('SessionEventBroadcaster', () => {
       const local = collectingTarget();
       const bridged = collectingTarget();
       cliBc.addGlobalTarget(local.target);
-      cliBc.addGlobalTarget({ ...bridged.target, viaHostBridge: true });
+      cliBc.addGlobalTarget(bridged.target);
       const hiddenWorkspace = {
         id: 'wd_aaa_000000000000',
         root: '/repo/a',
@@ -1220,10 +1221,20 @@ describe('SessionEventBroadcaster', () => {
           },
         });
         eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
-        await vi.waitFor(() =>
-          expect(bridged.envelopes.map((e) => e['type']).toSorted()).toEqual(['session', 'workspace']),
-        );
-        expect(local.envelopes).toEqual([]);
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-cli',
+            session: { ...sessionInfo('s-cli'), client_kind: 'cli', visibility: ['cli'] },
+          },
+        });
+        await vi.waitFor(() => expect(bridged.envelopes).toHaveLength(1));
+        for (const target of [local, bridged]) {
+          expect(target.envelopes).toEqual([
+            expect.objectContaining({ type: 'session', change: 'created', session: expect.objectContaining({ id: 's-cli' }) }),
+          ]);
+        }
       } finally {
         await cliBc.close();
       }

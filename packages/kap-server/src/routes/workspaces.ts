@@ -17,6 +17,7 @@ import {
 import { normalizeDir, workspaceRootKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { isAbsolute, join, normalize, resolve } from 'node:path';
 
+import { qualifyDeviceWorkspaceId } from '@moonshot-ai/kimi-code-product/device-workspaces';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -46,14 +47,14 @@ import {
   workspaceTrustResponseSchema,
 } from '../protocol/rest-workspace';
 import type { Workspace as WorkspaceWire } from '../protocol/workspace';
-import { collectFromHosts, hostProjects, type HostSources } from '../services/hosts/hostFanout';
+import { collectFromDevices, deviceProjects, type DeviceSources } from '../services/devices/deviceFanout';
 
 type WorkspaceRouteHost = GetRouteHost & PostRouteHost & PatchRouteHost & DeleteRouteHost;
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 const duplicateDirDetailsSchema = z.array(z.object({ path: z.string(), directory: z.string() }));
 
-export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, hosts?: HostSources): void {
+export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, devices?: DeviceSources): void {
   const listRoute = defineRoute(
     {
       method: 'GET',
@@ -61,24 +62,27 @@ export function registerWorkspacesRoutes(app: WorkspaceRouteHost, core: Scope, h
       querystring: listWorkspacesQuerySchema,
       success: { data: listWorkspacesResponseSchema },
       description:
-        'List registered workspaces. hosts=include adds the projects created on each SSH host, tagged with host_id',
+        'List registered workspaces. devices=include adds the workspaces each device lists for its own clients, tagged with device_id',
       tags: ['workspaces'],
     },
     async (req, reply) => {
-      const hostClientKind = core.accessor.get(IBootstrapService).clientKind;
       const clientKind = visibilityClientKind(callerClientKind(core, req.headers));
       const items = (await core.accessor.get(IProjectService).list()).filter((ws) =>
         isVisibleToClient(ws.visibility, clientKind),
       );
       const projected = await Promise.all(items.map((ws) => toWireWorkspace(core, ws, clientKind)));
-      if (req.query.hosts !== 'include' || hosts === undefined) {
+      if (req.query.devices !== 'include' || devices === undefined) {
         reply.send(okEnvelope({ items: projected }, req.id));
         return;
       }
-      const remote = await collectFromHosts(hosts, (session) => hostProjects<WorkspaceWire>(session, hostClientKind));
-      const visibleRemote = remote.items.filter((ws) => isVisibleToClient(ws.visibility, clientKind));
+      const remote = await collectFromDevices(devices, (session) => deviceProjects<WorkspaceWire>(session));
       reply.send(
-        okEnvelope({ items: [...projected, ...visibleRemote] }, req.id),
+        okEnvelope({
+          items: [
+            ...projected,
+            ...remote.items.map((ws) => ({ ...ws, id: qualifyDeviceWorkspaceId(ws.device_id, ws.id) })),
+          ],
+        }, req.id),
       );
     },
   );

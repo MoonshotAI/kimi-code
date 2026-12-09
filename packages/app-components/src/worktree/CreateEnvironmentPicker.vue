@@ -33,8 +33,8 @@ const options = computed<EnvironmentOption[]>(() => {
   const explanation =
     availability === 'notGitRepo'
       ? t('worktreeCreate.environment.notGitRepo')
-      : availability === 'remoteHost'
-        ? t('worktreeCreate.environment.remoteHost')
+      : availability === 'remoteDevice'
+        ? t('worktreeCreate.environment.remoteDevice')
         : availability === 'failed'
           ? t('worktreeCreate.environment.failed')
           : t('worktreeCreate.environment.worktreeDescription');

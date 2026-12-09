@@ -1,4 +1,4 @@
-import '#/app/hostsConfig/configSection';
+import '#/app/devicesConfig/configSection';
 import '#/remote/declaration/configSection';
 import '#/project/projectTrust/configSection';
 import '#/features/skill/catalog/configSection';

@@ -7,6 +7,7 @@ import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-comp
 import { useSessionInfo, type PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
+import SessionInfoDevice from './SessionInfoDevice.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
 import type { SessionInfoMode } from '../../composables/useSessionInfoLayout';
@@ -46,6 +47,7 @@ const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
   foldersForSession,
+  deviceForSession,
   observe,
   unobserve,
   observeContext,
@@ -55,6 +57,7 @@ const {
   refresh: refreshSessionInfo,
 } = useSessionInfo();
 const rows = computed(() => sessionInfoRows(props.sessionId));
+const deviceTarget = computed(() => deviceForSession(props.sessionId));
 const contextState = computed(() => sessionInfoContextState(props.sessionId));
 const showFolders = ref(false);
 let folderLoadingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -137,6 +140,7 @@ watch(
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
     <div class="si-body">
+      <SessionInfoDevice :target="deviceTarget" />
       <div v-if="showFolders" class="si-folders">
         <SessionInfoFolder
           v-for="row in rows"
@@ -198,6 +202,7 @@ watch(
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
 .si-folders::after,
+.session-info :deep(.si-device)::after,
 .session-info :deep(.si-context:has(+ .sit .sit-section))::after {
   content: "";
   position: absolute;

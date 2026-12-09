@@ -1,4 +1,4 @@
-import type { HostRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { DeviceRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
 
 const FAKE_HOME = '/home/user';
 
@@ -36,6 +36,7 @@ function emptyDaemon(): KimiWebApi {
     experimentalFlags: {},
     backend: 'v2',
     webTitle: '',
+    deviceId: 'fake-device',
   }),
     getRemoteControlStatus: async () => ({ enabled: false, state: 'off' }),
     setRemoteControlEnabled: () => notScripted('setRemoteControlEnabled'),
@@ -144,13 +145,14 @@ function emptyDaemon(): KimiWebApi {
     lookupWorktree: () => notScripted('lookupWorktree'),
     enclosingRepoRoot: () => notScripted('enclosingRepoRoot'),
     browseFs: () => notScripted('browseFs'),
-    listHosts: async () => [],
-    putHost: () => notScripted('putHost'),
-    deleteHost: () => notScripted('deleteHost'),
-    connectHost: () => notScripted('connectHost'),
-    testHost: () => notScripted('testHost'),
-    listHostSshConfig: async () => ({ configPath: `${FAKE_HOME}/.ssh/config`, exists: false, hosts: [] }),
-    copyProvidersToHost: () => notScripted('copyProvidersToHost'),
+    listDevices: async () => [],
+    putDevice: () => notScripted('putDevice'),
+    deleteDevice: () => notScripted('deleteDevice'),
+    connectDevice: () => notScripted('connectDevice'),
+    upgradeDevice: () => notScripted('upgradeDevice'),
+    testDevice: () => notScripted('testDevice'),
+    listDeviceSshConfig: async () => ({ configPath: `${FAKE_HOME}/.ssh/config`, exists: false, hosts: [] }),
+    copyProvidersToDevice: () => notScripted('copyProvidersToDevice'),
     getFsHome: async () => ({ home: FAKE_HOME, recentRoots: [] }),
     mkdirFs: () => notScripted('mkdirFs'),
     listModels: async () => [],
@@ -188,6 +190,7 @@ function emptyDaemon(): KimiWebApi {
     switchManagedWorkspace: () => notScripted('switchManagedWorkspace'),
     getOAuthRegion: async () => null,
     getClientConfig: async () => null,
+    getSystemStats: () => notScripted('getSystemStats'),
     getUiPreferences: async () => ({ revision: 0, values: {} }),
     patchUiPreferences: () => notScripted('patchUiPreferences'),
     importUiPreferences: () => notScripted('importUiPreferences'),
@@ -197,7 +200,7 @@ function emptyDaemon(): KimiWebApi {
   };
 }
 
-export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & HostRoutingControls> = {}): KimiWebApi {
+export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & DeviceRoutingControls> = {}): KimiWebApi {
   const daemon = emptyDaemon();
   return new Proxy(scripted as KimiWebApi, {
     get: (target, key, receiver): unknown => (key in target ? Reflect.get(target, key, receiver) : Reflect.get(daemon, key)),

@@ -12,6 +12,16 @@ export const agentMetaSchema = z.object({
   swarmItem: z.string().optional(),
 });
 
+const sessionClientIdentitySchema = z.object({
+  productName: z.string(),
+  version: z.string(),
+  platform: z.string(),
+  userAgentSuffix: z.string().optional(),
+  displayName: z.string().optional(),
+  replyStyleGuide: z.string().optional(),
+  uiCapabilities: z.array(z.enum(['update_panel'])).optional(),
+});
+
 export const sessionSnapshotSchema = z.object({
   organizationInstructions: z.union([z.string(), z.null()]).optional(),
 });
@@ -38,6 +48,7 @@ export const sessionMetaSchema = z.object({
   ...sessionMetaFields,
   createdAt: z.number(),
   snapshot: sessionSnapshotSchema.optional(),
+  clientIdentity: sessionClientIdentitySchema.optional(),
   clientKind: clientKindSchema.optional(),
   visibility: z.array(visibilityClientKindSchema).optional(),
 });
@@ -66,6 +77,7 @@ export const sessionMetaKeySchema = z.enum([
   'custom',
   'snapshot',
   'lastTurnReason',
+  'clientIdentity',
   'clientKind',
   'visibility',
 ]);

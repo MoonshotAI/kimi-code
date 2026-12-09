@@ -6,7 +6,7 @@ export default {
     worktree: 'Worktree',
     worktreeDescription: 'Create an independent Worktree for this session',
     notGitRepo: 'The current project is not a Git repository.',
-    remoteHost: 'Worktree is unavailable for projects on a remote host.',
+    remoteDevice: 'Worktree is unavailable for projects on a remote device.',
     failed: 'Unable to read the branches of the current project.',
     checking: 'Checking whether the project is a Git repository',
   },

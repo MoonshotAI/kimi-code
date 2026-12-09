@@ -140,7 +140,7 @@ export interface IProviderCatalogService {
   getDefaultProviderId(): string | undefined;
   setDefaultProviderId(id: string | undefined): Promise<void>;
 
-  get(id: string): Model;
+  get(id: string, host?: IHostRequestHeaders): Model;
   findByName(name: string): readonly string[];
   listModels(): Promise<readonly ModelCatalogItem[]>;
   listProviders(): Promise<readonly ProviderCatalogItem[]>;
@@ -181,6 +181,11 @@ const defaultOAuthTokens: IModelOAuthTokens = {
   getAccessToken: () => Promise.reject(new Error('auth.login_required')),
 };
 
+interface CachedModel {
+  readonly providerName: string;
+  readonly byHost: WeakMap<IHostRequestHeaders, Model>;
+}
+
 const defaultHostRequestHeaders: IHostRequestHeaders = {
   headers: {},
   thirdPartyHeaders: {},
@@ -218,7 +223,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   private aliasOrder: readonly string[] = [];
   private providerOrder: readonly string[] = [];
   private dirty = true;
-  private readonly cache = new Map<string, Model>();
+  private readonly cache = new Map<string, CachedModel>();
   private readonly detectedReasoningKeys = new Map<string, string>();
   private readonly presets: ProviderRequesterPresets = coreProviderRequesters;
 
@@ -402,15 +407,25 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
   private invalidate(providerIds: readonly string[]): void {
     if (providerIds.length === 0) return;
     const changed = new Set(providerIds);
-    for (const [alias, model] of this.cache) {
-      if (changed.has(model.providerName)) {
+    for (const [alias, entry] of this.cache) {
+      if (changed.has(entry.providerName)) {
         this.cache.delete(alias);
       }
     }
   }
 
-  get(id: string): Model {
-    return this.entry(id);
+  get(id: string, host: IHostRequestHeaders = this.hostRequestHeaders): Model {
+    this.sync();
+    const entry = this.cache.get(id);
+    const cached = entry?.byHost.get(host);
+    if (cached !== undefined) return cached;
+    const model = this.buildModel(id, host);
+    if (entry === undefined) {
+      this.cache.set(id, { providerName: model.providerName, byHost: new WeakMap([[host, model]]) });
+    } else {
+      entry.byHost.set(host, model);
+    }
+    return model;
   }
 
   findByName(name: string): readonly string[] {
@@ -424,15 +439,6 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       }
     }
     return out;
-  }
-
-  private entry(id: string): Model {
-    this.sync();
-    const cached = this.cache.get(id);
-    if (cached !== undefined) return cached;
-    const model = this.buildModel(id);
-    this.cache.set(id, model);
-    return model;
   }
 
   async listModels(): Promise<readonly ModelCatalogItem[]> {
@@ -541,7 +547,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
     return this.providerInfo(providerId ?? '')?.type ?? record.protocol;
   }
 
-  private buildModel(id: string): Model {
+  private buildModel(id: string, host: IHostRequestHeaders): Model {
     const definition = this.lookup(id);
     if (definition === undefined) {
       throw new Error2(
@@ -625,7 +631,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
         headers: resolveOutboundHeaders(
           providerConfig?.type,
           providerConfig?.customHeaders,
-          this.hostRequestHeaders,
+          host,
         ),
         credentials: credentialProvider,
       },

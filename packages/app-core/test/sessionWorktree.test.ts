@@ -214,7 +214,7 @@ describe('worktree picker telemetry helpers', () => {
     ['available', 'available'],
     ['loading', 'loading'],
     ['notGitRepo', 'not_git_repo'],
-    ['remoteHost', 'remote_host'],
+    ['remoteDevice', 'remote_host'],
     ['failed', 'check_failed'],
   ] as const)('maps %s availability to %s', (availability, expected) => {
     expect(worktreeAvailabilityId(availability)).toBe(expected);
@@ -223,7 +223,7 @@ describe('worktree picker telemetry helpers', () => {
   it.each([
     ['available', { availability: 'available', info: readyInfo }, undefined],
     ['loading', { availability: 'loading' }, 'loading'],
-    ['remote host', { availability: 'remoteHost' }, 'remote_host'],
+    ['remote device', { availability: 'remoteDevice' }, 'remote_host'],
     ['non-repo without backend detail', { availability: 'notGitRepo', info: { isRepo: false, dirty: false, remotes: [], branches: [] } }, 'not_git_repo'],
     ['repo without source branches', { availability: 'failed', info: { isRepo: true, dirty: false, remotes: [], branches: [] } }, 'repo_check_failed'],
     ['failed request without cached info', { availability: 'failed', errorKind: 'request_failed' }, 'request_failed'],

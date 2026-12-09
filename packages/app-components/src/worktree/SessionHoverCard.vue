@@ -44,7 +44,7 @@ function openPullRequest(url: string, inWorktree: boolean): void {
   }
   window.open(url, '_blank', 'noopener');
 }
-const home = computed(() => (props.session.hostId === undefined ? workspacesStore().fsHome : null));
+const home = computed(() => (props.session.deviceId === undefined ? workspacesStore().fsHome : null));
 
 const roots = computed<readonly string[]>(() => {
   const found = record.value === undefined ? [] : workspacesStore().sessionPanelRoots(record.value).roots;

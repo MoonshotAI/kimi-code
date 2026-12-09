@@ -37,7 +37,7 @@ const mocks = vi.hoisted(() => {
     sendToRenderer: vi.fn(),
     closeServerHandle: vi.fn((): Promise<void> => Promise.resolve()),
     killServerChildProcessesSync: vi.fn(),
-    recoverServerHosts: vi.fn(),
+    recoverServerDevices: vi.fn(),
     shutdownServerTelemetry: vi.fn((): Promise<void> | null => null),
     stopShellEnvProbe: vi.fn(),
     killAllTerminals: vi.fn(),
@@ -83,7 +83,7 @@ vi.mock('../../../src/main/server/connect', () => ({
   rendererDistRoot: '/renderer',
   closeServerHandle: mocks.closeServerHandle,
   killServerChildProcessesSync: mocks.killServerChildProcessesSync,
-  recoverServerHosts: mocks.recoverServerHosts,
+  recoverServerDevices: mocks.recoverServerDevices,
   shutdownServerTelemetry: mocks.shutdownServerTelemetry,
 }));
 vi.mock('../../../src/main/server/session-continue', () => ({
@@ -840,13 +840,13 @@ describe('app startup telemetry', () => {
 
   it('recovers SSH hosts on powerMonitor resume and unlock-screen and unbinds on quit', async () => {
     await ready();
-    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('resume', mocks.recoverServerHosts);
-    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
+    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('resume', mocks.recoverServerDevices);
+    expect(mocks.powerMonitor.on).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerDevices);
 
     mocks.isQuitConfirmSkipped.mockReturnValue(true);
     mocks.listeners.get('before-quit')?.({ preventDefault: vi.fn() });
-    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('resume', mocks.recoverServerHosts);
-    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerHosts);
+    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('resume', mocks.recoverServerDevices);
+    expect(mocks.powerMonitor.off).toHaveBeenCalledWith('unlock-screen', mocks.recoverServerDevices);
   });
 
   it('wires the buttons on the startup and failure screens to their actions', () => {

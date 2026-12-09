@@ -2,7 +2,7 @@ import { isDaemonApiError, isDaemonNetworkError, type ReadRequestOptions } from 
 import { errorInfo } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { getClientApi } from '../client/api';
-import { hostsStore } from '../stores/hosts';
+import { devicesStore } from '../stores/devices';
 import {
   workspacesStore,
   type WorkspaceTrustError,
@@ -29,7 +29,7 @@ function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): Wor
 
 export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
-  const hosts = hostsStore();
+  const devices = devicesStore();
   const { pushOperationFailure } = useWarningActions();
 
   function reportTrustError(workspaceId: string, error: WorkspaceTrustError): void {
@@ -51,7 +51,7 @@ export function useWorkspaceTrustActions(t: Translator) {
   function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
     if (
       options?.signal?.aborted ||
-      hosts.blocked(store.mergedWorkspaces.find((w) => w.id === workspaceId)?.hostId)
+      devices.blocked(store.mergedWorkspaces.find((w) => w.id === workspaceId)?.deviceId)
     ) {
       return Promise.resolve({ status: 'aborted' });
     }

@@ -17,7 +17,7 @@ function workspaceRootsChanged(previous: AppWorkspace | undefined, next: AppWork
   const nextDirs = next.additionalDirs ?? [];
   return (
     previous.root !== next.root ||
-    previous.hostId !== next.hostId ||
+    previous.deviceId !== next.deviceId ||
     previousDirs.length !== nextDirs.length ||
     previousDirs.some((dir, index) => dir !== nextDirs[index])
   );
@@ -46,7 +46,7 @@ export interface WorkspaceSaveInput {
 export interface WorkspaceCreateInput {
   paths: string[];
   name?: string;
-  hostId?: string;
+  deviceId?: string;
 }
 
 export interface UseWorkspaceActionsOptions {
@@ -60,7 +60,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
 
   async function resolveWorktreeProject(root: string): Promise<AppWorkspace | 'proceed' | 'cancelled'> {
     const rootKey = workspaceRootKey(root);
-    if (store.mergedWorkspaces.some((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
+    if (store.mergedWorkspaces.some((workspace) => workspace.deviceId === undefined && workspaceRootKey(workspace.root) === rootKey)) {
       return 'proceed';
     }
     let lookup: WorktreeLookup | null;
@@ -117,13 +117,13 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
   async function createWorkspace(input: WorkspaceCreateInput): Promise<AppWorkspace | undefined> {
     const [root, ...additionalDirs] = input.paths;
     if (root === undefined) return undefined;
-    if (input.hostId === undefined) {
+    if (input.deviceId === undefined) {
       const resolution = await resolveWorktreeProject(root);
       if (resolution === 'cancelled') return undefined;
       if (resolution !== 'proceed') return resolution;
     }
     const idempotencyKey = store.createAttemptKey(
-      JSON.stringify({ paths: input.paths, name: input.name ?? null, hostId: input.hostId ?? null }),
+      JSON.stringify({ paths: input.paths, name: input.name ?? null, deviceId: input.deviceId ?? null }),
     );
     try {
       const ws = await getClientApi().addWorkspace({
@@ -131,7 +131,7 @@ export function useWorkspaceActions({ t, refreshWorkspaceSkills }: UseWorkspaceA
         name: input.name,
         additionalDirs: additionalDirs.length > 0 ? additionalDirs : undefined,
         idempotencyKey,
-        hostId: input.hostId,
+        deviceId: input.deviceId,
       });
       store.upsertWorkspacePreserveOrder(ws);
       track('workspace_created', { roots_count: 1 + ws.additionalDirs.length });

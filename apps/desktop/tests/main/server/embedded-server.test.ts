@@ -434,18 +434,18 @@ describe('startDesktopServer', () => {
     expect(killTrackedProcessesSync).not.toHaveBeenCalled();
   });
 
-  it('forwards recoverHosts to the embedded server hostBridges', async () => {
+  it('forwards recoverDevices to the embedded server device manager', async () => {
     const recover = vi.fn();
     startServerMock.mockResolvedValue({
       host: '127.0.0.1',
       port: 54321,
       core: core(),
-      hostBridges: { recover },
+      deviceManager: { recover },
       close: vi.fn().mockResolvedValue(undefined),
     });
 
     const handle = await startDesktopServer({});
-    handle.recoverHosts();
+    handle.recoverDevices();
     expect(recover).toHaveBeenCalledOnce();
   });
 

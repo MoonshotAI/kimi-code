@@ -4,7 +4,7 @@ import type { AppSession } from '@moonshot-ai/app-core/api';
 import {
   basename,
   filterListedSessions,
-  isVisibleToClient,
+  isListedToClient,
   STORAGE_KEYS,
   loadUnread,
   parsePinnedEntryKey,
@@ -21,7 +21,7 @@ import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { t } from '../client/deps';
 import { clientPinia } from './pinia';
 import { approvalsStore } from './approvals';
-import { hostsStore } from './hosts';
+import { devicesStore } from './devices';
 import { pinnedOrderStore } from './pinnedOrder';
 import { promptStore } from './prompt';
 import { sessionsStore } from './sessions';
@@ -280,10 +280,12 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     );
   });
 
-  const unpinnedFlatSessionsAll = computed<Session[]>(() => {
-    const pinned = new Set(workspacesStore().pinnedWorkspaceIds);
-    if (pinned.size === 0) return flatSessionsAll.value;
-    return flatSessionsAll.value.filter((s) => !pinned.has(s.workspaceId ?? ''));
+  const sidebarFlatSessionsAll = computed<Session[]>(() => {
+    const workspaces = workspacesStore();
+    const pinned = new Set(workspaces.pinnedWorkspaceIds);
+    return flatSessionsAll.value.filter(
+      (s) => !pinned.has(s.workspaceId ?? '') && workspaces.isInDeviceScope(s.workspaceId, s.deviceId),
+    );
   });
 
   function rowTitle(s: { id: string; title: string }): string {
@@ -311,12 +313,12 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
 
   function placedRow(
     s: AppSession,
-    workspaceById: ReadonlyMap<string, { readonly name: string; readonly hostId?: string }>,
+    workspaceById: ReadonlyMap<string, { readonly name: string; readonly deviceId?: string }>,
     workspaceIdForSession: (s: AppSession) => string,
-  ): Pick<Session, 'workspaceId' | 'workspaceName' | 'hostId'> {
+  ): Pick<Session, 'workspaceId' | 'workspaceName' | 'deviceId'> {
     const workspaceId = workspaceIdForSession(s);
     const ws = workspaceById.get(workspaceId);
-    return { workspaceId, workspaceName: ws?.name, hostId: ws?.hostId };
+    return { workspaceId, workspaceName: ws?.name, deviceId: ws?.deviceId };
   }
 
   function buildWorkspaceGroups(excludePinned: boolean): WorkspaceGroup[] {
@@ -340,7 +342,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       byId.set(wid, list);
     }
     return workspacesStore().workspacesView.map((w) => {
-      const unavailable = hostsStore().unavailable(w.hostId);
+      const unavailable = devicesStore().unavailable(w.deviceId);
       return {
         workspace: w,
         sessions: unavailable ? [] : byId.get(w.id) ?? [],
@@ -456,7 +458,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
   ): Session[] {
     if (!workspaceId) return [];
     const ws = workspacesStore().workspaceById.get(workspaceId);
-    if (hostsStore().unavailable(ws?.hostId)) return [];
+    if (devicesStore().unavailable(ws?.deviceId)) return [];
     const toRow = (s: AppSession, doneAt?: string): Session => ({
       id: s.id,
       title: rowTitle(s),
@@ -468,7 +470,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       updatedAt: doneAt ?? s.updatedAt,
       workspaceId,
       workspaceName: ws?.name,
-      hostId: ws?.hostId,
+      deviceId: ws?.deviceId,
       archived: doneAt !== undefined,
       cwdLabel: s.cwd ? basename(s.cwd) : '-',
       pullRequest: s.pullRequest,
@@ -481,7 +483,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
       .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
     const done = doneSessions.filter(
       (s) =>
-        isVisibleToClient(s.visibility, useHostProfile().visibilityKind.value) &&
+        isListedToClient(s, useHostProfile().visibilityKind.value) &&
         workspacesStore().workspaceIdForSession(s) === workspaceId,
     );
     return [
@@ -497,7 +499,7 @@ export const useSessionViewsStore = defineStore('kimi.sessionViews', () => {
     localApprovalCounts,
     sessionsForView,
     flatSessionsAll,
-    unpinnedFlatSessionsAll,
+    sidebarFlatSessionsAll,
     workspaceGroups,
     unpinnedWorkspaceGroups,
     pinnedWorkspaceGroups,

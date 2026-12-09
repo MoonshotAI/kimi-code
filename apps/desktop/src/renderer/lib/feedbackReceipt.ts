@@ -1,4 +1,5 @@
 import { dismissToastByKey, nextToastKey, onToast, toast } from '@moonshot-ai/app-client/client';
+import type { AppDeviceConnection } from '@moonshot-ai/app-core/api';
 import type { ToastOptions } from '@moonshot-ai/app-ui';
 import { getKimiWebApi } from '../api';
 import { i18n } from '../i18n';
@@ -50,7 +51,7 @@ export function showFeedbackReceipt(
   signal: AbortSignal,
   handleLoginError: (error: unknown, sessionId?: string) => boolean,
   sessionUpload?: {
-    hostId?: string;
+    device?: { id: string; connection: AppDeviceConnection };
     authorizeSession?: () => Promise<AbortSignal | undefined>;
     globalFeedback?: boolean;
   },
@@ -68,7 +69,7 @@ export function showFeedbackReceipt(
     for (const item of files) {
       const startedAt = Date.now();
       const sessionId = item.kind === 'session' ? item.sessionId : undefined;
-      const hostKind = item.kind === 'session' ? (sessionUpload?.hostId === undefined ? ('local' as const) : ('ssh' as const)) : undefined;
+      const hostKind = item.kind === 'session' ? (sessionUpload?.device?.connection ?? ('local' as const)) : undefined;
       const mediaKind = item.kind === 'media' ? (item.file.type.startsWith('video/') ? ('video' as const) : ('image' as const)) : undefined;
       let sizeBytes = item.kind === 'media' ? item.file.size : undefined;
       const base = () => ({
@@ -92,8 +93,8 @@ export function showFeedbackReceipt(
         const api = getKimiWebApi();
         if (item.kind === 'session') {
           if (sessionUpload?.authorizeSession !== undefined) {
-            const host = await sessionUpload.authorizeSession();
-            if (host === undefined) {
+            const deviceSignal = await sessionUpload.authorizeSession();
+            if (deviceSignal === undefined) {
               track('feedback_attachment_upload', {
                 ...base(),
                 stage: 'authorize',
@@ -103,11 +104,11 @@ export function showFeedbackReceipt(
               failed.push(item);
               continue;
             }
-            uploadSignal = AbortSignal.any([signal, host]);
+            uploadSignal = AbortSignal.any([signal, deviceSignal]);
           }
           uploadSignal.throwIfAborted();
           stage = 'upload';
-          const routing = sessionUpload?.globalFeedback === true ? { hostId: sessionUpload.hostId } : undefined;
+          const routing = sessionUpload?.globalFeedback === true ? { deviceId: sessionUpload.device?.id } : undefined;
           const uploaded = await api.uploadFeedbackSession(feedbackId, item.sessionId, uploadSignal, routing);
           track('feedback_attachment_upload', {
             ...base(), stage, outcome: 'succeeded',

@@ -8,6 +8,7 @@ import {
   FEEDBACK_DESCRIPTION_LIMIT,
   feedbackAccessFailureKey,
   type FeedbackAttachment,
+  type FeedbackDeviceKind,
   type FeedbackForm,
   type GlobalFeedbackTarget,
 } from '../../composables/useDesktopFeedback';
@@ -54,8 +55,8 @@ let errorTimer: ReturnType<typeof setTimeout> | undefined;
 let closeTracked = true;
 let submittedFeedbackId: number | undefined;
 
-function dialogHostKind(sessionId?: string): 'local' | 'ssh' | 'none' {
-  return feedback?.hostKind(sessionId) ?? (sessionId === undefined ? 'none' : 'local');
+function dialogHostKind(sessionId?: string): FeedbackDeviceKind {
+  return feedback?.deviceKind(sessionId) ?? (sessionId === undefined ? 'none' : 'local');
 }
 
 function resetMediaErrors(): void {

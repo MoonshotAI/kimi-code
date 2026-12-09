@@ -41,7 +41,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type {
   ConfigWarningItem,
-  HostChangedEvent,
+  DeviceChangedEvent,
   ModelCatalogRefreshChange,
   ModelCatalogRefreshFailure,
   ModelCatalogRetiredDefault,
@@ -101,7 +101,6 @@ export type BroadcastFrame =
   | ConversationMessage;
 
 export interface BroadcastTarget {
-  readonly viaHostBridge?: boolean;
   send(frame: BroadcastFrame, delivery?: BroadcastDelivery): void;
 }
 
@@ -211,10 +210,10 @@ export class SessionEventBroadcaster {
     });
   }
 
-  publishHostChanged(hosts: HostChangedEvent['hosts']): void {
-    this.enqueueGlobal('event.host.changed', () => ({
-      type: 'event.host.changed',
-      hosts,
+  publishDeviceChanged(devices: DeviceChangedEvent['devices']): void {
+    this.enqueueGlobal('event.device.changed', () => ({
+      type: 'event.device.changed',
+      devices,
     }));
   }
 
@@ -684,7 +683,7 @@ export class SessionEventBroadcaster {
     }
     if (patch?.title !== undefined) session = { ...session, title: patch.title };
     if (patch?.lastPrompt !== undefined) session = { ...session, last_prompt: patch.lastPrompt };
-    if (change !== 'deleted' && session.host_id === undefined && session.visibility === undefined) {
+    if (change !== 'deleted' && session.device_id === undefined && session.visibility === undefined) {
       const indexed = await this.opts.core.accessor.get(ISessionIndex).get(sessionId);
       if (indexed?.visibility !== undefined) {
         session = {
@@ -866,10 +865,8 @@ export class SessionEventBroadcaster {
     } as EventEnvelope;
     for (const target of this.globalTargets) {
       if (onlyTarget !== undefined && target !== onlyTarget) continue;
-      if (target.viaHostBridge !== true) {
-        if (hiddenWorkspace) continue;
-        if (hiddenSession && deletedTargets?.has(target) !== true) continue;
-      }
+      if (hiddenWorkspace) continue;
+      if (hiddenSession && deletedTargets?.has(target) !== true) continue;
       try {
         target.send(envelope, 'immediate');
       } catch {

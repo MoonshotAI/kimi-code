@@ -7,7 +7,10 @@ import {
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import {
+  IClientIdentity,
+  registerClientIdentityScopedService,
+} from '#/app/clientIdentity/clientIdentity';
 import { IConfigService } from '#/app/config/config';
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
 import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
@@ -31,7 +34,7 @@ export class WebSearchProviderService implements IWebSearchProviderService {
   constructor(
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IOAuthService private readonly oauth: IOAuthService,
-    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IClientIdentity private readonly client: IClientIdentity,
     @IConfigService private readonly config: IConfigService,
     @IAgentIdentity private readonly identity: IAgentIdentity,
   ) {}
@@ -159,7 +162,7 @@ export class WebSearchProviderService implements IWebSearchProviderService {
     return new MoonshotWebSearchProvider({
       baseUrl,
       tokenProvider,
-      defaultHeaders: { ...this.bootstrap.args.requestHeaders },
+      defaultHeaders: { ...this.client.requestHeaders },
       customHeaders: provider.customHeaders,
     });
   }
@@ -170,3 +173,4 @@ function nonEmptyString(value: string | undefined): string | undefined {
   return trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
 }
 
+registerClientIdentityScopedService(IWebSearchProviderService, WebSearchProviderService);

@@ -381,7 +381,7 @@ describe('agent state frames', () => {
     expect(modelOf()).toBe('model-2');
   });
 
-  it('takes the first agent frame after a remote host reconnects as the new baseline', async () => {
+  it('takes the first agent frame after a remote device reconnects as the new baseline', async () => {
     vi.stubGlobal('WebSocket', vi.fn());
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
@@ -390,7 +390,7 @@ describe('agent state frames', () => {
     const connection = makeConnection();
     const handlersRef: { handlers?: KimiEventHandlers } = {};
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
-    Object.assign(clientApiMock, baseApi([{ ...session('s_1'), hostId: 'host-1' }], connection, handlersRef));
+    Object.assign(clientApiMock, baseApi([{ ...session('s_1'), deviceId: 'host-1' }], connection, handlersRef));
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
     const { sessionsStore } = await import('../src/stores/sessions');

@@ -25,7 +25,7 @@ const translate = (key: string, params?: Record<string, unknown>) =>
 const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions({ t: translate, refreshWorkspaceSkills: vi.fn() });
 
 const api = {
-  addWorkspace: vi.fn<(input: { root: string; name?: string; hostId?: string }) => Promise<AppWorkspace>>(),
+  addWorkspace: vi.fn<(input: { root: string; name?: string; deviceId?: string }) => Promise<AppWorkspace>>(),
   lookupWorktree: vi.fn<(path: string) => Promise<WorktreeLookup | null>>(),
 };
 
@@ -190,8 +190,8 @@ describe('adding a directory that is a worktree of an existing project', () => {
     expect((await creating)?.id).toBe('wm_new');
   });
 
-  it('skips the lookup for a project on a remote host', async () => {
-    await createWorkspace({ paths: ['/wt/a'], hostId: 'devbox' });
+  it('skips the lookup for a project on a remote device', async () => {
+    await createWorkspace({ paths: ['/wt/a'], deviceId: 'devbox' });
 
     expect(api.lookupWorktree).not.toHaveBeenCalled();
     expect(api.addWorkspace).toHaveBeenCalledOnce();

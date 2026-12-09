@@ -48,9 +48,9 @@ import type { Session, SessionActivity, SessionGit } from '../protocol/session';
 import { loadWorkspaceVisibility } from '../services/workspaceVisibility';
 import { publishSessionUpdated } from '../services/worktrees/sessionUpdates';
 import { withTimeout } from '../transport/errors';
-import type { HostSources } from '../services/hosts/hostFanout';
+import type { DeviceSources } from '../services/devices/deviceFanout';
 import { resolveSessionFacts, toWireSession, type SessionFacts } from './sessions';
-import { listAllSessionsAcrossHosts, listSessionsAcrossHosts, type SessionsListOutcome } from './sessionsAcrossHosts';
+import { listAllSessionsAcrossDevices, listSessionsAcrossDevices, type SessionsListOutcome } from './sessionsAcrossDevices';
 
 type SessionListRouteHost = GetRouteHost & PostRouteHost;
 
@@ -311,7 +311,7 @@ async function listSessionsHere(
   core: Scope,
   worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   gitResolver: GitDomainResolver,
-  raw: Omit<ListSessionsQuery, 'hosts'>,
+  raw: Omit<ListSessionsQuery, 'devices'>,
   clientKind: VisibilityClientKind | undefined,
 ): Promise<SessionsListOutcome> {
       const text = raw.query?.trim().toLowerCase();
@@ -591,7 +591,7 @@ export function registerSessionListAndBatchRoutes(
   app: SessionListRouteHost,
   core: Scope,
   worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
-  hosts?: HostSources,
+  devices?: DeviceSources,
 ): void {
   const gitResolver = new GitDomainResolver(core);
   const listRoute = defineRoute(
@@ -603,22 +603,21 @@ export function registerSessionListAndBatchRoutes(
       errors: {
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.PAGE_TOKEN_MISMATCH]: {},
-        [ErrorCode.HOST_UNAVAILABLE]: {},
+        [ErrorCode.DEVICE_UNAVAILABLE]: {},
       },
       description:
-        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. hosts=include merges sessions from the app-created projects on every SSH host.",
+        "List sessions with filtering (query matches title or last prompt as a case-insensitive substring, or an exact session id), sorting, optional workspace grouping (view=by_workspace), optional git branch/PR metadata (include=git), or lightweight id projection (fields=id,archived; page_size ceiling relaxed to 10000). Paginate with page_token, 1-based page, or flat before_id/after_id cursors. devices=include merges the sessions each device lists for its own clients.",
       tags: ['sessions'],
     },
     async (req, reply) => {
       const raw = req.query;
-      const { hosts: includeHosts, ...query } = raw;
-      const hostClientKind = callerClientKind(core, req.headers);
-      const view = visibilityClientKind(hostClientKind);
-      const local = (next: Omit<ListSessionsQuery, 'hosts'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
-      const outcome = includeHosts === 'include' && hosts !== undefined
+      const { devices: includeDevices, ...query } = raw;
+      const view = visibilityClientKind(callerClientKind(core, req.headers));
+      const local = (next: Omit<ListSessionsQuery, 'devices'>) => listSessionsHere(core, worktrees, gitResolver, next, view);
+      const outcome = includeDevices === 'include' && devices !== undefined
         ? raw.view !== 'by_workspace' && raw.page_size === undefined && raw.page_token === undefined && raw.page === undefined && raw.before_id === undefined && raw.after_id === undefined
-          ? await listAllSessionsAcrossHosts(query, hosts, local, hostClientKind)
-          : await listSessionsAcrossHosts(raw, hosts, local, hostClientKind)
+          ? await listAllSessionsAcrossDevices(query, devices, local)
+          : await listSessionsAcrossDevices(raw, devices, local)
         : await local(query);
       reply.send(outcome.ok ? okEnvelope(outcome.data, req.id) : errEnvelope(outcome.code, outcome.message, req.id));
     },

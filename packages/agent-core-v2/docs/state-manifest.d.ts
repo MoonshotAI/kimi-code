@@ -890,6 +890,15 @@ export interface SessionStateSnapshot {
       readonly organizationInstructions?: string | null;
     };
     readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+    readonly clientIdentity?: /* SessionClientIdentity — packages/agent-core-v2/src/session/clientIdentity/sessionClientIdentity.ts */ {
+      readonly productName: string;
+      readonly version: string;
+      readonly platform: string;
+      readonly userAgentSuffix?: string;
+      readonly displayName?: string;
+      readonly replyStyleGuide?: string;
+      readonly uiCapabilities?: readonly 'update_panel'[];
+    };
     readonly clientKind?: 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/rc' | 'vscode' | 'acp';
     readonly visibility?: readonly ('desktop' | 'cli' | 'vscode' | 'acp')[];
   } | undefined;

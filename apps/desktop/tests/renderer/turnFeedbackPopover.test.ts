@@ -27,8 +27,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
   return {
     ...actual,
-    getDeviceApi: (hostId?: string) => ({
-      getClientConfig: (name: string) => getClientConfig(hostId, name),
+    getDeviceApi: (deviceId?: string) => ({
+      getClientConfig: (name: string) => getClientConfig(deviceId, name),
     }),
   };
 });
@@ -87,12 +87,12 @@ afterEach(() => {
 function createFeedbackStub(overrides: Partial<Record<string, unknown>> = {}) {
   return {
     accountEpoch: ref(0),
-    clearHostAccount: vi.fn(),
+    clearDeviceAccount: vi.fn(),
     state: vi.fn(() => undefined),
     isPopoverOpen: vi.fn(() => false),
     closePopover: vi.fn(),
     consumePopoverClose: vi.fn(() => ({ reason: 'unmounted' as const })),
-    hostKind: vi.fn(() => 'local' as const),
+    deviceKind: vi.fn(() => 'local' as const),
     peekForm: vi.fn(() => undefined),
     prefetchForm: vi.fn(),
     loadForm: vi.fn(async () => multiRowForm),
@@ -332,16 +332,17 @@ describe('reply feedback form and close telemetry', () => {
     feedbackScope = effectScope();
     const signedIn = shallowRef(true);
     const accountId = shallowRef<string | undefined>('user-1');
-    const hosts = shallowRef<Record<string, { status: 'signedIn' | 'signedOut' }>>({});
+    const devices = shallowRef<Record<string, { status: 'signedIn' | 'signedOut' }>>({});
     const openLogin = vi.fn();
     const feedback = feedbackScope.run(() => useDesktopFeedback({
       signedIn: () => signedIn.value,
       accountId: () => accountId.value,
       openLogin,
-      sessionHost: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
-      hostAccounts: () => hosts.value,
-      hostUserId: async () => 'user-1',
-      openHostLogin: vi.fn(),
+      sessionDevice: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
+      deviceAccounts: () => devices.value,
+      deviceUserId: async () => 'user-1',
+      openDeviceLogin: vi.fn(),
+      deviceConnection: () => 'ssh',
     }))!;
     const showActions = shallowRef(true);
     const currentTarget = shallowRef<TurnFeedbackTarget>({ ...target });
@@ -359,7 +360,7 @@ describe('reply feedback form and close telemetry', () => {
       currentTarget.value = { ...target, replyId: `reply-${replySeq}` };
       await nextTick();
     };
-    return { feedback, signedIn, accountId, hosts, showActions, nextTurn, openLogin };
+    return { feedback, signedIn, accountId, devices, showActions, nextTurn, openLogin };
   }
 
   async function clickDown(): Promise<void> {

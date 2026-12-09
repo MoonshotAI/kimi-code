@@ -88,6 +88,7 @@ import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy
 import { withCompactionUsageBudget } from '#/agent/fullCompaction/compactionBudget';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
+import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/host-request-headers';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
@@ -231,6 +232,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
+    @IHostRequestHeaders private readonly hostRequestHeaders: IHostRequestHeaders,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
     @IAgentProfileService private readonly profile: IAgentProfileService,
@@ -515,7 +517,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private bindRequester(config: RequestConfigSnapshot): InitializedLlmRequester {
     const resolved = config.resolved;
-    const model = this.providerCatalog.get(resolved.modelAlias);
+    const model = this.providerCatalog.get(resolved.modelAlias, this.hostRequestHeaders);
     const maxOutputTokens = this.resolveMaxOutputTokens(resolved.maxOutputSize);
     const spec = {
       ...model.spec,

@@ -27,6 +27,7 @@ import { IHostRequestHeaders } from '#/features/providerCatalog/catalog/model/ho
 import { type ModelRecord, type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import { IModelOAuthTokens } from '#/features/providerCatalog/catalog/model/model-oauth';
 
+import { HostClientIdentity } from '#/app/clientIdentity/clientIdentity';
 import { HostRequestHeadersAdapter } from '#/features/providerCatalog/config/hostRequestHeadersAdapter';
 
 import { StubConfigService, stubModelOAuthTokens, stubTokenProvider } from '../../../../stubs';
@@ -41,7 +42,7 @@ function hostHeadersPort(spec: {
   identitySlug?: string;
 }): IHostRequestHeaders {
   return new HostRequestHeadersAdapter(
-    stubBootstrap('/home', {}, { requestHeaders: spec.headers }),
+    new HostClientIdentity(stubBootstrap('/home', {}, { requestHeaders: spec.headers })),
     stubAgentIdentity({ slug: spec.identitySlug, hostRequestHeaders: spec.headers }),
   );
 }

@@ -28,7 +28,7 @@ export function sessionMentionTitle(session: Pick<AppSession, 'id' | 'title' | '
 export function sessionMentionCandidates(input: SessionMentionCandidatesInput): SessionMentionCandidate[] {
   const eligible = input.sessions
     .filter((session): session is AppSession & { workspaceId: string } =>
-      session.workspaceId !== undefined && session.hostId === undefined && !session.archived && session.id !== input.activeSessionId)
+      session.workspaceId !== undefined && session.deviceId === undefined && !session.archived && session.id !== input.activeSessionId)
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const inActiveWorkspace = eligible.filter((session) => session.workspaceId === input.activeWorkspaceId);
   const elsewhere = eligible.filter((session) => session.workspaceId !== input.activeWorkspaceId);
@@ -76,8 +76,8 @@ function referencedSessions(text: string): Array<{ sessionId: string; title: str
 
 const fetchedWorkspaceBySession = new Map<string, string | null>();
 
-function localWorkspaceId(session: Pick<AppSession, 'workspaceId' | 'hostId'>): string | null {
-  return session.hostId === undefined ? session.workspaceId ?? null : null;
+function localWorkspaceId(session: Pick<AppSession, 'workspaceId' | 'deviceId'>): string | null {
+  return session.deviceId === undefined ? session.workspaceId ?? null : null;
 }
 
 function loadedSession(sessionId: string): AppSession | undefined {

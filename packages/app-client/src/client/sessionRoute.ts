@@ -10,7 +10,7 @@ import {
 import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
 import { filesStore } from '../stores/files';
-import { hostsStore } from '../stores/hosts';
+import { devicesStore } from '../stores/devices';
 import { promptStore } from '../stores/prompt';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
@@ -179,7 +179,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     if (draftWorkspaceId === undefined) return;
     if (draftWorkspaceId !== workspacesStore().activeWorkspaceId) {
       const workspace = workspacesStore().mergedWorkspaces.find((candidate) => candidate.id === draftWorkspaceId);
-      if (workspace === undefined || hostsStore().blocked(workspace.hostId)) return;
+      if (workspace === undefined || devicesStore().blocked(workspace.deviceId)) return;
       workspacesStore().selectWorkspace(draftWorkspaceId);
     }
     if (draftEntry !== undefined && draftEntry !== promptStore().draftEntry) promptStore().setDraftEntry(draftEntry);

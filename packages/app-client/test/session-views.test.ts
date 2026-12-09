@@ -15,7 +15,7 @@ import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { setServerHostProfile } from '@moonshot-ai/app-core/composables';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { approvalsStore } from '../src/stores/approvals';
-import { hostsStore } from '../src/stores/hosts';
+import { devicesStore } from '../src/stores/devices';
 import { pinnedOrderStore } from '../src/stores/pinnedOrder';
 import { promptStore } from '../src/stores/prompt';
 import { sessionRuntimeStore } from '../src/stores/sessionRuntime';
@@ -78,7 +78,7 @@ function sessionRow(
 function seedWorkspaces(): void {
   workspacesStore().workspaces = [
     { id: 'ws-a', root: '/repo/a', name: 'Alpha', sessionCount: 0 },
-    { id: 'ws-b', root: '/repo/b', name: 'Beta', sessionCount: 0, hostId: 'devbox' },
+    { id: 'ws-b', root: '/repo/b', name: 'Beta', sessionCount: 0, deviceId: 'devbox' },
   ];
 }
 
@@ -111,8 +111,8 @@ function resetStores(): void {
   views.reloadUnread();
   views.setFlatSessionsFrontier(null);
   views.sessionTimeClock = 0;
-  hostsStore().byId = {};
-  hostsStore().loaded = false;
+  devicesStore().byId = {};
+  devicesStore().loaded = false;
   setServerHostProfile(null);
 }
 
@@ -186,6 +186,30 @@ describe('client visibility filtering', () => {
     expect(views.sessionsForView.map((s) => s.id)).toContain('s-hidden');
     expect(views.sessionsForView.map((s) => s.id)).not.toContain('s-vscode');
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-hidden']);
+  });
+
+  it('lists the terminal sessions of a connected device as that device lists them, and still hides this computer\'s own', () => {
+    setServerHostProfile('desktop');
+    const devices = devicesStore();
+    devices.byId = { devbox: { id: 'devbox', connection: 'ssh', host: 'devbox', status: 'ready' } };
+    devices.loaded = true;
+    const remoteDir = 'wd_app_0123456789ab@devbox';
+    workspacesStore().workspaces = [
+      { id: 'ws-a', root: '/repo/a', name: 'Alpha', sessionCount: 0 },
+      { id: remoteDir, root: '/srv/app', name: 'app', kind: 'implicit', sessionCount: 1, deviceId: 'devbox', clientKind: 'cli', visibility: ['cli'] },
+    ];
+    const terminal = { clientKind: 'cli', visibility: ['cli'] } as const;
+    sessionsStore().setSessions([
+      { ...sessionRow('s-local-terminal', { updatedAt: T3 }), ...terminal },
+      { ...sessionRow('s-remote-terminal', { workspaceId: remoteDir, cwd: '/srv/app', updatedAt: T2 }), deviceId: 'devbox', ...terminal },
+      sessionRow('s-own', { updatedAt: T1 }),
+    ]);
+
+    const views = sessionViewsStore();
+    expect(views.sessionsForView.map((s) => s.id)).toEqual(['s-remote-terminal', 's-own']);
+    expect(workspacesStore().workspacesView.map((w) => w.id)).toContain(remoteDir);
+    expect(views.recentSessionsForWorkspace(remoteDir, 10, []).map((s) => s.id)).toEqual(['s-remote-terminal']);
+    expect(views.recentSessionsForWorkspace('ws-a', 10, []).map((s) => s.id)).toEqual(['s-own']);
   });
 });
 
@@ -300,7 +324,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     expect(groupB?.sessions.map((s) => s.id)).toEqual(['s-b']);
     expect(groupB?.pinnedCount).toBe(0);
   });
-  it('hides sessions of a disabled or removed host while keeping its workspace group', () => {
+  it('hides sessions of a disabled or removed device while keeping its workspace group', () => {
     seedWorkspaces();
     sessionsStore().setSessions([
       sessionRow('s-local', { updatedAt: T1 }),
@@ -311,7 +335,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     approvalsStore().setSessionApprovals('s-remote', [{ approvalId: 'a1' } as AppApprovalRequest]);
     workspacesStore().sessionsHasMoreByWorkspace = { 'ws-b': true };
     workspacesStore().sessionsLoadingMoreByWorkspace = { 'ws-b': true };
-    hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'disconnected', enabled: false }]);
+    devicesStore().applySnapshot([{ id: 'devbox', connection: 'ssh', host: 'dev.test', status: 'disconnected', enabled: false }]);
 
     const views = sessionViewsStore();
     const groupB = views.workspaceGroups.find((g) => g.workspace.id === 'ws-b');
@@ -328,7 +352,7 @@ describe('workspaceGroups / mobileWorkspaceGroups', () => {
     expect(views.recentSessionsForWorkspace('ws-b', 6, [])).toEqual([]);
     expect(views.attentionByWorkspace['ws-b']).toBeUndefined();
 
-    hostsStore().applySnapshot([{ id: 'devbox', host: 'dev.test', status: 'ready' }]);
+    devicesStore().applySnapshot([{ id: 'devbox', connection: 'ssh', host: 'dev.test', status: 'ready' }]);
     expect(views.workspaceGroups.find((g) => g.workspace.id === 'ws-b')?.sessions.map((s) => s.id)).toEqual(['s-remote']);
     expect(views.pinnedSessions.map((s) => s.id)).toEqual(['s-remote-pinned']);
   });
@@ -351,7 +375,7 @@ describe('pinnedSessions', () => {
 
     expect(rows.map((r) => r.id)).toEqual(['s1', 's2']);
     expect(rows[0]).toMatchObject({ pinned: true, workspaceName: 'Alpha', cwdLabel: 'a' });
-    expect(rows[1]).toMatchObject({ pinned: true, workspaceName: 'Beta', hostId: 'devbox', cwdLabel: 'b' });
+    expect(rows[1]).toMatchObject({ pinned: true, workspaceName: 'Beta', deviceId: 'devbox', cwdLabel: 'b' });
   });
 
   it('interleaves pinned workspaces and sessions, appends new pins at the tail, supports targeted drop-pinning and persists manual reordering', () => {

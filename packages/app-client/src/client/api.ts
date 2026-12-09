@@ -1,4 +1,4 @@
-import type { HostRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
+import type { DeviceRoutingControls, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { resetObservationScopes } from './observationScope';
 
 let currentApi: KimiWebApi | null = null;
@@ -19,9 +19,9 @@ export function getClientApi(): KimiWebApi {
   return currentApi;
 }
 
-export function getDeviceApi(hostId: string | undefined): KimiWebApi {
-  const api = getClientApi() as KimiWebApi & Partial<HostRoutingControls>;
-  if (api.deviceApi !== undefined) return api.deviceApi(hostId);
-  if (hostId === undefined) return api;
-  throw new Error(`SSH host "${hostId}" is unavailable without host routing`);
+export function getDeviceApi(deviceId: string | undefined): KimiWebApi {
+  const api = getClientApi() as KimiWebApi & Partial<DeviceRoutingControls>;
+  if (api.deviceApi !== undefined) return api.deviceApi(deviceId);
+  if (deviceId === undefined) return api;
+  throw new Error(`Device "${deviceId}" is unavailable without device routing`);
 }
