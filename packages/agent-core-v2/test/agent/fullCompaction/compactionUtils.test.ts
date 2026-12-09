@@ -3,8 +3,11 @@ import { describe, expect, it } from 'bun:test';
 import { COMPACTION_SUMMARY_PREFIX } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import {
+  boundCompactionSummary,
+  COMPACTION_SUMMARY_BUDGET_CAP_TOKENS,
   renderActiveSkillsRecoverySection,
   renderRecentWorkingSetSection,
+  resolveCompactionSummaryBudget,
   SNIPPED_TOOL_RESULT_MARKER,
   snipLargeToolResults,
   stripPriorCompactionScaffolding,
@@ -320,5 +323,33 @@ describe('renderRecentWorkingSetSection', () => {
     expect(rendered).toContain('## Recent Working Set');
     expect(rendered).toContain('- src/missing.ts (last Read failed)');
     expect(rendered).toContain('- src/app.ts (modified; last: Edit)');
+  });
+});
+
+describe('compaction summary budget guard', () => {
+  it('computes bounded summary token budget capped at 25k', () => {
+    expect(resolveCompactionSummaryBudget(0)).toBeUndefined();
+    expect(resolveCompactionSummaryBudget(4_000)).toBeUndefined();
+    expect(resolveCompactionSummaryBudget(100_000)).toBe(12_000);
+    expect(resolveCompactionSummaryBudget(256_000)).toBe(COMPACTION_SUMMARY_BUDGET_CAP_TOKENS);
+  });
+
+  it('leaves concise summaries untouched and trims oversized summaries preserving head and tail', () => {
+    const estimateChars = (text: string): number => text.length;
+    const concise = '## Current request\nKeep everything working.\n\n## Next steps\nRun tests.';
+    expect(boundCompactionSummary(concise, 500, estimateChars)).toBe(concise);
+
+    const oversized = `HEAD_MARKER ${'a'.repeat(400)} ${'m'.repeat(400)} ${'z'.repeat(400)} TAIL_MARKER`;
+    const bounded = boundCompactionSummary(oversized, 300, estimateChars);
+    expect(estimateChars(bounded)).toBeLessThanOrEqual(300);
+    expect(bounded).toContain('HEAD_MARKER');
+    expect(bounded).toContain('TAIL_MARKER');
+    expect(bounded).toContain('compaction summary trimmed to budget');
+  });
+
+  it('handles tiny token budgets smaller than the elision marker', () => {
+    const estimateChars = (text: string): number => text.length;
+    const bounded = boundCompactionSummary('abcdefghijklmnopqrstuvwxyz', 10, estimateChars);
+    expect(bounded).toBe('abcdefghij');
   });
 });

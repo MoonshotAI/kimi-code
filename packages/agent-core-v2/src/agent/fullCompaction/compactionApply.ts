@@ -10,6 +10,7 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { TokenUsage } from '#human/llm/usage';
 
 import {
+  boundCompactionSummary,
   historySafeToCompact,
   renderActiveSkillsRecoverySection,
   renderRecentWorkingSetSection,
@@ -40,6 +41,7 @@ export interface CompactionApplyInput {
   readonly droppedCount: number;
   readonly requestOverheadTokens: number;
   readonly inFlightTurn: readonly ContextMessage[];
+  readonly maxSummaryTokens?: number;
 }
 
 export interface CompactionApplyResult {
@@ -59,7 +61,12 @@ export async function applyCompactionRound(
 ): Promise<CompactionApplyResult> {
   if (!historySafeToCompact(deps.context.get(), input.originalHistory)) cancel();
   if (nonHistoryStateFingerprint(deps) !== input.nonHistoryStateBefore) cancel();
-  const summary = await postProcessSummary(deps, input.attemptSummary);
+  const boundedSummary = boundCompactionSummary(
+    input.attemptSummary,
+    input.maxSummaryTokens,
+    deps.estimateText,
+  );
+  const summary = await postProcessSummary(deps, boundedSummary);
   const wireLines = await captureWireLines(deps);
   signal.throwIfAborted();
   const activeSkillsSection = renderActiveSkillsRecoverySection(input.originalHistory);

@@ -67,6 +67,7 @@ import {
   buildHistoryTokenProfile,
   findAPIStatusError,
   historySafeToCompact,
+  resolveCompactionSummaryBudget,
 } from './compactionUtils';
 import {
   IAgentFullCompactionService,
@@ -723,6 +724,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           droppedCount,
           requestOverheadTokens: this.requestTokens([]),
           inFlightTurn: this.inFlightTurnOf(this.context.get()),
+          maxSummaryTokens: resolveCompactionSummaryBudget(this.getEffectiveMaxContextTokens()),
         },
         signal,
         () => {

@@ -13,6 +13,82 @@ import { grandTotal } from '#human/llm/usage';
 import { CONTEXT_RECOVERY_HEADING } from './contextRecovery';
 
 export const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
+export const COMPACTION_SUMMARY_SOFT_WINDOW_RATIO = 0.6;
+export const COMPACTION_SUMMARY_REBUILD_RATIO = 0.2;
+export const COMPACTION_SUMMARY_BUDGET_CAP_TOKENS = 25_000;
+const COMPACTION_SUMMARY_MIN_BUDGET_TOKENS = 512;
+const COMPACTION_SUMMARY_ELISION_MARKER = '\n\n[... compaction summary trimmed to budget ...]\n\n';
+
+export function resolveCompactionSummaryBudget(effectiveMaxContextTokens: number): number | undefined {
+  if (!Number.isFinite(effectiveMaxContextTokens) || effectiveMaxContextTokens <= 0) {
+    return undefined;
+  }
+  const softLine = Math.floor(effectiveMaxContextTokens * COMPACTION_SUMMARY_SOFT_WINDOW_RATIO);
+  const budget = Math.min(
+    Math.floor(softLine * COMPACTION_SUMMARY_REBUILD_RATIO),
+    COMPACTION_SUMMARY_BUDGET_CAP_TOKENS,
+  );
+  return budget >= COMPACTION_SUMMARY_MIN_BUDGET_TOKENS ? budget : undefined;
+}
+
+export function boundCompactionSummary(
+  summary: string,
+  budgetTokens: number | undefined,
+  estimateText: (text: string) => number,
+): string {
+  if (budgetTokens === undefined || budgetTokens <= 0 || summary.length === 0) return summary;
+  if (estimateText(summary) <= budgetTokens) return summary;
+  if (estimateText(COMPACTION_SUMMARY_ELISION_MARKER) >= budgetTokens) {
+    return sliceSummaryPrefixWithinBudget(summary, budgetTokens, estimateText);
+  }
+  let low = 0;
+  let high = summary.length;
+  let best = sliceSummaryHeadTail(summary, 0);
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = sliceSummaryHeadTail(summary, mid);
+    if (estimateText(candidate) <= budgetTokens) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+}
+
+function sliceSummaryHeadTail(summary: string, keepChars: number): string {
+  if (keepChars <= 0) return COMPACTION_SUMMARY_ELISION_MARKER.trim();
+  if (keepChars >= summary.length) return summary;
+  const headChars = Math.ceil(keepChars * 0.5);
+  const tailChars = Math.floor(keepChars * 0.5);
+  const head = summary.slice(0, headChars).trimEnd();
+  const tail = tailChars > 0 ? summary.slice(summary.length - tailChars).trimStart() : '';
+  return tail.length > 0
+    ? `${head}${COMPACTION_SUMMARY_ELISION_MARKER}${tail}`
+    : `${head}${COMPACTION_SUMMARY_ELISION_MARKER.trimEnd()}`;
+}
+
+function sliceSummaryPrefixWithinBudget(
+  summary: string,
+  budgetTokens: number,
+  estimateText: (text: string) => number,
+): string {
+  let low = 0;
+  let high = summary.length;
+  let best = '';
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    const candidate = summary.slice(0, mid);
+    if (estimateText(candidate) <= budgetTokens) {
+      best = candidate;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return best;
+}
 
 export interface HistoryTokenProfile {
   readonly estimateMessage: (message: Message) => number;

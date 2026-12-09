@@ -28,6 +28,12 @@ import {
   REPEAT_BREAKER_STOP_REASON,
   type ToolDedupeResult,
 } from './toolDedupe';
+import {
+  INITIAL_ABAB_STATE,
+  evaluateAbabOscillation,
+  stepBatchSignature,
+  type AbabOscillationState,
+} from './runawayPattern';
 
 export const REPEAT_BREAKER_ENV = 'KIMI_CODE_REPEAT_BREAKER';
 
@@ -64,6 +70,26 @@ const REPEAT_REMINDER_1_START = 3;
 const REPEAT_REMINDER_2_START = 5;
 const REPEAT_REMINDER_3_START = 8;
 const REPEAT_FORCE_STOP_STREAK = 12;
+const ABAB_REMINDER_1_START = 2;
+const ABAB_REMINDER_2_START = 4;
+const ABAB_FORCE_STOP_CYCLES = 6;
+
+const ABAB_REMINDER_TEXT_1 =
+  '\n\n' +
+  wrapSystemReminder(
+    'An alternating A/B tool-call cycle has been repeated across steps without breaking the loop. ' +
+      'Stop alternating between these two actions: identify what assumption keeps failing, inspect a different source, or pivot to a falsification check before calling tools again.',
+  );
+
+function makeAbabReminderText2(cycleCount: number): string {
+  return (
+    '\n\n' +
+    wrapSystemReminder(
+      `The same alternating A/B tool-call cycle has now persisted for ${String(cycleCount)} checks in a row. ` +
+        'Do not repeat either action again. Either state what missing input you need from the user or conclude directly with what you have established.',
+    )
+  );
+}
 
 const HANDOFF_VETO_TEXT =
   'This turn was ended by the repeat breaker after the same tool call was issued ' +
@@ -186,12 +212,17 @@ export const toolDedupeHandoffPhaseKey = defineState<HandoffPhase>(
   'toolDedupe.handoffPhase',
   () => 'idle' as HandoffPhase,
 );
+export const toolDedupeAbabStateKey = defineState<AbabOscillationState>(
+  'toolDedupe.ababState',
+  () => INITIAL_ABAB_STATE,
+);
 
 export class AgentToolDedupeService extends Service implements IAgentToolDedupeService {
   declare readonly _serviceBrand: undefined;
   private readonly stepDeferreds = new Map<string, Deferred<ToolDedupeResult>>();
   private readonly handoffVetoedCallIds = new Set<string>();
   private forceStoppedInStep = false;
+  private ababRemindedInStep = false;
   private readonly repeatBreakerEnabled: boolean;
 
   constructor(
@@ -215,6 +246,7 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeTurnCallRecordsKey);
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
     this.states.contributeState(toolDedupeHandoffPhaseKey);
+    this.states.contributeState(toolDedupeAbabStateKey);
     this._register(eventBus.subscribe(TurnEnded, () => this.clearTurnRecords()));
     loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
       this.beginStep(ctx.turnId, ctx.step);
@@ -344,6 +376,14 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.set(toolDedupeHandoffPhaseKey, value);
   }
 
+  private get ababState(): AbabOscillationState {
+    return this.states.get(toolDedupeAbabStateKey);
+  }
+
+  private set ababState(value: AbabOscillationState) {
+    this.states.set(toolDedupeAbabStateKey, value);
+  }
+
   private clearTurnRecords(): void {
     this.turnCallRecords.clear();
     this.turnRepeatCount = 0;
@@ -355,12 +395,14 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       this.consecutiveKey = null;
       this.consecutiveCount = 0;
       this.handoffPhase = 'idle';
+      this.ababState = INITIAL_ABAB_STATE;
       this.clearTurnRecords();
     }
     if (step !== undefined) {
       this.activeStep = step;
     }
     this.forceStoppedInStep = false;
+    this.ababRemindedInStep = false;
     this.handoffVetoedCallIds.clear();
 
     for (const deferred of this.stepDeferreds.values()) {
@@ -385,6 +427,10 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
         this.consecutiveCount = 1;
       }
     }
+    this.ababState = evaluateAbabOscillation(
+      this.ababState,
+      stepBatchSignature(this.stepCalls),
+    ).nextState;
   }
 
   private settleHandoff(turnId: number): void {
@@ -553,6 +599,19 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
       } else if (streak >= REPEAT_REMINDER_1_START) {
         finalResult = appendReminder(result, REMINDER_TEXT_1);
         action = 'r1';
+      } else if (!this.ababRemindedInStep && index === this.stepCalls.length - 1) {
+        const abab = evaluateAbabOscillation(this.ababState, stepBatchSignature(this.stepCalls));
+        if (abab.cycleCount >= ABAB_FORCE_STOP_CYCLES) {
+          finalResult = forceStopResult(finalResult, makeAbabReminderText2(abab.cycleCount));
+          this.forceStoppedInStep = true;
+          this.ababRemindedInStep = true;
+        } else if (abab.cycleCount >= ABAB_REMINDER_2_START) {
+          finalResult = appendReminder(finalResult, makeAbabReminderText2(abab.cycleCount));
+          this.ababRemindedInStep = true;
+        } else if (abab.cycleCount >= ABAB_REMINDER_1_START) {
+          finalResult = appendReminder(finalResult, ABAB_REMINDER_TEXT_1);
+          this.ababRemindedInStep = true;
+        }
       }
     }
 
@@ -576,6 +635,8 @@ export const __testing = {
   REMINDER_TEXT_1,
   REMINDER_TEXT_3,
   makeReminderText2,
+  ABAB_REMINDER_TEXT_1,
+  makeAbabReminderText2,
   REPEAT_REMINDER_1_START,
   REPEAT_REMINDER_2_START,
   REPEAT_REMINDER_3_START,

@@ -15,6 +15,11 @@ import {
   __testing as toolDedupeTesting,
 } from '#/agent/toolDedupe/toolDedupeService';
 import {
+  INITIAL_ABAB_STATE,
+  evaluateAbabOscillation,
+  stepBatchSignature,
+} from '#/agent/toolDedupe/runawayPattern';
+import {
   IAgentToolExecutorService,
   type ToolExecutionResult,
 } from '#/agent/toolExecutor/toolExecutor';
@@ -59,7 +64,8 @@ import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 
-const { REMINDER_TEXT_1, REMINDER_TEXT_3, makeReminderText2 } = toolDedupeTesting;
+const { REMINDER_TEXT_1, REMINDER_TEXT_3, makeReminderText2, ABAB_REMINDER_TEXT_1, makeAbabReminderText2 } =
+  toolDedupeTesting;
 const ZERO_USAGE = emptyUsage();
 
 let disposables: DisposableStore;
@@ -1392,6 +1398,73 @@ function rejectedBashAgent(
       expect(exec).not.toHaveBeenCalled();
       expect(ctx.llmCalls).toHaveLength(13);
       expect(records.filter((entry) => entry.event === 'tool_call_repeat')).toHaveLength(0);
+    });
+  });
+
+  describe('ABAB oscillation detection', () => {
+    it('evaluates pure alternating A/B sequences across steps and resets on break', () => {
+      expect(stepBatchSignature([])).toBeUndefined();
+      expect(stepBatchSignature(['Read a', 'Edit b'])).toBe('Read a\u0000Edit b');
+
+      const s1 = evaluateAbabOscillation(INITIAL_ABAB_STATE, 'A');
+      expect(s1.cycleCount).toBe(0);
+      const s2 = evaluateAbabOscillation(s1.nextState, 'B');
+      expect(s2.cycleCount).toBe(0);
+      const s3 = evaluateAbabOscillation(s2.nextState, 'A');
+      expect(s3.cycleCount).toBe(0);
+      const s4 = evaluateAbabOscillation(s3.nextState, 'B');
+      expect(s4.cycleCount).toBe(2);
+      const s5 = evaluateAbabOscillation(s4.nextState, 'A');
+      expect(s5.cycleCount).toBe(3);
+      expect(s5.ababKey).toBe(s4.ababKey);
+      const broken = evaluateAbabOscillation(s5.nextState, 'C');
+      expect(broken.cycleCount).toBe(0);
+      expect(broken.ababKey).toBeNull();
+    });
+
+    it('injects escalating reminders and force-stops on sustained alternating A/B tool cycles', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.registry.register(new EchoTool('Check'));
+
+      const callA = (i: number) => [toolCall(`a${String(i)}`, 'Read', { path: '/x' })];
+      const callB = (i: number) => [toolCall(`b${String(i)}`, 'Check', { target: '/x' })];
+
+      const [r1] = await runStep(h, 9, 1, callA(1));
+      const [r2] = await runStep(h, 9, 2, callB(2));
+      const [r3] = await runStep(h, 9, 3, callA(3));
+      const [r4] = await runStep(h, 9, 4, callB(4));
+      const [r5] = await runStep(h, 9, 5, callA(5));
+      const [r6] = await runStep(h, 9, 6, callB(6));
+      const [r7] = await runStep(h, 9, 7, callA(7));
+      const [r8] = await runStep(h, 9, 8, callB(8));
+
+      expect(r1!.result.output as string).not.toContain('<system-reminder>');
+      expect(r2!.result.output as string).not.toContain('<system-reminder>');
+      expect(r3!.result.output as string).not.toContain('<system-reminder>');
+      expect(r4!.result.output as string).toContain(ABAB_REMINDER_TEXT_1.trim());
+      expect(r5!.result.output as string).toContain(ABAB_REMINDER_TEXT_1.trim());
+      expect(r6!.result.output as string).toContain(makeAbabReminderText2(4).trim());
+      expect(r7!.result.output as string).toContain(makeAbabReminderText2(5).trim());
+      expect(r8!.result.output as string).toContain(makeAbabReminderText2(6).trim());
+      expect(r8!.result.stopTurn).toBe(true);
+      expect(r8!.result.stopTurnReason).toBe('repeat_breaker');
+    });
+
+    it('resets ABAB streak when a distinct intermediate step breaks the alternation', async () => {
+      const h = createHarness();
+      h.registry.register(new EchoTool('Read'));
+      h.registry.register(new EchoTool('Check'));
+      h.registry.register(new EchoTool('Edit'));
+
+      await runStep(h, 10, 1, [toolCall('a1', 'Read', { p: 1 })]);
+      await runStep(h, 10, 2, [toolCall('b1', 'Check', { p: 1 })]);
+      await runStep(h, 10, 3, [toolCall('a2', 'Read', { p: 1 })]);
+      await runStep(h, 10, 4, [toolCall('e1', 'Edit', { p: 1 })]);
+      const [afterBreak] = await runStep(h, 10, 5, [toolCall('b2', 'Check', { p: 1 })]);
+
+      expect(afterBreak!.result.output as string).not.toContain('<system-reminder>');
+      expect(afterBreak!.result.stopTurn).toBe(false);
     });
   });
 });
