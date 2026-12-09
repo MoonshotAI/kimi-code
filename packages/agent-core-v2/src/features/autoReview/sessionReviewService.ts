@@ -22,7 +22,6 @@ import { ISessionInstructionsProvider } from '#/session/sessionInstructions/inst
 import {
   assertModelSupportsConfiguredEffort,
   resolveSubagentModelPool,
-  resolveSubagentThinking,
   SECONDARY_MODEL_SECTION,
   type SecondaryModelConfig,
 } from '#/session/subagent/configSection';
@@ -30,9 +29,11 @@ import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
 import { isRetryableError, readRetryAfterMs, retryBackoffDelay } from '@moonshot-ai/core/llm/policy/retry';
+import type { LlmModelSpec, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { InitializedLlmRequestPart } from '@moonshot-ai/core/llm/requester';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import {
+  modelSupportsThinking,
   resolveForcedThinkingEffort,
   resolveThinkingEffortForModel,
   resolveThinkingKeep,
@@ -259,8 +260,9 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     const overrides = this.configService.get<ModelOverrides>('modelOverrides');
     const thinkingConfig = this.configService.get<ThinkingConfig>(THINKING_SECTION);
     const strict = requiresStrictThinkingValidation(this.providerCatalog, model.protocol, model.providerType);
-    const requestedEffort = resolveSubagentThinking(this.configService, model, binding.effort);
-    const resolvedEffort = resolveThinkingEffortForModel(requestedEffort, thinkingConfig, model.spec, strict);
+    const resolvedEffort = binding.effort !== undefined
+      ? resolveThinkingEffortForModel(binding.effort, undefined, model.spec, strict)
+      : lowestThinkingEffortForModel(model.spec);
     const thinkingEffort = binding.effort !== undefined
       ? resolvedEffort
       : (resolveForcedThinkingEffort(
@@ -326,6 +328,19 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     }
     this.activeReviews -= 1;
   }
+}
+
+function lowestThinkingEffortForModel(spec: LlmModelSpec): ThinkingEffort {
+  if (!modelSupportsThinking(spec)) return 'off';
+  const offEffort = spec.thinking?.offEffort?.trim().toLowerCase();
+  for (const raw of spec.thinking?.supportEfforts ?? []) {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) continue;
+    const lower = trimmed.toLowerCase();
+    if (lower === 'off' || lower === 'none' || lower === offEffort) continue;
+    return trimmed as ThinkingEffort;
+  }
+  return 'on';
 }
 
 function classifyFailedOutcome(

@@ -10,9 +10,10 @@ import { renderPrompt } from '#/_base/utils/render-prompt';
 
 import REVIEW_REQUEST from './auto-review-request.md?raw';
 
-const SECTION_TAG = /<(\/?(?:environment|project_instructions|history|pending_action)\b)/gi;
+const SECTION_TAG = /<(\/?(?:project_instructions|history|pending_action)\b)/gi;
 const BASH_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 export const REPLY_TO_MAX_CHARS = 2000;
+export const EDIT_OLD_STRING_MAX_CHARS = 3000;
 
 export interface ReviewText {
   readonly role: 'human-instruction' | 'direct-parent-instruction' | 'constraint' | 'fact';
@@ -50,7 +51,6 @@ export function buildReviewMessages(
     messages.flatMap((message) => (message.role === 'tool' ? [[message.toolCallId, message] as const] : [])),
   );
   return [createUserMessage(renderPrompt(REVIEW_REQUEST, {
-    environment: sectionJson({ cwd }),
     project_instructions: sectionJson({
       role: 'constraint',
       paths: instructionPaths ?? [],
@@ -64,6 +64,7 @@ export function buildReviewMessages(
       ]),
     ]),
     pending_action: sectionJson({
+      cwd,
       name: context.toolCall.name,
       arguments: context.args,
       gitStatus,
@@ -157,7 +158,7 @@ function actionEntries(
       role: 'fact',
       id: call.id,
       name: call.name,
-      arguments: call.arguments ?? '',
+      arguments: historyCallArguments(call),
       ...(entry === undefined
         ? {}
         : {
@@ -166,6 +167,30 @@ function actionEntries(
             ...(entry.feedback === undefined ? {} : { feedback: entry.feedback }),
           }),
     }];
+  });
+}
+
+function historyCallArguments(call: ToolCall): string {
+  if (call.arguments === null) return '';
+  if (call.name !== 'Edit') return call.arguments;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(call.arguments);
+  } catch {
+    return call.arguments;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return call.arguments;
+  }
+  const record = parsed as Record<string, unknown>;
+  const oldString = record['old_string'];
+  if (typeof oldString !== 'string' || oldString.length <= EDIT_OLD_STRING_MAX_CHARS) {
+    return call.arguments;
+  }
+  return JSON.stringify({
+    ...record,
+    old_string: `${sliceOnCodePointBoundary(oldString, EDIT_OLD_STRING_MAX_CHARS)}…`,
+    old_string_truncated: true,
   });
 }
 

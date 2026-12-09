@@ -1,7 +1,3 @@
-<environment>
-${environment}
-</environment>
-
 <project_instructions>
 ${project_instructions}
 </project_instructions>

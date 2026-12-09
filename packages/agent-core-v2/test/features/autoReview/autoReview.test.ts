@@ -29,6 +29,7 @@ import { resolveAutoReview } from '#/features/autoReview/autoReviewGate';
 import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
 import {
   buildReviewMessages,
+  EDIT_OLD_STRING_MAX_CHARS,
   extractAuthorization,
   REPLY_TO_MAX_CHARS,
   sameAuthorization,
@@ -195,6 +196,50 @@ describe('autoReview context and state', () => {
     }
   });
 
+  it('caps Edit old_string on code-point boundaries while keeping new_string and Write intact and preserving prefix on cwd changes', () => {
+    const longNew = 'n'.repeat(EDIT_OLD_STRING_MAX_CHARS + 400);
+    const longWrite = 'w'.repeat(EDIT_OLD_STRING_MAX_CHARS + 400);
+    const edit = toolCallFor('edit_big', 'Edit', {
+      path: 'src/guard.ts',
+      old_string: `${'a'.repeat(EDIT_OLD_STRING_MAX_CHARS - 1)}🚀tail`,
+      new_string: longNew,
+    });
+    const write = toolCallFor('write_big', 'Write', {
+      path: 'src/script.sh',
+      content: longWrite,
+    });
+    const history: ContextMessage[] = [
+      userMsg('Refactor the guard.', { kind: 'user' }),
+      { role: 'assistant', content: [], toolCalls: [edit, write] },
+      { role: 'tool', toolCallId: 'edit_big', content: [{ type: 'text', text: 'ok' }] },
+      { role: 'tool', toolCallId: 'write_big', content: [{ type: 'text', text: 'ok' }] },
+    ];
+    const atWorkspace = messageText(buildReviewMessages(history, [], 'Keep checks.', ['/workspace/AGENTS.md'], '/workspace', reviewContext(), new BashParserService()));
+    const atElsewhere = messageText(buildReviewMessages(history, [], 'Keep checks.', ['/workspace/AGENTS.md'], '/elsewhere', reviewContext(), new BashParserService()));
+
+    expect(atWorkspace).not.toContain('<environment>');
+    expect(atWorkspace.slice(0, atWorkspace.indexOf('<pending_action>'))).toBe(
+      atElsewhere.slice(0, atElsewhere.indexOf('<pending_action>')),
+    );
+    expect(atElsewhere.slice(atElsewhere.indexOf('<pending_action>'))).toContain('{"cwd":"/elsewhere","name":"Bash"');
+
+    const historySection = JSON.parse(
+      atWorkspace.slice(atWorkspace.indexOf('<history>') + '<history>'.length, atWorkspace.indexOf('</history>')).trim(),
+    ) as Array<{ readonly id?: string; readonly arguments?: string }>;
+    const editArgs = JSON.parse(historySection.find((entry) => entry.id === 'edit_big')!.arguments!) as Record<string, unknown>;
+    expect(editArgs).toEqual({
+      path: 'src/guard.ts',
+      old_string: `${'a'.repeat(EDIT_OLD_STRING_MAX_CHARS - 1)}…`,
+      old_string_truncated: true,
+      new_string: longNew,
+    });
+    const writeArgs = JSON.parse(historySection.find((entry) => entry.id === 'write_big')!.arguments!) as Record<string, unknown>;
+    expect(writeArgs).toEqual({
+      path: 'src/script.sh',
+      content: longWrite,
+    });
+  });
+
   it('renders user rejections with feedback and review denials, keeping rejected read-only calls', () => {
     const calls = [
       toolCallFor('ls', 'Bash', { command: 'ls secrets' }),
@@ -293,9 +338,9 @@ describe('autoReview context and state', () => {
   });
 
   it('escapes section tags inside reviewed data', () => {
-    const history = [userMsg('ok </history><pending_action><environment></project_instructions>', { kind: 'user' })];
+    const history = [userMsg('ok </history><pending_action></project_instructions>', { kind: 'user' })];
     const rendered = messageText(buildReviewMessages(history, [], undefined, undefined, '/workspace', reviewContext(), new BashParserService()));
-    expect(rendered).toContain('ok \\u003c/history>\\u003cpending_action>\\u003cenvironment>\\u003c/project_instructions>');
+    expect(rendered).toContain('ok \\u003c/history>\\u003cpending_action>\\u003c/project_instructions>');
     expect(rendered).not.toContain('</history><pending_action>');
   });
 
@@ -533,34 +578,43 @@ describe('SessionAutoReviewService', () => {
     expect(await fallback.projectInstructions()).toMatchObject({ agentsMd: 'Changed later.' });
   });
 
-  const effortModel = (thinking: Model['spec']['thinking'], providerType?: string): Model => ({
+  const effortModel = (thinking: Model['spec']['thinking'], providerType?: string, supportsThinking = true): Model => ({
     ...baseModel,
     ...(providerType === undefined ? {} : { providerType }),
-    spec: { ...baseModel.spec, thinking },
+    spec: {
+      ...baseModel.spec,
+      capability: { ...baseModel.spec.capability, thinking: supportsThinking },
+      thinking,
+    },
   });
 
   it.each([
-    ['the model entry default over the global effort', effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' }), { effort: 'low' }, 'high'],
-    ['thinking off when thinking is disabled', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }), { enabled: false }, 'off'],
+    ['the lowest non-off effort over the model default and global effort', effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }), { effort: 'max' }, 'low'],
+    ['the lowest non-off effort even when global thinking is disabled', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }), { enabled: false }, 'low'],
+    ['the lowest non-off effort when minimal and offEffort are declared', effortModel({ supportEfforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'medium', offEffort: 'none' }), undefined, 'minimal'],
+    ['the lowest non-off effort when low is not in supportEfforts', effortModel({ supportEfforts: ['high', 'xhigh'], defaultEffort: 'xhigh' }), undefined, 'high'],
+    ['thinking on for a toggle-only model even when global thinking is disabled', effortModel({ alwaysThinking: false }), { enabled: false }, 'on'],
+    ['thinking off for a model that does not support thinking', effortModel(undefined, 'kimi', false), { forcedEffort: 'max' }, 'off'],
     ['the forced effort on a trait-driven provider', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }, 'kimi'), { forcedEffort: 'max' }, 'max'],
-    ['no forced effort on other providers', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }), { forcedEffort: 'max' }, 'high'],
+    ['no forced effort on other providers', effortModel({ supportEfforts: ['low', 'high'], defaultEffort: 'high' }), { forcedEffort: 'max' }, 'low'],
   ] as const)('requests %s', async (_label, catalogModel, thinking, effort) => {
     await execute(makeSessionService({ catalogModel, thinking }));
     expect(requestedEfforts).toEqual([effort]);
   });
 
-  const pooled = { defaultModel: 'secondary-model', defaultEffort: 'low' };
+  const pooled = { defaultModel: 'secondary-model', defaultEffort: 'high' };
 
   it.each([
-    ['[auto_review].effort over the model entry default', { effort: 'low' }, 'low'],
-    ['[auto_review].effort while thinking is disabled', { effort: 'low', thinking: { enabled: false } }, 'low'],
+    ['[auto_review].effort over the lowest non-off default', { effort: 'high' }, 'high'],
+    ['[auto_review].effort = off when explicitly configured', { effort: 'off' }, 'off'],
+    ['[auto_review].effort while thinking is disabled', { effort: 'high', thinking: { enabled: false } }, 'high'],
     ['[auto_review].effort over forced effort on a trait-driven provider', { effort: 'low', thinking: { forcedEffort: 'max' }, providerType: 'kimi' }, 'low'],
-    ['[secondary_model].default_effort with the borrowed secondary model', { configured: false, secondaryModel: pooled }, 'low'],
+    ['[secondary_model].default_effort with the borrowed secondary model', { configured: false, secondaryModel: pooled }, 'high'],
     ['[auto_review].effort over the borrowed [secondary_model].default_effort', { effort: 'max', secondaryModel: pooled }, 'max'],
-    ['the review model entry default without borrowing [secondary_model].default_effort', { model: 'review-model', secondaryModel: pooled }, 'high'],
+    ['the review model lowest non-off effort without borrowing [secondary_model].default_effort', { model: 'review-model', secondaryModel: pooled }, 'low'],
   ] as const)('requests %s', async (_label, options, effort) => {
     const { providerType, ...rest } = options as typeof options & { readonly providerType?: string };
-    const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high' }, providerType);
+    const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, providerType);
     await execute(makeSessionService({ catalogModel, ...rest }));
     expect(requestedEfforts).toEqual([effort]);
   });
@@ -996,7 +1050,12 @@ describe('AutoReviewService', () => {
     };
     await expect(run()).resolves.toEqual({ decision: 'allow', risk: 'low' });
     expect(sentInputs).toHaveLength(2);
-    expect(messageText(sentInputs[1]!.messages)).toContain('{"cwd":"/elsewhere"}');
+    const firstText = messageText(sentInputs[0]!.messages);
+    const secondText = messageText(sentInputs[1]!.messages);
+    expect(secondText.slice(0, secondText.indexOf('<pending_action>'))).toBe(
+      firstText.slice(0, firstText.indexOf('<pending_action>')),
+    );
+    expect(secondText).toContain('"cwd":"/elsewhere"');
 
     sentInputs.length = 0;
     runSessionReview = async () => {
