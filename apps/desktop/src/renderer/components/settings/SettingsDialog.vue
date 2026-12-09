@@ -159,9 +159,6 @@ const towerToggleEnabled = computed(
 );
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
-const towerPendingRestart = computed(
-  () => towerFeature.value?.enabled === true && !towerFeature.value.active,
-);
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -1547,9 +1544,6 @@ defineExpose({ confirmDiscard });
                 <span class="hint">{{ t('settings.lab.towerHint') }}</span>
                 <span v-if="towerLockedByEnv && towerFeature" class="hint">
                   {{ t('settings.lab.lockedByEnv', { env: towerFeature.env }) }}
-                </span>
-                <span v-else-if="towerPendingRestart" class="hint">
-                  {{ t('settings.lab.towerPendingRestart') }}
                 </span>
               </span>
               <Switch
