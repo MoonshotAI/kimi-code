@@ -12,8 +12,8 @@ import { PerfReport } from '../support/perf-metrics';
 import { median, ratio } from '../support/perf-stats';
 
 const TURNS = 400;
-const REQUEST_GROWTH_LIMIT = 7.5;
-const REOPEN_GROWTH_LIMIT = 1.35;
+const REQUEST_GROWTH_LIMIT = 6.7;
+const REOPEN_GROWTH_LIMIT = 1.24;
 const REOPEN_NOISE_FLOOR = 0.25;
 const REOPEN_ROUNDS = 12;
 const SIZES = ['tiny', 'half', 'full'] as const;
