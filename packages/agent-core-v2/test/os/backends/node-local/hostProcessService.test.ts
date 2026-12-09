@@ -227,6 +227,17 @@ describe.skipIf(process.platform === 'win32')('HostProcessService adopted proces
     expect(isAlive(pid)).toBe(false);
   });
 
+  it('force-kills adopted processes after the grace period without sending SIGTERM again', async () => {
+    const terminated = nativeJoin(dir, 'got-sigterm');
+    const { proc, pid } = await runLeavingBehind(`trap "touch '${terminated}'" TERM; while :; do sleep 0.1; done`);
+    const group = proc.adoptProcessGroup?.(100);
+
+    group!.forceKillAfterGrace();
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+    expect(existsSync(terminated)).toBe(false);
+  });
+
   it('settles on its own once the adopted processes exit', async () => {
     const { proc, pid } = await runLeavingBehind('sleep 0.3');
     const group = proc.adoptProcessGroup?.(100);

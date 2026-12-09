@@ -252,6 +252,7 @@ export class BashTool implements IBashTool {
     let timedOut = false;
     let stopReason: string | undefined;
     let outputLimitTripped = false;
+    let stopRequested = false;
     let outputBytes = 0;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -268,11 +269,13 @@ export class BashTool implements IBashTool {
     const keepLeftoverProcesses = (): void => {
       const group = proc.adoptProcessGroup?.(resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000);
       if (group === undefined) return;
+      const stopped = stopRequested || timedOut || outputLimitTripped || signal.aborted;
+      if (stopped) group.forceKillAfterGrace();
       let tracked: IHostProcessGroup;
       try {
-        tracked = lease.track(group, this.ctx.sessionId, { retainsSession: true });
+        tracked = lease.track(group, this.ctx.sessionId, { retainsSession: !stopped });
       } catch {
-        group.dispose();
+        if (!stopped) group.dispose();
         return;
       }
       void tracked.wait().then(() => tracked.dispose());
@@ -354,6 +357,7 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      stopRequested = true;
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
