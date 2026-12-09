@@ -19,34 +19,10 @@ import { decodeWebp, isAnimatedWebp } from './webp-decode';
 
 export const MAX_IMAGE_EDGE_PX = 2000;
 
-let configuredMaxImageEdgePx: number | undefined;
-
-export function setConfiguredMaxImageEdgePx(value: number | undefined): void {
-  configuredMaxImageEdgePx = value !== undefined && isPositiveInt(value) ? value : undefined;
-}
-
-export function resolveMaxImageEdgePx(): number {
-  return configuredMaxImageEdgePx ?? MAX_IMAGE_EDGE_PX;
-}
-
 export const IMAGE_BYTE_BUDGET = DEFAULT_INLINE_IMAGE_BYTE_BUDGET;
 
 export const READ_IMAGE_BYTE_BUDGET = 256 * 1024;
 
-let configuredReadImageByteBudget: number | undefined;
-
-export function setConfiguredReadImageByteBudget(value: number | undefined): void {
-  configuredReadImageByteBudget =
-    value !== undefined && isPositiveInt(value) ? value : undefined;
-}
-
-export function resolveReadImageByteBudget(): number {
-  return configuredReadImageByteBudget ?? READ_IMAGE_BYTE_BUDGET;
-}
-
-function isPositiveInt(value: number): boolean {
-  return Number.isInteger(value) && value > 0;
-}
 const JPEG_QUALITY_STEPS = [80, 60, 40, 20] as const;
 
 const FALLBACK_EDGES_PX = [2000, 1000, 768, 512, 384, 256] as const;
@@ -99,7 +75,7 @@ export async function compressImageForModel(
   options: CompressImageOptions = {},
 ): Promise<CompressImageResult> {
   const startedAt = Date.now();
-  const maxEdge = options.maxEdge ?? resolveMaxImageEdgePx();
+  const maxEdge = options.maxEdge ?? MAX_IMAGE_EDGE_PX;
   const byteBudget = options.byteBudget ?? IMAGE_BYTE_BUDGET;
   const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
   const normalizedMime = normalizeImageMime(mimeType);
@@ -355,23 +331,7 @@ export async function compressImageContentParts(
                 originalPath = null;
               }
             }
-            captions.push(
-              buildImageCompressionCaption({
-                original: {
-                  width: result.originalWidth,
-                  height: result.originalHeight,
-                  byteLength: result.originalByteLength,
-                  mimeType: parsed.mimeType,
-                },
-                final: {
-                  width: result.width,
-                  height: result.height,
-                  byteLength: result.finalByteLength,
-                  mimeType: result.mimeType,
-                },
-                originalPath,
-              }),
-            );
+            captions.push(buildCompressedImageCaption(result, parsed.mimeType, originalPath));
           }
           out.push({
             type: 'image_url',
@@ -429,7 +389,7 @@ export async function cropImageForModel(
   options: CropImageOptions = {},
 ): Promise<CropImageOutcome> {
   const startedAt = Date.now();
-  const maxEdge = options.maxEdge ?? resolveMaxImageEdgePx();
+  const maxEdge = options.maxEdge ?? MAX_IMAGE_EDGE_PX;
   const byteBudget = options.byteBudget ?? IMAGE_BYTE_BUDGET;
   const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
   const normalizedMime = normalizeImageMime(mimeType);
@@ -577,7 +537,34 @@ export function buildImageCompressionCaption(input: ImageCompressionCaptionInput
   return `<system>${sentences.join(' ')}</system>`;
 }
 
-const CAPTION_OPENING = '<system>Image compressed to fit model limits:';
+export type CompressedImageSizes = Pick<
+  CompressImageResult,
+  'width' | 'height' | 'originalWidth' | 'originalHeight' | 'originalByteLength' | 'finalByteLength' | 'mimeType'
+>;
+
+export function buildCompressedImageCaption(
+  result: CompressedImageSizes,
+  originalMimeType: string,
+  originalPath: string | null,
+): string {
+  return buildImageCompressionCaption({
+    original: {
+      width: result.originalWidth,
+      height: result.originalHeight,
+      byteLength: result.originalByteLength,
+      mimeType: originalMimeType,
+    },
+    final: {
+      width: result.width,
+      height: result.height,
+      byteLength: result.finalByteLength,
+      mimeType: result.mimeType,
+    },
+    originalPath,
+  });
+}
+
+export const IMAGE_COMPRESSION_CAPTION_OPENING = '<system>Image compressed to fit model limits:';
 
 const CAPTION_PATTERN = /<system>(Image compressed to fit model limits:[\s\S]*?)<\/system>/g;
 
@@ -587,7 +574,7 @@ export interface ImageCompressionCaptionExtraction {
 }
 
 export function extractImageCompressionCaptions(text: string): ImageCompressionCaptionExtraction {
-  if (!text.includes(CAPTION_OPENING)) return { captions: [], text };
+  if (!text.includes(IMAGE_COMPRESSION_CAPTION_OPENING)) return { captions: [], text };
   const captions: string[] = [];
   const remainder = text.replace(CAPTION_PATTERN, (_match, body: string) => {
     captions.push(body);

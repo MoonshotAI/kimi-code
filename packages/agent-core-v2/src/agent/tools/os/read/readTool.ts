@@ -51,6 +51,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 import { readMediaFileContent } from '#/agent/tools/read-media-file/readMediaFileTool';
 import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { mergedReadDescription, MERGED_READ_PARAMETERS } from './mergedDefinition';
 import readDescriptionTemplate from './read.md?raw';
 
@@ -246,6 +247,7 @@ export class ReadTool implements IReadTool {
     @IAgentScopeContext private readonly agent?: IAgentScopeContext,
     @ITelemetryService private readonly telemetry?: ITelemetryService,
     @IAgentReadMediaModeService private readonly readMediaMode?: IAgentReadMediaModeService,
+    @IImageLimitsService private readonly imageLimits?: IImageLimitsService,
   ) {}
 
   private mediaMerged(): boolean {
@@ -385,8 +387,9 @@ export class ReadTool implements IReadTool {
             output: `"${args.path}" is ${article} ${kind} file. The current model does not support ${kind} input (missing ${kind}_in capability), so this agent cannot view it. Only text files can be read.`,
           };
         }
-        if (merged && this.attachmentStore !== undefined) {
+        if (merged && this.attachmentStore !== undefined && this.imageLimits !== undefined) {
           return await readMediaFileContent(args, source, this.attachmentStore, {
+            imageLimits: this.imageLimits,
             telemetry: this.telemetry,
             signal,
           });

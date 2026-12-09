@@ -80,6 +80,7 @@ export {
   buildImageCompressionCaption,
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_EDGE_PX,
 } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 export {
@@ -96,6 +97,7 @@ export type {
   CompressBase64Result,
   ImageCompressionCaptionInput,
   ImageCompressionTelemetry,
+  ImageLimitsReader,
 } from '#/image';
 
 export { BETA_MASTER_CONFIG_KEY, EXPERIMENTAL_PROFILES, MASTER_ENV } from '#/flag';

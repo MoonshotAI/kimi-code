@@ -1,4 +1,5 @@
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
+import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
 import {
@@ -117,7 +118,7 @@ export async function startDesktopServer(
     }
     dialogCleanup = registerBrowserDialogCleanup(handle.core, forgetSessionBrowserDialogs);
     if (browserTestToken !== undefined) {
-      browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken);
+      browserTestEndpoint = await startBrowserTestEndpoint(browserHost, browserTestToken, handle.core.accessor.get(IImageLimitsService));
       log.info(`[kimi-desktop] Browser test endpoint listening on ${browserTestEndpoint.url}`);
     }
     telemetry = await wireDesktopTelemetry(handle.core, { deviceId: host.deviceId });

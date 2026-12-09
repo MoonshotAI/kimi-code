@@ -5,7 +5,7 @@ import type { ModelCapability, LlmFiles } from '@moonshot-ai/core/llm/request';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { Jimp } from 'jimp';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
@@ -23,12 +23,11 @@ import {
 } from '#/agent/tools/read-media-file/read-media-file';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
 import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
-import {
-  MAX_IMAGE_DECODE_BYTES,
-  setConfiguredReadImageByteBudget,
-} from '#/agent/media/image-compress';
+import { MAX_IMAGE_DECODE_BYTES } from '#/agent/media/image-compress';
+import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import { createVideoUploader, registerMediaTools } from '#/agent/media/registerMediaTools';
 import { AgentMediaToolsRegistrar } from '#/agent/media/mediaToolsRegistrar';
+import { stubImageLimits } from '../stubs';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { AgentMediaResolverService } from '#/agent/media/mediaResolverService';
@@ -60,10 +59,6 @@ const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs:
 
 const PNG_WIDTH = 1920;
 const PNG_HEIGHT = 1080;
-
-afterEach(() => {
-  setConfiguredReadImageByteBudget(undefined);
-});
 
 function pngBuffer(width = PNG_WIDTH, height = PNG_HEIGHT): Buffer {
   const buf = Buffer.alloc(24);
@@ -218,11 +213,13 @@ function makeTool(
   files: Record<string, FakeFile>,
   telemetry?: ITelemetryService,
   attachmentStore: ISessionMediaStore = testMediaStore(),
+  imageLimits: IImageLimitsService = stubImageLimits(),
 ): ReadMediaFileTool {
   return new ReadMediaFileTool(
     environmentFor(createTestFs(files)),
     WORKSPACE,
     attachmentStore,
+    imageLimits,
     telemetry,
   );
 }
@@ -418,7 +415,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
 
     const result = await execute(tool, { path: '/workspace/huge.png' });
 
@@ -435,11 +432,15 @@ describe('ReadMediaFileTool', () => {
   });
 
   it('does not treat the decode allocation cap as a hard limit when the configured delivery budget accepts the file', async () => {
-    setConfiguredReadImageByteBudget(70 * 1024 * 1024);
     const fs = createTestFs({
       '/workspace/large.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
+    const tool = new ReadMediaFileTool(
+      environmentFor(fs),
+      WORKSPACE,
+      testMediaStore(),
+      stubImageLimits({ readByteBudget: 70 * 1024 * 1024 }),
+    );
 
     const result = await execute(tool, { path: '/workspace/large.png' });
 
@@ -452,7 +453,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -546,11 +547,15 @@ describe('ReadMediaFileTool', () => {
   });
 
   it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
-    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const store = testMediaStore();
     const result = await execute(
-      makeTool({ '/workspace/huge.png': { data } }, undefined, store),
+      makeTool(
+        { '/workspace/huge.png': { data } },
+        undefined,
+        store,
+        stubImageLimits({ readByteBudget: 8 * 1024 * 1024 }),
+      ),
       { path: '/workspace/huge.png', full_resolution: true },
     );
 
@@ -561,7 +566,7 @@ describe('ReadMediaFileTool', () => {
   it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -582,7 +587,7 @@ describe('ReadMediaFileTool', () => {
     const fs = createTestFs({
       '/workspace/huge.png': { data: pngBuffer(), size: MAX_IMAGE_DECODE_BYTES + 1 },
     });
-    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
+    const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore(), stubImageLimits());
 
     const result = await execute(tool, {
       path: '/workspace/huge.png',
@@ -897,6 +902,7 @@ describe('registerMediaTools', () => {
       environment: environmentFor(fs, env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
+      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     disposable.dispose();
@@ -909,6 +915,7 @@ describe('registerMediaTools', () => {
       environment: environmentFor(createTestFs({ '/workspace/clip.mp4': { data: mp4Buffer() } }), env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
+      imageLimits: stubImageLimits(),
     });
     const result = await execute(registry.resolve('ReadMediaFile') as ReadMediaFileTool, { path: '/workspace/clip.mp4' });
     expect(result.isError).not.toBe(true);
@@ -921,6 +928,7 @@ describe('registerMediaTools', () => {
       environment: environmentFor(fs, env),
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
+      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
     expect(() => disposable.dispose()).not.toThrow();
@@ -933,6 +941,7 @@ describe('registerMediaTools', () => {
       environment: { ...availableEnvironment, isAvailable: () => false },
       workspace: WORKSPACE,
       attachmentStore: testMediaStore(),
+      imageLimits: stubImageLimits(),
     });
     expect(registry.resolve('ReadMediaFile')).toBeInstanceOf(ReadMediaFileTool);
   });
@@ -992,6 +1001,7 @@ describe('AgentMediaToolsRegistrar', () => {
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
       { _serviceBrand: undefined, merged: () => false },
+      stubImageLimits(),
       stubFlag(),
       undefined,
     );

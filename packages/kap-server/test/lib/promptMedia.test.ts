@@ -2,7 +2,7 @@ import { Readable } from 'node:stream';
 
 import { describe, expect, it } from 'vitest';
 
-import type { FileMeta, GetResult, IFileService } from '@moonshot-ai/agent-core-v2';
+import { MAX_IMAGE_EDGE_PX, type FileMeta, type GetResult, type IFileService } from '@moonshot-ai/agent-core-v2';
 import type { IHostFileSystem } from '@moonshot-ai/agent-core-v2/os/interface/hostFileSystem';
 import type { EnvironmentPath } from '@moonshot-ai/agent-core-v2/environment/environment';
 
@@ -121,7 +121,7 @@ describe('resolvePromptMediaFiles with an environment attachments target', () =>
       ],
       store,
       '/cache',
-      { resolveAttachmentsTarget: async () => targetFor(fake.fs) },
+      { maxImageEdgePx: MAX_IMAGE_EDGE_PX, resolveAttachmentsTarget: async () => targetFor(fake.fs) },
     );
     expect(result.attachments).toHaveLength(1);
     const target = result.attachments[0]!.path;
@@ -149,7 +149,7 @@ describe('resolvePromptMediaFiles with an environment attachments target', () =>
         ],
         store,
         '/cache',
-        { resolveAttachmentsTarget: async () => targetFor(fake.fs) },
+        { maxImageEdgePx: MAX_IMAGE_EDGE_PX, resolveAttachmentsTarget: async () => targetFor(fake.fs) },
       ),
     ).rejects.toThrow('no such file: f_missing');
     expect(fake.removed).toEqual([]);

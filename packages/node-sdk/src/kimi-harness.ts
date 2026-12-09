@@ -1,6 +1,6 @@
 import { ErrorCodes, KimiError } from '#/errors';
 import type { BetaMasterSwitchState, ExperimentalFeatureState } from '#/flag';
-import type { ImageLimits } from '#/image';
+import type { ImageLimitsReader } from '#/image';
 import { withTelemetryContext } from '#/telemetry';
 
 import { capabilityRpc, Session } from '#/session';
@@ -92,7 +92,7 @@ export interface KimiHarnessEnvironmentOptions {
   readonly sessionStartedDynamicProperties?: (session: {
     sessionId: string;
   }) => TelemetryProperties | Promise<TelemetryProperties>;
-  readonly imageLimits?: ImageLimits | undefined;
+  readonly imageLimits?: ImageLimitsReader | undefined;
 }
 
 /** @deprecated Use {@link KimiHarnessEnvironmentOptions}. */
@@ -119,7 +119,7 @@ export class KimiHarness {
    * Ingestion-side [image] limits owned by this harness's core; undefined for
    * daemon-client hosts, where the env var / built-in defaults apply.
    */
-  readonly imageLimits: ImageLimits | undefined;
+  readonly imageLimits: ImageLimitsReader | undefined;
 
   constructor(
     private readonly rpc: SDKRpcClientBase,

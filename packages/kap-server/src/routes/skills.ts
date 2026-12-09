@@ -17,6 +17,7 @@ import {
   ISessionMediaStore,
   ISessionSkillCatalog,
   ISkillDiscovery,
+  IImageLimitsService,
   ITelemetryService,
   IProjectService,
   InMemorySkillCatalog,
@@ -335,6 +336,7 @@ export async function runSkillActivation(
             core.accessor.get(IBootstrapService).cacheDir,
             {
               telemetry,
+              maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),

@@ -28,6 +28,8 @@ export interface CompressImageOptions {
   readonly telemetry?: ImageCompressionTelemetry;
 }
 
+export type ImageLimitsReader = Pick<ImageLimits, 'maxEdgePx' | 'readByteBudget'>;
+
 export class ImageLimits {
   constructor(
     private readonly env: Readonly<Record<string, string | undefined>> = process.env,
