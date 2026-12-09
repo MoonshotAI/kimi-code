@@ -24,6 +24,19 @@ export interface RunCodeInput {
   timeout_ms: number;
 }
 
+export interface CodeToolCallRequest {
+  readonly callId: string;
+  readonly name: string;
+  readonly args: unknown;
+  readonly signal: AbortSignal;
+}
+
+export interface CodeToolCallResult {
+  readonly ok: boolean;
+  readonly output?: string;
+  readonly error?: string;
+}
+
 export interface CodeRunOutcome {
   readonly logs: readonly string[];
 

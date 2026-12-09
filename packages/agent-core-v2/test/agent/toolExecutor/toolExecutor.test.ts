@@ -82,6 +82,7 @@ import { registerStateServices } from '../../state/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ReadTool } from '#/agent/tools/os/read/readTool';
+import { RunCodeTool } from '#/features/codeRuntime/runCodeTool';
 
 import { systemHostTimers } from '../../helpers/hostTimers';
 
@@ -552,6 +553,85 @@ describe('AgentToolExecutorService', () => {
       calls: ['call_trailing_comma'],
       results: ['call_trailing_comma'],
     });
+  });
+
+  it('repairs lossless stringified tool arguments through preflight and execution', async () => {
+    const tool = new TestTool('strict', {
+      parameters: {
+        type: 'object',
+        properties: {
+          count: { type: 'integer' },
+          tags: { type: 'array', items: { type: 'string' } },
+          enabled: { type: 'boolean' },
+        },
+        required: ['count', 'tags', 'enabled'],
+        additionalProperties: false,
+      },
+    });
+    registry.register(tool);
+
+    const results = await execute([
+      toolCall('call_repaired', 'strict', {
+        count: '5',
+        tags: '["x","y"]',
+        enabled: 'true',
+      }),
+    ]);
+
+    expect(results).toEqual([expect.objectContaining({ isError: undefined })]);
+    expect(tool.calls).toHaveLength(1);
+    expect(tool.calls[0]?.args).toEqual({
+      count: 5,
+      tags: ['x', 'y'],
+      enabled: true,
+    });
+  });
+
+  it('executes child tools from run_code through AgentToolExecutorService with lossless repair', async () => {
+    const childTool = new TestTool('strict', {
+      parameters: {
+        type: 'object',
+        properties: {
+          count: { type: 'integer' },
+          tags: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['count', 'tags'],
+        additionalProperties: false,
+      },
+      execute: (ctx, args) => Promise.resolve({ output: JSON.stringify({ callId: ctx.toolCallId, args }) }),
+    });
+    registry.register(childTool);
+    const configStub = {
+      _serviceBrand: undefined,
+      get: () => undefined,
+    } as unknown as IConfigService;
+    registry.register(new RunCodeTool(configStub, ix) as unknown as ExecutableTool);
+
+    const results = await execute([
+      toolCall('call_ptc', 'run_code', {
+        code: `
+          const res = await tools.strict({ count: '7', tags: '["p","q"]' });
+          let blocked = '';
+          try {
+            await tools.run_code({ code: 'return 1' });
+          } catch (err) {
+            blocked = err.message;
+          }
+          return { child: JSON.parse(res), blocked };
+        `,
+        timeout_ms: 30_000,
+      }),
+    ]);
+
+    expect(results).toEqual([
+      expect.objectContaining({
+        isError: false,
+        output: expect.stringContaining('"count":7'),
+      }),
+    ]);
+    expect(results[0]?.output).toContain('recursive run_code calls are not allowed');
+    expect(childTool.calls).toHaveLength(1);
+    expect(childTool.calls[0]?.args).toEqual({ count: 7, tags: ['p', 'q'] });
   });
 
   it("preserves an unknown tool's valid args in the tool.call.started event", async () => {

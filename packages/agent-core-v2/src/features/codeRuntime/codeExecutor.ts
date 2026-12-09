@@ -1,6 +1,10 @@
 import type { IHostTimers } from '#/os/interface/hostTimers';
 
-import type { CodeRunOutcome } from './codeRuntime';
+import type {
+  CodeRunOutcome,
+  CodeToolCallRequest,
+  CodeToolCallResult,
+} from './codeRuntime';
 import { CODE_SHIM_SOURCE, CODE_SHIM_SUBCOMMAND } from './codeShimSource';
 import { MEMORY_CAP_BYTES, MemoryCapUnavailableError, createMemoryGuard, type MemoryGuard } from './memoryGuard';
 
@@ -16,6 +20,8 @@ const SYSTEM_HOST_TIMERS: IHostTimers = {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 120_000;
 const DEFAULT_MAX_OUTPUT_CHARS = 100_000;
+const DEFAULT_MAX_TOOL_CALLS = 50;
+const MAX_TOOL_CALL_PAYLOAD_CHARS = 256 * 1024;
 const STDERR_CAPTURE_CHARS = 4_096;
 const RAW_OUTPUT_CEILING_CHARS = DEFAULT_MAX_OUTPUT_CHARS * 4;
 const IS_WINDOWS = process.platform === 'win32';
@@ -23,8 +29,10 @@ const IS_WINDOWS = process.platform === 'win32';
 export interface CodeRunOptions {
   readonly timeoutMs?: number;
   readonly maxOutputChars?: number;
+  readonly maxToolCalls?: number;
   readonly signal?: AbortSignal;
   readonly timers?: IHostTimers;
+  readonly onToolCall?: (request: CodeToolCallRequest) => Promise<CodeToolCallResult>;
 }
 
 interface ShimError {
@@ -182,6 +190,10 @@ export async function runCodeInSubprocess(
     let settled = false;
     let rawChars = 0;
     let rawLimitHit = false;
+    let toolCallCount = 0;
+    const maxToolCalls = options.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
+    const rpcController = new AbortController();
+    let stdinQueue: Promise<unknown> = Promise.resolve();
     const timer = hostTimers.setTimeout(() => {
       settle({
         logs: [...logs],
@@ -189,9 +201,24 @@ export async function runCodeInSubprocess(
       });
     }, timeoutMs);
 
+    const writeStdinLine = (payload: unknown): Promise<unknown> => {
+      const serialized = `${JSON.stringify(payload)}\n`;
+      stdinQueue = stdinQueue.then(
+        () => (settled ? 0 : Promise.resolve(proc.stdin.write(serialized))),
+        () => 0,
+      );
+      return stdinQueue;
+    };
+
     const cleanup = (): void => {
       hostTimers.clearTimeout(timer);
       options.signal?.removeEventListener('abort', onAbort);
+      rpcController.abort();
+      try {
+        void Promise.resolve(proc.stdin.end()).catch(() => 0);
+      } catch (endError) {
+        void endError;
+      }
       guard?.dispose();
       killChild();
     };
@@ -228,6 +255,45 @@ export async function runCodeInSubprocess(
       if (type === 'log') {
         const text = (message as { text?: unknown }).text;
         if (typeof text === 'string') logs.push(text);
+        return;
+      }
+      if (type === 'tool-call') {
+        const id = (message as { id?: unknown }).id;
+        const name = (message as { name?: unknown }).name;
+        const args = (message as { args?: unknown }).args;
+        if (typeof id !== 'string' || id.length === 0 || typeof name !== 'string' || name.length === 0) {
+          return;
+        }
+        const reply = (outcome: CodeToolCallResult): void => {
+          if (settled) return;
+          void writeStdinLine({ type: 'tool-result', id, ...outcome });
+        };
+        if (options.onToolCall === undefined) {
+          reply({ ok: false, error: 'tool bridge is not enabled' });
+          return;
+        }
+        if (name === 'run_code') {
+          reply({ ok: false, error: 'recursive run_code calls are not allowed' });
+          return;
+        }
+        toolCallCount += 1;
+        if (toolCallCount > maxToolCalls) {
+          reply({ ok: false, error: `program exceeded maximum of ${maxToolCalls} tool calls` });
+          return;
+        }
+        const encodedArgs = safeArgsSize(args);
+        if (encodedArgs > MAX_TOOL_CALL_PAYLOAD_CHARS) {
+          reply({ ok: false, error: 'tool call arguments exceed payload limit' });
+          return;
+        }
+        void options
+          .onToolCall({ callId: id, name, args, signal: rpcController.signal })
+          .then(reply, (error: unknown) => {
+            reply({
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
         return;
       }
       if (type === 'done') {
@@ -298,14 +364,25 @@ export async function runCodeInSubprocess(
       return;
     }
 
-    try {
-      void Promise.resolve(
-        proc.stdin.write(JSON.stringify({ code, maxOutputChars, timeoutMs })),
-      )
+    const initialWrite = writeStdinLine({
+      code,
+      maxOutputChars,
+      timeoutMs,
+      toolBridge: options.onToolCall !== undefined,
+    });
+    if (options.onToolCall === undefined) {
+      void initialWrite
         .then(() => proc.stdin.end())
         .catch(() => {});
-    } catch {
-      killChild();
     }
   });
+}
+
+function safeArgsSize(args: unknown): number {
+  if (args === undefined) return 0;
+  try {
+    return JSON.stringify(args).length;
+  } catch {
+    return Number.POSITIVE_INFINITY;
+  }
 }

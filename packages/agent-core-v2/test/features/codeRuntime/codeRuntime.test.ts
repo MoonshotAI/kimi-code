@@ -4,7 +4,10 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import type { IInstantiationService } from '#/_base/di/instantiation';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { IConfigService } from '#/app/config/config';
+import type { RunnableToolExecution, ToolExecution } from '#/tool/toolContract';
 import { classifyCodeExit, runCodeInSubprocess } from '#/features/codeRuntime/codeExecutor';
 import { createWindowsGuard, MEMORY_CAP_BYTES, type Win32Kernel32 } from '#/features/codeRuntime/memoryGuard';
 import { RunCodeTool } from '#/features/codeRuntime/runCodeTool';
@@ -357,4 +360,167 @@ describe('RunCodeTool', () => {
     expect(result.output).toContain('error (exception)');
     expect(result.output).toContain('nope');
   });
+
+  it('routes child tools.* calls through IAgentToolExecutorService', async () => {
+    const dispatched: Array<{ name: string; arguments: string; turnId: number }> = [];
+    const fakeExecutor = {
+      async *execute(
+        calls: readonly { id: string; name: string; arguments: string }[],
+        options: { turnId: number },
+      ) {
+        await Promise.resolve();
+        for (const call of calls) {
+          dispatched.push({
+            name: call.name,
+            arguments: call.arguments,
+            turnId: options.turnId,
+          });
+          const parsed = JSON.parse(call.arguments) as { path: string };
+          yield {
+            toolCallId: call.id,
+            toolName: call.name,
+            result: {
+              output: `contents:${parsed.path}`,
+              isError: false,
+            },
+            durationMs: 1,
+          };
+        }
+      },
+    } as unknown as IAgentToolExecutorService;
+    const fakeInstantiation = makeInstantiationWithExecutor(fakeExecutor);
+
+    const tool = new RunCodeTool(configStub, fakeInstantiation);
+    const execution = asRunnableExecution(
+      tool.resolveExecution({
+        code: `
+          const [a, b] = await Promise.all([
+            tools.read_file({ path: 'a.txt' }),
+            tools.read_file({ path: 'b.txt' }),
+          ]);
+          return { combined: a + '|' + b };
+        `,
+        timeout_ms: 30_000,
+      }),
+    );
+    const result = await execution.execute({
+      toolCallId: 't3',
+      turnId: 7,
+      signal: new AbortController().signal,
+    } as Parameters<typeof execution.execute>[0]);
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain('value: {"combined":"contents:a.txt|contents:b.txt"}');
+    expect(dispatched).toEqual([
+      { name: 'read_file', arguments: '{"path":"a.txt"}', turnId: 7 },
+      { name: 'read_file', arguments: '{"path":"b.txt"}', turnId: 7 },
+    ]);
+  });
 });
+
+describe('runCodeInSubprocess programmatic tools bridge', () => {
+  it('supports sequential and parallel tools.* calls and catches tool errors', async () => {
+    const seen: string[] = [];
+    const outcome = await runCodeInSubprocess(
+      `
+      const first = await tools.lookup({ key: 'k1' });
+      const [second, third] = await Promise.all([
+        tools.lookup({ key: 'k2' }),
+        tools.lookup({ key: 'k3' }),
+      ]);
+      let caught = '';
+      try {
+        await tools.failing({ reason: 'bad-input' });
+      } catch (err) {
+        caught = err.toolName + ':' + err.message;
+      }
+      return { results: [first, second, third], caught, hasThen: typeof tools.then };
+      `,
+      {
+        onToolCall: ({ name, args }) => dispatchMockTool(seen, name, args),
+      },
+    );
+
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.value).toEqual({
+      results: ['val:k1', 'val:k2', 'val:k3'],
+      caught: 'failing:bad-input',
+      hasThen: 'undefined',
+    });
+    expect(seen).toEqual(['lookup', 'lookup', 'lookup', 'failing']);
+  });
+
+  it('rejects recursive run_code calls, standalone mode calls, and budget overflows', async () => {
+    const standalone = await runCodeInSubprocess(`
+      try {
+        await tools.lookup({});
+        return 'unexpected';
+      } catch (err) {
+        return err.message;
+      }
+    `);
+    expect(standalone.error).toBeUndefined();
+    expect(standalone.value).toContain('not enabled');
+
+    const guarded = await runCodeInSubprocess(
+      `
+      const events = [];
+      try {
+        await tools.run_code({ code: 'return 1' });
+      } catch (err) {
+        events.push(err.message);
+      }
+      events.push(await tools.step({ n: 1 }));
+      events.push(await tools.step({ n: 2 }));
+      try {
+        await tools.step({ n: 3 });
+      } catch (err) {
+        events.push(err.message);
+      }
+      return events;
+      `,
+      {
+        maxToolCalls: 2,
+        onToolCall: ({ args }) =>
+          Promise.resolve({
+            ok: true,
+            output: `ok:${String((args as { n: number }).n)}`,
+          }),
+      },
+    );
+    expect(guarded.error).toBeUndefined();
+    expect(guarded.value).toEqual([
+      'recursive run_code calls are not allowed',
+      'ok:1',
+      'ok:2',
+      'program exceeded maximum of 2 tool calls',
+    ]);
+  });
+});
+
+function makeInstantiationWithExecutor(
+  fakeExecutor: IAgentToolExecutorService,
+): IInstantiationService {
+  return {
+    invokeFunction: <R>(fn: (accessor: { get: <T>(id: unknown) => T }) => R) =>
+      fn({
+        get: <T>(id: unknown) => {
+          if (id === IAgentToolExecutorService) return fakeExecutor as T;
+          throw new Error(`unexpected service ${String(id)}`);
+        },
+      }),
+  } as unknown as IInstantiationService;
+}
+
+function asRunnableExecution(execution: ToolExecution): RunnableToolExecution {
+  if (!('execute' in execution)) throw new Error('expected a runnable execution');
+  return execution;
+}
+
+function dispatchMockTool(seen: string[], name: string, args: unknown) {
+  seen.push(name);
+  if (name === 'failing') {
+    return Promise.resolve({ ok: false, error: (args as { reason: string }).reason });
+  }
+  return Promise.resolve({ ok: true, output: `val:${(args as { key: string }).key}` });
+}

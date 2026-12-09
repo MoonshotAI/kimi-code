@@ -89,26 +89,162 @@ function classifyException(error) {
   return { type: 'done', error: { kind, message } };
 }
 
-function readStdinFully() {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    process.stdin.on('data', (chunk) => chunks.push(chunk));
-    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    process.stdin.on('error', reject);
+function makeToolsProxy(toolBridge, pendingCalls) {
+  let callCounter = 0;
+  return new Proxy({}, {
+    get(_target, prop) {
+      if (typeof prop === 'symbol' || prop === 'then' || prop === 'toJSON') {
+        return undefined;
+      }
+      const toolName = String(prop);
+      return (args) => {
+        if (!toolBridge) {
+          return Promise.reject(Object.assign(
+            new Error('tools bridge is not enabled in standalone code execution'),
+            { toolName },
+          ));
+        }
+        if (toolName === 'run_code') {
+          return Promise.reject(Object.assign(
+            new Error('recursive run_code calls are not allowed'),
+            { toolName },
+          ));
+        }
+        const id = 'ptc_' + String(++callCounter);
+        return new Promise((resolve, reject) => {
+          pendingCalls.set(id, { resolve, reject, toolName });
+          emit({ type: 'tool-call', id, name: toolName, args: args === undefined ? {} : args });
+        });
+      };
+    },
   });
 }
 
-async function runOnce(msg) {
+function createStdinLineReader() {
+  const queued = [];
+  const waiters = [];
+  let buffer = '';
+  let ended = false;
+  let failed = null;
+  let closed = false;
+
+  const pushLine = (line) => {
+    const trimmed = line.trim();
+    if (trimmed.length === 0) return;
+    if (waiters.length > 0) {
+      waiters.shift().resolve(trimmed);
+      return;
+    }
+    queued.push(trimmed);
+  };
+
+  const onData = (chunk) => {
+    buffer += chunk.toString('utf8');
+    let newline = buffer.indexOf('\n');
+    while (newline >= 0) {
+      pushLine(buffer.slice(0, newline));
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+    }
+  };
+
+  const onEnd = () => {
+    ended = true;
+    if (buffer.trim().length > 0) {
+      pushLine(buffer);
+      buffer = '';
+    }
+    while (waiters.length > 0) {
+      waiters.shift().resolve(null);
+    }
+  };
+
+  const onError = (error) => {
+    failed = error;
+    while (waiters.length > 0) {
+      waiters.shift().reject(error);
+    }
+  };
+
+  process.stdin.on('data', onData);
+  process.stdin.on('end', onEnd);
+  process.stdin.on('error', onError);
+
+  return {
+    nextLine() {
+      if (queued.length > 0) return Promise.resolve(queued.shift());
+      if (failed !== null) return Promise.reject(failed);
+      if (ended || closed) return Promise.resolve(null);
+      return new Promise((resolve, reject) => {
+        waiters.push({ resolve, reject });
+      });
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      process.stdin.off('data', onData);
+      process.stdin.off('end', onEnd);
+      process.stdin.off('error', onError);
+      try {
+        process.stdin.pause();
+      } catch (pauseError) {
+        void pauseError;
+      }
+      while (waiters.length > 0) {
+        waiters.shift().resolve(null);
+      }
+    },
+  };
+}
+
+async function pumpToolResults(reader, pendingCalls) {
+  for (;;) {
+    const line = await reader.nextLine();
+    if (line === null) break;
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (typeof message !== 'object' || message === null || message.type !== 'tool-result') {
+      continue;
+    }
+    const pending = pendingCalls.get(message.id);
+    if (!pending) continue;
+    pendingCalls.delete(message.id);
+    if (message.ok === true) {
+      pending.resolve(typeof message.output === 'string' ? message.output : '');
+    } else {
+      const errorText = typeof message.error === 'string' ? message.error : 'tool execution failed';
+      pending.reject(Object.assign(new Error(errorText), { toolName: pending.toolName, isError: true }));
+    }
+  }
+  for (const [id, pending] of pendingCalls) {
+    pendingCalls.delete(id);
+    pending.reject(Object.assign(new Error('tool bridge closed'), { toolName: pending.toolName }));
+  }
+}
+
+async function runOnce(msg, reader) {
   const logs = makeLogBuffer(msg.maxOutputChars, (text) => emit({ type: 'log', text }));
   const consoleShim = makeConsoleShim(logs);
+  const pendingCalls = new Map();
+  const toolsProxy = makeToolsProxy(msg.toolBridge === true, pendingCalls);
+  const pumpPromise = msg.toolBridge === true ? pumpToolResults(reader, pendingCalls) : undefined;
   let done;
   try {
     const AsyncFunction = (async () => {}).constructor;
-    const fn = new AsyncFunction('console', 'require', "'use strict';\n" + msg.code);
-    const value = await fn(consoleShim, require);
+    const fn = new AsyncFunction('console', 'require', 'tools', "'use strict';\n" + msg.code);
+    const value = await fn(consoleShim, require, toolsProxy);
     done = { type: 'done', ...prepareCompletion(value, logs.remaining()) };
   } catch (error) {
     done = classifyException(error);
+  } finally {
+    reader.close();
+    if (pumpPromise !== undefined) {
+      await pumpPromise.catch(() => {});
+    }
   }
   emit(done);
 }
@@ -121,12 +257,17 @@ async function main() {
       if (process.ppid !== initialPpid) process.exit(2);
     }, 2000).unref();
   }
-  const raw = await readStdinFully();
+  const reader = createStdinLineReader();
+  const raw = await reader.nextLine();
+  if (raw === null) {
+    emit({ type: 'done', error: { kind: 'worker-error', message: 'missing execution payload' } });
+    return;
+  }
   const msg = JSON.parse(raw);
   if (typeof msg.timeoutMs === 'number' && msg.timeoutMs > 0) {
     setTimeout(() => process.exit(2), msg.timeoutMs + 10_000).unref();
   }
-  await runOnce(msg);
+  await runOnce(msg, reader);
 }
 
 main().catch((error) => {
