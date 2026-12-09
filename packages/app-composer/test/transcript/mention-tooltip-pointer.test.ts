@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
+import { startMentionTooltip, type LinkCardMount } from '../../src/transcript/mentionTooltip';
 import { buildLinkPill, linkAttrsFromElement } from '../../src/features/link/pill';
 import { LINK_SITE_KINDS, type LinkAttrs } from '../../src/features/link/url';
 
@@ -123,60 +123,83 @@ describe('composer link tooltip', () => {
     }
   });
 
-  it('turns the hover card into an inline edit form for branded links inside the composer', async () => {
-    vi.useFakeTimers();
-    stop?.();
-    const tooltips: Array<{ target: HTMLElement; text: string; disposed: boolean }> = [];
-    stop = startMentionTooltip({
-      editLinkLabel: () => 'Edit link',
-      copyLinkLabel: () => 'Copy link',
-      removeLinkLabel: () => 'Remove link',
-      linkEditTextLabel: () => 'Text',
-      linkEditUrlLabel: () => 'URL',
-      attachTooltip: (target, text) => {
-        const entry = { target, text, disposed: false };
-        tooltips.push(entry);
-        return () => { entry.disposed = true; };
+  function linkCardHost(): { mounts: LinkCardMount[]; disposed: LinkCardMount[]; mountLinkCard: (mount: LinkCardMount) => () => void } {
+    const mounts: LinkCardMount[] = [];
+    const disposed: LinkCardMount[] = [];
+    return {
+      mounts,
+      disposed,
+      mountLinkCard: (mount) => {
+        mounts.push(mount);
+        const card = document.createElement('div');
+        card.className = 'link-card';
+        mount.container.append(card);
+        return () => { disposed.push(mount); };
       },
-    });
-    const editor = document.createElement('div');
-    editor.className = 'ProseMirror ProseMirror-focused';
-    const pill = buildLinkPill({ href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' });
-    editor.append(pill);
-    document.body.append(editor);
+    };
+  }
 
-    move(pill, 20, 20);
-    await vi.runOnlyPendingTimersAsync();
-    expect(document.querySelector('.mention-tip')?.classList.contains('mention-tip--card')).toBe(true);
-    const iconButtons = [...document.querySelectorAll<HTMLButtonElement>('.link-card .link-card-icon')];
-    expect(tooltips.map(({ target, text }) => [target, text])).toEqual([[iconButtons[0], 'Copy link'], [iconButtons[1], 'Remove link']]);
-    expect(document.querySelector('.mention-tip [title]')).toBeNull();
-    const editBtn = document.querySelector<HTMLButtonElement>('.link-card .link-card-edit');
-    expect(editBtn?.textContent).toBe('Edit link');
-    expect(editBtn?.hasAttribute('aria-label')).toBe(false);
-    editBtn!.click();
-    expect(tooltips.every((entry) => entry.disposed)).toBe(true);
-    expect(tooltips).toHaveLength(2);
-    expect(document.querySelector('.mention-tip [title]')).toBeNull();
-
-    const inputs = [...document.querySelectorAll<HTMLInputElement>('.mention-tip .link-edit-form .link-edit-input')];
-    expect(inputs.map((input) => input.value)).toEqual(['Kimi Chat', 'https://www.kimi.com/chat/abc']);
-    expect([...document.querySelectorAll('.link-edit-form .link-card-key')].map((el) => el.textContent)).toEqual(['Text', 'URL']);
-    expect(document.activeElement).toBe(inputs[0]);
-
-    move(document.body, 400, 400);
-    await vi.runOnlyPendingTimersAsync();
-    expect(document.querySelector('.mention-tip.positioned .link-edit-form')).not.toBeNull();
-  });
-
-  it('opens the inline form on Enter for a selected link pill without submitting the message', async () => {
+  function composerLink(attrs: LinkAttrs, selected = false): { editor: HTMLElement; pill: HTMLElement } {
     const editor = document.createElement('div');
     editor.className = 'ProseMirror ProseMirror-focused';
     editor.tabIndex = 0;
-    const pill = buildLinkPill({ href: 'https://github.com/example-org/example-repo/pull/5501', label: '#5501 Add link pills', kind: 'github' });
-    pill.classList.add('ProseMirror-selectednode');
+    const pill = buildLinkPill(attrs);
+    if (selected) pill.classList.add('ProseMirror-selectednode');
     editor.append(pill);
     document.body.append(editor);
+    return { editor, pill };
+  }
+
+  it('mounts the host link card for composer links and disposes it when the card hides', async () => {
+    vi.useFakeTimers();
+    const host = linkCardHost();
+    stop?.();
+    stop = startMentionTooltip({ mountLinkCard: host.mountLinkCard });
+    const attrs: LinkAttrs = { href: 'https://www.kimi.com/chat/abc', label: 'Kimi Chat', kind: 'kimi' };
+    const { pill } = composerLink(attrs);
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    expect(host.mounts).toHaveLength(1);
+    const [mount] = host.mounts;
+    expect(mount).toMatchObject({ attrs, editable: true, initialMode: 'view' });
+    const bubble = document.querySelector<HTMLElement>('.mention-tip')!;
+    expect(bubble.contains(mount!.container)).toBe(true);
+    expect(bubble.classList.contains('mention-tip--card')).toBe(true);
+    expect(bubble.getAttribute('role')).toBe('dialog');
+
+    mount!.close();
+    expect(bubble.classList.contains('positioned')).toBe(false);
+    expect(host.disposed).toEqual([mount]);
+  });
+
+  it('keeps the card pinned while the host card is editing', async () => {
+    vi.useFakeTimers();
+    const host = linkCardHost();
+    stop?.();
+    stop = startMentionTooltip({ mountLinkCard: host.mountLinkCard });
+    const { editor, pill } = composerLink({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
+
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    host.mounts[0]!.setEditing(true);
+    move(document.body, 400, 400);
+    await vi.runOnlyPendingTimersAsync();
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
+
+    window.dispatchEvent(new Event('resize'));
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
+    host.mounts[0]!.close();
+    expect(document.querySelector('.mention-tip.positioned')).toBeNull();
+    expect(document.activeElement).toBe(editor);
+  });
+
+  it('opens the card in edit mode on Enter for a selected link pill without submitting the message', () => {
+    const host = linkCardHost();
+    stop?.();
+    stop = startMentionTooltip({ mountLinkCard: host.mountLinkCard });
+    const attrs: LinkAttrs = { href: 'https://github.com/example-org/example-repo/pull/5501', label: '#5501 Add link pills', kind: 'github' };
+    const { editor } = composerLink(attrs, true);
     const composerEnter = vi.fn();
     editor.addEventListener('keydown', composerEnter);
 
@@ -184,48 +207,39 @@ describe('composer link tooltip', () => {
     editor.dispatchEvent(enter);
     expect(enter.defaultPrevented).toBe(true);
     expect(composerEnter).not.toHaveBeenCalled();
-    const inputs = [...document.querySelectorAll<HTMLInputElement>('.mention-tip.positioned .link-edit-input')];
-    expect(inputs.map((input) => input.value)).toEqual(['#5501 Add link pills', 'https://github.com/example-org/example-repo/pull/5501']);
+    expect(host.mounts.at(-1)).toMatchObject({ attrs, editable: true, initialMode: 'edit' });
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
   });
 
-  it('guards the inline form against invalid URLs and IME keys, and cancels on Escape', () => {
-    const editor = document.createElement('div');
-    editor.className = 'ProseMirror ProseMirror-focused';
-    editor.tabIndex = 0;
-    const pill = buildLinkPill({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
-    pill.classList.add('ProseMirror-selectednode');
-    editor.append(pill);
-    document.body.append(editor);
-    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-
-    const [, urlInput] = [...document.querySelectorAll<HTMLInputElement>('.link-edit-input')];
-    const confirm = document.querySelector<HTMLButtonElement>('.link-edit-save')!;
-    const error = document.querySelector<HTMLElement>('.link-edit-error')!;
-    expect(confirm.disabled).toBe(false);
-    expect(error.hidden).toBe(true);
-    urlInput!.value = 'not a url';
-    urlInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    expect(confirm.disabled).toBe(true);
-    expect(error.hidden).toBe(false);
-    expect(urlInput!.hasAttribute('aria-invalid')).toBe(true);
-
-    urlInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, isComposing: true }));
-    expect(document.querySelector('.mention-tip.positioned .link-edit-form')).not.toBeNull();
-    urlInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    expect(document.querySelector('.mention-tip.positioned')).toBeNull();
-    expect(document.activeElement).toBe(editor);
-  });
-
-  it('hides edit and remove actions for links rendered in sent messages', async () => {
+  it('leaves Escape inside an editing card to the card itself', async () => {
     vi.useFakeTimers();
+    const host = linkCardHost();
+    stop?.();
+    stop = startMentionTooltip({ mountLinkCard: host.mountLinkCard });
+    const { pill } = composerLink({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
+    move(pill, 20, 20);
+    await vi.runOnlyPendingTimersAsync();
+    const input = document.createElement('input');
+    host.mounts[0]!.container.append(input);
+    host.mounts[0]!.setEditing(true);
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    input.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+    expect(document.querySelector('.mention-tip.positioned')).not.toBeNull();
+  });
+
+  it('mounts a read-only card for links rendered in sent messages', async () => {
+    vi.useFakeTimers();
+    const host = linkCardHost();
+    stop?.();
+    stop = startMentionTooltip({ mountLinkCard: host.mountLinkCard });
     const pill = buildLinkPill({ href: 'https://example.com/docs', label: 'Docs', kind: 'web' });
     document.body.append(pill);
 
     move(pill, 20, 20);
     await vi.runOnlyPendingTimersAsync();
-    expect(document.querySelector('.link-card')).not.toBeNull();
-    expect(document.querySelector('.link-card-edit')).toBeNull();
-    expect(document.querySelectorAll('.link-card-icon')).toHaveLength(1);
+    expect(host.mounts[0]).toMatchObject({ editable: false, initialMode: 'view' });
   });
 });
 

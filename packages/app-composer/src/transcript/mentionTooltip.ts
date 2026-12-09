@@ -6,8 +6,7 @@ import { attachmentIconSvg, attachmentKindIconSvg } from '../features/attachment
 import { truncateMentionName } from '../features/mention/pill';
 import { dismissComposerNodeSelection, updateComposerLink, updateComposerPastedText, watchAttachmentEntries, watchComposerSelections } from '../runtime/editorRegistry';
 import { linkAttrsFromElement } from '../features/link/pill';
-import { parseEditedLink } from '../features/link/edit';
-import { parseHttpUrl, type LinkAttrs } from '../features/link/url';
+import type { LinkAttrs } from '../features/link/url';
 import { copyTextToClipboard, ensurePointerTracking, isSyntheticPointerMove, lastPointerPosition } from '@moonshot-ai/app-core/lib';
 import { getAttachmentTooltipResolver, type AttachmentTooltipInfo } from '../features/attachment/tooltipResolver';
 import {
@@ -50,6 +49,17 @@ export interface AttachmentOpenTarget {
   sessionId?: string;
 }
 
+export interface LinkCardMount {
+  container: HTMLElement;
+  attrs: LinkAttrs;
+  editable: boolean;
+  initialMode: 'view' | 'edit';
+  setEditing: (editing: boolean) => void;
+  save: (next: LinkAttrs) => void;
+  remove: () => void;
+  close: () => void;
+}
+
 export interface MentionTooltipHost {
   resolveSkill?: (name: string, path?: string) => MentionTooltipSkillInfo | null | undefined;
   openPath?: (target: { path: string }) => void;
@@ -62,17 +72,7 @@ export interface MentionTooltipHost {
   mediaPreviewStateLabel?: (state: 'loading' | 'uploading' | 'unavailable') => string;
   mediaUploadStateLabel?: (kind: 'uploading' | 'uploaded' | 'failed') => string;
   copyQuoteLabel?: () => string;
-  linkTextLabel?: () => string;
-  linkUrlLabel?: () => string;
-  editLinkLabel?: () => string;
-  copyLinkLabel?: () => string;
-  removeLinkLabel?: () => string;
-  linkEditTextLabel?: () => string;
-  linkEditUrlLabel?: () => string;
-  linkEditSaveLabel?: () => string;
-  linkEditCancelLabel?: () => string;
-  linkEditInvalidUrlLabel?: () => string;
-  attachTooltip?: (target: HTMLElement, text: string) => () => void;
+  mountLinkCard?: (mount: LinkCardMount) => () => void;
   viewPastedTextLabel?: () => string;
   openPastedText?: (text: string, save?: (text: string) => void) => void;
   pastedTextStats?: (lineCount: number, charCount: number) => string;
@@ -102,7 +102,6 @@ const HIDE_GRACE = tokenPx('--duration-fast', 120);
 const HOVER_SLOP = tokenPx('--space-1', 4);
 const COPY_FEEDBACK_MS = tokenPx('--duration-flash', 1000);
 const PROBE_CACHE_TTL = 30_000;
-const COMPOSITION_END_GUARD_MS = 100;
 
 function buildPathText(path: string): HTMLElement {
   const text = document.createElement('div');
@@ -452,178 +451,6 @@ export function buildPastedTextTooltip(
   return card;
 }
 
-type AttachTooltip = (target: HTMLElement, text: string) => void;
-
-function buildLinkCardIconButton(label: string, icon: string, tooltip: AttachTooltip | undefined, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
-  const button = buildLinkCardButton('link-card-icon', run);
-  button.setAttribute('aria-label', label);
-  button.innerHTML = icon;
-  tooltip?.(button, label);
-  return button;
-}
-
-function tooltipWhenTruncated(target: HTMLElement, text: string, tooltip: AttachTooltip | undefined): void {
-  if (tooltip === undefined) return;
-  target.addEventListener('pointerenter', () => {
-    if (target.scrollWidth > target.clientWidth) tooltip(target, text);
-  }, { once: true });
-}
-
-function buildLinkCardButton(className: string, run: (button: HTMLButtonElement) => void): HTMLButtonElement {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = className;
-  button.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    run(button);
-  });
-  return button;
-}
-
-export function buildLinkCard(
-  attrs: LinkAttrs,
-  opts: {
-    textLabel?: string;
-    urlLabel?: string;
-    editLabel?: string;
-    copyLabel?: string;
-    removeLabel?: string;
-    tooltip?: AttachTooltip;
-    onEdit?: () => void;
-    onRemove?: () => void;
-  } = {},
-): HTMLElement {
-  const card = document.createElement('div');
-  card.className = 'link-card';
-  const rows = document.createElement('div');
-  rows.className = 'link-card-rows';
-  const textKey = document.createElement('span');
-  textKey.className = 'link-card-key';
-  textKey.textContent = opts.textLabel ?? 'Text:';
-  const textValue = document.createElement('span');
-  textValue.className = 'link-card-value';
-  textValue.textContent = attrs.label;
-  tooltipWhenTruncated(textValue, attrs.label, opts.tooltip);
-  const urlKey = document.createElement('span');
-  urlKey.className = 'link-card-key';
-  urlKey.textContent = opts.urlLabel ?? 'URL:';
-  const urlValue = buildLinkCardButton('link-card-value link-card-url', () => {
-    window.open(attrs.href, '_blank', 'noopener');
-  });
-  urlValue.textContent = attrs.href;
-  tooltipWhenTruncated(urlValue, attrs.href, opts.tooltip);
-  rows.append(textKey, textValue, urlKey, urlValue);
-  card.append(rows);
-
-  const actions = document.createElement('div');
-  actions.className = 'link-card-actions';
-  const copyIcon = iconSvg('copy', 'sm');
-  const copy = buildLinkCardIconButton(opts.copyLabel ?? 'Copy link', copyIcon, opts.tooltip, (button) => {
-    void (async () => {
-      if (!(await copyTextToClipboard(attrs.href))) return;
-      button.innerHTML = iconSvg('check', 'sm');
-      window.setTimeout(() => {
-        button.innerHTML = copyIcon;
-      }, COPY_FEEDBACK_MS());
-    })();
-  });
-  actions.append(copy);
-  if (opts.onRemove !== undefined) {
-    const onRemove = opts.onRemove;
-    actions.append(buildLinkCardIconButton(opts.removeLabel ?? 'Remove link', iconSvg('close', 'sm'), opts.tooltip, () => onRemove()));
-  }
-  if (opts.onEdit !== undefined) {
-    const onEdit = opts.onEdit;
-    const edit = buildLinkCardButton('link-card-edit', () => onEdit());
-    edit.textContent = opts.editLabel ?? 'Edit link';
-    actions.append(edit);
-  }
-  card.append(actions);
-  return card;
-}
-
-let linkEditFieldId = 0;
-
-export function buildLinkEditForm(
-  attrs: LinkAttrs,
-  opts: {
-    textLabel?: string;
-    urlLabel?: string;
-    saveLabel?: string;
-    cancelLabel?: string;
-    invalidUrlLabel?: string;
-    isImeKey: (event: KeyboardEvent) => boolean;
-    onSave: (next: LinkAttrs) => void;
-    onCancel: () => void;
-  },
-): { root: HTMLElement; focus: () => void } {
-  const root = document.createElement('div');
-  root.className = 'link-card link-edit-form';
-  const rows = document.createElement('div');
-  rows.className = 'link-card-rows';
-  const field = (label: string, value: string, type: 'text' | 'url'): HTMLInputElement => {
-    const input = document.createElement('input');
-    input.id = `link-edit-field-${++linkEditFieldId}`;
-    input.className = 'link-edit-input';
-    input.type = type;
-    input.value = value;
-    input.autocomplete = 'off';
-    input.spellcheck = false;
-    const key = document.createElement('label');
-    key.className = 'link-card-key';
-    key.htmlFor = input.id;
-    key.textContent = label;
-    rows.append(key, input);
-    return input;
-  };
-  const labelInput = field(opts.textLabel ?? 'Text', attrs.label, 'text');
-  const urlInput = field(opts.urlLabel ?? 'URL', attrs.href, 'url');
-  const error = document.createElement('div');
-  error.className = 'link-edit-error';
-  error.textContent = opts.invalidUrlLabel ?? 'Enter a valid http(s) URL';
-  error.hidden = true;
-  rows.append(error);
-  root.append(rows);
-
-  const actions = document.createElement('div');
-  actions.className = 'link-card-actions';
-  const cancel = buildLinkCardButton('link-card-edit', () => opts.onCancel());
-  cancel.textContent = opts.cancelLabel ?? 'Cancel';
-  const parsed = (): LinkAttrs | null => parseEditedLink(urlInput.value, labelInput.value);
-  const save = (): void => {
-    const next = parsed();
-    if (next !== null) opts.onSave({ ...next, customLabel: next.label !== attrs.label ? true : undefined });
-  };
-  const confirm = buildLinkCardButton('link-card-edit link-edit-save', save);
-  confirm.textContent = opts.saveLabel ?? 'Save';
-  actions.append(cancel, confirm);
-  root.append(actions);
-
-  const sync = (): void => {
-    const url = urlInput.value.trim();
-    const invalid = url !== '' && parseHttpUrl(url) === null;
-    urlInput.toggleAttribute('aria-invalid', invalid);
-    error.hidden = !invalid;
-    confirm.disabled = parsed() === null;
-  };
-  labelInput.addEventListener('input', sync);
-  urlInput.addEventListener('input', sync);
-  root.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return;
-    event.preventDefault();
-    if (!opts.isImeKey(event)) save();
-  });
-  sync();
-  return {
-    root,
-    focus: () => {
-      labelInput.focus();
-      labelInput.select();
-    },
-  };
-}
-
 export function buildMentionSkillTooltip(
   skill: MentionTooltipSkillInfo,
   opts: { openLabel?: string; onOpen?: (path: string) => void } = {},
@@ -692,9 +519,8 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   let pinnedBySelection = false;
   let pinnedByClick = false;
   let linkEditing = false;
-  let bubbleComposing = false;
-  let bubbleCompositionEndedAt = 0;
-  const contentTooltipDisposers: Array<() => void> = [];
+  let pendingLinkEdit = false;
+  let disposeContent: (() => void) | null = null;
   const probeCache = new Map<string, number>();
   const probeInflight = new Map<string, Promise<boolean>>();
 
@@ -760,16 +586,51 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     pill.classList.add('mention-inert');
   }
 
-  function attachContentTooltip(target: HTMLElement, text: string): void {
-    if (host.attachTooltip !== undefined) contentTooltipDisposers.push(host.attachTooltip(target, text));
+  function releaseContent(): void {
+    const dispose = disposeContent;
+    disposeContent = null;
+    linkEditing = false;
+    dispose?.();
   }
 
-  function disposeContentTooltips(): void {
-    for (const dispose of contentTooltipDisposers.splice(0)) dispose();
+  function linkCardFor(pill: HTMLElement, attrs: LinkAttrs): HTMLElement {
+    const mountLinkCard = host.mountLinkCard;
+    if (mountLinkCard === undefined) return buildMentionPathTooltip(attrs.href, { copyLabel: host.copyPathLabel?.() });
+    const container = document.createElement('div');
+    container.className = 'link-card-mount';
+    const editor = pill.closest<HTMLElement>('.ProseMirror');
+    const editable = editor !== null;
+    disposeContent = mountLinkCard({
+      container,
+      attrs,
+      editable,
+      initialMode: editable && pendingLinkEdit ? 'edit' : 'view',
+      setEditing: (editing) => {
+        linkEditing = editing;
+        if (!editing) return;
+        clearShowTimer();
+        clearHideTimer();
+        pinnedByClick = true;
+      },
+      save: (next) => {
+        hide(true);
+        updateComposerLink(pill, next);
+        editor?.focus();
+      },
+      remove: () => {
+        hide(true);
+        updateComposerLink(pill, null);
+      },
+      close: () => {
+        hide(true);
+        editor?.focus();
+      },
+    });
+    return container;
   }
 
   function contentFor(pill: HTMLElement): HTMLElement {
-    disposeContentTooltips();
+    releaseContent();
     if (mediaPopoverCtl?.mintedUrl != null) URL.revokeObjectURL(mediaPopoverCtl.mintedUrl);
     mediaPopoverCtl = null;
     if (pill.classList.contains('browser-reference-pill')) return browserReferenceTooltip(pill);
@@ -892,24 +753,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     }
     if (pill.classList.contains('link-pill')) {
       const attrs = linkAttrsFromElement(pill);
-      if (attrs !== null) {
-        const inComposer = pill.closest('.ProseMirror') !== null;
-        return buildLinkCard(attrs, {
-          textLabel: host.linkTextLabel?.(),
-          urlLabel: host.linkUrlLabel?.(),
-          editLabel: host.editLinkLabel?.(),
-          copyLabel: host.copyLinkLabel?.(),
-          removeLabel: host.removeLinkLabel?.(),
-          tooltip: attachContentTooltip,
-          ...(inComposer ? {
-            onEdit: () => startLinkEdit(pill, attrs),
-            onRemove: () => {
-              hide(true);
-              updateComposerLink(pill, null);
-            },
-          } : {}),
-        });
-      }
+      if (attrs !== null) return linkCardFor(pill, attrs);
     }
     const mention = pillMention(pill);
     if (mention.kind === 'session') return buildMentionSkillTooltip({ name: mention.name, description: '' });
@@ -970,43 +814,16 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     bubble.style.setProperty('--tip-caret-x', `${Math.round(caretX)}px`);
   }
 
-  function isBubbleImeKey(event: KeyboardEvent): boolean {
-    return (
-      bubbleComposing ||
-      event.isComposing ||
-      // oxlint-disable-next-line typescript/no-deprecated -- Chromium/Safari IME composition still reports keyCode 229
-      event.keyCode === 229 ||
-      Date.now() - bubbleCompositionEndedAt < COMPOSITION_END_GUARD_MS
-    );
-  }
-
-  function startLinkEdit(pill: HTMLElement, attrs: LinkAttrs): void {
-    if (anchor !== pill || !bubble?.classList.contains('positioned')) show(pill);
-    if (bubble === null) return;
+  function startLinkEdit(pill: HTMLElement): void {
     clearShowTimer();
     clearHideTimer();
+    pendingLinkEdit = true;
+    try {
+      show(pill);
+    } finally {
+      pendingLinkEdit = false;
+    }
     pinnedByClick = true;
-    linkEditing = true;
-    const editor = pill.closest<HTMLElement>('.ProseMirror');
-    const finish = (next?: LinkAttrs): void => {
-      hide(true);
-      if (next !== undefined) updateComposerLink(pill, next);
-      editor?.focus();
-    };
-    disposeContentTooltips();
-    const form = buildLinkEditForm(attrs, {
-      textLabel: host.linkEditTextLabel?.(),
-      urlLabel: host.linkEditUrlLabel?.(),
-      saveLabel: host.linkEditSaveLabel?.(),
-      cancelLabel: host.linkEditCancelLabel?.(),
-      invalidUrlLabel: host.linkEditInvalidUrlLabel?.(),
-      isImeKey: isBubbleImeKey,
-      onSave: finish,
-      onCancel: () => finish(),
-    });
-    setBubbleContent(form.root);
-    position(pill);
-    form.focus();
   }
 
   function setBubbleContent(content: HTMLElement): void {
@@ -1107,13 +924,6 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       bubble.addEventListener('mouseenter', clearHideTimer);
       bubble.addEventListener('mouseleave', () => scheduleHide());
       bubble.addEventListener('focusin', clearHideTimer);
-      bubble.addEventListener('compositionstart', () => {
-        bubbleComposing = true;
-      });
-      bubble.addEventListener('compositionend', () => {
-        bubbleComposing = false;
-        bubbleCompositionEndedAt = Date.now();
-      });
       bubble.addEventListener('focusout', (event) => {
         if (linkEditing) return;
         const to = event.relatedTarget;
@@ -1165,7 +975,9 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     setBubbleContent(contentFor(pill));
     bubble.classList.toggle('mention-tip--media', bubble.querySelector('.mention-tip-media') !== null);
     bubble.classList.toggle('mention-tip--actions', bubble.querySelector('.mention-tip-pasted-text .mention-tip-media-actions') !== null);
-    bubble.classList.toggle('mention-tip--card', bubble.querySelector('.link-card') !== null);
+    const isLinkCard = bubble.querySelector('.link-card-mount') !== null;
+    bubble.classList.toggle('mention-tip--card', isLinkCard);
+    bubble.setAttribute('role', isLinkCard ? 'dialog' : 'tooltip');
     bubble.classList.remove('positioned');
     position(pill);
     bubble.classList.add('positioned');
@@ -1203,9 +1015,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     }
     pinnedBySelection = false;
     pinnedByClick = false;
-    linkEditing = false;
-    bubbleComposing = false;
-    disposeContentTooltips();
+    releaseContent();
     clearShowTimer();
     clearHideTimer();
     anchor?.removeAttribute('aria-describedby');
@@ -1301,25 +1111,16 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       }
       if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target instanceof Element && event.target.closest('.ProseMirror') !== null) {
         const selectedLink = event.target.closest('.ProseMirror')!.querySelector<HTMLElement>('.link-pill.ProseMirror-selectednode');
-        const attrs = selectedLink === null ? null : linkAttrsFromElement(selectedLink);
-        if (selectedLink !== null && attrs !== null) {
+        if (selectedLink !== null && linkAttrsFromElement(selectedLink) !== null) {
           event.preventDefault();
           event.stopImmediatePropagation();
-          startLinkEdit(selectedLink, attrs);
+          startLinkEdit(selectedLink);
           return;
         }
       }
     }
     if (event.key === 'Escape') {
-      if (linkEditing && bubble !== null && event.target instanceof Node && bubble.contains(event.target)) {
-        event.stopImmediatePropagation();
-        if (isBubbleImeKey(event)) return;
-        event.preventDefault();
-        const editor = anchor?.closest<HTMLElement>('.ProseMirror');
-        hide(true);
-        editor?.focus();
-        return;
-      }
+      if (linkEditing && bubble !== null && event.target instanceof Node && bubble.contains(event.target)) return;
       if (consumeSelectedMediaEscape(event, activeSelectedMediaPill(), dismissComposerNodeSelection)) {
         hide(true);
         return;

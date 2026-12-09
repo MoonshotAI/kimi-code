@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createComposerEditor } from '../../src/runtime/createEditor';
 import { runComposerMenuEdit, updateComposerLink } from '../../src/runtime/editorRegistry';
 import type { ComposerEditorApi, ComposerEditorOptions } from '../../src/runtime/contracts';
-import { startMentionTooltip } from '../../src/transcript/mentionTooltip';
+import { startMentionTooltip, type LinkCardMount } from '../../src/transcript/mentionTooltip';
 const editors: ComposerEditorApi[] = [];
 
 function mountEditor(options: Partial<ComposerEditorOptions> = {}): ComposerEditorApi {
@@ -200,10 +200,16 @@ describe('pasting links into the composer', () => {
     expect(editor.getText()).toBe(url);
   });
 
-  it('saves edits from the inline hover-card form back into the composer', async () => {
+  it('writes host link-card saves back into the composer', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
-    const stopTooltip = startMentionTooltip({});
+    const mounts: LinkCardMount[] = [];
+    const stopTooltip = startMentionTooltip({
+      mountLinkCard: (mount) => {
+        mounts.push(mount);
+        return () => {};
+      },
+    });
     try {
       const editor = mountEditor();
       const url = 'https://github.com/example-org/example-repo/issues/2333';
@@ -213,13 +219,9 @@ describe('pasting links into the composer', () => {
         target.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: x }));
       }
       await vi.runOnlyPendingTimersAsync();
-      document.querySelector<HTMLButtonElement>('.link-card .link-card-edit')!.click();
+      expect(mounts).toHaveLength(1);
 
-      const [labelInput] = [...document.querySelectorAll<HTMLInputElement>('.link-edit-input')];
-      labelInput!.value = 'Tracking issue';
-      labelInput!.dispatchEvent(new Event('input', { bubbles: true }));
-      labelInput!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-
+      mounts[0]!.save({ href: url, label: 'Tracking issue', kind: 'github', customLabel: true });
       expect(editor.getText()).toBe(`[Tracking issue](${url}) `);
       expect(editor.dom.querySelector<HTMLElement>('.link-pill')?.dataset.linkCustomLabel).toBe('true');
       expect(document.querySelector('.mention-tip.positioned')).toBeNull();
