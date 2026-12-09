@@ -34,7 +34,7 @@ describe('AgentCommandService — CommandContribution fold', () => {
       LifecycleScope.Agent,
       IAgentCommandService,
       AgentCommandService,
-      ScopeActivation.OnDemand,
+      ScopeActivation.OnScopeCreated,
       'command',
     );
   });

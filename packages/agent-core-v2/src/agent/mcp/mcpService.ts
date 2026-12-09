@@ -93,10 +93,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
-        await this.flushPendingDiscoveries();
-        await next();
-      }),
+      this.dispatcher.afterRestore('mcp', () => this.flushPendingDiscoveries()),
     );
   }
 
