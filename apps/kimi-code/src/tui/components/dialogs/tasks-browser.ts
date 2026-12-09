@@ -50,6 +50,7 @@ import {
   type ListRowRegion,
   type MouseActionSpan,
 } from '#/tui/utils/mouse';
+import { centeredWindow } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
@@ -823,13 +824,10 @@ export class TasksPanelComponent extends Container implements Focusable {
   }
 
   private adjustScroll(total: number, selectedIndex: number, rows: number): void {
-    if (selectedIndex < this.listScroll) {
-      this.listScroll = selectedIndex;
-    } else if (selectedIndex >= this.listScroll + rows) {
-      this.listScroll = selectedIndex - rows + 1;
-    }
-    const maxScroll = Math.max(0, total - rows);
-    this.listScroll = Math.max(0, Math.min(this.listScroll, maxScroll));
+    // Centered on the selection so navigating a long task list keeps the
+    // highlighted task mid-viewport instead of pinned to the bottom edge
+    // until the next page jump.
+    this.listScroll = centeredWindow(total, selectedIndex, rows).start;
   }
 
   private renderRow(task: BackgroundTaskInfo, selected: boolean, width: number): string {

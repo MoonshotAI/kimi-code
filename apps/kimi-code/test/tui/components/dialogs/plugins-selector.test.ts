@@ -1090,6 +1090,53 @@ describe('plugins selector dialogs', () => {
     ]);
   });
 
+  it('windows a long MCP server list on a short terminal instead of pushing Actions off', () => {
+    const picker = new PluginMcpSelectorComponent({
+      info: {
+        id: 'many-servers',
+        displayName: 'Many Servers',
+        version: '1.0.0',
+        enabled: true,
+        state: 'ok',
+        skillCount: 0,
+        mcpServerCount: 12,
+        enabledMcpServerCount: 12,
+        hookCount: 0,
+        commandCount: 0,
+        hasErrors: false,
+        origin: 'custom',
+        source: 'local-path',
+        installedAt: '2026-05-29T00:00:00.000Z',
+        root: '/plugins/many-servers',
+        manifest: undefined,
+        skills: [],
+        mcpServers: Array.from({ length: 12 }, (_, i) => ({
+          name: `server-${String(i).padStart(2, '0')}`,
+          runtimeName: `plugin-many-server-${i}`,
+          enabled: true,
+          transport: 'stdio' as const,
+          command: 'node',
+          args: ['./bin/server.mjs'],
+          cwd: '/plugins/many-servers',
+        })),
+        diagnostics: [],
+      },
+      terminalRows: () => 16,
+      onSelect: mock(),
+      onCancel: mock(),
+    });
+    const DOWN = '\u001B[B';
+    for (let i = 0; i < 8; i++) picker.handleInput(DOWN); // select server-08
+
+    const lines = picker.render(120);
+    expect(lines.length).toBeLessThanOrEqual(16);
+    const out = strip(lines.join('\n'));
+    expect(out).toContain('server-08');
+    expect(out).not.toContain('server-00');
+    expect(out).toContain('more above');
+    expect(out).toContain('more below');
+  });
+
   it('defaults process confirmation to cancel and shows the interruption warning', () => {
     const onDone = mock();
     const picker = new PluginStopProcessesConfirmComponent({ label: 'Kimi Computer Use', onDone });

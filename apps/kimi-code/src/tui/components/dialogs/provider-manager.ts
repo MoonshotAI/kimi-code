@@ -60,7 +60,7 @@ import {
   type ListCursor,
   type ListRowRegion,
 } from '#/tui/utils/mouse';
-import { pageView, type PageView } from '#/tui/utils/paging';
+import { centeredPageView, type PageView } from '#/tui/utils/paging';
 
 import { providerDisplayName } from './model-selector';
 import { printableChar } from '#/tui/utils/printable-key';
@@ -84,6 +84,13 @@ export interface ProviderManagerOptions {
    *  doesn't have to re-derive the source grouping. */
   readonly onDeleteSource: (providerIds: readonly string[]) => void;
   readonly onClose: () => void;
+  /**
+   * Terminal height, when the host can supply it. A source row renders up to
+   * two lines (label + base URL), so the fixed page of eight can exceed a
+   * short terminal and clip the page line and bottom border; with a height
+   * the window shrinks to fit instead. Absent → the fixed page size.
+   */
+  readonly terminalRows?: () => number;
 }
 
 /** Real (non-synthetic) source row. */
@@ -269,7 +276,7 @@ export class ProviderManagerComponent extends Container implements Focusable {
     page: (direction) => {
       this.selectedIndex = Math.max(
         0,
-        Math.min(this.rows.length - 1, this.selectedIndex + direction * PAGE_SIZE),
+        Math.min(this.rows.length - 1, this.selectedIndex + direction * this.pageSize()),
       );
       this.invalidate();
     },
@@ -317,9 +324,31 @@ export class ProviderManagerComponent extends Container implements Focusable {
     return mouseDispatch(this, event, this.mouse.handleMouse(event));
   }
 
-  /** The slice of {@link rows} the list renders; the synthetic add-row is one of them. */
+  /**
+   * Rows per window: {@link PAGE_SIZE} normally, shrunk when the host reports
+   * a terminal too short for a full page of (possibly two-line) rows.
+   * Overhead besides the rows: top border, title, hint, blank, blank, page
+   * line (or the confirm line that replaces it) and the bottom border.
+   */
+  private pageSize(): number {
+    const terminalRows = this.opts.terminalRows?.();
+    if (terminalRows === undefined || !Number.isFinite(terminalRows) || terminalRows <= 0) {
+      return PAGE_SIZE;
+    }
+    const hasTwoLineRow = this.rows.some(
+      (row) => row.kind === 'source' && row.baseUrl !== undefined && row.baseUrl.length > 0,
+    );
+    const lineBudget = Math.max(1, Math.floor(terminalRows) - 7);
+    return Math.min(PAGE_SIZE, Math.max(1, Math.floor(lineBudget / (hasTwoLineRow ? 2 : 1))));
+  }
+
+  /**
+   * The slice of {@link rows} the list renders, centered on the selection so
+   * scrolling keeps the highlighted row mid-window; the synthetic add-row is
+   * one of them. The page label still counts page-sized chunks.
+   */
   private page(): PageView {
-    return pageView(this.rows.length, this.selectedIndex, PAGE_SIZE);
+    return centeredPageView(this.rows.length, this.selectedIndex, this.pageSize());
   }
 
   handleInput(data: string): void {
@@ -350,13 +379,13 @@ export class ProviderManagerComponent extends Container implements Focusable {
 
     if (matchesKey(data, Key.left) || matchesKey(data, Key.pageUp)) {
       if (rows.length === 0) return;
-      this.selectedIndex = Math.max(0, this.selectedIndex - PAGE_SIZE);
+      this.selectedIndex = Math.max(0, this.selectedIndex - this.pageSize());
       this.invalidate();
       return;
     }
     if (matchesKey(data, Key.right) || matchesKey(data, Key.pageDown)) {
       if (rows.length === 0) return;
-      this.selectedIndex = Math.min(rows.length - 1, this.selectedIndex + PAGE_SIZE);
+      this.selectedIndex = Math.min(rows.length - 1, this.selectedIndex + this.pageSize());
       this.invalidate();
       return;
     }

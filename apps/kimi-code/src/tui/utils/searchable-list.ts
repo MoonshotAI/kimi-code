@@ -1,6 +1,6 @@
 import { fuzzyFilter, Key, matchesKey } from '@moonshot-ai/pi-tui';
 
-import { pageView, type PageView } from './paging';
+import { centeredPageView, type PageView } from './paging';
 import { printableChar, isPrintableText } from './printable-key';
 
 const DEFAULT_PAGE_SIZE = 8;
@@ -80,7 +80,10 @@ export class SearchableList<T> {
     const items = this.filtered();
     return {
       items,
-      page: pageView(items.length, this.cursor, this.pageSize),
+      // The visible slice centers on the cursor (sliding one row at a time)
+      // instead of jumping at page boundaries; page/pageCount still count
+      // page-sized chunks for labels.
+      page: centeredPageView(items.length, this.cursor, this.pageSize),
       selectedIndex: Math.min(this.cursor, Math.max(0, items.length - 1)),
       query: this.query,
     };

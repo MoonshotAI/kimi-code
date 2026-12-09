@@ -23,6 +23,7 @@ import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { DialogMouse, mouseDispatch, regionAt, type ListRowRegion } from '#/tui/utils/mouse';
+import { centeredWindow, centeredWindowByLines } from '#/tui/utils/paging';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
@@ -102,6 +103,14 @@ export interface PluginMcpSelectorOptions {
   };
   readonly onSelect: (selection: PluginMcpSelection) => void;
   readonly onCancel: () => void;
+  /**
+   * Terminal height, when the host can supply it. Every MCP server renders
+   * (label + wrapped description), so a plugin with many servers pushes the
+   * Actions section off a short terminal; with a height the visible items
+   * are a line-budgeted window centered on the selection instead. Absent,
+   * or when everything fits, the full list renders as before.
+   */
+  readonly terminalRows?: () => number;
 }
 
 export class PluginMcpSelectorComponent extends Container implements Focusable {
@@ -158,43 +167,95 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     const { info } = this.opts;
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
-    const actionItems = this.items.filter((item) => item.kind === 'action');
     const hint =
       info.managed === true
         ? t('tui.dialogs.pluginsSelector.mcpNavHintManaged')
         : t('tui.dialogs.pluginsSelector.mcpNavHint');
-    const lines: string[] = [
+    const itemLines = this.items.map((item, index) => this.renderItem(item, index, width));
+    const serversSection = sectionLabel(
+      t('tui.dialogs.pluginsSelector.mcpServersSection', {
+        enabled: info.enabledMcpServerCount,
+        total: info.mcpServerCount,
+      }),
+      colors,
+    );
+    const actionsSection = sectionLabel(t('tui.dialogs.pluginsSelector.actionsSection'), colors);
+    const headerLines = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk
         .hex(colors.primary)
         .bold(` ${t('tui.dialogs.pluginsSelector.mcpServersTitle', { name: info.displayName })}`),
       mutedHintLine(hint, colors),
       '',
-      sectionLabel(
-        t('tui.dialogs.pluginsSelector.mcpServersSection', {
-          enabled: info.enabledMcpServerCount,
-          total: info.mcpServerCount,
-        }),
-        colors,
-      ),
     ];
 
-    if (serverItems.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)(`  ${t('tui.dialogs.pluginsSelector.noMcpServers')}`));
-    } else {
-      for (let i = 0; i < serverItems.length; i++) {
-        lines.push(...this.renderItem(serverItems[i]!, i, width));
+    // Full render: fixed chrome (9 lines) + every item (plus the empty-state
+    // line when there are no servers). Short terminals get the windowed
+    // render below instead of pushing Actions off-screen.
+    const itemLineTotal = itemLines.reduce((sum, lines) => sum + lines.length, 0);
+    const fullLineCount = 9 + itemLineTotal + (serverItems.length === 0 ? 1 : 0);
+    const terminalRows = this.opts.terminalRows?.();
+    const windowed =
+      terminalRows !== undefined &&
+      Number.isFinite(terminalRows) &&
+      terminalRows > 0 &&
+      fullLineCount > terminalRows;
+
+    if (!windowed) {
+      const lines: string[] = [...headerLines, serversSection];
+      if (serverItems.length === 0) {
+        lines.push(
+          chalk.hex(colors.textMuted)(`  ${t('tui.dialogs.pluginsSelector.noMcpServers')}`),
+        );
+      } else {
+        for (let i = 0; i < this.items.length; i++) {
+          if (this.items[i]!.kind === 'plugin') lines.push(...itemLines[i]!);
+        }
       }
+      lines.push('', actionsSection);
+      for (let i = 0; i < this.items.length; i++) {
+        if (this.items[i]!.kind === 'action') lines.push(...itemLines[i]!);
+      }
+      lines.push('', chalk.hex(colors.primary)('─'.repeat(width)));
+      return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
     }
 
-    lines.push('');
-    lines.push(sectionLabel(t('tui.dialogs.pluginsSelector.actionsSection'), colors));
-    for (let i = 0; i < actionItems.length; i++) {
-      lines.push(...this.renderItem(actionItems[i]!, serverItems.length + i, width));
+    // Windowed: reserve the chrome (header, both section labels, blanks,
+    // indicators, bottom border) and center the item window on the selection.
+    const maxLines = Math.max(1, Math.floor(terminalRows) - 11);
+    const view = centeredWindowByLines(
+      itemLines.map((lines) => lines.length),
+      this.selectedIndex,
+      maxLines,
+    );
+    const lines: string[] = [...headerLines];
+    if (view.start > 0) {
+      lines.push(
+        chalk.hex(colors.textMuted)(
+          `  ${t('tui.dialogs.pluginsSelector.mcpMoreAbove', { count: String(view.start) })}`,
+        ),
+      );
     }
-
-    lines.push('');
-    lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
+    let lastKind: PluginsOverviewItem['kind'] | undefined;
+    for (let i = view.start; i < view.end; i++) {
+      const item = this.items[i]!;
+      if (item.kind !== lastKind) {
+        if (lastKind !== undefined) lines.push('');
+        lines.push(item.kind === 'plugin' ? serversSection : actionsSection);
+        lastKind = item.kind;
+      }
+      lines.push(...itemLines[i]!);
+    }
+    if (view.end < this.items.length) {
+      lines.push(
+        chalk.hex(colors.textMuted)(
+          `  ${t('tui.dialogs.pluginsSelector.mcpMoreBelow', {
+            count: String(this.items.length - view.end),
+          })}`,
+        ),
+      );
+    }
+    lines.push('', chalk.hex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
 
@@ -835,10 +896,16 @@ export class PluginsPanelComponent extends Container implements Focusable {
       this.listStart = 0;
       return fullRange;
     }
-    const start = Math.max(0, Math.min(this.listStart, this.selectedIndex, total - 1));
-    let view = rangeFrom(start);
+    // Centered on the selection (sized by how many items fit from the top),
+    // then nudged forward until the selection is inside the fitted range —
+    // variable row heights can make the centered guess end early.
+    const approxCount = Math.max(1, fullRange.end - fullRange.start);
+    let view = rangeFrom(centeredWindow(total, this.selectedIndex, approxCount).start);
     while (this.selectedIndex >= view.end && view.start < total - 1) {
       view = rangeFrom(view.start + 1);
+    }
+    if (this.selectedIndex < view.start) {
+      view = rangeFrom(Math.max(0, this.selectedIndex));
     }
     this.listStart = view.start;
     return view;

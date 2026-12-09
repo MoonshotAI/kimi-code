@@ -18,6 +18,7 @@ import {
   type ListRowRegion,
   searchableListCursor,
 } from '#/tui/utils/mouse';
+import { centeredWindowByLines } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { wrapText } from '#/tui/utils/wrap-text';
@@ -33,6 +34,14 @@ export interface ExperimentsSelectorOptions {
   readonly features: readonly ExperimentalFeatureState[];
   readonly onApply: (changes: readonly ExperimentalFeatureDraftChange[]) => void;
   readonly onCancel: () => void;
+  /**
+   * Terminal height, when the host can supply it. Each feature renders
+   * several lines (title + detail + wrapped description), so paging by item
+   * count can still overflow a short terminal and push the Apply button
+   * off-screen; with a height the visible window is line-budgeted around
+   * the selection instead. Absent → the item-count page slice.
+   */
+  readonly terminalRows?: () => number;
 }
 
 export class ExperimentsSelectorComponent extends Container implements Focusable {
@@ -127,12 +136,38 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
       lines.push(currentTheme.fg('textMuted', '   ' + t('tui.dialogs.modelSelector.noMatches')));
     }
 
+    // Rows wrap to different heights, so with a terminal height the window
+    // is budgeted in lines (centered on the selection) rather than the
+    // item-count page slice; without one the page slice renders as before.
+    const renderedItems = view.items.map((feature, i) =>
+      this.renderFeature(feature, i === view.selectedIndex, width),
+    );
+    const terminalRows = this.opts.terminalRows?.();
+    let visibleStart = view.page.start;
+    let visibleEnd = view.page.end;
+    if (terminalRows !== undefined && Number.isFinite(terminalRows) && terminalRows > 0) {
+      // Lines around the items: blank, above/below indicators, Apply, border.
+      const maxLines = Math.max(1, Math.floor(terminalRows) - lines.length - 5);
+      const window = centeredWindowByLines(
+        renderedItems.map((itemLines) => itemLines.length),
+        view.selectedIndex,
+        maxLines,
+      );
+      visibleStart = window.start;
+      visibleEnd = window.end;
+    }
+    if (visibleStart > 0) {
+      lines.push(
+        currentTheme.fg(
+          'textMuted',
+          ` ${t('tui.dialogs.experimentsSelector.moreAbove', { count: visibleStart })}`,
+        ),
+      );
+    }
     const regions: ListRowRegion[] = [];
-    for (let i = view.page.start; i < view.page.end; i++) {
-      const feature = view.items[i]!;
-      const selected = i === view.selectedIndex;
+    for (let i = visibleStart; i < visibleEnd; i++) {
       const start = lines.length;
-      lines.push(...this.renderFeature(feature, selected, width));
+      lines.push(...renderedItems[i]!);
       regions.push({ start, end: lines.length, index: i });
     }
     this.mouse.setRegions(regions);
@@ -145,11 +180,11 @@ export class ExperimentsSelectorComponent extends Container implements Focusable
           ` ${String(view.items.length)} / ${String(this.opts.features.length)}`,
         ),
       );
-    } else if (view.page.end < view.items.length) {
+    } else if (visibleEnd < view.items.length) {
       lines.push(
         currentTheme.fg(
           'textMuted',
-          ` ${t('tui.dialogs.experimentsSelector.more', { count: view.items.length - view.page.end })}`,
+          ` ${t('tui.dialogs.experimentsSelector.more', { count: view.items.length - visibleEnd })}`,
         ),
       );
     }

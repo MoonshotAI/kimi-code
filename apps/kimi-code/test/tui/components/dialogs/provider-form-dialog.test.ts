@@ -841,6 +841,89 @@ describe('ProviderFormDialogComponent', () => {
     }
   });
 
+  it('windows a long model list around the selected row so Save stays reachable', () => {
+    const models: ProviderFormModelRow[] = Array.from({ length: 20 }, (_, i) => ({
+      model: `m${String(i + 1).padStart(2, '0')}`,
+      maxContextSize: '128000',
+      displayName: '',
+    }));
+    const { dialog } = makeDialog({
+      mode: 'edit',
+      provider: { ...EDIT_PROVIDER, models },
+    });
+    tabToModels(dialog);
+    for (let i = 0; i < 15; i++) dialog.handleInput(DOWN); // select m16
+
+    expect(rowCount(dialog)).toBe(8);
+    const out = plain(dialog);
+    expect(out).toContain('16. m16');
+    expect(out).not.toContain('1. m01');
+    expect(out).toContain(t(`${FORM}.modelsMoreAbove`, { count: '11' }));
+    expect(out).toContain(t(`${FORM}.modelsMoreBelow`, { count: '1' }));
+    // The selection sits mid-window, not on the bottom edge of a page slice.
+    const rowLines = out.split('\n').filter((line) => /^\s*│\s+(?:❯ | {2})\d+\. /.test(line));
+    const slot = rowLines.findIndex((line) => line.includes('❯'));
+    expect(slot).toBeGreaterThanOrEqual(3);
+    expect(slot).toBeLessThanOrEqual(5);
+    // The tail of the form — and its commit action — is still on screen.
+    expect(out).toContain(`[ ${t(`${FORM}.save`)} ]`);
+  });
+
+  it('pages the model list with PgUp/PgDn and keeps the selection centered', () => {
+    const models: ProviderFormModelRow[] = Array.from({ length: 20 }, (_, i) => ({
+      model: `m${String(i + 1).padStart(2, '0')}`,
+      maxContextSize: '128000',
+      displayName: '',
+    }));
+    const PAGE_DOWN = `${ESC}[6~`;
+    const { dialog } = makeDialog({
+      mode: 'edit',
+      provider: { ...EDIT_PROVIDER, models },
+    });
+    tabToModels(dialog);
+    dialog.handleInput(PAGE_DOWN);
+
+    const out = plain(dialog);
+    expect(out).toContain('❯ 9. m09');
+  });
+
+  it('scrolls the row editor into a short terminal so the last fields stay visible', () => {
+    const { dialog } = makeDialog({
+      mode: 'edit',
+      provider: { ...EDIT_PROVIDER, models: [RICH_ROW] },
+      terminalRows: () => 20,
+    });
+    tabToModels(dialog);
+    dialog.handleInput(ENTER); // open the row editor
+    focusRowField(dialog, 13); // model → model base URL, the last row field
+
+    const lines = dialog.render(80);
+    expect(lines.length).toBeLessThanOrEqual(20);
+    const out = plain(dialog);
+    expect(out).toContain(t(`${FORM}.modelBaseUrlLabel`));
+    expect(out).toContain(t(`${FORM}.modelBaseUrlHint`));
+    expect(out).toContain(`[ ${t(`${FORM}.save`)} ]`);
+    expect(out).toContain(t(`${FORM}.footerRow`));
+  });
+
+  it('shows the focused row field of a short terminal while focus is at the top', () => {
+    const { dialog } = makeDialog({
+      mode: 'edit',
+      provider: { ...EDIT_PROVIDER, models: [RICH_ROW] },
+      terminalRows: () => 20,
+    });
+    tabToModels(dialog);
+    dialog.handleInput(ENTER); // open the row editor, focus on Model ID
+
+    const lines = dialog.render(80);
+    expect(lines.length).toBeLessThanOrEqual(20);
+    const out = plain(dialog);
+    // The window follows the focus into the row editor; the provider fields
+    // above it are the lines that scroll away in a 20-row terminal.
+    expect(out).toContain(t(`${FORM}.modelIdLabel`));
+    expect(out).toContain(t(`${FORM}.modelRowLabel`, { index: '1', model: 'gpt-4.1' }));
+  });
+
   it('renders a managed provider read-only', () => {
     const { dialog, onDone } = makeDialog({
       mode: 'edit',

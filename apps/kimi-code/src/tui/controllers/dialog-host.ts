@@ -172,6 +172,9 @@ export class DialogHostController {
           ctrlEnterRecognized: isKittyProtocolActive(),
           tuiMode: this.host.state.ui.mode,
         }),
+        // Fit the terminal (borders + scroll info take 3 rows) instead of
+        // the fixed 24-row window, which overflows short terminals.
+        maxVisible: Math.max(5, this.host.state.terminal.rows - 3),
         onClose: () => {
           this.hideHelpPanel();
         },

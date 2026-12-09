@@ -240,9 +240,11 @@ export class WorkspaceSelectorComponent implements Component, Focusable {
     if (pageChoices.length === 0) {
       lines.push(currentTheme.fg('textMuted', '   ' + t('tui.commands.workspace.noMatches')));
     } else {
+      // Measured over every filtered choice so the sliding window does not
+      // resize the column (and shift alignment) on every step.
       const nameWidth = Math.min(
         Math.max(8, Math.floor(width * 0.5)),
-        Math.max(0, ...pageChoices.map((choice) => visibleWidth(choice.name))),
+        Math.max(0, ...view.items.map((choice) => visibleWidth(choice.name))),
       );
 
       for (const [offset, choice] of pageChoices.entries()) {

@@ -53,6 +53,29 @@ function strip(text: string): string {
 }
 
 describe('ChoicePickerComponent', () => {
+  it('line-budgets a page of described options on a short terminal', () => {
+    const picker = new ChoicePickerComponent({
+      title: 'Pick one',
+      terminalRows: () => 14,
+      options: Array.from({ length: 8 }, (_, i) => ({
+        value: `v${i}`,
+        label: `Option ${i}`,
+        description: 'word '.repeat(12),
+      })),
+      onSelect: mock(),
+      onCancel: mock(),
+    });
+    picker.focused = true;
+    const DOWN = '\u001B[B';
+    for (let i = 0; i < 3; i++) picker.handleInput(DOWN); // select Option 3
+
+    const lines = picker.render(80);
+    expect(lines.length).toBeLessThanOrEqual(14);
+    const out = lines.map(strip).join('\n');
+    expect(out).toContain('❯ Option 3');
+    expect(out).toContain('─');
+  });
+
   it('keeps ordinary notices as plain text', () => {
     const picker = new ChoicePickerComponent({
       title: 'Pick one',

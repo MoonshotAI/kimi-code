@@ -67,6 +67,7 @@ import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import { DialogMouse, inputPressAt, mouseDispatch } from '#/tui/utils/mouse';
+import { centeredWindow } from '#/tui/utils/paging';
 import { printableChar } from '#/tui/utils/printable-key';
 import {
   CAPABILITY_NAMES,
@@ -121,6 +122,15 @@ export interface ProviderFormDialogOptions {
    * input instead of swallowing keystrokes in silence.
    */
   readonly idLocked?: boolean;
+  /**
+   * Terminal height, when the host can supply it. The full form (provider
+   * fields + every model row, or the whole model row-editor) is taller than
+   * a short terminal, and an unwindowed render clips its bottom fields off
+   * the screen. With a height the render keeps a window of lines that fits,
+   * centered on the focused field, so the field being edited — and, at the
+   * bottom end, Save and the footer — stays visible. Absent → no windowing.
+   */
+  readonly terminalRows?: () => number;
 }
 
 export type ProviderFormDialogResult =
@@ -196,6 +206,23 @@ const POSITIVE_INTEGER_PATTERN = /^\d+$/;
 const HTTP_URL_PATTERN = /^https?:\/\//;
 /** The row's protocol override cycle; `''` leaves the provider's own type in charge. */
 const ROW_PROTOCOLS = ['', 'anthropic', 'openai', 'openai_responses'] as const;
+/** Model summary rows shown at once; longer lists window around the selection. */
+const MODELS_VISIBLE_ROWS = 8;
+
+/** What the models zone renders, plus where its rows and its focus anchor sit. */
+interface ModelsZoneLines {
+  readonly lines: readonly string[];
+  /** Offset of the focused line inside `lines` (the selected row, or the focused row-editor field). */
+  readonly anchorOffset?: number;
+  /** Offset of the last line belonging to the focused field (its hint included). */
+  readonly anchorEndOffset?: number;
+  /** Model index of the first summary row, when the zone is the summary list. */
+  readonly firstRowIndex?: number;
+  /** Offset inside `lines` of that first summary row. */
+  readonly firstRowLine?: number;
+  /** How many summary rows `lines` carries (the windowed slice length). */
+  readonly rowCount?: number;
+}
 
 function hintText(code: ProviderFormError): string {
   switch (code) {
@@ -353,6 +380,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
   readonly idLocked: boolean;
 
   private readonly mode: 'add' | 'edit';
+  private readonly terminalRowsProvider: (() => number) | undefined;
   private readonly onDone: (result: ProviderFormDialogResult) => void;
   private readonly idInput = new Input();
   private readonly apiKeyInput = new Input();
@@ -431,6 +459,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
     super();
     this.onDone = onDone;
     this.mode = options.mode;
+    this.terminalRowsProvider = options.terminalRows;
 
     const provider = options.mode === 'edit' ? options.provider : undefined;
     this.disabled = options.readOnly === true;
@@ -558,6 +587,14 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       }
       if (matchesKey(data, Key.down)) {
         this.selectRow(this.selectedRow + 1);
+        return;
+      }
+      if (matchesKey(data, Key.pageUp)) {
+        this.selectRow(this.selectedRow - MODELS_VISIBLE_ROWS);
+        return;
+      }
+      if (matchesKey(data, Key.pageDown)) {
+        this.selectRow(this.selectedRow + MODELS_VISIBLE_ROWS);
         return;
       }
       if (decoded === 'A' || decoded === 'a') {
@@ -707,7 +744,16 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       if (tag !== undefined) frames.push({ ...tag, row: rawLines.length });
       rawLines.push(line);
     };
+    // The lines the short-terminal window must keep visible, centered where
+    // possible: the focused field's label through its value/hint lines (or,
+    // inside the models zone, the focused row / row-editor field's block).
+    let anchorRow = 0;
+    let anchorEndRow = 2;
     const addField = (field: FieldId, label: string, valueLine: string, input?: Input): void => {
+      if (fieldFocused(field)) {
+        anchorRow = rawLines.length;
+        anchorEndRow = anchorRow + 2;
+      }
       add(labelStyled(label, fieldFocused(field)), { kind: 'field', field });
       add(valueLine, input === undefined ? undefined : { kind: 'input', field, input });
     };
@@ -781,28 +827,77 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
     );
     for (const line of hintFor(['env'], t('tui.dialogs.providerForm.envHint'))) add(line);
     add('');
+    if (fieldFocused('models')) anchorRow = rawLines.length;
     add(labelStyled(t('tui.dialogs.providerForm.modelsLabel'), fieldFocused('models')), {
       kind: 'field',
       field: 'models',
     });
-    const modelLines = this.modelsLines(innerWidth, fieldFocused('models'));
-    const rowCount = this.modelsMode === 'row' ? 0 : this.models.length;
-    for (let i = 0; i < modelLines.length; i++) {
-      add(modelLines[i]!, i < rowCount ? { kind: 'row', index: i } : undefined);
+    const zoneStart = rawLines.length;
+    const zone = this.modelsLines(innerWidth, fieldFocused('models'));
+    if (zone.anchorOffset !== undefined) {
+      anchorRow = zoneStart + zone.anchorOffset;
+      anchorEndRow = zoneStart + (zone.anchorEndOffset ?? zone.anchorOffset);
+    }
+    const firstRowLine = zone.firstRowLine ?? 0;
+    for (let i = 0; i < zone.lines.length; i++) {
+      const rowIndex =
+        zone.firstRowIndex !== undefined &&
+        i >= firstRowLine &&
+        i < firstRowLine + (zone.rowCount ?? 0)
+          ? zone.firstRowIndex + (i - firstRowLine)
+          : undefined;
+      add(zone.lines[i]!, rowIndex === undefined ? undefined : { kind: 'row', index: rowIndex });
     }
     add('');
+    if (fieldFocused('save')) anchorRow = rawLines.length;
     add(this.saveLine(fieldFocused('save')), { kind: 'save' });
     add('');
     add(this.footerLine());
+    // Save and the last row-editor field own the tail below them: reaching
+    // either has to bring the footer line back into the window as well.
+    if (fieldFocused('save') || rowFocused('baseUrl')) {
+      anchorEndRow = rawLines.length - 1;
+    }
     const contentLines = rawLines.map((line) => truncateToWidth(line, innerWidth, '…'));
 
     const boxed = safeWidth >= 4;
+    // Short terminal: keep a window of content lines that fits the height,
+    // centered on the focused field (clamped at both ends, so reaching the
+    // last field also brings Save and the footer back into view). Pointer
+    // frames outside the window are dropped; the rest shift with it.
+    let visibleLines = contentLines;
+    let visibleFrames = frames;
+    const terminalRows = this.terminalRowsProvider?.();
+    if (terminalRows !== undefined && Number.isFinite(terminalRows) && terminalRows > 0) {
+      // Box chrome is 6 lines around the content; reserve 2 more for the
+      // dock rows around the editor slot (footer and the like) so the
+      // windowed form, not the layout's clipping, decides what fits.
+      const budget = Math.max(1, Math.floor(terminalRows) - (boxed ? 8 : 3));
+      if (contentLines.length > budget) {
+        const total = contentLines.length;
+        const maxStart = total - budget;
+        const blockEnd = Math.min(anchorEndRow, total - 1);
+        let start = Math.min(Math.max(0, anchorRow - Math.floor(budget / 2)), maxStart);
+        // Centering must not push the focused field's own tail (its hint, or
+        // Save + footer after the last field) out of the window.
+        if (blockEnd - start + 1 > budget) {
+          start = Math.min(anchorRow, maxStart);
+        } else if (blockEnd >= start + budget) {
+          start = Math.min(Math.max(0, blockEnd - budget + 1), maxStart);
+        }
+        const end = start + budget;
+        visibleLines = contentLines.slice(start, end);
+        visibleFrames = frames
+          .filter((frame) => frame.row >= start && frame.row < end)
+          .map((frame) => ({ ...frame, row: frame.row - start }));
+      }
+    }
     const shift = boxed ? 3 : 1;
     this.frameColumn = boxed ? 3 : 0;
-    this.frames = frames.map((frame) => ({ ...frame, row: frame.row + shift }));
+    this.frames = visibleFrames.map((frame) => ({ ...frame, row: frame.row + shift }));
 
     if (!boxed) {
-      return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
+      return ['', ...visibleLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
     }
 
     const lines: string[] = [
@@ -810,7 +905,7 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       border('╭' + '─'.repeat(safeWidth - 2) + '╮'),
       border('│') + ' '.repeat(safeWidth - 2) + border('│'),
     ];
-    for (const content of contentLines) {
+    for (const content of visibleLines) {
       const rightPad = Math.max(0, innerWidth - visibleWidth(content));
       lines.push(border('│') + pad + content + ' '.repeat(rightPad) + border('│'));
     }
@@ -910,10 +1005,25 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       : currentTheme.fg('text', text);
   }
 
-  private modelsLines(innerWidth: number, focused: boolean): string[] {
+  private modelsLines(innerWidth: number, focused: boolean): ModelsZoneLines {
     if (this.modelsMode === 'row') return this.rowEditorLines(innerWidth);
+    // A long list renders every row and pushes Save off the screen; keep a
+    // window of rows centered on the selection instead, with the hidden
+    // counts announced above and below it.
+    const view = centeredWindow(this.models.length, this.selectedRow, MODELS_VISIBLE_ROWS);
     const lines: string[] = [];
-    for (const [index, row] of this.models.entries()) {
+    if (view.start > 0) {
+      lines.push(
+        currentTheme.fg(
+          'textMuted',
+          t('tui.dialogs.providerForm.modelsMoreAbove', { count: String(view.start) }),
+        ),
+      );
+    }
+    const firstRowLine = lines.length;
+    for (let index = view.start; index < view.end; index++) {
+      const row = this.models[index];
+      if (row === undefined) continue;
       const selected = focused && index === this.selectedRow;
       const summary = `${index + 1}. ${row.model}`;
       const pointer = selected ? currentTheme.fg('primary', `${SELECT_POINTER} `) : '  ';
@@ -925,6 +1035,16 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       const gap = Math.max(2, innerWidth - visibleWidth(left) - visibleWidth(context));
       lines.push(left + ' '.repeat(gap) + currentTheme.fg('textMuted', context));
     }
+    if (view.end < this.models.length) {
+      lines.push(
+        currentTheme.fg(
+          'textMuted',
+          t('tui.dialogs.providerForm.modelsMoreBelow', {
+            count: String(this.models.length - view.end),
+          }),
+        ),
+      );
+    }
     if (focused) {
       const legend = [
         t('tui.dialogs.providerForm.addRow'),
@@ -932,10 +1052,21 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
       ].join(' · ');
       lines.push(currentTheme.fg('textMuted', legend));
     }
-    return lines;
+    const safeSelected = Math.min(
+      Math.max(this.selectedRow, view.start),
+      Math.max(view.start, view.end - 1),
+    );
+    const anchorOffset = firstRowLine + (safeSelected - view.start);
+    return {
+      lines,
+      firstRowIndex: view.start,
+      firstRowLine,
+      rowCount: view.end - view.start,
+      ...(focused ? { anchorOffset, anchorEndOffset: anchorOffset } : {}),
+    };
   }
 
-  private rowEditorLines(innerWidth: number): string[] {
+  private rowEditorLines(innerWidth: number): ModelsZoneLines {
     const draft = this.draftRow();
     const summary = t('tui.dialogs.providerForm.modelRowLabel', {
       index: String(this.selectedRow + 1),
@@ -949,52 +1080,118 @@ export class ProviderFormDialogComponent extends Container implements Focusable 
     const capability = CAPABILITY_NAMES[this.rowCapabilityCursor] ?? CAPABILITY_NAMES[0];
     const capabilityValue =
       selected.length === 0 ? t('tui.dialogs.providerForm.capabilitiesNone') : selected.join(', ');
-    return [
-      currentTheme.fg('textStrong', summary),
-      currentTheme.fg('textMuted', t('tui.dialogs.providerForm.optionalHint')),
-      ...this.overridesLines(),
-      labelStyled(t('tui.dialogs.providerForm.modelIdLabel'), focusedHere('model')),
-      this.inputLine(this.rowModelInput, innerWidth),
+    // Built imperatively so the focused field's line can be recorded as the
+    // anchor the short-terminal window centers on.
+    const lines: string[] = [];
+    let anchorOffset: number | undefined;
+    const fieldOffsets = new Map<RowFieldId, number>();
+    const push = (line: string, field?: RowFieldId): void => {
+      if (field !== undefined) {
+        fieldOffsets.set(field, lines.length);
+        if (focusedHere(field)) anchorOffset = lines.length;
+      }
+      lines.push(line);
+    };
+    const pushAll = (extra: readonly string[]): void => {
+      for (const line of extra) lines.push(line);
+    };
+    push(currentTheme.fg('textStrong', summary));
+    push(currentTheme.fg('textMuted', t('tui.dialogs.providerForm.optionalHint')));
+    pushAll(this.overridesLines());
+    push(labelStyled(t('tui.dialogs.providerForm.modelIdLabel'), focusedHere('model')), 'model');
+    push(this.inputLine(this.rowModelInput, innerWidth));
+    push(
       labelStyled(t('tui.dialogs.providerForm.contextLabel'), focusedHere('context')),
-      this.inputLine(this.rowContextInput, innerWidth),
+      'context',
+    );
+    push(this.inputLine(this.rowContextInput, innerWidth));
+    push(
       labelStyled(t('tui.dialogs.providerForm.maxInputSizeLabel'), focusedHere('maxInputSize')),
-      this.inputLine(this.rowMaxInputSizeInput, innerWidth),
-      ...hintFor('maxInputSize', t('tui.dialogs.providerForm.maxInputSizeHint')),
+      'maxInputSize',
+    );
+    push(this.inputLine(this.rowMaxInputSizeInput, innerWidth));
+    pushAll(hintFor('maxInputSize', t('tui.dialogs.providerForm.maxInputSizeHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.maxOutputSizeLabel'), focusedHere('maxOutputSize')),
-      this.inputLine(this.rowMaxOutputSizeInput, innerWidth),
+      'maxOutputSize',
+    );
+    push(this.inputLine(this.rowMaxOutputSizeInput, innerWidth));
+    push(
       labelStyled(t('tui.dialogs.providerForm.displayNameLabel'), focusedHere('displayName')),
-      this.inputLine(this.rowDisplayNameInput, innerWidth),
+      'displayName',
+    );
+    push(this.inputLine(this.rowDisplayNameInput, innerWidth));
+    push(
       labelStyled(
         t('tui.dialogs.providerForm.capabilitiesValue', { value: capabilityValue }),
         focusedHere('capabilities'),
       ),
-      this.capabilityPickerLine(capability, selected.includes(capability)),
-      ...hintFor('capabilities', t('tui.dialogs.providerForm.capabilitiesHint')),
+      'capabilities',
+    );
+    push(this.capabilityPickerLine(capability, selected.includes(capability)));
+    pushAll(hintFor('capabilities', t('tui.dialogs.providerForm.capabilitiesHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.supportEffortsLabel'), focusedHere('supportEfforts')),
-      this.inputLine(this.rowSupportEffortsInput, innerWidth),
-      ...hintFor('supportEfforts', t('tui.dialogs.providerForm.supportEffortsHint')),
+      'supportEfforts',
+    );
+    push(this.inputLine(this.rowSupportEffortsInput, innerWidth));
+    pushAll(hintFor('supportEfforts', t('tui.dialogs.providerForm.supportEffortsHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.defaultEffortLabel'), focusedHere('defaultEffort')),
-      this.defaultEffortLine(),
+      'defaultEffort',
+    );
+    push(this.defaultEffortLine());
+    push(
       labelStyled(t('tui.dialogs.providerForm.offEffortLabel'), focusedHere('offEffort')),
-      this.inputLine(this.rowOffEffortInput, innerWidth),
+      'offEffort',
+    );
+    push(this.inputLine(this.rowOffEffortInput, innerWidth));
+    push(
       this.toggleLine(
         'adaptiveThinking',
         t('tui.dialogs.providerForm.adaptiveThinkingLabel'),
         this.rowAdaptiveThinking,
       ),
-      ...hintFor('adaptiveThinking', t('tui.dialogs.providerForm.adaptiveThinkingHint')),
+      'adaptiveThinking',
+    );
+    pushAll(hintFor('adaptiveThinking', t('tui.dialogs.providerForm.adaptiveThinkingHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.protocolLabel'), focusedHere('protocol')),
-      this.protocolLine(),
-      ...hintFor('protocol', t('tui.dialogs.providerForm.protocolHint')),
+      'protocol',
+    );
+    push(this.protocolLine());
+    pushAll(hintFor('protocol', t('tui.dialogs.providerForm.protocolHint')));
+    push(
       this.toggleLine('betaApi', t('tui.dialogs.providerForm.betaApiLabel'), this.rowBetaApi),
-      ...hintFor('betaApi', t('tui.dialogs.providerForm.betaApiHint')),
+      'betaApi',
+    );
+    pushAll(hintFor('betaApi', t('tui.dialogs.providerForm.betaApiHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.reasoningKeyLabel'), focusedHere('reasoningKey')),
-      this.inputLine(this.rowReasoningKeyInput, innerWidth),
-      ...hintFor('reasoningKey', t('tui.dialogs.providerForm.reasoningKeyHint')),
+      'reasoningKey',
+    );
+    push(this.inputLine(this.rowReasoningKeyInput, innerWidth));
+    pushAll(hintFor('reasoningKey', t('tui.dialogs.providerForm.reasoningKeyHint')));
+    push(
       labelStyled(t('tui.dialogs.providerForm.modelBaseUrlLabel'), focusedHere('baseUrl')),
-      this.inputLine(this.rowBaseUrlInput, innerWidth),
-      ...hintFor('baseUrl', t('tui.dialogs.providerForm.modelBaseUrlHint')),
-    ];
+      'baseUrl',
+    );
+    push(this.inputLine(this.rowBaseUrlInput, innerWidth));
+    pushAll(hintFor('baseUrl', t('tui.dialogs.providerForm.modelBaseUrlHint')));
+    if (anchorOffset === undefined) return { lines };
+    // The focused field's block runs until the next field's label (or the end
+    // of the zone for the last field), so its hint cannot be scrolled off.
+    const focusedIndex = ROW_FIELD_ORDER.indexOf(this.rowField);
+    let anchorEndOffset = lines.length - 1;
+    for (let i = focusedIndex + 1; i < ROW_FIELD_ORDER.length; i++) {
+      const nextField = ROW_FIELD_ORDER[i];
+      const nextOffset = nextField === undefined ? undefined : fieldOffsets.get(nextField);
+      if (nextOffset !== undefined) {
+        anchorEndOffset = nextOffset - 1;
+        break;
+      }
+    }
+    return { lines, anchorOffset, anchorEndOffset };
   }
 
   /**

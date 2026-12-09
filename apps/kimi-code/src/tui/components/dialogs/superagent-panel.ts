@@ -885,11 +885,17 @@ export class SuperAgentPanelComponent extends Container implements Focusable {
       this.editing === undefined
         ? lines.findIndex((line) => line.startsWith(` ${SELECT_POINTER}`))
         : lines.length - 1;
+    // Editing keeps the input line at the bottom edge; browsing centers the
+    // selected row in the body instead of pinning it to the bottom edge.
     let start = 0;
-    if (anchor >= bodyHeight) {
-      start = Math.min(anchor - bodyHeight + 1, lines.length - bodyHeight);
+    if (this.editing !== undefined) {
+      start = Math.max(0, lines.length - bodyHeight);
+    } else if (anchor >= 0) {
+      start = Math.min(
+        Math.max(0, anchor - Math.floor(bodyHeight / 2)),
+        Math.max(0, lines.length - bodyHeight),
+      );
     }
-    start = Math.max(0, start);
     const windowed = lines.slice(start, start + bodyHeight);
     while (windowed.length < bodyHeight) windowed.push('');
     return [...head, ...windowed].map((line) =>

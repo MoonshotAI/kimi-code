@@ -48,6 +48,7 @@ export async function handleCronCommand(host: SlashCommandHost, args: string): P
   host.mountEditorReplacement(
     new CronPanelComponent({
       tasks,
+      terminalRows: () => host.state.terminal.rows,
       onRefresh: loadTasks,
       onCreate: async (input) => toCronTaskView(await session.createCronTask(input)),
       onDelete: (id) => session.deleteCronTask(id),

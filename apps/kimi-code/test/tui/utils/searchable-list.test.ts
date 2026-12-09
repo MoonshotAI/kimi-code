@@ -37,6 +37,16 @@ describe('SearchableList', () => {
     expect(list.view().page.page).toBe(0);
   });
 
+  it('centers the visible slice on the cursor instead of aligning to pages', () => {
+    const list = make({ initialIndex: 5 });
+    const v = list.view();
+    // Page-aligned would show [4, 8) with the cursor second; centered keeps
+    // it mid-window while the page label still reports its chunk (page 1).
+    expect([v.page.start, v.page.end]).toEqual([3, 7]);
+    expect(v.page.page).toBe(1);
+    expect(v.page.pageCount).toBe(3);
+  });
+
   it('clamps the cursor at both ends', () => {
     const list = make({ initialIndex: 0 });
     list.moveUp();

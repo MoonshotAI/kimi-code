@@ -457,6 +457,7 @@ async function showPluginMcpPicker(
   host.mountEditorReplacement(
     new PluginMcpSelectorComponent({
       info,
+      terminalRows: () => host.state.terminal.rows,
       selectedServer: options?.selectedServer,
       serverHint: options?.serverHint,
       onSelect: (selection) => {

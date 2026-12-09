@@ -55,6 +55,31 @@ describe('ExperimentsSelectorComponent', () => {
     expect(out).toContain(' [ Apply changes and reload ]  no changes');
   });
 
+  it('line-budgets the window on a short terminal so Apply stays on screen', () => {
+    const DOWN = `${ESC}[B`;
+    const features = Array.from({ length: 16 }, (_, i) =>
+      feature({
+        id: `feat_${String(i).padStart(2, '0')}`,
+        title: `Feature ${String(i).padStart(2, '0')}`,
+        description: 'word '.repeat(40),
+      }),
+    );
+    const selector = new ExperimentsSelectorComponent({
+      features,
+      terminalRows: () => 20,
+      onApply: mock(),
+      onCancel: mock(),
+    });
+    for (let i = 0; i < 10; i++) selector.handleInput(DOWN); // select Feature 10
+
+    const lines = selector.render(80);
+    expect(lines.length).toBeLessThanOrEqual(20);
+    const out = lines.map(strip).join('\n');
+    expect(out).toContain('❯ Feature 10');
+    expect(out).not.toContain('Feature 00');
+    expect(out).toContain('[ Apply changes and reload ]');
+  });
+
   it('lists a ga flag and lets the user turn it off through config', () => {
     const onApply = mock<(changes: readonly ExperimentalFeatureDraftChange[]) => void>();
     const selector = new ExperimentsSelectorComponent({

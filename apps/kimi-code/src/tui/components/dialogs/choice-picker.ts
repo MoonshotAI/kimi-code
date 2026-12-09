@@ -27,6 +27,7 @@ import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 import { ListMouseRouter, type ListRowRegion, searchableListCursor } from '#/tui/utils/mouse';
 import { printableChar } from '#/tui/utils/printable-key';
+import { centeredWindowByLines } from '#/tui/utils/paging';
 import { SearchableList } from '#/tui/utils/searchable-list';
 import { wrapText as wrapDescription } from '#/tui/utils/wrap-text';
 
@@ -69,6 +70,14 @@ export interface ChoicePickerOptions {
   readonly spaceSelect?: boolean;
   /** Items per page. Lists longer than this paginate. */
   readonly pageSize?: number;
+  /**
+   * Terminal height, when the host can supply it. Options with descriptions
+   * render several lines each, so an item-count page can still overflow a
+   * short terminal and push the page label/border off-screen; with a height
+   * the visible slice is line-budgeted around the selection instead.
+   * Absent → the whole page slice renders as before.
+   */
+  readonly terminalRows?: () => number;
   readonly onSelect: (value: string) => void;
   /** When provided, Alt+S invokes this with the selected value instead of
    * onSelect — used to apply the choice to the current session only. */
@@ -223,29 +232,53 @@ export class ChoicePickerComponent implements Component, Focusable {
     if (options.length === 0) {
       lines.push(currentTheme.fg('textMuted', `   ${t('tui.dialogs.choicePicker.noMatches')}`));
     }
-    const choiceRegions: ListRowRegion[] = [];
+    // Rendered blocks first: with a terminal height the visible slice is
+    // line-budgeted (options with descriptions wrap to several lines, so an
+    // item-count page alone can overflow a short terminal).
+    const blocks: string[][] = [];
     for (let i = view.page.start; i < view.page.end; i++) {
-      const start = lines.length;
       const opt = options[i]!;
       const isSelected = i === view.selectedIndex;
-      const isCurrent = opt.value === this.opts.currentValue;
+      const block: string[] = [];
       const pointer = isSelected ? SELECT_POINTER : ' ';
       const labelStyle = optionLabelStyle(opt, isSelected);
       let line = currentTheme.fg(isSelected ? 'primary' : 'textDim', `  ${pointer} `);
       line += labelStyle(opt.label);
-      if (isCurrent) {
+      if (opt.value === this.opts.currentValue) {
         line += ' ' + currentTheme.fg('success', getCurrentMark());
       }
-      lines.push(line);
+      block.push(line);
       if (opt.description !== undefined && opt.description.length > 0) {
         const descriptionWidth = Math.max(1, width - 4);
         const descriptionColor =
           isSelected && opt.descriptionTone !== undefined ? opt.descriptionTone : 'textMuted';
         for (const descLine of wrapDescription(opt.description, descriptionWidth)) {
-          lines.push(currentTheme.fg(descriptionColor, `    ${descLine}`));
+          block.push(currentTheme.fg(descriptionColor, `    ${descLine}`));
         }
       }
-      choiceRegions.push({ start, end: lines.length, index: i });
+      blocks.push(block);
+    }
+    let visibleStart = 0;
+    let visibleEnd = blocks.length;
+    const terminalRows = this.opts.terminalRows?.();
+    if (terminalRows !== undefined && Number.isFinite(terminalRows) && terminalRows > 0) {
+      // Lines outside the items: the header above, the blank below, and the
+      // foot's page line (when paged) plus its border.
+      const overhead = lines.length + 1 + (view.page.pageCount > 1 ? 2 : 1);
+      const maxLines = Math.max(1, Math.floor(terminalRows) - overhead);
+      const window = centeredWindowByLines(
+        blocks.map((block) => block.length),
+        view.selectedIndex - view.page.start,
+        maxLines,
+      );
+      visibleStart = window.start;
+      visibleEnd = window.end;
+    }
+    const choiceRegions: ListRowRegion[] = [];
+    for (let offset = visibleStart; offset < visibleEnd; offset++) {
+      const start = lines.length;
+      lines.push(...blocks[offset]!);
+      choiceRegions.push({ start, end: lines.length, index: view.page.start + offset });
     }
     this.mouse.setRegions(choiceRegions);
 

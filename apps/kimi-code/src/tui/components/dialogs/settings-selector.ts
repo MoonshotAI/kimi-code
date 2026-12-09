@@ -160,6 +160,7 @@ function isSettingsSelection(value: string): value is SettingsSelection {
 
 export interface SettingsSelectorOptions {
   readonly fullscreen?: boolean;
+  readonly terminalRows?: () => number;
   readonly onSelect: (value: SettingsSelection) => void;
   readonly onCancel: () => void;
 }
@@ -176,6 +177,7 @@ export class SettingsSelectorComponent extends ChoicePickerComponent {
             option.value !== 'copyOnSelect' &&
             option.value !== 'scrollSpeed'),
       ),
+      terminalRows: opts.terminalRows,
       onSelect: (value) => {
         if (isSettingsSelection(value)) opts.onSelect(value);
       },

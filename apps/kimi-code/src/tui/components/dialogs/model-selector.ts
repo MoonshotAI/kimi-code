@@ -506,11 +506,13 @@ export class ModelSelectorComponent extends DockSection implements Focusable {
 
     // Column width for model names so the provider column lines up. Capped so
     // the provider + "← current" marker still fit on normal terminal widths.
+    // Measured over every filtered choice, not the visible slice: the slice
+    // slides one row at a time now, and measuring only it would make the
+    // column width (and alignment) jitter on every arrow key.
     const nameCap = Math.max(8, Math.floor(width * 0.5));
     let nameWidth = 0;
-    for (let i = start; i < end; i++) {
-      const choice = view.items[i];
-      if (choice !== undefined) nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
+    for (const choice of view.items) {
+      nameWidth = Math.max(nameWidth, visibleWidth(choice.name));
     }
     nameWidth = Math.min(nameWidth, nameCap);
 

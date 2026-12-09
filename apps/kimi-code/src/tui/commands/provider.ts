@@ -184,6 +184,7 @@ function buildProviderManagerOptions(host: SlashCommandHost): ProviderManagerOpt
     onClose: () => {
       host.restoreEditor();
     },
+    terminalRows: () => host.state.terminal.rows,
   };
 }
 
@@ -831,10 +832,13 @@ function promptProviderForm(
   options: ProviderFormDialogOptions,
 ): Promise<ProviderFormValue | undefined> {
   return new Promise((resolve) => {
-    const dialog = new ProviderFormDialogComponent((result) => {
-      host.restoreEditor();
-      resolve(result.kind === 'ok' ? result.value : undefined);
-    }, options);
+    const dialog = new ProviderFormDialogComponent(
+      (result) => {
+        host.restoreEditor();
+        resolve(result.kind === 'ok' ? result.value : undefined);
+      },
+      { ...options, terminalRows: options.terminalRows ?? (() => host.state.terminal.rows) },
+    );
     host.mountEditorReplacement(dialog);
   });
 }

@@ -14,6 +14,7 @@ function getThemeOptions(): readonly ChoiceOption[] {
 
 export interface ThemeSelectorOptions {
   readonly currentValue: ThemeName;
+  readonly terminalRows?: () => number;
   readonly onSelect: (theme: ThemeName) => void;
   readonly onCancel: () => void;
 }
@@ -31,6 +32,7 @@ export class ThemeSelectorComponent extends ChoicePickerComponent {
     super({
       title: t('tui.dialogs.themeSelector.title'),
       options,
+      terminalRows: opts.terminalRows,
       currentValue: opts.currentValue,
       onSelect: (value) => {
         opts.onSelect(value);

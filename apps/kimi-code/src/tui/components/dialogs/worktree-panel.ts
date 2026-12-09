@@ -251,7 +251,9 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       ];
     }
     this.emptyCreateRow = undefined;
-    const nameWidth = measureNameWidth(rows, this.opts.repoName, width);
+    // Measured over every filtered row so the sliding inline window does
+    // not resize the column on every step (docked, rows is already all).
+    const nameWidth = measureNameWidth(view.items, this.opts.repoName, width);
     const regions: MouseRowRegion[] = [];
     const lines: string[] = [];
     rows.forEach((row, offset) => {

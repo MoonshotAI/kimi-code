@@ -12,6 +12,7 @@ import {
 import { t } from '#/i18n';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import { centeredWindow } from '#/tui/utils/paging';
 
 export interface CronTaskView {
   readonly id: string;
@@ -32,7 +33,17 @@ export interface CronPanelOptions {
   readonly onDelete: (id: string) => Promise<boolean>;
   readonly onClose: () => void;
   readonly onError: (message: string) => void;
+  /**
+   * Terminal height, when the host can supply it. Tasks render one line
+   * each with no paging of their own, so a long task list pushes the key
+   * hints off a short terminal; with a height the visible window fits the
+   * terminal and centers on the selection. Absent → a fixed window.
+   */
+  readonly terminalRows?: () => number;
 }
+
+/** Task rows shown at once when the host reports no terminal height. */
+const DEFAULT_VISIBLE_TASKS = 12;
 
 function formatFireTime(ms: number | null): string {
   if (ms === null) return '—';
@@ -99,6 +110,19 @@ export class CronPanelComponent extends Container implements Focusable {
     }
     if (matchesKey(data, Key.down)) {
       this.selected = Math.min(Math.max(0, this.tasks.length - 1), this.selected + 1);
+      this.invalidate();
+      return;
+    }
+    if (matchesKey(data, Key.pageUp)) {
+      this.selected = Math.max(0, this.selected - this.visibleTaskCount());
+      this.invalidate();
+      return;
+    }
+    if (matchesKey(data, Key.pageDown)) {
+      this.selected = Math.min(
+        Math.max(0, this.tasks.length - 1),
+        this.selected + this.visibleTaskCount(),
+      );
       this.invalidate();
       return;
     }
@@ -256,12 +280,27 @@ export class CronPanelComponent extends Container implements Focusable {
     if (this.tasks.length === 0) {
       lines.push(currentTheme.fg('textDim', t('tui.cron.empty')));
     } else {
-      for (const [index, task] of this.tasks.entries()) {
+      const view = centeredWindow(this.tasks.length, this.selected, this.visibleTaskCount());
+      if (view.start > 0) {
+        lines.push(
+          currentTheme.fg('textDim', t('tui.cron.moreAbove', { count: String(view.start) })),
+        );
+      }
+      for (let index = view.start; index < view.end; index++) {
+        const task = this.tasks[index]!;
         const marker = index === this.selected ? SELECT_POINTER : ' ';
         const repeat = task.recurring ? t('tui.cron.recurring') : t('tui.cron.once');
         const schedule = `${task.cron}  ${formatFireTime(task.nextFireAt)}  ${repeat}`;
         lines.push(
           `${marker} ${schedule}  ${currentTheme.fg('textDim', promptText(task.prompt, Math.max(10, width - visibleWidth(schedule) - 6)))}`,
+        );
+      }
+      if (view.end < this.tasks.length) {
+        lines.push(
+          currentTheme.fg(
+            'textDim',
+            t('tui.cron.moreBelow', { count: String(this.tasks.length - view.end) }),
+          ),
         );
       }
     }
@@ -271,5 +310,18 @@ export class CronPanelComponent extends Container implements Focusable {
     lines.push(currentTheme.fg('textDim', t('tui.cron.keys')));
     if (this.busy) lines.push(currentTheme.fg('textDim', t('tui.cron.busy')));
     return lines;
+  }
+
+  /**
+   * Task rows that fit the terminal: the height minus title, error, confirm,
+   * both scroll indicators and the key/busy lines. Without a reported
+   * height, {@link DEFAULT_VISIBLE_TASKS}.
+   */
+  private visibleTaskCount(): number {
+    const terminalRows = this.opts.terminalRows?.();
+    if (terminalRows === undefined || !Number.isFinite(terminalRows) || terminalRows <= 0) {
+      return DEFAULT_VISIBLE_TASKS;
+    }
+    return Math.max(1, Math.floor(terminalRows) - 7);
   }
 }

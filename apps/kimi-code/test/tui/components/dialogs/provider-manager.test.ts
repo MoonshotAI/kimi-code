@@ -194,6 +194,45 @@ describe('ProviderManagerComponent', () => {
     expect(lines[2]).toContain(hint);
   });
 
+  it('keeps the selected provider in the middle of the window while scrolling a long list', () => {
+    const providers: Record<string, ProviderConfig> = {};
+    for (let i = 1; i <= 24; i++) providers[`p${String(i).padStart(2, '0')}`] = { type: 'openai' };
+    const component = makeComponent({
+      providers: providers as unknown as Record<string, ProviderConfig>,
+    });
+    const DOWN = `${ESC}[B`;
+    for (let i = 0; i < 15; i++) component.handleInput(DOWN); // select p16
+
+    const lines = component.render(120).map((l) => l.replaceAll(SGR, ''));
+    const rowLines = lines.filter((line) => /p\d\d/.test(line));
+    const selectedSlot = rowLines.findIndex((line) => line.includes('❯'));
+    expect(rowLines).toHaveLength(8);
+    expect(rowLines[selectedSlot]).toContain('p16');
+    // Centered-ish, not pinned to the bottom edge of a page-aligned slice.
+    expect(selectedSlot).toBeGreaterThanOrEqual(3);
+    expect(selectedSlot).toBeLessThanOrEqual(5);
+    // Rows above the window exist and are announced by the page indicator.
+    expect(rendered(component)).not.toContain('p01');
+  });
+
+  it('shrinks the window to fit a short terminal instead of clipping the footer', () => {
+    const providers: Record<string, ProviderConfig> = {};
+    for (let i = 1; i <= 24; i++) {
+      providers[`p${String(i).padStart(2, '0')}`] = {
+        type: 'openai',
+        baseUrl: 'https://example.com',
+      };
+    }
+    const component = makeComponent({
+      providers: providers as unknown as Record<string, ProviderConfig>,
+      terminalRows: () => 14,
+    });
+
+    const lines = component.render(120);
+    expect(lines.length).toBeLessThanOrEqual(14);
+    expect(lines.map((l) => l.replaceAll(SGR, '')).at(-1)).toContain('─');
+  });
+
   it('never lists the managed OAuth account, so no key can reach it', () => {
     // `/logout` owns that provider, and the delete path has no branch for it:
     // were it a row, `D` would offer a second way to remove an account the user

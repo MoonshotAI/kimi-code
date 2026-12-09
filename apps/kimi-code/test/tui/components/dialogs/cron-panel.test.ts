@@ -35,6 +35,7 @@ function makePanel(options: {
   remove?: (id: string) => Promise<boolean>;
   onClose?: () => void;
   onError?: (message: string) => void;
+  terminalRows?: () => number;
 } = {}) {
   const onRefresh = mock(options.refresh ?? (() => Promise.resolve(options.tasks ?? [])));
   const onCreate = mock(
@@ -46,6 +47,7 @@ function makePanel(options: {
   const onError = mock(options.onError ?? (() => {}));
   const panel = new CronPanelComponent({
     tasks: options.tasks ?? [],
+    terminalRows: options.terminalRows,
     onRefresh,
     onCreate,
     onDelete,
@@ -80,6 +82,25 @@ describe('CronPanelComponent', () => {
     expect(text).toContain('morning report');
     expect(text).toContain('recurring');
     expect(text).toContain('once');
+  });
+
+  it('windows a long task list around the selection on a short terminal', () => {
+    const tasks = Array.from({ length: 30 }, (_, i) =>
+      makeTask({ id: `t${i}`, cron: `*/${i + 1} * * * *`, prompt: `prompt-${i}` }),
+    );
+    const { panel } = makePanel({ tasks, terminalRows: () => 14 });
+    const DOWN = '\u001B[B';
+    for (let i = 0; i < 15; i++) panel.handleInput(DOWN); // select prompt-15
+
+    const lines = panel.render(120);
+    expect(lines.length).toBeLessThanOrEqual(14);
+    const text = lines.map(strip).join('\n');
+    expect(text).toContain('❯');
+    expect(text).toContain('prompt-15');
+    expect(text).not.toContain('prompt-0\n');
+    expect(text).toContain('▲');
+    expect(text).toContain('▼');
+    expect(text).toContain('PgUp/PgDn page');
   });
 
   it('shows the empty state when there are no tasks', () => {

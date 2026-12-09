@@ -1010,6 +1010,7 @@ function showThemePicker(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new ThemeSelectorComponent({
       currentValue: host.state.appState.theme,
+      terminalRows: () => host.state.terminal.rows,
       onSelect: (value) => {
         host.restoreEditor();
         void applyThemeChoice(host, value);
@@ -1222,6 +1223,7 @@ function mountExperimentsPanel(
   host.mountEditorReplacement(
     new ExperimentsSelectorComponent({
       features,
+      terminalRows: () => host.state.terminal.rows,
       onApply: (changes) => {
         void applyExperimentalFeatureChanges(host, changes);
       },
@@ -1783,6 +1785,7 @@ export function showSettingsSelector(host: SlashCommandHost): void {
   host.mountEditorReplacement(
     new SettingsSelectorComponent({
       fullscreen: host.state.ui.mode === 'fullscreen',
+      terminalRows: () => host.state.terminal.rows,
       onSelect: (value) => {
         handleSettingsSelection(host, value);
       },
