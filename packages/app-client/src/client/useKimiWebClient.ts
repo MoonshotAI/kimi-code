@@ -1099,7 +1099,7 @@ function pinRunningQuotaResumeTurns(sessionId: string): void {
     const pinKey = quotaResumePinKey(sessionId, turn.turn_id);
     if (quotaResumeIdentityPins.has(pinKey) || invalidatedQuotaResumePinKeys.has(pinKey)) continue;
     pinQuotaResumeIdentityAtTurnStart(sessionId, turn.turn_id);
-    quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id);
+    quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id, turn.ordinal);
   }
 }
 
@@ -2913,7 +2913,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
   reconcileQuotaAutoResumePage(entry, previous, initial);
   for (const turn of entry.view.turns) {
     if (turn.status === 'running') {
-      quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id);
+      quotaAutoResumeController.observeTurnRunning(sessionId, turn.turn_id, turn.ordinal);
     }
   }
   if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
@@ -2942,7 +2942,7 @@ function onMainTurnsRemoved(entry: ConversationEntry, turnIds: readonly string[]
 
 function onMainTurnStarted(entry: ConversationEntry, turn: ConversationTurn): void {
   pinQuotaResumeIdentityAtTurnStart(entry.sessionId, turn.turn_id);
-  quotaAutoResumeController.observeTurnRunning(entry.sessionId, turn.turn_id);
+  quotaAutoResumeController.observeTurnRunning(entry.sessionId, turn.turn_id, turn.ordinal);
   observeMainTurnForAutoResume(entry, turn, { waitForOpener: true });
   promptPredictionController.handleTurnStarted(entry.sessionId);
   turnPhasesOf(entry).set(turn.turn_id, 'running');
@@ -2986,7 +2986,7 @@ function settleMainTurnEnd(entry: ConversationEntry, turn: ConversationTurn): vo
     const admittedForCheck =
       provableIdentity &&
       !compactionPending &&
-      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at);
+      quotaAutoResumeController.handleTurnFailed(sessionId, turn.turn_id, turn.error, turn.ended_at, turn.ordinal);
     if (!admittedForCheck) {
       quotaAutoResumeController.clearTurnObservation(sessionId, turn.turn_id);
       if (pinKey !== activeQuotaResumePinKey) {

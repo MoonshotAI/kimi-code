@@ -11243,4 +11243,170 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabH.clearAll();
     vi.clearAllTimers();
   });
+
+  it('preserves newer running turns when an older queued turn observation runs first under the shared lock', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let lockTail: Promise<unknown> = gate;
+    const withQueuedLock = <T,>(fn: () => Promise<T>): Promise<T> => {
+      const run = lockTail.then(fn, fn);
+      lockTail = run.catch(() => undefined);
+      return run;
+    };
+    const makeTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: vi.fn(async () => true),
+        withLock: withQueuedLock,
+        now: () => BASE_MS,
+        random: () => 0,
+      });
+
+    const tabA = makeTab();
+    const tabB = makeTab();
+
+    tabA.observeTurnRunning('s-ord-1', 't1', 1);
+    tabA.cancelOtherTurns('s-ord-1', 't1', 1);
+
+    tabB.observeTurnRunning('s-ord-1', 't2', 2);
+    tabB.cancelOtherTurns('s-ord-1', 't2', 2);
+
+    tabA.cancelOtherTurns('s-ord-fallback', 't1', 1);
+    tabB.observeTurnRunning('s-ord-fallback', 't2');
+    tabB.cancelOtherTurns('s-ord-fallback', 't2', 2);
+
+    tabA.cancelOtherTurns('s-ord-direct', 't1', 1);
+
+    tabA.cancelOtherTurns('s-ord-rev', 't2', 2);
+    tabB.observeTurnRunning('s-ord-rev', 't1', 1);
+    tabB.cancelOtherTurns('s-ord-rev', 't1', 1);
+
+    tabA.cancelOtherTurns('s-ord-same', 't1-a', 1);
+    tabB.observeTurnRunning('s-ord-same', 't1-b', 1);
+    tabB.cancelOtherTurns('s-ord-same', 't1-b', 1);
+
+    releaseGate();
+    await flushAsync();
+
+    expect(tabB.handleTurnFailed('s-ord-1', 't2', QUOTA_403, undefined, 2)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-ord-1');
+    expect(storedPending()?.failedTurnId).toBe('t2');
+    tabB.cancelSession('s-ord-1');
+
+    expect(tabB.handleTurnFailed('s-ord-fallback', 't2', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-ord-fallback');
+    expect(storedPending()?.failedTurnId).toBe('t2');
+    tabB.cancelSession('s-ord-fallback');
+
+    expect(tabB.handleTurnFailed('s-ord-direct', 't2', QUOTA_403, undefined, 2)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-ord-direct');
+    expect(storedPending()?.failedTurnId).toBe('t2');
+    tabB.cancelSession('s-ord-direct');
+
+    expect(tabB.handleTurnFailed('s-ord-rev', 't1', QUOTA_403, undefined, 1)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    expect(tabB.handleTurnFailed('s-ord-same', 't1-b', QUOTA_403, undefined, 1)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    tabA.clearAll();
+    tabB.clearAll();
+    vi.clearAllTimers();
+  });
+
+  it('reserves a newer turn through onMainTurnStarted and settleMainTurnEnd when another window queues an older turn first', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const shared = new Map<string, string>();
+    const winA = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+    const winB = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      storage: shared,
+    });
+
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    let lockTail: Promise<unknown> = gate;
+    const request = vi.fn(<T,>(_name: string, _opts: { mode: string }, fn: () => Promise<T>): Promise<T> => {
+      const run = lockTail.then(fn, fn);
+      lockTail = run.catch(() => undefined);
+      return run;
+    });
+    vi.stubGlobal('navigator', { locks: { request } });
+
+    winA.emitConversation('s1', {
+      type: 'turn.started',
+      turn: {
+        turn_id: 't1',
+        ordinal: 1,
+        kind: 'agent',
+        status: 'running',
+        started_at: new Date(BASE_MS).toISOString(),
+        steps: [],
+      },
+    });
+    winA.emitConversation('s1', {
+      type: 'item.started',
+      turn_id: 't1',
+      item: openerItem('msg_t1_000000000000000001'),
+    });
+
+    winB.emitConversation('s1', {
+      type: 'turn.started',
+      turn: {
+        turn_id: 't2',
+        ordinal: 2,
+        kind: 'agent',
+        status: 'running',
+        started_at: new Date(BASE_MS + 1_000).toISOString(),
+        steps: [],
+      },
+    });
+    winB.emitConversation('s1', {
+      type: 'item.started',
+      turn_id: 't2',
+      item: openerItem('msg_t2_000000000000000002'),
+    });
+
+    releaseGate();
+    await flushAsync();
+
+    winB.endLiveTurn('s1', {
+      turn_id: 't2',
+      ordinal: 2,
+      kind: 'agent',
+      status: 'ended',
+      outcome: 'failed',
+      started_at: new Date(BASE_MS + 1_000).toISOString(),
+      ended_at: new Date(BASE_MS + 2_000).toISOString(),
+      steps: [],
+      error: QUOTA_403,
+    });
+    await flushAsync();
+
+    expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(true);
+    expect(JSON.parse(shared.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's1',
+      failedTurnId: 't2',
+    });
+  });
 });
