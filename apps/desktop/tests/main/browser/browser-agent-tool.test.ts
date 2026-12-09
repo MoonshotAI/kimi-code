@@ -649,6 +649,39 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
   }
 }, 30000);
 
+it('hands back main browser control when the main agent starts a new turn, not when another agent does', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-main-turn-', createControl());
+  try {
+    browserControlOwnership.reset();
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main') ?? await lifecycle.create({ agentId: 'main' });
+    const main = await agentOf(session);
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const worker = await agentOf(session, 'worker');
+
+    browserControlOwnership.observeTurn(session.id, 1);
+    browserControlOwnership.sync([{ browserId: 'browser-1', sessionId: session.id, turnId: 'turn-1', status: 'running' }]);
+    browserControlOwnership.takeOver('browser-1');
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    worker.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
+      workerContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    main.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
+      mainContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
+  } finally {
+    browserControlOwnership.reset();
+    await harness.dispose();
+  }
+}, 30000);
+
 it('keeps the browser tool name for the host when a user MCP server also exposes desktop_browser run', async () => {
   const control = createControl(false);
   const harness = await startBrowserTestServer('desktop-browser-tool-user-server-', control);
