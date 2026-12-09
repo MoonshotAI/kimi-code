@@ -332,6 +332,51 @@ setInterval(() => {
     expect(continuousText).toContain('Output limit exceeded');
     const continuousStats = await stat(persistence.taskOutputFile(continuousHandler.taskId));
     expect(continuousStats.size).toBeLessThanOrEqual(16 * 1024 * 1024);
+
+    const stubbornPidFile = join(workDir, 'stubborn-child.pid');
+    const stubbornScriptPath = await writeScript(
+      workDir,
+      'bg-limit-stubborn.cjs',
+      `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(stubbornPidFile)}, String(process.pid));
+process.on('SIGTERM', () => {});
+const chunk = 'c'.repeat(1024 * 1024);
+for (let i = 0; i < 18; i += 1) process.stdout.write(chunk);
+setInterval(() => {
+  process.stdout.write(chunk);
+}, 20);
+`,
+    );
+    let stubbornPid: number | undefined;
+    try {
+      const stubbornHandler = runBash('call_bg_limit_stubborn', {
+        command: `${shellQuote(process.execPath)} ${shellQuote(stubbornScriptPath)} & wait`,
+        run_in_background: true,
+        description: 'SIGTERM-ignoring child exceeding output limit',
+      });
+      const stubbornAck = await stubbornHandler;
+      expect(isToolDetachAck(stubbornAck)).toBe(true);
+
+      const stubbornResult = await stubbornHandler.wait();
+      expect(stubbornResult.outcome.type).toBe('failed');
+      const stubbornText = stubbornResult.content
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+      expect(stubbornText).toContain('Output limit exceeded');
+
+      stubbornPid = Number((await readFile(stubbornPidFile, 'utf8')).trim());
+      expect(() => process.kill(stubbornPid!, 0)).toThrow();
+      const stubbornStats = await stat(persistence.taskOutputFile(stubbornHandler.taskId));
+      expect(stubbornStats.size).toBeLessThanOrEqual(16 * 1024 * 1024);
+    } finally {
+      if (stubbornPid !== undefined) {
+        try {
+          process.kill(stubbornPid, 'SIGKILL');
+        } catch {
+        }
+      }
+    }
   });
 
   it('captures post-exit grandchild output within the bounded drain window for direct-file background tasks without hanging on daemons', async () => {

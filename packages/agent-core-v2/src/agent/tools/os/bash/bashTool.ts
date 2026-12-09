@@ -270,7 +270,7 @@ export class BashTool implements IBashTool {
       if (outputLimitForceHandle !== undefined) return;
       outputLimitForceHandle = setTimeout(() => {
         outputLimitForceHandle = undefined;
-        if (target.exitCode === null) {
+        if (target.exitCode === null || target.isProcessGroupAlive?.() === true) {
           void target.kill('SIGKILL').catch(() => {});
         }
       }, OUTPUT_LIMIT_FORCE_KILL_GRACE_MS);
@@ -477,6 +477,9 @@ export class BashTool implements IBashTool {
         unsubscribeOutput = undefined;
         budgetMonitor?.dispose();
         budgetMonitor = undefined;
+        if (outputLimitTripped) {
+          await ensureProcessGroupStopped(proc, OUTPUT_LIMIT_FORCE_KILL_GRACE_MS);
+        }
         if (outputLimitForceHandle !== undefined) {
           clearTimeout(outputLimitForceHandle);
           outputLimitForceHandle = undefined;
@@ -773,18 +776,35 @@ async function truncateOutputFile(path: string, maxBytes: number): Promise<void>
   }
 }
 
-async function waitForDelayOrAbort(delayMs: number, signal: AbortSignal): Promise<void> {
-  if (delayMs <= 0 || signal.aborted) return;
+async function waitForDelayOrAbort(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal?.aborted === true) return;
   await new Promise<void>((resolve) => {
     const done = (): void => {
       clearTimeout(timer);
-      signal.removeEventListener('abort', done);
+      signal?.removeEventListener('abort', done);
       resolve();
     };
     const timer = setTimeout(done, delayMs);
     timer.unref?.();
-    signal.addEventListener('abort', done, { once: true });
+    signal?.addEventListener('abort', done, { once: true });
   });
+}
+
+async function waitUntilProcessGroupGone(proc: IHostProcess, maxMs: number): Promise<boolean> {
+  if (proc.isProcessGroupAlive?.() !== true) return true;
+  const deadline = Date.now() + maxMs;
+  while (proc.isProcessGroupAlive()) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return false;
+    await waitForDelayOrAbort(Math.min(FILE_DRAIN_POLL_MS, remainingMs));
+  }
+  return true;
+}
+
+async function ensureProcessGroupStopped(proc: IHostProcess, graceMs: number): Promise<void> {
+  if (await waitUntilProcessGroupGone(proc, graceMs)) return;
+  await proc.kill('SIGKILL').catch(() => {});
+  await waitUntilProcessGroupGone(proc, graceMs);
 }
 
 async function waitForOutputFileDrain(
