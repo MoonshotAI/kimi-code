@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync } from 'node:fs';
+import { closeSync, openSync, readSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { appendFile, chmod, mkdir, open as openFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -6,39 +6,40 @@ import type { ToolOutput, ToolOutputSnapshot, ToolOutputStore } from './types';
 
 const RETAIN_BYTES = 1024 * 1024;
 const DEFAULT_PREVIEW_BYTES = 32 * 1024;
+const FILE_TAIL_POLL_MS = 100;
+const FILE_TAIL_CHUNK_BYTES = 64 * 1024;
 
-interface RestoredOutput {
-  readonly totalBytes: number;
-  readonly chunks: readonly string[];
-  readonly failure?: string;
+interface OutputStoreBody {
+  readonly path?: string;
+  open(): ToolOutput;
+  releaseWriter(): void;
+  prepareFile(): Promise<string | undefined>;
+  onAppend(listener: (chunk: string, offset: number) => void): () => void;
+  append(text: string): number | undefined;
+  preview(maxPreviewBytes?: number): ToolOutputSnapshot;
+  read(offset: number, maxBytes: number): Promise<string>;
+  error(): string | undefined;
+  flush(final?: boolean): Promise<void>;
 }
 
 export function memoryOutputStore(): ToolOutputStore {
-  const logs = new Map<string, OutputBody>();
+  const logs = new Map<string, MemoryOutputBody>();
   return {
     open(taskId) {
-      const body = logs.get(taskId) ?? new OutputBody();
+      const body = logs.get(taskId) ?? new MemoryOutputBody();
       logs.set(taskId, body);
       return body.open();
     },
   };
 }
 
-class OutputBody {
-  protected totalBytes = 0;
+class MemoryOutputBody implements OutputStoreBody {
+  private totalBytes = 0;
   private retainedBytes = 0;
-  private chunks: string[];
+  private chunks: string[] = [];
   private failure: string | undefined;
   private writerHeld = false;
-  private queue: Promise<void> = Promise.resolve();
   private readonly appendListeners = new Set<(chunk: string, offset: number) => void>();
-
-  constructor(restored?: RestoredOutput) {
-    this.totalBytes = restored?.totalBytes ?? 0;
-    this.chunks = [...(restored?.chunks ?? [])];
-    this.retainedBytes = Buffer.byteLength(this.chunks.join(''));
-    this.failure = restored?.failure;
-  }
 
   open(): ToolOutput {
     const writer = !this.writerHeld;
@@ -48,6 +49,10 @@ class OutputBody {
 
   releaseWriter(): void {
     this.writerHeld = false;
+  }
+
+  prepareFile(): Promise<string | undefined> {
+    return Promise.resolve(undefined);
   }
 
   onAppend(listener: (chunk: string, offset: number) => void): () => void {
@@ -62,12 +67,6 @@ class OutputBody {
     const offset = this.totalBytes;
     if (text.length === 0) return offset;
     this.retain(text);
-    this.queue = this.queue.then(async () => {
-      if (this.failure !== undefined) return;
-      await this.persist(text);
-    }).catch((error: unknown) => {
-      this.failure ??= errorMessage(error);
-    });
     for (const listener of this.appendListeners) listener(text, offset);
     return offset;
   }
@@ -77,12 +76,12 @@ class OutputBody {
     const available = Buffer.from(this.chunks.join(''));
     const take = Math.min(limit, available.length);
     const preview = available.subarray(available.length - take).toString('utf8');
-    return this.withLocation({
+    return {
       totalBytes: this.totalBytes,
       preview,
       truncated: this.totalBytes > Buffer.byteLength(preview),
       error: this.failure,
-    });
+    };
   }
 
   async read(offset: number, maxBytes: number): Promise<string> {
@@ -90,8 +89,6 @@ class OutputBody {
     const start = byteCount(offset, 0);
     const length = byteCount(maxBytes, 0);
     if (length === 0 || start >= this.totalBytes) return '';
-    const persisted = await this.readPersisted(start, length);
-    if (persisted !== undefined) return persisted;
     const retainedStart = this.totalBytes - this.retainedBytes;
     const from = Math.max(start, retainedStart);
     const end = Math.min(start + length, this.totalBytes);
@@ -104,21 +101,9 @@ class OutputBody {
     return this.failure;
   }
 
-  async flush(): Promise<void> {
-    await this.queue;
-    if (this.failure !== undefined) throw new Error(this.failure);
-  }
-
-  protected persist(_text: string): Promise<void> {
+  flush(): Promise<void> {
+    if (this.failure !== undefined) return Promise.reject(new Error(this.failure));
     return Promise.resolve();
-  }
-
-  protected readPersisted(_offset: number, _maxBytes: number): Promise<string | undefined> {
-    return Promise.resolve(undefined);
-  }
-
-  protected withLocation(snapshot: ToolOutputSnapshot): ToolOutputSnapshot {
-    return snapshot;
   }
 
   private retain(text: string): void {
@@ -140,30 +125,131 @@ class OutputBody {
   }
 }
 
-export class FileBody extends OutputBody {
+export class FileBody implements OutputStoreBody {
   readonly path: string;
+  private failure: string | undefined;
+  private writerHeld = false;
+  private queue: Promise<void> = Promise.resolve();
+  private readonly pending: Buffer[] = [];
+  private pendingBytes = 0;
+  private diskOffsetBeforePending: number | undefined;
+  private emittedOffset = 0;
+  private readonly appendListeners = new Set<(chunk: string, offset: number) => void>();
+  private watcher: FSWatcher | undefined;
+  private pollTimer: ReturnType<typeof setInterval> | undefined;
+  private filePrepared = false;
+  private drainChain: Promise<void> = Promise.resolve();
 
   constructor(path: string, private readonly directoryMode?: number) {
-    super(restoreFile(path));
     this.path = path;
-  }
-
-  protected override async persist(text: string): Promise<void> {
-    const directory = dirname(this.path);
-    await mkdir(directory, { recursive: true, mode: this.directoryMode });
-    if (this.directoryMode !== undefined) {
-      await chmod(directory, this.directoryMode);
-      await chmod(dirname(directory), this.directoryMode);
+    try {
+      this.emittedOffset = statSync(path).size;
+    } catch (error) {
+      if (!isMissingFile(error)) this.failure = errorMessage(error);
     }
-    await appendFile(this.path, text);
   }
 
-  protected override async readPersisted(offset: number, maxBytes: number): Promise<string | undefined> {
+  open(): ToolOutput {
+    const writer = !this.writerHeld;
+    if (writer) this.writerHeld = true;
+    this.syncWatching();
+    return new OutputHandle(this, writer);
+  }
+
+  releaseWriter(): void {
+    this.writerHeld = false;
+    this.stopWatching();
+  }
+
+  async prepareFile(): Promise<string> {
+    if (this.failure !== undefined) throw new Error(this.failure);
+    await this.ensureDirectory();
+    this.filePrepared = true;
+    this.syncWatching();
+    return this.path;
+  }
+
+  onAppend(listener: (chunk: string, offset: number) => void): () => void {
+    this.appendListeners.add(listener);
+    this.syncWatching();
+    return () => {
+      this.appendListeners.delete(listener);
+      this.syncWatching();
+    };
+  }
+
+  append(text: string): number | undefined {
+    if (this.failure !== undefined) return undefined;
+    if (text.length === 0) return this.currentSize();
+    if (this.pending.length === 0) {
+      this.diskOffsetBeforePending = this.safeDiskSize();
+    }
+    const offset = (this.diskOffsetBeforePending ?? 0) + this.pendingBytes;
+    const bytes = Buffer.from(text, 'utf8');
+    this.pending.push(bytes);
+    this.pendingBytes += bytes.length;
+    this.emittedOffset = Math.max(this.emittedOffset, offset + bytes.length);
+    this.queue = this.queue.then(async () => {
+      if (this.failure !== undefined) return;
+      await this.persist(text);
+      const finished = this.pending.shift();
+      if (finished !== undefined) {
+        this.pendingBytes -= finished.length;
+        this.diskOffsetBeforePending = (this.diskOffsetBeforePending ?? 0) + finished.length;
+      }
+      if (this.pending.length === 0) {
+        this.diskOffsetBeforePending = undefined;
+      }
+    }).catch((error: unknown) => {
+      this.failure ??= errorMessage(error);
+    });
+    for (const listener of this.appendListeners) listener(text, offset);
+    return offset;
+  }
+
+  preview(maxPreviewBytes = DEFAULT_PREVIEW_BYTES): ToolOutputSnapshot {
+    const limit = Math.min(byteCount(maxPreviewBytes, DEFAULT_PREVIEW_BYTES), RETAIN_BYTES);
+    const diskSize = this.pending.length > 0
+      ? (this.diskOffsetBeforePending ?? 0)
+      : this.safeDiskSize();
+    const totalBytes = diskSize + this.pendingBytes;
+    const take = Math.min(limit, totalBytes);
+    let preview = '';
+    if (take > 0) {
+      const pendingTail = tailOfBuffers(this.pending, take);
+      const needFromDisk = take - pendingTail.length;
+      const diskTail = needFromDisk > 0
+        ? readRangeSync(this.path, Math.max(0, diskSize - needFromDisk), needFromDisk)
+        : Buffer.alloc(0);
+      preview = (diskTail.length === 0
+        ? pendingTail
+        : pendingTail.length === 0
+          ? diskTail
+          : Buffer.concat([diskTail, pendingTail])
+      ).toString('utf8');
+    }
+    return {
+      totalBytes,
+      preview,
+      truncated: totalBytes > take || totalBytes > Buffer.byteLength(preview),
+      path: this.path,
+      error: this.failure,
+    };
+  }
+
+  async read(offset: number, maxBytes: number): Promise<string> {
+    await this.flush();
+    const start = byteCount(offset, 0);
+    const length = byteCount(maxBytes, 0);
+    if (length === 0) return '';
     let file: Awaited<ReturnType<typeof openFile>> | undefined;
     try {
       file = await openFile(this.path, 'r');
-      const buffer = Buffer.alloc(maxBytes);
-      const { bytesRead } = await file.read(buffer, 0, maxBytes, offset);
+      const { size } = await file.stat();
+      if (start >= size) return '';
+      const toRead = Math.min(length, size - start);
+      const buffer = Buffer.alloc(toRead);
+      const { bytesRead } = await file.read(buffer, 0, toRead, start);
       return buffer.subarray(0, bytesRead).toString('utf8');
     } catch (error) {
       if (isMissingFile(error)) return '';
@@ -173,8 +259,136 @@ export class FileBody extends OutputBody {
     }
   }
 
-  protected override withLocation(snapshot: ToolOutputSnapshot): ToolOutputSnapshot {
-    return { ...snapshot, path: this.path };
+  error(): string | undefined {
+    return this.failure;
+  }
+
+  async flush(final = false): Promise<void> {
+    await this.queue;
+    if (this.failure !== undefined) throw new Error(this.failure);
+    if (this.pending.length === 0 && this.appendListeners.size > 0) {
+      await this.drainFile(final);
+    }
+  }
+
+  private currentSize(): number {
+    const diskSize = this.pending.length > 0
+      ? (this.diskOffsetBeforePending ?? 0)
+      : this.safeDiskSize();
+    return diskSize + this.pendingBytes;
+  }
+
+  private safeDiskSize(): number {
+    try {
+      return statSync(this.path).size;
+    } catch {
+      return 0;
+    }
+  }
+
+  private async ensureDirectory(): Promise<void> {
+    const directory = dirname(this.path);
+    await mkdir(directory, { recursive: true, mode: this.directoryMode });
+    if (this.directoryMode !== undefined) {
+      await chmod(directory, this.directoryMode);
+      await chmod(dirname(directory), this.directoryMode);
+    }
+  }
+
+  private async persist(text: string): Promise<void> {
+    await this.ensureDirectory();
+    await appendFile(this.path, text);
+  }
+
+  private syncWatching(): void {
+    if (this.writerHeld && this.appendListeners.size > 0) {
+      this.startWatching();
+    } else {
+      this.stopWatching();
+    }
+  }
+
+  private startWatching(): void {
+    if (this.watcher === undefined) this.tryAttachWatcher();
+    if (!this.filePrepared || this.pollTimer !== undefined) return;
+    this.pollTimer = setInterval(() => {
+      if (this.watcher === undefined) this.tryAttachWatcher();
+      void this.drainFile(false);
+    }, FILE_TAIL_POLL_MS);
+    this.pollTimer.unref?.();
+  }
+
+  private tryAttachWatcher(): void {
+    if (this.watcher !== undefined) return;
+    try {
+      const watcher = watch(this.path, () => {
+        void this.drainFile(false);
+      });
+      watcher.on('error', () => {
+        this.closeWatcher();
+      });
+      watcher.unref?.();
+      this.watcher = watcher;
+    } catch {
+    }
+  }
+
+  private closeWatcher(): void {
+    const watcher = this.watcher;
+    this.watcher = undefined;
+    try {
+      watcher?.close();
+    } catch {
+    }
+  }
+
+  private stopWatching(): void {
+    this.closeWatcher();
+    if (this.pollTimer !== undefined) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = undefined;
+    }
+  }
+
+  private drainFile(final: boolean): Promise<void> {
+    const next = this.drainChain
+      .then(() => this.drainFileOnce(final))
+      .catch(() => {});
+    this.drainChain = next;
+    return next;
+  }
+
+  private async drainFileOnce(final: boolean): Promise<void> {
+    if (this.pending.length > 0 || this.appendListeners.size === 0) return;
+    let file: Awaited<ReturnType<typeof openFile>> | undefined;
+    try {
+      file = await openFile(this.path, 'r');
+      const { size } = await file.stat();
+      while (
+        this.emittedOffset < size &&
+        this.pending.length === 0 &&
+        this.appendListeners.size > 0
+      ) {
+        const remaining = size - this.emittedOffset;
+        const toRead = Math.min(remaining, FILE_TAIL_CHUNK_BYTES);
+        const buffer = Buffer.alloc(toRead);
+        const { bytesRead } = await file.read(buffer, 0, toRead, this.emittedOffset);
+        if (bytesRead <= 0) break;
+        const raw = buffer.subarray(0, bytesRead);
+        const validLength = final ? bytesRead : completeUtf8Length(raw);
+        if (validLength === 0) break;
+        const chunkOffset = this.emittedOffset;
+        this.emittedOffset += validLength;
+        const text = raw.subarray(0, validLength).toString('utf8');
+        for (const listener of this.appendListeners) {
+          listener(text, chunkOffset);
+        }
+      }
+    } catch (error) {
+      if (!isMissingFile(error)) return;
+    } finally {
+      await file?.close();
+    }
   }
 }
 
@@ -182,15 +396,24 @@ class OutputHandle implements ToolOutput {
   private writer: boolean;
   private localError: string | undefined;
   private closing: Promise<void> | undefined;
-  private readonly body: OutputBody;
+  private readonly body: OutputStoreBody;
 
-  constructor(body: OutputBody, writer: boolean) {
+  constructor(body: OutputStoreBody, writer: boolean) {
     this.body = body;
     this.writer = writer;
   }
 
   get closed(): boolean {
     return this.closing !== undefined;
+  }
+
+  get path(): string | undefined {
+    return this.body.path;
+  }
+
+  prepareFile(): Promise<string | undefined> {
+    if (this.closing !== undefined || !this.writer) return Promise.resolve(undefined);
+    return this.body.prepareFile();
   }
 
   append(chunk: string): number | undefined {
@@ -237,7 +460,10 @@ class OutputHandle implements ToolOutput {
     this.writer = false;
     this.closing = (async () => {
       try {
-        await this.flush();
+        await this.body.flush(true);
+      } catch (error) {
+        this.localError ??= errorMessage(error);
+        throw error;
       } finally {
         if (writer) this.body.releaseWriter();
       }
@@ -246,24 +472,58 @@ class OutputHandle implements ToolOutput {
   }
 }
 
-function restoreFile(path: string): RestoredOutput {
-  try {
-    const size = statSync(path).size;
-    if (size === 0) return { totalBytes: 0, chunks: [] };
-    const length = Math.min(size, RETAIN_BYTES);
-    const buffer = Buffer.alloc(length);
-    const file = openSync(path, 'r');
-    try {
-      readSync(file, buffer, 0, length, size - length);
-    } finally {
-      closeSync(file);
+function tailOfBuffers(buffers: readonly Buffer[], maxBytes: number): Buffer {
+  if (maxBytes <= 0 || buffers.length === 0) return Buffer.alloc(0);
+  const selected: Buffer[] = [];
+  let remaining = maxBytes;
+  for (let index = buffers.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    const chunk = buffers[index]!;
+    if (chunk.length <= remaining) {
+      selected.push(chunk);
+      remaining -= chunk.length;
+    } else {
+      selected.push(chunk.subarray(chunk.length - remaining));
+      remaining = 0;
     }
-    const text = buffer.toString('utf8');
-    return { totalBytes: size, chunks: [text] };
-  } catch (error) {
-    if (isMissingFile(error)) return { totalBytes: 0, chunks: [] };
-    return { totalBytes: 0, chunks: [], failure: errorMessage(error) };
   }
+  selected.reverse();
+  return selected.length === 1 ? selected[0]! : Buffer.concat(selected);
+}
+
+function readRangeSync(path: string, start: number, length: number): Buffer {
+  if (length <= 0) return Buffer.alloc(0);
+  let file: number | undefined;
+  try {
+    file = openSync(path, 'r');
+    const buffer = Buffer.alloc(length);
+    const bytesRead = readSync(file, buffer, 0, length, start);
+    return buffer.subarray(0, bytesRead);
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (file !== undefined) closeSync(file);
+  }
+}
+
+function completeUtf8Length(buffer: Buffer): number {
+  const len = buffer.length;
+  if (len === 0) return 0;
+  for (let back = 1; back <= Math.min(3, len); back += 1) {
+    const byte = buffer[len - back]!;
+    if ((byte & 0x80) === 0) return len;
+    if ((byte & 0xc0) === 0xc0) {
+      const expected =
+        (byte & 0xe0) === 0xc0
+          ? 2
+          : (byte & 0xf0) === 0xe0
+            ? 3
+            : (byte & 0xf8) === 0xf0
+              ? 4
+              : 1;
+      return back < expected ? len - back : len;
+    }
+  }
+  return len;
 }
 
 function byteCount(value: number, fallback: number): number {

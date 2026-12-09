@@ -12,6 +12,11 @@ export interface HostProcessOptions {
   readonly windowsHide?: boolean;
   readonly mergeStderr?: boolean;
   readonly timeout?: number;
+  readonly outputFile?: string;
+}
+
+export interface HostProcessDisposeOptions {
+  readonly keepOpenOutputStreams?: boolean;
 }
 
 export interface IHostProcess {
@@ -22,15 +27,17 @@ export interface IHostProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  readonly outputFile?: string;
   wait(): Promise<number>;
   kill(signal?: NodeJS.Signals): Promise<void>;
   forceKillSync?(): void;
   isProcessGroupAlive?(): boolean;
-  dispose(): void | Promise<void>;
+  dispose(options?: HostProcessDisposeOptions): void | Promise<void>;
 }
 
 export interface IHostProcessService {
   readonly _serviceBrand: undefined;
+  readonly supportsOutputFile?: boolean;
 
   spawn(
     command: string,

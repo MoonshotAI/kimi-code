@@ -1,4 +1,5 @@
 import type { ContentPart, SystemMessage, ToolDescription as Tool, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ToolOutputFile } from '@moonshot-ai/core/tool/types';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -67,6 +68,8 @@ export interface ExecutableToolContext {
   readonly onForegroundTaskStart?: ((taskId: string) => void) | undefined;
   readonly taskId?: string;
   readonly write?: (text: string) => number | undefined;
+  readonly prepareOutputFile?: () => Promise<ToolOutputFile | undefined>;
+  readonly flush?: () => Promise<void>;
   readonly set?: (fields: Readonly<Record<string, unknown>>) => void;
 }
 

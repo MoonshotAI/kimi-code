@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -150,6 +150,122 @@ describe('HostProcessService', () => {
       expect(out.trim()).toBe('"hello" "a b"');
       expect(await proc.wait()).toBe(0);
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('appends stdout and stderr directly to outputFile and closes the parent fd after spawn', async () => {
+    const svc = ix.get(IHostProcessService);
+    expect(svc.supportsOutputFile).toBe(true);
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-spawn-output-file-'));
+    const outputFile = nativeJoin(dir, 'nested', 'output.log');
+    const readyFile = nativeJoin(dir, 'ready');
+    const releaseFile = nativeJoin(dir, 'release');
+    try {
+      const proc = await svc.spawn(
+        process.execPath,
+        [
+          '-e',
+          `const fs = require('node:fs');
+process.stdout.write('out-1\\n');
+process.stderr.write('err-1\\n');
+fs.writeFileSync(${JSON.stringify(readyFile)}, 'ready');
+const timer = setInterval(() => {
+  if (fs.existsSync(${JSON.stringify(releaseFile)})) {
+    clearInterval(timer);
+    process.stdout.write('out-2\\n');
+    process.exit(0);
+  }
+}, 20);`,
+        ],
+        { outputFile },
+      );
+      try {
+        expect(proc.outputFile).toBe(outputFile);
+        await vi.waitFor(async () => {
+          const content = await readFile(outputFile, 'utf8').catch(() => '');
+          expect(content).toContain('out-1\n');
+          expect(content).toContain('err-1\n');
+        });
+        const parentHoldsOutputFile =
+          process.platform === 'linux'
+            ? (
+                await Promise.all(
+                  (await readdir('/proc/self/fd')).map((entry) =>
+                    readlink(`/proc/self/fd/${entry}`).catch(() => ''),
+                  ),
+                )
+              ).includes(outputFile)
+            : false;
+        expect(parentHoldsOutputFile).toBe(false);
+        await writeFile(releaseFile, 'go');
+        expect(await proc.wait()).toBe(0);
+        const finalContent = await readFile(outputFile, 'utf8');
+        expect(finalContent).toContain('out-1\n');
+        expect(finalContent).toContain('err-1\n');
+        expect(finalContent).toContain('out-2\n');
+      } finally {
+        await proc.kill('SIGKILL').catch(() => {});
+        await proc.dispose();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps open output streams draining on dispose with keepOpenOutputStreams so surviving grandchildren avoid SIGPIPE', async () => {
+    const svc = ix.get(IHostProcessService);
+    const dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-spawn-keep-open-'));
+    const pidFile = nativeJoin(dir, 'grandchild.pid');
+    const triggerFile = nativeJoin(dir, 'trigger');
+    const resultFile = nativeJoin(dir, 'result.json');
+    let grandchildPid: number | undefined;
+    try {
+      const grandchildScript = `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+let writeError = null;
+process.stdout.on('error', (err) => { writeError = err.code || err.message; });
+process.stderr.on('error', (err) => { writeError = err.code || err.message; });
+const timer = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(triggerFile)})) return;
+  clearInterval(timer);
+  process.stdout.write('grandchild-stdout-after-dispose\\n', () => {
+    process.stderr.write('grandchild-stderr-after-dispose\\n', () => {
+      fs.writeFileSync(${JSON.stringify(resultFile)}, JSON.stringify({ ok: writeError === null, writeError }));
+      process.exit(0);
+    });
+  });
+}, 20);`;
+      const proc = await svc.spawn(process.execPath, [
+        '-e',
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchildScript)}], { stdio: 'inherit' }).unref();`,
+      ]);
+      expect(await proc.wait()).toBe(0);
+      await vi.waitFor(async () => {
+        const pidText = await readFile(pidFile, 'utf8').catch(() => '');
+        expect(Number(pidText.trim())).toBeGreaterThan(0);
+      });
+      grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
+
+      await proc.dispose({ keepOpenOutputStreams: true });
+      await writeFile(triggerFile, 'write-now');
+
+      await vi.waitFor(async () => {
+        const raw = await readFile(resultFile, 'utf8').catch(() => '');
+        expect(raw.length).toBeGreaterThan(0);
+      });
+      const result = JSON.parse(await readFile(resultFile, 'utf8')) as {
+        readonly ok: boolean;
+        readonly writeError: string | null;
+      };
+      expect(result).toEqual({ ok: true, writeError: null });
+    } finally {
+      if (grandchildPid !== undefined) {
+        try {
+          process.kill(grandchildPid, 'SIGKILL');
+        } catch {
+        }
+      }
       await rm(dir, { recursive: true, force: true });
     }
   });

@@ -1,9 +1,9 @@
 // Memory/file output store 的生命周期与持久化测试，不依赖 executor、loop 或模型投影。
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FileBody, memoryOutputStore } from '#/tool/output-store';
 
@@ -232,5 +232,92 @@ describe('As an output consumer, I want explicit persistence failures and safe f
     expect(output.append('x')).toBe(0);
     await output.close();
     expect(await output.read(0, 1)).toBe('x');
+  });
+
+  it('reads disk writes uniformly in preview and read without calling append', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'external-task.log');
+    const output = new FileBody(path).open();
+
+    const prepared = await output.prepareFile?.();
+    expect(prepared).toBe(path);
+
+    await appendFile(path, 'line1\n');
+    expect(output.preview()).toMatchObject({
+      totalBytes: 6,
+      preview: 'line1\n',
+      truncated: false,
+      path,
+    });
+
+    const retained = 1024 * 1024;
+    await appendFile(path, `${'a'.repeat(retained)}TAIL`);
+    const snapshot = output.preview(Number.MAX_SAFE_INTEGER);
+    expect(snapshot.totalBytes).toBe(6 + retained + 4);
+    expect(Buffer.byteLength(snapshot.preview)).toBe(retained);
+    expect(snapshot.preview.endsWith('TAIL')).toBe(true);
+    expect(snapshot.truncated).toBe(true);
+    expect(await output.read(0, 6)).toBe('line1\n');
+    expect(await output.read(6 + retained, 4)).toBe('TAIL');
+    await output.close();
+  });
+
+  it('keeps synchronous preview consistent with queued append writes across flush', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'queued-preview.log');
+    const output = new FileBody(path).open();
+
+    expect(output.append('alpha-')).toBe(0);
+    expect(output.append('beta')).toBe(6);
+    expect(output.preview()).toMatchObject({
+      totalBytes: 10,
+      preview: 'alpha-beta',
+      truncated: false,
+    });
+
+    await output.flush();
+    expect(output.preview()).toMatchObject({
+      totalBytes: 10,
+      preview: 'alpha-beta',
+      truncated: false,
+    });
+    await output.close();
+  });
+
+  it('streams external disk appends via onAppend with contiguous UTF-8 offsets and stops on close', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'streamed-task.log');
+    const output = new FileBody(path).open();
+    const events: Array<{ readonly offset: number; readonly text: string }> = [];
+    const unsubscribe = output.onAppend?.((text, offset) => {
+      events.push({ offset, text });
+    });
+
+    await output.prepareFile?.();
+    const arrow = Buffer.from('➜', 'utf8');
+    await appendFile(path, Buffer.concat([Buffer.from('ok '), arrow.subarray(0, 2)]));
+    await vi.waitFor(() => {
+      expect(events.map((event) => event.text).join('')).toBe('ok ');
+    });
+    expect(events).toEqual([{ offset: 0, text: 'ok ' }]);
+
+    await appendFile(path, Buffer.concat([arrow.subarray(2), Buffer.from(' done\n')]));
+    await vi.waitFor(() => {
+      expect(events.map((event) => event.text).join('')).toBe('ok ➜ done\n');
+    });
+
+    let expectedOffset = 0;
+    for (const event of events) {
+      expect(event.offset).toBe(expectedOffset);
+      expectedOffset += Buffer.byteLength(event.text, 'utf8');
+    }
+    expect(expectedOffset).toBe(Buffer.byteLength('ok ➜ done\n', 'utf8'));
+
+    await output.close();
+    unsubscribe?.();
+    const countAfterClose = events.length;
+    await appendFile(path, 'after-close\n');
+    await output.flush();
+    expect(events).toHaveLength(countAfterClose);
   });
 });

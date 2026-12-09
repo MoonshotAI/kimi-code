@@ -1,9 +1,11 @@
 import type { Readable } from 'node:stream';
+import type { ToolOutputFile } from '@moonshot-ai/core/tool/types';
 
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IConfigService } from '#/app/config/config';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
@@ -72,9 +74,13 @@ function normalizeTimeoutMs(timeout: number | undefined, isBackground: boolean):
   return Math.min(value, timeoutCapS(isBackground)) * MS_PER_SECOND;
 }
 
-async function disposeProcess(proc: IHostProcess): Promise<void> {
+async function disposeProcess(proc: IHostProcess, keepOpenOutputStreams = false): Promise<void> {
   try {
-    await proc.dispose();
+    if (keepOpenOutputStreams) {
+      await proc.dispose({ keepOpenOutputStreams: true });
+    } else {
+      await proc.dispose();
+    }
   } catch {
   }
 }
@@ -187,6 +193,7 @@ export class BashTool implements IBashTool {
     view: EnvironmentWorkspaceView,
     cwd: string | undefined,
     command: string,
+    outputFile?: string,
   ): Promise<IHostProcess> {
     const env = view.host;
     const effectiveCwd = view.resolve(cwd ?? view.workDir);
@@ -201,7 +208,11 @@ export class BashTool implements IBashTool {
       KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
 
-    return processService.spawn(env.shellPath, ['-c', shellCommand], { cwd: effectiveCwd, env: noninteractiveEnv });
+    return processService.spawn(env.shellPath, ['-c', shellCommand], {
+      cwd: effectiveCwd,
+      env: noninteractiveEnv,
+      ...(outputFile === undefined ? {} : { outputFile }),
+    });
   }
 
   private async execution(
@@ -210,7 +221,7 @@ export class BashTool implements IBashTool {
     expectedGeneration: string | undefined,
     setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
-    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
+    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, prepareOutputFile, flush, set, detach, onDetach } = ctx;
     const validationError = this.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
 
@@ -236,10 +247,45 @@ export class BashTool implements IBashTool {
     setStop((context) => {
       stopWhileStarting = context;
     });
+    const useOutputFile =
+      startsInBackground &&
+      lease.environment.identity.environmentId === LOCAL_ENVIRONMENT_ID &&
+      lease.environment.process?.supportsOutputFile === true;
+    let outputTarget: ToolOutputFile | undefined;
+    let unsubscribeOutput: (() => void) | undefined;
+    let spawnedProc: IHostProcess | undefined;
+    let outputLimitTripped = false;
+    let outputBytes = 0;
+    let stopReason: string | undefined;
+    const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
+      outputBytes += Buffer.byteLength(text);
+      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
+        outputLimitTripped = true;
+        stopReason = outputLimitReason();
+        void spawnedProc?.kill('SIGTERM').catch(() => {});
+      }
+      builder.write(text);
+    };
     let proc: IHostProcess;
     try {
-      proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
+      outputTarget = useOutputFile ? await prepareOutputFile?.() : undefined;
+      if (outputTarget !== undefined) {
+        unsubscribeOutput = outputTarget.onAppend((chunk) => {
+          if (chunk.length === 0) return;
+          onProcessOutput('stdout', chunk);
+        });
+      }
+      proc = lease.track(
+        await this.spawn(lease.environment.process!, view, args.cwd, command, outputTarget?.path),
+        this.ctx.sessionId,
+      );
+      spawnedProc = proc;
+      if (proc.outputFile === undefined) {
+        unsubscribeOutput?.();
+        unsubscribeOutput = undefined;
+      }
     } catch (error) {
+      unsubscribeOutput?.();
       lease.dispose();
       return {
         isError: true,
@@ -250,21 +296,9 @@ export class BashTool implements IBashTool {
 
     let detached = startsInBackground;
     let timedOut = false;
-    let stopReason: string | undefined;
-    let outputLimitTripped = false;
-    let outputBytes = 0;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let forceHandle: ReturnType<typeof setTimeout> | undefined;
-    const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
-      outputBytes += Buffer.byteLength(text);
-      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
-        outputLimitTripped = true;
-        stopReason = outputLimitReason();
-        void proc.kill('SIGTERM').catch(() => {});
-      }
-      builder.write(text);
-    };
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
@@ -371,7 +405,18 @@ export class BashTool implements IBashTool {
       }
       let status: 'completed' | 'failed' | 'timed_out' | 'killed';
       try {
-        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text));
+        const outcome = await executeProcess(
+          proc,
+          signal,
+          onProcessOutput,
+          (text) => write?.(text),
+          {
+            flushOutput: async () => {
+              await flush?.();
+            },
+            isTimedOut: () => timedOut,
+          },
+        );
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -379,6 +424,8 @@ export class BashTool implements IBashTool {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
+        unsubscribeOutput?.();
+        unsubscribeOutput = undefined;
         lease.dispose();
       }
       setFields(status, proc.exitCode);
@@ -604,37 +651,67 @@ async function executeProcess(
   signal: AbortSignal,
   onOutput: (kind: ProcessOutputKind, text: string) => void,
   write: (text: string) => void,
+  options: {
+    readonly flushOutput: () => Promise<void>;
+    readonly isTimedOut: () => boolean;
+  },
 ): Promise<{ readonly exitCode: number | null }> {
-  const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
-    if (text.length === 0) return;
-    write(text);
-    onOutput(kind, text);
-  };
-  const streamDrained = Promise.all([
-    observeProcessStream(proc.stdout, 'stdout', signal, forwardOutput),
-    observeProcessStream(proc.stderr, 'stderr', signal, forwardOutput),
-  ]).then(() => undefined);
-  void streamDrained.catch(() => {});
-
   const requestStop = (): void => {
     void proc.kill('SIGTERM').catch(() => {});
   };
   if (signal.aborted) requestStop();
   else signal.addEventListener('abort', requestStop, { once: true });
 
+  if (proc.outputFile !== undefined) {
+    try {
+      const exitCode = await proc.wait();
+      await options.flushOutput().catch(() => {});
+      signal.removeEventListener('abort', requestStop);
+      if (signal.aborted) throw signal.reason;
+      if (exitCode !== 0) throw new ProcessExitError(exitCode);
+      return { exitCode };
+    } catch (error) {
+      await options.flushOutput().catch(() => {});
+      signal.removeEventListener('abort', requestStop);
+      throw error;
+    } finally {
+      await disposeProcess(proc);
+    }
+  }
+
+  const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
+    if (text.length === 0) return;
+    write(text);
+    onOutput(kind, text);
+  };
+  const stdoutObserver = observeProcessStream(proc.stdout, 'stdout', signal, forwardOutput);
+  const stderrObserver = observeProcessStream(proc.stderr, 'stderr', signal, forwardOutput);
+  const streamDrained = Promise.all([stdoutObserver.promise, stderrObserver.promise]).then(() => undefined);
+  void streamDrained.catch(() => {});
+
+  let keepOpenOutputStreams = false;
   try {
     const exitCode = await proc.wait();
-    await waitForStreamDrain(streamDrained);
+    const drained = await waitForStreamDrain(streamDrained);
+    keepOpenOutputStreams = !drained && !signal.aborted && !options.isTimedOut();
+    if (!drained) {
+      stdoutObserver.detach();
+      stderrObserver.detach();
+    }
     signal.removeEventListener('abort', requestStop);
     if (signal.aborted) throw signal.reason;
     if (exitCode !== 0) throw new ProcessExitError(exitCode);
     return { exitCode };
   } catch (error) {
-    await waitForStreamDrainSettled(streamDrained);
+    if (!(error instanceof ProcessExitError)) {
+      await waitForStreamDrainSettled(streamDrained);
+      stdoutObserver.detach();
+      stderrObserver.detach();
+    }
     signal.removeEventListener('abort', requestStop);
     throw error;
   } finally {
-    await disposeProcess(proc);
+    await disposeProcess(proc, keepOpenOutputStreams);
   }
 }
 
@@ -643,15 +720,17 @@ function observeProcessStream(
   kind: ProcessOutputKind,
   signal: AbortSignal,
   onChunk: (kind: ProcessOutputKind, text: string) => void,
-): Promise<void> {
+): { readonly promise: Promise<void>; readonly detach: () => void } {
   stream.setEncoding('utf8');
   const onData = (chunk: string): void => {
     onChunk(kind, chunk);
   };
   stream.on('data', onData);
 
-  return new Promise<void>((resolve, reject) => {
+  let detach = (): void => {};
+  const promise = new Promise<void>((resolve, reject) => {
     let ended = false;
+    let settled = false;
     const cleanup = (): void => {
       stream.removeListener('data', onData);
       stream.removeListener('end', onEnd);
@@ -659,13 +738,18 @@ function observeProcessStream(
       stream.removeListener('error', onError);
     };
     const done = (): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
       resolve();
     };
     const fail = (error: unknown): void => {
+      if (settled) return;
+      settled = true;
       cleanup();
       reject(error);
     };
+    detach = done;
     const onEnd = (): void => {
       ended = true;
       done();
@@ -685,15 +769,18 @@ function observeProcessStream(
     stream.once('close', onClose);
     stream.once('error', onError);
   });
+  return { promise, detach };
 }
 
-async function waitForStreamDrain(streamDrained: Promise<void>): Promise<void> {
+async function waitForStreamDrain(streamDrained: Promise<void>): Promise<boolean> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    await Promise.race([
-      streamDrained,
-      new Promise<void>((resolve) => {
-        timeout = setTimeout(resolve, STREAM_DRAIN_GRACE_MS);
+    return await Promise.race([
+      streamDrained.then(() => true),
+      new Promise<false>((resolve) => {
+        timeout = setTimeout(() => {
+          resolve(false);
+        }, STREAM_DRAIN_GRACE_MS);
         timeout.unref?.();
       }),
     ]);

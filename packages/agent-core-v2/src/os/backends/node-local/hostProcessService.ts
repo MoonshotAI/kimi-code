@@ -1,6 +1,8 @@
 import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { stat } from 'node:fs/promises';
-import type { Readable, Writable } from 'node:stream';
+import { constants } from 'node:fs';
+import { mkdir, open, stat, type FileHandle } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { Readable, type Writable } from 'node:stream';
 
 import spawn from 'cross-spawn';
 
@@ -10,6 +12,7 @@ import {
   HostProcessError,
   HostProcessErrorCode,
   IHostProcessService,
+  type HostProcessDisposeOptions,
   type HostProcessOptions,
   type IHostProcess,
 } from '#/os/interface/hostProcess';
@@ -17,12 +20,12 @@ import {
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
 
-function buildSpawnOptions(options: HostProcessOptions): SpawnOptions {
+function buildSpawnOptions(options: HostProcessOptions, outputFd?: number): SpawnOptions {
   const detached = options.detached ?? !isWindows;
   const spawnOptions: SpawnOptions = {
     cwd: options.cwd,
     env: buildEnv(options.env),
-    stdio: options.mergeStderr ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+    stdio: outputFd !== undefined ? ['pipe', outputFd, outputFd] : ['pipe', 'pipe', 'pipe'],
     detached,
     windowsHide: options.windowsHide ?? true,
     timeout: options.timeout,
@@ -42,7 +45,23 @@ function buildEnv(overrides: Record<string, string> | undefined): Record<string,
   return { ...(process.env as Record<string, string>), ...overrides };
 }
 
-function waitForSpawn(child: ChildProcess, mergeStderr: boolean): Promise<IHostProcess> {
+function releaseOutputReadable(stream: Readable): void {
+  if (stream instanceof BufferedReadable) {
+    if (stream.ended || stream.destroyed) {
+      stream.destroy();
+    } else {
+      stream.drainAndUnref();
+    }
+    return;
+  }
+  stream.destroy();
+}
+
+function waitForSpawn(
+  child: ChildProcess,
+  mergeStderr: boolean,
+  outputFile?: string,
+): Promise<IHostProcess> {
   return new Promise((resolve, reject) => {
     const streams = [child.stdin, child.stdout, child.stderr].filter(
       (stream): stream is Readable | Writable => stream !== null,
@@ -65,7 +84,7 @@ function waitForSpawn(child: ChildProcess, mergeStderr: boolean): Promise<IHostP
     const onSpawn = (): void => {
       try {
         if (streamError !== undefined) throw streamError;
-        const proc = new HostProcess(child, mergeStderr);
+        const proc = new HostProcess(child, mergeStderr, outputFile);
         child.off('error', onError);
         for (const release of releaseStreams) release();
         resolve(proc);
@@ -108,32 +127,47 @@ class HostProcess implements IHostProcess {
   readonly stdout: Readable;
   readonly stderr: Readable;
   readonly pid: number;
+  readonly outputFile: string | undefined;
 
   private readonly _child: ChildProcess;
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
 
-  constructor(child: ChildProcess, mergeStderr: boolean) {
-    if (child.stdin === null || child.stdout === null) {
+  constructor(child: ChildProcess, mergeStderr: boolean, outputFile?: string) {
+    if (child.stdin === null) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
-        'Process must be created with stdin/stdout pipes.',
-      );
-    }
-    if (!mergeStderr && child.stderr === null) {
-      throw new HostProcessError(
-        HostProcessErrorCode.SpawnFailed,
-        'Process must be created with stderr pipe unless mergeStderr is set.',
+        'Process must be created with stdin pipe.',
       );
     }
 
     this._child = child;
     this.stdin = child.stdin;
-    this.stdout = new BufferedReadable(child.stdout);
-    this.stderr = mergeStderr
-      ? this.stdout
-      : new BufferedReadable(child.stderr as Readable);
+    this.outputFile = outputFile;
+
+    if (outputFile !== undefined) {
+      const empty = Readable.from([]);
+      this.stdout = empty;
+      this.stderr = empty;
+    } else {
+      if (child.stdout === null) {
+        throw new HostProcessError(
+          HostProcessErrorCode.SpawnFailed,
+          'Process must be created with stdin/stdout pipes.',
+        );
+      }
+      if (!mergeStderr && child.stderr === null) {
+        throw new HostProcessError(
+          HostProcessErrorCode.SpawnFailed,
+          'Process must be created with stderr pipe unless mergeStderr is set.',
+        );
+      }
+      this.stdout = new BufferedReadable(child.stdout);
+      this.stderr = mergeStderr
+        ? this.stdout
+        : new BufferedReadable(child.stderr as Readable);
+    }
     this.pid = child.pid ?? -1;
 
     this._exitPromise = new Promise<number>((resolve, reject) => {
@@ -245,10 +279,17 @@ class HostProcess implements IHostProcess {
     }
   }
 
-  dispose(): void {
+  dispose(options?: HostProcessDisposeOptions): void {
     if (this._disposed) return;
     this._disposed = true;
     this.stdin.destroy();
+    if (options?.keepOpenOutputStreams === true) {
+      releaseOutputReadable(this.stdout);
+      if (this.stderr !== this.stdout) {
+        releaseOutputReadable(this.stderr);
+      }
+      return;
+    }
     this.stdout.destroy();
     if (this.stderr !== this.stdout) {
       this.stderr.destroy();
@@ -258,6 +299,7 @@ class HostProcess implements IHostProcess {
 
 export class HostProcessService implements IHostProcessService {
   declare readonly _serviceBrand: undefined;
+  readonly supportsOutputFile = true;
 
   async spawn(
     command: string,
@@ -276,14 +318,24 @@ export class HostProcessService implements IHostProcessService {
         );
       }
     }
-    const spawnOptions = buildSpawnOptions(options);
-    const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
-    let child: ChildProcess;
+    let outputHandle: FileHandle | undefined;
     try {
-      child = spawnImpl(command, [...args], spawnOptions);
-      return await waitForSpawn(child, options.mergeStderr ?? false);
+      if (options.outputFile !== undefined) {
+        await mkdir(dirname(options.outputFile), { recursive: true });
+        outputHandle = await open(
+          options.outputFile,
+          constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND,
+          0o600,
+        );
+      }
+      const spawnOptions = buildSpawnOptions(options, outputHandle?.fd);
+      const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
+      const child = spawnImpl(command, [...args], spawnOptions);
+      return await waitForSpawn(child, options.mergeStderr ?? false, options.outputFile);
     } catch (error) {
       throw spawnFailedError(command, args, options.cwd, error);
+    } finally {
+      await outputHandle?.close();
     }
   }
 }

@@ -78,8 +78,15 @@ export interface ToolOutputSnapshot {
   readonly error?: string;
 }
 
+export interface ToolOutputFile {
+  readonly path: string;
+  onAppend(listener: (chunk: string, offset: number) => void): () => void;
+}
+
 export interface ToolOutput {
   readonly closed?: boolean;
+  readonly path?: string;
+  prepareFile?(): Promise<string | undefined>;
   append(chunk: string): number | undefined;
   onAppend?(listener: (chunk: string, offset: number) => void): () => void;
   preview(maxBytes?: number): ToolOutputSnapshot;
@@ -151,6 +158,7 @@ export interface ToolExecuteContext<
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
   onDetach(acknowledge: (reason: unknown) => ToolAcknowledgement): void;
   write(text: string): number | undefined;
+  prepareOutputFile(): Promise<ToolOutputFile | undefined>;
   flush(): Promise<void>;
   set(fields: Partial<TFields>): void;
 }

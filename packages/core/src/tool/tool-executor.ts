@@ -33,6 +33,7 @@ import type {
   ToolHandlerEvent,
   ToolOutcome,
   ToolOutput,
+  ToolOutputFile,
   ToolOutputSnapshot,
   ToolOutputStore,
   ToolPhase,
@@ -191,6 +192,7 @@ class CallControl<TContext> {
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
+  private unsubscribeLog: (() => void) | undefined;
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
@@ -387,6 +389,7 @@ class CallControl<TContext> {
         detach: (reason, acknowledgement) => this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
         write: (text) => this.write(text),
+        prepareOutputFile: () => this.prepareOutputFile(),
         flush: () => this.flush(),
         set: (fields) => this.set(fields),
       };
@@ -573,10 +576,21 @@ class CallControl<TContext> {
     return offset;
   }
 
+  async prepareOutputFile(): Promise<ToolOutputFile | undefined> {
+    if (this.frozen) return undefined;
+    const log = this.outputLog();
+    const path = await log.prepareFile?.();
+    if (path === undefined) return undefined;
+    return {
+      path,
+      onAppend: (listener) => log.onAppend?.(listener) ?? (() => {}),
+    };
+  }
+
   private outputLog(): ToolOutput {
     if (this.log === undefined) {
       this.log = this.store.open(this.taskId);
-      this.log.onAppend?.((chunk, offset) => {
+      this.unsubscribeLog = this.log.onAppend?.((chunk, offset) => {
         this.emit({ type: 'output', offset, text: chunk });
       });
     }
@@ -616,6 +630,9 @@ class CallControl<TContext> {
         ...this.logContext('tool.output_close_failed'),
         reason: this.closeError,
       }, 'tool event');
+    } finally {
+      this.unsubscribeLog?.();
+      this.unsubscribeLog = undefined;
     }
     return this.closeError ?? this.log.error();
   }

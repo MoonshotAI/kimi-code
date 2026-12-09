@@ -1,9 +1,12 @@
+import { appendFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Error2, ErrorCodes, type AgentTaskOutputChunk, type IAgentTaskOutputService } from '@moonshot-ai/agent-core-v2';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
-import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/agent/task/stubs';
+import { createAgentTaskPersistence, createTaskChannel, startControlledTask } from '../../agent-core-v2/test/agent/task/stubs';
 
 import { TASK_OUTPUT_DEFAULT_TAIL_BYTES, TASK_OUTPUT_MAX_TAIL_BYTES } from '../src/protocol/ws-task';
 import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
@@ -1400,5 +1403,102 @@ describe('WsConnectionV1 task output', () => {
     await vi.waitFor(() => expect(socket.closeCalls).toHaveLength(1));
 
     expect(socket.closeCalls[0]).toEqual({ code: 1008, reason: 'invalid message' });
+  });
+
+  it('streams incremental task.output frames for direct disk writes to a prepared output file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kap-ws-direct-file-'));
+    try {
+      const persistence = createAgentTaskPersistence(dir);
+      const channel = createTaskChannel({ persistence });
+      let resolveDone!: () => void;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      let preparedPath = '';
+      channel.raw.addExecute({
+        name: 'DirectFileTask',
+        description: 'Direct file task',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async (ctx) => {
+          const target = await ctx.prepareOutputFile();
+          preparedPath = target?.path ?? '';
+          ctx.set({
+            task: {
+              kind: 'process',
+              description: 'direct file server',
+              command: 'node server.js',
+              pid: 42,
+              exitCode: null,
+            },
+          });
+          ctx.detach('started');
+          await done;
+          return { content: [{ type: 'text', text: 'done' }], outcome: 'success' };
+        },
+      });
+      const handler = channel.raw.execute(
+        { id: 'call_direct_file', type: 'function', name: 'DirectFileTask', arguments: '{}' },
+        { origin: 'loop', turnId: 1 },
+      );
+      channel.handlers.set(handler.taskId, handler);
+      await handler;
+      await vi.waitFor(() => expect(preparedPath.length).toBeGreaterThan(0));
+      await appendFile(preparedPath, 'boot\n');
+      await vi.waitFor(() => expect(handler.output().preview).toContain('boot\n'));
+
+      const socket = new FakeSocket();
+      const conn = makeConn(socket, {
+        taskSource: async (sessionId, agentId, id) => {
+          if (sessionId !== 's1' || agentId !== 'main' || id !== handler.taskId) {
+            return { kind: 'task_not_found' };
+          }
+          return {
+            kind: 'found',
+            channel: {
+              executor: channel.toolExecutor,
+              history: channel.history,
+              outputs: channel.outputs,
+            },
+          };
+        },
+      });
+
+      const readOutputFrames = () =>
+        (taskFrames(socket) as Array<{ readonly type?: string; readonly offset?: number; readonly text?: string }>)
+          .filter((frame) => frame.type === 'task.output');
+
+      send(socket, {
+        type: 'task.watch',
+        request_id: 'r-direct',
+        session_id: 's1',
+        agent_id: 'main',
+        task_id: handler.taskId,
+      });
+      await vi.waitFor(() => {
+        expect(readOutputFrames().length).toBeGreaterThanOrEqual(1);
+      });
+
+      await appendFile(preparedPath, 'ready\n');
+      await vi.waitFor(() => {
+        const combined = readOutputFrames()
+          .map((frame) => frame.text ?? '')
+          .join('');
+        expect(combined).toBe('boot\nready\n');
+      });
+
+      const outputFrames = readOutputFrames();
+      let expectedOffset = 0;
+      for (const frame of outputFrames) {
+        expect(frame.offset).toBe(expectedOffset);
+        expectedOffset += Buffer.byteLength(frame.text ?? '', 'utf8');
+      }
+      expect(expectedOffset).toBe(Buffer.byteLength('boot\nready\n', 'utf8'));
+
+      resolveDone();
+      await handler.wait();
+      conn.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
