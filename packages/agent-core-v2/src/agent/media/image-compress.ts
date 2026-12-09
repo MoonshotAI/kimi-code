@@ -703,6 +703,7 @@ async function searchJpegQuality(
       low = quality + 1;
     }
   }
+  if (best === null && low <= high) return encodeAt(JPEG_MIN_QUALITY);
   return best;
 }
 

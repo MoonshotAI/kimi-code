@@ -1525,6 +1525,25 @@ describe('compressImageForModel — telemetry', () => {
     expect(events[0]!.props['jpeg_quality']).toBe(90);
   });
 
+  it('keeps the native size at JPEG quality 1 when only the lowest quality fits', async () => {
+    const { telemetry, events } = captureTelemetry();
+    const png = await randomNoisePng(640, 480);
+    const probe = await Jimp.fromBuffer(Buffer.from(png));
+    const q1Size = (await probe.getBuffer('image/jpeg', { quality: 1 })).length;
+    const q2Size = (await probe.getBuffer('image/jpeg', { quality: 2 })).length;
+    expect(q2Size).toBeGreaterThan(q1Size);
+
+    const result = await compressImageForModel(png, 'image/png', {
+      byteBudget: q1Size,
+      telemetry,
+      telemetrySource: 'read_media',
+    });
+    expect(result.mimeType).toBe('image/jpeg');
+    expect([result.width, result.height]).toEqual([640, 480]);
+    expect(result.finalByteLength).toBe(q1Size);
+    expect(events[0]!.props['jpeg_quality']).toBe(1);
+  });
+
   it('reports the fast path as passthrough_fast', async () => {
     const { telemetry, events } = captureTelemetry();
     await compressImageForModel(await solidPng(64, 64), 'image/png', {
