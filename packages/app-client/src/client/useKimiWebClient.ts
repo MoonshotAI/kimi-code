@@ -1371,6 +1371,7 @@ async function cleanupQuotaAutoResume(
 
 type AutoResumeSubmitState = {
   readonly promptId: string;
+  readonly failedTurnId: string;
   withdrawing: boolean;
   launchedTurnId: string | undefined;
   settledLaunch: ConversationTurnHeader | undefined;
@@ -1400,6 +1401,7 @@ function observeAutoResumeTurn(entry: ConversationEntry, turn: ConversationTurn)
     if (turn.status === 'ended') submitState.settledLaunch = turn;
     return;
   }
+  if (turn.turn_id === submitState.failedTurnId) return;
   if (turnOpenerItem(turn) !== undefined && submitState.launchedTurnId === undefined) {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }
@@ -1412,7 +1414,7 @@ function observeMainTurnForAutoResume(entry: ConversationEntry, turn: Conversati
     if (!isBlockedAutoResumeTurn(turn)) {
       quotaAutoResumeController.markTurnStarted(entry.sessionId, openerPromptId(turn));
     }
-  } else {
+  } else if (quotaAutoResumeController.pendingReservationForSession(entry.sessionId)?.failedTurnId !== turn.turn_id) {
     quotaAutoResumeController.cancelSession(entry.sessionId);
   }
 }
@@ -1490,6 +1492,7 @@ async function submitQuotaAutoResume(
   if (!finalChecksPassed) return false;
   const submitState: AutoResumeSubmitState = {
     promptId: input.promptId,
+    failedTurnId: input.turnId,
     withdrawing: false,
     launchedTurnId: undefined,
     settledLaunch: undefined,

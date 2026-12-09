@@ -5989,6 +5989,67 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(h.submitPrompt).not.toHaveBeenCalled();
   });
 
+  it.each(['non-initial turns page replay', 'late turn_started event'] as const)(
+    'preserves another tab shared reservation when observing its own failed turn via %s',
+    async (delivery) => {
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const h = await bootClient({
+        enabled: true,
+        managedAuth: true,
+        usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      });
+      const submitResume = vi.fn(async () => true);
+      const tabA = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume,
+        random: () => 0,
+      });
+      try {
+        tabA.handleTurnFailed('s1', 't-shared-fail', QUOTA_403);
+        await flushAsync();
+        expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+          sessionId: 's1',
+          failedTurnId: 't-shared-fail',
+        });
+
+        if (delivery === 'non-initial turns page replay') {
+          h.pushTurnsPage('s1', [
+            {
+              turn_id: 't-shared-fail',
+              ordinal: 0,
+              kind: 'agent',
+              status: 'ended',
+              outcome: 'failed',
+              started_at: new Date(BASE_MS).toISOString(),
+              ended_at: new Date(BASE_MS).toISOString(),
+              steps: [],
+              error: QUOTA_403,
+            },
+          ]);
+        } else {
+          h.startLiveTurn('s1', 't-shared-fail');
+        }
+        await flushAsync();
+
+        expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+          sessionId: 's1',
+          failedTurnId: 't-shared-fail',
+        });
+
+        await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+        await flushAsync();
+        expect(submitResume).toHaveBeenCalledTimes(1);
+        expect(submitResume.mock.calls[0]?.[0]).toBe('s1');
+        expect(submitResume.mock.calls[0]?.[1]).toMatchObject({ turnId: 't-shared-fail' });
+      } finally {
+        tabA.clearAll();
+      }
+    },
+  );
+
   it.each(['aborted', 'user_cancelled', 'blocked'] as const)(
     'completes persisted dispatch cleanup without calling abort when history already has an ended %s turn',
     async (endReason) => {
