@@ -5988,6 +5988,399 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
     expect(h.submitPrompt).not.toHaveBeenCalled();
   });
+
+  it.each(['aborted', 'user_cancelled', 'blocked'] as const)(
+    'completes persisted dispatch cleanup without calling abort when history already has an ended %s turn',
+    async (endReason) => {
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const promptId = stablePromptId('kimi-quota-auto-resume:s1:t-ended-persisted');
+      const shared = new Map<string, string>();
+      const h = await bootClient({
+        enabled: false,
+        managedAuth: true,
+        usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        storage: shared,
+      });
+      h.abortPrompt.mockRejectedValue(new DaemonApiError({ code: 40402, msg: 'prompt not found', requestId: 'r40402' }));
+      const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+      h.getAgentTurns.mockImplementation(async (sid: string) => {
+        if (sid !== 's1') return baseGetAgentTurns(sid);
+        return {
+          turns: [
+            {
+              turn_id: 't-ended-persisted',
+              ordinal: 0,
+              kind: 'agent',
+              status: 'ended',
+              outcome: 'failed',
+              started_at: new Date(BASE_MS).toISOString(),
+              ended_at: new Date(BASE_MS).toISOString(),
+              steps: [],
+              error: QUOTA_403,
+              items: [],
+            },
+            {
+              turn_id: 't-ended-auto',
+              ordinal: 1,
+              kind: 'agent',
+              status: 'ended',
+              outcome: endReason === 'blocked' ? 'failed' : 'interrupted',
+              end_reason: endReason,
+              started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+              ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_100).toISOString(),
+              steps: [],
+              items: [openerItem(promptId, { kimi_quota_auto_resume: { turnId: 't-ended-persisted', resetAt } })],
+            },
+          ],
+          has_more: false,
+        };
+      });
+      shared.set(
+        STORAGE_KEYS.quotaAutoResumePending,
+        JSON.stringify({
+          sessionId: 's1',
+          failedTurnId: 't-ended-persisted',
+          failedAt: BASE_MS,
+          resetAt,
+          updatedAt: BASE_MS + 60 * 60 * 1000 + 15_000,
+          promptId,
+          dispatchedAt: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+        }),
+      );
+
+      expect(await h.configStore.setExperimentalFlag('quota_auto_resume', true)).toBe(true);
+      await flushAsync();
+      expect(h.abortPrompt).not.toHaveBeenCalled();
+      expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
+      expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(false);
+
+      await h.client.selectSession('s2');
+      h.startLiveTurn('s2', 't-s2-after-cleanup');
+      h.failLiveTurn('s2', 't-s2-after-cleanup');
+      await flushAsync();
+      expect(JSON.parse(shared.get(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+        sessionId: 's2',
+        failedTurnId: 't-s2-after-cleanup',
+      });
+    },
+  );
+
+  it('rotates prompt id and retries after an uncertain submit ends in a blocked turn without calling abort', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    const firstPromptId = stablePromptId('kimi-quota-auto-resume:s1:t-uncertain-blocked');
+    let blockedTurnPresent = false;
+    h.abortPrompt.mockRejectedValue(new DaemonApiError({ code: 40402, msg: 'prompt not found', requestId: 'r40402' }));
+    h.submitPrompt.mockImplementationOnce(async () => {
+      blockedTurnPresent = true;
+      throw new Error('network offline');
+    });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      if (sid !== 's1' || !blockedTurnPresent) return base;
+      return {
+        turns: [
+          ...base.turns,
+          {
+            turn_id: 't-blocked-auto',
+            ordinal: base.turns.length,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            end_reason: 'blocked',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_050).toISOString(),
+            steps: [],
+            items: [openerItem(firstPromptId, { kimi_quota_auto_resume: { turnId: 't-uncertain-blocked', resetAt } })],
+          },
+        ],
+        has_more: false,
+      };
+    });
+
+    h.startLiveTurn('s1', 't-uncertain-blocked');
+    h.failLiveTurn('s1', 't-uncertain-blocked');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(h.abortPrompt).not.toHaveBeenCalled();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.submitPrompt.mock.calls[1]![1].promptId).not.toBe(firstPromptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it('defers consumption settlement when a reconnected turns page arrives during running retry cleanup', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    const firstPromptId = stablePromptId('kimi-quota-auto-resume:s1:t-retry-cleanup-race');
+    h.submitPrompt.mockImplementationOnce(async () => {
+      throw new Error('network offline');
+    });
+    let releaseAbort!: () => void;
+    const abortGate = new Promise<void>((resolve) => {
+      releaseAbort = resolve;
+    });
+    let abortedTurnPresent = false;
+    h.abortPrompt.mockImplementationOnce(async () => {
+      h.emitConversation('s1', {
+        type: 'turns',
+        turns: [
+          {
+            turn_id: 't-retry-cleanup-race',
+            ordinal: 0,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            started_at: new Date(BASE_MS).toISOString(),
+            ended_at: new Date(BASE_MS).toISOString(),
+            steps: [],
+            error: QUOTA_403,
+            items: [],
+          },
+          {
+            turn_id: 't-auto-replayed-running',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'running',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            steps: [],
+            items: [openerItem(firstPromptId, { kimi_quota_auto_resume: { turnId: 't-retry-cleanup-race', resetAt } })],
+          },
+        ],
+        has_more: false,
+      });
+      await abortGate;
+      abortedTurnPresent = true;
+      return { aborted: true };
+    });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      if (sid !== 's1' || !abortedTurnPresent) return base;
+      return {
+        turns: [
+          {
+            turn_id: 't-retry-cleanup-race',
+            ordinal: 0,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            started_at: new Date(BASE_MS).toISOString(),
+            ended_at: new Date(BASE_MS).toISOString(),
+            steps: [],
+            error: QUOTA_403,
+            items: [],
+          },
+          {
+            turn_id: 't-auto-replayed-running',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'interrupted',
+            end_reason: 'aborted',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_100).toISOString(),
+            steps: [],
+            items: [openerItem(firstPromptId, { kimi_quota_auto_resume: { turnId: 't-retry-cleanup-race', resetAt } })],
+          },
+        ],
+        has_more: false,
+      };
+    });
+
+    h.startLiveTurn('s1', 't-retry-cleanup-race');
+    h.failLiveTurn('s1', 't-retry-cleanup-race');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+    await flushAsync();
+    expect(h.abortPrompt).toHaveBeenCalledWith('s1', firstPromptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    releaseAbort();
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+
+    await h.client.selectSession('s2');
+    h.startLiveTurn('s2', 't-s2-after-aborted-retry');
+    h.failLiveTurn('s2', 't-s2-after-aborted-retry');
+    await flushAsync();
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's2',
+      failedTurnId: 't-s2-after-aborted-retry',
+    });
+  });
+
+  it('defers consumption settlement when a reconnected turns page arrives during running prompt-id conflict cleanup', async () => {
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    const conflictingPromptId = stablePromptId('kimi-quota-auto-resume:s1:t-conflict-cleanup-race');
+    h.submitPrompt.mockImplementationOnce(async () => {
+      throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r40927' });
+    });
+    let releaseAbort!: () => void;
+    const abortGate = new Promise<void>((resolve) => {
+      releaseAbort = resolve;
+    });
+    let abortedTurnPresent = false;
+    h.abortPrompt.mockImplementationOnce(async () => {
+      h.emitConversation('s1', {
+        type: 'turns',
+        turns: [
+          {
+            turn_id: 't-conflict-cleanup-race',
+            ordinal: 0,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            started_at: new Date(BASE_MS).toISOString(),
+            ended_at: new Date(BASE_MS).toISOString(),
+            steps: [],
+            error: QUOTA_403,
+            items: [],
+          },
+          {
+            turn_id: 't-conflict-replayed-running',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'running',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            steps: [],
+            items: [
+              openerItem(conflictingPromptId, { kimi_quota_auto_resume: { turnId: 't-conflict-cleanup-race', resetAt } }),
+            ],
+          },
+        ],
+        has_more: false,
+      });
+      await abortGate;
+      abortedTurnPresent = true;
+      return { aborted: true };
+    });
+    const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+    h.getAgentTurns.mockImplementation(async (sid: string) => {
+      const base = await baseGetAgentTurns(sid);
+      if (sid !== 's1' || !abortedTurnPresent) return base;
+      return {
+        turns: [
+          {
+            turn_id: 't-conflict-cleanup-race',
+            ordinal: 0,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'failed',
+            started_at: new Date(BASE_MS).toISOString(),
+            ended_at: new Date(BASE_MS).toISOString(),
+            steps: [],
+            error: QUOTA_403,
+            items: [],
+          },
+          {
+            turn_id: 't-conflict-replayed-running',
+            ordinal: 1,
+            kind: 'agent',
+            status: 'ended',
+            outcome: 'interrupted',
+            end_reason: 'aborted',
+            started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+            ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_100).toISOString(),
+            steps: [],
+            items: [
+              openerItem(conflictingPromptId, { kimi_quota_auto_resume: { turnId: 't-conflict-cleanup-race', resetAt } }),
+            ],
+          },
+        ],
+        has_more: false,
+      };
+    });
+
+    h.startLiveTurn('s1', 't-conflict-cleanup-race');
+    h.failLiveTurn('s1', 't-conflict-cleanup-race');
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+    expect(h.abortPrompt).toHaveBeenCalledWith('s1', conflictingPromptId);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+
+    releaseAbort();
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    const rotated = JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!) as {
+      promptId?: string;
+      dispatchedAt?: string;
+    };
+    expect(rotated.promptId).not.toBe(conflictingPromptId);
+    expect(rotated.dispatchedAt).toBeUndefined();
+
+    h.emitConversation('s1', {
+      type: 'turns',
+      turns: [
+        {
+          turn_id: 't-conflict-cleanup-race',
+          ordinal: 0,
+          kind: 'agent',
+          status: 'ended',
+          outcome: 'failed',
+          started_at: new Date(BASE_MS).toISOString(),
+          ended_at: new Date(BASE_MS).toISOString(),
+          steps: [],
+          error: QUOTA_403,
+          items: [],
+        },
+        {
+          turn_id: 't-conflict-replayed-running',
+          ordinal: 1,
+          kind: 'agent',
+          status: 'ended',
+          outcome: 'interrupted',
+          end_reason: 'aborted',
+          started_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_000).toISOString(),
+          ended_at: new Date(BASE_MS + 60 * 60 * 1000 + 15_100).toISOString(),
+          steps: [],
+          items: [
+            openerItem(conflictingPromptId, { kimi_quota_auto_resume: { turnId: 't-conflict-cleanup-race', resetAt } }),
+          ],
+        },
+      ],
+      has_more: false,
+    });
+    await h.client.selectSession('s2');
+    h.startLiveTurn('s2', 't-s2-conflict-other');
+    h.failLiveTurn('s2', 't-s2-conflict-other');
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
+    expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)!)).toMatchObject({
+      sessionId: 's2',
+      failedTurnId: 't-s2-conflict-other',
+    });
+  });
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {

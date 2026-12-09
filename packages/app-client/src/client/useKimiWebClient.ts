@@ -1297,9 +1297,12 @@ async function findRecentQuotaResumeTurn(
   sessionId: string,
   failedTurnId: string,
   promptId: string,
+  options?: { fresh?: boolean },
 ): Promise<ConversationTurn | undefined> {
   const loaded = findTurnWithPromptAfterFailure(mainTurnsOf(sessionId), failedTurnId, promptId);
-  if (loaded !== undefined && loaded !== null) return loaded;
+  if (loaded !== undefined && loaded !== null && (options?.fresh !== true || loaded.status === 'ended')) {
+    return loaded;
+  }
   let beforeOrdinal: number | undefined;
   for (let depth = 0; depth < QUOTA_RESUME_CONFIRM_MAX_PAGES; depth += 1) {
     const page = await getClientApi().getAgentTurns(sessionId, MAIN_AGENT_ID, {
@@ -1358,10 +1361,11 @@ async function cleanupQuotaAutoResume(
 ): Promise<boolean> {
   const initial = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
   if (isConsumedQuotaAutoResumeTurn(initial)) return true;
+  if (initial !== undefined && initial.status === 'ended') return false;
   if (!(await withdrawQueuedQuotaAutoResume(sessionId, input.promptId, options))) {
     throw new Error('Failed to withdraw queued quota auto-resume prompt');
   }
-  const settled = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId);
+  const settled = await findRecentQuotaResumeTurn(sessionId, input.turnId, input.promptId, { fresh: true });
   return settled !== undefined && settled.status === 'ended' && isConsumedQuotaAutoResumeTurn(settled);
 }
 

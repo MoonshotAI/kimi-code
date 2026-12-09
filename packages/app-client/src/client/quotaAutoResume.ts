@@ -1206,6 +1206,11 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   function settleConsumption(task: PendingResume): void {
     task.consumptionSettled = true;
     task.consumedAtMs ??= now();
+    if (unsettledDispatch === task) {
+      unsettledDispatch = undefined;
+      task.dueAtMs = null;
+      clearTaskTimer(task);
+    }
     if (unverifiedConsumptions.has(task)) return;
     unverifiedConsumptions.add(task);
     startWatchdog();
@@ -1301,6 +1306,20 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     clearTaskTimer(task);
     adoptStoredUnsettledDispatch();
     maybeStopWatchdog();
+  }
+
+  function finishCleanedUpDispatch(task: PendingResume): void {
+    if (unsettledDispatch === task) {
+      unsettledDispatch = undefined;
+      task.dueAtMs = null;
+      clearTaskTimer(task);
+    }
+    task.dispatchedAtMs = undefined;
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored !== null && isSameDispatch(stored, task) && stored.consumedAt === undefined) {
+      safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+    }
+    adoptStoredUnsettledDispatch();
   }
 
   function adoptStoredUnsettledDispatch(): void {
@@ -1672,21 +1691,27 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
           return;
         }
         if (task.dispatchedAtMs !== undefined && host.cleanupResume !== undefined) {
-          const launched = await host.cleanupResume(
-            task.sessionId,
-            {
-              turnId: task.failedTurnId,
-              resetAt: task.resetAt,
-              promptId: task.promptId,
-            },
-            { mayBeInFlight: true },
-          );
+          task.cleaningUp = true;
+          let launched = false;
+          try {
+            launched = await host.cleanupResume(
+              task.sessionId,
+              {
+                turnId: task.failedTurnId,
+                resetAt: task.resetAt,
+                promptId: task.promptId,
+              },
+              { mayBeInFlight: true },
+            );
+          } finally {
+            task.cleaningUp = false;
+          }
           if (launched) {
             settleConsumption(task);
             return;
           }
           if (!stillEligible() || unsettledDispatch === task) {
-            releaseAndStop();
+            finishCleanedUpDispatch(task);
             return;
           }
           task.dispatchedAtMs = undefined;
@@ -1813,6 +1838,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
             if (isPromptIdConflict(err) && host.cleanupResume !== undefined) {
               if (!persistAmbiguousDispatch(task)) return;
               let conflictingLaunched = false;
+              task.cleaningUp = true;
               try {
                 conflictingLaunched = await host.cleanupResume(task.sessionId, {
                   turnId: task.failedTurnId,
@@ -1826,12 +1852,17 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
                 }
                 failure = { error: cleanupErr };
                 return;
+              } finally {
+                task.cleaningUp = false;
               }
               if (conflictingLaunched) {
                 settleConsumption(task);
                 return;
               }
-              if (!stillEligible()) return;
+              if (!stillEligible() || unsettledDispatch === task) {
+                finishCleanedUpDispatch(task);
+                return;
+              }
               clearDispatchIntent(task);
             }
             const rotated = !isPromptIdConflict(err) || rotatePromptId(task);
@@ -2028,10 +2059,9 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const matches = (task: PendingResume | undefined): boolean =>
       task?.sessionId === sessionId && (promptId === undefined || task.promptId === promptId);
     const task = matches(running) ? running : matches(unsettledDispatch) ? unsettledDispatch : undefined;
-    if (task === undefined) return;
+    if (task === undefined || task.cleaningUp) return;
     if (running === task) running = undefined;
     if (unsettledDispatch === task) {
-      if (task.cleaningUp) return;
       unsettledDispatch = undefined;
       task.dueAtMs = null;
       clearTaskTimer(task);
