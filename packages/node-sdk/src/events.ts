@@ -10,6 +10,7 @@ export type { KimiErrorPayload } from '#/errors';
 export type { Event, ToolResultEvent } from '@moonshot-ai/agent-core-v2/events';
 
 export {
+  DRAFT_REVIEW_AGENT_HELPER,
   GoalPauseReason,
   isGoalPauseReason,
   isSubagentCancellationMessage,

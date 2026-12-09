@@ -37,11 +37,3 @@ export function crc32(buf: Buffer | Uint8Array, prev = 0): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
-// Exposed for tests only.
-export const _private = {
-  buildTable,
-  get table(): Uint32Array | null {
-    return TABLE;
-  },
-};

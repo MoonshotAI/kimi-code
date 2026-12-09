@@ -365,6 +365,10 @@ export class KimiHarness {
     return this.rpc.listSessions(options);
   }
 
+  async setSessionArchived(id: string, archived: boolean): Promise<void> {
+    await this.rpc.setSessionArchived({ sessionId: id, archived });
+  }
+
   /**
    * One keyset page of the session listing (`limit` / `before` in
    * `ListSessionsOptions`).

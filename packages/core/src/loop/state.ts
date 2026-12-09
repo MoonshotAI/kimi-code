@@ -1,5 +1,5 @@
 import { annotateBundledSkillParts, type UserPromptOrigin } from '@moonshot-ai/core/llm/origin';
-import type { AssistantMessage, Message, ToolCall, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { AssistantMessage, ContentPart, Message, ToolCall, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
 import type { ToolExecutionHandler, ToolResult } from '#/tool/types';
 import { withAbort, type AbortScope } from '#/utils/abort';
@@ -82,6 +82,7 @@ export interface StepState {
   toolCallStreaming: boolean;
   llm?: LlmOutcome;
   partialMessage?: AssistantMessage | null;
+  partialContent?: ContentPart[];
   readonly calls: StepCall[];
   readonly settled: Record<string, ToolMessage | null>;
   outcome?: StepOutcome;

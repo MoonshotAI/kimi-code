@@ -18,6 +18,10 @@
     "#/*": "./src/*.ts"
   },
   "exports": {
+    "./cache-hint": {
+      "types": "./src/cache-hint/index.ts",
+      "default": "./src/cache-hint/index.ts"
+    },
     "./client-configs/node": {
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"

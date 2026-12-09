@@ -324,43 +324,6 @@ export class FrameParser {
   }
 }
 
-/**
- * Try to read and validate one frame at `pos`.
- * @returns the parsed frame + its byte length, or null when there is no valid,
- *   complete frame at `pos` (no magic, incomplete, insane length, or CRC mismatch).
- */
-function readFrameAt(buf: Buffer, pos: number): { frame: Frame; frameLen: number } | null {
-  if (buf.length - pos < HEADER_SIZE) return null;
-  if (buf[pos] !== MAGIC[0] || buf[pos + 1] !== MAGIC[1]) return null;
-  const keyLen = buf.readUInt16LE(pos + 4);
-  const valLen = buf.readUInt32LE(pos + 6);
-  const metaLen = buf.readUInt32LE(pos + 10);
-  if (keyLen > MAX_KEY_LEN) return null;
-  const frameLen = HEADER_SIZE + keyLen + valLen + metaLen + CRC_SIZE;
-  if (frameLen < HEADER_SIZE + CRC_SIZE) return null; // length overflow
-  if (buf.length - pos < frameLen) return null; // incomplete
-  const stored = buf.readUInt32LE(pos + frameLen - CRC_SIZE);
-  const computed = crc32(buf.subarray(pos + 2, pos + frameLen - CRC_SIZE));
-  if (stored !== computed) return null; // bad crc
-
-  const expireAt = Number(buf.readBigInt64LE(pos + 14));
-  const keyStart = pos + HEADER_SIZE;
-  const key = buf.subarray(keyStart, keyStart + keyLen);
-  const value = buf.subarray(keyStart + keyLen, keyStart + keyLen + valLen);
-  const metaStart = keyStart + keyLen + valLen;
-  const meta = metaLen ? buf.subarray(metaStart, metaStart + metaLen) : null;
-  return {
-    frame: {
-      type: buf.readUInt8(pos + 2),
-      key: Buffer.from(key),
-      value: Buffer.from(value),
-      meta: meta ? Buffer.from(meta) : null,
-      expireAt,
-    },
-    frameLen,
-  };
-}
-
 const CRC_CHUNK = 1 << 20;
 const MAGIC_SCAN_CHUNK = 1 << 20;
 
@@ -501,19 +464,6 @@ export function scanFrameRefsFd(
   }
 
   return { frames, corruptRanges, eofOffset: pos };
-}
-
-/** Scan a snapshot/WAL file into frame refs without copying values. */
-export function scanFrameRefsFile(
-  filePath: string,
-  opts: { onCorrupt?: 'resync' | 'strict' } = {},
-): ScanFrameRefsResult {
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    return scanFrameRefsFd(fd, opts);
-  } finally {
-    fs.closeSync(fd);
-  }
 }
 
 // ---- async sequential scanner (stage 6) -------------------------------------
@@ -865,53 +815,3 @@ export function scanBatchOpRefs(body: Buffer, bodyOff: number): BatchOpRef[] {
   return ops;
 }
 
-/**
- * Parse a complete buffer into frames, with configurable corruption handling.
- *
- *  - onCorrupt = 'resync' (default): a bad/incomplete frame is skipped and the
- *    parser resynchronizes to the next valid frame. Only the corrupted bytes are
- *    lost; everything after the next valid frame is recovered.
- *  - onCorrupt = 'strict': stop at the first bad frame and treat the entire tail
- *    as lost. Frames before the first bad frame are kept.
- */
-export function parseBuffer(
-  buf: Buffer,
-  { onCorrupt = 'resync' }: { onCorrupt?: 'resync' | 'strict' } = {},
-): ParseResult {
-  const frames: Frame[] = [];
-  const corruptRanges: [number, number][] = [];
-  let pos = 0;
-
-  while (pos < buf.length) {
-    const r = readFrameAt(buf, pos);
-    if (r) {
-      frames.push(r.frame);
-      pos += r.frameLen;
-      continue;
-    }
-
-    if (onCorrupt === 'strict') {
-      corruptRanges.push([pos, buf.length]);
-      break;
-    }
-
-    // Resync: scan forward for the next frame that validates.
-    const badStart = pos;
-    let resume = -1;
-    let scan = pos + 1;
-    while (scan < buf.length - 1) {
-      scan = buf.indexOf(MAGIC, scan);
-      if (scan === -1) break;
-      if (readFrameAt(buf, scan)) {
-        resume = scan;
-        break;
-      }
-      scan++;
-    }
-    corruptRanges.push([badStart, resume === -1 ? buf.length : resume]);
-    if (resume === -1) break;
-    pos = resume;
-  }
-
-  return { frames, corruptRanges, eofOffset: pos };
-}

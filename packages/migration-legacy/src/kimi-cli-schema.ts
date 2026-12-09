@@ -49,7 +49,5 @@ export const OldSessionMetadataSchema = z
   })
   .passthrough();
 
-export type OldKimiJson = z.infer<typeof OldKimiJsonSchema>;
-export type OldWorkDirMeta = z.infer<typeof OldWorkDirMetaSchema>;
 export type OldSessionState = z.infer<typeof OldSessionStateSchema>;
 export type OldSessionMetadata = z.infer<typeof OldSessionMetadataSchema>;

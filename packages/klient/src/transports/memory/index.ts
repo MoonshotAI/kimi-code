@@ -6,19 +6,23 @@ import type {
   ScopeRef,
 } from '../../core/channel.js';
 import { createKlientFromChannel, type Klient, type KlientOptions } from '../../core/klient.js';
-import { createMemoryDispatcher, type ScopeLike } from './dispatcher.js';
+import {
+  createMemoryDispatcher,
+  type MemoryDispatcherOptions,
+  type ScopeLike,
+} from './dispatcher.js';
 
 export type { ScopeLike } from './dispatcher.js';
 
-export interface MemoryKlientOptions extends KlientOptions {
+export interface MemoryKlientOptions extends KlientOptions, MemoryDispatcherOptions {
   readonly scope: ScopeLike;
 }
 
 class MemoryChannel implements KlientChannel {
   private readonly dispatcher;
 
-  constructor(scope: ScopeLike) {
-    this.dispatcher = createMemoryDispatcher(scope);
+  constructor(scope: ScopeLike, options?: MemoryDispatcherOptions) {
+    this.dispatcher = createMemoryDispatcher(scope, options);
   }
 
   call(scope: ScopeRef, service: string, method: string, args: unknown[]): Promise<unknown> {
@@ -50,5 +54,11 @@ class MemoryChannel implements KlientChannel {
 }
 
 export function createKlient(options: MemoryKlientOptions): Klient {
-  return createKlientFromChannel(new MemoryChannel(options.scope), options);
+  return createKlientFromChannel(
+    new MemoryChannel(options.scope, {
+      clonePayloads: options.clonePayloads,
+      cloneEventPayloads: options.cloneEventPayloads,
+    }),
+    options,
+  );
 }

@@ -310,4 +310,20 @@ describe('memory dispatcher specifics', () => {
     ac.abort();
     expect(seen[0]?.aborted).toBe(true);
   });
+
+  it('skips wire-cloning calls and events when clonePayloads is false', async () => {
+    const sharedObj = { nested: { ok: true } };
+    const stub = {
+      list: (arg: unknown) => arg,
+    };
+    const root = { accessor: { get: () => stub } } as unknown as ScopeLike;
+    const noClone = createMemoryDispatcher(root, { clonePayloads: false });
+    const sameRef = await noClone.call({}, 'workspaceService', 'list', [sharedObj]);
+    expect(sameRef).toBe(sharedObj);
+
+    const withClone = createMemoryDispatcher(root);
+    const clonedRef = await withClone.call({}, 'workspaceService', 'list', [sharedObj]);
+    expect(clonedRef).toEqual(sharedObj);
+    expect(clonedRef).not.toBe(sharedObj);
+  });
 });

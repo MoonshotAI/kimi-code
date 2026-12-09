@@ -98,6 +98,3 @@ export function createMiniDbStats() {
     textDeferredBuildErrors: 0,
   };
 }
-
-/** The MiniDb stats object shape (all facets take structural subsets). */
-export type MiniDbStats = ReturnType<typeof createMiniDbStats>;

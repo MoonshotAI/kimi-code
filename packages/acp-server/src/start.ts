@@ -126,7 +126,7 @@ export async function runAcpServerWithStream(
   // The klient dispatches against the same app scope — calls and events stay
   // in-process but observe wire-shaped (JSON-cloned) data. The klient does
   // NOT own the scope: lifecycle stays with this composition root.
-  const klient = createKlient({ scope: core });
+  const klient = createKlient({ scope: core, validate: false, clonePayloads: false });
   const acpConnection = core.accessor.get(IAcpConnection);
 
   // Route every inbound ACP method to the `AcpServer`. The app must be

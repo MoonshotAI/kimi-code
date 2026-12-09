@@ -14,7 +14,7 @@ A programmatic interface to the Kimi Code agent: create a harness (`KimiHarness`
 npm install @moonshot-ai/kimi-code-sdk
 ```
 
-Requires [Bun](https://bun.sh) 1.4.4 or later.
+Requires [Bun](https://bun.sh) 1.4.5 or later.
 
 ## Quick start
 

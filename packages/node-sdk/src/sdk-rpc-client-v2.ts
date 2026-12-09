@@ -147,7 +147,7 @@ import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configL
 import { ILogService } from '@moonshot-ai/agent-core-v2';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2';
-import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
+import { bootstrap, DEFAULT_AGENT_PROFILE_NAME, drainLogCloses, drainQueryStoreDisposals, drainSessionIndexMirror, ensureKimiHome, ensureMainAgent, getOrRestoreAgent, reloadOnStale, agentContextOf, IAgentChangeNotifierService, IAgentContextMemoryService, IAgentConversationUndoService, IAgentCronService, IAgentFullCompactionService, IAgentGoalService, IAgentPluginService, IAgentLifecycleService, IAgentEnvironmentBindingService, IAgentEnvironmentService, IAgentLoopService, IAgentPermissionModeService, IAgentPermissionRulesService, IAgentPluginCommandService, IAgentProfileService, IAgentSkillService, IAgentSwarmService, IAgentHelloWorldService, IAgentTaskService, ISessionTokenCountingService, IAgentToolPolicyService, IAgentToolRegistryService, type HostUiCapability, type PluginNodeRunner, IAgentTowerService, IBootstrapService, IConfigService, IEventService, IFeedbackService, IFlagService, IHostEnvironment, IHostFileSystem, IMcpManagementService, IMcpOAuthService, IModelService, IProviderService, ISessionBtwService, ISessionContext, ISessionWorkdir, ISessionExportService, ISessionIndex, ISessionIndexMirror, ISessionInitService, ISessionManager, ISessionMcpHandle, ISessionMetadata, ISessionSkillCatalog, IAgentTodoService, ISessionWorkspaceContext, ITelemetryService, IProjectAliases, IProjectService, IProjectSessions, IProjectFsService, IWorktreeService, fsSuggestRequestSchema, ISessionActivityView, IProjectInstanceManager, IEnvironmentService, IEnvironmentDeclarationService, closeSessionById, followSessionLifecycles, getLiveSessionById, isError2, programForSession, setSessionArchived as applySessionArchive, environmentEntryInfo, snapshotAgentEnvironmentBinding, resumeSessionById, sessionDirOf, workspacePersistenceScope, logSeed, MAIN_AGENT_ID, missingConfiguredModelAlias, prepareSystemPromptContext, PRINT_MAX_TURNS_DEFAULT, PRINT_WAIT_CEILING_S_DEFAULT, ProfileError, ProfileErrors, Error2, resolveAgentTaskConfig, resolveConfigPath, resolveKimiHome, resolveLoggingConfig, resolvePrintBackgroundMode, summarizeSkill, towerEnterFailureMessage, parseCronExpression, type IAgentScopeHandle, type IDisposable, type ISessionScopeHandle, type McpManagedServer, Scope, type ServicesAccessor, ProjectInstance, type SessionSummary as CoreSessionSummary, type SessionSummary as V2SessionSummary, type ScopeSeed, IAgentModeMutexService, IAgentSuperAgentModeService, IAgentSpecService, ISessionPromptOptimizerService, SPEC_REQUIRED_FILES } from '@moonshot-ai/agent-core-v2';
 import { assertKimiHostIdentity, createKimiDefaultHeaders } from '@moonshot-ai/kimi-code-oauth';
 import type { FeedbackSubmitInput } from '@moonshot-ai/agent-core-v2/app/auth/feedback';
 import {
@@ -218,6 +218,7 @@ import type {
   CompactOptions,
   ConfigDiagnostics,
   CreateGoalInput,
+  CreateCronTaskInput,
   CreateSessionOptions,
   EditGoalObjectiveInput,
   ExportSessionInput,
@@ -227,6 +228,7 @@ import type {
   GenerateSessionTitleInput,
   GetConfigOptions,
   GetCronTasksResult,
+  CronTaskSnapshot,
   GlobalMcpServerAuthStatus,
   GoalSnapshot,
   GoalToolResult,
@@ -484,7 +486,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         app.accessor.get(ILogService).warn('remote environment provider attach failed', { error });
         return undefined;
       });
-    this.klient = createKlient({ scope: app });
+    this.klient = createKlient({ scope: app, validate: false, clonePayloads: false });
     this.configReady = app.accessor.get(IConfigService).ready;
     this.installEngineTelemetry(options.telemetry);
     this.modelReady = Promise.all([
@@ -1143,6 +1145,22 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
+   * True while the session's main agent is mid-turn, compacting, holding a
+   * queued prompt or running background tasks. Archiving a live session drains
+   * and ends its turn, so the caller must stop that work first.
+   */
+  private mainAgentBusy(sessionId: string): boolean {
+    const session = this.liveSession(sessionId);
+    if (session === undefined) return false;
+    const agent = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+    if (agent === undefined) return false;
+    const loop = agent.accessor.get(IAgentLoopService).snapshot();
+    if (loop.state === 'running' || loop.queue.length > 0 || loop.hasPendingRequests) return true;
+    if (agent.accessor.get(IAgentFullCompactionService).compacting !== null) return true;
+    return agent.accessor.get(IAgentTaskService).list(true).length > 0;
+  }
+
+  /**
    * Runs `work` after every previously queued operation on the same session
    * settles; different sessions still run in parallel. The map entry drops
    * itself once the queue drains.
@@ -1515,6 +1533,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (input.scope !== undefined && input.workDir === undefined) {
       throw new KimiError(ErrorCodes.REQUEST_WORK_DIR_REQUIRED, 'listSessions with scope requires workDir');
     }
+    const includeArchived = input.archivedOnly === true ? true : input.includeArchived;
     const workDir =
       input.workDir === undefined ? undefined : normalizeRequiredWorkDir('listSessions', input.workDir);
     const workspaceIds = workDir === undefined ? undefined : await this.workspaceIdsFor(workDir);
@@ -1553,7 +1572,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         const remaining = input.limit === undefined ? undefined : input.limit - scoped.length;
         if (remaining !== undefined && remaining <= 0) break;
         const query = {
-          includeArchived: input.includeArchived,
+          includeArchived,
           limit: remaining,
           before: scopedBefore,
         };
@@ -1564,6 +1583,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (page.items.length === 0) return { items: scoped, nextCursor: undefined };
         for (const summary of toSummaries(page.items)) {
           if (!visible(summary)) continue;
+          if (input.archivedOnly === true && summary.archived !== true) continue;
           scoped.push(summary);
         }
         if (page.nextCursor === undefined) return { items: scoped, nextCursor: undefined };
@@ -1583,7 +1603,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       const page = await this.klient.global.sessions.list({
         workspaceIds,
         sessionId: input.sessionId,
-        includeArchived: input.includeArchived,
+        includeArchived,
         limit: remaining,
         before,
       });
@@ -1592,6 +1612,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         const summary = this.mapIndexSummary(item, workspacesById);
         if (summary === undefined) continue;
         if (!visible(summary)) continue;
+        if (input.archivedOnly === true && summary.archived !== true) continue;
         if (workDir !== undefined && !memberIds.has(item.workspaceId) && !isAncestorOrSelf(workDir, normalizeWorkDir(summary.workDir))) continue;
         collected.push(summary);
       }
@@ -1799,6 +1820,27 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await this.runSessionAccess(input.sessionId, () =>
       this.klient.session(input.sessionId).close(),
     );
+  }
+
+  override setSessionArchived(input: {
+    readonly sessionId: string;
+    readonly archived: boolean;
+  }): Promise<void> {
+    return this.runSessionAccess(input.sessionId, async () => {
+      if (input.archived && this.mainAgentBusy(input.sessionId)) {
+        throw new KimiError(
+          ErrorCodes.SESSION_BUSY,
+          `Session "${input.sessionId}" is busy; stop the turn before archiving`,
+          { details: { sessionId: input.sessionId } },
+        );
+      }
+      const outcome = await applySessionArchive(
+        this.engineAccessor,
+        input.sessionId,
+        input.archived,
+      );
+      if (outcome === 'not_found') throw SDKRpcClientV2.sessionNotFound(input.sessionId);
+    });
   }
 
   /**
@@ -3001,12 +3043,53 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       tasks: cron.list().map((task) => ({
         id: task.id,
         cron: task.cron,
+        prompt: task.prompt,
         recurring: task.recurring !== false,
         createdAt: task.createdAt,
         lastFiredAt: task.lastFiredAt,
         nextFireAt: cron.getNextFireForTask(task.id),
       })),
     };
+  }
+
+  override async createCronTask(
+    input: SessionIdRpcInput & CreateCronTaskInput,
+  ): Promise<CronTaskSnapshot> {
+    const { sessionId, cron: expression, prompt, recurring } = input;
+    try {
+      parseCronExpression(expression);
+    } catch (error) {
+      throw new KimiError(
+        ErrorCodes.CRON_EXPRESSION_INVALID,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    await this.agentScope(sessionId);
+    const session = this.requireLiveSession(sessionId);
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+    if (main === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
+    const service = main.accessor.get(IAgentCronService);
+    const task = service.addTask({ cron: expression, prompt, recurring: recurring ?? true });
+    return {
+      id: task.id,
+      cron: task.cron,
+      prompt: task.prompt,
+      recurring: task.recurring !== false,
+      createdAt: task.createdAt,
+      lastFiredAt: task.lastFiredAt,
+      nextFireAt: service.getNextFireForTask(task.id),
+    };
+  }
+
+  override async deleteCronTask(
+    input: SessionIdRpcInput & { readonly taskId: string },
+  ): Promise<boolean> {
+    await this.agentScope(input.sessionId);
+    const session = this.requireLiveSession(input.sessionId);
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+    const service = main?.accessor.get(IAgentCronService);
+    if (service === undefined || service.getTask(input.taskId) === undefined) return false;
+    return service.removeTasks([input.taskId]).length === 1;
   }
 
   /**

@@ -144,10 +144,17 @@ export type { ExportSessionManifest, ShellEnvironment } from '@moonshot-ai/agent
 export interface CronTaskSnapshot {
   readonly id: string;
   readonly cron: string;
+  readonly prompt: string;
   readonly recurring: boolean;
   readonly createdAt: number;
   readonly lastFiredAt: number | undefined;
   readonly nextFireAt: number | null;
+}
+
+export interface CreateCronTaskInput {
+  readonly cron: string;
+  readonly prompt: string;
+  readonly recurring?: boolean;
 }
 
 export interface GetCronTasksResult {
@@ -299,7 +306,6 @@ export interface EditGoalObjectiveInput {
   readonly objective: string;
 }
 
-export type TextPromptPart = Extract<ContentPart, { type: 'text' }>;
 export type PromptPart = Extract<
   ContentPart,
   { type: 'text' | 'image_url' | 'video_url' | 'document_url' }
@@ -494,6 +500,11 @@ export interface ListSessionsOptions {
    * Include archived sessions in the listing. Defaults to non-archived only.
    */
   readonly includeArchived?: boolean;
+  /**
+   * List archived sessions only. Implies `includeArchived: true`; ignored
+   * when `sessionId` names one exact session.
+   */
+  readonly archivedOnly?: boolean;
   /**
    * Maximum number of summaries in one page. Only consulted by
    * `listSessionsPage`; plain `listSessions` always returns the whole

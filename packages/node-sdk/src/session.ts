@@ -26,6 +26,8 @@ import type {
   CreateGoalInput,
   EditGoalObjectiveInput,
   GetCronTasksResult,
+  CreateCronTaskInput,
+  CronTaskSnapshot,
   GoalSnapshot,
   GoalToolResult,
   JsonObject,
@@ -149,6 +151,11 @@ export class Session {
     this.summary = summary;
     this.resumeState = resumeStateFromSummary(summary);
     return summary;
+  }
+
+  async setSessionArchived(archived: boolean): Promise<void> {
+    this.ensureOpen();
+    await this.rpc.setSessionArchived({ sessionId: this.id, archived });
   }
 
   onEvent(listener: (event: Event) => void): Unsubscribe {
@@ -771,9 +778,19 @@ export class Session {
    * bounded session lifetime (e.g. `kimi -p`) poll this to decide whether
    * pending scheduled work still needs the process alive.
    */
-  async getCronTasks(): Promise<GetCronTasksResult> {
+  getCronTasks(): Promise<GetCronTasksResult> {
     this.ensureOpen();
     return this.rpc.getCronTasks({ sessionId: this.id });
+  }
+
+  createCronTask(input: CreateCronTaskInput): Promise<CronTaskSnapshot> {
+    this.ensureOpen();
+    return this.rpc.createCronTask({ sessionId: this.id, ...input });
+  }
+
+  deleteCronTask(taskId: string): Promise<boolean> {
+    this.ensureOpen();
+    return this.rpc.deleteCronTask({ sessionId: this.id, taskId });
   }
 
   async listMcpServers(): Promise<readonly McpServerInfo[]> {

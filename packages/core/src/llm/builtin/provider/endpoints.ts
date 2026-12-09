@@ -21,6 +21,10 @@ export const vertexEndpoint: LlmEndpointDeclaration = {
   baseUrlEnv: 'GOOGLE_VERTEX_BASE_URL',
 };
 
+export const googleAIPlanEndpoint: LlmEndpointDeclaration = {
+  defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+};
+
 export const bedrockEndpoint: LlmEndpointDeclaration = {
   apiKeyEnv: 'AWS_BEARER_TOKEN_BEDROCK',
   baseUrlEnv: 'AWS_BEDROCK_BASE_URL',

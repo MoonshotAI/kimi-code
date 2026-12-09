@@ -1409,7 +1409,7 @@ describe('Remote Control single-instance lock', () => {
         }),
       );
 
-      const exitCalls = onSpy.mock.calls.filter(([event]) => event === 'exit');
+      const exitCalls = onSpy.mock.calls.filter(([event]: [string | symbol, ...unknown[]]) => event === 'exit');
       expect(exitCalls).toHaveLength(1);
       const exitListener = exitCalls[0]?.[1] as () => void;
       exitListener();
@@ -1419,7 +1419,7 @@ describe('Remote Control single-instance lock', () => {
         nonce: string;
       };
       expect(surviving.nonce).toBe('successor');
-      expect(offSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+      expect(offSpy.mock.calls.filter(([event]: [string | symbol, ...unknown[]]) => event === 'exit')).toHaveLength(1);
     } finally {
       onSpy.mockRestore();
       offSpy.mockRestore();
@@ -1439,10 +1439,10 @@ describe('Remote Control single-instance lock', () => {
         deviceId: 'device-a',
         url: 'https://code-rc.kimi.com/devices/device-a/',
       });
-      expect(onSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+      expect(onSpy.mock.calls.filter(([event]: [string | symbol, ...unknown[]]) => event === 'exit')).toHaveLength(1);
       await lock.release();
       expect(existsSync(remoteControlLockPath(homeDir))).toBe(false);
-      expect(offSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+      expect(offSpy.mock.calls.filter(([event]: [string | symbol, ...unknown[]]) => event === 'exit')).toHaveLength(1);
     } finally {
       onSpy.mockRestore();
       offSpy.mockRestore();

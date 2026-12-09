@@ -47,6 +47,8 @@ import type {
   ImportCustomRegistryOptions,
   ImportCustomRegistryResult,
   GetCronTasksResult,
+  CreateCronTaskInput,
+  CronTaskSnapshot,
   GlobalMcpServerAuthStatus,
   McpManagedServerInfo,
   McpServerConfig,
@@ -310,6 +312,11 @@ export abstract class SDKRpcClientBase {
   abstract closeSession(input: SessionIdRpcInput): Promise<void>;
 
   abstract deleteSession(input: SessionIdRpcInput): Promise<void>;
+
+  abstract setSessionArchived(input: {
+    readonly sessionId: string;
+    readonly archived: boolean;
+  }): Promise<void>;
 
   abstract listSessions(input?: ListSessionsOptions): Promise<readonly SessionSummary[]>;
 
@@ -659,6 +666,14 @@ export abstract class SDKRpcClientBase {
   abstract cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
   abstract getCronTasks(input: SessionIdRpcInput): Promise<GetCronTasksResult>;
+
+  abstract createCronTask(
+    input: SessionIdRpcInput & CreateCronTaskInput,
+  ): Promise<CronTaskSnapshot>;
+
+  abstract deleteCronTask(
+    input: SessionIdRpcInput & { readonly taskId: string },
+  ): Promise<boolean>;
 
   abstract listMcpServers(input: SessionIdRpcInput): Promise<readonly McpServerInfo[]>;
 

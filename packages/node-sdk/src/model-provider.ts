@@ -5,7 +5,7 @@ import type OpenAI from 'openai';
 import type { BearerTokenProvider } from '@moonshot-ai/kimi-code-oauth';
 import type { ChatProviderError, ModelCapability } from '@moonshot-ai/agent-core-v2';
 
-import type { ModelAlias, OAuthRef, ProviderType } from '#/config/index';
+import type { ModelAlias, ProviderType } from '#/config/index';
 import type { Logger } from '#/logging/index';
 
 export type { BearerTokenProvider };
@@ -136,11 +136,6 @@ interface OpenAIResponsesGenerationKwargs {
   reasoning_effort?: string | undefined;
   [key: string]: unknown;
 }
-
-export type OAuthTokenProviderResolver = (
-  providerName: string,
-  oauthRef?: OAuthRef,
-) => BearerTokenProvider | undefined;
 
 export interface ResolvedRuntimeProvider {
   readonly providerName: string;

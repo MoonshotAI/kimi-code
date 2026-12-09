@@ -34,7 +34,6 @@
 
 import fsSync from 'node:fs';
 import fsp from 'node:fs/promises';
-import path from 'node:path';
 
 import { scanFrameRefsFdAsync, scanBatchOpRefs, TYPE_SET, TYPE_DEL, TYPE_BATCH } from '../codec.ts';
 import type { FrameRef } from '../codec.ts';
@@ -440,31 +439,6 @@ async function writeBaseDocsImage(
   }
 }
 
-/** Read back a base docs image (main thread, at rebase attach time). */
-export function readBaseDocsImage(r: ByteReader): {
-  keys: (string | undefined)[];
-  docLens: Map<number, number>;
-} {
-  const count = r.u64();
-  const keys: (string | undefined)[] = [];
-  const docLens = new Map<number, number>();
-  for (let i = 0; i < count; i++) {
-    const present = r.u8();
-    if (present === 1) {
-      keys.push(r.key());
-      const len = r.u32();
-      if (len !== 0) docLens.set(i, len);
-    } else if (present === 0) {
-      keys.push(undefined);
-      r.u32(); // unused for holes
-    } else {
-      throw new Error(`base docs image: unknown presence tag ${present}`);
-    }
-  }
-  if (!r.done) throw new Error('base docs image: trailing bytes');
-  return { keys, docLens };
-}
-
 /** Sliced variant (stage 6): identical result, with event-loop yields every
  *  `yieldEvery` docs so a million-doc table never parses in one synchronous
  *  run. */
@@ -811,6 +785,3 @@ async function mergeSegments(
 /** The tmp-dir sibling segment files a cancelled/failed build may strand
  *  (matched for cleanup by the caller; the generation tmp sweep covers them
  *  on the next open regardless). */
-export function isTextBuildSegmentFile(name: string): boolean {
-  return /^text-.*\.postings\.seg-\d+$/.test(path.basename(name));
-}

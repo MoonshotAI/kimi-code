@@ -336,3 +336,47 @@ export type {
   GoogleLoginResult,
   GoogleOAuthOptions,
 } from './google-oauth';
+
+export {
+  FileGoogleAIPlanCredentialStorage,
+  GOOGLE_AI_PLAN_API_BASE_URL,
+  GOOGLE_AI_PLAN_AUTH_ENDPOINT,
+  GOOGLE_AI_PLAN_CLIENT_ID,
+  GOOGLE_AI_PLAN_CLIENT_SECRET,
+  GOOGLE_AI_PLAN_DEFAULT_MODEL_ID,
+  GOOGLE_AI_PLAN_INTERACTIONS_PATH,
+  GOOGLE_AI_PLAN_MODELS,
+  GOOGLE_AI_PLAN_PROVIDER_ID,
+  GOOGLE_AI_PLAN_QUOTA_SCOPE,
+  GOOGLE_AI_PLAN_SCOPES,
+  GOOGLE_AI_PLAN_TOKEN_ENDPOINT,
+  GoogleAIPlanApiError,
+  GoogleAIPlanInteractionsClient,
+  GoogleAIPlanOAuthManager,
+  applyGoogleAIPlanConfig,
+} from './google-ai-plan';
+export type {
+  ApplyGoogleAIPlanConfigOptions,
+  GoogleAIPlanCredential,
+  GoogleAIPlanCredentialStorage,
+  GoogleAIPlanFunctionTool,
+  GoogleAIPlanGenerationConfig,
+  GoogleAIPlanInputStep,
+  GoogleAIPlanInteractionRequest,
+  GoogleAIPlanInteractionsClientOptions,
+  GoogleAIPlanLoginOptions,
+  GoogleAIPlanLoginResult,
+  GoogleAIPlanModelDef,
+  GoogleAIPlanOAuthOptions,
+  GoogleAIPlanStreamEvent,
+  GoogleAIPlanTextContent,
+  GoogleAIPlanThinkingLevel,
+} from './google-ai-plan';
+export {
+  createDpopKey,
+  dpopJtiForCode,
+  dpopProof,
+  importDpopKey,
+  randomDpopJti,
+} from './google-ai-plan-dpop';
+export type { DpopKey, DpopProofOptions, EcPublicJwk } from './google-ai-plan-dpop';

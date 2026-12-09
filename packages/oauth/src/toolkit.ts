@@ -12,6 +12,7 @@ import {
 import { KIMI_CODE_FLOW_CONFIG } from './constants';
 import { OAuthUnauthorizedError, OAuthWorkspaceSwitchError } from './errors';
 import { GOOGLE_GEMINI_PROVIDER_ID } from './google-models';
+import { GOOGLE_AI_PLAN_PROVIDER_ID, GoogleAIPlanOAuthManager } from './google-ai-plan';
 import { GoogleOAuthManager } from './google-oauth';
 import {
   assertKimiHostIdentity,
@@ -143,10 +144,17 @@ export class KimiOAuthToolkit<TConfig = unknown> {
   private readonly mutationQueues = new Map<string, Promise<unknown>>();
   private _identityHeaders: Record<string, string> | undefined;
   private _googleOAuthManager: GoogleOAuthManager | undefined;
+  private _googleAIPlanOAuthManager: GoogleAIPlanOAuthManager | undefined;
 
   get googleOAuthManager(): GoogleOAuthManager {
     return (this._googleOAuthManager ??= new GoogleOAuthManager({
       storage: this.storage,
+      credentialsDir: join(this.homeDir, 'credentials'),
+    }));
+  }
+
+  get googleAIPlanOAuthManager(): GoogleAIPlanOAuthManager {
+    return (this._googleAIPlanOAuthManager ??= new GoogleAIPlanOAuthManager({
       credentialsDir: join(this.homeDir, 'credentials'),
     }));
   }
@@ -180,6 +188,16 @@ export class KimiOAuthToolkit<TConfig = unknown> {
           {
             providerName: name,
             hasToken: await this.googleOAuthManager.hasToken(),
+          },
+        ],
+      };
+    }
+    if (name === GOOGLE_AI_PLAN_PROVIDER_ID) {
+      return {
+        providers: [
+          {
+            providerName: name,
+            hasToken: (await this.googleAIPlanOAuthManager.loadCredential()) !== undefined,
           },
         ],
       };
@@ -285,6 +303,10 @@ export class KimiOAuthToolkit<TConfig = unknown> {
       await this.googleOAuthManager.logout();
       return { providerName: name, ok: true };
     }
+    if (name === GOOGLE_AI_PLAN_PROVIDER_ID) {
+      await this.googleAIPlanOAuthManager.logout();
+      return { providerName: name, ok: true };
+    }
     const oauthHost = this.oauthHostFor(oauthRef);
     const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
     return this.enqueueMutation(this.mutationKeyFor(name, oauthKey, oauthHost), async () => {
@@ -311,6 +333,11 @@ export class KimiOAuthToolkit<TConfig = unknown> {
       if (!token) throw new Error('Google OAuth token not found or expired');
       return token;
     }
+    if (name === GOOGLE_AI_PLAN_PROVIDER_ID) {
+      const token = await this.googleAIPlanOAuthManager.getValidAccessToken();
+      if (!token) throw new Error('Google AI plan token not found or expired');
+      return token;
+    }
     const oauthHost = this.oauthHostFor(options.oauthRef);
     const oauthKey = options.oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
     return this.managerFor(name, oauthKey, oauthHost).ensureFresh(options);
@@ -323,6 +350,9 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     const name = providerName ?? KIMI_CODE_PROVIDER_NAME;
     if (name === GOOGLE_GEMINI_PROVIDER_ID) {
       return this.googleOAuthManager.getValidAccessToken();
+    }
+    if (name === GOOGLE_AI_PLAN_PROVIDER_ID) {
+      return this.googleAIPlanOAuthManager.getValidAccessToken();
     }
     const oauthHost = this.oauthHostFor(oauthRef);
     const oauthKey = oauthRef?.key ?? this.defaultOAuthKey(undefined, oauthHost);
@@ -337,6 +367,12 @@ export class KimiOAuthToolkit<TConfig = unknown> {
     if (name === GOOGLE_GEMINI_PROVIDER_ID) {
       return {
         getAccessToken: async () => (await this.googleOAuthManager.getValidAccessToken()) ?? '',
+      };
+    }
+    if (name === GOOGLE_AI_PLAN_PROVIDER_ID) {
+      return {
+        getAccessToken: async () =>
+          (await this.googleAIPlanOAuthManager.getValidAccessToken()) ?? '',
       };
     }
     const oauthHost = this.oauthHostFor(oauthRef);

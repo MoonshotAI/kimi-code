@@ -237,11 +237,18 @@ export interface MemoryDispatcher {
 
 export interface MemoryDispatcherOptions {
   /**
+   * JSON round-trip arguments, return values, and stream chunks on the
+   * in-memory transport. Default `true` for strict wire parity; set `false`
+   * for trusted in-process callers.
+   */
+  readonly clonePayloads?: boolean;
+  /**
    * JSON round-trip every event payload before it reaches the listener.
    *
-   * The in-memory transport needs it so consumers observe byte-identical wire
-   * data. The IPC host does not: `encodeFrame` serializes the frame on the way
-   * out, so cloning first would run the same payload through JSON twice.
+   * The in-memory transport needs it by default so consumers observe
+   * byte-identical wire data. The IPC host does not: `encodeFrame` serializes
+   * the frame on the way out, so cloning first would run the same payload
+   * through JSON twice.
    */
   readonly cloneEventPayloads?: boolean;
 }
@@ -322,7 +329,9 @@ export function createMemoryDispatcher(
   root: ScopeLike,
   options: MemoryDispatcherOptions = {},
 ): MemoryDispatcher {
-  const cloneEventPayloads = options.cloneEventPayloads ?? true;
+  const clonePayloads = options.clonePayloads ?? true;
+  const clonePayload = <T>(value: T): T => (clonePayloads ? wireClone(value) : value);
+  const cloneEventPayloads = options.cloneEventPayloads ?? clonePayloads;
   const cloneEvent = <T>(value: T): T => (cloneEventPayloads ? wireClone(value) : value);
 
   /** Mirrors kap-server's `resolveScope`, incl. main-agent materialization. */
@@ -506,7 +515,7 @@ export function createMemoryDispatcher(
             filename,
             options,
           );
-          return wireClone(meta);
+          return clonePayload(meta);
         } catch (error) {
           rethrowFileErrorAsRpc(error);
         }
@@ -520,7 +529,7 @@ export function createMemoryDispatcher(
           for await (const chunk of stream()) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
           }
-          return { meta: wireClone(meta), data: Buffer.concat(chunks).toString('base64') };
+          return { meta: clonePayload(meta), data: Buffer.concat(chunks).toString('base64') };
         } catch (error) {
           rethrowFileErrorAsRpc(error);
         }
@@ -530,15 +539,15 @@ export function createMemoryDispatcher(
         throw new RPCError(REQUEST_INVALID, `method not found: ${service}.${method}`);
       }
       if (typeof member !== 'function') {
-        return wireClone(member);
+        return clonePayload(member);
       }
-      const clonedArgs = args.map(wireClone);
+      const clonedArgs = clonePayloads ? args.map(wireClone) : args;
       const callArgs = AGENT_CONTEXT_SERVICES.has(service)
         ? [agentContextOf(resolved.like as IAgentScopeHandle), ...clonedArgs]
         : clonedArgs;
       try {
         const result = await (member as (...a: unknown[]) => unknown).apply(instance, callArgs);
-        return wireClone(result);
+        return clonePayload(result);
       } catch (error) {
         if (service === 'modelsDevImport' && error instanceof Error2) {
           throw new RPCError(REQUEST_INVALID, error.message, error.details);
@@ -600,9 +609,9 @@ export function createMemoryDispatcher(
                   }
                 ).generate(
                   modelId as string,
-                  wireClone(input),
+                  clonePayload(input),
                   controller.signal,
-                  wireClone(params),
+                  clonePayload(params),
                 );
                 source = iterable[Symbol.asyncIterator]();
               })();
@@ -619,7 +628,7 @@ export function createMemoryDispatcher(
                     detachSignal();
                     return { done: true, value: undefined };
                   }
-                  return { done: false, value: wireClone(result.value) };
+                  return { done: false, value: clonePayload(result.value) };
                 } catch (error) {
                   detachSignal();
                   throw error;
@@ -658,7 +667,7 @@ export function createMemoryDispatcher(
               if (typeof member !== 'function') {
                 throw new RPCError(REQUEST_INVALID, `not a streaming method: ${service}.${method}`);
               }
-              const clonedArgs = args.map(wireClone);
+              const clonedArgs = clonePayloads ? args.map(wireClone) : args;
               const iterable = (member as (...a: unknown[]) => unknown).apply(
                 instance,
                 clonedArgs,
@@ -673,7 +682,7 @@ export function createMemoryDispatcher(
               await ensureStarted();
               const result = await source!.next();
               if (result.done) return { done: true, value: undefined };
-              return { done: false, value: wireClone(result.value) };
+              return { done: false, value: clonePayload(result.value) };
             },
             async return(value?: unknown) {
               await source?.return?.(value);

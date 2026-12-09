@@ -46,14 +46,6 @@ export async function listImportedProjectIds(targetHome: string): Promise<readon
   return ids;
 }
 
-export function forgetImportedProjectIds(targetHome?: string): void {
-  if (targetHome === undefined) {
-    projectIdsByHome.clear();
-    return;
-  }
-  projectIdsByHome.delete(targetHome);
-}
-
 export async function isSessionImported(targetHome: string, sessionId: string): Promise<boolean> {
   const projectIds = await listImportedProjectIds(targetHome);
   for (const projectId of projectIds) {

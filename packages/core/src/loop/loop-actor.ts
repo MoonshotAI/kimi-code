@@ -1564,9 +1564,17 @@ class LoopActor implements Loop {
         step.toolCallStreaming = true;
       } else {
         const part = event.part as ContentPart;
-        step.partialMessage = step.partialMessage === undefined || step.partialMessage === null
-          ? { role: 'assistant', content: [part], toolCalls: [], attributes: { partial: true } }
-          : { ...step.partialMessage, content: [...step.partialMessage.content, part] };
+        if (step.partialMessage === undefined || step.partialMessage === null) {
+          const content = [part];
+          step.partialContent = content;
+          step.partialMessage = { role: 'assistant', content, toolCalls: [], attributes: { partial: true } };
+        } else if (step.partialContent !== undefined) {
+          step.partialContent.push(part);
+        } else {
+          const content = [...step.partialMessage.content, part];
+          step.partialContent = content;
+          step.partialMessage = { ...step.partialMessage, content };
+        }
       }
     }
     if (turn.outcome?.type === 'aborted') {
@@ -1578,6 +1586,7 @@ class LoopActor implements Loop {
       if (message !== undefined && message !== null) {
         this.record({ type: 'message.appended', turnId: turn.id, step: turn.step, source: 'partial', message });
         step.partialMessage = message;
+        step.partialContent = undefined;
       }
     }
     this.record({ ...event, turnId: turn.id, step: turn.step });
@@ -1617,6 +1626,7 @@ class LoopActor implements Loop {
       });
     }
     step.partialMessage = undefined;
+    step.partialContent = undefined;
     if (this.finishSteeredStep(turn, step)) return;
     if (toolCalls.length > 0) {
       turn.phase = 'batching';
@@ -1787,7 +1797,11 @@ class LoopActor implements Loop {
       unsubscribe();
       this.post({ type: 'tool.completed', slot, result });
       this.kickGuarded();
-    }, () => undefined);
+    }, (error: unknown) => {
+      unsubscribe();
+      this.post({ type: 'tool.failed', slot, error });
+      this.kickGuarded();
+    });
   }
 
   private announceTool(slot: LiveTool): void {

@@ -1000,12 +1000,6 @@ export async function writeTextDictionaryImage(
   }
 }
 
-export function readTextDictionaryImage(r: ByteReader): TextDictImageEntry[] {
-  const out: TextDictImageEntry[] = [];
-  while (!r.done) out.push({ term: r.term(), off: r.u64(), len: r.u32(), df: r.u32() });
-  return out;
-}
-
 /** Sliced variant (stage 6): identical result, with event-loop yields every
  *  `yieldEvery` entries so a million-term dictionary never parses in one
  *  synchronous run. */
