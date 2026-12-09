@@ -41,6 +41,7 @@ import serverAuth from './en/serverAuth';
 import remoteControl from './en/remoteControl';
 import inspector from './en/inspector';
 import feedback from './en/feedback';
+import worktree from './en/worktree';
 
 export default {
   common,
@@ -86,6 +87,7 @@ export default {
   remoteControl,
   inspector,
   feedback,
+  worktree,
 };
 
 

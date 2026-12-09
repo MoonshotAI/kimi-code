@@ -29,7 +29,6 @@ import {
 } from '#/tui/utils/mouse';
 import { SearchableList } from '#/tui/utils/searchable-list';
 
-import type { ChoiceOption } from './choice-picker';
 
 type ThinkingAvailabilityKind = 'toggle' | 'always-on' | 'unsupported';
 
@@ -65,19 +64,6 @@ export function providerDisplayName(provider: string, providers?: ProviderNames)
   if (provider === DEFAULT_OAUTH_PROVIDER_NAME) return PRODUCT_NAME;
   if (provider.startsWith('managed:')) return provider.slice('managed:'.length);
   return provider;
-}
-
-export function createModelChoiceOptions(
-  models: Record<string, ModelAlias>,
-  providers?: ProviderNames,
-): readonly ChoiceOption[] {
-  return Object.entries(models).map(([alias, cfg]) => {
-    const effective = effectiveModelAlias(cfg);
-    return {
-      value: alias,
-      label: `${modelDisplayName(alias, effective)} (${providerDisplayName(effective.provider, providers)})`,
-    };
-  });
 }
 
 export interface ModelSelectorOptions {

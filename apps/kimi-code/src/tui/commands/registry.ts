@@ -411,6 +411,15 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: 'always',
   },
   {
+    name: 'cron',
+    aliases: [],
+    get description() {
+      return t('tui.slashCommands.cron');
+    },
+    priority: 60,
+    availability: 'always',
+  },
+  {
     name: 'superagent',
     aliases: [],
     get description() {

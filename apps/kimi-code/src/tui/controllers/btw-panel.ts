@@ -3,9 +3,16 @@ import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { t } from '#/i18n';
 
+import {
+  SYSTEM_RENDER_CLOCK,
+  type RenderClock,
+  type RenderTimerHandle,
+} from '#/utils/render-clock';
+
 import { BtwPanelComponent } from '../components/panes/btw-panel';
 import { getNoActiveSessionMessage } from '../constant/kimi-tui';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from '../constant/media';
+import { STREAMING_UI_FLUSH_MS } from '../constant/streaming';
 import type { TUIState } from '../state';
 import { createMarkdownTheme } from '../theme/pi-tui-theme';
 import type { InlineSkillActivation, PreparedSkillActivations } from '../types';
@@ -41,12 +48,34 @@ export class BtwPanelController {
     | undefined;
   private readonly panelsByAgentId = new Map<string, BtwPanelComponent>();
   private readonly cancelledAgentIds = new Set<string>();
+  private streamRenderTimer: RenderTimerHandle | undefined;
+  private lastStreamRenderAt: number | undefined;
 
   constructor(
     private readonly host: BtwPanelHost,
     private readonly imageStore: ImageAttachmentStore,
     private readonly staging: StagingLeaseTracker,
+    private readonly clock: RenderClock = SYSTEM_RENDER_CLOCK,
   ) {}
+
+  private scheduleStreamRender(): void {
+    if (this.streamRenderTimer !== undefined) return;
+    const delay =
+      this.lastStreamRenderAt === undefined
+        ? 0
+        : Math.max(0, STREAMING_UI_FLUSH_MS - (this.clock.now() - this.lastStreamRenderAt));
+    this.streamRenderTimer = this.clock.setTimeout(() => {
+      this.streamRenderTimer = undefined;
+      this.lastStreamRenderAt = this.clock.now();
+      this.host.state.ui.requestRender();
+    }, delay);
+  }
+
+  private clearStreamRenderTimer(): void {
+    if (this.streamRenderTimer === undefined) return;
+    this.clock.clearTimeout(this.streamRenderTimer);
+    this.streamRenderTimer = undefined;
+  }
 
   open(
     agentId: string,
@@ -77,6 +106,8 @@ export class BtwPanelController {
   }
 
   clear(): void {
+    this.clearStreamRenderTimer();
+    this.lastStreamRenderAt = undefined;
     const active = this.active;
     if (active !== undefined && this.shouldCancelOnUnmount(active.panel)) {
       void this.cancelAgent(active.agentId);
@@ -135,17 +166,19 @@ export class BtwPanelController {
     switch (event.type) {
       case 'assistant.delta':
         panel.appendAnswer(event.delta);
-        this.host.state.ui.requestRender();
+        this.scheduleStreamRender();
         return true;
       case 'thinking.delta':
         panel.appendThinking(event.delta);
-        this.host.state.ui.requestRender();
+        this.scheduleStreamRender();
         return true;
       case 'hook.result':
         panel.appendAnswer(formatHookResultPlain(event));
-        this.host.state.ui.requestRender();
+        this.scheduleStreamRender();
         return true;
       case 'turn.ended':
+        this.clearStreamRenderTimer();
+        this.lastStreamRenderAt = this.clock.now();
         this.cancelledAgentIds.delete(event.agentId);
         if (event.reason === 'completed') {
           panel.markDone();
@@ -170,6 +203,7 @@ export class BtwPanelController {
 
   private close(panel: BtwPanelComponent): void {
     if (!this.host.state.btwPanelContainer.children.includes(panel)) return;
+    this.clearStreamRenderTimer();
     this.unregister(panel);
     this.host.state.btwPanelContainer.clear();
     this.host.state.editor.connectedAbove = false;

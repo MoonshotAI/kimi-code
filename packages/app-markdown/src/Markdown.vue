@@ -11,7 +11,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, reacti
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, disableMermaid, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
-import { useIsDark } from '@moonshot-ai/app-core';
+import { useAppearance, useIsDark } from '@moonshot-ai/app-core';
 import { PinScrollKey } from '@moonshot-ai/app-client/contracts';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { classifyMentionHref, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
@@ -258,7 +258,7 @@ watch(resolveImageFn, () => {
 
 function rewriteImageSrcs(text: string): string {
   const resolveImage = resolveImageFn.value;
-  if (!resolveImage) return text;
+  if (!resolveImage || images.value.length === 0) return text;
   const sub = (src: string): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
@@ -662,10 +662,12 @@ function positionAllTableActions(): void {
   }
 }
 
+const STREAMING_DOM_SYNC_MS = 80;
 let disposed = false;
 let fileLinkProcessingPending = false;
+let streamingSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
-function scheduleFileLinkProcessing(): void {
+function flushFileLinkProcessing(): void {
   if (disposed || fileLinkProcessingPending) return;
   fileLinkProcessingPending = true;
   void nextTick().then(() => {
@@ -687,6 +689,23 @@ function scheduleFileLinkProcessing(): void {
     codeScrollbars?.sync();
     restoreWindowState();
   });
+}
+
+function scheduleFileLinkProcessing(): void {
+  if (disposed) return;
+  if (props.streaming) {
+    if (streamingSyncTimer !== null) return;
+    streamingSyncTimer = setTimeout(() => {
+      streamingSyncTimer = null;
+      flushFileLinkProcessing();
+    }, STREAMING_DOM_SYNC_MS);
+    return;
+  }
+  if (streamingSyncTimer !== null) {
+    clearTimeout(streamingSyncTimer);
+    streamingSyncTimer = null;
+  }
+  flushFileLinkProcessing();
 }
 
 watch(() => props.text, scheduleFileLinkProcessing);
@@ -733,8 +752,9 @@ onMounted(() => {
     observer.observe(mdRef.value, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-markstream-enhancement-state'] });
     tableWideResizeObserver = new ResizeObserver(() => {
       syncLinkTooltipWithAnchor();
+      if (props.streaming) return;
       positionAllTableActions();
-      restoreWindowState();
+      if (historyState) restoreWindowState();
     });
     tableWideResizeObserver.observe(mdRef.value);
     mdRef.value.addEventListener('click', onLocalFileLinkClick);
@@ -747,6 +767,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true;
   fileLinkProcessingPending = false;
+  if (streamingSyncTimer !== null) clearTimeout(streamingSyncTimer);
+  streamingSyncTimer = null;
   if (copiedDiffTimer !== null) clearTimeout(copiedDiffTimer);
   copiedDiffTimer = null;
   if (historyState) {
@@ -848,7 +870,11 @@ function toggleDiffNums(i: number): void {
   const key = diffKeys.value[i];
   if (key !== undefined) toggleWrapIndex(numberedDiffs, key);
 }
+let hadNumberedDiffs = numberedDiffs.size > 0;
 watch([() => numberedDiffs.size, segments], async () => {
+  const size = numberedDiffs.size;
+  if (size === 0 && !hadNumberedDiffs) return;
+  hadNumberedDiffs = size > 0;
   await nextTick();
   mdRef.value
     ?.querySelectorAll<HTMLElement>('.diff-wrap .diff-pre')

@@ -11,6 +11,7 @@ import {
 } from '../../../shared/terminal-activity';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shared/screenshot-guidance';
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
+import type { Msys2InstallResult, Msys2Status } from '../../../shared/msys2';
 
 export type DialogOptions = Record<string, unknown>;
 
@@ -134,6 +135,9 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
     headers: Record<string, string>;
     timeoutMs: number;
   }) => Promise<ProviderModelsFetchResult | null>;
+  getMsys2Status: () => Promise<Msys2Status>;
+  installMsys2: () => Promise<Msys2InstallResult>;
+  skipMsys2Prompt: () => Promise<boolean>;
 };
 
 export const systemBridge: SystemBridge = {
@@ -166,6 +170,37 @@ export const systemBridge: SystemBridge = {
   },
   listOpenInApps: (filePath) => ipcRenderer.invoke('kimi:open-in-list', filePath),
   openInApp: (appId, path) => ipcRenderer.invoke('kimi:open-in', appId, path),
+  getMsys2Status: async () => {
+    const result: unknown = await ipcRenderer.invoke('kimi:msys2-status');
+    if (typeof result !== 'object' || result === null) {
+      return { shouldPrompt: false, installed: false };
+    }
+    const candidate = result as { shouldPrompt?: unknown; installed?: unknown; bashPath?: unknown };
+    return {
+      shouldPrompt: candidate.shouldPrompt === true,
+      installed: candidate.installed === true,
+      ...(typeof candidate.bashPath === 'string' ? { bashPath: candidate.bashPath } : {}),
+    };
+  },
+  installMsys2: async () => {
+    const result: unknown = await ipcRenderer.invoke('kimi:msys2-install');
+    if (typeof result !== 'object' || result === null) {
+      return { ok: false, error: 'winget-not-found' };
+    }
+    const candidate = result as { ok?: unknown; bashPath?: unknown; error?: unknown };
+    const error =
+      candidate.error === 'winget-not-found' ||
+      candidate.error === 'winget-failed' ||
+      candidate.error === 'bash-not-found'
+        ? candidate.error
+        : undefined;
+    return {
+      ok: candidate.ok === true,
+      ...(typeof candidate.bashPath === 'string' ? { bashPath: candidate.bashPath } : {}),
+      ...(error !== undefined ? { error } : {}),
+    };
+  },
+  skipMsys2Prompt: async () => (await ipcRenderer.invoke('kimi:msys2-skip')) === true,
   setPreventSystemSleep: async (mode) => {
     if (!isSleepPreventionMode(mode)) return { system: 'allow-sleep', lid: false, lidSupported: false };
     return ipcRenderer.invoke('kimi:prevent-system-sleep', mode).then(asPreventSleepState);

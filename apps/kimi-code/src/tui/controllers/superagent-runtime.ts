@@ -6,6 +6,7 @@ import type {
   SuperAgentHealthReport,
   SuperAgentServiceStatus,
   SuperAgentSourceView,
+  SuperAgentSpaceView,
   SuperAgentTicketView,
 } from '@moonshot-ai/agent-core-v2';
 import type {
@@ -32,6 +33,7 @@ import {
   type SuperAgentPolicySourceWire,
   type SuperAgentPolicyWire,
   type SuperAgentSourceWire,
+  type SuperAgentSpaceWire,
   type SuperAgentStatusWire,
   type SuperAgentTicketFilter,
   type SuperAgentTicketWire,
@@ -57,6 +59,7 @@ function ticketWire(view: SuperAgentTicketView): SuperAgentTicketWire {
     id: ticket.id,
     title: ticket.title,
     scope: ticket.scope,
+    ...(ticket.spaceId === undefined ? {} : { space_id: ticket.spaceId }),
     stage: view.stage.stage,
     ...(action === undefined ? {} : { action }),
     attention:
@@ -147,6 +150,22 @@ function statusWire(status: SuperAgentServiceStatus): SuperAgentStatusWire {
       idle: status.tickets.idle,
     },
     health: { ok: status.health.ok, errors: status.health.errors },
+  };
+}
+
+function spaceWire(view: SuperAgentSpaceView): SuperAgentSpaceWire {
+  const space = view.space;
+  return {
+    id: space.id,
+    name: space.name,
+    ...(space.goal === undefined ? {} : { goal: space.goal }),
+    ...(space.projects === undefined ? {} : { projects: [...space.projects] }),
+    ...(space.context === undefined ? {} : { context: space.context }),
+    ...(space.contextRevision === undefined
+      ? {}
+      : { context_revision: space.contextRevision }),
+    open: view.counts.open,
+    ended: view.counts.ended,
   };
 }
 
@@ -307,6 +326,7 @@ export function createInProcessSuperAgentClient(service: ISuperAgentService): Su
           })
           .map(ticketWire),
       ),
+    listSpaces: () => Promise.resolve(service.spaces().map(spaceWire)),
     ticket: (ticketId) => {
       const view = service.ticket(ticketId);
       if (view === undefined) {

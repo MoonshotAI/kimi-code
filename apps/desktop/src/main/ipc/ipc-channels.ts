@@ -9,6 +9,10 @@ export const IPC = {
   openInList: 'kimi:open-in-list',
   openInApp: 'kimi:open-in',
   isFullscreen: 'kimi:is-fullscreen',
+  setFullscreen: 'kimi:set-fullscreen',
+  msys2Status: 'kimi:msys2-status',
+  msys2Install: 'kimi:msys2-install',
+  msys2Skip: 'kimi:msys2-skip',
   menuAction: 'kimi:menu-action',
   menuPopup: 'kimi:menu-popup',
   shortcut: 'kimi:shortcut',
@@ -191,12 +195,6 @@ export const IPC = {
 export type ColorScheme = 'light' | 'dark' | 'system';
 
 export type WindowsMenuId = 'file' | 'edit' | 'view' | 'help';
-
-export interface WindowsMenuPopupRequest {
-  id: WindowsMenuId;
-  x: number;
-  y: number;
-}
 
 export type LaunchActionPayload =
   | { action: 'new-chat' }

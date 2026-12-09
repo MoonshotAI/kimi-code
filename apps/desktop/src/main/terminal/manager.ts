@@ -75,6 +75,30 @@ export function resolveDefaultShell(
   return platform === 'darwin' ? '/bin/zsh' : '/bin/sh';
 }
 
+export function resolveSshExecutable(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv,
+  pathExists: (path: string) => boolean,
+): string {
+  if (platform !== 'win32') {
+    return 'ssh';
+  }
+  const pathValue = env['PATH'] ?? env['Path'] ?? '';
+  for (const rawDir of pathValue.split(';')) {
+    const dir = rawDir.trim().replaceAll(/^"+|"+$/g, '');
+    if (dir === '') continue;
+    const candidate = joinWin32(dir, 'ssh.exe');
+    if (pathExists(candidate)) return candidate;
+  }
+  const systemRoot = env['SystemRoot'] ?? 'C:\\Windows';
+  const openSsh = joinWin32(systemRoot, 'System32', 'OpenSSH', 'ssh.exe');
+  if (pathExists(openSsh)) return openSsh;
+  const programFiles = env['ProgramFiles'] ?? 'C:\\Program Files';
+  const gitSsh = joinWin32(programFiles, 'Git', 'usr', 'bin', 'ssh.exe');
+  if (pathExists(gitSsh)) return gitSsh;
+  return 'ssh.exe';
+}
+
 export function defaultShellEnv(
   platform: NodeJS.Platform,
   locale: string,
@@ -155,6 +179,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
   const terminals = new Map<string, { pty: PtyProcess; info: NativeTerminalInfo; gen: number }>();
   const livePtys = new Set<PtyProcess>();
   const exitWaiters = new Set<() => void>();
+  let pendingCreates = 0;
   let spawnPty: SpawnPty | null = deps.spawnPty ?? null;
 
   function markExited(pty: PtyProcess): void {
@@ -196,51 +221,61 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     },
 
     async create(options = {}) {
-      if (terminals.size >= MAX_TERMINALS) {
+      if (terminals.size + pendingCreates >= MAX_TERMINALS) {
         throw new Error(`terminal limit reached (${MAX_TERMINALS})`);
       }
-      const gen = currentGeneration;
-      const spawn = await loadSpawn();
-      const ssh = normalizeTerminalSshTarget(options.ssh);
-      const file = ssh !== undefined ? 'ssh' : resolveDefaultShell(platform, env, pathExists);
-      const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd) : [];
-      const spawnCwd = ssh !== undefined ? homeDir : resolveCwd(options.cwd);
-      const reportedCwd = ssh !== undefined ? (options.cwd && options.cwd !== '' ? options.cwd : '~') : spawnCwd;
-      const cols = clampDimension(options.cols, DEFAULT_COLS);
-      const rows = clampDimension(options.rows, DEFAULT_ROWS);
-      const pty = spawn(file, args, {
-        name: 'xterm-256color',
-        cwd: spawnCwd,
-        env: defaultShellEnv(platform, readLocale(), env),
-        cols,
-        rows,
-      });
-      livePtys.add(pty);
-      if (gen !== currentGeneration) {
-        pty.onExit(() => markExited(pty));
-        try {
-          pty.kill();
-        } catch {}
-        throw new Error('terminal-create superseded by a renderer navigation');
+      pendingCreates += 1;
+      try {
+        const gen = currentGeneration;
+        const spawn = await loadSpawn();
+        const ssh = normalizeTerminalSshTarget(options.ssh);
+        const file =
+          ssh !== undefined
+            ? resolveSshExecutable(platform, env, pathExists)
+            : resolveDefaultShell(platform, env, pathExists);
+        const args = ssh !== undefined ? buildSshTerminalArgs(ssh, options.cwd) : [];
+        const spawnCwd = ssh !== undefined ? homeDir : resolveCwd(options.cwd);
+        const reportedCwd = ssh !== undefined ? (options.cwd && options.cwd !== '' ? options.cwd : '~') : spawnCwd;
+        const cols = clampDimension(options.cols, DEFAULT_COLS);
+        const rows = clampDimension(options.rows, DEFAULT_ROWS);
+        const pty = spawn(file, args, {
+          name: 'xterm-256color',
+          cwd: spawnCwd,
+          env: defaultShellEnv(platform, readLocale(), env),
+          cols,
+          rows,
+        });
+        livePtys.add(pty);
+        if (gen !== currentGeneration) {
+          pty.onExit(() => markExited(pty));
+          try {
+            pty.kill();
+          } catch {
+            markExited(pty);
+          }
+          throw new Error('terminal-create superseded by a renderer navigation');
+        }
+        const info: NativeTerminalInfo = {
+          id: randomUUID(),
+          shell: shellLabel(file),
+          cwd: reportedCwd,
+        };
+        terminals.set(info.id, { pty, info, gen });
+        pty.onData((data) => {
+          if (terminals.has(info.id)) {
+            pushOutput(info.id, data);
+          }
+        });
+        pty.onExit(({ exitCode }) => {
+          markExited(pty);
+          if (terminals.delete(info.id)) {
+            pushExit(info.id, exitCode);
+          }
+        });
+        return info;
+      } finally {
+        pendingCreates -= 1;
       }
-      const info: NativeTerminalInfo = {
-        id: randomUUID(),
-        shell: shellLabel(file),
-        cwd: reportedCwd,
-      };
-      terminals.set(info.id, { pty, info, gen });
-      pty.onData((data) => {
-        if (terminals.has(info.id)) {
-          pushOutput(info.id, data);
-        }
-      });
-      pty.onExit(({ exitCode }) => {
-        markExited(pty);
-        if (terminals.delete(info.id)) {
-          pushExit(info.id, exitCode);
-        }
-      });
-      return info;
     },
 
     write(id, data) {

@@ -13,6 +13,10 @@ function renderPlain(component: SessionPickerComponent, width = 120): string {
   return stripAnsi(component.render(width).join('\n'));
 }
 
+function lineAt(lines: readonly string[], index: number): string {
+  return lines[index] ?? '';
+}
+
 const BACKSPACE = String.fromCodePoint(127);
 const ESC = String.fromCodePoint(27);
 
@@ -1293,6 +1297,128 @@ describe('SessionPickerComponent — tabs', () => {
 
     expect(output).toContain('worktree fix-login');
     expect(output).toContain('missing');
+  });
+
+  it('renders the Archived tab and cycles into it from the last scope', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'all',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+
+    expect(renderPlain(component)).toContain('Archived');
+    component.handleInput('\t');
+    expect(onSelectScope).toHaveBeenLastCalledWith('archived', 'ses_a');
+  });
+
+  it('keeps the tab strip visible for archived sessions without git tabs', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      showTabs: false,
+      archivedEnabled: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+
+    const output = renderPlain(component);
+    expect(output).toContain('Cwd');
+    expect(output).toContain('Archived');
+    component.handleInput('\t');
+    expect(onSelectScope).toHaveBeenLastCalledWith('project', 'ses_a');
+  });
+
+  it('switches to the archived scope when the Archived tab is clicked', () => {
+    const onSelectScope = mock();
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      showTabs: true,
+      onSelect: mock(),
+      onCancel: mock(),
+      onSelectScope,
+    });
+    pastSettlingWindow();
+    component.focused = true;
+    const lines = component.render(120).map(stripAnsi);
+    const stripRow = lines.findIndex((line) => line.includes('Archived'));
+    expect(stripRow).toBeGreaterThan(-1);
+    const stripLine = lineAt(lines, stripRow);
+    const x = visibleWidth(stripLine.slice(0, stripLine.indexOf('Archived'))) + 1;
+
+    component.handleMouse(mouse('click', stripRow, undefined, x));
+
+    expect(onSelectScope).toHaveBeenCalledWith('archived', 'ses_a');
+  });
+
+  it('tags archived rows in the list', () => {
+    const component = new SessionPickerComponent({
+      sessions: [{ ...sessions[0]!, archived: true }],
+      loading: false,
+      currentSessionId: '',
+      scope: 'archived',
+      onSelect: mock(),
+      onCancel: mock(),
+    });
+
+    expect(renderPlain(component)).toContain('archived');
+  });
+
+  it('archives on Ctrl+E outside the archived scope and restores inside it', () => {
+    const onArchiveRequest = mock(async () => {});
+    const active = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      onSelect: mock(),
+      onCancel: mock(),
+      onArchiveRequest,
+    });
+    active.handleInput('\u0005');
+    expect(onArchiveRequest).toHaveBeenCalledWith(sessions[0], true);
+
+    const archived = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'archived',
+      onSelect: mock(),
+      onCancel: mock(),
+      onArchiveRequest,
+    });
+    archived.handleInput('\u0005');
+    expect(onArchiveRequest).toHaveBeenLastCalledWith(sessions[0], false);
+  });
+
+  it('leaves the a key as search input instead of archiving', () => {
+    const onArchiveRequest = mock(async () => {});
+    const component = new SessionPickerComponent({
+      sessions,
+      loading: false,
+      currentSessionId: '',
+      scope: 'cwd',
+      onSelect: mock(),
+      onCancel: mock(),
+      onArchiveRequest,
+    });
+
+    component.handleInput('a');
+
+    expect(renderPlain(component)).toContain('Search: a');
+    expect(onArchiveRequest).not.toHaveBeenCalled();
   });
 
   it('switches scope when the Project tab is clicked', () => {

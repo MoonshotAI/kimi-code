@@ -20,9 +20,22 @@ const CHROME_ROWS = 6;
 const PAGE_SIZE = 5;
 const ANSWER_CURSOR = '▌';
 
-export type SuperAgentTab = 'overview' | 'tickets' | 'sources' | 'policy' | 'health';
+export type SuperAgentTab =
+  | 'overview'
+  | 'tickets'
+  | 'spaces'
+  | 'sources'
+  | 'policy'
+  | 'health';
 
-const TABS: readonly SuperAgentTab[] = ['overview', 'tickets', 'sources', 'policy', 'health'];
+const TABS: readonly SuperAgentTab[] = [
+  'overview',
+  'tickets',
+  'spaces',
+  'sources',
+  'policy',
+  'health',
+];
 const ACCEPT_MODES = ['off', 'observe', 'auto'] as const;
 
 export interface SuperAgentTicketRow {
@@ -52,6 +65,17 @@ export interface SuperAgentTicketRow {
   readonly pullRequest?: { readonly repo: string; readonly number: number };
   readonly deliveryError?: string;
   readonly ended?: { readonly at: number; readonly outcome: string; readonly reason: string };
+}
+
+export interface SuperAgentSpaceRow {
+  readonly id: string;
+  readonly name: string;
+  readonly goal?: string;
+  readonly projects?: readonly string[];
+  readonly context?: string;
+  readonly contextRevision?: string;
+  readonly open: number;
+  readonly ended: number;
 }
 
 export interface SuperAgentSourceRow {
@@ -147,6 +171,7 @@ export interface SuperAgentPanelProps {
   readonly height: number;
   readonly status: SuperAgentStatusRow | undefined;
   readonly tickets: readonly SuperAgentTicketRow[];
+  readonly spaces?: readonly SuperAgentSpaceRow[];
   readonly sources: readonly SuperAgentSourceRow[];
   readonly health: readonly SuperAgentHealthRow[];
   readonly policy: SuperAgentPolicyRow | undefined;
@@ -738,6 +763,7 @@ export class SuperAgentPanelComponent extends Container implements Focusable {
 
   private rowCount(): number {
     if (this.props.tab === 'tickets') return this.props.tickets.length;
+    if (this.props.tab === 'spaces') return this.props.spaces?.length ?? 0;
     if (this.props.tab === 'sources') return this.props.sources.length;
     if (this.props.tab === 'policy') return this.policyEntries().length;
     if (this.props.tab === 'health') return this.props.health.length;
@@ -797,6 +823,7 @@ export class SuperAgentPanelComponent extends Container implements Focusable {
       labels: [
         t('tui.superagent.panel.tabOverview'),
         t('tui.superagent.panel.tabTickets'),
+        t('tui.superagent.panel.tabSpaces'),
         t('tui.superagent.panel.tabSources'),
         t('tui.superagent.panel.tabPolicy'),
         t('tui.superagent.panel.tabHealth'),
@@ -825,6 +852,9 @@ export class SuperAgentPanelComponent extends Container implements Focusable {
         break;
       case 'tickets':
         lines.push(...this.renderTickets());
+        break;
+      case 'spaces':
+        lines.push(...this.renderSpaces());
         break;
       case 'sources':
         lines.push(...this.renderSources());
@@ -957,6 +987,55 @@ export class SuperAgentPanelComponent extends Container implements Focusable {
             ? ` ${currentTheme.fg('warning', t('tui.superagent.panel.attentionMark'))}`
             : '';
         return ` ${pointer}${stageStyled} ${title}  ${id}${attention}`;
+      }),
+    ];
+  }
+
+  private renderSpaces(): string[] {
+    const spaces = this.props.spaces ?? [];
+    if (spaces.length === 0) {
+      return [currentTheme.fg('textMuted', ` ${t('tui.superagent.noSpaces')}`)];
+    }
+    const selected = spaces[this.selectedIndex];
+    const detail: string[] = [];
+    if (selected !== undefined) {
+      const muted = (text: string): string => ` ${currentTheme.fg('textMuted', text)}`;
+      if (selected.goal !== undefined) {
+        detail.push(muted(`${t('tui.superagent.panel.labelGoal')}: ${selected.goal}`));
+      }
+      if (selected.projects !== undefined && selected.projects.length > 0) {
+        detail.push(
+          muted(`${t('tui.superagent.panel.labelProjects')}: ${selected.projects.join(', ')}`),
+        );
+      }
+      if (selected.contextRevision !== undefined) {
+        detail.push(
+          muted(
+            `${t('tui.superagent.panel.labelContext')} (${selected.contextRevision}): ${
+              selected.context ?? '—'
+            }`,
+          ),
+        );
+      }
+      detail.push('');
+    }
+    return [
+      ...detail,
+      ...spaces.map((space, index) => {
+        const isSelected = index === this.selectedIndex;
+        const pointer = isSelected ? `${SELECT_POINTER} ` : '  ';
+        const name = isSelected
+          ? currentTheme.boldFg('primary', space.name)
+          : currentTheme.fg('text', space.name);
+        const id = currentTheme.fg('textDim', space.id);
+        const counts = currentTheme.fg(
+          isSelected ? 'primary' : 'textMuted',
+          t('tui.superagent.panel.spaceCounts', {
+            open: space.open,
+            ended: space.ended,
+          }),
+        );
+        return ` ${pointer}${name}  ${id}  ${counts}`;
       }),
     ];
   }

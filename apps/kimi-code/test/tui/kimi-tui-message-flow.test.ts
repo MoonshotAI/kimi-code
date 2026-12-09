@@ -382,7 +382,10 @@ function makeHarness(session = makeSession(), overrides: Record<string, unknown>
     getExperimentalFeatures: mock(async () => []),
     feedbackAvailability: mock(
       async (): Promise<
-        | { kind: 'ready' }
+        | {
+            kind: 'ready';
+            session?: { sessionId: string; sessionDir: string; files: readonly string[] };
+          }
         | { kind: 'needs-login' }
         | { kind: 'error'; message: string }
       > => ({ kind: 'ready' }),
@@ -4004,9 +4007,29 @@ command = "vim"
 
     await handleFeedbackCommand(feedbackDriver as any);
 
-    expect(promptFeedbackAttachmentMock).toHaveBeenCalledWith(expect.anything(), true);
+    expect(promptFeedbackAttachmentMock).toHaveBeenCalledWith(expect.anything(), true, undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Codebase attachment is not supported for remote sessions');
+  });
+
+  it('passes the available session preview to the attachment prompt', async () => {
+    const { driver, harness } = await makeDriver(makeSession());
+    const feedbackDriver = driver as unknown as FeedbackDriver;
+    promptFeedbackInputMock.mockImplementation(async () => ({ value: 'useful feedback' }));
+    promptFeedbackAttachmentMock.mockImplementation(async () => 'logs');
+    harness.feedbackAvailability.mockResolvedValueOnce({
+      kind: 'ready',
+      session: { sessionId: 'ses-1', sessionDir: '/tmp/ses-1', files: ['wire.jsonl'] },
+    });
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 4 });
+
+    await handleFeedbackCommand(feedbackDriver as any);
+
+    expect(promptFeedbackAttachmentMock).toHaveBeenCalledWith(
+      expect.anything(),
+      false,
+      expect.objectContaining({ sessionId: 'ses-1' }),
+    );
   });
 
   it('tracks successful feedback submissions only after the request succeeds', async () => {
@@ -16276,7 +16299,7 @@ describe('transcript fold block clicks', () => {
   it('closes a wrapped ! card that was opened from its preview', async () => {
     const marker = 'shell-tail-marker';
     const stdout = `${'x'.repeat(4000)}${marker}`;
-    const runShellCommand = mock(async () => ({ stdout, stderr: '', isError: false }));
+    const runShellCommand = mock(() => Promise.resolve({ stdout, stderr: '', isError: false }));
     const session = makeSession({ runShellCommand });
     const { driver } = await makeDriver(session);
     driver.state.appState.inputMode = 'bash';
@@ -16734,9 +16757,7 @@ describe('KimiTUI follow-up delivery', () => {
 
   it('queues the draft with an error when the steer fails', async () => {
     const session = makeSession({
-      steer: mock(async () => {
-        throw new Error('network down');
-      }),
+      steer: mock(() => Promise.reject(new Error('network down'))),
     });
     const { driver } = await makeDriver(session);
     driver.state.appState.streamingPhase = 'waiting';

@@ -37,8 +37,11 @@ describe('kap-server TUI parity routes', () => {
   let home: string | undefined;
   let workDir: string | undefined;
   let baseUrl = '';
+  let previousTowerEnv: string | undefined;
 
   beforeAll(async () => {
+    previousTowerEnv = process.env['KIMI_CODE_EXPERIMENTAL_TOWER'];
+    process.env['KIMI_CODE_EXPERIMENTAL_TOWER'] = '1';
     home = await mkdtemp(join(tmpdir(), 'kimi-kap-tui-parity-'));
     workDir = join(home, 'workspace');
     await mkdir(workDir, { recursive: true });
@@ -53,6 +56,8 @@ describe('kap-server TUI parity routes', () => {
   });
 
   afterAll(async () => {
+    if (previousTowerEnv === undefined) delete process.env['KIMI_CODE_EXPERIMENTAL_TOWER'];
+    else process.env['KIMI_CODE_EXPERIMENTAL_TOWER'] = previousTowerEnv;
     if (server !== undefined) {
       await server.close();
       server = undefined;
@@ -152,6 +157,13 @@ describe('kap-server TUI parity routes', () => {
     );
     expect(afterExit.code).toBe(0);
     expect(afterExit.data.active).toBe(false);
+  });
+
+  it('reads the tower status summary without a model turn', async () => {
+    const sessionId = await createSession();
+    const res = await requestJson<{ status: string }>(`/api/v1/sessions/${sessionId}/tower`);
+    expect(res.code).toBe(0);
+    expect(res.data.status).toContain('Tower mode');
   });
 
   it('toggles hello_world_mode and advances/waives stages', async () => {

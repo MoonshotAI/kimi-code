@@ -13,6 +13,7 @@ function characterPositions(text: string, character: string): number[] {
 }
 
 export function imageSources(text: string): ImageSource[] {
+  if (!text.includes('![') && !/<img\b/i.test(text)) return [];
   const sources: ImageSource[] = [];
   const angleCloses = characterPositions(text, '>');
   const lineEnds = characterPositions(text, '\n');

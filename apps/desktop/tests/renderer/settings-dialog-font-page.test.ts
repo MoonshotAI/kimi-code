@@ -16,6 +16,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
+  vi.unstubAllGlobals();
 });
 
 async function flush(): Promise<void> {
@@ -39,7 +40,7 @@ it('grows the real Settings dialog to fit a font page and handles Escape from it
         fontScale: 'medium',
         notify: false,
         notifySound: false,
-        onFetchUsage: async () => ({ kind: 'error' }) as never,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
       }),
   });
   app.use(i18n);
@@ -104,7 +105,7 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
         notifySound: false,
         initialTab: 'agent',
         highlightKey: 'running-send-mode',
-        onFetchUsage: async () => ({ kind: 'error' }) as never,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
       }),
   });
   app.use(i18n);
@@ -171,7 +172,7 @@ it('groups and filters archived sessions by project under its name, and by sessi
         notify: false,
         notifySound: false,
         initialTab: 'archived',
-        onFetchUsage: async () => ({ kind: 'error' }) as never,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
       }),
   });
   app.use(i18n);
@@ -228,7 +229,7 @@ it('shows each archived project path beside its name so two projects named alike
         notify: false,
         notifySound: false,
         initialTab: 'archived',
-        onFetchUsage: async () => ({ kind: 'error' }) as never,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
       }),
   });
   app.use(i18n);
@@ -258,4 +259,84 @@ it('shows each archived project path beside its name so two projects named alike
   expect(text(trigger())).toBe('app');
   expect(groups()).toEqual([[['app', '/b/app'], ['in b']]]);
   workspacesStore().workspaces = [];
+}, 60_000);
+
+it('keeps window mode, appearance, language, rating prompts, and the default permission mode editable', async () => {
+  localStorage.clear();
+  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
+  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
+  const { setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
+  const { useAppearance } = await import('@moonshot-ai/app-core');
+  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
+  setKimiClientDeps({ api: () => ({}), t: (key: string) => key } as never);
+  const setColorScheme = vi.fn<(scheme: string) => void>();
+  const updateConfig = vi.fn<(patch: Record<string, unknown>) => void>();
+  const host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () =>
+      h(SettingsDialog, {
+        colorScheme: 'light',
+        fontScale: 'medium',
+        notify: false,
+        notifySound: false,
+        config: { defaultPermissionMode: 'manual', disableFeedbackSurvey: false } as never,
+        onSetColorScheme: setColorScheme,
+        onUpdateConfig: updateConfig,
+        onFetchUsage: () => Promise.resolve({ kind: 'error' } as never),
+      }),
+  });
+  app.use(i18n);
+  app.use(clientPinia);
+  app.provide(KimiI18nKey, { t: (key: string) => key });
+  app.provide(IconResolverKey, () => defineComponent({ render: () => h('svg') }));
+  app.mount(host);
+  await flush();
+
+  const setFullscreen = vi.fn<(fullscreen: boolean) => void>();
+  vi.stubGlobal('kimiDesktop', { isFullscreen: () => Promise.resolve(false), setFullscreen });
+  const row = (text: string): HTMLElement =>
+    [...document.querySelectorAll<HTMLElement>('.settings-dialog .row')].find((candidate) =>
+      candidate.textContent?.includes(text),
+    )!;
+
+  const themeRow = row('Appearance');
+  const fullscreen = [...row('Window mode').querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent?.trim() === 'Full-screen',
+  )!;
+  fullscreen.click();
+  expect(setFullscreen).toHaveBeenCalledWith(true);
+  expect(localStorage.getItem('kimi-window-mode')).toBe('fullscreen');
+  const dark = [...themeRow.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent?.trim() === 'Moon dark',
+  )!;
+  dark.click();
+  expect(setColorScheme).toHaveBeenCalledWith('dark');
+
+  const mermaid = row('Render Mermaid diagrams').querySelector<HTMLButtonElement>('[role="switch"]')!;
+  expect(mermaid.getAttribute('aria-checked')).toBe('true');
+  mermaid.click();
+  await flush();
+  expect(useAppearance().mermaidEnabled.value).toBe(false);
+
+  const rating = row('Session rating prompts').querySelector<HTMLButtonElement>('[role="switch"]')!;
+  rating.click();
+  await flush();
+  expect(updateConfig).toHaveBeenCalledWith({ disableFeedbackSurvey: true });
+
+  const auto = [...row('Default permission').querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent?.trim() === 'Never Ask',
+  )!;
+  auto.click();
+  expect(updateConfig).toHaveBeenCalledWith({ defaultPermissionMode: 'auto' });
+
+  const zh = [...row('Language').querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (tab) => tab.textContent?.trim() === '简体中文',
+  )!;
+  zh.click();
+  await flush();
+  expect(i18n.global.locale.value).toBe('zh');
+  expect(localStorage.getItem('kimi-locale')).toBe('zh');
 }, 60_000);

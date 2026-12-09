@@ -1,3 +1,6 @@
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 import { capabilitiesForModel } from '@moonshot-ai/kimi-code-oauth';
 import type {
   ManagedKimiCodeModelInfo,
@@ -8,24 +11,30 @@ import {
   resolveCatalogImport,
   type Catalog,
   type CatalogModel,
+  type FeedbackSessionPreview,
   type ModelAlias,
   type ThinkingEffort,
 } from '@moonshot-ai/kimi-code-sdk';
 
 import { t } from '#/i18n';
+import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 
 import {
   ApiKeyInputDialogComponent,
   type ApiKeyInputResult,
 } from '../components/dialogs/api-key-input-dialog';
-import { ChoicePickerComponent, type ChoiceOption } from '../components/dialogs/choice-picker';
+import {
+  ChoicePickerComponent,
+  PreviewChoicePickerComponent,
+  type ChoiceOption,
+} from '../components/dialogs/choice-picker';
 import {
   FeedbackInputDialogComponent,
   type FeedbackInputDialogResult,
 } from '../components/dialogs/feedback-input-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
-import { DOCK_MODEL_SELECTOR_ROWS } from '../constant/rendering';
+import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
 import type { SlashCommandHost } from './dispatch';
 
 export function promptPlatformSelection(host: SlashCommandHost): Promise<string | undefined> {
@@ -101,17 +110,77 @@ function getFeedbackAttachmentOptions(): readonly ChoiceOption[] {
   ];
 }
 
+const FEEDBACK_PREVIEW_ROWS = 5;
+
 export function promptFeedbackAttachment(
   host: SlashCommandHost,
   excludeCodebase = false,
+  session?: FeedbackSessionPreview,
 ): Promise<FeedbackAttachmentLevel | undefined> {
   const options = excludeCodebase
     ? getFeedbackAttachmentOptions().filter((option) => option.value !== 'logs+codebase')
     : getFeedbackAttachmentOptions();
+  let scroll = 0;
+  const maxScroll = session === undefined ? 0 : Math.max(0, session.files.length - FEEDBACK_PREVIEW_ROWS);
   return new Promise((resolve) => {
-    const picker = new ChoicePickerComponent({
+    const picker = new PreviewChoicePickerComponent({
       title: t('tui.statusMessages.shareDiagnosticInfo'),
+      notice: t('tui.statusMessages.feedbackAlwaysIncluded'),
       options,
+      layout: host.state.dockContainer === undefined ? undefined : { maxBodyRows: DOCK_PREVIEW_ROWS },
+      previewLabel:
+        session === undefined
+          ? ` ${t('tui.statusMessages.feedbackPreviewSessionFilesFallback')}`
+          : ` ${t('tui.statusMessages.feedbackPreviewSessionFiles', { sessionId: session.sessionId })}`,
+      onPreviewScroll:
+        session === undefined
+          ? undefined
+          : (direction) => {
+              scroll = Math.max(0, Math.min(maxScroll, scroll + direction * FEEDBACK_PREVIEW_ROWS));
+            },
+      preview: {
+        render: () => {
+          if (session === undefined) {
+            return [`  ${t('tui.statusMessages.feedbackPreviewUnavailable')}`];
+          }
+          if (session.files.length === 0) {
+            return [
+              `  ${t('tui.statusMessages.feedbackPreviewEmpty')}`,
+              '',
+              `  ${t('tui.statusMessages.feedbackPreviewZipHint')}`,
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + FEEDBACK_PREVIEW_ROWS);
+          const last = scroll + shown.length;
+          return [
+            `  ${t('tui.statusMessages.feedbackPreviewCount', {
+              count: session.files.length,
+              from: scroll + 1,
+              to: last,
+            })}`,
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              return `  ${toTerminalHyperlink(absolute, pathToFileURL(absolute).href)}`;
+            }),
+            ...(last < session.files.length
+              ? [
+                  `  ${t('tui.statusMessages.feedbackPreviewMore', {
+                    count: session.files.length - last,
+                  })}`,
+                ]
+              : []),
+            ...(scroll > 0 ? [`  ${t('tui.statusMessages.feedbackPreviewPrevious')}`] : []),
+            '',
+            `  ${t('tui.statusMessages.feedbackPreviewZipHint')}`,
+          ];
+        },
+        invalidate: () => {
+          return;
+        },
+        dispose: () => {
+          return;
+        },
+      },
       onSelect: (value) => {
         host.restoreEditor();
         resolve(value as FeedbackAttachmentLevel);

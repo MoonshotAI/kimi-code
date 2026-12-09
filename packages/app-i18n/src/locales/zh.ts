@@ -41,6 +41,7 @@ import serverAuth from './zh/serverAuth';
 import remoteControl from './zh/remoteControl';
 import inspector from './zh/inspector';
 import feedback from './zh/feedback';
+import worktree from './zh/worktree';
 
 export default {
   common,
@@ -86,6 +87,7 @@ export default {
   remoteControl,
   inspector,
   feedback,
+  worktree,
 };
 
 

@@ -210,3 +210,13 @@ export async function openModelPicker(sessionId?: string): Promise<void> {
   await modelPickerOpener?.(sessionId);
 }
 
+let worktreeOpener: ((workspaceId: string) => void) | null = null;
+
+export function registerWorktreeOpener(opener: ((workspaceId: string) => void) | null): void {
+  worktreeOpener = opener;
+}
+
+export function openWorktrees(workspaceId: string): void {
+  worktreeOpener?.(workspaceId);
+}
+

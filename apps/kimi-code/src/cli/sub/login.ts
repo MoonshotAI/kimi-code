@@ -2,8 +2,6 @@ import type { Command } from 'commander';
 
 import { t } from '#/i18n';
 
-import { parseRegionFlag, runLoginFlow } from './login-flow';
-
 export function registerLoginCommand(parent: Command): void {
   parent
     .command('login')
@@ -12,6 +10,7 @@ export function registerLoginCommand(parent: Command): void {
     .option('--provider <provider>', t('cli.optionDescriptions.loginProvider'))
     .action(async (opts: { region?: string; provider?: string }) => {
       try {
+        const { parseRegionFlag, runLoginFlow } = await import('./login-flow');
         await runLoginFlow({
           region: opts.region === undefined ? undefined : parseRegionFlag(opts.region),
           provider: opts.provider,

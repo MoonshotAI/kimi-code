@@ -695,6 +695,30 @@ describe('DaemonKimiWebApi.generateSessionTitle', () => {
   });
 });
 
+describe('DaemonKimiWebApi.getSessionTowerStatus', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    tracedRequests.length = 0;
+  });
+
+  afterEach(() => {
+    tracedRequests.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  it('reads the tower summary from the session route', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ status: 'Tower mode: OFF' }));
+
+    const result = await createApi().getSessionTowerStatus('sess/1');
+
+    expect(result).toEqual({ status: 'Tower mode: OFF' });
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe(
+      'http://daemon.test/api/v1/sessions/sess%2F1/tower',
+    );
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'GET' });
+  });
+});
+
 describe('DaemonKimiWebApi.listSkills', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

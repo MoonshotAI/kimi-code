@@ -46,6 +46,7 @@ import {
   showSettingsSelector,
 } from './config';
 import { handleCopyCommand } from './copy';
+import { handleCronCommand } from './cron';
 import { handleDesktopCommand } from './desktop';
 import { handleGoalCommand } from './goal';
 import { handleHelloWorldCommand } from './hello-world';
@@ -534,6 +535,9 @@ async function handleBuiltInSlashCommand(
       return;
     case 'add-dir':
       await handleAddDirCommand(host, args);
+      return;
+    case 'cron':
+      await handleCronCommand(host, args);
       return;
     case 'experiments':
       await showExperimentsPanel(host);

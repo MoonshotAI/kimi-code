@@ -3,7 +3,7 @@
  */
 
 import { getBuiltInPalette } from './colors';
-import type { ColorPalette, ResolvedPalette, ResolvedTheme } from './colors';
+import type { ResolvedPalette } from './colors';
 import { loadCustomThemeMerged } from './custom-theme-loader';
 import { detectTerminalTheme } from './detect';
 
@@ -28,10 +28,6 @@ export function isBuiltInTheme(value: string): value is BuiltInTheme {
   return value === 'dark' || value === 'light' || value === 'auto';
 }
 
-export function isThemeName(_value: string): _value is ThemeName {
-  return true; // any string is a valid theme name (custom themes)
-}
-
 /**
  * Resolve a user preference to a concrete palette plus its built-in family.
  *
@@ -50,15 +46,5 @@ export async function getColorPalette(theme: ThemeName): Promise<ResolvedPalette
   // custom theme
   const custom = await loadCustomThemeMerged(theme);
   if (custom !== null) return { palette: custom.colors, resolved: custom.base };
-  return { palette: getBuiltInPalette('dark'), resolved: 'dark' };
-}
-
-/**
- * Synchronous fallback used by paths that cannot wait on terminal probes.
- * `'auto'` collapses to `'dark'`; explicit choices pass through.
- * Custom themes are not supported here — falls back to dark.
- */
-export function getColorPaletteSync(theme: ThemeName): ResolvedPalette {
-  if (theme === 'light') return { palette: getBuiltInPalette('light'), resolved: 'light' };
   return { palette: getBuiltInPalette('dark'), resolved: 'dark' };
 }

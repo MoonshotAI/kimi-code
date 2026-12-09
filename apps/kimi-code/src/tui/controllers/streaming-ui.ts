@@ -76,6 +76,7 @@ export class StreamingUIController {
   private lastFlushAt: number | undefined;
   private pendingAssistantFlush = false;
   private pendingThinkingFlush = false;
+  private pendingOutputTokens = 0;
   private readonly clock: RenderClock;
   readonly pendingToolCallFlushIds = new Set<string>();
   readonly backgroundNotificationTurnIds = new Set<string>();
@@ -165,6 +166,15 @@ export class StreamingUIController {
     }
     this._assistantDraft += delta;
     this.pendingAssistantFlush = true;
+  }
+
+  addOutputTokens(tokens: number): void {
+    if (tokens <= 0) return;
+    this.pendingOutputTokens += tokens;
+  }
+
+  resetPendingOutputTokens(): void {
+    this.pendingOutputTokens = 0;
   }
 
   hasThinkingDraft(): boolean {
@@ -510,7 +520,8 @@ export class StreamingUIController {
     return (
       this.pendingAssistantFlush ||
       this.pendingThinkingFlush ||
-      this.pendingToolCallFlushIds.size > 0
+      this.pendingToolCallFlushIds.size > 0 ||
+      this.pendingOutputTokens > 0
     );
   }
 
@@ -529,6 +540,7 @@ export class StreamingUIController {
     this.clearFlushTimer();
     this.pendingAssistantFlush = false;
     this.pendingThinkingFlush = false;
+    this.pendingOutputTokens = 0;
     this.pendingToolCallFlushIds.clear();
   }
 
@@ -555,9 +567,11 @@ export class StreamingUIController {
     this.lastFlushAt = this.clock.now();
     const shouldFlushThinking = this.pendingThinkingFlush;
     const shouldFlushAssistant = this.pendingAssistantFlush;
+    const outputTokenDelta = this.pendingOutputTokens;
     const toolCallIds = [...this.pendingToolCallFlushIds];
     this.pendingThinkingFlush = false;
     this.pendingAssistantFlush = false;
+    this.pendingOutputTokens = 0;
     this.pendingToolCallFlushIds.clear();
 
     if (shouldFlushThinking && this._thinkingDraft.length > 0) {
@@ -568,6 +582,11 @@ export class StreamingUIController {
     }
     for (const id of toolCallIds) {
       this.flushToolCallPreview(id);
+    }
+    if (outputTokenDelta > 0) {
+      this.host.setAppState({
+        outputTokens: this.host.state.appState.outputTokens + outputTokenDelta,
+      });
     }
   }
 
@@ -603,6 +622,7 @@ export class StreamingUIController {
   resetLiveText(): void {
     this.pendingAssistantFlush = false;
     this.pendingThinkingFlush = false;
+    this.pendingOutputTokens = 0;
     this.clearFlushTimerIfIdle();
     this._assistantDraft = '';
     this._streamingBlock = null;

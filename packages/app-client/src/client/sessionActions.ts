@@ -241,5 +241,3 @@ export function createSessionActions(deps: SessionActionsDeps) {
     reloadSession,
   };
 }
-
-export type UseSessionActions = ReturnType<typeof createSessionActions>;

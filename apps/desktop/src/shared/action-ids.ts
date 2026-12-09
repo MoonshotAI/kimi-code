@@ -61,8 +61,6 @@ export const ACTION_INVOKED_IDS = [
   'open-feedback',
 ] as const;
 
-export type ActionInvokedId = (typeof ACTION_INVOKED_IDS)[number];
-
 const APP_ACTION_ID_SET: ReadonlySet<string> = new Set(APP_ACTION_IDS);
 
 export function isAppActionId(value: string): value is AppActionId {

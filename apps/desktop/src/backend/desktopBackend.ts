@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 
 import { startServer, type RunningServer, type ServerHostIdentity } from '@moonshot-ai/kap-server';
 import { createDesktopAuthTokenService } from './auth';
@@ -49,18 +49,6 @@ function tokenService(token: string): DesktopBackendAuth {
     _serviceBrand: undefined,
     getToken: () => token,
     isValid: (candidate) => Promise.resolve(candidate === token),
-  };
-}
-
-export function createDesktopBackendAuth(token: string): DesktopBackendAuth {
-  return {
-    _serviceBrand: undefined,
-    getToken: () => token,
-    isValid: (candidate) => {
-      const a = Buffer.from(candidate);
-      const b = Buffer.from(token);
-      return Promise.resolve(a.length === b.length && timingSafeEqual(a, b));
-    },
   };
 }
 

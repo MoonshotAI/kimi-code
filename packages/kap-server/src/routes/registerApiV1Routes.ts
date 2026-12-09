@@ -69,6 +69,7 @@ import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferences
 import { registerConversationRoutes } from './conversation';
 import { registerWorkspaceFsRoutes } from './workspaceFs';
 import { registerWorkspacesRoutes } from './workspaces';
+import { registerWorktreeRoutes } from './worktrees';
 
 interface ApiV1AppHost {
   register(
@@ -266,6 +267,10 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerWorkspacesRoutes>[0],
         core,
         hostSources(opts.hosts),
+      );
+      registerWorktreeRoutes(
+        apiV1 as unknown as Parameters<typeof registerWorktreeRoutes>[0],
+        core,
       );
       registerWorkspaceFsRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspaceFsRoutes>[0],

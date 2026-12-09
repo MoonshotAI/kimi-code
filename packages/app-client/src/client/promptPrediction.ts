@@ -3,16 +3,6 @@ import { ref, shallowRef, triggerRef } from 'vue';
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { track } from '../contracts';
 
-export interface PromptPredictionSuggestion {
-  readonly sessionId: string;
-  readonly turnId: number;
-  readonly predictionId: string;
-  readonly text: string;
-  readonly accepted: boolean;
-  readonly acceptedRevision: number;
-  readonly parked: boolean;
-}
-
 type PredictionApi = Pick<KimiWebApi, 'predictNextPrompt'>;
 
 interface ActivePrediction {

@@ -88,6 +88,11 @@ import { buildGoalToolHeader, isGoalToolName, parseGoalToolOutput } from './tool
 import { searchNoticeOnly } from './tool-renderers/grep-output';
 import { parseReadMediaOutput } from './tool-renderers/media';
 import { nonEmptyLines, outcomeLine, outcomeRows } from './tool-renderers/outcome';
+import {
+  classifyPreflightFailure,
+  isPreflightFailureOutput,
+  preflightTitle,
+} from './tool-renderers/preflight';
 import { isGenericToolResult, pickResultRenderer } from './tool-renderers/registry';
 import {
   isTodoListRead,
@@ -2127,6 +2132,17 @@ export class ToolCallComponent extends Container {
       chip: isFinished && result !== undefined ? this.buildHeaderChip(result) : '',
     });
     if (advisorHeader !== undefined) return advisorHeader;
+
+    if (
+      isFinished &&
+      result !== undefined &&
+      isPreflightFailureOutput(toolCall.name, result.output)
+    ) {
+      const failure = classifyPreflightFailure(toolCall.name, result.output);
+      if (failure !== undefined) {
+        return `${bullet}${currentTheme.boldFg('error', preflightTitle(failure.kind))} ${currentTheme.boldFg('primary', toolCall.name)}`;
+      }
+    }
 
     if (this.isSingleSubagentView()) {
       return this.buildSingleSubagentHeader();

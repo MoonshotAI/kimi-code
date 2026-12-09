@@ -23,15 +23,17 @@ import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import GoalQueueManagerDialog from './components/chat/GoalQueueManagerDialog.vue';
+import StartPermissionDialog from './components/dialogs/StartPermissionDialog.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
 import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
-import { ModelSwitchConfirmDialog } from '@moonshot-ai/app-components';
+import { HelloWorldStatusDialog, ModelSwitchConfirmDialog, SpecStatusDialog } from '@moonshot-ai/app-components';
 import LoginDialog from './components/dialogs/LoginDialog.vue';
 import UndoSelectorDialog from './components/dialogs/UndoSelectorDialog.vue';
+import WorktreeDialog from './components/dialogs/WorktreeDialog.vue';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
 import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevokedDialog.vue';
@@ -52,6 +54,8 @@ import {
 } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
+import Msys2PromptDialog from './components/dialogs/Msys2PromptDialog.vue';
+import { useMsys2Prompt } from './composables/useMsys2Prompt';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import type { AppHelloWorldRunItemId, AppHelloWorldStage, SuperAgentSocketConnection } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard, normalizeSlashAlias, SLASH_COMMANDS } from '@moonshot-ai/app-core/lib';
@@ -61,7 +65,7 @@ import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
 import { configStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, hostsStore } from '@moonshot-ai/app-client/stores';
-import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey, registerWorktreeOpener } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
 import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
@@ -89,7 +93,7 @@ import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
 import { commitLevel, effectiveThinkingLevel, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
-import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
+import { TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector } from '@moonshot-ai/app-core';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, StatusDot } from '@moonshot-ai/app-ui';
@@ -271,8 +275,65 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 );
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
+type StartPermissionKind = 'swarm' | 'hello-world' | 'goal';
+type StartPermissionChoice = 'auto' | 'yolo' | 'manual';
+const startPermissionOpen = ref(false);
+const startPermissionKind = ref<StartPermissionKind>('swarm');
+const startPermissionCurrent = ref<'manual' | 'yolo'>('manual');
+const startPermissionAllowManual = ref(true);
+let startPermissionSettle: ((choice: StartPermissionChoice | null) => void) | null = null;
+
+function askStartPermission(input: {
+  kind: StartPermissionKind;
+  current: 'manual' | 'yolo';
+  allowManual?: boolean;
+}): Promise<StartPermissionChoice | null> {
+  startPermissionKind.value = input.kind;
+  startPermissionCurrent.value = input.current;
+  startPermissionAllowManual.value = input.allowManual ?? true;
+  startPermissionOpen.value = true;
+  return new Promise((resolve) => {
+    startPermissionSettle = resolve;
+  });
+}
+
+function finishStartPermission(choice: StartPermissionChoice | null): void {
+  startPermissionOpen.value = false;
+  const settle = startPermissionSettle;
+  startPermissionSettle = null;
+  settle?.(choice);
+}
+
+const startPermissionTitle = computed(() => {
+  if (startPermissionKind.value === 'goal') {
+    return startPermissionCurrent.value === 'yolo'
+      ? t('commands.goal.permissionTitleYolo')
+      : t('commands.goal.permissionTitleManual');
+  }
+  return startPermissionKind.value === 'swarm'
+    ? t('commands.swarm.permissionTitle')
+    : t('commands.helloWorld.permissionTitle');
+});
+
+const startPermissionNotice = computed(() => {
+  if (startPermissionKind.value === 'goal') {
+    return startPermissionCurrent.value === 'yolo'
+      ? t('commands.goal.permissionNoticeYolo')
+      : t('commands.goal.permissionNoticeManual');
+  }
+  return startPermissionKind.value === 'swarm'
+    ? t('commands.swarm.permissionNotice')
+    : t('commands.helloWorld.permissionNotice');
+});
+
 const workspaces = workspacesStore();
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
+const showWorktreeDialog = ref(false);
+const worktreeWorkspace = ref<WorkspaceView | null>(null);
+registerWorktreeOpener((workspaceId) => {
+  worktreeWorkspace.value = workspaces.workspaceById.get(workspaceId) ?? visibleWorkspace.value;
+  showWorktreeDialog.value = true;
+});
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
   storeToRefs(sessionViews);
 const { models, activeModels } = storeToRefs(modelsStore());
@@ -1583,8 +1644,18 @@ const showImportSessionsDialog = ref(false);
 const showTasksDialog = ref(false);
 const showUndoDialog = ref(false);
 const showUsageDialog = ref(false);
+const showHelloWorldDialog = ref(false);
+const showSpecDialog = ref(false);
 const showHelpDialog = ref(false);
 const feedbackTarget = ref<GlobalFeedbackTarget | null>(null);
+const {
+  open: msys2Open,
+  busy: msys2Busy,
+  error: msys2Error,
+  install: msys2Install,
+  skip: msys2Skip,
+  close: msys2Close,
+} = useMsys2Prompt();
 const desktopFeedback = useDesktopFeedback({
   signedIn: () => signedIn.value,
   accountId: () => managedUserInfo.value?.userId,
@@ -1621,6 +1692,8 @@ const anyOverlayOpen = computed<boolean>(
     showTasksDialog.value ||
     showUndoDialog.value ||
     showUsageDialog.value ||
+    showHelloWorldDialog.value ||
+    showSpecDialog.value ||
     showHelpDialog.value ||
     feedbackTarget.value !== null,
 );
@@ -2139,19 +2212,16 @@ async function startHelloWorldTask(task: string, payload: CommandPayload): Promi
   const previousPermission = client.permission.value ?? 'manual';
   let switched = false;
   if (previousPermission === 'manual') {
-    const approved = await confirm({
-      title: t('commands.helloWorld.permissionTitle'),
-      message: t('commands.helloWorld.permissionMessage'),
-      confirmLabel: t('commands.helloWorld.permissionConfirm'),
-      variant: 'primary',
-    });
-    if (!approved) {
+    const choice = await askStartPermission({ kind: 'hello-world', current: 'manual' });
+    if (choice === null) {
       conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       client.notify({ severity: 'info', title: t('commands.helloWorld.taskNotStarted') });
       return;
     }
-    setPermission('auto');
-    switched = true;
+    if (choice !== previousPermission) {
+      setPermission(choice);
+      switched = true;
+    }
   }
   if (!client.helloWorldMode.value && !(await client.setHelloWorldMode(true, 'task', task))) {
     if (switched) setPermission(previousPermission);
@@ -2236,29 +2306,8 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       client.setSpecMode(false);
       client.notify({ severity: 'info', title: t('commands.spec.disabled') });
     } else if (arg === 'status') {
-      const sid = client.activeSessionId.value;
-      if (!sid) return;
-      const status = await getKimiWebApi().getSessionSpec(sid);
-      if (!status.active || !status.spec) {
-        client.notify({ severity: 'info', title: t('commands.spec.inactive') });
-      } else {
-        const lines = [
-          t('commands.spec.statusSummary', {
-            id: status.spec.id,
-            stage: status.spec.stage,
-            progress: status.spec.progress,
-          }),
-        ];
-        if (status.run) {
-          lines.push(
-            t('commands.spec.runSummary', {
-              phase: status.run.phase,
-              round: String(status.run.round),
-            }),
-          );
-        }
-        client.notify({ severity: 'info', title: lines.join('\n') });
-      }
+      if (!client.activeSessionId.value) return;
+      showSpecDialog.value = true;
     } else if (arg === 'resume') {
       const sid = client.activeSessionId.value;
       if (!sid) return;
@@ -2286,22 +2335,39 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     const arg = cmd.slice('/hello-world'.length).trim();
     const lowerArg = arg.toLowerCase();
     const runSubcommand = helloWorldRunSubcommand(arg);
-    if (lowerArg === 'on') {
-      client.setHelloWorldMode(true);
-      client.notify({ severity: 'info', title: t('commands.helloWorld.enabled') });
-    } else if (lowerArg === 'off') {
-      client.setHelloWorldMode(false);
-      client.notify({ severity: 'info', title: t('commands.helloWorld.disabled') });
-    } else if (lowerArg === '') {
-      const next = !client.helloWorldMode.value;
-      client.setHelloWorldMode(next);
-      client.notify({
-        severity: 'info',
-        title: t(next ? 'commands.helloWorld.enabled' : 'commands.helloWorld.disabled'),
-      });
+    if (lowerArg === 'on' || lowerArg === 'off' || lowerArg === '') {
+      const next =
+        lowerArg === 'off' ? false : lowerArg === 'on' ? true : !client.helloWorldMode.value;
+      if (!next) {
+        client.setHelloWorldMode(false);
+        client.notify({ severity: 'info', title: t('commands.helloWorld.disabled') });
+      } else if (client.helloWorldMode.value) {
+        client.notify({ severity: 'info', title: t('commands.helloWorld.enabled') });
+      } else {
+        const previousPermission = client.permission.value ?? 'manual';
+        let switched = false;
+        if (previousPermission === 'manual') {
+          const choice = await askStartPermission({ kind: 'hello-world', current: 'manual' });
+          if (choice === null) return;
+          if (choice !== previousPermission) {
+            setPermission(choice);
+            switched = true;
+          }
+        }
+        if (!(await client.setHelloWorldMode(true))) {
+          if (switched) setPermission(previousPermission);
+          client.notify({ severity: 'warning', title: t('commands.helloWorld.enableFailed') });
+          return;
+        }
+        client.notify({ severity: 'info', title: t('commands.helloWorld.enabled') });
+      }
     } else if (runSubcommand !== undefined) {
       const sid = client.activeSessionId.value;
       if (!sid) return;
+      if (runSubcommand.kind === 'status') {
+        showHelloWorldDialog.value = true;
+        return;
+      }
       const res = await runHelloWorldSubcommand(sid, runSubcommand);
       if (res === null) return;
       if (!res.active || !res.run) {
@@ -2323,17 +2389,41 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
   }
   if (cmd === '/swarm' || cmd.startsWith('/swarm ')) {
     const arg = cmd.slice('/swarm'.length).trim();
-    if (arg === 'on') client.setSwarmMode(true);
-    else if (arg === 'off') client.setSwarmMode(false);
+    if (arg === 'on' || arg === '') {
+      const next = arg === 'on' ? true : !swarmMode.value;
+      if (next && !swarmMode.value && (client.permission.value ?? 'manual') === 'manual') {
+        const choice = await askStartPermission({ kind: 'swarm', current: 'manual' });
+        if (choice === null) return;
+        if (choice !== 'manual') setPermission(choice);
+      }
+      client.setSwarmMode(next);
+    } else if (arg === 'off') client.setSwarmMode(false);
     else if (arg) {
       const originSid = client.activeSessionId.value;
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+      const previousPermission = client.permission.value ?? 'manual';
+      let switched = false;
+      if (previousPermission === 'manual') {
+        const choice = await askStartPermission({ kind: 'swarm', current: 'manual' });
+        if (choice === null) {
+          conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+          client.notify({ severity: 'info', title: t('commands.swarm.permissionNotStarted') });
+          return;
+        }
+        if (choice !== previousPermission) {
+          setPermission(choice);
+          switched = true;
+        }
+      }
       client.setSwarmMode(true);
       const prompt = client.createPromptEnvelope(commandPromptContent(cmd, attachments, snapshot));
       if (payload.delivery === 'steer') {
         const generation = ++sendGeneration;
         const outcome = await client.steerPromptDirect(prompt, originSid ?? undefined);
-        if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (outcome === 'rejected') {
+          restoreDraftAfterFailedSend(generation, originSid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+          if (switched) setPermission(previousPermission);
+        }
         return;
       }
       const forceQueue = payload.delivery === 'queue';
@@ -2347,9 +2437,11 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
         payload.editText,
         forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
       );
-      if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+      if (outcome === 'rejected') {
+        restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (switched) setPermission(previousPermission);
+      }
     }
-    else void client.toggleSwarmMode();
     return;
   }
   if (cmd === '/tower' || cmd.startsWith('/tower ')) {
@@ -2361,9 +2453,24 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     } else if (arg === '') {
       void client.toggleTowerMode();
     } else if (arg === 'status') {
-      if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
-      ++sendGeneration;
-      void client.sendTowerPrompt(TOWER_STATUS_PROMPT);
+      const sid = client.activeSessionId.value;
+      if (!sid) return;
+      try {
+        const { status } = await getKimiWebApi().getSessionTowerStatus(sid);
+        const lines = status.split('\n');
+        const title = lines[0] ?? status;
+        const message = lines.slice(1).join('\n');
+        client.notify({
+          severity: 'info',
+          title,
+          message: message.length > 0 ? message : undefined,
+        });
+      } catch (error) {
+        client.notify({
+          severity: 'warning',
+          title: t('commands.tower.statusFailed', { message: errorMessageOf(error) }),
+        });
+      }
     } else if (arg === 'teardown') {
       if (!(await passCommandGates(cmd, [], restoreText, restoreEntries, snapshot))) return;
       ++sendGeneration;
@@ -2417,6 +2524,24 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       }
     } else if (arg) {
       if (!(await passCommandGates(cmd, attachments, restoreText, restoreEntries, snapshot))) return;
+      const previousPermission = client.permission.value ?? 'manual';
+      let switched = false;
+      if (previousPermission === 'manual' || previousPermission === 'yolo') {
+        const choice = await askStartPermission({
+          kind: 'goal',
+          current: previousPermission,
+          allowManual: previousPermission !== 'yolo',
+        });
+        if (choice === null) {
+          conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
+          client.notify({ severity: 'info', title: t('commands.goal.permissionNotStarted') });
+          return;
+        }
+        if (choice !== previousPermission) {
+          setPermission(choice);
+          switched = true;
+        }
+      }
       const forceQueue = payload.delivery === 'queue';
       const generation =
         forceQueue || (payload.delivery !== 'steer' && client.wouldEnqueuePrompt() && !client.wouldSteerPrompt())
@@ -2430,6 +2555,7 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       );
       if (started.promptRejected || started.sessionId === null) {
         restoreDraftAfterFailedSend(generation, started.sessionId ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+        if (switched) setPermission(previousPermission);
       }
     }
     else client.toggleGoalMode();
@@ -2501,10 +2627,96 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     return;
   }
+  if (cmd === '/advisor' || cmd.startsWith('/advisor ')) {
+    const arg = cmd.slice('/advisor'.length).trim();
+    const lowerArg = arg.toLowerCase();
+    const advisor = configStore().config?.advisor;
+    const resolveModel = (value: string) =>
+      client.models.value.find((model) => model.id === value || model.model === value) ??
+      activeModels.value.find((model) => model.id === value || model.model === value);
+    if (!arg) {
+      openSettingsTab('agent');
+      return;
+    }
+    if (lowerArg === 'off' || lowerArg === 'disable') {
+      try {
+        await configStore().setAdvisorConfig({ enabled: false });
+        client.notify({ severity: 'info', title: t('commands.advisor.disabled') });
+      } catch (error) {
+        client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+      }
+      return;
+    }
+    if (lowerArg === 'status') {
+      const model = advisor?.model;
+      client.notify({
+        severity: 'info',
+        title:
+          advisor?.enabled === true
+            ? t('commands.advisor.statusOn', {
+                model: model ? resolveModel(model)?.displayName ?? model : t('commands.advisor.none'),
+                effort: advisor.effort ?? 'off',
+              })
+            : t('commands.advisor.statusOff'),
+      });
+      return;
+    }
+    if (lowerArg === 'on' || lowerArg === 'enable') {
+      const currentModelId = client.status.value.modelId;
+      const currentModel =
+        currentModelId && currentModelId !== '—' ? resolveModel(currentModelId)?.id : undefined;
+      if (advisor?.model) {
+        try {
+          await configStore().setAdvisorConfig({ enabled: true });
+          client.notify({
+            severity: 'info',
+            title: t('commands.advisor.enabledWithModel', {
+              model: resolveModel(advisor.model)?.displayName ?? advisor.model,
+            }),
+          });
+        } catch (error) {
+          client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+        }
+        return;
+      }
+      if (currentModel) {
+        try {
+          await configStore().setAdvisorConfig({ enabled: true, model: currentModel });
+          client.notify({
+            severity: 'info',
+            title: t('commands.advisor.enabledWithModel', {
+              model: resolveModel(currentModel)?.displayName ?? currentModel,
+            }),
+          });
+        } catch (error) {
+          client.notify({ severity: 'warning', title: t('commands.advisor.failed', { message: errorMessageOf(error) }) });
+        }
+        return;
+      }
+      openSettingsTab('agent');
+      client.notify({ severity: 'info', title: t('commands.advisor.chooseModel') });
+      return;
+    }
+    if (resolveModel(arg) === undefined) {
+      client.notify({ severity: 'warning', title: t('commands.advisor.unknownModel', { model: arg }) });
+      return;
+    }
+    openSettingsTab('agent');
+    return;
+  }
   if (cmd === '/add-dir' || cmd.startsWith('/add-dir ')) {
+    let dirPath = cmd.slice('/add-dir'.length).trim();
+    if (dirPath.toLowerCase() === 'list') {
+      const dirs = visibleWorkspace.value?.additionalDirs ?? [];
+      if (dirs.length === 0) {
+        client.notify({ severity: 'info', title: t('commands.addDir.listEmpty') });
+      } else {
+        client.notify({ severity: 'info', title: t('commands.addDir.listTitle'), message: dirs.join('\n') });
+      }
+      return;
+    }
     const wsId = client.activeWorkspaceId.value;
     if (!wsId) return;
-    let dirPath = cmd.slice('/add-dir'.length).trim();
     if (!dirPath) {
       const picked = await pickMoreWorkspaceDirs();
       dirPath = picked[0] ?? '';
@@ -2557,10 +2769,10 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
     }
     let nextLevel: ThinkingLevel;
     if (arg) {
-      nextLevel = arg as ThinkingLevel;
+      nextLevel = commitLevel(model, arg);
     } else {
       const idx = thinking.value !== undefined ? levels.indexOf(thinking.value) : -1;
-      nextLevel = levels[(idx + 1) % levels.length] ?? 'medium';
+      nextLevel = commitLevel(model, levels[(idx + 1) % levels.length] ?? 'off');
     }
     setThinking(nextLevel);
     client.notify({ severity: 'info', title: t('commands.effort.updated', { level: nextLevel }) });
@@ -2621,6 +2833,15 @@ async function handleCommand(payload: CommandPayload): Promise<void> {
       forceQueue ? { recoverConflicts: true, forceQueue: true } : undefined,
     );
     if (outcome === 'rejected') restoreDraftAfterFailedSend(generation, sid ?? undefined, cmd, attachments, restoreText, restoreEntries, snapshot);
+    return;
+  }
+  if (cmd === '/worktree' || cmd.startsWith('/worktree ')) {
+    if (cmd.trim() === '/worktree') {
+      worktreeWorkspace.value = visibleWorkspace.value;
+      showWorktreeDialog.value = true;
+    } else {
+      client.notify({ severity: 'warning', title: t('commands.worktree.usage') });
+    }
     return;
   }
   switch (cmd) {
@@ -3540,6 +3761,15 @@ function openPr(url: string): void {
       @remove="onGoalQueueRemove"
       @edit="onGoalQueueEdit"
     />
+    <StartPermissionDialog
+      :open="startPermissionOpen"
+      :title="startPermissionTitle"
+      :notice="startPermissionNotice"
+      :current="startPermissionCurrent"
+      :allow-manual="startPermissionAllowManual"
+      @select="finishStartPermission"
+      @close="finishStartPermission(null)"
+    />
     <LoginDialog
       v-if="showLogin || hostLoginId !== null"
       :key="hostLoginId ?? 'local'"
@@ -3593,10 +3823,29 @@ function openPr(url: string): void {
       @select="handleUndoChoice"
       @close="showUndoDialog = false"
     />
+    <WorktreeDialog
+      :open="showWorktreeDialog"
+      :workspace="worktreeWorkspace"
+      :active-session-id="activeSessionId"
+      :session-busy="working"
+      @close="showWorktreeDialog = false"
+      @session-opened="(id) => client.selectSession(id)"
+      @session-moved="(id) => client.reloadSession(id)"
+    />
     <UsageDialog
       :open="showUsageDialog"
       :session-id="client.activeSessionId.value"
       @close="showUsageDialog = false"
+    />
+    <HelloWorldStatusDialog
+      :open="showHelloWorldDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showHelloWorldDialog = false"
+    />
+    <SpecStatusDialog
+      :open="showSpecDialog"
+      :session-id="client.activeSessionId.value"
+      @close="showSpecDialog = false"
     />
     <HelpDialog
       :open="showHelpDialog"
@@ -3607,6 +3856,14 @@ function openPr(url: string): void {
       :target="feedbackTarget"
       :supports-session-upload="Boolean(feedbackTarget?.sessionId)"
       @close="feedbackTarget = null"
+    />
+    <Msys2PromptDialog
+      :open="msys2Open"
+      :busy="msys2Busy"
+      :error="msys2Error"
+      @install="msys2Install"
+      @skip="msys2Skip"
+      @close="msys2Close"
     />
     <FileContextMenuHost />
     <ForcedUpgradeDialog @update:visible="forcedUpgradeVisible = $event" />

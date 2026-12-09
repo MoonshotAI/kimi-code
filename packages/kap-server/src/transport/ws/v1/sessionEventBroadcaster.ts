@@ -138,7 +138,7 @@ interface SessionState {
   promotion?: Promise<void>;
   reattaching?: Promise<void>;
   readonly targets: Map<BroadcastTarget, TargetSubscription>;
-  queue: Promise<void>;
+  queue: Promise<unknown>;
   readonly agentDisposables: Map<string, IDisposable>;
   readonly lifecycleDisposables: IDisposable[];
   readonly knownInteractions: Map<string, Interaction>;
@@ -261,9 +261,10 @@ export class SessionEventBroadcaster {
       hosts,
       agentId: 'main',
       sessionId: GLOBAL_SESSION_ID,
-    } as Event).catch((error: unknown) =>
-      this.logDispatchError(GLOBAL_SESSION_ID, 'event.host.changed', error),
-    );
+    } as Event).catch((error: unknown) => {
+      this.logDispatchError(GLOBAL_SESSION_ID, 'event.host.changed', error);
+
+    });
   }
 
   async subscribe(
@@ -777,9 +778,10 @@ export class SessionEventBroadcaster {
       return;
     }
     if (state !== undefined) this.sessions.delete(sessionId);
-    const eviction = this.disposeLifecycleState(sessionId, state, pending).catch((error: unknown) =>
-      this.logDispatchDropped(sessionId, 'session.evict', error),
-    );
+    const eviction = this.disposeLifecycleState(sessionId, state, pending).catch((error: unknown) => {
+      this.logDispatchDropped(sessionId, 'session.evict', error);
+
+    });
     this.evictions.set(sessionId, eviction);
     void eviction.finally(() => {
       if (this.evictions.get(sessionId) === eviction) this.evictions.delete(sessionId);
@@ -1126,9 +1128,10 @@ export class SessionEventBroadcaster {
         session: payload.session,
         agentId: 'main',
         sessionId: payload.sessionId,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(payload.sessionId, 'event.session.created', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(payload.sessionId, 'event.session.created', error);
+
+      });
       return;
     }
     if (event.type === 'event.session.archived' || event.type === 'event.session.restored') {
@@ -1140,7 +1143,7 @@ export class SessionEventBroadcaster {
         workspace_id: payload.workspaceId,
         agentId: 'main',
         sessionId: payload.sessionId,
-      } as Event).catch((error: unknown) => this.logDispatchError(GLOBAL_SESSION_ID, type, error));
+      } as Event).catch((error: unknown) => { this.logDispatchError(GLOBAL_SESSION_ID, type, error); });
       return;
     }
     if (event.type === 'event.session.deleted') {
@@ -1151,9 +1154,10 @@ export class SessionEventBroadcaster {
         workspace_id: payload.workspaceId,
         agentId: 'main',
         sessionId: payload.sessionId,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.session.deleted', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.session.deleted', error);
+
+      });
       return;
     }
     if (event.type === 'event.workspace.created' || event.type === 'event.workspace.updated') {
@@ -1168,7 +1172,7 @@ export class SessionEventBroadcaster {
           agentId: 'main',
           sessionId: GLOBAL_SESSION_ID,
         } as Event);
-      })().catch((error: unknown) => this.logDispatchError(GLOBAL_SESSION_ID, type, error));
+      })().catch((error: unknown) => { this.logDispatchError(GLOBAL_SESSION_ID, type, error); });
       return;
     }
     if (event.type === 'event.workspace.deleted') {
@@ -1180,9 +1184,10 @@ export class SessionEventBroadcaster {
         root: payload.root,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.workspace.deleted', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.workspace.deleted', error);
+
+      });
       return;
     }
     if (event.type === 'session.meta.updated') {
@@ -1195,9 +1200,10 @@ export class SessionEventBroadcaster {
         ...payload,
         agentId: 'main',
         sessionId,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(sessionId, 'session.meta.updated', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(sessionId, 'session.meta.updated', error);
+
+      });
       return;
     }
     if (event.type === 'event.plugin.changed') {
@@ -1205,9 +1211,10 @@ export class SessionEventBroadcaster {
         type: 'event.plugin.changed',
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.plugin.changed', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.plugin.changed', error);
+
+      });
       return;
     }
     if (event.type === 'event.capability.changed') {
@@ -1218,9 +1225,10 @@ export class SessionEventBroadcaster {
         ...payload,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.capability.changed', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.capability.changed', error);
+
+      });
       return;
     }
     if (event.type === 'event.config.warning') {
@@ -1231,9 +1239,10 @@ export class SessionEventBroadcaster {
         warnings: payload.warnings,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.config.warning', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.config.warning', error);
+
+      });
       return;
     }
     if (event.type === 'event.config.changed') {
@@ -1249,9 +1258,10 @@ export class SessionEventBroadcaster {
         config: payload.config,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.config.changed', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.config.changed', error);
+
+      });
       return;
     }
     if (event.type === 'event.model_catalog.changed') {
@@ -1266,9 +1276,10 @@ export class SessionEventBroadcaster {
         retired_default: payload.retired_default,
         agentId: 'main',
         sessionId: GLOBAL_SESSION_ID,
-      } as Event).catch((error: unknown) =>
-        this.logDispatchError(GLOBAL_SESSION_ID, 'event.model_catalog.changed', error),
-      );
+      } as Event).catch((error: unknown) => {
+        this.logDispatchError(GLOBAL_SESSION_ID, 'event.model_catalog.changed', error);
+
+      });
       return;
     }
   }
@@ -1299,8 +1310,11 @@ export class SessionEventBroadcaster {
     const state = await this.ensureGlobalState();
     if (state === undefined) return;
     state.queue = state.queue
-      .then(() => this.dispatch(state, event, isVolatileEventType(event.type), onlyTarget))
-      .catch((error: unknown) => this.logDispatchDropped(state.sessionId, event.type, error));
+      .then(() => {
+        this.dispatch(state, event, isVolatileEventType(event.type), onlyTarget);
+        return true;
+      })
+      .catch((error: unknown) => { this.logDispatchDropped(state.sessionId, event.type, error); });
   }
 
   private async dispatchSessionEvent(sessionId: string, event: Event): Promise<void> {
@@ -1315,8 +1329,11 @@ export class SessionEventBroadcaster {
     }
     if (state === undefined) return;
     state.queue = state.queue
-      .then(() => this.dispatch(state, event, isVolatileEventType(event.type)))
-      .catch((error: unknown) => this.logDispatchDropped(state.sessionId, event.type, error));
+      .then(() => {
+        this.dispatch(state, event, isVolatileEventType(event.type));
+        return true;
+      })
+      .catch((error: unknown) => { this.logDispatchDropped(state.sessionId, event.type, error); });
   }
 
   private attachWorkView(session: ISessionScopeHandle, state: SessionState): void {
@@ -1425,13 +1442,23 @@ export class SessionEventBroadcaster {
     }
     const volatile = isVolatileSignal(wireEvent.type);
     state.queue = state.queue
-      .then(() => this.dispatch(state, wireEvent, volatile))
-      .catch((error: unknown) => this.logDispatchDropped(state.sessionId, wireEvent.type, error));
+      .then(() => {
+        this.dispatch(state, wireEvent, volatile);
+        return true;
+      })
+      .catch((error: unknown) => {
+        this.logDispatchDropped(state.sessionId, wireEvent.type, error);
+      });
     const legacy = legacyTaskEvent(event, agentId, sessionId);
     if (legacy !== undefined) {
       state.queue = state.queue
-        .then(() => this.dispatch(state, legacy, volatile))
-        .catch((error: unknown) => this.logDispatchDropped(state.sessionId, legacy.type, error));
+        .then(() => {
+          this.dispatch(state, legacy, volatile);
+          return true;
+        })
+        .catch((error: unknown) => {
+          this.logDispatchDropped(state.sessionId, legacy.type, error);
+        });
     }
   }
 
@@ -1482,6 +1509,7 @@ export class SessionEventBroadcaster {
           this.logDispatchDropped(state.sessionId, 'interaction', error);
         }
       }
+      return true;
     });
   }
 
@@ -1566,8 +1594,11 @@ export class SessionEventBroadcaster {
 
   private enqueueDurable(state: SessionState, event: Event): void {
     state.queue = state.queue
-      .then(() => this.dispatch(state, event, false))
-      .catch((error: unknown) => this.logDispatchDropped(state.sessionId, event.type, error));
+      .then(() => {
+        this.dispatch(state, event, false);
+        return true;
+      })
+      .catch((error: unknown) => { this.logDispatchDropped(state.sessionId, event.type, error); });
   }
 
   private enqueueWorkChanged(
@@ -1603,9 +1634,10 @@ export class SessionEventBroadcaster {
           false,
         ),
       )
-      .catch((error: unknown) =>
-        this.logDispatchDropped(state.sessionId, 'event.session.work_changed', error),
-      );
+      .catch((error: unknown) => {
+        this.logDispatchDropped(state.sessionId, 'event.session.work_changed', error);
+
+      });
   }
 
   private logDispatchError(sessionId: string, eventType: string, error: unknown): void {
@@ -1625,12 +1657,12 @@ export class SessionEventBroadcaster {
     );
   }
 
-  private async dispatch(
+  private dispatch(
     state: SessionState,
     event: Event,
     volatile: boolean,
     onlyTarget?: BroadcastTarget,
-  ): Promise<void> {
+  ): void {
     const { targets, sessionId } = state;
 
     const envelope = this.buildEnvelope(sessionId, event, volatile ? { volatile: true } : {});

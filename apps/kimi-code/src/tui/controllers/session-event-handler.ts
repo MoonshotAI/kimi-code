@@ -16,6 +16,8 @@ import type { Component, Focusable } from '@moonshot-ai/pi-tui';
 import { revokeCliBusinessMembership } from '../utils/business-membership';
 
 import type { BackgroundTasksMiniController } from './background-tasks-mini';
+import type { DraftReviewActivityController } from './draft-review-activity';
+import type { PromptOptimizerActivityController } from './prompt-optimizer-activity';
 
 /** Narrowed event shapes consumed by the private handlers below. */
 type StatusUpdatedEvent = Extract<Event, { type: 'agent.status.updated' }>;
@@ -148,7 +150,9 @@ export interface SessionEventHost {
   refreshEnvironmentSlot(): Promise<void>;
   updateActivityPane(): void;
   /** One-row live status above the input box for an in-flight Ctrl+P rewrite. */
-  readonly promptOptimizerActivity: import('./prompt-optimizer-activity').PromptOptimizerActivityController;
+  readonly promptOptimizerActivity: PromptOptimizerActivityController;
+  /** One-row live status above the input box for an in-flight draft review. */
+  readonly draftReviewActivity: DraftReviewActivityController;
   track(event: string, props?: Record<string, unknown>): void;
   recordSessionActivity(): void;
   noteStepUsage(usage: TokenUsage | undefined, cacheBreak?: StepCacheBreak): void;
@@ -798,15 +802,14 @@ export class SessionEventHandler {
     streamingUI.appendThinkingDelta(event.delta);
     this.host.patchLivePane({ mode: 'idle' });
     if (state.appState.streamingPhase !== 'thinking') {
+      streamingUI.resetPendingOutputTokens();
       this.host.setAppState({
         streamingPhase: 'thinking',
         streamingStartTime: Date.now(),
         outputTokens: 0,
       });
     }
-    this.host.setAppState({
-      outputTokens: state.appState.outputTokens + estimateTokensFromText(event.delta),
-    });
+    streamingUI.addOutputTokens(estimateTokensFromText(event.delta));
     streamingUI.scheduleFlush();
   }
 
@@ -829,15 +832,14 @@ export class SessionEventHandler {
       pendingQuestion: null,
     });
     if (state.appState.streamingPhase !== 'composing') {
+      streamingUI.resetPendingOutputTokens();
       this.host.setAppState({
         streamingPhase: 'composing',
         streamingStartTime: Date.now(),
         outputTokens: 0,
       });
     }
-    this.host.setAppState({
-      outputTokens: state.appState.outputTokens + estimateTokensFromText(event.delta),
-    });
+    streamingUI.addOutputTokens(estimateTokensFromText(event.delta));
     streamingUI.scheduleFlush();
   }
 

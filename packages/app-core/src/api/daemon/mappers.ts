@@ -26,6 +26,10 @@ import type {
   AppSessionRatingOffer,
   AppSessionUsage,
   AppWorkspace,
+  AppWorktree,
+  AppWorktreeListing,
+  AppCreatedWorktree,
+  AppWorktreeRemovalCheck,
   ApprovalResponse,
   ExternalSessionOwner,
   PromptSubmission,
@@ -65,6 +69,10 @@ import type {
   WireSessionRatingReport,
   WireSessionRatingResult,
   WireWorkspace,
+  WireWorktree,
+  WireWorktreeListing,
+  WireCreatedWorktree,
+  WireWorktreeRemovalCheck,
   WireEvent,
   WireHost,
   WireConfig,
@@ -163,6 +171,56 @@ export function toAppWorkspace(wire: WireWorkspace): AppWorkspace {
     lastOpenedAt: wire.last_opened_at,
     sessionCount: wire.session_count,
     ...(wire.host_id === undefined ? {} : { hostId: wire.host_id }),
+  };
+}
+
+export function toAppWorktree(wire: WireWorktree): AppWorktree {
+  return {
+    path: wire.path,
+    name: wire.name,
+    head: wire.head,
+    branch: wire.branch,
+    missing: wire.missing,
+    managed: wire.managed,
+  };
+}
+
+export function toAppWorktreeListing(wire: WireWorktreeListing): AppWorktreeListing {
+  return {
+    repoRoot: wire.repo_root,
+    currentCheckoutRoot: wire.current_checkout_root,
+    bare: wire.bare,
+    repoBranch: wire.repo_branch,
+    repoHead: wire.repo_head,
+    worktrees: wire.worktrees.map(toAppWorktree),
+  };
+}
+
+export function toAppCreatedWorktree(wire: WireCreatedWorktree): AppCreatedWorktree {
+  return {
+    worktree: toAppWorktree(wire.worktree),
+    repoRoot: wire.repo_root,
+    sourceRoot: wire.source_root,
+    cwd: wire.cwd,
+    cwdFallback: wire.cwd_fallback,
+    copiedFiles: wire.copied_files,
+    sourceDirty: wire.source_dirty,
+  };
+}
+
+export function toAppWorktreeRemovalCheck(
+  wire: WireWorktreeRemovalCheck,
+): AppWorktreeRemovalCheck {
+  return {
+    path: wire.path,
+    missing: wire.missing,
+    branch: wire.branch,
+    uncommittedFiles: wire.uncommitted_files,
+    uniqueCommits: wire.unique_commits,
+    openSessionIds: wire.open_session_ids,
+    closedSessionCount: wire.closed_session_count,
+    hasSubmodules: wire.has_submodules,
+    locked: wire.locked,
   };
 }
 

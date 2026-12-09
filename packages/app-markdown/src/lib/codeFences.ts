@@ -7,6 +7,7 @@ export interface CodeFence {
 }
 
 export function* codeFences(text: string): Generator<CodeFence> {
+  if (!text.includes('```') && !text.includes('~~~')) return;
   let opening: { start: number; marker: string; length: number; info: string; contentStart: number } | undefined;
   let start = 0;
   while (start < text.length) {

@@ -532,6 +532,82 @@ describe('tool-result registry', () => {
   });
 });
 
+describe('preflight failures', () => {
+  it('renders spec blocking findings as a structured list instead of the raw veto text', () => {
+    const output = [
+      'Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.',
+      '- [scope] The design misses the fallback path.',
+      '- [tasks] T1 has no evidence.',
+    ].join('\n');
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(joinRender(renderer(call('ExitSpecMode'), result(output, true), ctx)));
+
+    expect(out).toContain('2 blocking findings');
+    expect(out).toContain('[Scope] The design misses the fallback path.');
+    expect(out).toContain('[Tasks] T1 has no evidence.');
+    expect(out).toContain('Fix the draft and call ExitSpecMode again.');
+    expect(out).not.toContain('Spec preflight review did not pass.');
+  });
+
+  it('renders the required fix under its finding', () => {
+    const output = [
+      'Spec preflight review did not pass. Fix the blocking findings and try again.',
+      '- [tasks] T1 has no evidence.',
+      '  Required fix: add evidence',
+    ].join('\n');
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(joinRender(renderer(call('ExitSpecMode'), result(output, true), ctx)));
+
+    expect(out).toContain('Required fix: add evidence');
+  });
+
+  it('classifies a timeout instead of showing it as a blocking finding', () => {
+    const output = [
+      'Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.',
+      '- draft review timed out after 20 minutes',
+    ].join('\n');
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(joinRender(renderer(call('ExitSpecMode'), result(output, true), ctx)));
+
+    expect(out).toContain('draft review timed out after 20 minutes');
+    expect(out).toContain('Call ExitSpecMode again to retry the review.');
+    expect(out).not.toContain('blocking findings');
+  });
+
+  it('renders plan findings with the localized area label', () => {
+    const output = [
+      'Plan preflight review did not pass. Fix the findings and call ExitPlanMode again.',
+      '- [design] The plan defers the storage decision.',
+    ].join('\n');
+    const renderer = pickResultRenderer('ExitPlanMode');
+    const out = strip(joinRender(renderer(call('ExitPlanMode'), result(output, true), ctx)));
+
+    expect(out).toContain('[Design] The plan defers the storage decision.');
+  });
+
+  it('falls back to the generic renderer for a successful exit', () => {
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(
+      joinRender(
+        renderer(call('ExitSpecMode'), result('Spec approved. The spec-goal run started.'), ctx),
+      ),
+    );
+
+    expect(out).toContain('Spec approved.');
+  });
+
+  it('keeps an unknown finding area as the raw identifier', () => {
+    const output = [
+      'Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.',
+      '- [custom] Something is off.',
+    ].join('\n');
+    const renderer = pickResultRenderer('ExitSpecMode');
+    const out = strip(joinRender(renderer(call('ExitSpecMode'), result(output, true), ctx)));
+
+    expect(out).toContain('[custom] Something is off.');
+  });
+});
+
 describe('outcome rows', () => {
   function plain(text: string): string {
     return text.replaceAll(/\[[0-9;]*m/g, '');

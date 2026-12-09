@@ -65,7 +65,6 @@ import {
   runBrowserHistoryNavigation,
   browserDownloadsDirectory,
   browserStopLoading,
-  getBrowserGeneration,
   getBrowserPage,
   getBrowserState,
   listBrowserStates,
@@ -924,12 +923,4 @@ async function dispatchBrowserAutomation(
   } catch (error) {
     return failure(operation, error);
   }
-}
-
-export function browserAutomationGeneration(browserId: string): number | null {
-  return getBrowserGeneration(browserId);
-}
-
-export function browserAutomationState(browserId: string) {
-  return getBrowserState(browserId);
 }

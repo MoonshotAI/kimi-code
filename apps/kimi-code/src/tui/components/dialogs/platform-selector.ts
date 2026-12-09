@@ -18,6 +18,7 @@ function platformOptions(): readonly ChoiceOption[] {
   return [
     KIMI_CODE_MAINLAND_CN_OPTION,
     KIMI_CODE_GLOBAL_OPTION,
+    { value: 'google-ai-plan', label: t('tui.dialogs.platformSelector.googleAIPlan') },
     ...OPEN_PLATFORMS.map((platform) => ({ value: platform.id, label: platform.name })),
   ];
 }

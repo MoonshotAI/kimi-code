@@ -36,6 +36,18 @@ export function registerWindowShellIpc(): void {
     const win = getMainWindow();
     return win !== null && !win.isDestroyed() && win.isFullScreen();
   });
+  ipcMain.on(IPC.setFullscreen, (event, fullscreen: unknown) => {
+    const win = getMainWindow();
+    if (
+      win === null ||
+      win.isDestroyed() ||
+      event.sender !== win.webContents ||
+      typeof fullscreen !== 'boolean'
+    ) {
+      return;
+    }
+    win.setFullScreen(fullscreen);
+  });
   ipcMain.handle(IPC.menuPopup, (event, request: unknown) => {
     const win = getMainWindow();
     if (

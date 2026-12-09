@@ -11,7 +11,7 @@ import type { CLIOptions } from './options';
 import type { InstallIntent, UpdateChannel } from './update/types';
 import { registerAcpCommand } from './sub/acp';
 import { registerAppCommand } from './sub/app';
-import { registerDoctorCommand } from './sub/doctor';
+import { registerDoctorCommand } from './sub/doctor-command';
 import { EXEC_SERVER_COMMAND } from './exec-server';
 import { registerExportCommand } from './sub/export';
 import { registerForkCommand } from './sub/fork';
@@ -22,6 +22,7 @@ import { registerSessionCommand } from './sub/session';
 import { registerShellsCommand } from './sub/shells';
 import { registerSuperAgentCommand } from './sub/superagent';
 import { registerSnapshotCommand } from './v2/snapshot';
+import { registerSpecInstallCheckCommand } from './sub/spec-install-check';
 import { registerVisCommand } from './sub/vis';
 import { registerWebCommand } from './sub/web';
 
@@ -149,6 +150,7 @@ export function createProgram(
   registerDoctorCommand(program);
   registerVisCommand(program);
   registerInstallDesktopCommand(program);
+  registerSpecInstallCheckCommand(program);
   registerAppCommand(program);
   registerMigrateCommand(program, onMigrate);
   registerImportSessionsCommand(program);

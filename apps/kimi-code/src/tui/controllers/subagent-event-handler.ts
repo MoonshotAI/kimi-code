@@ -1,4 +1,5 @@
 import {
+  DRAFT_REVIEW_AGENT_HELPER,
   isSubagentCancellationMessage,
   PROMPT_OPTIMIZER_AGENT_HELPER,
 } from '@moonshot-ai/kimi-code-sdk';
@@ -75,7 +76,7 @@ export class SubAgentEventHandler {
    * event that carries the origin; cleared when the agent is disposed, since the
    * optimizer's fork lives exactly as long as one rewrite.
    */
-  private readonly backgroundHelperAgents = new Set<string>();
+  private readonly backgroundHelperAgents = new Map<string, string>();
   backgroundAgentMetadata: Map<string, BackgroundAgentMetadata> = new Map();
   /** Bounded per-agent activity fold feeding the background-agent detail view. */
   readonly activityStore: SubagentActivityStore;
@@ -103,18 +104,21 @@ export class SubAgentEventHandler {
    */
   private noteBackgroundHelper(agentId: string, event: Event): void {
     if (event.type !== 'turn.started') return;
-    if (
-      event.origin?.kind === 'system_trigger' &&
-      event.origin.backgroundHelper === PROMPT_OPTIMIZER_AGENT_HELPER
-    ) {
-      this.backgroundHelperAgents.add(agentId);
+    if (event.origin?.kind === 'system_trigger' && event.origin.backgroundHelper !== undefined) {
+      this.backgroundHelperAgents.set(agentId, event.origin.backgroundHelper);
       return;
     }
     this.backgroundHelperAgents.delete(agentId);
   }
 
-  private isPromptOptimizerAgent(agentId: string): boolean {
-    return this.backgroundHelperAgents.has(agentId);
+  private helperOf(agentId: string): string | undefined {
+    return this.backgroundHelperAgents.get(agentId);
+  }
+
+  private clearDraftReviewActivity(agentId: string): void {
+    if (this.helperOf(agentId) !== DRAFT_REVIEW_AGENT_HELPER) return;
+    this.host.draftReviewActivity.clear();
+    this.backgroundHelperAgents.delete(agentId);
   }
 
   routeChildAgentEvent(event: Event): boolean {
@@ -133,9 +137,14 @@ export class SubAgentEventHandler {
     // detail view.
     this.activityStore.applyEvent(event);
 
-    if (this.isPromptOptimizerAgent(childAgentId)) {
+    const helper = this.helperOf(childAgentId);
+    if (helper === PROMPT_OPTIMIZER_AGENT_HELPER) {
       this.host.promptOptimizerActivity.applyEvent(event);
       return true;
+    }
+    if (helper === DRAFT_REVIEW_AGENT_HELPER) {
+      this.host.draftReviewActivity.begin();
+      this.host.draftReviewActivity.applyEvent(event);
     }
 
     if (this.host.btwPanelController.routeEvent(event)) return true;
@@ -344,6 +353,7 @@ export class SubAgentEventHandler {
   }
 
   private handleSubagentCompleted(event: SubagentLifecycleEventOf<'subagent.completed'>): void {
+    this.clearDraftReviewActivity(event.subagentId);
     this.activityStore.markCompleted(event.subagentId, event.resultSummary);
     this.pruneForegroundOnlyRecord(event.subagentId);
     const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
@@ -374,6 +384,7 @@ export class SubAgentEventHandler {
   }
 
   private handleSubagentFailed(event: SubagentLifecycleEventOf<'subagent.failed'>): void {
+    this.clearDraftReviewActivity(event.subagentId);
     this.activityStore.markFailed(event.subagentId, event.error);
     this.pruneForegroundOnlyRecord(event.subagentId);
     const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
@@ -414,6 +425,7 @@ export class SubAgentEventHandler {
   }
 
   private handleSubagentCancelled(event: SubagentLifecycleEventOf<'subagent.cancelled'>): void {
+    this.clearDraftReviewActivity(event.subagentId);
     this.activityStore.markFailed(event.subagentId);
     this.pruneForegroundOnlyRecord(event.subagentId);
     const backgroundMeta = this.backgroundAgentMetadata.get(event.subagentId);
@@ -486,6 +498,11 @@ export class SubAgentEventHandler {
   dropForegroundOnlyActivityRecords(): void {
     for (const agentId of this.activityStore.agentIds()) {
       this.pruneForegroundOnlyRecord(agentId);
+    }
+    for (const [agentId, helper] of this.backgroundHelperAgents) {
+      if (helper === DRAFT_REVIEW_AGENT_HELPER) {
+        this.clearDraftReviewActivity(agentId);
+      }
     }
   }
 

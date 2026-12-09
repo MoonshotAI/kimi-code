@@ -68,10 +68,6 @@ export function asBrowserAnnotationPickRequest(value: unknown): { browserId: Sta
 export const BrowserAnnotationCaptureActionSchema = Type.Enum(['prepare', 'commit', 'cancel']);
 export type BrowserAnnotationCaptureAction = Static<typeof BrowserAnnotationCaptureActionSchema>;
 
-export function isBrowserAnnotationCaptureAction(value: unknown): value is BrowserAnnotationCaptureAction {
-  return browserValidators.captureAction.Check(value);
-}
-
 const ReferenceId = Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$' });
 const Completion = Type.Object({ id: ReferenceId, action: BrowserAnnotationCaptureActionSchema });
 const Marker = Type.Object({ id: ReferenceId, ordinal: Type.Integer({ minimum: 1, maximum: 1000000 }), locate: Type.Boolean() });

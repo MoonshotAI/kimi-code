@@ -138,10 +138,6 @@ export async function listSuperAgentServers(homeDir: string): Promise<readonly S
     .toSorted((left, right) => left.startedAt - right.startedAt);
 }
 
-export function newestServer(servers: readonly SuperAgentServer[]): SuperAgentServer | undefined {
-  return servers.at(-1);
-}
-
 export async function probeSuperAgentServer(
   server: SuperAgentServer,
   token: string,

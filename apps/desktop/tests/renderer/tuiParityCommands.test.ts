@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { APPROVED_EXCLUSIONS } from './tuiParityLedger';
 import { createApp, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { UndoChoice } from '@moonshot-ai/app-client/lib';
 
+import StartPermissionDialog from '../../src/renderer/components/dialogs/StartPermissionDialog.vue';
 import UndoSelectorDialog from '../../src/renderer/components/dialogs/UndoSelectorDialog.vue';
 
 let app: App | undefined;
@@ -122,7 +124,7 @@ describe('UndoSelectorDialog', () => {
 });
 
 describe('App.vue command wiring', () => {
-  const source = readFileSync(fileURLToPath(new URL('../../src/renderer/App.vue', import.meta.url)), 'utf8');
+  const source = readFileSync('src/renderer/App.vue', 'utf8');
 
   function block(startMarker: string, endMarker: string): string {
     const start = source.indexOf(startMarker);
@@ -166,6 +168,103 @@ describe('App.vue command wiring', () => {
     expect(sessionsCase).toContain('showMobileSwitcher.value = true');
     const specBlock = block("if (cmd === '/spec' || cmd.startsWith('/spec '))", "if (cmd === '/hello-world'");
     expect(specBlock).toContain("t('commands.spec.unknownSubcommand', { subcmd: arg })");
+  });
+});
+
+describe('StartPermissionDialog', () => {
+  async function mount(allowManual: boolean) {
+    host = document.createElement('div');
+    document.body.append(host);
+    const onSelect = vi.fn<(choice: 'auto' | 'yolo' | 'manual') => void>();
+    const onClose = vi.fn<() => void>();
+    app = createApp({
+      render: () =>
+        h(StartPermissionDialog, {
+          open: true,
+          title: 'Start with approvals on?',
+          notice: 'Choose the permission mode for this run.',
+          current: 'manual',
+          allowManual,
+          onSelect,
+          onClose,
+        }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.mount(host);
+    await nextTick();
+    return { onSelect, onClose };
+  }
+
+  function choices(): HTMLButtonElement[] {
+    return Array.from(document.querySelectorAll<HTMLButtonElement>('[data-choice]'));
+  }
+
+  it('offers auto, yolo, and manual when approval-bearing runs may start in place', async () => {
+    await mount(true);
+    expect(choices().map((button) => button.dataset.choice)).toEqual(['auto', 'yolo', 'manual']);
+  });
+
+  it('hides manual when the current mode is yolo', async () => {
+    await mount(false);
+    expect(choices().map((button) => button.dataset.choice)).toEqual(['auto', 'yolo']);
+  });
+
+  it('emits the chosen mode', async () => {
+    const { onSelect } = await mount(true);
+    choices()[1]?.click();
+    await nextTick();
+    expect(onSelect).toHaveBeenCalledWith('yolo');
+  });
+
+  it('closes without a choice from the cancel button', async () => {
+    const { onClose } = await mount(true);
+    const cancel = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent?.trim() === 'Cancel',
+    );
+    cancel?.click();
+    await nextTick();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('start permission parity wiring', () => {
+  const source = readFileSync('src/renderer/App.vue', 'utf8');
+
+  it('asks for a permission mode before starting swarm, hello-world, and goal', () => {
+    expect(source).toContain("askStartPermission({ kind: 'swarm'");
+    expect(source).toContain("askStartPermission({ kind: 'hello-world'");
+    expect(source).toContain("kind: 'goal'");
+    expect(source).toContain('<StartPermissionDialog');
+  });
+});
+
+describe('hello-world and spec status panel wiring', () => {
+  const source = readFileSync('src/renderer/App.vue', 'utf8');
+
+  it('opens dedicated panels for /hello-world status and /spec status', () => {
+    expect(source).toContain('<HelloWorldStatusDialog');
+    expect(source).toContain('<SpecStatusDialog');
+    expect(source).toContain('showHelloWorldDialog.value = true');
+    expect(source).toContain('showSpecDialog.value = true');
+  });
+});
+
+describe('tower status parity wiring', () => {
+  const source = readFileSync('src/renderer/App.vue', 'utf8');
+
+  it('reads Tower status through the API instead of sending a model prompt', () => {
+    const start = source.indexOf("if (cmd === '/tower' || cmd.startsWith('/tower '))");
+    expect(start).toBeGreaterThan(-1);
+    const branch = source.slice(start, source.indexOf("if (cmd === '/goal'", start));
+    const statusStart = branch.indexOf("else if (arg === 'status')");
+    const statusEnd = branch.indexOf("else if (arg === 'teardown')");
+    expect(statusStart).toBeGreaterThan(-1);
+    expect(statusEnd).toBeGreaterThan(statusStart);
+    const statusBranch = branch.slice(statusStart, statusEnd);
+    expect(statusBranch).toContain('getSessionTowerStatus');
+    expect(statusBranch).not.toContain('TOWER_STATUS_PROMPT');
+    expect(statusBranch).not.toContain('sendTowerPrompt');
   });
 });
 
@@ -277,5 +376,45 @@ describe('worktree parity wiring', () => {
     expect(menuSource).toContain("t('worktree.menu')");
     expect(appSource).toContain('registerWorktreeOpener');
     expect(appSource).toContain('workspaces.workspaceById.get(workspaceId)');
+  });
+});
+
+function missingCommandMappings(
+  registry: string,
+  slash: string,
+  approved: ReadonlySet<string>,
+): string[] {
+  const names = new Set<string>();
+  for (const match of slash.matchAll(/name: '\/([^']+)'/g)) names.add(match[1] ?? '');
+  const start = slash.indexOf('SLASH_COMMAND_ALIASES');
+  const end = slash.indexOf('};', start);
+  const aliases = new Map<string, string>();
+  for (const match of slash.slice(start, end).matchAll(/'\/?([^']+)':\s*'\/?([^']+)'/g)) {
+    const key = match[1];
+    const value = match[2];
+    if (key !== undefined && value !== undefined) aliases.set(key, value);
+  }
+  const missing: string[] = [];
+  for (const match of registry.matchAll(/name: '([^']+)',\s*aliases: \[([^\]]*)\]/g)) {
+    const name = match[1];
+    const aliasText = match[2];
+    if (name === undefined || aliasText === undefined) continue;
+    if (approved.has(name)) continue;
+    if (!names.has(name) && !aliases.has(name)) missing.push(`/${name}`);
+    for (const aliasMatch of aliasText.matchAll(/'([^']+)'/g)) {
+      const alias = aliasMatch[1];
+      if (alias === undefined) continue;
+      if (!names.has(alias) && !aliases.has(alias)) missing.push(`/${alias} (${name})`);
+    }
+  }
+  return missing;
+}
+
+describe('TUI command and alias parity', () => {
+  const registry = readFileSync('../../apps/kimi-code/src/tui/commands/registry.ts', 'utf8');
+  const slash = readFileSync('../../packages/app-core/src/lib/slashCommands.ts', 'utf8');
+
+  it('maps every TUI command and alias to the Vue command list', () => {
+    expect(missingCommandMappings(registry, slash, new Set(APPROVED_EXCLUSIONS))).toEqual([]);
   });
 });

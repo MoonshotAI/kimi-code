@@ -89,6 +89,8 @@ export async function dispatchSuperAgentHostMethod(
       return client.status();
     case 'superagent.list_tickets':
       return client.listTickets(ticketFilterOf(params));
+    case 'superagent.list_spaces':
+      return client.listSpaces();
     case 'superagent.ticket':
       return client.ticket(requiredString(params, 'ticketId'));
     case 'superagent.list_sources':

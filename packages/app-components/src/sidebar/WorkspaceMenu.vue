@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { openHostSettings } from '@moonshot-ai/app-client/composables';
+import { openWorktrees } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
@@ -83,6 +84,12 @@ function openTargetHostSettings(): void {
   if (hostId !== undefined) openHostSettings(hostId);
 }
 
+function openTargetWorktrees(): void {
+  const workspaceId = target.value?.id;
+  close();
+  if (workspaceId !== undefined) openWorktrees(workspaceId);
+}
+
 defineExpose({ toggle, openContext, close });
 </script>
 
@@ -108,6 +115,10 @@ defineExpose({ toggle, openContext, close });
       <MenuItem v-if="isRemoteTarget" class="ws-menu-host-settings" @click="openTargetHostSettings">
         <Icon name="server" size="sm" />
         {{ t('workspace.hostNotice.settings') }}
+      </MenuItem>
+      <MenuItem v-else @click="openTargetWorktrees">
+        <Icon name="folder-closed" size="sm" />
+        {{ t('worktree.menu') }}
       </MenuItem>
       <MenuItem danger @click="act('remove')">
         <Icon name="close" size="sm" />

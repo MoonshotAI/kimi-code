@@ -366,6 +366,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/sessions/{session_id}/tower",
+    ],
+    [
+      "GET",
       "/api/v1/sessions/{session_id}/transcript",
     ],
     [
@@ -406,6 +410,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "GET",
+      "/api/v1/superagent/spaces",
+    ],
+    [
+      "GET",
       "/api/v1/superagent/status",
     ],
     [
@@ -439,6 +447,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "GET",
       "/api/v1/workspaces/{workspace_id}/trust",
+    ],
+    [
+      "GET",
+      "/api/v1/workspaces/{workspace_id}/worktrees",
     ],
     [
       "GET",
@@ -487,6 +499,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "PATCH",
       "/api/v1/superagent/policy",
+    ],
+    [
+      "PATCH",
+      "/api/v1/superagent/spaces/{id}",
     ],
     [
       "PATCH",
@@ -718,6 +734,10 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/sessions/{session_id}:move",
+    ],
+    [
+      "POST",
       "/api/v1/sessions/{session_id}:reload",
     ],
     [
@@ -866,6 +886,14 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     ],
     [
       "POST",
+      "/api/v1/superagent/spaces",
+    ],
+    [
+      "POST",
+      "/api/v1/superagent/spaces/{id}/context",
+    ],
+    [
+      "POST",
       "/api/v1/superagent/tickets/{tail}",
     ],
     [
@@ -903,6 +931,18 @@ exports[`API surface snapshot matches the documented v1 route table and meta end
     [
       "POST",
       "/api/v1/workspaces/{workspace_id}/untrust",
+    ],
+    [
+      "POST",
+      "/api/v1/workspaces/{workspace_id}/worktrees",
+    ],
+    [
+      "POST",
+      "/api/v1/workspaces/{workspace_id}/worktrees:inspect-removal",
+    ],
+    [
+      "POST",
+      "/api/v1/workspaces/{workspace_id}/worktrees:remove",
     ],
     [
       "PUT",

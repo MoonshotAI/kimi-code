@@ -360,10 +360,18 @@ export type SessionAction =
   | 'archive'
   | 'delete'
   | 'reload'
+  | 'move'
   | 'takeover';
 
 export const forkSessionRequestSchema = sessionForkSchema.strict();
 export type ForkSessionRequest = z.infer<typeof forkSessionRequestSchema>;
+
+export const moveSessionRequestSchema = z
+  .object({
+    work_dir: z.string().min(1),
+  })
+  .strict();
+export type MoveSessionRequest = z.infer<typeof moveSessionRequestSchema>;
 
 export const forkSessionResponseSchema = sessionSchema;
 export type ForkSessionResponse = z.infer<typeof forkSessionResponseSchema>;
@@ -619,6 +627,7 @@ export const specBlockedKindSchema = z.enum([
   'contract_tamper',
   'spec_defect',
   'impossible',
+  'install_pending',
   'other',
 ]);
 
@@ -643,6 +652,11 @@ export const sessionSpecResponseSchema = z.object({
   run: specRunWireSchema.nullable(),
 });
 export type SessionSpecResponse = z.infer<typeof sessionSpecResponseSchema>;
+
+export const sessionTowerStatusResponseSchema = z.object({
+  status: z.string(),
+});
+export type SessionTowerStatusResponse = z.infer<typeof sessionTowerStatusResponseSchema>;
 
 export const helloWorldStageSchema = z.enum([
   'requirements',

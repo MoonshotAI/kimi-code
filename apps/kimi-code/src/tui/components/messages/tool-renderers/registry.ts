@@ -14,6 +14,7 @@
 import { shellExecutionResultRenderer } from '../shell-execution';
 import { goalSummary } from './goal';
 import { parseReadMediaOutput, readMediaSummary } from './media';
+import { preflightResultRenderer } from './preflight';
 import {
   fetchSummary,
   fileChangeSummary,
@@ -71,6 +72,9 @@ export function pickResultRenderer(toolName: string): ResultRenderer {
       return goalSummary;
     case 'WaitFor':
       return waitForSummary;
+    case 'ExitSpecMode':
+    case 'ExitPlanMode':
+      return preflightResultRenderer;
     default:
       return renderTruncated;
   }

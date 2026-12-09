@@ -5,58 +5,49 @@ import {
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
-import { t } from '#/i18n';
-
 import { currentTheme } from '../../theme';
 import type { MoonLoader } from './moon-loader';
 
-export type PromptOptimizerPhase =
+export type HelperActivityPhase =
   | { readonly kind: 'starting' }
   | { readonly kind: 'thinking' }
   | { readonly kind: 'tool'; readonly toolName: string; readonly detail?: string }
   | { readonly kind: 'writing' };
 
+export interface HelperActivityCopy {
+  phase(phase: HelperActivityPhase): string;
+  hintCollapsed(): string;
+  hintExpanded(): string;
+}
+
 /** Rows of activity the expanded form keeps before dropping the oldest. */
 const EXPANDED_DETAIL_ROWS = 3;
 
-function phaseText(phase: PromptOptimizerPhase): string {
-  switch (phase.kind) {
-    case 'starting':
-      return t('tui.messages.promptOptimizePhases.starting');
-    case 'thinking':
-      return t('tui.messages.promptOptimizePhases.thinking');
-    case 'writing':
-      return t('tui.messages.promptOptimizePhases.writing');
-    case 'tool': {
-      const detail =
-        phase.detail === undefined || phase.detail.length === 0 ? '' : ` ${phase.detail}`;
-      return t('tui.messages.promptOptimizePhases.tool', { tool: `${phase.toolName}${detail}` });
-    }
-  }
-}
-
 /**
- * The live status of an in-flight Ctrl+P rewrite.
+ * The live status of an in-flight helper run.
  *
- * Collapsed (the default) it is one row: what the rewrite is doing right now.
- * Expanded it keeps the last few steps above that row, so a run that moves
- * between reading files and writing text can be followed instead of guessed at.
+ * Collapsed (the default) it is one row: what the helper is doing right now.
+ * Expanded it keeps the last few steps above that row. The copy object supplies
+ * the phase text and the hint, so the prompt optimizer and the draft reviewer
+ * share the gesture while each keeps its own wording.
  *
  * It owns its own spinner rather than borrowing the activity pane's: the pane's
  * spinner belongs to the main agent's live state (`streamingPhase`,
- * `livePane.mode`), and sharing it would make the rewrite's progress show up as
+ * `livePane.mode`), and sharing it would make the helper's progress show up as
  * main-flow activity.
  */
-export class PromptOptimizerActivityLine implements Component {
+export class HelperActivityLine implements Component {
   private readonly loader: MoonLoader;
-  private readonly onToggle: () => void;
-  private phase: PromptOptimizerPhase = { kind: 'starting' };
+  private readonly copy: HelperActivityCopy;
+  private readonly onToggle?: () => void;
+  private phase: HelperActivityPhase = { kind: 'starting' };
   private expanded = false;
   /** Newest last; only the tail is drawn when expanded. */
   private readonly recent: string[] = [];
 
-  constructor(loader: MoonLoader, onToggle: () => void = () => {}) {
+  constructor(loader: MoonLoader, copy: HelperActivityCopy, onToggle?: () => void) {
     this.loader = loader;
+    this.copy = copy;
     this.onToggle = onToggle;
   }
 
@@ -64,9 +55,9 @@ export class PromptOptimizerActivityLine implements Component {
     return this.expanded;
   }
 
-  setPhase(phase: PromptOptimizerPhase): void {
+  setPhase(phase: HelperActivityPhase): void {
     this.phase = phase;
-    const text = phaseText(phase);
+    const text = this.copy.phase(phase);
     // Stream events report the same phase over and over: every assistant token
     // is a delta, and a step boundary plus the tool result either side of it
     // both read as "thinking". Recording each one verbatim turned the expanded
@@ -95,7 +86,7 @@ export class PromptOptimizerActivityLine implements Component {
     // would unfold and fold the list within one gesture — the same flicker the
     // press/click double dispatch used to cause.
     if (event.clickCount !== undefined && event.clickCount > 1) return { handled: true };
-    this.onToggle();
+    this.onToggle?.();
     return { handled: true, render: true };
   }
 
@@ -104,12 +95,8 @@ export class PromptOptimizerActivityLine implements Component {
     // this row wants: the phase text below is the label, and letting the loader
     // own it too painted the sentence twice. No `setAvailableWidth` call either —
     // that only exists to fit a tip the loader would otherwise append.
-    const hint = t(
-      this.expanded
-        ? 'tui.messages.promptOptimizePhases.hintExpanded'
-        : 'tui.messages.promptOptimizePhases.hintCollapsed',
-    );
-    const status = `${this.loader.renderInline()} ${currentTheme.fg('textDim', phaseText(this.phase))}${currentTheme.fg('textMuted', ` · ${hint}`)}`;
+    const hint = this.expanded ? this.copy.hintExpanded() : this.copy.hintCollapsed();
+    const status = `${this.loader.renderInline()} ${currentTheme.fg('textDim', this.copy.phase(this.phase))}${currentTheme.fg('textMuted', ` · ${hint}`)}`;
     if (!this.expanded) return [truncateToWidth(status, width)];
 
     const history = this.recent.slice(0, -1).slice(-EXPANDED_DETAIL_ROWS);

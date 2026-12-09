@@ -38,6 +38,8 @@ function makeSwarmHandler() {
     }),
     btwPanelController: { routeEvent: jest.fn(() => false) },
     updateActivityPane: jest.fn(),
+    promptOptimizerActivity: { applyEvent: jest.fn() },
+    draftReviewActivity: { begin: jest.fn(), applyEvent: jest.fn(), clear: jest.fn() },
   };
   const handler = new SubAgentEventHandler(host as never, {
     backgroundTasks: new Map(),
@@ -45,7 +47,15 @@ function makeSwarmHandler() {
     backgroundTaskTerminalEntries: new Map(),
     syncBackgroundAgentBadge: jest.fn(),
   });
-  return { handler, host, requestRender, transcriptContainer, dockChild };
+  return {
+    handler,
+    host,
+    requestRender,
+    transcriptContainer,
+    dockChild,
+    promptOptimizerActivity: host.promptOptimizerActivity,
+    draftReviewActivity: host.draftReviewActivity,
+  };
 }
 
 function swarmComponentOf(transcriptContainer: { addChild: ReturnType<typeof jest.fn> }) {
@@ -136,6 +146,57 @@ describe('SubAgentEventHandler — swarm render batching', () => {
 
     jest.advanceTimersByTime(80);
     expect(requestRender).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SubAgentEventHandler — draft review activity', () => {
+  it('feeds a draft-reviewer helper to the activity row and clears it at the terminal event', () => {
+    const { handler, draftReviewActivity, promptOptimizerActivity } = makeSwarmHandler();
+    const spawned = {
+      ...lifecycleEvent('subagent.spawned', 'reviewer-1', 'draft-review:reviewer-1'),
+      subagentName: 'draft-reviewer',
+    } as SubagentLifecycleEvent;
+    handler.handleLifecycleEvent(spawned);
+
+    const turnStarted = {
+      sessionId: 's1',
+      agentId: 'reviewer-1',
+      type: 'turn.started',
+      origin: { kind: 'system_trigger', name: 'subagent', backgroundHelper: 'draft_review' },
+    } as unknown as Event;
+
+    handler.routeChildAgentEvent(turnStarted);
+
+    expect(draftReviewActivity.begin).toHaveBeenCalledTimes(1);
+    expect(draftReviewActivity.applyEvent).toHaveBeenCalledWith(turnStarted);
+    expect(promptOptimizerActivity.applyEvent).not.toHaveBeenCalled();
+
+    handler.handleLifecycleEvent({
+      sessionId: 's1',
+      agentId: 'main',
+      type: 'subagent.completed',
+      subagentId: 'reviewer-1',
+      subagentName: 'draft-reviewer',
+      parentToolCallId: 'draft-review:reviewer-1',
+      runInBackground: false,
+      resultSummary: 'done',
+    } as unknown as SubagentLifecycleEvent);
+
+    expect(draftReviewActivity.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears draftReviewActivity when dropForegroundOnlyActivityRecords runs after an aborted turn', () => {
+    const { handler, draftReviewActivity } = makeSwarmHandler();
+    handler.routeChildAgentEvent({
+      sessionId: 's1',
+      agentId: 'reviewer-2',
+      type: 'turn.started',
+      origin: { kind: 'system_trigger', name: 'subagent', backgroundHelper: 'draft_review' },
+    } as unknown as Event);
+
+    handler.dropForegroundOnlyActivityRecords();
+
+    expect(draftReviewActivity.clear).toHaveBeenCalledTimes(1);
   });
 });
 

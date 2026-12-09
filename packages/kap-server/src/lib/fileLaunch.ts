@@ -88,62 +88,12 @@ export function openInAppCommandFor(
   }
 }
 
-export function getAvailableOpenInApps(
-  platform: NodeJS.Platform = process.platform,
-): readonly OpenInAppId[] {
-  return OPEN_IN_APP_IDS.filter((appId) => isOpenInAppAvailable(appId, platform));
-}
-
-function isOpenInAppAvailable(appId: OpenInAppId, platform: NodeJS.Platform): boolean {
-  switch (appId) {
-    case 'finder':
-    case 'terminal':
-      return platform === 'darwin';
-    case 'iterm':
-      if (platform !== 'darwin') return false;
-      return (
-        existsSync('/Applications/iTerm.app') ||
-        existsSync(`${process.env['HOME'] ?? ''}/Applications/iTerm.app`)
-      );
-    case 'vscode':
-      return commandExists('code', platform);
-    case 'cursor':
-      return commandExists('cursor', platform);
-  }
-}
-
-function commandExists(command: string, platform: NodeJS.Platform): boolean {
-  try {
-    const result =
-      platform === 'win32'
-        ? Bun.spawnSync({
-            cmd: ['cmd', '/c', 'where', command],
-            stdio: ['ignore', 'ignore', 'ignore'],
-            windowsHide: true,
-          })
-        : Bun.spawnSync({
-            cmd: [
-              shellForProbe(),
-              ...shellCommandArgs(`command -v ${quoteShellArg(command, platform)}`),
-            ],
-            stdio: ['ignore', 'ignore', 'ignore'],
-          });
-    return result.exitCode === 0;
-  } catch {
-    return false;
-  }
-}
-
 function shellForProbe(): string {
   if (process.platform === 'win32') {
     return process.env['COMSPEC'] ?? 'cmd.exe';
   }
   const configured = process.env['SHELL'];
   return configured !== undefined && configured.length > 0 ? configured : '/bin/sh';
-}
-
-function shellCommandArgs(script: string): string[] {
-  return process.platform === 'win32' ? ['/c', script] : ['-c', script];
 }
 
 function openInVsCodeLike(
@@ -270,9 +220,4 @@ function explorerSelectArg(absolutePath: string): string {
 function explorerOpenArg(absolutePath: string): string {
   const trimmed = absolutePath.replace(/\\+$/, '');
   return `"${trimmed}"`;
-}
-
-function quoteShellArg(value: string, platform: NodeJS.Platform): string {
-  if (platform === 'win32') return `"${value.replaceAll('"', '\\"')}"`;
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }

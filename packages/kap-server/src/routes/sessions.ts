@@ -12,6 +12,7 @@ import {
   IAgentLoopService,
   IAgentPluginService,
   IAgentTaskService,
+  IAgentTowerService,
   IAtomicDocumentStore,
   IAuthSummaryService,
   IBootstrapService,
@@ -29,7 +30,9 @@ import {
   ISessionPromptPredictionService,
   ISessionTitleService,
   IEventService,
+  IFlagService,
   IWireService,
+  ITowerRateLimitService,
   SessionCreated,
   specRunKey,
   ISessionManager,
@@ -41,7 +44,9 @@ import {
   followSessionLifecycles,
   getLiveSessionById,
   interactions,
+  isTowerFeatureAssembled,
   programForSession,
+  readTowerStatusSummary,
   reloadOnStale,
   resumeSessionById,
   setSessionArchived,
@@ -95,6 +100,7 @@ import {
   getSessionGoalResponseSchema,
   initSessionResponseSchema,
   listSessionChildrenResponseSchema,
+  moveSessionRequestSchema,
   optimizePromptSessionRequestSchema,
   optimizePromptSessionResponseSchema,
   predictPromptRequestSchema,
@@ -103,6 +109,7 @@ import {
   sessionCancelResponseSchema,
   sessionHelloWorldResponseSchema,
   sessionSpecResponseSchema,
+  sessionTowerStatusResponseSchema,
   type SpecRunWire,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
@@ -205,6 +212,7 @@ const sessionActionRequestSchema = z.preprocess(
       include_background: z.boolean().optional(),
       timeout_ms: z.number().int().min(0).max(MAX_SESSION_WAIT_TIMEOUT_MS).optional(),
       count: z.number().int().positive().optional(),
+      work_dir: z.string().min(1).optional(),
       page_size: z.number().int().min(1).max(100).optional(),
       text: z.string().optional(),
       recent_turns: z.array(z.string()).optional(),
@@ -1009,6 +1017,48 @@ export function registerSessionsRoutes(
     sessionSpecResumeRoute.handler as Parameters<SessionRouteHost['post']>[2],
   );
 
+  const sessionTowerStatusRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/sessions/{session_id}/tower',
+      params: sessionIdParamSchema,
+      success: { data: sessionTowerStatusResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+        [ErrorCode.SESSION_NOT_FOUND]: {},
+        [ErrorCode.TOWER_MODE_INVALID]: {},
+      },
+      description: 'Get the Tower status summary for a session',
+      tags: ['sessions'],
+    },
+    async (req, reply) => {
+      try {
+        if (!isTowerFeatureAssembled(core.accessor.get(IFlagService))) {
+          throw new Error2(
+            ErrorCodes.SESSION_TOWER_MODE_INVALID,
+            'the tower experiment is disabled',
+          );
+        }
+        const agent = await resolveMainAgent(core, req.params.session_id);
+        const status = await readTowerStatusSummary({
+          active: agent.accessor.get(IAgentTowerService).isActive,
+          cwd: agent.accessor.get(ISessionContext).cwd,
+          agentId: MAIN_AGENT_ID,
+          tasks: agent.accessor.get(IAgentTaskService),
+          concurrency: () => agent.accessor.get(ITowerRateLimitService).snapshot(),
+        });
+        reply.send(okEnvelope({ status }, req.id));
+      } catch (error) {
+        sendMappedError(reply, req, error);
+      }
+    },
+  );
+  app.get(
+    sessionTowerStatusRoute.path,
+    sessionTowerStatusRoute.options,
+    sessionTowerStatusRoute.handler as Parameters<SessionRouteHost['get']>[2],
+  );
+
   const sessionHelloWorldRoute = defineRoute(
     {
       method: 'GET',
@@ -1161,6 +1211,7 @@ type SessionAction =
   | 'archive'
   | 'delete'
   | 'reload'
+  | 'move'
   | 'takeover';
 
 interface SessionActionExtra {
@@ -1208,6 +1259,7 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   archive: { handle: archiveSessionAction },
   delete: { handle: deleteSessionAction },
   reload: { handle: reloadSessionAction },
+  move: { body: moveSessionRequestSchema, handle: moveSessionAction },
   takeover: { handle: takeoverSessionAction },
 };
 
@@ -1850,6 +1902,25 @@ async function archiveSessionAction(ctx: SessionActionCtx): Promise<void> {
   await setSessionArchived(core.accessor, id, true);
   requestLog(req)?.info({ session_id: id, action: 'archive' }, 'session action completed');
   reply.send(okEnvelope({ archived: true }, req.id));
+}
+
+async function moveSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof moveSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
+  const manager = core.accessor.get(ISessionManager);
+  const summary = await manager.status(id);
+  if (summary === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
+  }
+  const handle = await manager.moveToWorkDir({
+    sessionId: id,
+    workDir: body.work_dir,
+    workspaceId: summary.workspaceId,
+  });
+  const session = await toLiveWireSession(core, handle);
+  requestLog(req)?.info({ session_id: id, action: 'move' }, 'session action completed');
+  reply.send(okEnvelope(session, req.id));
 }
 
 async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {

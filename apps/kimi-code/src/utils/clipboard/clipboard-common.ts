@@ -99,12 +99,6 @@ export interface RunCommandAsyncOptions extends RunCommandOptions {
   readonly spawn?: CommandSpawn;
 }
 
-export type RunCommandAsync = (
-  command: string,
-  args: string[],
-  options?: RunCommandAsyncOptions,
-) => Promise<{ stdout: Buffer; ok: boolean }>;
-
 export const SUPPORTED_IMAGE_MIME_TYPES = [
   'image/png',
   'image/jpeg',

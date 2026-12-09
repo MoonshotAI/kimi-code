@@ -137,6 +137,46 @@ export interface WireWorkspace {
   host_id?: string;
 }
 
+export interface WireWorktree {
+  path: string;
+  name: string;
+  head?: string;
+  branch?: string;
+  missing: boolean;
+  managed: boolean;
+}
+
+export interface WireWorktreeListing {
+  repo_root: string;
+  current_checkout_root: string;
+  bare: boolean;
+  repo_branch?: string;
+  repo_head?: string;
+  worktrees: WireWorktree[];
+}
+
+export interface WireCreatedWorktree {
+  worktree: WireWorktree;
+  repo_root: string;
+  source_root: string;
+  cwd: string;
+  cwd_fallback: boolean;
+  copied_files: string[];
+  source_dirty: boolean;
+}
+
+export interface WireWorktreeRemovalCheck {
+  path: string;
+  missing: boolean;
+  branch?: string;
+  uncommitted_files: number;
+  unique_commits: number;
+  open_session_ids: string[];
+  closed_session_count: number;
+  has_submodules?: boolean;
+  locked?: boolean;
+}
+
 export interface WireFsBrowseEntry {
   name: string;
   path: string;

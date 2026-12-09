@@ -19,6 +19,10 @@ import { createEmptySessionStats } from '#/tui/utils/session-stats';
 import * as actualGitStatus from '#/utils/git/git-status';
 import { waitForAssertion } from '#test/helpers/waitFor';
 
+function lineAt(lines: readonly string[], index: number): string {
+  return lines[index] ?? '';
+}
+
 const gitStatusMocks = (() => ({
   createGitStatusCache: jest.fn(),
 }))();
@@ -347,12 +351,12 @@ describe('FooterComponent', () => {
       specStage: 'implement',
       specGoal: { phase: 'verifying', round: 2 },
     });
-    const runningLine = stripAnsi(running.render(160)[0] ?? '');
+    const runningLine = stripAnsi(lineAt(running.render(160), 0));
     expect(runningLine).toContain('spec-goal:verifying 2');
     expect(runningLine).not.toContain('spec:implement');
 
     const authoring = new FooterComponent({ ...appState, specMode: true, specStage: 'tasks' });
-    expect(stripAnsi(authoring.render(160)[0] ?? '')).toContain('spec:tasks');
+    expect(stripAnsi(lineAt(authoring.render(160), 0))).toContain('spec:tasks');
   });
 });
 
@@ -408,7 +412,7 @@ describe('FooterComponent line-2 hints', () => {
     const footer = new FooterComponent(appState);
     footer.setWarningHint('Goal objective is too long');
 
-    const line2 = stripAnsi(footer.render(120)[1] ?? '');
+    const line2 = stripAnsi(lineAt(footer.render(120), 1));
 
     expect(line2).toContain('Goal objective is too long');
   });
@@ -418,11 +422,11 @@ describe('FooterComponent line-2 hints', () => {
     footer.setWarningHint('Goal objective is too long');
 
     footer.setTransientHint('Press Ctrl+C again to exit');
-    expect(stripAnsi(footer.render(120)[1] ?? '')).toContain('Press Ctrl+C again to exit');
-    expect(stripAnsi(footer.render(120)[1] ?? '')).not.toContain('Goal objective is too long');
+    expect(stripAnsi(lineAt(footer.render(120), 1))).toContain('Press Ctrl+C again to exit');
+    expect(stripAnsi(lineAt(footer.render(120), 1))).not.toContain('Goal objective is too long');
 
     footer.setTransientHint(null);
-    expect(stripAnsi(footer.render(120)[1] ?? '')).toContain('Goal objective is too long');
+    expect(stripAnsi(lineAt(footer.render(120), 1))).toContain('Goal objective is too long');
   });
 
   it('clears the warning hint with null', () => {
@@ -430,7 +434,7 @@ describe('FooterComponent line-2 hints', () => {
     footer.setWarningHint('Goal objective is too long');
     footer.setWarningHint(null);
 
-    expect(stripAnsi(footer.render(120)[1] ?? '')).not.toContain('Goal objective is too long');
+    expect(stripAnsi(lineAt(footer.render(120), 1))).not.toContain('Goal objective is too long');
   });
 });
 
@@ -465,7 +469,7 @@ describe('FooterComponent ctrl+o hint', () => {
       ...appState,
       statusLine: { items: ['mode', 'model', 'cwd'], command: null },
     });
-    const leftWidth = plain(noTips.render(200)[0] ?? '').trimEnd().length;
+    const leftWidth = plain(lineAt(noTips.render(200), 0)).trimEnd().length;
     noTips.dispose();
 
     const footer = new FooterComponent(appState);
@@ -493,7 +497,7 @@ describe('FooterComponent ctrl+o hint with a status_line command', () => {
     // rather than racing it with a fixed delay.
     await waitForAssertion(
       () => {
-        expect(stripAnsi(footer.render(120)[0] ?? '')).toContain('my-custom-status');
+        expect(stripAnsi(lineAt(footer.render(120), 0))).toContain('my-custom-status');
       },
       { timeout: 2_000, interval: 25 },
     );
@@ -583,7 +587,7 @@ describe('FooterComponent ctrl+o hint beside an inline tips slot', () => {
       ...appState,
       statusLine: { items: ['mode', 'model', 'cwd'], command: null },
     });
-    const leftWidth = plain(noTips.render(200)[0] ?? '').trimEnd().length;
+    const leftWidth = plain(lineAt(noTips.render(200), 0)).trimEnd().length;
     noTips.dispose();
 
     const footer = new FooterComponent({
@@ -682,7 +686,7 @@ describe('FooterComponent worktree location', () => {
   });
 
   function firstLine(footer: FooterComponent): string {
-    return footer.render(160)[0] ?? '';
+    return lineAt(footer.render(160), 0);
   }
 
   function footerAt(

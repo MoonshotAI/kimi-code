@@ -44,7 +44,6 @@ export const BrowserControlOwnershipSchema = Type.Object({
   browserIds: Type.Array(BrowserIdSchema),
 });
 export type BrowserControlPresentation = Static<typeof BrowserControlPresentationSchema>;
-export type BrowserControlLabels = Static<typeof BrowserControlLabelsSchema>;
 export type BrowserControlDialogLabels = Static<typeof BrowserControlDialogLabelsSchema>;
 export type BrowserControlConfig = Static<typeof BrowserControlConfigSchema>;
 export type BrowserControlOwnership = Static<typeof BrowserControlOwnershipSchema>;

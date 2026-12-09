@@ -61,7 +61,6 @@ const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchC
 });
 
 let cached: ModelSwitchConfirmConfig | undefined;
-let loadState: 'idle' | 'loading' | 'settled' = 'idle';
 let inFlight:
   | {
       accessToken?: string;
@@ -87,7 +86,6 @@ export async function refreshModelSwitchConfirmConfig(
     return inFlight.request;
   }
   cached = undefined;
-  loadState = 'loading';
   const requestId = {};
   latestRequest = requestId;
   const request = (async () => {
@@ -105,13 +103,8 @@ export async function refreshModelSwitchConfirmConfig(
   try {
     return await request;
   } finally {
-    if (latestRequest === requestId) loadState = 'settled';
     if (inFlight?.request === request) inFlight = undefined;
   }
-}
-
-export function needsModelSwitchConfirmConfigRefresh(): boolean {
-  return cached === undefined && loadState !== 'settled';
 }
 
 export function peekModelSwitchConfirmConfig(): ModelSwitchConfirmConfig | undefined {
@@ -120,7 +113,6 @@ export function peekModelSwitchConfirmConfig(): ModelSwitchConfirmConfig | undef
 
 export function resetModelSwitchConfirmConfigCache(): void {
   cached = undefined;
-  loadState = 'idle';
   inFlight = undefined;
   latestRequest = undefined;
 }

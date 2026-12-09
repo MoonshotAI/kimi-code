@@ -53,13 +53,19 @@
       "test/fontFamilyMenu.test.ts",
       "test/fontSettingsSubpage.test.ts",
       "test/pluginsPanel.test.ts",
+      "test/tuiParityDialogs.test.ts",
+      "test/tuiParityPanels.test.ts",
+      "test/tuiParityKeybindings.test.ts",
+      "test/tuiParityTranscript.test.ts",
+      "test/tuiParityRuntime.test.ts",
       "test/sessionRatingStandalone.test.ts",
       "test/authMedia.test.ts",
       "test/browserActivityRun.test.ts",
       "test/numberInput.test.ts",
       "test/sessionRatingRow.test.ts",
       "test/transcriptList.test.ts",
-      "test/tableSelectionContextMenu.test.ts"
+      "test/tableSelectionContextMenu.test.ts",
+      "test/thinkingBlock.test.ts"
     ]
   }
 }

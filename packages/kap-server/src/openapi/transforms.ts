@@ -47,6 +47,7 @@ import {
   forkSessionResponseSchema,
   getSessionResponseSchema,
   initSessionResponseSchema,
+  moveSessionRequestSchema,
   restoreSessionResponseSchema,
   sessionCancelResponseSchema,
   sessionContinueResponseSchema,
@@ -144,6 +145,7 @@ const sessionActionDocs: Readonly<
   archive: { response: archiveSessionResponseSchema },
   delete: { response: deleteSessionResponseSchema },
   reload: { response: getSessionResponseSchema },
+  move: { response: getSessionResponseSchema, body: moveSessionRequestSchema, bodyRequired: true },
   takeover: { response: takeoverSessionResponseSchema },
 };
 

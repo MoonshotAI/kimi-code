@@ -34,7 +34,6 @@ const TextScope = Type.Union([
 ], { description: 'For page.text.snapshot: {kind:"viewport"} (default), {kind:"document"}, or {kind:"element",snapshotId,ref}.' });
 const ElementsScope = Type.Object(PageScope.properties, { additionalProperties: false, description: 'For page.elements.snapshot: {kind:"viewport"} (default) or {kind:"document"}.' });
 export type BrowserTextScope = Static<typeof TextScope>;
-export type BrowserElementsScope = Static<typeof ElementsScope>;
 
 const WaitCondition = Type.Union([
   Type.Object({ kind: Type.Literal('element'), locator: Type.Object({ role: Type.String({ minLength: 1, maxLength: 128 }), name: Type.Optional(Type.String({ maxLength: 512 })), exact: Type.Optional(Type.Boolean()) }, { additionalProperties: false }), state: Type.Enum(['visible', 'hidden', 'enabled']) }, { additionalProperties: false }),
@@ -106,9 +105,6 @@ const Requests = [
 export const BROWSER_RUN_INPUT_SCHEMA = Type.Union([...Requests], { type: 'object', required: ['protocol', 'operation'] });
 export type BrowserRunRequest = Static<typeof BROWSER_RUN_INPUT_SCHEMA>;
 export type BrowserOperation = BrowserRunRequest['operation'];
-export type BrowserPoint = Static<typeof Point>;
-export type BrowserLoadState = Static<typeof LoadState>;
-export type BrowserMouseButton = Static<typeof MouseButton>;
 
 export const BROWSER_OPERATIONS = [...new Set(Requests.map(schema => schema.properties.operation.const))];
 const OperationBranches = new Map(BROWSER_OPERATIONS.map(operation => [operation, Requests.filter(schema => schema.properties.operation.const === operation)]));
@@ -516,7 +512,6 @@ const ClickFeedback = Type.Object({
   elementsSnapshotId: Type.String(), radius: Type.Number(), coordinateSpace: Type.Literal('image'),
   truncated: Type.Boolean(), needsVisualConfirmation: Type.Boolean(), message: Type.String(),
 });
-export type BrowserClickCandidate = Static<typeof ClickCandidate>;
 export type BrowserClickFeedback = Static<typeof ClickFeedback>;
 
 export interface BrowserRunResult {

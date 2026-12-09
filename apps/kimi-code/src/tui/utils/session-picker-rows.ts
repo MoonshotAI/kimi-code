@@ -19,6 +19,7 @@ export function sessionRowsForPicker(
       project_work_dir: session.projectWorkDir,
       worktree: locations?.get(session.workDir)?.worktree,
       missing: locations?.get(session.workDir)?.missing,
+      archived: session.archived,
       updated_at: session.updatedAt ?? session.createdAt ?? 0,
       metadata: session.metadata,
     }));

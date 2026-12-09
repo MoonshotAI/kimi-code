@@ -104,7 +104,7 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
   if (remoteSession) {
     host.showStatus(getFeedbackStatusRemoteCodebaseUnsupported());
   }
-  const level = await promptFeedbackAttachment(host, remoteSession);
+  const level = await promptFeedbackAttachment(host, remoteSession, availability.session);
   if (level === undefined) {
     host.showStatus(getFeedbackStatusCancelled());
     return;

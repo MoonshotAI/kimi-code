@@ -493,6 +493,10 @@ describe('buildSlashItems — plugin commands and TUI parity commands', () => {
       acceptsInput: true,
     });
     expect(items.some((i) => i.name === '/sessions')).toBe(true);
+    expect(items.find((i) => i.name === '/advisor')).toMatchObject({
+      acceptsInput: true,
+      argHint: 'commands.advisor.argHint',
+    });
     expect(SKILL_COMMAND_PREFIX).toBe('skill:');
     expect(SLASH_COMMAND_ALIASES['/resume']).toBe('/sessions');
     expect(normalizeSlashAlias('/resume')).toBe('/sessions');

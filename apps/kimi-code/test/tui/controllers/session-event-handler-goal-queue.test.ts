@@ -92,6 +92,8 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
       hasThinkingDraft: mock(() => false),
       flushThinkingToTranscript: mock(),
       appendAssistantDelta: mock(),
+      addOutputTokens: mock(),
+      resetPendingOutputTokens: mock(),
       scheduleFlush: mock(),
       beginCompaction: mock(),
       endCompaction: mock(),

@@ -198,6 +198,9 @@ export async function runShell(
     ...(runOptions.programResumeToken === undefined
       ? {}
       : { programResumeToken: runOptions.programResumeToken }),
+    onEmergencyExit: () => {
+      restoreStty();
+    },
   });
 
   initializeCliTelemetry({

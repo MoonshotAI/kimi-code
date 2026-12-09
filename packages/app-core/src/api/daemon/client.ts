@@ -43,6 +43,9 @@ import type {
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
+  AppWorktreeListing,
+  AppCreatedWorktree,
+  AppWorktreeRemovalCheck,
   ApprovalResponse,
   CreateFeedbackInput,
   FeedbackAttachmentInput,
@@ -106,6 +109,7 @@ import type {
   AppOperationRecord,
   AppPluginCommand,
   AppSpecStatus,
+  AppTowerStatus,
   AppGoalQueueMoveDirection,
   AppLocale,
   AppUpcomingGoal,
@@ -206,6 +210,9 @@ import {
   toWireQuestionResponse,
   toWireSessionRatingReport,
   toAppWorkspace,
+  toAppWorktreeListing,
+  toAppCreatedWorktree,
+  toAppWorktreeRemovalCheck,
   toAppHost,
   wireEventSessionId,
 } from './mappers';
@@ -260,6 +267,9 @@ import type {
   WireSessionsPage,
   WireBatchSessionResponse,
   WireWorkspace,
+  WireWorktreeListing,
+  WireCreatedWorktree,
+  WireWorktreeRemovalCheck,
   WireLogoutResult,
   WireSessionRatingResult,
   WireGoalQueue,
@@ -2244,6 +2254,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.http.post<AppSpecStatus>(`/sessions/${encodeURIComponent(sessionId)}/spec::resume`, {});
   }
 
+  getSessionTowerStatus(sessionId: string): Promise<AppTowerStatus> {
+    return this.http.get<AppTowerStatus>(`/sessions/${encodeURIComponent(sessionId)}/tower`);
+  }
+
   async getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]> {
     const data = await this.http.get<WireGoalQueue>(
       `/sessions/${encodeURIComponent(sessionId)}/goal-queue`,
@@ -2515,6 +2529,80 @@ export class DaemonKimiWebApi implements KimiWebApi {
       additionalDirs: data.additional_dirs,
       persisted: data.persisted,
     };
+  }
+
+  async listWorktrees(workspaceId: string): Promise<AppWorktreeListing> {
+    const data = await this.http.get<WireWorktreeListing>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/worktrees`,
+    );
+    return toAppWorktreeListing(data);
+  }
+
+  async createWorktree(
+    workspaceId: string,
+    input: { name?: string; base?: string; branch?: string },
+  ): Promise<AppCreatedWorktree> {
+    const body: Record<string, unknown> = {};
+    if (input.name !== undefined) body['name'] = input.name;
+    if (input.base !== undefined) body['base'] = input.base;
+    if (input.branch !== undefined) body['branch'] = input.branch;
+    const data = await this.http.post<WireCreatedWorktree>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/worktrees`,
+      body,
+    );
+    return toAppCreatedWorktree(data);
+  }
+
+  async inspectWorktreeRemoval(
+    workspaceId: string,
+    input: { path: string; deleteBranch?: boolean; excludeSessionId?: string },
+  ): Promise<AppWorktreeRemovalCheck> {
+    const body: Record<string, unknown> = { path: input.path };
+    if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.excludeSessionId !== undefined) body['exclude_session_id'] = input.excludeSessionId;
+    const data = await this.http.post<WireWorktreeRemovalCheck>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/worktrees:inspect-removal`,
+      body,
+    );
+    return toAppWorktreeRemovalCheck(data);
+  }
+
+  async removeWorktree(
+    workspaceId: string,
+    input: {
+      path: string;
+      deleteBranch?: boolean;
+      excludeSessionId?: string;
+      discard: 'all' | { uncommittedFiles: number; uniqueCommits: number };
+      force?: boolean;
+    },
+  ): Promise<{ deleted: true }> {
+    const body: Record<string, unknown> = {
+      path: input.path,
+      discard:
+        input.discard === 'all'
+          ? 'all'
+          : {
+              uncommitted_files: input.discard.uncommittedFiles,
+              unique_commits: input.discard.uniqueCommits,
+            },
+    };
+    if (input.deleteBranch !== undefined) body['delete_branch'] = input.deleteBranch;
+    if (input.excludeSessionId !== undefined) body['exclude_session_id'] = input.excludeSessionId;
+    if (input.force !== undefined) body['force'] = input.force;
+    await this.http.post<{ deleted: true }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/worktrees:remove`,
+      body,
+    );
+    return { deleted: true };
+  }
+
+  async moveSession(sessionId: string, workDir: string): Promise<AppSession> {
+    const data = await this.http.post<WireSession>(
+      `/sessions/${encodeURIComponent(sessionId)}:move`,
+      { work_dir: workDir },
+    );
+    return toAppSession(data);
   }
 
   listMcpServers(cwd?: string): Promise<AppMcpManagedServer[]> {
@@ -2940,7 +3028,13 @@ function toWireProviderFields(
 > {
   const fields: Pick<
     WireUpdateProviderRequest,
-    'display_name' | 'api_key' | 'base_url' | 'default_model'
+    | 'display_name'
+    | 'api_key'
+    | 'api_key_env'
+    | 'custom_headers'
+    | 'env'
+    | 'base_url'
+    | 'default_model'
   > = {};
   if (input.displayName !== undefined) fields.display_name = input.displayName;
   if (input.apiKey !== undefined) fields.api_key = input.apiKey;

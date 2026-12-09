@@ -65,6 +65,23 @@ void mock.module('#/i18n', () => {
     'tui.messages.toolCall.runningCommand': 'Running a command',
     'tui.messages.toolCall.used': 'Used',
     'tui.messages.toolCall.using': 'Using',
+    'tui.messages.toolCall.preflightBlockedTitle': 'Preflight blocked',
+    'tui.messages.toolCall.preflightTimedOutTitle': 'Review timed out',
+    'tui.messages.toolCall.preflightUnavailableTitle': 'Review unavailable',
+    'tui.messages.toolCall.preflightBlockingCount_one': '{{count}} blocking finding',
+    'tui.messages.toolCall.preflightBlockingCount_other': '{{count}} blocking findings',
+    'tui.messages.toolCall.preflightRequiredFix': 'Required fix: {{fix}}',
+    'tui.messages.toolCall.preflightRetryBlocked': 'Fix the draft and call {{tool}} again.',
+    'tui.messages.toolCall.preflightRetryTimedOut': 'Call {{tool}} again to retry the review.',
+    'tui.messages.toolCall.preflightRetryUnavailable':
+      'Fix the review error and call {{tool}} again.',
+    'tui.messages.toolCall.preflightAreas.scope': 'Scope',
+    'tui.messages.toolCall.preflightAreas.requirements': 'Requirements',
+    'tui.messages.toolCall.preflightAreas.design': 'Design',
+    'tui.messages.toolCall.preflightAreas.tasks': 'Tasks',
+    'tui.messages.toolCall.preflightAreas.risk': 'Risk',
+    'tui.messages.toolCall.preflightAreas.verification': 'Verification',
+    'tui.messages.toolCall.preflightAreas.investigation': 'Investigation',
     'tui.messages.toolCall.toolDefault': 'Tool',
     'tui.messages.toolCall.includeIgnored': 'include ignored',
     'tui.messages.toolCall.subagentWithName': 'subagent {{name}} ({{id}})',
@@ -202,6 +219,26 @@ describe('ToolCallComponent', () => {
   afterEach(() => {
     setExperimentalFeatures([]);
     setLocale('en');
+  });
+
+  it('titles a blocked preflight by its outcome instead of "Used"', () => {
+    const component = new ToolCallComponent(
+      { id: 'call_exit_spec', name: 'ExitSpecMode', args: {} },
+      {
+        tool_call_id: 'call_exit_spec',
+        output: [
+          'Spec preflight review did not pass. Fix the findings and call ExitSpecMode again.',
+          '- [scope] The design misses the fallback path.',
+        ].join('\n'),
+        is_error: true,
+      },
+    );
+
+    const out = strip(component.render(100).join('\n'));
+    expect(out).toContain('Preflight blocked ExitSpecMode');
+    expect(out).not.toContain('Used ExitSpecMode');
+    expect(out).toContain('1 blocking finding');
+    expect(out).toContain('[Scope] The design misses the fallback path.');
   });
 
   it('uses the shared non-emoji tool status bullet', () => {

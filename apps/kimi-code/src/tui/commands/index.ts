@@ -38,6 +38,7 @@ export {
   type SuperAgentPolicyRuleWire,
   type SuperAgentPolicyWire,
   type SuperAgentSourceWire,
+  type SuperAgentSpaceWire,
   type SuperAgentStatusWire,
   type SuperAgentTicketFilter,
   type SuperAgentTicketWire,

@@ -1,103 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monitorEventLoopDelay, performance, type IntervalHistogram } from 'node:perf_hooks';
 
-import type {
-  IBootstrapService,
-  IConfigService,
-  ILogService,
-  ISessionIndex,
-  SessionSummary,
-} from '@moonshot-ai/agent-core-v2';
-import { DATABASE_SECTION } from '@moonshot-ai/agent-core-v2';
+import type { SessionSummary } from '@moonshot-ai/agent-core-v2';
 
-import { GlobalSearchService, drainGlobalSearchDisposals } from '../../src/search/searchService';
+import { drainGlobalSearchDisposals, type GlobalSearchService } from '../../src/search/searchService';
+import { makeService, medianMs, staticIndex, writeCorpus } from './benchSupport';
 
-const WS = 'ws_test';
-
-const T1 = 1_700_000_000_000;
-
-function summary(id: string, title: string, updatedAt = T1): SessionSummary {
-  return { id, workspaceId: WS, title, createdAt: updatedAt, updatedAt, archived: false };
-}
-
-function makeBootstrap(home: string): IBootstrapService {
-  return {
-    homeDir: home,
-    scope: (name: string) => name,
-  } as unknown as IBootstrapService;
-}
-
-function makeSessionIndex(list: ISessionIndex['listRecent']): ISessionIndex {
-  return {
-    _serviceBrand: undefined,
-    prepare: async () => ({ state: 'uninitialized', degradedCount: 0 }),
-    status: () => ({ state: 'uninitialized', degradedCount: 0 }),
-    listRecent: list,
-    get: async () => undefined,
-    count: async () => 0,
-    remove: async () => {},
-  };
-}
-
-function staticIndex(summaries: SessionSummary[]): ISessionIndex {
-  return makeSessionIndex(async () => ({ items: summaries, nextCursor: undefined }));
-}
-
-function userLine(text: string, time: number, origin?: unknown): string {
-  return JSON.stringify({
-    type: 'context.append_message',
-    time,
-    message: {
-      role: 'user',
-      content: [{ type: 'text', text }],
-      origin: origin ?? { kind: 'user' },
-    },
-  });
-}
-
-function assistantLine(text: string, time: number): string {
-  return JSON.stringify({
-    type: 'context.append_loop_event',
-    time,
-    event: { type: 'content.part', part: { type: 'text', text } },
-  });
-}
-
-async function writeWire(
-  home: string,
-  sessionId: string,
-  agentId: string,
-  lines: string[],
-): Promise<string> {
-  const dir = join(home, 'sessions', WS, sessionId, 'agents', agentId);
-  await mkdir(dir, { recursive: true });
-  const file = join(dir, 'wire.jsonl');
-  await writeFile(file, lines.map((l) => `${l}\n`).join(''), 'utf8');
-  return file;
-}
-
-const noopLog = {
-  error: () => {},
-  warn: () => {},
-  info: () => {},
-  debug: () => {},
-} as unknown as ILogService;
-
-function makeConfig(searchEnabled: boolean): IConfigService {
-  return {
-    ready: Promise.resolve(),
-    get: (domain: string) => (domain === DATABASE_SECTION ? { search: searchEnabled } : undefined),
-  } as unknown as IConfigService;
-}
-
-function makeService(home: string, index: ISessionIndex): GlobalSearchService {
-  const service = new GlobalSearchService(index, makeBootstrap(home), noopLog, makeConfig(true));
-  service.syncDebounceMs = 0;
-  return service;
-}
 
 describe('baseline: synthetic corpus', () => {
   let home: string | undefined;
@@ -116,50 +27,12 @@ describe('baseline: synthetic corpus', () => {
     }
   });
 
-  const TOPICS = ['compaction', 'walrus', 'snapshot', 'recovery', '索引', '持久化'];
-
-  async function writeCorpus(from: number, to: number): Promise<SessionSummary[]> {
-    const summaries: SessionSummary[] = [];
-    for (let i = from; i < to; i++) {
-      const id = `s${i}`;
-      summaries.push(summary(id, `session ${i} 索引讨论`, T1 + i));
-      const lines: string[] = [];
-      for (let j = 0; j < 8; j++) {
-        lines.push(
-          userLine(
-            `session ${i} message ${j} about ${TOPICS[(i + j) % TOPICS.length]!}`,
-            T1 + i * 100 + j,
-          ),
-        );
-        lines.push(
-          assistantLine(
-            `reply ${j} covering ${TOPICS[(i + 2 * j) % TOPICS.length]!}`,
-            T1 + i * 100 + j + 1,
-          ),
-        );
-      }
-      await writeWire(home!, id, 'main', lines);
-    }
-    return summaries;
-  }
-
-  async function medianMs(fn: () => Promise<unknown>, runs = 5): Promise<number> {
-    const times: number[] = [];
-    for (let r = 0; r < runs; r++) {
-      const t0 = performance.now();
-      await fn();
-      times.push(performance.now() - t0);
-    }
-    times.sort((a, b) => a - b);
-    return times[(times.length / 2) | 0]!;
-  }
-
   it('indexing and search latency scale within a linear budget from 100 to 400 sessions', async () => {
     const all: SessionSummary[] = [];
     const service = makeService(home!, staticIndex(all));
     services.push(service);
 
-    all.push(...(await writeCorpus(0, 100)));
+    all.push(...(await writeCorpus(home!, 0, 100)));
     const t0 = performance.now();
     await service.reindex();
     const index100 = performance.now() - t0;
@@ -168,7 +41,7 @@ describe('baseline: synthetic corpus', () => {
       service.search({ query: 'message 3 about', mode: 'literal' }),
     );
 
-    all.push(...(await writeCorpus(100, 400)));
+    all.push(...(await writeCorpus(home!, 100, 400)));
     const t1 = performance.now();
     await service.reindex();
     const index400 = performance.now() - t1;
@@ -200,7 +73,7 @@ describe('baseline: synthetic corpus', () => {
     const all: SessionSummary[] = [];
     const service = makeService(home!, staticIndex(all));
     services.push(service);
-    all.push(...(await writeCorpus(0, 400)));
+    all.push(...(await writeCorpus(home!, 0, 400)));
     await service.reindex();
 
     const eld: IntervalHistogram = monitorEventLoopDelay();

@@ -1,7 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 
-import type { Command } from 'commander';
 import type { z } from 'zod';
 
 import { t } from '#/i18n';
@@ -72,39 +71,16 @@ export async function handleDoctor(deps: DoctorDeps, options: DoctorOptions): Pr
   return issueCount === 0 ? 0 : 1;
 }
 
-export function registerDoctorCommand(parent: Command, deps?: Partial<DoctorDeps>): void {
-  const doctor = parent
-    .command('doctor')
-    .description(t('cli.commandDescriptions.doctor'))
-    .action(async () => {
-      await runDoctorCommand(deps, {});
-    });
-
-  doctor
-    .command('config')
-    .description(t('cli.commandDescriptions.doctorConfig'))
-    .argument('[path]', t('cli.optionDescriptions.doctorConfigPath'))
-    .action(async (path: string | undefined) => {
-      await runDoctorCommand(deps, { target: 'config', path });
-    });
-
-  doctor
-    .command('tui')
-    .description(t('cli.commandDescriptions.doctorTui'))
-    .argument('[path]', t('cli.optionDescriptions.doctorTuiPath'))
-    .action(async (path: string | undefined) => {
-      await runDoctorCommand(deps, { target: 'tui', path });
-    });
-}
-
-async function runDoctorCommand(
-  deps: Partial<DoctorDeps> | undefined,
+export async function runDoctorCli(
   options: DoctorOptions,
+  deps?: Partial<DoctorDeps>,
 ): Promise<void> {
   const resolved = resolveDeps(deps);
   const code = await handleDoctor(resolved, options);
   if (code !== 0) resolved.exit(code);
 }
+
+export { registerDoctorCommand } from './doctor-command';
 
 function resolveDeps(deps: Partial<DoctorDeps> | DoctorDeps | undefined): ResolvedDoctorDeps {
   return {

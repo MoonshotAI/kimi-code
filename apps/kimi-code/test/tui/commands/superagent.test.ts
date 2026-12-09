@@ -15,6 +15,7 @@ import {
   type SuperAgentPolicyPatch,
   type SuperAgentPolicyWire,
   type SuperAgentSourceWire,
+  type SuperAgentSpaceWire,
   type SuperAgentStatusWire,
   type SuperAgentTicketWire,
 } from '#/tui/commands/index';
@@ -51,6 +52,7 @@ const reviewTicket: SuperAgentTicketWire = {
   title: 'Fix the flaky checkout test',
   stage: 'person',
   action: 'review',
+  space_id: 'space_1',
   assignment: { worker_session_id: 'superagent-worker-t1' },
 };
 
@@ -65,6 +67,16 @@ const blockedTicket: SuperAgentTicketWire = {
 const sources: SuperAgentSourceWire[] = [
   { id: 'inbox', kind: 'local-inbox', enabled: true, failures: 0 },
   { id: 'github', kind: 'github', enabled: false, failures: 2, last_error: 'rate limited' },
+];
+
+const spaces: readonly SuperAgentSpaceWire[] = [
+  {
+    id: 'space_1',
+    name: 'Research',
+    goal: 'map the parser',
+    open: 1,
+    ended: 0,
+  },
 ];
 
 const health: SuperAgentHealthWire = { ok: true, entries: [] };
@@ -113,6 +125,7 @@ const wouldAccept: readonly SuperAgentEvaluationWire[] = [
 interface ClientCalls {
   status: number;
   tickets: number;
+  spaces: number;
   ticket: string[];
   sources: number;
   polls: string[];
@@ -136,6 +149,7 @@ function makeClient(overrides: Partial<SuperAgentClient> = {}): {
   const calls: ClientCalls = {
     status: 0,
     tickets: 0,
+    spaces: 0,
     ticket: [],
     sources: 0,
     polls: [],
@@ -160,6 +174,10 @@ function makeClient(overrides: Partial<SuperAgentClient> = {}): {
     listTickets: () => {
       calls.tickets += 1;
       return Promise.resolve([reviewTicket, blockedTicket]);
+    },
+    listSpaces: () => {
+      calls.spaces += 1;
+      return Promise.resolve(spaces);
     },
     ticket: (ticketId) => {
       calls.ticket.push(ticketId);
@@ -327,13 +345,31 @@ describe('handleSuperagentCommand', () => {
   it('lists open tickets', async () => {
     const { host, calls } = await run('tickets');
     expect(calls.tickets).toBe(1);
+    expect(calls.spaces).toBe(1);
     const [title, detail] = (host.showNotice as ReturnType<typeof mock>).mock.calls[0] as [
       string,
       string,
     ];
     expect(title).toBe('SuperAgent tickets');
-    expect(detail).toContain('[person/review] Fix the flaky checkout test  t1');
+    expect(detail).toContain('[Research] [person/review] Fix the flaky checkout test  t1');
     expect(detail).toContain('[person/answer] Bump the docs dependency  t2');
+  });
+
+  it('lists spaces with open counts and goals', async () => {
+    const { host, calls } = await run('spaces');
+    expect(calls.spaces).toBe(1);
+    const [title, detail] = (host.showNotice as ReturnType<typeof mock>).mock.calls[0] as [
+      string,
+      string,
+    ];
+    expect(title).toBe('SuperAgent spaces');
+    expect(detail).toContain('Research (space_1) — 1 open · map the parser');
+  });
+
+  it('reports an empty space list as status text', async () => {
+    const { host } = await run('spaces', { listSpaces: () => Promise.resolve([]) });
+    expect(host.showStatus).toHaveBeenCalledWith('No spaces yet.');
+    expect(host.showNotice).not.toHaveBeenCalled();
   });
 
   it('reports an empty ticket list as status text', async () => {
@@ -438,7 +474,7 @@ describe('handleSuperagentCommand', () => {
     expect(createClient).not.toHaveBeenCalled();
     expect(host.showError).toHaveBeenCalledWith('Unknown /superagent subcommand: explode');
     expect(host.showStatus).toHaveBeenCalledWith(
-      'Usage: /superagent [status|start|stop <ticket-id>|pause|resume|panel|policy [reset]|sources|tickets|ticket <ticket-id>|poll <source-id>|mode on|off|status]',
+      'Usage: /superagent [status|start|stop <ticket-id>|pause|resume|panel|policy [reset]|sources|spaces|tickets|ticket <ticket-id>|poll <source-id>|mode on|off|status]',
     );
   });
 
@@ -506,6 +542,7 @@ describe('handleSuperagentCommand', () => {
     panel.handleInput('\t');
     panel.handleInput('\t');
     panel.handleInput('\t');
+    panel.handleInput('\t');
     panel.handleInput('n');
     for (const char of 'triage | Triage issues | Route new issues') panel.handleInput(char);
     panel.handleInput('\r');
@@ -533,6 +570,7 @@ describe('handleSuperagentCommand', () => {
     await openSuperAgentPanel(host, client);
 
     const panel = ui.setFocus.mock.calls[0]?.[0] as SuperAgentPanelComponent;
+    panel.handleInput('\t');
     panel.handleInput('\t');
     panel.handleInput('\t');
     panel.handleInput('\t');
@@ -725,6 +763,30 @@ describe('SuperAgentPanelComponent', () => {
     expect(renderPanel({ tab: 'tickets', tickets: [] })).toContain('No open tickets.');
     expect(renderPanel({ tab: 'sources', sources: [] })).toContain('No sources configured.');
     expect(renderPanel({ tab: 'health', health: [] })).toContain('OK');
+  });
+
+  it('lists spaces with counts and the selected goal and context', () => {
+    const out = renderPanel({
+      tab: 'spaces',
+      spaces: [
+        {
+          id: 'space_1',
+          name: 'Research',
+          goal: 'map the parser',
+          projects: ['packages/parser'],
+          context: 'use the RFCs',
+          contextRevision: 'c2',
+          open: 1,
+          ended: 0,
+        },
+      ],
+    });
+    expect(out).toContain('Research');
+    expect(out).toContain('space_1');
+    expect(out).toContain('1 open · 0 ended');
+    expect(out).toContain('goal: map the parser');
+    expect(out).toContain('projects: packages/parser');
+    expect(out).toContain('context (c2): use the RFCs');
   });
 
   it('lists tickets with stage, id, and the attention mark', () => {

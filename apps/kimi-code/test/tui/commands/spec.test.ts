@@ -17,20 +17,23 @@ function makeHost(
 ) {
   let engineMode = overrides.specMode ?? false;
   const session = {
-    setSpecMode: mock(async (enabled: boolean) => {
+    setSpecMode: mock((enabled: boolean) => {
       if (!overrides.engineRefuses) engineMode = enabled;
+      return Promise.resolve();
     }),
-    getSpec: mock(async () => (engineMode ? { dir: '/ws/specs/spec-1' } : null)),
-    getStatus: mock(async () => {
-      if (overrides.statusReadFails) throw new Error('status unavailable');
-      return { specMode: engineMode };
+    getSpec: mock(() => Promise.resolve(engineMode ? { dir: '/ws/specs/spec-1' } : null)),
+    getStatus: mock(() => {
+      if (overrides.statusReadFails) return Promise.reject(new Error('status unavailable'));
+      return Promise.resolve({ specMode: engineMode });
     }),
-    resumeSpec: mock(async () => {
-      if (overrides.resumeFails) throw new Error('no blocked run');
+    resumeSpec: mock(() => {
+      if (overrides.resumeFails) return Promise.reject(new Error('no blocked run'));
       engineMode = true;
+      return Promise.resolve();
     }),
-    discardSpec: mock(async () => {
-      if (overrides.discardFails) throw new Error('discard failed');
+    discardSpec: mock(() => {
+      if (overrides.discardFails) return Promise.reject(new Error('discard failed'));
+      return Promise.resolve();
     }),
   };
   const hasSession = overrides.hasSession ?? true;

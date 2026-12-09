@@ -447,4 +447,29 @@ describe('KimiTUI signal handlers', () => {
     expect(armed).toHaveLength(1);
     expect(cleared).toContain(armed[0]);
   });
+
+  it('invokes onEmergencyExit during emergencyTerminalExit and never runs onExit twice on forceExitDuringShutdown', async () => {
+    const onEmergencyExit = jest.fn();
+    const tui = new KimiTUI(makeHarness() as never, {
+      ...makeStartupInput(),
+      onEmergencyExit,
+    });
+    const exitSpy = jest.spyOn(process, 'exit').mockImplementation((_code?: number | string | null) => {
+      throw new Error('exit');
+    });
+    try {
+      expect(() => (tui as unknown as SignalDriver).emergencyTerminalExit()).toThrow('exit');
+      expect(onEmergencyExit).toHaveBeenCalledTimes(1);
+      expect(exitSpy).toHaveBeenCalledWith(129);
+    } finally {
+      exitSpy.mockRestore();
+    }
+
+    const tui2 = new KimiTUI(makeHarness() as never, makeStartupInput());
+    const onExit = jest.fn(async () => {});
+    tui2.onExit = onExit;
+    (tui2 as unknown as { forceExitDuringShutdown(): void }).forceExitDuringShutdown();
+    await (tui2 as unknown as { stop(): Promise<void> }).stop();
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
 });

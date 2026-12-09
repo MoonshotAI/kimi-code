@@ -139,22 +139,3 @@ export type HostLookup<T> =
   | { readonly found: T & { readonly host_id: string } }
   | { readonly found: undefined; readonly unavailable: string[] };
 
-export async function findOnHosts<T extends object>(
-  hosts: HostSources,
-  fetch: (session: HostSession) => Promise<T | undefined>,
-): Promise<HostLookup<T>> {
-  const results = await Promise.all(
-    hosts.sources().map(async (source) => {
-      const session = await source.getSession();
-      if (session === undefined) return { id: source.id, reachable: false, item: undefined };
-      try {
-        return { id: source.id, reachable: true, item: await fetch(session) };
-      } catch {
-        return { id: source.id, reachable: false, item: undefined };
-      }
-    }),
-  );
-  const hit = results.find((result) => result.item !== undefined);
-  if (hit?.item !== undefined) return { found: { ...hit.item, host_id: hit.id } };
-  return { found: undefined, unavailable: results.filter((result) => !result.reachable).map((result) => result.id) };
-}

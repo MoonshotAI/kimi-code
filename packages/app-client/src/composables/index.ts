@@ -27,6 +27,7 @@ export * from './useSelectionQuoteBubble';
 export * from './useTurnFolding';
 export * from './usePasteImageAutoMention';
 export * from './useInlineSlashTrigger';
+export * from './useCacheHintPreference';
 export * from './useRunningSendMode';
 export * from './useExternalSessionSync';
 export * from './useActivityRunFolding';
@@ -34,6 +35,7 @@ export * from './useWorkspaceTrust';
 export * from './useWorkspaceFolderPicker';
 export * from './usePlugins';
 export * from './useMcpAuthorization';
+export * from './useWorktrees';
 
 export * from './usePanelTabDrag';
 export * from './usePointerDragSession';

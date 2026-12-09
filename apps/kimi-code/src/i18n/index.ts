@@ -22,7 +22,7 @@ import type {
   TranslationKey as SharedTranslationKey,
   I18nInstance as SharedI18nInstance,
 } from '@moonshot-ai/i18n-shared';
-import { detectLocaleNode, translate } from '@moonshot-ai/i18n-shared';
+import { detectLocaleNode, interpolate } from '@moonshot-ai/i18n-shared';
 
 import en from './locales/en';
 import zh from './locales/zh';
@@ -34,6 +34,29 @@ export type TranslationKey = SharedTranslationKey<typeof en>;
 export type Engine = 'js';
 
 const messages = { en, zh } as const;
+
+function flattenMessages(obj: Record<string, unknown>, prefix = '', out = new Map<string, string>()): Map<string, string> {
+  for (const [key, value] of Object.entries(obj)) {
+    const fullKey = prefix ? `${prefix}.${key}` : key;
+    if (typeof value === 'string') {
+      out.set(fullKey, value);
+    } else if (typeof value === 'object' && value !== null) {
+      flattenMessages(value as Record<string, unknown>, fullKey, out);
+    }
+  }
+  return out;
+}
+
+const flatMessages: Record<Locale, Map<string, string>> = {
+  en: flattenMessages(en),
+  zh: flattenMessages(zh),
+};
+
+function lookupFlat(locale: Locale, key: string, params?: Record<string, string | number>): string {
+  const raw = flatMessages[locale].get(key) ?? flatMessages.en.get(key);
+  if (raw === undefined) return key;
+  return params ? interpolate(raw, params) : raw;
+}
 
 // ── I18nInstance with batch support ────────────────────────────────────────────
 
@@ -77,7 +100,7 @@ export function createI18n(options: CreateI18nOptions = {}): I18nInstance {
 
   return {
     t(key, params) {
-      return translate(messages[currentLocale], messages.en, key, params);
+      return lookupFlat(currentLocale, key, params);
     },
 
     setLocale(locale: Locale): void {
@@ -101,7 +124,7 @@ export function createI18n(options: CreateI18nOptions = {}): I18nInstance {
     translateBatch(keys, params) {
       return keys.map((key) => ({
         key,
-        message: translate(messages[currentLocale], messages.en, key, params),
+        message: lookupFlat(currentLocale, key, params),
       }));
     },
   };

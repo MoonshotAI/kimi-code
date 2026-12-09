@@ -12,6 +12,7 @@ import {
   type SuperAgentPollSummary,
   type SuperAgentServiceStatus,
   type SuperAgentSourceView,
+  type SuperAgentSpaceView,
   type SuperAgentStatus,
   type SuperAgentTicketView,
 } from '@moonshot-ai/agent-core-v2';
@@ -185,6 +186,7 @@ const ticketSchema = z.object({
   id: z.string(),
   title: z.string(),
   scope: z.string(),
+  space_id: z.string().optional(),
   stage: z.enum(TICKET_STAGE_VALUES),
   action: z.enum(TICKET_ACTION_VALUES).optional(),
   created_at: z.number(),
@@ -210,6 +212,22 @@ const sourceSchema = z.object({
   last_polled_at: z.number().optional(),
   last_error: z.string().optional(),
   cursor: z.record(z.string(), z.unknown()).optional(),
+});
+
+const spaceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  goal: z.string().optional(),
+  projects: z.array(z.string()).optional(),
+  context: z.string().optional(),
+  context_revision: z.string().optional(),
+  created_at: z.number(),
+  updated_at: z.number(),
+});
+
+const spaceViewSchema = z.object({
+  space: spaceSchema,
+  counts: z.object({ open: z.number().int(), ended: z.number().int() }),
 });
 
 const setupSchema = z.object({
@@ -330,6 +348,7 @@ const listTicketsQuerySchema = z
     state: z.enum(TICKET_STAGE_VALUES).optional(),
     action: z.enum(TICKET_ACTION_VALUES).optional(),
     attention_only: booleanQueryParam,
+    space_id: z.string().min(1).optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
   })
   .strict();
@@ -337,6 +356,36 @@ const listTicketsQuerySchema = z
 const stopTicketRequestSchema = z.object({ reason: z.string().min(1).optional() }).strict();
 const retryTicketRequestSchema = z.object({}).strict();
 const resumeTicketRequestSchema = z.object({}).strict();
+
+const createSpaceRequestSchema = z
+  .object({
+    name: z.string().min(1).max(80),
+    goal: z.string().max(500).optional(),
+    projects: z.array(z.string().min(1).max(200)).max(20).optional(),
+    context: z.string().max(4_000).optional(),
+  })
+  .strict();
+
+const updateSpaceRequestSchema = z
+  .object({
+    name: z.string().min(1).max(80).optional(),
+    goal: z.string().max(500).optional(),
+    projects: z.array(z.string().min(1).max(200)).max(20).optional(),
+    context: z.string().max(4_000).optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.goal !== undefined ||
+      value.projects !== undefined ||
+      value.context !== undefined,
+    { message: 'at least one of name, goal, projects or context is required' },
+  );
+
+const writeSpaceContextRequestSchema = z
+  .object({ context: z.string().max(4_000), revision: z.string().min(1) })
+  .strict();
 const answerTicketRequestSchema = z
   .object({ answer: z.string().min(1), attention_id: z.string().min(1).optional() })
   .strict();
@@ -402,6 +451,7 @@ function ticketWire(view: SuperAgentTicketView) {
     id: ticket.id,
     title: ticket.title,
     scope: ticket.scope,
+    ...(ticket.spaceId === undefined ? {} : { space_id: ticket.spaceId }),
     stage: view.stage.stage,
     ...(action === undefined ? {} : { action }),
     created_at: ticket.createdAt,
@@ -460,6 +510,28 @@ function ticketWire(view: SuperAgentTicketView) {
       ? {}
       : { ended: { at: ticket.ended.at, outcome: ticket.ended.outcome, reason: ticket.ended.reason } }),
     subscriptions: [...ticket.subscriptions],
+  };
+}
+
+function spaceWire(space: SuperAgentSpaceView['space']) {
+  return {
+    id: space.id,
+    name: space.name,
+    ...(space.goal === undefined ? {} : { goal: space.goal }),
+    ...(space.projects === undefined ? {} : { projects: [...space.projects] }),
+    ...(space.context === undefined ? {} : { context: space.context }),
+    ...(space.contextRevision === undefined
+      ? {}
+      : { context_revision: space.contextRevision }),
+    created_at: space.createdAt,
+    updated_at: space.updatedAt,
+  };
+}
+
+function spaceViewWire(view: SuperAgentSpaceView) {
+  return {
+    space: spaceWire(view.space),
+    counts: { open: view.counts.open, ended: view.counts.ended },
   };
 }
 
@@ -1012,7 +1084,7 @@ export function registerSuperAgentRoutes(
         } catch (error) {
           requestLog(req)?.error({ err: error }, 'superagent snapshot stream failed');
           close();
-          raw.end();
+          raw.destroy();
         }
       };
 
@@ -1024,6 +1096,7 @@ export function registerSuperAgentRoutes(
           writeSnapshot,
           options.snapshotIntervalMs ?? SUPERAGENT_SNAPSHOT_INTERVAL_MS,
         );
+        timer.unref?.();
       }
     },
   );
@@ -1082,11 +1155,12 @@ export function registerSuperAgentRoutes(
       if (service === undefined) return;
       if (!(await ensureRuntimeStarted(req, reply, service))) return;
       try {
-        const { state, action, attention_only: attentionOnly, limit } = req.query;
+        const { state, action, attention_only: attentionOnly, space_id: spaceId, limit } = req.query;
         const tickets = service.tickets({
           ...(state === undefined ? {} : { stage: state }),
           ...(action === undefined ? {} : { action }),
           ...(attentionOnly === true ? { attentionOnly: true } : {}),
+          ...(spaceId === undefined ? {} : { spaceId }),
           ...(limit === undefined ? {} : { limit }),
         });
         reply.send(okEnvelope({ tickets: tickets.map(ticketWire) }, req.id));
@@ -1099,6 +1173,198 @@ export function registerSuperAgentRoutes(
     listTicketsRoute.path,
     listTicketsRoute.options,
     listTicketsRoute.handler as Parameters<SuperAgentRouteHost['get']>[2],
+  );
+
+  const listSpacesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/superagent/spaces',
+      success: { data: z.object({ spaces: z.array(spaceViewSchema) }) },
+      errors: {
+        [ErrorCode.SUPERAGENT_UNAVAILABLE]: {},
+        [ErrorCode.INTERNAL_ERROR]: {},
+      },
+      description: 'List superagent spaces with open and ended ticket counts',
+      tags: ['superagent'],
+      operationId: 'listSuperAgentSpaces',
+    },
+    async (req, reply) => {
+      const service = serviceFor(req, reply);
+      if (service === undefined) return;
+      if (!(await ensureRuntimeStarted(req, reply, service))) return;
+      try {
+        reply.send(okEnvelope({ spaces: service.spaces().map(spaceViewWire) }, req.id));
+      } catch (error) {
+        failed(req, reply, error);
+      }
+    },
+  );
+  app.get(
+    listSpacesRoute.path,
+    listSpacesRoute.options,
+    listSpacesRoute.handler as Parameters<SuperAgentRouteHost['get']>[2],
+  );
+
+  const refuseSpaceWrite = (
+    req: { id: string },
+    reply: { send(payload: unknown): unknown },
+    reason: 'invalid' | 'duplicate' | 'unknown',
+  ): void => {
+    if (reason === 'unknown') {
+      reply.send(
+        errEnvelope(ErrorCode.SUPERAGENT_SPACE_NOT_FOUND, 'superagent space does not exist', req.id),
+      );
+      return;
+    }
+    reply.send(
+      errEnvelope(
+        ErrorCode.VALIDATION_FAILED,
+        reason === 'duplicate'
+          ? 'a superagent space with that name already exists'
+          : 'the superagent space request is invalid',
+        req.id,
+      ),
+    );
+  };
+
+  const createSpaceRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/superagent/spaces',
+      body: createSpaceRequestSchema,
+      success: { data: z.object({ space: spaceSchema }) },
+      errors: {
+        [ErrorCode.SUPERAGENT_UNAVAILABLE]: {},
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.INTERNAL_ERROR]: {},
+      },
+      description: 'Create a superagent space',
+      tags: ['superagent'],
+      operationId: 'createSuperAgentSpace',
+    },
+    async (req, reply) => {
+      const service = serviceFor(req, reply);
+      if (service === undefined) return;
+      if (!(await ensureRuntimeStarted(req, reply, service))) return;
+      try {
+        const result = await service.createSpace(req.body);
+        if (result.status === 'refused') {
+          refuseSpaceWrite(req, reply, result.reason);
+          return;
+        }
+        reply.send(okEnvelope({ space: spaceWire(result.space) }, req.id));
+      } catch (error) {
+        failed(req, reply, error);
+      }
+    },
+  );
+  app.post(
+    createSpaceRoute.path,
+    createSpaceRoute.options,
+    createSpaceRoute.handler as Parameters<SuperAgentRouteHost['post']>[2],
+  );
+
+  const updateSpaceRoute = defineRoute(
+    {
+      method: 'PATCH',
+      path: '/superagent/spaces/{id}',
+      params: z.object({ id: z.string().min(1) }).strict(),
+      body: updateSpaceRequestSchema,
+      success: { data: z.object({ space: spaceSchema }) },
+      errors: {
+        [ErrorCode.SUPERAGENT_UNAVAILABLE]: {},
+        [ErrorCode.SUPERAGENT_SPACE_NOT_FOUND]: {},
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.INTERNAL_ERROR]: {},
+      },
+      description: 'Update a superagent space',
+      tags: ['superagent'],
+      operationId: 'updateSuperAgentSpace',
+    },
+    async (req, reply) => {
+      const service = serviceFor(req, reply);
+      if (service === undefined) return;
+      if (!(await ensureRuntimeStarted(req, reply, service))) return;
+      try {
+        const result = await service.updateSpace(req.params.id, req.body);
+        if (result.status === 'refused') {
+          refuseSpaceWrite(req, reply, result.reason);
+          return;
+        }
+        reply.send(okEnvelope({ space: spaceWire(result.space) }, req.id));
+      } catch (error) {
+        failed(req, reply, error);
+      }
+    },
+  );
+  app.patch(
+    updateSpaceRoute.path,
+    updateSpaceRoute.options,
+    updateSpaceRoute.handler as Parameters<SuperAgentRouteHost['patch']>[2],
+  );
+
+  const writeSpaceContextRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/superagent/spaces/{id}/context',
+      params: z.object({ id: z.string().min(1) }).strict(),
+      body: writeSpaceContextRequestSchema,
+      success: {
+        data: z.object({ context: z.string().optional(), revision: z.string() }),
+      },
+      errors: {
+        [ErrorCode.SUPERAGENT_UNAVAILABLE]: {},
+        [ErrorCode.SUPERAGENT_SPACE_NOT_FOUND]: {},
+        [ErrorCode.SUPERAGENT_SPACE_REVISION]: {},
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.INTERNAL_ERROR]: {},
+      },
+      description: 'Write a superagent space context with its expected revision',
+      tags: ['superagent'],
+      operationId: 'writeSuperAgentSpaceContext',
+    },
+    async (req, reply) => {
+      const service = serviceFor(req, reply);
+      if (service === undefined) return;
+      if (!(await ensureRuntimeStarted(req, reply, service))) return;
+      try {
+        const result = await service.writeSpaceContext(
+          req.params.id,
+          req.body.context,
+          req.body.revision,
+        );
+        if (result.status === 'refused') {
+          if (result.reason === 'revision') {
+            reply.send(
+              errEnvelope(
+                ErrorCode.SUPERAGENT_SPACE_REVISION,
+                'the space context revision changed; read the context again',
+                req.id,
+              ),
+            );
+            return;
+          }
+          refuseSpaceWrite(req, reply, result.reason);
+          return;
+        }
+        reply.send(
+          okEnvelope(
+            {
+              ...(result.context === undefined ? {} : { context: result.context }),
+              revision: result.revision,
+            },
+            req.id,
+          ),
+        );
+      } catch (error) {
+        failed(req, reply, error);
+      }
+    },
+  );
+  app.post(
+    writeSpaceContextRoute.path,
+    writeSpaceContextRoute.options,
+    writeSpaceContextRoute.handler as Parameters<SuperAgentRouteHost['post']>[2],
   );
 
   const getTicketRoute = defineRoute(

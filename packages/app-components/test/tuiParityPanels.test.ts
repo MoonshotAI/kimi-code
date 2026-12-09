@@ -3,6 +3,7 @@ import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
 import {
   DaemonApiError,
   type AppMcpManagedServer,
@@ -20,6 +21,8 @@ import {
 } from '@moonshot-ai/app-core/api';
 import McpPanel from '../src/settings/McpPanel.vue';
 import SuperAgentPanel from '../src/settings/SuperAgentPanel.vue';
+import StatusPanel from '../src/chat/StatusPanel.vue';
+import GlobalLoading from '../src/GlobalLoading.vue';
 
 const apiMocks = vi.hoisted(() => ({
   listMcpServers: vi.fn<(cwd?: string) => Promise<AppMcpManagedServer[]>>(),
@@ -316,5 +319,68 @@ describe('SuperAgentPanel', () => {
     app?.unmount();
     app = undefined;
     expect(closeMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('StatusPanel parity', () => {
+  it('shows the current session id and its context status', async () => {
+    const status: ConversationStatus = {
+      model: 'stub',
+      modelId: 'stub',
+      ctxUsed: 250,
+      ctxMax: 1000,
+      permission: 'manual',
+      branch: 'main',
+      cwd: '/work',
+      isGitRepo: true,
+    };
+    mountComponent(StatusPanel, {
+      status,
+      sessionId: 'session-parity',
+      thinking: 'off',
+      planMode: false,
+    });
+    await flushUi();
+
+    expect(document.body.textContent).toContain('session-parity');
+    expect(document.body.textContent).toContain('250');
+  });
+});
+
+describe('GlobalLoading parity', () => {
+  it('shows the boot stage and retry count', async () => {
+    mountComponent(GlobalLoading, { stage: 'auth', retries: 2 });
+    await flushUi();
+
+    expect(host?.textContent).toContain('Checking sign-in');
+    expect(host?.textContent).toContain('retry 2');
+  });
+});
+
+describe('StatusPanel mode rows', () => {
+  it('shows plan and swarm modes in the status panel', async () => {
+    const status: ConversationStatus = {
+      model: 'stub',
+      modelId: 'stub',
+      ctxUsed: 0,
+      ctxMax: 0,
+      permission: 'manual',
+      branch: 'main',
+      cwd: '/work',
+      isGitRepo: true,
+    };
+    mountComponent(StatusPanel, {
+      status,
+      sessionId: 'session-parity',
+      thinking: 'off',
+      planMode: true,
+      swarmMode: true,
+    });
+    await flushUi();
+
+    const planLabel = [...document.querySelectorAll('dt')].find((el) => el.textContent === 'Plan mode');
+    expect(planLabel?.parentElement?.querySelector('dd')?.textContent).toBe('on');
+    const swarmLabel = [...document.querySelectorAll('dt')].find((el) => el.textContent === 'Swarm mode');
+    expect(swarmLabel?.parentElement?.querySelector('dd')?.textContent).toBe('on');
   });
 });

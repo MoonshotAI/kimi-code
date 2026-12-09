@@ -46,6 +46,9 @@ export function parseRegionFlag(value: string): KimiRegion {
 export async function runLoginFlow(
   options: { region?: KimiRegion; provider?: string } = {},
 ): Promise<never> {
+  if (options.provider === 'google-ai-plan' || options.provider === 'google-pro' || options.provider === 'google-ultra') {
+    return runGoogleAIPlanLoginFlow();
+  }
   if (options.provider === 'antigravity' || options.provider === 'google-antigravity') {
     return runAntigravitySyncFlow();
   }
@@ -135,18 +138,18 @@ export async function runLoginFlow(
         try {
           openUrl(url);
         } catch {
-          // Best effort only: the manual fallback has already been printed.
+          process.stderr.write(t('tui.statusMessages.loginBrowserOpenFailed') + '\n');
         }
       },
     });
     let profile: ManagedAccountProfile | undefined;
     if (typeof harness.auth.getAccountProfile === 'function') {
-      try {
-        const profileRes = await harness.auth.getAccountProfile(result.providerName);
-        if (profileRes.kind === 'ok') {
-          profile = profileRes.profile;
-        }
-      } catch {}
+      const profileRes = await harness.auth
+        .getAccountProfile(result.providerName)
+        .catch(() => null);
+      if (profileRes?.kind === 'ok') {
+        profile = profileRes.profile;
+      }
     }
     const loginLabel = formatManagedLoginSuccessLabel(
       profile,
@@ -198,7 +201,7 @@ export async function runGoogleLoginFlow(): Promise<never> {
         try {
           openUrl(data.authUrl);
         } catch {
-          // Best effort
+          process.stderr.write(t('tui.statusMessages.loginBrowserOpenFailed') + '\n');
         }
       },
     });
@@ -221,6 +224,71 @@ export async function runGoogleLoginFlow(): Promise<never> {
     process.stderr.write(
       t('tui.statusMessages.loginGoogleSuccess', {
         provider: result.providerName,
+        model: applied.defaultModel,
+      }) + '\n',
+    );
+    process.exit(0);
+  } catch (error) {
+    if (controller.signal.aborted) {
+      process.stderr.write(t('tui.statusMessages.loginCancelledMsg') + '\n');
+    } else {
+      const message = error instanceof Error ? error.message : String(error);
+      process.stderr.write(t('tui.statusMessages.googleLoginFailedMsg', { message }) + '\n');
+    }
+    process.exit(1);
+  }
+}
+
+export async function runGoogleAIPlanLoginFlow(): Promise<never> {
+  const [
+    { GoogleAIPlanOAuthManager, applyGoogleAIPlanConfig, GOOGLE_AI_PLAN_DEFAULT_MODEL_ID },
+    createCliHarness,
+  ] = await Promise.all([loadOAuth(), loadHarness()]);
+  const manager = new GoogleAIPlanOAuthManager();
+  const harness = createCliHarness({ uiMode: 'cli' });
+  const controller = new AbortController();
+  process.once('SIGINT', () => {
+    controller.abort();
+  });
+
+  try {
+    await manager.startLoginFlow({
+      signal: controller.signal,
+      onAuthUrl: (url) => {
+        process.stderr.write(
+          [
+            '',
+            t('tui.statusMessages.loginGoogleOpeningBrowser', { url }),
+            t('tui.statusMessages.loginGooglePasteUrl'),
+            t('tui.statusMessages.loginWaiting'),
+            '',
+          ].join('\n'),
+        );
+        try {
+          openUrl(url);
+        } catch {
+          process.stderr.write(t('tui.statusMessages.loginBrowserOpenFailed') + '\n');
+        }
+      },
+    });
+
+    const config = await harness.getConfig();
+    const applied = applyGoogleAIPlanConfig(config as ManagedKimiConfigShape, {
+      selectedModel: GOOGLE_AI_PLAN_DEFAULT_MODEL_ID,
+      thinking: true,
+      effort: 'high',
+    });
+
+    await harness.setConfig({
+      providers: config.providers,
+      models: config.models,
+      defaultModel: config.defaultModel,
+      thinking: config.thinking,
+    });
+
+    process.stderr.write(
+      t('tui.statusMessages.loginGoogleSuccess', {
+        provider: 'google-ai-plan',
         model: applied.defaultModel,
       }) + '\n',
     );

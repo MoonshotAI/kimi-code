@@ -67,6 +67,8 @@ export interface DialogHost {
   applyStartupPermissionAndPlanToAppState(): void;
   showResumeOtherWorkDirHint(session: SessionRow): Promise<void>;
   deleteSessionFromPicker(session: SessionRow): Promise<void>;
+  /** Archive or restore a session from the picker; hosts without it hide Ctrl+E. */
+  archiveSessionFromPicker?(session: SessionRow, archived: boolean): Promise<void>;
   showError(message: string): void;
   patchLivePane(patch: Partial<LivePaneState>): void;
   toggleToolOutputExpansion(): void;
@@ -294,6 +296,7 @@ export class DialogHostController {
       currentSessionId: this.host.state.appState.sessionId,
       scope: pickerScope,
       showTabs: this.host.state.appState.isGitRepo === true,
+      archivedEnabled: this.host.archiveSessionFromPicker !== undefined,
       layout:
         this.host.state.dockContainer === undefined
           ? undefined
@@ -334,6 +337,10 @@ export class DialogHostController {
         this.host.state.ui.requestRender();
       },
       onDeleteRequest: (session: SessionRow) => this.host.deleteSessionFromPicker(session),
+      onArchiveRequest: (session: SessionRow, archived: boolean) =>
+        this.host.archiveSessionFromPicker === undefined
+          ? Promise.resolve()
+          : this.host.archiveSessionFromPicker(session, archived),
     });
     this.sessionPickerComponent = picker;
     this.mountEditorReplacement(picker);

@@ -178,6 +178,7 @@ import {
 import { PromptPredictionController } from './controllers/prompt-prediction';
 import { ProgramStatusController } from './controllers/program-status';
 import { PromptOptimizerController } from './controllers/prompt-optimizer';
+import { DraftReviewActivityController } from './controllers/draft-review-activity';
 import { PromptOptimizerActivityController } from './controllers/prompt-optimizer-activity';
 import { SessionEventHandler } from './controllers/session-event-handler';
 import {
@@ -331,6 +332,8 @@ export interface KimiTUIStartupInput {
   readonly programResumeToken?: string;
   /** Replaces the survey controller's injected dependencies (an embedder, a test harness). */
   readonly surveyDeps?: SurveyControllerDeps;
+  /** Best-effort hook invoked on emergency terminal exit (e.g. restoring stty -ixon). */
+  readonly onEmergencyExit?: () => void;
 }
 
 type EffectiveActivityPaneMode = ActivityPaneMode | 'idle' | 'session';
@@ -488,6 +491,7 @@ export class KimiTUI {
   readonly messageDispatch: MessageDispatchController;
   promptOptimizer!: PromptOptimizerController;
   promptOptimizerActivity!: PromptOptimizerActivityController;
+  draftReviewActivity!: DraftReviewActivityController;
   private transcriptRenderer!: TranscriptRendererController;
 
   readonly harness: KimiHarness;
@@ -538,10 +542,13 @@ export class KimiTUI {
   private uninstallRainbowDance: () => void;
   private signalCleanupHandlers: Array<() => void> = [];
   private isShuttingDown = false;
+  private exitInvoked = false;
+  private forceExitListenerCleanup: (() => void) | undefined;
   private backgroundRefreshPromise: Promise<void> | undefined;
   private readonly migrationPlan: MigrationPlan | null;
   private readonly migrateOnly: boolean;
   private readonly telemetryDisabled: boolean;
+  private readonly onEmergencyExitHandler: (() => void) | undefined;
   private startupNotice: string | undefined;
   private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
   private resolvedStartupAdditionalDirs?: readonly string[];
@@ -669,6 +676,7 @@ export class KimiTUI {
     this.migrationPlan = startupInput.migrationPlan ?? null;
     this.migrateOnly = startupInput.migrateOnly ?? false;
     this.telemetryDisabled = startupInput.telemetryDisabled ?? false;
+    this.onEmergencyExitHandler = startupInput.onEmergencyExit;
     this.startupNotice = startupInput.startupNotice;
     this.state = createTUIState(tuiOptions);
     this.state.statsRegion.setSegmentsProvider(() => this.sessionStatSegments());
@@ -746,6 +754,7 @@ export class KimiTUI {
       this.questionController,
     );
     this.promptOptimizerActivity = new PromptOptimizerActivityController(this);
+    this.draftReviewActivity = new DraftReviewActivityController(this);
     this.promptOptimizer = new PromptOptimizerController(this);
     this.transcriptRenderer = new TranscriptRendererController(this, this.imageStore, this.staging);
     this.tasksBrowserController = new TasksBrowserController(this);
@@ -1654,6 +1663,7 @@ export class KimiTUI {
       this.forceExitDuringShutdown();
       return { consume: true };
     });
+    this.forceExitListenerCleanup = removeForceExitListener;
     // Give the startup provider-model refresh a brief chance to finish before
     // the harness closes (and the process exits): its config writes are each
     // atomic, so draining can only ever leave a complete file behind. Bounded
@@ -1723,7 +1733,8 @@ export class KimiTUI {
       await this.harness.close();
     } finally {
       this.state.footer.setTransientHint(null);
-      removeForceExitListener();
+      this.forceExitListenerCleanup?.();
+      this.forceExitListenerCleanup = undefined;
       this.sessionEventHandler.stopAllMcpServerStatusSpinners();
       this.sessionEventHandler.clearStepRetryAttemptTimer();
       this.uninstallRainbowDance();
@@ -1738,6 +1749,12 @@ export class KimiTUI {
         // best effort terminal restore.
       }
     }
+    await this.invokeOnExitOnce(exitCode);
+  }
+
+  private async invokeOnExitOnce(exitCode?: number): Promise<void> {
+    if (this.exitInvoked) return;
+    this.exitInvoked = true;
     if (this.onExit) {
       await this.onExit(exitCode);
     }
@@ -1753,6 +1770,8 @@ export class KimiTUI {
   // teardown — alternate screen, mouse reporting, autowrap — and the CLI's
   // stty restore via onExit, instead of the bare emergency sequences.
   private forceExitDuringShutdown(): void {
+    this.forceExitListenerCleanup?.();
+    this.forceExitListenerCleanup = undefined;
     this.state.footer.setTransientHint(null);
     this.programResume.clearForExit({ force: true });
     try {
@@ -1761,8 +1780,9 @@ export class KimiTUI {
       restoreTerminalModes();
     }
     if (this.onExit) {
-      void this.onExit(130);
-    } else {
+      void this.invokeOnExitOnce(130);
+    } else if (!this.exitInvoked) {
+      this.exitInvoked = true;
       process.exit(130);
     }
   }
@@ -1842,6 +1862,12 @@ export class KimiTUI {
     // have thrown (SIGTERM cleanup failure), so recover raw mode / cursor /
     // bracketed paste before exiting instead of leaving the user's shell broken.
     restoreTerminalModes();
+    try {
+      this.onEmergencyExitHandler?.();
+    } catch (error) {
+      // best effort stty/host cleanup
+      void error;
+    }
     process.exit(exitCode);
   }
 
@@ -4340,18 +4366,25 @@ export class KimiTUI {
         : this.state.appState.projectRoot;
     if (requestToken !== this.dialogController.sessionPickerRequestToken) return undefined;
     const query =
-      scope === 'project'
+      scope === 'archived'
         ? {
-            workDir: projectQueryDir,
-            scope: 'project' as const,
+            includeArchived: true,
+            archivedOnly: true,
             limit: SESSION_LIST_PAGE_SIZE,
             ...(before === undefined ? {} : { before }),
           }
-        : {
-            workDir: scope === 'all' ? undefined : this.state.appState.workDir,
-            limit: SESSION_LIST_PAGE_SIZE,
-            ...(before === undefined ? {} : { before }),
-          };
+        : scope === 'project'
+          ? {
+              workDir: projectQueryDir,
+              scope: 'project' as const,
+              limit: SESSION_LIST_PAGE_SIZE,
+              ...(before === undefined ? {} : { before }),
+            }
+          : {
+              workDir: scope === 'all' ? undefined : this.state.appState.workDir,
+              limit: SESSION_LIST_PAGE_SIZE,
+              ...(before === undefined ? {} : { before }),
+            };
     const page = await this.harness.listSessionsPage(query);
     if (requestToken !== this.dialogController.sessionPickerRequestToken) return undefined;
     const locations = await sessionLocationTags(this.harness, page.items, {
@@ -5491,8 +5524,13 @@ export class KimiTUI {
   }
 
   toggleToolOutputExpansion(): void {
-    // While a rewrite is running its own row is the thing the user is watching,
-    // so Ctrl+O unfolds that instead of reaching past it to the transcript.
+    // While a helper run is active its own row is the thing the user is
+    // watching, so Ctrl+O unfolds that instead of reaching past it to the
+    // transcript. The draft review outlives the optimizer, so it goes first.
+    if (this.draftReviewActivity.toggleExpanded()) {
+      this.track('shortcut_expand_draft_review');
+      return;
+    }
     if (this.promptOptimizerActivity.toggleExpanded()) {
       this.track('shortcut_expand_prompt_optimizer');
       return;
@@ -5969,6 +6007,35 @@ export class KimiTUI {
           sessionId: session.id,
           error: formatErrorMessage(error),
         }),
+      );
+    }
+  }
+
+  async archiveSessionFromPicker(session: SessionRow, archived: boolean): Promise<void> {
+    if (archived && session.id === this.state.appState.sessionId) {
+      this.showError(t('tui.dialogs.sessionPicker.archiveCurrent'));
+      return;
+    }
+    this.dialogController.invalidateSessionPickerRequests();
+    try {
+      await this.harness.setSessionArchived(session.id, archived);
+      this.state.sessions = this.state.sessions.filter((row) => row.id !== session.id);
+      const requestToken = this.dialogController.sessionPickerRequestToken;
+      await this.fetchSessions(this.state.sessionsScope);
+      if (requestToken !== this.dialogController.sessionPickerRequestToken) return;
+      if (this.state.activeDialog !== 'session-picker') return;
+      this.dialogController.remountSessionPicker();
+      this.showStatus(
+        t(
+          archived
+            ? 'tui.dialogs.sessionPicker.archiveDone'
+            : 'tui.dialogs.sessionPicker.restoreDone',
+          { sessionId: session.id },
+        ),
+      );
+    } catch (error) {
+      this.showError(
+        formatErrorMessage(error),
       );
     }
   }

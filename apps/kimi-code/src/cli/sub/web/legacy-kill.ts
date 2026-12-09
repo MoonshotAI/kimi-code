@@ -43,13 +43,6 @@ const KILL_GRACE_MS = 2000;
 /** Poll cadence while waiting for the pid to exit. */
 const POLL_INTERVAL_MS = 100;
 
-/**
- * The first release whose servers run in the foreground (`kimi web`) and
- * register under `server/instances/`. Servers from older builds are the only
- * ones this command can — and should — kill.
- */
-export const LEGACY_SERVER_MAX_VERSION = '0.28.0';
-
 /** Deprecation notice printed on every legacy kill run. */
 export function deprecatedKillNotice(): string {
   return t('tui.statusMessages.deprecatedKillNotice', {

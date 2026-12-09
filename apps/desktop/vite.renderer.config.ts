@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
@@ -23,8 +25,10 @@ function resolveCoreRef(): string {
   }
 }
 
-const iconsDir = fileURLToPath(
-  new URL('./src/icons/kimi', import.meta.resolve('@moonshot-ai/app-client/package.json')),
+const requireFromConfig = createRequire(import.meta.url);
+const iconsDir = resolve(
+  dirname(requireFromConfig.resolve('@moonshot-ai/app-client/package.json')),
+  'src/icons/kimi',
 );
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8')) as {

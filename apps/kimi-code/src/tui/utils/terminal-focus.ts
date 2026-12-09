@@ -56,20 +56,3 @@ export function handleTerminalFocusInput(
 export function isSettlingClick(since: number, now = Date.now()): boolean {
   return now - since < CLICK_GUARD_MS;
 }
-
-/**
- * Whether a *confirming keystroke* lands too soon after a prompt appeared.
- *
- * Same window, different hazard. A click fired at whatever was on screen a
- * moment ago cannot reach past `isSettlingClick`. A keystroke is worse: the user
- * was already typing, so the Enter that submits a chat message arrives in the
- * same instant the prompt takes the keyboard and approves on their behalf. That
- * is how an `rm -rf` gets confirmed by someone who never looked at it.
- *
- * Only keys that *commit* an answer consult this. Navigation stays live, so the
- * guard can never make a prompt feel stuck — the user presses Enter again and it
- * goes through.
- */
-export function isSettlingKey(since: number, now = Date.now()): boolean {
-  return now - since < CLICK_GUARD_MS;
-}

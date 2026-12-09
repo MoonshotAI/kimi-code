@@ -36,10 +36,11 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useAppearance, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { useActivityRunFolding, useCacheHintPreference, useExternalSessionSync, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
+import { useWindowMode } from '../../composables/useWindowMode';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
@@ -73,6 +74,7 @@ const { turnFolding, setTurnFolding } = useTurnFolding();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
+const { cacheHintEnabled, setCacheHintEnabled } = useCacheHintPreference();
 const { runningSendMode, setRunningSendMode } = useRunningSendMode();
 const { externalSessionSyncEnabled, setExternalSessionSyncEnabled } = useExternalSessionSync();
 const { terminalScreenReader, setTerminalScreenReader } = useTerminalScreenReader();
@@ -935,6 +937,7 @@ watch(activeTab, () => {
 
 const client = useKimiWebClient();
 const { mermaidEnabled, setMermaidEnabled } = useAppearance();
+const { mode: windowMode, setMode: setWindowMode } = useWindowMode();
 const githubToken = ref('');
 const githubSaving = ref(false);
 
@@ -1113,6 +1116,20 @@ defineExpose({ confirmDiscard });
                   { value: 'system', label: t('theme.system') },
                 ]"
                 @update:model-value="onColorScheme($event as ColorScheme)"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.windowMode') }}
+                <span class="hint">{{ t('settings.windowModeHint') }}</span>
+              </span>
+              <SegmentedControl
+                :model-value="windowMode"
+                :options="[
+                  { value: 'windowed', label: t('settings.windowModeWindowed') },
+                  { value: 'fullscreen', label: t('settings.windowModeFullscreen') },
+                ]"
+                @update:model-value="setWindowMode($event as 'windowed' | 'fullscreen')"
               />
             </div>
             <div class="row">
@@ -1585,6 +1602,17 @@ defineExpose({ confirmDiscard });
                 :model-value="inlineSlashTrigger"
                 :label="t('settings.inlineSlashTrigger')"
                 @update:model-value="setInlineSlashTrigger"
+              />
+            </div>
+            <div class="row">
+              <span class="rlabel">
+                {{ t('settings.cacheHint') }}
+                <span class="hint">{{ t('settings.cacheHintHint') }}</span>
+              </span>
+              <Switch
+                :model-value="cacheHintEnabled"
+                :label="t('settings.cacheHint')"
+                @update:model-value="setCacheHintEnabled"
               />
             </div>
             </div>

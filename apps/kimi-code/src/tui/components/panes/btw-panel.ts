@@ -29,12 +29,23 @@ const MIN_COLLAPSED_PANEL_LINES = 3;
 
 const paintBorder = (text: string): string => currentTheme.fg('border', text);
 
+interface BtwTurnRenderCache {
+  readonly width: number;
+  readonly palette: ColorPalette;
+  readonly phase: BtwPanelPhase;
+  readonly answerLength: number;
+  readonly thinkingLength: number;
+  readonly error: string | undefined;
+  readonly lines: readonly string[];
+}
+
 interface BtwTurn {
   readonly prompt: string;
   answer: string;
   thinking: string;
   error?: string | undefined;
   phase: BtwPanelPhase;
+  renderCache?: BtwTurnRenderCache;
 }
 
 interface BtwBodyRender {
@@ -179,6 +190,9 @@ export class BtwPanelComponent extends VStack {
 
   override invalidate(): void {
     this.turnLinesCache = undefined;
+    for (const turn of this.turns) {
+      turn.renderCache = undefined;
+    }
     super.invalidate();
   }
 
@@ -340,10 +354,11 @@ export class BtwPanelComponent extends VStack {
   }
 
   private collectTurnLines(width: number): string[] {
+    const palette = currentTheme.palette;
     const lines: string[] = [];
     for (const [index, turn] of this.turns.entries()) {
       if (index > 0) lines.push('');
-      lines.push(...this.renderTurn(turn, width));
+      lines.push(...this.renderTurn(turn, width, palette));
     }
     if (this.turns.length === 0) {
       lines.push(currentTheme.fg('textDim', t('tui.dialogs.btwPanel.readyForSideQuestion')));
@@ -394,7 +409,19 @@ export class BtwPanelComponent extends VStack {
     return Math.max(1, maxPanelLines - 1);
   }
 
-  private renderTurn(turn: BtwTurn, width: number): string[] {
+  private renderTurn(turn: BtwTurn, width: number, palette: ColorPalette): readonly string[] {
+    const cached = turn.renderCache;
+    if (
+      cached !== undefined &&
+      cached.width === width &&
+      cached.palette === palette &&
+      cached.phase === turn.phase &&
+      cached.answerLength === turn.answer.length &&
+      cached.thinkingLength === turn.thinking.length &&
+      cached.error === turn.error
+    ) {
+      return cached.lines;
+    }
     const prompt = currentTheme.fg(
       'accent',
       `${t('tui.dialogs.btwPanel.questionPrefix')}${turn.prompt}`,
@@ -424,6 +451,15 @@ export class BtwPanelComponent extends VStack {
       const error = currentTheme.fg('error', turn.error);
       lines.push(...new Text(error, 0, 0).render(width));
     }
+    turn.renderCache = {
+      width,
+      palette,
+      phase: turn.phase,
+      answerLength: turn.answer.length,
+      thinkingLength: turn.thinking.length,
+      error: turn.error,
+      lines,
+    };
     return lines;
   }
 

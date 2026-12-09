@@ -120,6 +120,6 @@
     "@mariozechner/clipboard": "^0.3.9"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.4.5"
   }
 }

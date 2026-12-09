@@ -52,12 +52,17 @@ describe('bounded text scanning', () => {
     expect(markdownRenderPlan('```ts\na\n\n```').codeChars).toBe(2);
     expect([...codeFences('```diff\nx\n~~~')]).toEqual([]);
     expect([...codeFences('```\n```')][0]?.contentEnd).toBe(4);
+    expect([...codeFences('plain prose without fences\nsecond line')]).toEqual([]);
   });
 
   it.each(['!['.repeat(100_000), '![x](' + 'a'.repeat(200_000), '<img '.repeat(40_000)])('handles incomplete images (%#)', (text) => {
     const started = performance.now();
     expect(imageSources(text)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it('fast-returns empty for prose without image syntax', () => {
+    expect(imageSources('plain text with [link](https://example.com) and <div>html</div>')).toEqual([]);
   });
 
   it('rewrites only the image source spans and retains titles and attributes', () => {

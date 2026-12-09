@@ -11,6 +11,7 @@ import {
   type SuperAgentPolicyRow,
   type SuperAgentPolicySourceRow,
   type SuperAgentSourceRow,
+  type SuperAgentSpaceRow,
   type SuperAgentStatusRow,
   type SuperAgentTab,
   type SuperAgentTicketRow,
@@ -76,6 +77,7 @@ export interface SuperAgentTicketWire {
   readonly id: string;
   readonly title: string;
   readonly scope?: string;
+  readonly space_id?: string;
   readonly stage: string;
   readonly action?: string;
   readonly attention?: {
@@ -92,6 +94,17 @@ export interface SuperAgentTicketWire {
   readonly pull_request?: { readonly repo: string; readonly number: number };
   readonly delivery_error?: string;
   readonly ended?: { readonly at: number; readonly outcome: string; readonly reason: string };
+}
+
+export interface SuperAgentSpaceWire {
+  readonly id: string;
+  readonly name: string;
+  readonly goal?: string;
+  readonly projects?: readonly string[];
+  readonly context?: string;
+  readonly context_revision?: string;
+  readonly open: number;
+  readonly ended: number;
 }
 
 export interface SuperAgentSourceWire {
@@ -203,6 +216,7 @@ export interface SuperAgentClient {
   readonly origin: string;
   status(): Promise<SuperAgentStatusWire>;
   listTickets(filter?: SuperAgentTicketFilter): Promise<readonly SuperAgentTicketWire[]>;
+  listSpaces(): Promise<readonly SuperAgentSpaceWire[]>;
   ticket(ticketId: string): Promise<SuperAgentTicketWire>;
   listSources(): Promise<readonly SuperAgentSourceWire[]>;
   pollSource(sourceId: string): Promise<SuperAgentPollSummaryWire>;
@@ -391,6 +405,8 @@ export async function createSuperAgentClient(
           }),
         )
       ).tickets,
+    listSpaces: async () =>
+      (await request<{ spaces: SuperAgentSpaceWire[] }>('GET', '/spaces')).spaces,
     ticket: async (ticketId) =>
       (
         await request<{ ticket: SuperAgentTicketWire }>(
@@ -484,12 +500,22 @@ function statusDetail(status: SuperAgentStatusWire): string {
   return lines.join('\n');
 }
 
-function ticketLine(ticket: SuperAgentTicketWire): string {
+function ticketLine(ticket: SuperAgentTicketWire, spaceName?: string): string {
   const stage = ticket.action === undefined ? ticket.stage : `${ticket.stage}/${ticket.action}`;
-  return t('tui.superagent.ticketLine', {
+  const line = t('tui.superagent.ticketLine', {
     stage,
     title: ticket.title,
     id: ticket.id,
+  });
+  return spaceName === undefined ? line : `[${spaceName}] ${line}`;
+}
+
+function spaceLine(space: SuperAgentSpaceWire): string {
+  return t('tui.superagent.spaceLine', {
+    name: space.name,
+    id: space.id,
+    open: space.open,
+    goal: space.goal === undefined ? '' : ` · ${space.goal}`,
   });
 }
 
@@ -498,6 +524,9 @@ function ticketDetail(ticket: SuperAgentTicketWire): string {
   const lines = [t('tui.superagent.ticketDetailStage', { stage })];
   if (ticket.scope !== undefined) {
     lines.push(t('tui.superagent.ticketDetailScope', { scope: ticket.scope }));
+  }
+  if (ticket.space_id !== undefined) {
+    lines.push(t('tui.superagent.ticketDetailSpace', { id: ticket.space_id }));
   }
   if (ticket.mandate !== undefined) {
     lines.push(
@@ -645,6 +674,21 @@ function ticketRow(ticket: SuperAgentTicketWire): SuperAgentTicketRow {
   };
 }
 
+function spaceRow(space: SuperAgentSpaceWire): SuperAgentSpaceRow {
+  return {
+    id: space.id,
+    name: space.name,
+    ...(space.goal === undefined ? {} : { goal: space.goal }),
+    ...(space.projects === undefined ? {} : { projects: space.projects }),
+    ...(space.context === undefined ? {} : { context: space.context }),
+    ...(space.context_revision === undefined
+      ? {}
+      : { contextRevision: space.context_revision }),
+    open: space.open,
+    ended: space.ended,
+  };
+}
+
 function sourceRow(source: SuperAgentSourceWire): SuperAgentSourceRow {
   return {
     id: source.id,
@@ -761,6 +805,7 @@ function rulesWithChange(
 interface PanelData {
   readonly status: SuperAgentStatusWire;
   readonly tickets: readonly SuperAgentTicketWire[];
+  readonly spaces: readonly SuperAgentSpaceWire[];
   readonly sources: readonly SuperAgentSourceWire[];
   readonly health: SuperAgentHealthWire;
   readonly policy: SuperAgentPolicyWire;
@@ -768,15 +813,16 @@ interface PanelData {
 }
 
 async function loadPanelData(client: SuperAgentClient): Promise<PanelData> {
-  const [status, tickets, sources, health, policy, evaluations] = await Promise.all([
+  const [status, tickets, spaces, sources, health, policy, evaluations] = await Promise.all([
     client.status(),
     client.listTickets(),
+    client.listSpaces(),
     client.listSources(),
     client.health(),
     client.policy(),
     client.listEvaluations({ decision: 'would_accept', limit: 20 }),
   ]);
-  return { status, tickets, sources, health, policy, evaluations };
+  return { status, tickets, spaces, sources, health, policy, evaluations };
 }
 
 export async function openSuperAgentPanel(
@@ -792,6 +838,7 @@ export async function openSuperAgentPanel(
     height: host.state.terminal.rows,
     status: statusRow(data.status),
     tickets: data.tickets.map(ticketRow),
+    spaces: data.spaces.map(spaceRow),
     sources: data.sources.map(sourceRow),
     health: data.health.entries.map(healthRow),
     policy: policyRow(data.policy),
@@ -1003,6 +1050,7 @@ export async function handleSuperagentCommand(
     sub !== 'panel' &&
     sub !== 'policy' &&
     sub !== 'sources' &&
+    sub !== 'spaces' &&
     sub !== 'tickets' &&
     sub !== 'ticket' &&
     sub !== 'poll'
@@ -1035,12 +1083,34 @@ export async function handleSuperagentCommand(
       return;
     }
     if (sub === 'tickets') {
-      const tickets = await client.listTickets();
+      const [tickets, spaces] = await Promise.all([
+        client.listTickets(),
+        client.listSpaces(),
+      ]);
       if (tickets.length === 0) {
         host.showStatus(t('tui.superagent.noTickets'));
         return;
       }
-      host.showNotice(t('tui.superagent.ticketsTitle'), tickets.map(ticketLine).join('\n'));
+      const spaceNames = new Map(spaces.map((space) => [space.id, space.name]));
+      host.showNotice(
+        t('tui.superagent.ticketsTitle'),
+        tickets
+          .map((ticket) => {
+            const spaceName =
+              ticket.space_id === undefined ? undefined : spaceNames.get(ticket.space_id);
+            return ticketLine(ticket, spaceName);
+          })
+          .join('\n'),
+      );
+      return;
+    }
+    if (sub === 'spaces') {
+      const spaces = await client.listSpaces();
+      if (spaces.length === 0) {
+        host.showStatus(t('tui.superagent.noSpaces'));
+        return;
+      }
+      host.showNotice(t('tui.superagent.spacesTitle'), spaces.map(spaceLine).join('\n'));
       return;
     }
     if (sub === 'sources') {

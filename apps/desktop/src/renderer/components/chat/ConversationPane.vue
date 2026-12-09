@@ -6,7 +6,7 @@ import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, 
 import type { QuestionResponse } from '../../api/types';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
 import { useSidebarTabs } from '@moonshot-ai/app-core';
-import { ChatPane } from '@moonshot-ai/app-components';
+import { CacheHintDialog, ChatPane } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
@@ -43,7 +43,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moons
 import { track } from '../../lib/track';
 import { useComposerAutoFocus, useEscInterrupt, useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
+import { sessionsStore, workspacesStore, sessionRuntimeStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -51,6 +51,7 @@ import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 import { turnHasOutput, turnTocTitle } from '@moonshot-ai/app-components';
 import type { TurnFileChange } from '@moonshot-ai/app-components';
+import { useCacheHint, type CacheHintPayload } from '../../composables/useCacheHint';
 
 const { t } = useI18n();
 
@@ -159,6 +160,82 @@ const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
 const recentSessions = computed(() => client.recentSessionsForWorkspace(client.activeWorkspaceId.value));
+
+function activeSessionRecord() {
+  return sessionsStore().sessions.find((session) => session.id === props.sessionId);
+}
+
+function lastTurnUpdatedAt(): string | undefined {
+  for (let index = turns.value.length - 1; index >= 0; index -= 1) {
+    const turn = turns.value[index];
+    const at = turn?.endedAt ?? turn?.createdAt;
+    if (at !== undefined) return at;
+  }
+  return activeSessionRecord()?.updatedAt;
+}
+
+const {
+  open: cacheHintOpen,
+  idleSeconds: cacheHintIdleSeconds,
+  totalTokens: cacheHintTotalTokens,
+  resetBaseline: resetCacheHintBaseline,
+  noteActivity: noteCacheHintActivity,
+  maybeShowOnResume: maybeShowCacheHintOnResume,
+  maybeInterceptSubmit: maybeInterceptCacheHintSubmit,
+  onSelect: onCacheHintSelect,
+  onClose: onCacheHintClose,
+} = useCacheHint({
+  sessionId: () => props.sessionId,
+  sessionLoading: () => sessionLoading.value,
+  working: () => props.working,
+  contextTokens: () => activeSessionRecord()?.usage.contextTokens,
+  modelId: () => {
+    const raw = client.status.value.modelId;
+    return client.models.value.find((model) => model.id === raw || model.model === raw)?.model ?? raw ?? undefined;
+  },
+  activeWorkspaceId: () => client.activeWorkspaceId.value ?? undefined,
+  updatedAt: () => lastTurnUpdatedAt(),
+  submit: (payload) => submitComposerPayload(payload),
+  clearComposer: () => clearComposerAfterDispatch(),
+  compact: () => Promise.resolve(client.compact()),
+  startSessionAndSend: async (workspaceId, payload) => {
+    const result = await client.startSessionAndSendPrompt(
+      workspaceId,
+      client.createPromptEnvelope({
+        text: payload.text,
+        attachments: payload.attachments,
+        skills: payload.skills,
+        snapshot: payload.snapshot,
+      }),
+    );
+    return result.sessionId !== null && !result.promptRejected;
+  },
+  openNewSessionDraft: (workspaceId) => client.openWorkspaceDraft(workspaceId),
+  notify: (input) => client.notify(input),
+});
+
+watch(
+  () => props.sessionId,
+  () => {
+    resetCacheHintBaseline(lastTurnUpdatedAt());
+  },
+  { immediate: true },
+);
+
+watch(
+  [() => props.sessionId, sessionLoading, () => props.working],
+  () => {
+    if (!sessionLoading.value && !props.working) void maybeShowCacheHintOnResume();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => props.working,
+  (working, previous) => {
+    if (previous === true && working === false) noteCacheHintActivity();
+  },
+);
 
 const {
   trustDenied,
@@ -626,9 +703,18 @@ function bindChatDock(el: RefArg): void {
   bindDock(node);
 }
 
-function handleComposerSubmit(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; editText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[]; forceQueue?: boolean }): void {
+function submitComposerPayload(payload: CacheHintPayload): void {
   followAfterUserAction();
   emit('submit', payload);
+}
+
+async function deliverComposerSubmit(payload: CacheHintPayload): Promise<void> {
+  if (await maybeInterceptCacheHintSubmit(payload)) return;
+  submitComposerPayload(payload);
+}
+
+function handleComposerSubmit(payload: CacheHintPayload): void {
+  void deliverComposerSubmit(payload);
 }
 
 function handleComposerSteer(payload: { text: string; attachments: PromptAttachment[]; restoreText?: string; restoreEntries?: AttachmentEntry[]; snapshot?: ComposerDocumentSnapshot; skills?: { name: string; path?: string }[] }): void {
@@ -1168,6 +1254,13 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :busy="trustBusy"
       @trust="onTrustWorkspace"
       @reject="onRejectTrust"
+    />
+    <CacheHintDialog
+      :open="cacheHintOpen"
+      :idle-seconds="cacheHintIdleSeconds"
+      :total-tokens="cacheHintTotalTokens"
+      @select="onCacheHintSelect"
+      @close="onCacheHintClose"
     />
 
     <!-- Transcript find bar (Cmd/Ctrl+F) — floats over the transcript's

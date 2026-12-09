@@ -22,6 +22,7 @@ export * from './bundledFonts';
 export * from './formatDuration';
 export * from './formatMessageTime';
 export * from './formatTokens';
+export * from './cacheHint';
 export * from './formatZonedDateTime';
 export * from './hostDisplay';
 export * from './isAbsoluteLocalPath';

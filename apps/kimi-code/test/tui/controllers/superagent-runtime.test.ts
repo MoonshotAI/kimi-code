@@ -217,6 +217,7 @@ function makeRestClient(): SuperAgentClient {
     origin: 'http://127.0.0.1:58627',
     status: () => Promise.reject(new Error('rest status not used')),
     listTickets: () => Promise.resolve([]),
+    listSpaces: () => Promise.resolve([]),
     ticket: () => Promise.reject(new Error('rest ticket not used')),
     listSources: () => Promise.resolve([]),
     pollSource: () => Promise.reject(new Error('rest poll not used')),

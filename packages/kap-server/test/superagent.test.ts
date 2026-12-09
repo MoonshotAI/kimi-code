@@ -7,6 +7,7 @@ import {
   type Scope,
   type SuperAgentServiceStatus,
   type SuperAgentSourceView,
+  type SuperAgentSpaceView,
   type SuperAgentStatus,
   type SuperAgentTicketView,
 } from '@moonshot-ai/agent-core-v2';
@@ -116,6 +117,22 @@ const sources: SuperAgentSourceView[] = [
   },
 ];
 
+const spaces: SuperAgentSpaceView[] = [
+  {
+    space: {
+      id: 'space_1',
+      name: 'Research',
+      goal: 'map the parser',
+      projects: ['packages/parser'],
+      context: 'use the RFCs',
+      contextRevision: 'c2',
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    counts: { open: 1, ended: 0 },
+  },
+];
+
 const evaluations = {
   'evaluation-1': {
     id: 'evaluation-1',
@@ -167,6 +184,9 @@ function makeService() {
     policies: [] as unknown[],
     policyResets: 0,
     starts: 0,
+    spaceCreates: [] as unknown[],
+    spaceUpdates: [] as [string, unknown][],
+    spaceContextWrites: [] as [string, string, string][],
   };
   const tickets = [reviewTicket, blockedTicket];
   const service = {
@@ -187,6 +207,32 @@ function makeService() {
     },
     ticket: (ticketId: string) => tickets.find((view) => view.ticket.id === ticketId),
     sources: () => sources,
+    spaces: () => spaces,
+    createSpace: (input: { name: string }) => {
+      calls.spaceCreates.push(input);
+      if (input.name === 'Duplicate') {
+        return Promise.resolve({ status: 'refused' as const, reason: 'duplicate' as const });
+      }
+      return Promise.resolve({ status: 'created' as const, space: spaces[0]!.space });
+    },
+    updateSpace: (spaceId: string, input: unknown) => {
+      calls.spaceUpdates.push([spaceId, input]);
+      if (spaceId === 'missing') {
+        return Promise.resolve({ status: 'refused' as const, reason: 'unknown' as const });
+      }
+      return Promise.resolve({ status: 'updated' as const, space: spaces[0]!.space });
+    },
+    writeSpaceContext: (spaceId: string, context: string, revision: string) => {
+      calls.spaceContextWrites.push([spaceId, context, revision]);
+      if (revision === 'stale') {
+        return Promise.resolve({ status: 'refused' as const, reason: 'revision' as const });
+      }
+      return Promise.resolve({
+        status: 'written' as const,
+        context,
+        revision: 'c3',
+      });
+    },
     health: () => ({
       ok: false,
       entries: [
@@ -509,6 +555,114 @@ describe('GET /api/v1/superagent/tickets', () => {
     });
     const body = envelope<null>(res);
     expect(body.code).toBe(40001);
+  });
+
+  it('passes the space filter through to the service', async () => {
+    const { service, calls } = makeService();
+    const app = await makeApp(service);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/superagent/tickets?space_id=space_1',
+    });
+    expect(res.statusCode).toBe(200);
+    expect(calls.filters).toEqual([{ spaceId: 'space_1' }]);
+  });
+});
+
+describe('GET /api/v1/superagent/spaces', () => {
+  it('maps spaces with their counts and context revision', async () => {
+    const { service } = makeService();
+    const app = await makeApp(service);
+    const res = await app.inject({ method: 'GET', url: '/api/v1/superagent/spaces' });
+    const body = envelope<{ spaces: Record<string, unknown>[] }>(res);
+    expect(body.code).toBe(0);
+    expect(body.data.spaces).toEqual([
+      {
+        space: {
+          id: 'space_1',
+          name: 'Research',
+          goal: 'map the parser',
+          projects: ['packages/parser'],
+          context: 'use the RFCs',
+          context_revision: 'c2',
+          created_at: 1,
+          updated_at: 2,
+        },
+        counts: { open: 1, ended: 0 },
+      },
+    ]);
+  });
+});
+
+describe('POST /api/v1/superagent/spaces', () => {
+  it('creates a space and returns it', async () => {
+    const { service, calls } = makeService();
+    const app = await makeApp(service);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/spaces',
+      payload: { name: 'Research' },
+    });
+    const body = envelope<{ space: Record<string, unknown> }>(res);
+    expect(body.code).toBe(0);
+    expect(calls.spaceCreates).toEqual([{ name: 'Research' }]);
+    expect(body.data.space).toMatchObject({ id: 'space_1', name: 'Research' });
+  });
+
+  it('maps a duplicate name to validation failed', async () => {
+    const { service } = makeService();
+    const app = await makeApp(service);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/spaces',
+      payload: { name: 'Duplicate' },
+    });
+    const body = envelope<null>(res);
+    expect(body.code).toBe(40001);
+  });
+});
+
+describe('PATCH /api/v1/superagent/spaces/{id}', () => {
+  it('updates a space and answers 40426 for an unknown one', async () => {
+    const { service, calls } = makeService();
+    const app = await makeApp(service);
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/superagent/spaces/space_1',
+      payload: { goal: 'new goal' },
+    });
+    expect(envelope(updated).code).toBe(0);
+    expect(calls.spaceUpdates).toEqual([['space_1', { goal: 'new goal' }]]);
+
+    const missing = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/superagent/spaces/missing',
+      payload: { goal: 'new goal' },
+    });
+    expect(envelope(missing).code).toBe(40426);
+  });
+});
+
+describe('POST /api/v1/superagent/spaces/{id}/context', () => {
+  it('writes the context and maps a stale revision to 40903', async () => {
+    const { service, calls } = makeService();
+    const app = await makeApp(service);
+    const written = await app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/spaces/space_1/context',
+      payload: { context: 'v2', revision: 'c2' },
+    });
+    const body = envelope<{ context: string; revision: string }>(written);
+    expect(body.code).toBe(0);
+    expect(body.data).toEqual({ context: 'v2', revision: 'c3' });
+    expect(calls.spaceContextWrites).toEqual([['space_1', 'v2', 'c2']]);
+
+    const stale = await app.inject({
+      method: 'POST',
+      url: '/api/v1/superagent/spaces/space_1/context',
+      payload: { context: 'v3', revision: 'stale' },
+    });
+    expect(envelope(stale).code).toBe(40903);
   });
 });
 

@@ -13,8 +13,6 @@ function truncate(value: string | undefined): string | undefined {
   return `${collapsed.slice(0, MAX_DETAIL_LENGTH - 1)}…`;
 }
 
-export type BackgroundTaskTranscriptPhase = 'started' | 'updated' | 'terminal';
-
 function phaseFromStatus(status: BackgroundTaskStatus): BackgroundAgentStatusPhase {
   switch (status) {
     case 'running':

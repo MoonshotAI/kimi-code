@@ -870,5 +870,3 @@ export function usePromptPipeline(rawState: ExtendedState, deps: PromptPipelineD
     reorderQueue,
   };
 }
-
-export type UsePromptPipeline = ReturnType<typeof usePromptPipeline>;

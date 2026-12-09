@@ -127,6 +127,7 @@ export type WindowBridge = {
   onShortcut: (cb: (accel: string) => void) => () => void;
   setOnboarded: () => void;
   isFullscreen: () => Promise<boolean>;
+  setFullscreen: (fullscreen: boolean) => void;
   onFullscreenChanged: (cb: (fullscreen: boolean) => void) => () => void;
   setTrayAttention: (attention: TrayAttention) => void;
   onTraySelectSession: (cb: (sessionId: string) => void) => () => void;
@@ -181,6 +182,9 @@ export const windowBridge: WindowBridge = {
   },
   setOnboarded: () => ipcRenderer.send('kimi:set-onboarded'),
   isFullscreen: () => ipcRenderer.invoke('kimi:is-fullscreen'),
+  setFullscreen: (fullscreen) => {
+    if (typeof fullscreen === 'boolean') ipcRenderer.send('kimi:set-fullscreen', fullscreen);
+  },
   onFullscreenChanged: (cb) => {
     const listener = (_event: unknown, flag: unknown) => cb(flag === true);
     ipcRenderer.on('kimi:fullscreen-changed', listener);

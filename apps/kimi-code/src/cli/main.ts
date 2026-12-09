@@ -18,10 +18,11 @@ import { isProxyConfigured, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/r
 import { installCrashHandlers, shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import { takeProgramResumeToken } from '@moonshot-ai/pi-tui/program-resume';
 
+import { createProgram } from './commands';
 import { t } from '#/i18n';
 import type { MigrateCommandOptions } from '#/migration/command';
 
-import { createProgram } from './commands';
+
 import { runExecServerCommand } from './exec-server';
 import { finalizeHeadlessRun } from './headless-exit';
 import type { CLIOptions } from './options';
@@ -104,7 +105,8 @@ export async function handleMainCommand(
 
   startupTrace('runShell:begin');
   const { runShell } = await import('./run-shell');
-  const warnings = startupWarnings.length > 0 ? startupWarnings : ensureNativeWorkersInstalled();
+  const warnings =
+    startupWarnings.length > 0 ? startupWarnings : ensureNativeWorkersInstalled();
   await runShell(validated.options, version, {
     startupWarnings: warnings,
     ...(programResumeToken === undefined ? {} : { programResumeToken }),

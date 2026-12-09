@@ -30,7 +30,7 @@ import { layoutTabStrip, type TabStripSpan } from '#/tui/utils/tab-strip';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 import { abbreviateHome } from '#/utils/paths';
 
-export type SessionsScope = 'cwd' | 'project' | 'all';
+export type SessionsScope = 'cwd' | 'project' | 'all' | 'archived';
 
 export interface SessionRow {
   readonly id: string;
@@ -40,6 +40,7 @@ export interface SessionRow {
   readonly project_work_dir?: string;
   readonly worktree?: string;
   readonly missing?: boolean;
+  readonly archived?: boolean;
   readonly updated_at: number;
   readonly metadata?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -49,6 +50,7 @@ const SESSION_TABS: readonly { readonly scope: SessionsScope; readonly labelKey:
   { scope: 'cwd', labelKey: 'tui.dialogs.sessionPicker.tabCwd' },
   { scope: 'project', labelKey: 'tui.dialogs.sessionPicker.tabProject' },
   { scope: 'all', labelKey: 'tui.dialogs.sessionPicker.tabAll' },
+  { scope: 'archived', labelKey: 'tui.dialogs.sessionPicker.tabArchived' },
 ];
 
 export function truncatePathLeft(path: string, maxWidth: number): string {
@@ -119,6 +121,8 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     currentSessionId: string;
     scope?: SessionsScope;
     showTabs?: boolean;
+    /** Show the tab strip even without tabs elsewhere (non-git workspaces still archive sessions). */
+    archivedEnabled?: boolean;
     layout?: DockLayout;
     initialSelectedSessionId?: string;
     pageSize?: number;
@@ -140,6 +144,8 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     onSearchDrain?: () => void;
     /** Fired after the user confirms deletion with `y`; the picker clears its delete state once the request settles. */
     onDeleteRequest?: (session: SessionRow) => Promise<void>;
+    /** Fired on Ctrl+E: archive outside the Archived scope, restore inside it. */
+    onArchiveRequest?: (session: SessionRow, archived: boolean) => Promise<void>;
     /** Wall clock used for the relative "updated" times; defaults to `Date.now`. */
     now?: () => number;
   }) {
@@ -150,6 +156,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     this.currentSessionId = opts.currentSessionId;
     this.scope = opts.scope ?? 'cwd';
     this.showTabs = opts.showTabs === true;
+    this.tabsVisible = this.showTabs || opts.archivedEnabled === true;
     this.onSelect = opts.onSelect;
     this.onCancel = opts.onCancel;
     this.onToggleScope = opts.onToggleScope;
@@ -174,6 +181,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     this.onCtrlC = opts.onCtrlC;
     this.onCtrlD = opts.onCtrlD;
     this.onDeleteRequest = opts.onDeleteRequest;
+    this.onArchiveRequest = opts.onArchiveRequest;
   }
 
   private readonly onCtrlC?: () => void;
@@ -181,6 +189,8 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   private readonly onLoadMore?: () => void;
   private readonly onSearchDrain?: () => void;
   private readonly onDeleteRequest?: (session: SessionRow) => Promise<void>;
+  private readonly onArchiveRequest?: (session: SessionRow, archived: boolean) => Promise<void>;
+  private readonly tabsVisible: boolean;
   private readonly now: () => number;
 
   /** Appends a freshly fetched page, keeping the cursor and active query. */
@@ -292,11 +302,11 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       this.onCtrlD?.();
       return;
     }
-    if (this.showTabs && matchesKey(data, Key.tab)) {
+    if (this.tabsVisible && matchesKey(data, Key.tab)) {
       this.cycleTab(1);
       return;
     }
-    if (this.showTabs && matchesKey(data, Key.shift('tab'))) {
+    if (this.tabsVisible && matchesKey(data, Key.shift('tab'))) {
       this.cycleTab(-1);
       return;
     }
@@ -309,6 +319,16 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       if (selected !== undefined && this.onDeleteRequest !== undefined) {
         this.deleteState = { session: selected, phase: 'confirm' };
         this.invalidate();
+      }
+      return;
+    }
+    if (matchesKey(data, Key.ctrl('e'))) {
+      const selected = this.list.selected();
+      if (selected !== undefined && this.onArchiveRequest !== undefined) {
+        const archived = this.scope !== 'archived';
+        void this.onArchiveRequest(selected, archived).catch((error: unknown) => {
+          void error;
+        });
       }
       return;
     }
@@ -428,7 +448,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     if (!this.focused) return focusOnUnfocusedMouse(event);
     if (part === 'head') {
       if (
-        !this.showTabs ||
+        !this.tabsVisible ||
         this.tabStripRow === undefined ||
         event.y !== this.tabStripRow
       ) {
@@ -477,6 +497,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   }
 
   private scopeTitle(): string {
+    if (this.scope === 'archived') return t('tui.dialogs.sessionPicker.titleArchived');
     if (this.scope === 'all') return t('tui.dialogs.sessionPicker.titleAll');
     if (this.scope === 'project') return t('tui.dialogs.sessionPicker.titleProject');
     return t('tui.dialogs.sessionPicker.titleCwd');
@@ -509,18 +530,18 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
     if (this.loading) {
       lines.push(currentTheme.boldFg('primary', truncateToWidth(title, width, ELLIPSIS)));
-      if (this.showTabs) this.pushTabStrip(lines, width);
+      if (this.tabsVisible) this.pushTabStrip(lines, width);
       return lines;
     }
 
     if (this.sessions.length === 0) {
       const hintParts = [
-        this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
+        this.tabsVisible ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
         scopeHint,
         t('tui.dialogs.modelSelector.hintCancel'),
       ].filter((item): item is string => item !== undefined);
       lines.push(currentTheme.boldFg('primary', truncateToWidth(title, width, ELLIPSIS)));
-      if (this.showTabs) this.pushTabStrip(lines, width);
+      if (this.tabsVisible) this.pushTabStrip(lines, width);
       lines.push(
         currentTheme.fg('textMuted', truncateToWidth(hintParts.join(' · '), width, ELLIPSIS)),
       );
@@ -536,15 +557,22 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const hintParts = [
       ...(view.query.length > 0 ? [t('tui.dialogs.modelSelector.hintBackspace')] : []),
       t('tui.dialogs.modelSelector.hintNavigate'),
-      this.showTabs ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
+      this.tabsVisible ? t('tui.dialogs.sessionPicker.hintTab') : undefined,
       scopeHint,
       ...(this.onDeleteRequest !== undefined ? [t('tui.dialogs.sessionPicker.hintDelete')] : []),
+      ...(this.onArchiveRequest === undefined
+        ? []
+        : [
+            this.scope === 'archived'
+              ? t('tui.dialogs.sessionPicker.hintRestore')
+              : t('tui.dialogs.sessionPicker.hintArchive'),
+          ]),
       t('tui.dialogs.modelSelector.hintSelect'),
       t('tui.dialogs.modelSelector.hintCancel'),
     ].filter((item): item is string => item !== undefined);
 
     lines.push(currentTheme.boldFg('primary', title) + titleSuffix);
-    if (this.showTabs) this.pushTabStrip(lines, width);
+    if (this.tabsVisible) this.pushTabStrip(lines, width);
     lines.push(currentTheme.fg('textMuted', hintParts.join(' · ')));
     if (this.selectInFlight) {
       lines.push(
@@ -758,6 +786,9 @@ export class SessionPickerComponent extends DockSection implements Focusable {
           ),
       session.missing === true
         ? currentTheme.fg('warning', t('tui.dialogs.sessionPicker.missingTag'))
+        : '',
+      session.archived === true
+        ? currentTheme.fg('accent', t('tui.dialogs.sessionPicker.archivedTag'))
         : '',
     ].filter((tag) => tag.length > 0);
     const tagText = tags.length === 0 ? '' : metaGap + tags.join(' ');

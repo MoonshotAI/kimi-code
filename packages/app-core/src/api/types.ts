@@ -250,6 +250,46 @@ export interface AppWorkspace {
   sessionCount: number;
 }
 
+export interface AppWorktree {
+  path: string;
+  name: string;
+  head?: string;
+  branch?: string;
+  missing: boolean;
+  managed: boolean;
+}
+
+export interface AppWorktreeListing {
+  repoRoot: string;
+  currentCheckoutRoot: string;
+  bare: boolean;
+  repoBranch?: string;
+  repoHead?: string;
+  worktrees: AppWorktree[];
+}
+
+export interface AppCreatedWorktree {
+  worktree: AppWorktree;
+  repoRoot: string;
+  sourceRoot: string;
+  cwd: string;
+  cwdFallback: boolean;
+  copiedFiles: string[];
+  sourceDirty: boolean;
+}
+
+export interface AppWorktreeRemovalCheck {
+  path: string;
+  missing: boolean;
+  branch?: string;
+  uncommittedFiles: number;
+  uniqueCommits: number;
+  openSessionIds: string[];
+  closedSessionCount: number;
+  hasSubmodules?: boolean;
+  locked?: boolean;
+}
+
 export interface FsBrowseEntry {
   name: string;
   path: string;
@@ -1308,6 +1348,26 @@ export interface KimiWebApi {
   deleteWorkspace(id: string): Promise<void>;
   getWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<{ trusted: boolean }>;
   trustWorkspace(workspaceId: string): Promise<{ trusted: boolean }>;
+  listWorktrees(workspaceId: string): Promise<AppWorktreeListing>;
+  createWorktree(
+    workspaceId: string,
+    input: { name?: string; base?: string; branch?: string },
+  ): Promise<AppCreatedWorktree>;
+  inspectWorktreeRemoval(
+    workspaceId: string,
+    input: { path: string; deleteBranch?: boolean; excludeSessionId?: string },
+  ): Promise<AppWorktreeRemovalCheck>;
+  removeWorktree(
+    workspaceId: string,
+    input: {
+      path: string;
+      deleteBranch?: boolean;
+      excludeSessionId?: string;
+      discard: 'all' | { uncommittedFiles: number; uniqueCommits: number };
+      force?: boolean;
+    },
+  ): Promise<{ deleted: true }>;
+  moveSession(sessionId: string, workDir: string): Promise<AppSession>;
   browseFs(path: string | undefined, signal?: AbortSignal): Promise<FsBrowseResult>;
   listHosts(): Promise<AppHost[]>;
   putHost(id: string, definition: AppHostDefinition): Promise<void>;
@@ -1379,6 +1439,7 @@ export interface KimiWebApi {
   ): Promise<{ revision: number; imported: string[]; skipped: string[] }>;
   getSessionSpec(sessionId: string): Promise<AppSpecStatus>;
   resumeSessionSpec(sessionId: string): Promise<AppSpecStatus>;
+  getSessionTowerStatus(sessionId: string): Promise<AppTowerStatus>;
   getSessionGoalQueue(sessionId: string): Promise<AppUpcomingGoal[]>;
   appendSessionGoalQueueItem(sessionId: string, objective: string): Promise<AppUpcomingGoal[]>;
   updateSessionGoalQueueItem(
@@ -1514,6 +1575,10 @@ export interface AppSpecStatus {
   active: boolean;
   spec: AppSpecData | null;
   run?: AppSpecRun | null;
+}
+
+export interface AppTowerStatus {
+  status: string;
 }
 
 export type AppHelloWorldStage =

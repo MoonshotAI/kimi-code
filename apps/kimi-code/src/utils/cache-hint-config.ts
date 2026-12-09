@@ -1,21 +1,14 @@
+import {
+  cacheHintConfigSchema,
+  type CacheHintConfig,
+} from '@moonshot-ai/kimi-code-product/cache-hint';
 import type { ClientConfigFetchOptions } from '@moonshot-ai/kimi-code-product/client-configs/node';
-import { z } from 'zod';
 
 import { clientConfigs } from '#/utils/client-configs';
 
 const CONFIG_NAME = 'estimated_cache_duration';
 
-const cacheHintModelRuleSchema = z.object({
-  min_tokens_to_hint: z.number(),
-  cache_duration: z.number(),
-});
-
-const cacheHintConfigSchema = z.object({
-  version: z.literal(1),
-  config: z.record(z.string(), cacheHintModelRuleSchema),
-});
-
-export type CacheHintConfig = z.infer<typeof cacheHintConfigSchema>;
+export type { CacheHintConfig } from '@moonshot-ai/kimi-code-product/cache-hint';
 export type CacheHintConfigFetchOptions = ClientConfigFetchOptions;
 
 export async function getCacheHintConfig(

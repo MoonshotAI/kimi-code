@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { readdirSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, win32 as pathWin32 } from 'node:path';
 
@@ -388,14 +388,6 @@ export function getNativePackageRoot(
 // Expose globally for modules that can't import this function directly
 // (e.g. packages/kap-server/src/i18n.ts in the same compiled bundle).
 (globalThis as Record<string, unknown>)['__kimi_getNativePackageRoot'] = getNativePackageRoot;
-
-export function nativeAssetCacheExists(
-  packageName: string,
-  options: NativeAssetOptions = {},
-): boolean {
-  const root = getNativePackageRoot(packageName, options);
-  return root !== null && existsSync(root);
-}
 
 export interface CleanupOptions {
   readonly cacheBase: string;

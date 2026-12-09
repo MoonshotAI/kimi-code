@@ -8,9 +8,6 @@ export const BROWSER_DEVICE_SCALE_OPTIONS = [0.25, 0.5, 0.75, 1] as const;
 
 export type BrowserDeviceProfileId = Static<typeof BrowserDeviceProfileIdSchema>;
 
-export type BrowserDeviceOrientation = Static<typeof BrowserDeviceOrientationSchema>;
-export type BrowserDeviceScaleMode = Static<typeof BrowserDeviceScaleModeSchema>;
-
 export interface BrowserDeviceUserAgentMetadata {
   platform: 'Android' | 'iOS' | 'Windows';
   platformVersion: string;

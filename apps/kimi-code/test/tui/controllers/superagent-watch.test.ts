@@ -112,6 +112,7 @@ function makeClient(state: WatchState): SuperAgentClient {
         title: 'ticket',
         stage: 'working',
       }),
+    listSpaces: () => Promise.resolve([]),
     stopTicket: () => Promise.resolve(true),
     retryTicket: () => Promise.resolve(true),
     resumeTicket: () => Promise.resolve(true),

@@ -331,6 +331,7 @@ function createDaemonClient(connection: DaemonConnection): SuperAgentClient {
     status: () => call('superagent.status'),
     listTickets: (filter: SuperAgentTicketFilter = {}) =>
       call('superagent.list_tickets', { ...filter }),
+    listSpaces: () => call('superagent.list_spaces'),
     ticket: (ticketId) => call('superagent.ticket', { ticketId }),
     listSources: () => call('superagent.list_sources'),
     pollSource: (sourceId) => call('superagent.poll_source', { sourceId }),
