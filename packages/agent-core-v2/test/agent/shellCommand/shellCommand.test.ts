@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { EnvironmentRegistry } from '#/environment/environmentRegistry';
+import { LocalEnvironment } from '#/environment/localEnvironment';
 import {
   IAgentLoopService,
   IAgentShellCommandService,
@@ -10,6 +17,9 @@ import {
   IAgentToolRegistryService,
   IEventBus,
 } from '#/index';
+import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
+import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 
 import {
   agentService,
@@ -28,6 +38,7 @@ describe('AgentShellCommandService', () => {
   let ctx: TestAgentContext;
   let context: IAgentLoopService;
   let shell: IAgentShellCommandService;
+  const cleanups: Array<() => Promise<void> | void> = [];
 
   async function setup(stdout: string, exitCode: number): Promise<void> {
     ctx = createTestAgent({ model: model() }, execEnvServices({ processRunner: createCommandRunner(stdout, exitCode) }));
@@ -40,7 +51,13 @@ describe('AgentShellCommandService', () => {
     try {
       await ctx.expectResumeMatches();
     } finally {
-      await ctx.dispose();
+      try {
+        await ctx.dispose();
+      } finally {
+        for (const cleanup of cleanups.splice(0).toReversed()) {
+          await cleanup();
+        }
+      }
     }
   });
 
@@ -273,4 +290,117 @@ describe('AgentShellCommandService', () => {
     ]);
     expect(textOf(context.history()[1]!)).toContain('Tool &quot;Bash&quot; not found');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps backgrounded grandchildren free of SIGPIPE/EPIPE after a foreground shell command returns',
+    async () => {
+      const workDir = await mkdtemp(join(tmpdir(), 'kimi-shell-command-sigpipe-'));
+      cleanups.push(() => rm(workDir, { recursive: true, force: true }));
+      const pidFile = join(workDir, 'grandchild.pid');
+      const triggerFile = join(workDir, 'grandchild.trigger');
+      const markerFile = join(workDir, 'grandchild.marker.json');
+      const scriptPath = join(workDir, 'grandchild.cjs');
+      const registry = new EnvironmentRegistry();
+      cleanups.push(() => registry.dispose());
+      let grandchildPid: number | undefined;
+
+      try {
+        await writeFile(
+          scriptPath,
+          `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+let writeError = null;
+const recordError = (err) => {
+  if (err && writeError === null) writeError = err.code || err.message || String(err);
+};
+process.stdout.on('error', recordError);
+process.stderr.on('error', recordError);
+const timer = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(triggerFile)})) return;
+  clearInterval(timer);
+  try {
+    process.stdout.write('grandchild-after-shell-return\\n' + 'x'.repeat(70000) + '\\n', (stdoutErr) => {
+      recordError(stdoutErr);
+      process.stderr.write('grandchild-stderr-after-shell-return\\n', (stderrErr) => {
+        recordError(stderrErr);
+        fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ ok: writeError === null, error: writeError }));
+        process.exit(0);
+      });
+    });
+  } catch (err) {
+    recordError(err);
+    fs.writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ ok: false, error: writeError }));
+    process.exit(1);
+  }
+}, 20);
+`,
+          'utf8',
+        );
+
+        const host: IHostEnvironment = {
+          _serviceBrand: undefined,
+          osKind: process.platform === 'darwin' ? 'macOS' : 'Linux',
+          osArch: process.arch,
+          osVersion: 'test',
+          shellName: 'bash',
+          shellPath: '/bin/bash',
+          pathClass: 'posix',
+          homeDir: workDir,
+          ready: Promise.resolve(),
+        };
+        const localEnv = new LocalEnvironment(host, new HostFileSystem(), new HostProcessService());
+        registry.register(localEnv);
+        const binding = { environmentId: LOCAL_ENVIRONMENT_ID } as const;
+        const environmentService: IAgentEnvironmentService = {
+          _serviceBrand: undefined,
+          onDidChange: () => ({ dispose: () => {} }),
+          isAvailable: (required = []) => required.every((cap) => localEnv.capabilities.has(cap)),
+          inspect: () => registry.inspect(binding),
+          acquire: (required) => registry.acquire(binding, required),
+          acquireWhenReady: (required) => registry.acquireWhenReady(binding, required),
+          workspaceRoots: () => ({ workDir, additionalDirs: [] }),
+        };
+
+        ctx = createTestAgent(
+          { model: model(), cwd: workDir },
+          agentService(IAgentEnvironmentService, environmentService),
+        );
+        await ctx.restorePersisted();
+        shell = ctx.get(IAgentShellCommandService);
+
+        const quoteArg = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+        const command = `${quoteArg(process.execPath)} ${quoteArg(scriptPath)} & echo shell-command-done`;
+        const result = await shell.run({ command, commandId: 'cmd-sigpipe' });
+
+        expect(result.isError).toBe(false);
+        expect(result.backgrounded).toBeUndefined();
+        expect(result.stdout).toContain('shell-command-done');
+
+        await vi.waitFor(async () => {
+          const raw = await readFile(pidFile, 'utf8').catch(() => '');
+          expect(Number(raw.trim())).toBeGreaterThan(0);
+        });
+        grandchildPid = Number((await readFile(pidFile, 'utf8')).trim());
+        expect(() => process.kill(grandchildPid!, 0)).not.toThrow();
+
+        await writeFile(triggerFile, 'go', 'utf8');
+        await vi.waitFor(async () => {
+          const raw = await readFile(markerFile, 'utf8').catch(() => '');
+          expect(raw.length).toBeGreaterThan(0);
+        });
+        const marker = JSON.parse(await readFile(markerFile, 'utf8')) as {
+          readonly ok: boolean;
+          readonly error: string | null;
+        };
+        expect(marker).toEqual({ ok: true, error: null });
+      } finally {
+        if (grandchildPid !== undefined) {
+          try {
+            process.kill(grandchildPid, 'SIGKILL');
+          } catch {
+          }
+        }
+      }
+    },
+  );
 });
