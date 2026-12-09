@@ -2,8 +2,15 @@ const ANCHOR_ROWS = 6;
 const MIN_ANCHOR_ROWS = 2;
 const CUT_SHORT = '…';
 const FULLSCREEN_DEFAULT_NOTICE = 'Kimi Code now starts in fullscreen by default.';
+const SELECT_POINTER = '❯';
+const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 
 export const TURN_STOPPED = 'Interrupted by user';
+
+export interface WorktreeRow {
+  readonly name: string;
+  readonly selected: boolean;
+}
 
 export function squash(text: string): string {
   return text.replaceAll(/\s+/g, '');
@@ -89,4 +96,25 @@ function withoutFullscreenNotice(rows: readonly string[]): readonly string[] {
   if (title < 0) return rows;
   const end = rows.findIndex((row, index) => index > title && row.trim() === '');
   return [...rows.slice(0, title), ...(end < 0 ? [] : rows.slice(end))];
+}
+
+function worktreePanelLines(viewport: readonly string[]): { readonly lines: readonly string[]; readonly hint: number } | undefined {
+  const lines = viewport.map((line) => line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd());
+  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_PANEL_HINT));
+  return hint < 0 ? undefined : { lines, hint };
+}
+
+export function worktreeRows(viewport: readonly string[]): readonly WorktreeRow[] | undefined {
+  const panel = worktreePanelLines(viewport);
+  if (panel === undefined) return undefined;
+  return panel.lines.slice(panel.hint + 1).flatMap((line) => {
+    const row = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/.exec(line);
+    return row === null ? [] : [{ name: row[2]!, selected: row[1] === SELECT_POINTER }];
+  });
+}
+
+export function worktreePanelNotice(viewport: readonly string[]): string | undefined {
+  const panel = worktreePanelLines(viewport);
+  const notice = panel?.lines[panel.hint + 1]?.trim();
+  return notice === undefined || notice === '' ? undefined : notice;
 }

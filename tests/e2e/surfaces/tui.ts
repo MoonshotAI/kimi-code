@@ -60,7 +60,7 @@ import {
   type WindowSize,
 } from '../support/verbs';
 import { productEnv } from './environment';
-import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED } from './tui-evidence';
+import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, worktreePanelNotice, worktreeRows, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
@@ -148,7 +148,6 @@ const KEYS = {
 
 const USER_MARK = '❯';
 const WORKTREE_COMMAND = '/worktree';
-const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const WORKTREE_FORM_TITLE = 'New worktree';
 const WORKTREE_FORM_HINT = 'Enter create · Esc cancel';
 const WORKTREE_FORM_HELP = 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.';
@@ -714,32 +713,6 @@ function goalStartChoices(screen: Screen): { readonly labels: readonly string[];
   });
   if (items.length === 0) return undefined;
   return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
-}
-
-interface WorktreeRow {
-  readonly name: string;
-  readonly selected: boolean;
-}
-
-function worktreePanelLines(screen: Screen): { readonly lines: readonly string[]; readonly hint: number } | undefined {
-  const lines = screen.viewport.map((line) => line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd());
-  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_PANEL_HINT));
-  return hint < 0 ? undefined : { lines, hint };
-}
-
-function worktreeRows(screen: Screen): readonly WorktreeRow[] | undefined {
-  const panel = worktreePanelLines(screen);
-  if (panel === undefined) return undefined;
-  return panel.lines.slice(panel.hint + 1).flatMap((line) => {
-    const row = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/.exec(line);
-    return row === null ? [] : [{ name: row[2]!, selected: row[1] === USER_MARK }];
-  });
-}
-
-function worktreePanelNotice(screen: Screen): string | undefined {
-  const panel = worktreePanelLines(screen);
-  const notice = panel?.lines[panel.hint + 1]?.trim();
-  return notice === undefined || notice === '' ? undefined : notice;
 }
 
 function worktreeFormError(screen: Screen): string | undefined {
@@ -1844,14 +1817,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
         this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
         rows = await this.wait('the worktree selection to move', (screen) => {
-          const next = worktreeRows(screen);
+          const next = worktreeRows(screen.viewport);
           return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
         });
       }
       this.write(KEYS.deleteWorktree);
       const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
         if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };
-        const notice = worktreePanelNotice(screen);
+        const notice = worktreePanelNotice(screen.viewport);
         return notice === undefined || notice.startsWith(`Checking ${target.name}`) ? undefined : { kind: 'refused' as const, notice, screen };
       });
       if (asked.kind === 'refused') throw this.failure(`deleteWorktree() was refused by the worktree panel: ${asked.notice}`, asked.screen);
@@ -1869,11 +1842,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       await this.wait(`${label} to be selected`, (screen) => (screen.viewport.some((line) => line.trim() === `${USER_MARK} ${label}`) ? true : undefined));
       this.write(KEYS.enter);
       const outcome = await this.wait(choice === 'keep' ? `the worktree panel to list ${target.name} again` : `the panel to report Deleted ${target.name}.`, (screen) => {
-        const listed = worktreeRows(screen);
+        const listed = worktreeRows(screen.viewport);
         if (listed === undefined) return undefined;
         if (choice === 'keep') return listed.some((row) => row.name === target.name) ? { kind: 'done' as const } : undefined;
         if (screen.viewport.some((line) => line.includes(`Deleted ${target.name}.`))) return { kind: 'done' as const };
-        const notice = worktreePanelNotice(screen);
+        const notice = worktreePanelNotice(screen.viewport);
         return notice === undefined || notice.startsWith(`Deleting ${target.name}`) ? undefined : { kind: 'failed' as const, notice, screen };
       });
       if (outcome.kind === 'failed') throw this.failure(`deleteWorktree() saw the deletion fail: ${outcome.notice}`, outcome.screen);
@@ -1886,7 +1859,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(paste(WORKTREE_COMMAND));
     this.write(KEYS.enter);
     const opened = await this.wait('the worktree panel to list the checkouts, or the CLI to refuse /worktree', (screen) => {
-      const rows = worktreeRows(screen);
+      const rows = worktreeRows(screen.viewport);
       if (rows !== undefined) return { kind: 'opened' as const, rows };
       const refusal = lastCommandFailure(screen, before);
       return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
@@ -1898,11 +1871,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private async closeWorktreePanel(): Promise<void> {
     for (let presses = 0; presses < 3; presses += 1) {
       const screen = await this.read();
-      if (screen.input === 'editor' && worktreeRows(screen) === undefined) return;
+      if (screen.input === 'editor' && worktreeRows(screen.viewport) === undefined) return;
       this.write(KEYS.escape);
       await this.wait('the worktree panel or its dialog to step back', (current) => (current.text === screen.text ? undefined : true));
     }
-    await this.wait('the worktree panel to close and the message input to return', (current) => (worktreeRows(current) === undefined && current.input === 'editor' ? true : undefined));
+    await this.wait('the worktree panel to close and the message input to return', (current) => (worktreeRows(current.viewport) === undefined && current.input === 'editor' ? true : undefined));
   }
 
   async openSession(title: string): Promise<void> {
