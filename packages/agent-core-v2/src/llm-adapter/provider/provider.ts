@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event, IWaitUntil } from '#/_base/event';
+import type { ToolMessageConversion } from '#human/llm/requester/requester';
 
 export type ProviderType = string;
 
@@ -27,6 +28,7 @@ export interface ProviderConfig {
   oauth?: OAuthRef;
   env?: Record<string, string>;
   source?: Record<string, unknown>;
+  toolMessageConversion?: ToolMessageConversion;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;

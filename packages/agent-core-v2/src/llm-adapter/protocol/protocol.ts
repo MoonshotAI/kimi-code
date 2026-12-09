@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { ToolMessageConversion } from '#human/llm/requester/requester';
 
 import type { ModelCapability } from '../contract/capability';
 import type { Model } from '../model/catalog';
@@ -28,6 +29,7 @@ export interface ProtocolProviderOptions {
   readonly vertexai?: boolean;
   readonly project?: string;
   readonly location?: string;
+  readonly toolMessageConversion?: ToolMessageConversion;
 }
 
 export interface ProtocolAdapterConfig {

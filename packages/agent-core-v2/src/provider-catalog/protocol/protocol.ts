@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import type { ProtocolName } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { ToolMessageConversion } from '#human/llm/requester/requester';
 
 export const ProtocolSchema = z.enum([
   'anthropic',
@@ -23,6 +24,7 @@ export interface ProtocolProviderOptions {
   readonly vertexai?: boolean;
   readonly project?: string;
   readonly location?: string;
+  readonly toolMessageConversion?: ToolMessageConversion;
 }
 
 export interface ProtocolAdapterConfig {

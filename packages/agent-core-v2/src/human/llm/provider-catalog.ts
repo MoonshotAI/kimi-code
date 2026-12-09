@@ -3,7 +3,7 @@ import type { LlmErrorMessage } from '#/llm/errors';
 import type { LlmModel } from '#/llm/model';
 import type { ProtocolName } from '#/llm/protocol/base';
 import type { Provider } from '#/llm/provider/definition';
-import type { LlmRequester } from '#/llm/requester/requester';
+import type { LlmRequester, ToolMessageConversion } from '#/llm/requester/requester';
 import {
   assign,
   createActor,
@@ -63,6 +63,7 @@ export interface CatalogProviderInfo {
   readonly env?: Readonly<Record<string, string>>;
   readonly modelSource?: 'static' | 'discover' | 'oauth-catalog';
   readonly source?: Readonly<Record<string, unknown>>;
+  readonly toolMessageConversion?: ToolMessageConversion;
 }
 
 export interface CatalogProviderEntry {

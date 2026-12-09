@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test';
 
-import { modelsToToml } from '#/app/kosongConfig/configSection';
+import {
+  ProviderConfigSchema,
+  modelsToToml,
+  providersFromToml,
+} from '#/app/kosongConfig/configSection';
 
 function tomlModels(value: unknown, rawSnake: unknown): Record<string, Record<string, unknown>> {
   return modelsToToml(value, rawSnake) as Record<string, Record<string, unknown>>;
@@ -53,5 +57,22 @@ describe('modelsToToml capabilities', () => {
     );
 
     expect(out['m']?.['overrides']).toEqual({ capabilities: ['thinking'] });
+  });
+});
+
+describe('provider tool_message_conversion', () => {
+  it('maps the TOML key onto the provider schema', () => {
+    const fromToml = providersFromToml({
+      stub: { type: 'openai', tool_message_conversion: 'extract_text' },
+    }) as Record<string, Record<string, unknown>>;
+
+    expect(fromToml['stub']?.['toolMessageConversion']).toBe('extract_text');
+    expect(ProviderConfigSchema.parse(fromToml['stub']).toolMessageConversion).toBe(
+      'extract_text',
+    );
+  });
+
+  it('rejects an unknown conversion mode', () => {
+    expect(() => ProviderConfigSchema.parse({ toolMessageConversion: 'text' })).toThrow();
   });
 });

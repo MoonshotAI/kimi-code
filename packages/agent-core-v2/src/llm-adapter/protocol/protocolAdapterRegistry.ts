@@ -72,7 +72,9 @@ interface AdapterRoute {
 
 function openAIReasoningTraitFor(model: Model): OpenAITrait | undefined {
   const reasoningKey = model.providerOptions?.reasoningKey ?? model.reasoningKey;
-  return reasoningKey === undefined ? undefined : { reasoningKey };
+  const toolMessageConversion = model.providerOptions?.toolMessageConversion;
+  if (reasoningKey === undefined && toolMessageConversion === undefined) return undefined;
+  return { reasoningKey, toolMessageConversion };
 }
 
 function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): AdapterRoute {
@@ -107,11 +109,16 @@ function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): Adapter
             connection: openAIConnection,
             providerId: 'openai',
           };
-    case 'openai_responses':
+    case 'openai_responses': {
+      const toolMessageConversion = model.providerOptions?.toolMessageConversion;
+      const trait =
+        toolMessageConversion === undefined
+          ? custom?.trait
+          : { ...custom?.trait, toolMessageConversion };
       return custom !== undefined
         ? {
             base: custom.base ?? openAIResponsesBase,
-            trait: custom.trait,
+            trait,
             connection: custom.connection,
             classifyError: custom.classifyError,
             providerId: 'openai-responses',
@@ -119,9 +126,11 @@ function routeFor(model: Model, mediaFetch: KimiFilesFetch | undefined): Adapter
           }
         : {
             base: openAIResponsesBase,
+            trait,
             connection: openAIConnection,
             providerId: 'openai-responses',
           };
+    }
     case 'anthropic': {
       const base =
         custom?.base ??

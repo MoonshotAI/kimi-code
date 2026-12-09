@@ -1,3 +1,5 @@
+import type { ToolMessageConversion } from '#human/llm/requester/requester';
+
 export type ProviderType = string;
 
 export interface OAuthRef {
@@ -24,6 +26,7 @@ export interface ProviderConfig {
   oauth?: OAuthRef;
   env?: Record<string, string>;
   source?: Record<string, unknown>;
+  toolMessageConversion?: ToolMessageConversion;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;

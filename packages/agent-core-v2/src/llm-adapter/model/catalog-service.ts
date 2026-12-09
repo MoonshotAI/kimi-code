@@ -595,6 +595,8 @@ function buildProtocolProviderOptions(
       const reasoningKey = nonEmpty(model.reasoningKey);
       if (reasoningKey !== undefined) options.reasoningKey = reasoningKey;
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
+      if (provider?.toolMessageConversion !== undefined)
+        options.toolMessageConversion = provider.toolMessageConversion;
       break;
     }
     case 'google-genai': {
@@ -616,6 +618,8 @@ function buildProtocolProviderOptions(
       break;
     case 'openai_responses':
       if (model.offEffort !== undefined) options.offEffort = model.offEffort;
+      if (provider?.toolMessageConversion !== undefined)
+        options.toolMessageConversion = provider.toolMessageConversion;
       break;
     default: {
       const exhaustive: never = protocol;

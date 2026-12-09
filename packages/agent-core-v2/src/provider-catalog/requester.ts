@@ -51,13 +51,18 @@ export function routeFor(model: Model, presets: ProviderRequesterPresets): Adapt
         options: {
           reasoningKey:
             definition?.requester === undefined ? openAIReasoningKeyFor(model) : undefined,
-          toolMessageConversion: definition?.requester === undefined ? undefined : 'keep_parts',
+          toolMessageConversion:
+            model.providerOptions?.toolMessageConversion ??
+            (definition?.requester === undefined ? undefined : 'keep_parts'),
         },
         providerId: 'openai',
       };
     case 'openai_responses':
       return {
         requester: definition?.requester ?? presets.openAIResponses,
+        options: {
+          toolMessageConversion: model.providerOptions?.toolMessageConversion,
+        },
         providerId: 'openai-responses',
       };
     case 'anthropic':

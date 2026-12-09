@@ -31,6 +31,8 @@ export const ENV_MODEL_PROVIDER_KEY = '__kimi_env__';
 
 export const ProviderTypeSchema = z.string();
 
+export const ToolMessageConversionSchema = z.enum(['extract_text', 'keep_parts']);
+
 export const OAuthRefSchema = z.object({
   storage: z.enum(['file', 'keyring']),
   key: z.string().min(1),
@@ -57,6 +59,7 @@ export const ProviderConfigSchema = z.object({
   oauth: OAuthRefSchema.optional(),
   env: StringRecordSchema.optional(),
   source: z.record(z.string(), z.unknown()).optional(),
+  toolMessageConversion: ToolMessageConversionSchema.optional(),
 });
 
 export const ProvidersSectionSchema = z.record(z.string(), ProviderConfigSchema);

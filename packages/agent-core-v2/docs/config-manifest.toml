@@ -516,6 +516,7 @@ timeout_ms = 180000
     # oauth_host: string
   # env: record<string, string>
   # source: record<string, any>
+  # tool_message_conversion: "extract_text" | "keep_parts"
 
 # ##########################################################################
 # read
@@ -644,6 +645,9 @@ timeout_ms = 7200000
 #     workspace_id <- KIMI_SUPERAGENT_WORKSPACE_ID
 #     accept_mode <- KIMI_SUPERAGENT_ACCEPT_MODE (custom parse)
 #     max_workers <- KIMI_SUPERAGENT_MAX_WORKERS (custom parse)
+#     review_ready <- KIMI_SUPERAGENT_REVIEW_READY (custom parse)
+#     router_model <- KIMI_SUPERAGENT_ROUTER_MODEL
+#     worker_model <- KIMI_SUPERAGENT_WORKER_MODEL
 #     inbox_dir <- KIMI_SUPERAGENT_INBOX_DIR
 #     worktree_setup_script <- KIMI_SUPERAGENT_WORKTREE_SETUP_SCRIPT
 #     github.repo <- KIMI_SUPERAGENT_GITHUB_REPO
@@ -659,6 +663,9 @@ timeout_ms = 7200000
 # workspace_id: string
 accept_mode = "observe"
 max_workers = 3
+review_ready = false
+# router_model: string
+# worker_model: string
 # poll_interval_ms: integer
 # drain_interval_ms: integer
 # source_stale_ms: integer
