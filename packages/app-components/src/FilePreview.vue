@@ -5,7 +5,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
 import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
-import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenFileLinkKey, OpenMarkdownImageKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
@@ -34,6 +34,12 @@ async function resolveMarkdownImage(src: string): Promise<string> {
   return resolved;
 }
 provide(ResolveImageKey, resolveMarkdownImage);
+const parentOpenImage = inject(OpenMarkdownImageKey, undefined);
+provide(
+  OpenMarkdownImageKey,
+  parentOpenImage &&
+    ((payload) => parentOpenImage({ ...payload, path: payload.path === undefined ? undefined : resolveImageSrc(payload.path) })),
+);
 provide(OpenFileLinkKey, undefined);
 
 function resolveMarkdownLinkDir(href: string): string {

@@ -1994,6 +1994,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .chat {
   text-autospace: normal;
+  --markdown-image-max-height: 22.5rem;
   --chat-turn-gap: 16px;
   --chat-assistant-gap: 10px;
   --chat-block-gap: 10px;
