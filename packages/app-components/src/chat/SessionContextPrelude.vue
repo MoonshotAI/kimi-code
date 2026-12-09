@@ -282,6 +282,7 @@ function toggleToolSchema(tool: DebugToolDefinitionItem): void {
 
 .dp-sec,
 .dp-tool-item {
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   background: var(--color-bg);
   border: var(--p-hairline) solid var(--color-line);
