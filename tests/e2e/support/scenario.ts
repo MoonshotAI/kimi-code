@@ -42,6 +42,7 @@ import { clockFileOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
 import { attachMetric } from './metrics';
+import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
@@ -209,11 +210,20 @@ const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']
 const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
+const TRACE = 'trace';
 const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
 const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
 const GOAL_SUBCOMMANDS: ReadonlySet<string> = new Set(['status', 'next', 'replace', 'pause', 'resume', 'cancel', '--']);
 const SELF_TEST_DIRECTORY = fileURLToPath(new URL('../self-test/', import.meta.url));
+
+function callerLocation(): SourceLocation | undefined {
+  return scenarioLocation(new Error().stack ?? '');
+}
+
+function stepOptions(params: Readonly<Record<string, unknown>>, location: SourceLocation | undefined): { params: Readonly<Record<string, unknown>>; location?: SourceLocation } {
+  return location === undefined ? { params } : { params, location };
+}
 
 function startSurface(surface: Surface, launch: SurfaceLaunch): Promise<SurfaceDriver<Surface>> {
   switch (surface) {
@@ -608,6 +618,9 @@ class ScenarioSession {
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private exceptPlatforms: readonly string[] = [];
+  private options: ScenarioOptions = {};
+  private readonly stepRequests: StepRequests[] = [];
+  private closing: ClosingChecks = { ran: false, problems: [] };
 
   constructor(surface: Surface, variant: Variant | undefined) {
     this.surface = surface;
@@ -617,6 +630,7 @@ class ScenarioSession {
   async start(options: ScenarioOptions, frames: FramePolicy, kind: CaseKind, testInfo: TestInfo): Promise<RunningContext> {
     this.frames = frames;
     this.kind = kind;
+    this.options = options;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
@@ -645,13 +659,17 @@ class ScenarioSession {
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
-    await base.step(startupStep, async () => {
-      const launched = performance.now();
-      this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
-      this.startupMs = performance.now() - launched;
-      this.baseline = await this.workTreeSnapshot(home.workspace);
-      if (frames === 'every-step') await this.show('00 启动完成');
-    });
+    await base.step(
+      startupStep,
+      async () => {
+        const launched = performance.now();
+        this.driver = await this.launch({ home, model, workspaceTrust: this.workspaceTrust, ...(options.args === undefined ? {} : { args: options.args }), ...this.launchOptions() });
+        this.startupMs = performance.now() - launched;
+        this.baseline = await this.workTreeSnapshot(home.workspace);
+        if (frames === 'every-step') await this.show('00 启动完成');
+      },
+      { params: { action: 'launch' } },
+    );
     return {
       get site(): BrowserSite {
         if (site === undefined) throw new Error('site needs the browserSite scenario option.');
@@ -671,15 +689,23 @@ class ScenarioSession {
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
       clock: (time) =>
-        base.step(CLOCK_TITLE(time), async () => {
-          if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
-          await writeFile(clockFileOf(home), timeOf(time));
-        }),
+        base.step(
+          CLOCK_TITLE(time),
+          async () => {
+            if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
+            await writeFile(clockFileOf(home), timeOf(time));
+          },
+          stepOptions({ action: 'clock', args: [time] }, callerLocation()),
+        ),
       configure: (edit) =>
-        base.step(CONFIG_TITLE, async () => {
-          config = edit(config);
-          await writeKimiConfig(home.dataDir, config);
-        }),
+        base.step(
+          CONFIG_TITLE,
+          async () => {
+            config = edit(config);
+            await writeKimiConfig(home.dataDir, config);
+          },
+          stepOptions({ action: 'configure' }, callerLocation()),
+        ),
     };
   }
 
@@ -719,28 +745,36 @@ class ScenarioSession {
         `The scenario declares no MCP server named ${JSON.stringify(name)}; declare it in the mcp option. Declared: ${declared.length === 0 ? 'none' : declared.join(', ')}.`,
       );
     }
-    const relisted = (title: string, change: () => void): Promise<void> =>
-      base.step(title, async () => {
-        const before = server.requests.length;
-        change();
-        await until(`MCP server ${JSON.stringify(name)} to answer the product's next tools/list`, () =>
-          server.answered.some((request) => server.requests.indexOf(request) >= before && request.rpcMethods.includes('tools/list')),
-        );
-      });
-    return {
-      addTool: (tool) => relisted(MCP_TITLES.addTool(name, tool.name), () => server.addTool(tool)),
-      updateTool: (tool, change) => relisted(MCP_TITLES.updateTool(name, tool), () => server.updateTool(tool, change)),
-      removeTool: (tool) => relisted(MCP_TITLES.removeTool(name, tool), () => server.removeTool(tool)),
-      disconnect: () =>
-        base.step(MCP_TITLES.disconnect(name), async () => {
+    const relisted = (title: string, action: string, args: readonly unknown[], change: () => void): Promise<void> =>
+      base.step(
+        title,
+        async () => {
           const before = server.requests.length;
-          await server.disconnect();
-          await until(`the product to connect to MCP server ${JSON.stringify(name)} again and list its tools`, () => {
-            const since = server.answered.filter((request) => server.requests.indexOf(request) >= before);
-            const initialized = since.findIndex((request) => request.rpcMethods.includes('initialize'));
-            return initialized !== -1 && since.slice(initialized).some((request) => request.rpcMethods.includes('tools/list'));
-          });
-        }),
+          change();
+          await until(`MCP server ${JSON.stringify(name)} to answer the product's next tools/list`, () =>
+            server.answered.some((request) => server.requests.indexOf(request) >= before && request.rpcMethods.includes('tools/list')),
+          );
+        },
+        stepOptions({ action, args: plainValue([name, ...args]) }, callerLocation()),
+      );
+    return {
+      addTool: (tool) => relisted(MCP_TITLES.addTool(name, tool.name), 'mcp.addTool', [tool], () => server.addTool(tool)),
+      updateTool: (tool, change) => relisted(MCP_TITLES.updateTool(name, tool), 'mcp.updateTool', [tool, change], () => server.updateTool(tool, change)),
+      removeTool: (tool) => relisted(MCP_TITLES.removeTool(name, tool), 'mcp.removeTool', [tool], () => server.removeTool(tool)),
+      disconnect: () =>
+        base.step(
+          MCP_TITLES.disconnect(name),
+          async () => {
+            const before = server.requests.length;
+            await server.disconnect();
+            await until(`the product to connect to MCP server ${JSON.stringify(name)} again and list its tools`, () => {
+              const since = server.answered.filter((request) => server.requests.indexOf(request) >= before);
+              const initialized = since.findIndex((request) => request.rpcMethods.includes('initialize'));
+              return initialized !== -1 && since.slice(initialized).some((request) => request.rpcMethods.includes('tools/list'));
+            });
+          },
+          stepOptions({ action: 'mcp.disconnect', args: [name] }, callerLocation()),
+        ),
       unansweredInitializes: () => server.requests.filter((request) => request.rpcMethods.includes('initialize') && !server.answered.includes(request)).length,
     };
   }
@@ -752,15 +786,16 @@ class ScenarioSession {
     try {
       const passed = testInfo.status === testInfo.expectedStatus;
       if (!passed) await this.show(this.failedStep === undefined ? `${this.nextStep()} 失败时的画面` : `${this.failedStep}：失败时的画面`);
-      const problems = passed ? await this.closingProblems() : [];
-      if (!passed || problems.length > 0) await this.attachDiagnostics(testInfo);
+      const closingFailure = passed ? await this.closingChecks() : undefined;
+      if (!passed || closingFailure !== undefined) await this.attachDiagnostics(testInfo);
       else if (this.kind === 'scenario' && model !== undefined) {
         await this.attachRebuildCoverage(testInfo, model);
         await this.attachTimings(testInfo, model);
       }
-      if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
+      if (closingFailure !== undefined) throw closingFailure;
       clean = passed;
     } finally {
+      await this.attachRecordData(testInfo);
       const left = this.driver === undefined ? [] : await this.killProduct(this.driver);
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       await model?.close();
@@ -779,25 +814,32 @@ class ScenarioSession {
 
   private async perform(verb: Verb, args: readonly unknown[]): Promise<void> {
     this.performed.add(verb);
+    const location = callerLocation();
     const number = this.nextStep();
     const title = (STEP_TITLES[verb] as (...values: readonly unknown[]) => string)(...args);
     this.failedStep = undefined;
-    await base.step(title, async () => {
-      const before = this.requestCount();
-      try {
-        (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
-        if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
-          throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
+    await base.step(
+      title,
+      async () => {
+        const before = this.requestCount();
+        try {
+          (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
+          if ((verb === 'signIn' || verb === 'signOut') && this.kimi === undefined) {
+            throw new Error(`${verb}() signs in to or out of the fake Kimi account; give the scenario the kimiAccount option.`);
+          }
+          await this.dispatch(verb, args);
+        } catch (error) {
+          this.failedStep = `${number} ${title}`;
+          throw error;
+        } finally {
+          this.stepRequests.push({ step: number, before, after: this.requestCount() });
         }
-        await this.dispatch(verb, args);
-      } catch (error) {
-        this.failedStep = `${number} ${title}`;
-        throw error;
-      }
-      if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
-      if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
-      if (this.frames === 'every-step') await this.show(`${number} ${title}之后`);
-    });
+        if (REBUILDS.has(verb)) this.rebuilds.push({ step: `${number} ${title}`, before, after: this.requestCount() });
+        if (verbSpec(verb).checksInterface) this.interfaceChecks += 1;
+        if (this.frames === 'every-step') await this.show(`${number} ${title}之后`);
+      },
+      stepOptions({ action: verb, step: number, args: plainValue(args) }, location),
+    );
   }
 
   private requestCount(): number {
@@ -863,10 +905,14 @@ class ScenarioSession {
       return await startSurface(this.surface, launch);
     } catch (error) {
       if (error instanceof StartupFailure) {
-        for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
+        for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push(this.earlier(diagnostic));
       }
       throw error;
     }
+  }
+
+  private earlier(diagnostic: Diagnostic): Diagnostic {
+    return diagnostic.name === TRACE ? diagnostic : { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
   private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs'> {
@@ -918,7 +964,7 @@ class ScenarioSession {
   private async reopen(verb: string, { home, model, driver }: RunningProduct, quit: () => Promise<void>, anotherPort = false): Promise<void> {
     const state = driver.reopenState();
     const problems = await this.shutdownProblems(driver, quit);
-    for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push({ ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` });
+    for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push(this.earlier(diagnostic));
     problems.push(...(await this.killProduct(driver)));
     this.driver = undefined;
     if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
@@ -1007,23 +1053,35 @@ class ScenarioSession {
       path: (path) => join(root, workspaceKey(path)),
       read: (path) => readFile(join(root, workspaceKey(path)), 'utf8'),
       write: (path, content) =>
-        base.step(DISK_TITLES.write(path, content), async () => {
-          const key = workspaceKey(path);
-          await seedFiles(root, { [key]: content });
-          this.declared.set(key, contentDigest(content));
-        }),
+        base.step(
+          DISK_TITLES.write(path, content),
+          async () => {
+            const key = workspaceKey(path);
+            await seedFiles(root, { [key]: content });
+            this.declared.set(key, contentDigest(content));
+          },
+          stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
+        ),
       expectFile: (path, content) =>
-        base.step(DISK_TITLES.file(path, content), async () => {
-          const key = workspaceKey(path);
-          this.declared.set(key, contentDigest(content));
-          expect(await readIfPresent(join(root, key)), `workspace file ${key}`).toBe(content);
-        }),
+        base.step(
+          DISK_TITLES.file(path, content),
+          async () => {
+            const key = workspaceKey(path);
+            this.declared.set(key, contentDigest(content));
+            expect(await readIfPresent(join(root, key)), `workspace file ${key}`).toBe(content);
+          },
+          stepOptions({ action: 'workspace.expectFile', args: [path, content] }, callerLocation()),
+        ),
       expectMissing: (path) =>
-        base.step(DISK_TITLES.missing(path), async () => {
-          const key = workspaceKey(path);
-          this.declared.set(key, undefined);
-          expect(await readIfPresent(join(root, key)), `workspace file ${key} should not exist`).toBeUndefined();
-        }),
+        base.step(
+          DISK_TITLES.missing(path),
+          async () => {
+            const key = workspaceKey(path);
+            this.declared.set(key, undefined);
+            expect(await readIfPresent(join(root, key)), `workspace file ${key} should not exist`).toBeUndefined();
+          },
+          stepOptions({ action: 'workspace.expectMissing', args: [path] }, callerLocation()),
+        ),
       git: (args) =>
         base.step(GIT_TITLE(args), async () => {
           if (!this.gitWorkspace) throw new Error('workspace.git() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
@@ -1031,7 +1089,7 @@ class ScenarioSession {
           await runGit(root, args);
           const after = await this.workTreeSnapshot(root);
           for (const { path } of directoryChanges(before, after)) this.declared.set(path, Object.hasOwn(after, path) ? after[path] : undefined);
-        }),
+        }, stepOptions({ action: 'workspace.git', args: [...args] }, callerLocation())),
       worktrees: () =>
         base.step(DISK_TITLES.worktrees(), async () => {
           if (!this.gitWorkspace) throw new Error('workspace.worktrees() runs git in the workspace like the user in a terminal; make the workspace a repository with the git option.');
@@ -1042,15 +1100,73 @@ class ScenarioSession {
             if (path === undefined) throw new Error(`git worktree list returned a checkout without a path: ${JSON.stringify(record)}`);
             return {
               path,
-              read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8')),
+              read: (file) => base.step(DISK_TITLES.worktreeRead(path, file), () => readFile(join(path, workspaceKey(file)), 'utf8'), stepOptions({ action: 'worktree.read', args: [path, file] }, callerLocation())),
             };
           });
-        }),
+        }, stepOptions({ action: 'workspace.worktrees' }, callerLocation())),
     };
   }
 
   private workTreeSnapshot(root: string): Promise<DirectorySnapshot> {
     return snapshotDirectory(root, { skip: this.gitWorkspace ? ['.git'] : [] });
+  }
+
+  private async closingChecks(): Promise<Error | undefined> {
+    try {
+      await base.step(
+        CLOSING_TITLE,
+        async () => {
+          const problems = await this.closingProblems();
+          this.closing = { ran: true, problems };
+          if (problems.length > 0) throw new Error(`The scenario body passed, but the closing checks failed:\n\n${problems.join('\n\n')}`);
+        },
+        { params: { action: 'closing' } },
+      );
+      return undefined;
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
+  private async diskChanges(): Promise<DiskChange[] | null> {
+    const { home, baseline } = this;
+    if (home === undefined || baseline === undefined) return null;
+    const now = await this.workTreeSnapshot(home.workspace);
+    return directoryChanges(baseline, now).map(({ path, kind }) => ({ path, kind, declared: this.declared.has(path) }));
+  }
+
+  private async attachRecordData(testInfo: TestInfo): Promise<void> {
+    let disk: DiskChange[] | null;
+    try {
+      disk = await this.diskChanges();
+    } catch {
+      disk = null;
+    }
+    const options = this.options;
+    const data: RecordData = {
+      timeOrigin: performance.timeOrigin,
+      launches: this.launches,
+      steps: this.stepRequests,
+      requests: this.model === undefined ? [] : requestSummaries(this.model),
+      setup: {
+        workspace: Object.keys(options.workspace ?? {}),
+        homeFiles: Object.keys(options.homeFiles ?? {}),
+        outsideFiles: Object.keys(options.outsideFiles ?? {}),
+        git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
+        clock: options.clock ?? null,
+        provider: plainValue(options.provider ?? null),
+        config: plainValue(options.config ?? null),
+        mcp: plainValue(
+          Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
+        ),
+        kimiAccount: options.kimiAccount ?? null,
+        workspaceTrust: options.workspaceTrust ?? null,
+        args: options.args ?? null,
+      },
+      disk,
+      closing: this.closing,
+    };
+    await testInfo.attach(RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });
   }
 
   private async closingProblems(): Promise<string[]> {
@@ -1139,8 +1255,7 @@ class ScenarioSession {
   private async attachDiagnostics(testInfo: TestInfo): Promise<void> {
     const { home, model, driver } = this;
     if (model !== undefined) {
-      const requests = model.requests().map(({ index, lane, state }) => ({ index, lane, state }));
-      await testInfo.attach('model-requests', { body: JSON.stringify({ requests, problems: model.problems() }, null, 2), contentType: 'application/json' });
+      await testInfo.attach('model-requests', { body: JSON.stringify({ requests: fullRequests(model), problems: model.problems() }, null, 2), contentType: 'application/json' });
       await testInfo.attach('prompt-cache', {
         body: JSON.stringify({ problems: model.promptCacheProblems(), entries: model.promptCache() }, null, 2),
         contentType: 'application/json',
@@ -1248,9 +1363,26 @@ function platformExclusion(options: ScenarioOptions): string | undefined {
   return reasons[process.platform];
 }
 
+function exclusions(options: ScenarioOptions): { type: string; description: string }[] {
+  const surfaces = SURFACES.flatMap((surface) => {
+    const reason = notApplicableReason(options, surface);
+    return reason === undefined ? [] : [{ type: EXCLUSIONS.surface, description: `${surface}: ${reason}` }];
+  });
+  const platforms = Object.entries(options.exceptPlatforms ?? {}).map(([platform, reason]) => ({ type: EXCLUSIONS.platform, description: `${platform}: ${reason}` }));
+  const variants = Object.entries(options.exceptVariants ?? {}).map(([variant, reason]) => ({ type: EXCLUSIONS.variant, description: `${variant}: ${reason}` }));
+  return [...surfaces, ...platforms, ...variants];
+}
+
+function definedAt(): { type: string; description: string }[] {
+  const location = callerLocation();
+  if (location === undefined) return [];
+  const path = location.file.replaceAll('\\', '/');
+  return [{ type: DEFINED_AT, description: `${path.slice(path.lastIndexOf('/tests/e2e/') + '/tests/e2e/'.length)}:${location.line}` }];
+}
+
 function register(title: string, options: ScenarioOptions, body: RunningBody, frames: FramePolicy, kind: CaseKind): void {
   assertScenarioOptions(title, options);
-  test(title, async ({ surface, variant, session }, testInfo) => {
+  test(title, { annotation: [...definedAt(), ...exclusions(options)] }, async ({ surface, variant, session }, testInfo) => {
     const reason = surface === undefined ? undefined : notApplicableReason(options, surface);
     testInfo.skip(reason !== undefined, `not applicable on ${String(surface)}: ${String(reason)}`);
     const platformReason = platformExclusion(options);
