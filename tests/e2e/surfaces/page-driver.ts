@@ -539,7 +539,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [...(existsSync(this.trace) ? [{ name: `${this.name}-trace`, path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
+    return [...(existsSync(this.trace) ? [{ name: 'trace', path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
   }
 
   protected pageProblems(): readonly string[] {

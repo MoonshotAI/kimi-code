@@ -22,7 +22,7 @@ scenario(
     await product.restart();
     await product.expectTranscript('Describe the parser.');
     await product.expectTranscript(reply);
-    expect(model.requests('main'), '重开会话本身不发请求').toHaveLength(1);
+    expect(model.requests('main'), '模型被移除后恢复历史不会自动请求模型').toHaveLength(1);
 
     await product.switchModel('testkit-backup');
     await product.send('Carry on with the parser.');

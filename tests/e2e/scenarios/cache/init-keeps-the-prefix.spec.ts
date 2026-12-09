@@ -30,15 +30,15 @@ scenario(
     await product.expectReply('It is called Copper Finch.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
+    expect(requests, '前提：生成项目指令前后共三次主通道请求').toHaveLength(3);
     const told = requests[1]?.remindersSinceReply.join('\n') ?? '';
-    expect(told).toContain('The user just ran `/init` slash command.');
-    expect(told).toContain('Run the tests with make check.');
-    expect(requests[0]?.view.system).not.toContain('Run the tests with make check.');
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
-    expect(requests.map((request) => request.tools)).toEqual(requests.map(() => requests[0]?.tools));
+    expect(told, '生成后提醒模型用户刚执行了 /init').toContain('The user just ran `/init` slash command.');
+    expect(told, '生成的项目测试指令通过提醒交给模型').toContain('Run the tests with make check.');
+    expect(requests[0]?.view.system, '前提：生成前系统提示词不含新项目测试指令').not.toContain('Run the tests with make check.');
+    expect(requests.map((request) => request.view.system), '/init 生成项目指令后不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests.map((request) => request.tools), '/init 生成项目指令后不改工具列表').toEqual(requests.map(() => requests[0]?.tools));
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.map((entry) => entry.baseline)).toEqual([undefined, main[0]?.request, main[1]?.request]);
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.map((entry) => entry.baseline), '生成项目指令后，主通道逐次接续缓存前缀').toEqual([undefined, main[0]?.request, main[1]?.request]);
+    expect(main.every((entry) => entry.break === undefined), '/init 生成项目指令没有打断提示词缓存').toBe(true);
   },
 );

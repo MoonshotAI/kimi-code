@@ -30,6 +30,6 @@ scenario(
     await product.send(followUp);
     await product.waitIdle();
     await product.expectReply(closing);
-    expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([[prompt], [followUp]]);
+    expect(model.requests('main').map((request) => request.userTextsSinceReply), '缩放窗口后原问题和后续消息各发送一次').toEqual([[prompt], [followUp]]);
   },
 );

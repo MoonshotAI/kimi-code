@@ -20,7 +20,7 @@ scenario(
     await product.send('Are you still there?');
     await product.waitIdle();
     await product.expectReply('Still answering.');
-    expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([['Hi there'], ['Are you still there?']]);
-    await expect.poll(() => holds.flatMap((hold) => hold.held()).length).toBeGreaterThan(0);
+    expect(model.requests('main').map((request) => request.userTextsSinceReply), '账号服务不响应时重启后的消息仍正常发出').toEqual([['Hi there'], ['Are you still there?']]);
+    await expect.poll(() => holds.flatMap((hold) => hold.held()).length, { message: 'Kimi 服务替身确实挂住了至少一个启动请求' }).toBeGreaterThan(0);
   },
 );
