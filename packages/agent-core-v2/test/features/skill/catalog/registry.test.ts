@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 
-import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
-import type { SkillDefinition, SkillSource } from '#/features/skill/catalog/types';
+import {
+  InMemorySkillCatalog,
+  resolveSkillCatalogBudgetTokens,
+} from '#/features/skill/catalog/registry';
+import type {
+  SkillCatalogUsage,
+  SkillDefinition,
+  SkillSource,
+} from '#/features/skill/catalog/types';
 
 import { stubSkill } from './stubs';
 
@@ -516,6 +523,103 @@ describe('InMemorySkillCatalog plugin lookup', () => {
     expect(registry.getPluginSkill('superpowers', 'review')).toMatchObject({
       description: 'second',
     });
+  });
+});
+
+describe('InMemorySkillCatalog budgeted model skill listing', () => {
+  it('computes min(2% of window, 5000) budget tokens', () => {
+    expect(resolveSkillCatalogBudgetTokens(undefined)).toBeUndefined();
+    expect(resolveSkillCatalogBudgetTokens(0)).toBeUndefined();
+    expect(resolveSkillCatalogBudgetTokens(128_000)).toBe(2_560);
+    expect(resolveSkillCatalogBudgetTokens(250_000)).toBe(5_000);
+    expect(resolveSkillCatalogBudgetTokens(1_000_000)).toBe(5_000);
+  });
+
+  it('returns identical listing when within budget', () => {
+    const registry = makeRegistry([
+      makeSkill('proj-a', 'project', 'Project workflow helper'),
+      makeSkill('builtin-a', 'builtin', 'Builtin helper'),
+    ]);
+
+    expect(registry.getModelSkillListing({ contextWindowTokens: 128_000 })).toBe(
+      registry.getModelSkillListing(),
+    );
+  });
+
+  it('preserves all skill names and drops excess descriptions under tight budget', () => {
+    const longDesc = 'Detailed instructions for handling complex edge cases in automation. '.repeat(3);
+    const registry = makeRegistry([
+      makeSkill('alpha-builtin', 'builtin', longDesc),
+      makeSkill('beta-project', 'project', longDesc),
+      makeSkill('gamma-used', 'builtin', longDesc),
+    ]);
+    const nowMs = 100 * 24 * 60 * 60 * 1000;
+    const oldSeen = nowMs - 30 * 24 * 60 * 60 * 1000;
+    const usage = new Map<string, SkillCatalogUsage>([
+      ['alpha-builtin', { firstSeenAtMs: oldSeen, useCount: 0 }],
+      ['beta-project', { firstSeenAtMs: oldSeen, useCount: 0 }],
+      ['gamma-used', { firstSeenAtMs: oldSeen, useCount: 3, lastUsedAtMs: nowMs - 1000 }],
+    ]);
+
+    const listing = registry.getModelSkillListing({
+      maxBudgetTokens: 135,
+      usage,
+      nowMs,
+    });
+
+    expect(listing).toContain('alpha-builtin');
+    expect(listing).toContain('beta-project');
+    expect(listing).toContain('gamma-used');
+    expect(listing).toContain('Some skill descriptions were omitted');
+    expect(listing).toContain('- gamma-used: Detailed instructions');
+    expect(listing).toContain('\n- alpha-builtin\n');
+    expect(listing).toContain('\n- beta-project\n');
+  });
+
+  it('prefers recent decayed usage and 7-day new-skill protection over old untouched skills', () => {
+    const desc = 'Comprehensive multi-step verification skill description. '.repeat(3);
+    const registry = makeRegistry([
+      makeSkill('stale-used', 'builtin', desc),
+      makeSkill('recent-used', 'builtin', desc),
+      makeSkill('brand-new', 'builtin', desc),
+      makeSkill('old-unused', 'builtin', desc),
+    ]);
+    const dayMs = 24 * 60 * 60 * 1000;
+    const nowMs = 200 * dayMs;
+    const usage = new Map<string, SkillCatalogUsage>([
+      ['stale-used', { firstSeenAtMs: nowMs - 90 * dayMs, useCount: 4, lastUsedAtMs: nowMs - 45 * dayMs }],
+      ['recent-used', { firstSeenAtMs: nowMs - 90 * dayMs, useCount: 2, lastUsedAtMs: nowMs - 1 * dayMs }],
+      ['brand-new', { firstSeenAtMs: nowMs - 2 * dayMs, useCount: 0 }],
+      ['old-unused', { firstSeenAtMs: nowMs - 30 * dayMs, useCount: 0 }],
+    ]);
+
+    const onlyOneExtra = registry.getModelSkillListing({
+      maxBudgetTokens: 115,
+      usage,
+      nowMs,
+    });
+    expect(onlyOneExtra).toContain('- recent-used: Comprehensive');
+    expect(onlyOneExtra).not.toContain('- stale-used: Comprehensive');
+
+    const withTwoExtras = registry.getModelSkillListing({
+      maxBudgetTokens: 215,
+      usage,
+      nowMs,
+    });
+    expect(withTwoExtras).toContain('- recent-used: Comprehensive');
+    expect(withTwoExtras).toContain('- stale-used: Comprehensive');
+    expect(withTwoExtras).not.toContain('- old-unused: Comprehensive');
+
+    const noUsageFavorsNew = registry.getModelSkillListing({
+      maxBudgetTokens: 115,
+      usage: new Map<string, SkillCatalogUsage>([
+        ['brand-new', { firstSeenAtMs: nowMs - 2 * dayMs, useCount: 0 }],
+        ['old-unused', { firstSeenAtMs: nowMs - 30 * dayMs, useCount: 0 }],
+      ]),
+      nowMs,
+    });
+    expect(noUsageFavorsNew).toContain('- brand-new: Comprehensive');
+    expect(noUsageFavorsNew).not.toContain('- old-unused: Comprehensive');
   });
 });
 

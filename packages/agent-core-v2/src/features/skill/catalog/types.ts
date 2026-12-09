@@ -74,6 +74,19 @@ export interface SkippedSkill {
   readonly reason: string;
 }
 
+export interface SkillCatalogUsage {
+  readonly useCount: number;
+  readonly lastUsedAtMs?: number;
+  readonly firstSeenAtMs: number;
+}
+
+export interface ModelSkillListingOptions {
+  readonly contextWindowTokens?: number;
+  readonly usage?: ReadonlyMap<string, SkillCatalogUsage>;
+  readonly nowMs?: number;
+  readonly maxBudgetTokens?: number;
+}
+
 export interface SkillCatalog {
   getSkill(name: string, path?: string): SkillDefinition | undefined;
   getPluginSkill(pluginId: string, name: string): SkillDefinition | undefined;
@@ -88,7 +101,7 @@ export interface SkillCatalog {
   registerVariants(skills: readonly SkillDefinition[], options?: { readonly replace?: boolean }): void;
   getSkillRoots(): readonly string[];
   getSkippedByPolicy(): readonly SkippedSkill[];
-  getModelSkillListing(): string;
+  getModelSkillListing(options?: ModelSkillListingOptions): string;
 }
 
 export function normalizeSkillName(name: string): string {

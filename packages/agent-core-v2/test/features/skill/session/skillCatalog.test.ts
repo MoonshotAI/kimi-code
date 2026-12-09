@@ -149,4 +149,18 @@ describe('SessionSkillCatalogService (seed view)', () => {
     expect(summaries.some((summary) => summary.name === 'adhoc-only')).toBe(true);
     host.dispose();
   });
+
+  it('freezes the catalog window clock across calls until reset', async () => {
+    const seed = dataSeed(catalogOf(stubSkill('one')));
+    const { host, catalog } = makeSession(seed.data);
+    await catalog.load();
+
+    expect(catalog.getCatalogWindowMs?.(10_000)).toBe(10_000);
+    expect(catalog.getCatalogWindowMs?.(99_999)).toBe(10_000);
+
+    catalog.resetCatalogWindow?.();
+    expect(catalog.getCatalogWindowMs?.(123_456)).toBe(123_456);
+    expect(catalog.getCatalogWindowMs?.(999_999)).toBe(123_456);
+    host.dispose();
+  });
 });

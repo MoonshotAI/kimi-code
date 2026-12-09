@@ -51,6 +51,8 @@ import type { ToolSource } from "#/tool/toolContract";
 import { type ThinkingEffort } from "#human/llm/thinking";
 import { IAgentProfileService, ProfileError, ProfileErrors } from "./profile";
 import { isToolActive, isToolActiveComposed, findInactiveToolPatterns, literalToolNames, type InactiveToolPattern } from "#/agent/toolPolicy/evaluate";
+import { IEventBus } from "#/app/event/eventBus";
+import { CompactionCompleted } from "#/agent/fullCompaction/compactionOps";
 import { MAIN_AGENT_ID } from "#/session/agentLifecycle/agentLifecycle";
 import { IProtocolAdapterRegistry } from "#/llm-adapter/protocol/protocol";
 import { ISessionAgentProfileCatalog } from "#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog";
@@ -186,6 +188,15 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     this._register(
       this.discovery.onDidRetireModel(({ from, to }) => {
         if (this.modelAlias === from) void this.setModel(to).catch(() => {});
+      }),
+    );
+    const eventBus = this.instantiation.invokeFunction((accessor) => accessor.get(IEventBus));
+    this._register(
+      eventBus.subscribe(CompactionCompleted, (event) => {
+        if (event.agentId === this.scopeContext.agentId) {
+          this.frozenSkillListing = undefined;
+          this.skillCatalog.resetCatalogWindow?.();
+        }
       }),
     );
   }
@@ -1048,7 +1059,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     } finally {
       lease.dispose();
     }
-    const skills = await this.resolveSkillListing();
+    const skills = await this.resolveSkillListing(options?.pendingModelAlias);
     const pluginSections = await this.resolvePluginSections();
     const modelName = this.wireModelNameFor(options?.pendingModelAlias);
     return {
@@ -1124,14 +1135,23 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     );
   }
 
-  private async resolveSkillListing(): Promise<string> {
+  private async resolveSkillListing(pendingModelAlias?: string): Promise<string> {
     if (this.frozenSkillListing !== undefined) return this.frozenSkillListing;
     try {
       await this.skillCatalog.ready;
-      const listing = this.skillCatalog.catalog.getModelSkillListing();
+      if (this.skillCatalog.catalog === undefined) return '';
+      const model = this.resolveModelForThinking(this.modelAlias ?? pendingModelAlias);
+      const capabilities = capabilityOf(model);
+      const rawContextWindow = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+      const listing = this.skillCatalog.catalog.getModelSkillListing({
+        contextWindowTokens: rawContextWindow > 0 ? rawContextWindow : undefined,
+        usage: this.skillCatalog.getUsageSnapshot?.(),
+        nowMs: this.skillCatalog.getCatalogWindowMs?.(),
+      });
       this.frozenSkillListing = listing;
       return listing;
-    } catch {
+    } catch (error) {
+      this.log.warn('skill listing resolution failed', { error });
       return '';
     }
   }

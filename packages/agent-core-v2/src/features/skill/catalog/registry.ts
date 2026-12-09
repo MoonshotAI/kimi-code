@@ -1,7 +1,9 @@
 import { escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 
 import type {
+  ModelSkillListingOptions,
   SkillCatalog,
+  SkillCatalogUsage,
   SkillDefinition,
   SkillMetadata,
   SkillPluginContext,
@@ -11,6 +13,21 @@ import type {
 import { isInlineSkillType, normalizeSkillName, skillSourceRank } from './types';
 
 const LISTING_DESC_MAX = 250;
+const SKILL_CATALOG_BUDGET_RATIO = 0.02;
+const SKILL_CATALOG_BUDGET_CAP_TOKENS = 5_000;
+const SKILL_USAGE_HALF_LIFE_MS = 30 * 24 * 60 * 60 * 1000;
+const NEW_SKILL_PROTECTION_MS = 7 * 24 * 60 * 60 * 1000;
+const SKILL_NAME_ONLY_NOTICE =
+  'Some skill descriptions were omitted to stay within the context budget; invoke by name or read the skill file when needed.';
+
+export function resolveSkillCatalogBudgetTokens(
+  contextWindowTokens: number | undefined,
+): number | undefined {
+  if (contextWindowTokens === undefined || !Number.isFinite(contextWindowTokens) || contextWindowTokens <= 0) {
+    return undefined;
+  }
+  return Math.min(Math.floor(contextWindowTokens * SKILL_CATALOG_BUDGET_RATIO), SKILL_CATALOG_BUDGET_CAP_TOKENS);
+}
 
 export class SkillNotFoundError extends Error {
   readonly skillName: string;
@@ -144,14 +161,32 @@ export class InMemorySkillCatalog implements SkillCatalog {
     return rendered.length === 0 ? 'No skills' : rendered;
   }
 
-  getModelSkillListing(): string {
+  getModelSkillListing(options?: ModelSkillListingOptions): string {
+    const invocable = this.listInvocableSkills().filter((skill) => skill.metadata.isSubSkill !== true);
+    if (invocable.length === 0) return '';
+    const fullOutput = this.formatListing(invocable, undefined, false);
+    const budgetTokens = resolveListingBudget(options);
+    if (budgetTokens === undefined || estimateListingTokens(fullOutput) <= budgetTokens) {
+      return fullOutput;
+    }
+    const expanded = selectExpandedSkills(invocable, budgetTokens, options, this.roots);
+    return this.formatListing(invocable, expanded, expanded.size < invocable.length);
+  }
+
+  private formatListing(
+    invocable: readonly SkillDefinition[],
+    expanded: ReadonlySet<SkillDefinition> | undefined,
+    includeNotice: boolean,
+  ): string {
     const lines = ['DISREGARD any earlier skill listings. Current available skills:'];
-    const listing = renderGroupedSkills(
-      this.listInvocableSkills().filter((skill) => skill.metadata.isSubSkill !== true),
-      formatModelSkill,
+    const listing = renderGroupedSkills(invocable, (skill) =>
+      expanded === undefined || expanded.has(skill)
+        ? formatModelSkill(skill)
+        : formatModelSkillNameOnly(skill),
     );
     if (listing.length > 0) {
       lines.push(listing);
+      if (includeNotice) lines.push(SKILL_NAME_ONLY_NOTICE);
       if (this.roots.length > 0) {
         lines.push('### Skill roots', ...this.roots.map((root) => `- \`${root}\``));
       }
@@ -280,6 +315,86 @@ function formatModelSkill(skill: SkillDefinition): readonly string[] {
   }
   if (skill.workspaceDir !== undefined) lines.push(`  Workspace: ${skill.workspaceDir}`);
   return lines;
+}
+
+function formatModelSkillNameOnly(skill: SkillDefinition): readonly string[] {
+  return [`- ${skill.name}`];
+}
+
+function resolveListingBudget(options: ModelSkillListingOptions | undefined): number | undefined {
+  if (options === undefined) return undefined;
+  if (options.maxBudgetTokens !== undefined) {
+    return Number.isFinite(options.maxBudgetTokens) && options.maxBudgetTokens > 0
+      ? Math.floor(options.maxBudgetTokens)
+      : undefined;
+  }
+  return resolveSkillCatalogBudgetTokens(options.contextWindowTokens);
+}
+
+function estimateListingTokens(text: string): number {
+  if (text.length === 0) return 0;
+  let ascii = 0;
+  let nonAscii = 0;
+  for (const ch of text) {
+    if ((ch.codePointAt(0) ?? 0) < 128) ascii++;
+    else nonAscii++;
+  }
+  return Math.ceil(ascii / 3.8 + nonAscii / 1.5);
+}
+
+function decayedUsageScore(usage: SkillCatalogUsage | undefined, nowMs: number): number {
+  if (usage === undefined || usage.useCount <= 0 || usage.lastUsedAtMs === undefined) return 0;
+  const ageMs = Math.max(0, nowMs - usage.lastUsedAtMs);
+  return usage.useCount * Math.pow(0.5, ageMs / SKILL_USAGE_HALF_LIFE_MS);
+}
+
+function isProtectedNewSkill(usage: SkillCatalogUsage | undefined, nowMs: number): boolean {
+  if (usage === undefined) return false;
+  return Math.max(0, nowMs - usage.firstSeenAtMs) < NEW_SKILL_PROTECTION_MS;
+}
+
+function selectExpandedSkills(
+  invocable: readonly SkillDefinition[],
+  budgetTokens: number,
+  options: ModelSkillListingOptions | undefined,
+  roots: readonly string[],
+): Set<SkillDefinition> {
+  const usageMap = options?.usage;
+  const nowMs = options?.nowMs ?? Date.now();
+  const baseLines = ['DISREGARD any earlier skill listings. Current available skills:'];
+  const baseListing = renderGroupedSkills(invocable, formatModelSkillNameOnly);
+  if (baseListing.length > 0) {
+    baseLines.push(baseListing, SKILL_NAME_ONLY_NOTICE);
+    if (roots.length > 0) {
+      baseLines.push('### Skill roots', ...roots.map((root) => `- \`${root}\``));
+    }
+  }
+  let usedTokens = estimateListingTokens(baseLines.join('\n'));
+  const ranked = invocable.toSorted((a, b) => {
+    const aUsage = usageMap?.get(normalizeSkillName(a.name));
+    const bUsage = usageMap?.get(normalizeSkillName(b.name));
+    const aScore = decayedUsageScore(aUsage, nowMs);
+    const bScore = decayedUsageScore(bUsage, nowMs);
+    if (aScore !== bScore) return bScore - aScore;
+    const aNew = isProtectedNewSkill(aUsage, nowMs);
+    const bNew = isProtectedNewSkill(bUsage, nowMs);
+    if (aNew !== bNew) return aNew ? -1 : 1;
+    const rankDiff = skillSourceRank(b.source) - skillSourceRank(a.source);
+    if (rankDiff !== 0) return rankDiff;
+    return a.name.localeCompare(b.name);
+  });
+
+  const expanded = new Set<SkillDefinition>();
+  for (const skill of ranked) {
+    const nameOnlyTokens = estimateListingTokens(formatModelSkillNameOnly(skill).join('\n') + '\n');
+    const fullTokens = estimateListingTokens(formatModelSkill(skill).join('\n') + '\n');
+    const delta = Math.max(0, fullTokens - nameOnlyTokens);
+    if (usedTokens + delta <= budgetTokens) {
+      expanded.add(skill);
+      usedTokens += delta;
+    }
+  }
+  return expanded;
 }
 
 const VERIFY_GUIDANCE =

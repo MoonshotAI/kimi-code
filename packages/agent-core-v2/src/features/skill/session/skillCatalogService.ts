@@ -5,8 +5,10 @@ import { LifecycleScope } from '#/app/scopes';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import {
+  normalizeSkillName,
   summarizeSkill,
   type SkillCatalog,
+  type SkillCatalogUsage,
   type SkillSummary,
 } from '#/features/skill/catalog/types';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -21,6 +23,14 @@ export const skillCatalogContributionsKey = defineState<
 export const skillCatalogMergedKey = defineState<InMemorySkillCatalog>(
   'sessionSkillCatalog.merged',
   () => new InMemorySkillCatalog(),
+);
+export const skillCatalogUsageKey = defineState<Map<string, SkillCatalogUsage>>(
+  'sessionSkillCatalog.usage',
+  () => new Map(),
+);
+export const skillCatalogWindowMsKey = defineState<number | undefined>(
+  'sessionSkillCatalog.windowMs',
+  () => undefined as number | undefined,
 );
 
 export class SessionSkillCatalogService
@@ -40,6 +50,8 @@ export class SessionSkillCatalogService
     super();
     this.states.contributeState(skillCatalogContributionsKey);
     this.states.contributeState(skillCatalogMergedKey);
+    this.states.contributeState(skillCatalogUsageKey);
+    this.states.contributeState(skillCatalogWindowMsKey);
     this._register(
       this.data.onDidChange((sourceId) => {
         this.remerge();
@@ -63,6 +75,43 @@ export class SessionSkillCatalogService
 
   private set merged(value: InMemorySkillCatalog) {
     this.states.set(skillCatalogMergedKey, value);
+  }
+
+  private get usage(): Map<string, SkillCatalogUsage> {
+    return this.states.get(skillCatalogUsageKey);
+  }
+
+  private get windowMs(): number | undefined {
+    return this.states.get(skillCatalogWindowMsKey);
+  }
+
+  private set windowMs(value: number | undefined) {
+    this.states.set(skillCatalogWindowMsKey, value);
+  }
+
+  getCatalogWindowMs(nowMs: number = Date.now()): number {
+    const existing = this.windowMs;
+    if (existing !== undefined) return existing;
+    this.windowMs = nowMs;
+    return nowMs;
+  }
+
+  resetCatalogWindow(): void {
+    this.windowMs = undefined;
+  }
+
+  recordUsage(skillName: string, nowMs: number = Date.now()): void {
+    const key = normalizeSkillName(skillName);
+    const prev = this.usage.get(key);
+    this.usage.set(key, {
+      useCount: (prev?.useCount ?? 0) + 1,
+      lastUsedAtMs: nowMs,
+      firstSeenAtMs: prev?.firstSeenAtMs ?? nowMs,
+    });
+  }
+
+  getUsageSnapshot(): ReadonlyMap<string, SkillCatalogUsage> {
+    return new Map(this.usage);
   }
 
   get catalog(): SkillCatalog {
@@ -111,6 +160,16 @@ export class SessionSkillCatalogService
       m.recordSkipped(c.skipped ?? []);
     }
     this.merged = m;
+    const seenAt = Date.now();
+    for (const skill of m.listSkills()) {
+      const key = normalizeSkillName(skill.name);
+      if (!this.usage.has(key)) {
+        this.usage.set(key, {
+          useCount: 0,
+          firstSeenAtMs: seenAt,
+        });
+      }
+    }
   }
 }
 

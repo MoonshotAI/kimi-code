@@ -1,7 +1,7 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
-import type { SkillCatalog, SkillSummary } from '#/features/skill/catalog/types';
+import type { SkillCatalog, SkillCatalogUsage, SkillSummary } from '#/features/skill/catalog/types';
 
 export interface ISessionSkillCatalog {
   readonly _serviceBrand: undefined;
@@ -12,6 +12,10 @@ export interface ISessionSkillCatalog {
   load(): Promise<void>;
   reload(): Promise<void>;
   list(): Promise<readonly SkillSummary[]>;
+  recordUsage?(skillName: string, nowMs?: number): void;
+  getUsageSnapshot?(): ReadonlyMap<string, SkillCatalogUsage>;
+  getCatalogWindowMs?(nowMs?: number): number;
+  resetCatalogWindow?(): void;
 }
 
 export interface ISkillCatalogSink {

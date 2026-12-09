@@ -10,6 +10,7 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IEventBus } from '#/app/event/eventBus';
+import { CompactionCompleted } from '#/agent/fullCompaction/compactionOps';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -122,6 +123,11 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     this._register(
       this.eventBus.subscribe(ContextUndone, (event) => {
         if (event.agentId === this.scopeContext.agentId) this.armRestoredChangesCheck();
+      }),
+    );
+    this._register(
+      this.eventBus.subscribe(CompactionCompleted, (event) => {
+        if (event.agentId === this.scopeContext.agentId) void this.notifySkillChanges();
       }),
     );
     this._register(
@@ -242,7 +248,15 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       const profileData = this.profile.data();
       if (profileData.profileName === undefined) return;
       await this.skillCatalog.ready;
-      const listing = this.skillCatalog.catalog.getModelSkillListing();
+      const rawContextWindow =
+        profileData.modelCapabilities?.max_input_tokens ??
+        profileData.modelCapabilities?.max_context_tokens;
+      const listing = this.skillCatalog.catalog.getModelSkillListing({
+        contextWindowTokens:
+          rawContextWindow !== undefined && rawContextWindow > 0 ? rawContextWindow : undefined,
+        usage: this.skillCatalog.getUsageSnapshot?.(),
+        nowMs: this.skillCatalog.getCatalogWindowMs?.(),
+      });
       const hash = hashText(listing);
       const snapshot = this.snapshot;
       if (snapshot.skillsHash === hash || this.muted) return;

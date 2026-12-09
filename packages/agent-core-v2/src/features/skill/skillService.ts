@@ -329,6 +329,7 @@ export class AgentSkillService implements IAgentSkillService {
     input?: readonly ContentPart[],
     promptId?: string,
   ): Promise<Turn | undefined> {
+    this.catalog.recordUsage?.(origin.skillName);
     await this.dispatcher.dispatch(
       new SkillActivated({
         agentId: this.scopeContext.agentContext.agentId,
