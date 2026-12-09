@@ -316,6 +316,10 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       safeRemove(STORAGE_KEYS.quotaAutoResumePending);
       return;
     }
+    if (resetAtMs === null && record.recoveredAt !== undefined && isNullResetCoolingDown(now(), task.failedAt)) {
+      safeRemove(STORAGE_KEYS.quotaAutoResumePending);
+      return;
+    }
     pending = task;
     startWatchdog();
     void (async () => {
@@ -693,19 +697,92 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return [...merged].filter((ms) => currentNow - ms <= QUOTA_AUTO_RESUME_MAX_WAIT_MS);
   }
 
-  function storedConsumptionBlocks(resetAtMs: number | null, currentNow: number): boolean {
-    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
-    if (stored?.consumedAt === undefined || isExpiredReservation(stored, currentNow)) return false;
-    if (resetAtMs === null) return stored.resetAt === null;
-    const storedResetMs = stored.resetAt === null ? null : parseResetMs(stored.resetAt);
-    return storedResetMs !== null && Math.abs(storedResetMs - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS;
+  function readNullResetTimestamps(currentNow: number): number[] {
+    const timestamps = new Set<number>();
+    if (
+      lastNullResetAtMs !== undefined &&
+      currentNow - lastNullResetAtMs >= 0 &&
+      currentNow - lastNullResetAtMs <= QUOTA_AUTO_RESUME_MAX_WAIT_MS
+    ) {
+      timestamps.add(lastNullResetAtMs);
+    }
+    const stored = safeGetJson<unknown>(STORAGE_KEYS.quotaAutoResumeNullResetAt);
+    if (
+      typeof stored === 'number' &&
+      Number.isFinite(stored) &&
+      currentNow - stored >= 0 &&
+      currentNow - stored <= QUOTA_AUTO_RESUME_MAX_WAIT_MS
+    ) {
+      timestamps.add(stored);
+    }
+    return [...timestamps];
   }
 
-  function unverifiedConsumptionBlocks(resetAtMs: number | null, currentNow: number): boolean {
+  function knownResetBlocksNullReset(consumedResetMs: number, currentNow: number, failedAt?: number): boolean {
+    if (
+      currentNow - consumedResetMs >= -SAME_WINDOW_TOLERANCE_MS &&
+      currentNow - consumedResetMs < QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS
+    ) {
+      return true;
+    }
+    return (
+      failedAt !== undefined &&
+      consumedResetMs <= currentNow + SAME_WINDOW_TOLERANCE_MS &&
+      failedAt <= consumedResetMs + SAME_WINDOW_TOLERANCE_MS
+    );
+  }
+
+  function nullResetBlocksNullReset(nullResetAtMs: number, currentNow: number, failedAt?: number): boolean {
+    if (currentNow - nullResetAtMs >= 0 && currentNow - nullResetAtMs < QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS) {
+      return true;
+    }
+    return (
+      failedAt !== undefined &&
+      nullResetAtMs <= currentNow &&
+      failedAt <= nullResetAtMs + SAME_WINDOW_TOLERANCE_MS
+    );
+  }
+
+  function nullResetBlocksKnownReset(nullResetAtMs: number, resetAtMs: number): boolean {
+    return (
+      nullResetAtMs - resetAtMs >= -SAME_WINDOW_TOLERANCE_MS &&
+      nullResetAtMs - resetAtMs <= QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS
+    );
+  }
+
+  function consumptionEntryBlocks(
+    entryResetMs: number | null,
+    entryAtMs: number | null,
+    resetAtMs: number | null,
+    currentNow: number,
+    failedAt?: number,
+  ): boolean {
+    if (resetAtMs === null) {
+      if (entryResetMs === null) return true;
+      return (
+        knownResetBlocksNullReset(entryResetMs, currentNow, failedAt) ||
+        (entryAtMs !== null && nullResetBlocksNullReset(entryAtMs, currentNow, failedAt))
+      );
+    }
+    if (entryResetMs !== null && Math.abs(entryResetMs - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS) {
+      return true;
+    }
+    return entryAtMs !== null && nullResetBlocksKnownReset(entryAtMs, resetAtMs);
+  }
+
+  function storedConsumptionBlocks(resetAtMs: number | null, currentNow: number, failedAt?: number): boolean {
+    const stored = parseStoredReservation(safeGetString(STORAGE_KEYS.quotaAutoResumePending));
+    if (stored?.consumedAt === undefined || isExpiredReservation(stored, currentNow)) return false;
+    const storedResetMs = stored.resetAt === null ? null : parseResetMs(stored.resetAt);
+    const storedConsumedAtMs = parseResetMs(stored.consumedAt);
+    return consumptionEntryBlocks(storedResetMs, storedConsumedAtMs, resetAtMs, currentNow, failedAt);
+  }
+
+  function unverifiedConsumptionBlocks(resetAtMs: number | null, currentNow: number, failedAt?: number): boolean {
     return retainedConsumptionTasks().some((task) => {
       if (isExpired(task, currentNow)) return false;
-      if (resetAtMs === null) return task.resetAtMs === null;
-      return task.resetAtMs !== null && Math.abs(task.resetAtMs - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS;
+      const entryAtMs = task.dispatchedAtMs ?? task.recoveredAtMs ?? (task.resetAtMs === null ? currentNow : null);
+      return consumptionEntryBlocks(task.resetAtMs, entryAtMs, resetAtMs, currentNow, failedAt);
     });
   }
 
@@ -714,6 +791,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return (
       unverifiedConsumptionBlocks(resetAtMs, currentNow) ||
       consumedWindows(currentNow).some((ms) => Math.abs(ms - resetAtMs) <= SAME_WINDOW_TOLERANCE_MS) ||
+      readNullResetTimestamps(currentNow).some((atMs) => nullResetBlocksKnownReset(atMs, resetAtMs)) ||
       storedConsumptionBlocks(resetAtMs, currentNow)
     );
   }
@@ -729,17 +807,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     return true;
   }
 
-  function isNullResetCoolingDown(currentNow: number): boolean {
-    if (lastNullResetAtMs !== undefined && currentNow - lastNullResetAtMs < QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS) {
-      return true;
-    }
-    if (unverifiedConsumptionBlocks(null, currentNow) || storedConsumptionBlocks(null, currentNow)) return true;
-    const stored = safeGetJson<unknown>(STORAGE_KEYS.quotaAutoResumeNullResetAt);
+  function isNullResetCoolingDown(currentNow: number, failedAt?: number): boolean {
     return (
-      typeof stored === 'number' &&
-      Number.isFinite(stored) &&
-      currentNow - stored >= 0 &&
-      currentNow - stored < QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS
+      readNullResetTimestamps(currentNow).some((atMs) => nullResetBlocksNullReset(atMs, currentNow, failedAt)) ||
+      consumedWindows(currentNow).some((ms) => knownResetBlocksNullReset(ms, currentNow, failedAt)) ||
+      unverifiedConsumptionBlocks(null, currentNow, failedAt) ||
+      storedConsumptionBlocks(null, currentNow, failedAt)
     );
   }
 
@@ -751,7 +824,12 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
   }
 
   function recordConsumption(task: PendingResume): boolean {
-    return task.resetAtMs !== null ? recordConsumedWindow(task.resetAtMs) : recordNullResetCooldown(now());
+    if (task.resetAtMs !== null) {
+      const recorded = recordConsumedWindow(task.resetAtMs);
+      if (recorded) recordNullResetCooldown(now());
+      return recorded;
+    }
+    return recordNullResetCooldown(now());
   }
 
   function persistConsumption(task: PendingResume): boolean {
@@ -1089,7 +1167,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       const exhausted = known.filter((entry) => entry.usedRatio >= 1);
       const currentNow = now();
       if (exhausted.length === 0) {
-        if (isNullResetCoolingDown(currentNow) || currentNow - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
+        if (isNullResetCoolingDown(currentNow, task.failedAt) || currentNow - task.failedAt > QUOTA_AUTO_RESUME_MAX_WAIT_MS) {
           dropPending(task);
           return;
         }
@@ -1189,16 +1267,16 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
     const storedResetAtMs = stored.resetAt === null ? null : parseResetMs(stored.resetAt);
     const storedRecoveredAtMs =
       stored.recoveredAt === undefined ? undefined : (parseResetMs(stored.recoveredAt) ?? undefined);
+    const currentNow = now();
     if (storedResetAtMs === null && storedRecoveredAtMs === undefined) {
       if (task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) return 'stop';
-      if (task.resetAtMs === null && isNullResetCoolingDown(now())) return 'stop';
+      if (task.resetAtMs === null && isNullResetCoolingDown(currentNow, task.failedAt)) return 'stop';
       return 'fire';
     }
     if (storedResetAtMs !== null && isConsumedWindow(storedResetAtMs)) return 'stop';
-    const currentNow = now();
+    if (storedResetAtMs === null && isNullResetCoolingDown(currentNow, task.failedAt)) return 'stop';
     if (storedResetAtMs === task.resetAtMs) {
       if (storedRecoveredAtMs !== undefined) task.recoveredAtMs = storedRecoveredAtMs;
-      if (storedResetAtMs === null && isNullResetCoolingDown(currentNow)) return 'stop';
       if (isExpired(task, currentNow)) return 'stop';
       if (task.resetAtMs !== null && currentNow < task.resetAtMs) {
         return reschedulePending(task, task.resetAt, task.resetAtMs, task.resetAtMs + jitterMs(), task.recoveredAtMs);
@@ -1239,7 +1317,7 @@ export function createQuotaAutoResume(host: QuotaAutoResumeHost) {
       !isExpired(task, now()) &&
       !reservationRevoked(task) &&
       !(task.resetAtMs !== null && isConsumedWindow(task.resetAtMs)) &&
-      !(task.resetAtMs === null && isNullResetCoolingDown(now()));
+      !(task.resetAtMs === null && isNullResetCoolingDown(now(), task.failedAt));
     const persistPreSubmitDispatch = (): 'ok' | 'ineligible' | 'storage_failed' => {
       if (!stillEligible()) return 'ineligible';
       if (host.cleanupResume === undefined || task.consumptionSettled || !task.hasStoredReservation) return 'ok';

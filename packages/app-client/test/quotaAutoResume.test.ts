@@ -8770,4 +8770,202 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       vi.clearAllTimers();
     },
   );
+
+  it('blocks a delayed-admission null-reset resume after a known resetAt window was already consumed', async () => {
+    const resetAtMs = BASE_MS + 60_000;
+    const resetAt = new Date(resetAtMs).toISOString();
+    let releaseLookupB!: (managed: boolean) => void;
+    const submitResume = vi.fn(async () => true);
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: (sid) =>
+        sid === 'sA'
+          ? true
+          : new Promise<boolean>((resolve) => {
+              releaseLookupB = resolve;
+            }),
+      getUsage: async () =>
+        Date.now() < resetAtMs
+          ? quotaOk({ limit5h: { usedRatio: 1, resetAt } })
+          : quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      checkSessionReady: async () => true,
+      submitResume,
+      random: () => 0,
+    });
+
+    expect(controller.handleTurnFailed('sA', 'tA', QUOTA_403)).toBe(true);
+    expect(controller.handleTurnFailed('sB', 'tB', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('sA');
+
+    releaseLookupB(true);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(controller.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+  });
+
+  it('blocks a delayed-admission null-reset even past 1h while allowing a fresh failure after cooldown', async () => {
+    const resetAtMs = BASE_MS + 60_000;
+    const resetAt = new Date(resetAtMs).toISOString();
+    let releaseIdentityB!: (identity: string | undefined) => void;
+    const submitResume = vi.fn(async () => true);
+    const baseSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+      if (key === STORAGE_KEYS.quotaAutoResumeNullResetAt) throw new DOMException('full', 'QuotaExceededError');
+      baseSetItem(key, value);
+    });
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      captureIdentity: (sid) =>
+        sid === 'sA'
+          ? Promise.resolve('acct-1')
+          : new Promise<string | undefined>((resolve) => {
+              releaseIdentityB = resolve;
+            }),
+      getUsage: async () =>
+        Date.now() < resetAtMs
+          ? quotaOk({ limit5h: { usedRatio: 1, resetAt } })
+          : quotaOk({ limit5h: { usedRatio: 0.1 } }),
+      checkSessionReady: async () => true,
+      submitResume,
+      random: () => 0,
+    });
+
+    expect(controller.handleTurnFailed('sA', 'tA', QUOTA_403)).toBe(true);
+    expect(controller.handleTurnFailed('sB', 'tB', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeNullResetAt)).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_NULL_RESET_COOLDOWN_MS + 5 * 60_000);
+    releaseIdentityB('acct-1');
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(controller.hasPending()).toBe(false);
+
+    expect(controller.handleTurnFailed('sA', 'tC', QUOTA_403)).toBe(true);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(2);
+    expect(submitResume.mock.calls[1]![1].turnId).toBe('tC');
+  });
+
+  it('blocks a stale known resetAt after a null-reset resume while still allowing a future resetAt', async () => {
+    const resetAtMs = BASE_MS;
+    const staleResetAt = new Date(resetAtMs).toISOString();
+    const futureResetAt = new Date(BASE_MS + 5 * 60 * 60 * 1000).toISOString();
+    let releaseLookupB!: (managed: boolean) => void;
+    const submitResume = vi.fn(async () => true);
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: (sid) =>
+        sid === 'sB'
+          ? new Promise<boolean>((resolve) => {
+              releaseLookupB = resolve;
+            })
+          : true,
+      getUsage: async (sid) => {
+        if (sid === 'sA') return quotaOk({ limit5h: { usedRatio: 0.1 } });
+        if (sid === 'sB') return quotaOk({ limit5h: { usedRatio: 1, resetAt: staleResetAt } });
+        return quotaOk({ limit5h: { usedRatio: 1, resetAt: futureResetAt } });
+      },
+      checkSessionReady: async () => true,
+      submitResume,
+      random: () => 0,
+    });
+
+    expect(controller.handleTurnFailed('sA', 'tA', QUOTA_403)).toBe(true);
+    expect(controller.handleTurnFailed('sB', 'tB', QUOTA_403)).toBe(true);
+    await flushAsync();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(submitResume.mock.calls[0]![0]).toBe('sA');
+
+    releaseLookupB(true);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(controller.hasPending()).toBe(false);
+
+    expect(controller.handleTurnFailed('sC', 'tC', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(controller.hasPending()).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * 60 * 60 * 1000);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(2);
+    expect(submitResume.mock.calls[1]![0]).toBe('sC');
+  });
+
+  it.each([
+    { firstKind: 'known' as const, blockedKey: STORAGE_KEYS.quotaAutoResumeConsumed },
+    { firstKind: 'null' as const, blockedKey: STORAGE_KEYS.quotaAutoResumeNullResetAt },
+  ])(
+    'cross-blocks via fallback consumedAt reservation when $firstKind consumption storage fails',
+    async ({ firstKind, blockedKey }) => {
+      const resetAt = new Date(BASE_MS + 60_000).toISOString();
+      const submitResume = vi.fn(async () => true);
+      const tabA = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () =>
+          firstKind === 'known'
+            ? quotaOk({ limit5h: { usedRatio: 1, resetAt } })
+            : quotaOk({ limit5h: { usedRatio: 0.1 } }),
+        checkSessionReady: async () => true,
+        submitResume,
+        random: () => 0,
+      });
+      const baseSetItem = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+      vi.spyOn(globalThis.localStorage, 'setItem').mockImplementation((key: string, value: string) => {
+        if (key === blockedKey) throw new DOMException('full', 'QuotaExceededError');
+        baseSetItem(key, value);
+      });
+
+      if (firstKind === 'null') vi.setSystemTime(BASE_MS + 60_000);
+      expect(tabA.handleTurnFailed('sA', 'tA', QUOTA_403)).toBe(true);
+      await flushAsync();
+      await vi.advanceTimersByTimeAsync((firstKind === 'known' ? 60_000 : 0) + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(submitResume).toHaveBeenCalledTimes(1);
+      expect(storedPending()).toMatchObject({ sessionId: 'sA', consumedAt: expect.any(String) });
+
+      const tabB = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () =>
+          firstKind === 'known'
+            ? quotaOk({ limit5h: { usedRatio: 0.1 } })
+            : quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume,
+        random: () => 0,
+      });
+      expect(tabB.handleTurnFailed('sB', 'tB', QUOTA_403)).toBe(true);
+      await flushAsync();
+      await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(submitResume).toHaveBeenCalledTimes(1);
+      expect(tabB.hasPending()).toBe(false);
+      tabA.clearAll();
+      tabB.clearAll();
+      vi.clearAllTimers();
+    },
+  );
 });
