@@ -11042,4 +11042,87 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     tabB.clearAll();
     vi.clearAllTimers();
   });
+
+  it('preserves live turns in both windows when unrelated expired or capacity pruning runs between turn start and opener', async () => {
+    let clock = BASE_MS;
+    const makeTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt: new Date(clock + 60_000).toISOString() } }),
+        checkSessionReady: async () => true,
+        submitResume: vi.fn(async () => true),
+        now: () => clock,
+        random: () => 0,
+      });
+    const tabA = makeTab();
+    const tabB = makeTab();
+    const tabOther = makeTab();
+
+    tabOther.cancelOtherTurns('s-expired', 't-expired', 0);
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-expired`)).not.toBeNull();
+    clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
+
+    tabA.observeTurnRunning('s-live-exp', 't-live-exp');
+    tabB.observeTurnRunning('s-live-exp', 't-live-exp');
+    tabOther.cancelOtherTurns('s-pruner', 't-pruner', 0);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-expired`)).toBeNull();
+
+    tabA.cancelOtherTurns('s-live-exp', 't-live-exp', 0);
+    tabB.cancelOtherTurns('s-live-exp', 't-live-exp', 0);
+    expect(tabB.handleTurnFailed('s-live-exp', 't-live-exp', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-live-exp');
+    expect(storedPending()?.failedTurnId).toBe('t-live-exp');
+    tabA.cancelSession('s-live-exp');
+
+    tabA.cancelOtherTurns('s-stale-self', 't-old-self', 0);
+    clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
+    tabA.observeTurnRunning('s-stale-self', 't-fresh-self');
+    tabB.observeTurnRunning('s-stale-self', 't-fresh-self');
+    tabOther.cancelOtherTurns('s-pruner-2', 't-pruner-2', 0);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.t.s-stale-self`)).not.toBeNull();
+    tabA.cancelOtherTurns('s-stale-self', 't-fresh-self', 1);
+    expect(tabA.handleTurnFailed('s-stale-self', 't-fresh-self', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-stale-self');
+    expect(storedPending()?.failedTurnId).toBe('t-fresh-self');
+    tabA.cancelSession('s-stale-self');
+
+    for (let i = 0; i < 64; i += 1) {
+      tabOther.cancelOtherTurns(`s-fill-${i}`, `t-fill-${i}`, 0);
+    }
+    await flushAsync();
+
+    tabA.observeTurnRunning('s-live-cap', 't-live-cap');
+    tabB.observeTurnRunning('s-live-cap', 't-live-cap');
+    tabOther.cancelOtherTurns('s-fill-extra', 't-fill-extra', 0);
+    await flushAsync();
+
+    tabA.cancelOtherTurns('s-live-cap', 't-live-cap', 0);
+    tabB.cancelOtherTurns('s-live-cap', 't-live-cap', 0);
+    expect(tabA.handleTurnFailed('s-live-cap', 't-live-cap', QUOTA_403)).toBe(true);
+    await flushAsync();
+    expect(storedPending()?.sessionId).toBe('s-live-cap');
+    expect(storedPending()?.failedTurnId).toBe('t-live-cap');
+    tabA.cancelSession('s-live-cap');
+
+    tabB.cancelOtherTurns('s-exp-stop', 't-already-stopped', 0);
+    tabB.cancelSession('s-exp-stop');
+    tabA.observeTurnRunning('s-exp-stop', 't-already-stopped');
+    clock += QUOTA_AUTO_RESUME_MAX_WAIT_MS + 60_000;
+    tabOther.cancelOtherTurns('s-pruner-3', 't-pruner-3', 0);
+    await flushAsync();
+    expect(globalThis.localStorage.getItem(`${STORAGE_KEYS.quotaAutoResumeCancel}.s.s-exp-stop`)).toBeNull();
+    expect(tabA.handleTurnFailed('s-exp-stop', 't-already-stopped', QUOTA_403)).toBe(false);
+    await flushAsync();
+    expect(storedPending()).toBeNull();
+
+    tabA.clearAll();
+    tabB.clearAll();
+    tabOther.clearAll();
+    vi.clearAllTimers();
+  });
 });
