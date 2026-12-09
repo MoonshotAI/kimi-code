@@ -1319,6 +1319,7 @@ export type CreateFeedbackInput =
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1327,7 +1328,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {

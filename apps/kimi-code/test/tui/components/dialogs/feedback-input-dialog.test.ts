@@ -226,6 +226,52 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput(ESC);
     expect(collected).toEqual([{ kind: 'ok', value: 'hi' }]);
   });
+
+  it('switches to optional contact with Tab and submits the trimmed email', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Great tool') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of '  user+cli@example.com  ') dialog.handleInput(ch);
+    dialog.handleInput('\r');
+
+    expect(collected).toEqual([{ kind: 'ok', value: 'Great tool', contact: 'user+cli@example.com' }]);
+  });
+
+  it('blocks submit on an invalid email, preserves content, and clears the error on edit', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Broken flow') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of 'not-an-email') dialog.handleInput(ch);
+    dialog.handleInput(`${ESC}[Z`);
+    submit(dialog);
+
+    expect(collected).toEqual([]);
+    const errorRender = strip(dialog.render(60).join('\n'));
+    expect(errorRender).toContain('Please enter a valid email address.');
+    expect(errorRender).toContain('Broken flow');
+
+    for (let i = 0; i < 'not-an-email'.length; i++) dialog.handleInput('\x7f');
+    for (const ch of 'fixed@example.com') dialog.handleInput(ch);
+    expect(strip(dialog.render(60).join('\n'))).not.toContain('Please enter a valid email address.');
+
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'Broken flow', contact: 'fixed@example.com' }]);
+  });
+
+  it('rejects emails over 254 characters and keeps empty contact omitted', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Too long email') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of `${'a'.repeat(243)}@example.com`) dialog.handleInput(ch);
+    dialog.handleInput('\r');
+
+    expect(collected).toEqual([]);
+    expect(strip(dialog.render(60).join('\n'))).toContain('Please enter a valid email address.');
+
+    for (let i = 0; i < 255; i++) dialog.handleInput('\x7f');
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'Too long email' }]);
+  });
 });
 
 describe('promptFeedbackAttachment', () => {

@@ -404,7 +404,7 @@ export function useDesktopFeedback(deps: {
 
   async function submitDetails(
     target: TurnFeedbackTarget,
-    details: { reasons: string[]; content: string; includeSession: boolean },
+    details: { reasons: string[]; content: string; contact?: string; includeSession: boolean },
   ): Promise<string | undefined> {
     if (!requireLogin(target.sessionId)) return;
     const key = turnFeedbackKey(target);
@@ -430,10 +430,12 @@ export function useDesktopFeedback(deps: {
         track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
         return;
       }
+      const contact = details.contact?.trim() || undefined;
       await getKimiWebApi().updateFeedback(record.feedbackId, {
         kind: 'details',
         reasons: details.reasons,
         content: details.content.trim() || undefined,
+        ...(contact === undefined ? {} : { contact }),
         upload_session: details.includeSession,
       }, target.sessionId);
     } catch (error) {

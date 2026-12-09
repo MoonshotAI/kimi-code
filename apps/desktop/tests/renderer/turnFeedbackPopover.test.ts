@@ -676,4 +676,58 @@ describe('reply feedback form and close telemetry', () => {
       expect(trackedClosed()[index]).toMatchObject({ close_reason: expected, outcome: 'abandoned', feedback_id: 42 });
     }
   });
+
+  it('validates optional email contact in the dislike popover and forwards it on submit without leaking to telemetry', async () => {
+    mountRealFeedback();
+    await clickDown();
+    const reason = await waitForReasons('Incorrect or incomplete');
+    reason.click();
+
+    const contactField = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]');
+    expect(contactField).not.toBeNull();
+    contactField!.value = 'bad-email';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    document.body.querySelector<HTMLButtonElement>('.feedback-popover-footer button')!.click();
+    await nextTick();
+    expect(api.updateFeedback).not.toHaveBeenCalled();
+    expect(document.body.querySelector('.feedback-contact-error')?.textContent).toContain('Please enter a valid email address');
+
+    contactField!.value = '  user@example.com  ';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(document.body.querySelector('.feedback-contact-error')).toBeNull();
+
+    document.body.querySelector<HTMLButtonElement>('.feedback-popover-footer button')!.click();
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledOnce());
+    expect(api.updateFeedback).toHaveBeenCalledWith(42, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: undefined,
+      contact: 'user@example.com',
+      upload_session: false,
+    }, target.sessionId);
+    expect(JSON.stringify(track.mock.calls)).not.toContain('user@example.com');
+  });
+
+  it('marks has_draft when only contact is typed before dismissing the popover without leaking the email', async () => {
+    mountRealFeedback();
+    await clickDown();
+    await waitForReasons('Incorrect or incomplete');
+
+    const contactField = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+    contactField.value = 'draft@example.com';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    document.body.querySelector<HTMLButtonElement>('.feedback-popover-header button[aria-label="Close"]')!.click();
+    await nextTick();
+    expect(trackedClosed()).toEqual([expect.objectContaining({
+      outcome: 'abandoned',
+      close_reason: 'dismissed',
+      has_draft: true,
+    })]);
+    expect(JSON.stringify(track.mock.calls)).not.toContain('draft@example.com');
+  });
 });

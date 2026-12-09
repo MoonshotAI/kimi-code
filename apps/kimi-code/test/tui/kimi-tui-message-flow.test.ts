@@ -3361,9 +3361,34 @@ command = "vim"
       }),
       'k2',
     );
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.not.objectContaining({ contact: expect.anything() }),
+      'k2',
+    );
     expect(harness.track).toHaveBeenCalledWith('feedback_submitted', undefined);
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('Feedback ID: 3');
+  });
+
+  it('forwards optional contact email from promptFeedbackInput to submitFeedback', async () => {
+    const { driver, harness } = await makeDriver(makeSession());
+    const feedbackDriver = driver as unknown as FeedbackDriver;
+    vi.mocked(promptFeedbackInput).mockImplementation(async () => ({
+      value: 'useful feedback',
+      contact: 'user@example.com',
+    }));
+    vi.mocked(promptFeedbackAttachment).mockImplementation(async () => 'logs');
+    harness.submitFeedback.mockResolvedValueOnce({ kind: 'ok', feedbackId: 8 });
+
+    await handleFeedbackCommand(feedbackDriver as any);
+
+    expect(harness.submitFeedback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        content: 'useful feedback',
+        contact: 'user@example.com',
+      }),
+      'k2',
+    );
   });
 
   it('forwards the session file preview from feedbackAvailability to the picker and submitFeedback', async () => {

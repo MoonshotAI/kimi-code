@@ -682,4 +682,34 @@ describe('feedback form caching by host', () => {
     await expect(feedback.loadForm('local')).resolves.toEqual(postLogin);
     expect(feedback.peekForm('local')).toEqual(postLogin);
   });
+
+  it('forwards trimmed contact on submitDetails and omits contact when blank', async () => {
+    const { feedback } = setup();
+    const first = target('local');
+    await feedback.chooseRating(first, 'down');
+    await expect(feedback.submitDetails(first, {
+      reasons: ['incorrect'],
+      content: 'Missed edge case',
+      contact: '  user@example.com  ',
+      includeSession: false,
+    })).resolves.toBeUndefined();
+    expect(api.updateFeedback).toHaveBeenLastCalledWith(1, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'Missed edge case',
+      contact: 'user@example.com',
+      upload_session: false,
+    }, 'local');
+
+    const second = { sessionId: 'local', turnId: 'turn-2', replyId: 'reply-2' };
+    await feedback.chooseRating(second, 'down');
+    await expect(feedback.submitDetails(second, {
+      reasons: ['slow'],
+      content: '',
+      contact: '   ',
+      includeSession: false,
+    })).resolves.toBeUndefined();
+    const secondPayload = api.updateFeedback.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(secondPayload).not.toHaveProperty('contact');
+  });
 });

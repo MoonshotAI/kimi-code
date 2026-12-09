@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Dialog, IconButton, Pill, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, IconButton, Input, Pill, Textarea } from '@moonshot-ai/app-ui';
+import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { canCollectFeedbackDiagnostics } from '../../lib/feedbackDiagnostics';
 import {
   DesktopFeedbackKey,
@@ -22,6 +23,9 @@ const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const feedback = inject(DesktopFeedbackKey, undefined);
 const descriptionId = useId();
+const contactId = useId();
+const contactErrorId = useId();
+const contactInput = ref<InstanceType<typeof Input>>();
 const categories = ['bug', 'suggestion', 'other'] as const;
 const canIncludeDiagnostics = canCollectFeedbackDiagnostics();
 
@@ -30,6 +34,7 @@ interface FeedbackDraft {
   uploadSessionId?: string;
   category: (typeof categories)[number];
   description: string;
+  contact: string;
   media: FeedbackMedia[];
   includeDiagnostics: boolean;
 }
@@ -37,14 +42,16 @@ interface FeedbackDraft {
 type Submission = { kind: 'editing' | 'submitting' } | { kind: 'failed'; messageKey: string };
 
 function blankDraft(sessionId?: string): FeedbackDraft {
-  return { sessionId, category: 'bug', description: '', media: [], includeDiagnostics: false };
+  return { sessionId, category: 'bug', description: '', contact: '', media: [], includeDiagnostics: false };
 }
 
 const draft = ref(blankDraft());
+const contactInvalid = ref(false);
 const guideUrls = shallowRef<FeedbackForm['learn_more_url']>();
 const availableSessionId = computed(() => props.supportsSessionUpload ? props.target?.sessionId : undefined);
 const hasDraft = computed(() => draft.value.category !== 'bug' || draft.value.description.length > 0
-  || draft.value.media.length > 0 || draft.value.includeDiagnostics || draft.value.uploadSessionId !== undefined);
+  || draft.value.contact.length > 0 || draft.value.media.length > 0 || draft.value.includeDiagnostics
+  || draft.value.uploadSessionId !== undefined);
 const overLimit = computed(() => draft.value.description.length > FEEDBACK_DESCRIPTION_LIMIT);
 const submission = ref<Submission>({ kind: 'editing' });
 const busy = computed(() => submission.value.kind === 'submitting');
@@ -66,7 +73,18 @@ function resetMediaErrors(): void {
 function clearDraft(): void {
   for (const item of draft.value.media) URL.revokeObjectURL(item.url);
   draft.value = blankDraft();
+  contactInvalid.value = false;
 }
+
+function validateContact(): void {
+  contactInvalid.value = !parseFeedbackContact(draft.value.contact).ok;
+}
+
+watch(() => draft.value.contact, () => {
+  if (contactInvalid.value && parseFeedbackContact(draft.value.contact).ok) {
+    contactInvalid.value = false;
+  }
+});
 
 function trackClosed(target: GlobalFeedbackTarget): void {
   if (closeTracked) return;
@@ -118,6 +136,7 @@ watch([() => props.target, availableSessionId], ([target, sessionId], [previousT
   }
   dragDepth.value = 0;
   resetMediaErrors();
+  contactInvalid.value = false;
   submission.value = { kind: 'editing' };
 }, { immediate: true });
 
@@ -174,6 +193,13 @@ async function submit(): Promise<void> {
   const target = props.target;
   const content = editing.description.trim();
   if (!target || busy.value || !content || overLimit.value) return;
+  const parsedContact = parseFeedbackContact(editing.contact);
+  if (!parsedContact.ok) {
+    contactInvalid.value = true;
+    contactInput.value?.focus();
+    return;
+  }
+  contactInvalid.value = false;
   if (!feedback?.requireLogin()) {
     track('global_feedback_dialog', {
       action: 'blocked',
@@ -195,6 +221,7 @@ async function submit(): Promise<void> {
       source: target.source,
       category: editing.category,
       content,
+      ...(parsedContact.value === undefined ? {} : { contact: parsedContact.value }),
       session_id: uploadSessionId ?? editing.sessionId,
     }, attachments);
     if (draft.value !== editing) return;
@@ -225,6 +252,7 @@ async function submit(): Promise<void> {
     <form
       class="global-feedback-form"
       :lang="locale"
+      novalidate
       tabindex="-1"
       @paste="pasteMedia"
       @dragenter="dragFile"
@@ -272,6 +300,27 @@ async function submit(): Promise<void> {
           @add="addMedia"
           @remove="removeMedia"
         />
+        <div class="global-feedback-contact">
+          <div class="global-feedback-label">
+            <label :for="contactId">{{ t('feedback.contact') }}</label>
+          </div>
+          <Input
+            :id="contactId"
+            ref="contactInput"
+            v-model="draft.contact"
+            type="email"
+            autocomplete="email"
+            :placeholder="t('feedback.contactPlaceholder')"
+            :error="contactInvalid"
+            :aria-invalid="contactInvalid || undefined"
+            :aria-describedby="contactInvalid ? contactErrorId : undefined"
+            :disabled="busy"
+            @blur="validateContact"
+          />
+          <span v-if="contactInvalid" :id="contactErrorId" class="global-feedback-field-error" role="alert">
+            {{ t('feedback.invalidContact') }}
+          </span>
+        </div>
         <div class="global-feedback-upload">
           <div v-if="availableSessionId !== undefined || canIncludeDiagnostics" class="global-feedback-options">
             <Checkbox

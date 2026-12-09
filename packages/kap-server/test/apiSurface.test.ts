@@ -11,7 +11,7 @@ import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: '7c4a3f3f4a208e70981fc9ccc0b37f4fefd761856421a48b46461e35af34435e' };
+const HOST_CONTRACT = { apiLevel: 1, digest: 'abc65119c8c265fde3f10525a38f0a1cc9dec26f4573e8ab77ccdd36f7fba50b' };
 
 const DEBUG_ROUTES = [
   'GET /api/v1/debug/channels',

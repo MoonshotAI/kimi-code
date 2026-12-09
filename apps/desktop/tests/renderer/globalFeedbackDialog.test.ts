@@ -468,4 +468,71 @@ describe('global_feedback_dialog telemetry', () => {
     expect(appSource).toContain(`desktopFeedback.closePopover(undefined, 'opened_dialog');`);
     expect(appSource).toContain(`anyOverlayOpen.value ? 'opened_dialog' : mainView.value !== 'chat' ? 'left_chat' : 'switched_session'`);
   });
+
+  it('validates optional email contact, trims and forwards it, preserves draft, and never logs it in telemetry', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+
+    const contactField = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]');
+    expect(contactField).not.toBeNull();
+    expect(contactField!.value).toBe('');
+
+    await typeDescription('Need follow-up');
+    contactField!.value = 'not-an-email';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    contactField!.dispatchEvent(new Event('blur', { bubbles: true }));
+    await nextTick();
+    expect(feedbackDialog().textContent).toContain('Please enter a valid email address');
+
+    buttonByText('Submit').click();
+    await nextTick();
+    expect(api.createFeedback).not.toHaveBeenCalled();
+
+    contactField!.value = '  alice+code@example.com  ';
+    contactField!.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(feedbackDialog().textContent).not.toContain('Please enter a valid email address');
+
+    buttonByText('Cancel').click();
+    await nextTick();
+    expect(target.value).toBeNull();
+    expect(JSON.stringify(track.mock.calls)).not.toContain('alice+code@example.com');
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    const reopenedContact = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(reopenedContact.value).toBe('alice+code@example.com');
+
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledOnce());
+    expect(api.createFeedback).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'global',
+      content: 'Need follow-up',
+      contact: 'alice+code@example.com',
+    }));
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(JSON.stringify(track.mock.calls)).not.toContain('alice+code@example.com');
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    expect(feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');
+  });
+
+  it('omits contact when left empty or whitespace only', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'command' };
+    await nextTick();
+
+    await typeDescription('No contact needed');
+    const contactField = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    contactField.value = '   ';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledOnce());
+    const payload = api.createFeedback.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('contact');
+  });
 });
