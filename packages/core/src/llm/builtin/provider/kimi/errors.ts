@@ -1,12 +1,4 @@
-import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import {
-  llmStatusErrorMessage,
-  type LlmRemoteErrorMessage,
-  type LlmStatusErrorInfo,
-} from '#/llm/response';
-
-const KIMI_QUOTA_EXHAUSTED_CODES = new Set(['exceeded_current_quota_error']);
-const KIMI_OVERLOADED_CODES = new Set(['engine_overloaded_error']);
+import { errorRulesPatch, type ErrorRule } from '#/llm/protocol/rules/error-rules';
 
 const KIMI_QUOTA_EXHAUSTED_MESSAGE_PATTERNS = [
   /exceeded your current (?:token )?quota/,
@@ -23,14 +15,28 @@ const KIMI_OVERLOADED_MESSAGE_PATTERNS = [
   /service concurrency exceeded/,
 ] as const;
 
-const KIMI_CONCURRENCY_LIMIT_PATTERN = /concurrent request limit/;
+const KIMI_ERROR_RULES = [
+  {
+    when: { kinds: ['rate_limit'], message: KIMI_QUOTA_EXHAUSTED_MESSAGE_PATTERNS },
+    to: { kind: 'quota_exhausted', retryable: false },
+  },
+  {
+    when: { kinds: ['rate_limit'], message: KIMI_OVERLOADED_MESSAGE_PATTERNS },
+    to: { kind: 'overloaded', retryable: true },
+  },
+  {
+    when: { statusCode: [403], message: [/concurrent request limit/] },
+    to: { kind: 'rate_limit', retryable: true },
+  },
+] as const satisfies readonly ErrorRule[];
 
 function readStringProp(value: object, key: string): string | undefined {
   const raw = (value as Record<string, unknown>)[key];
   return typeof raw === 'string' ? raw : undefined;
 }
 
-function collectErrorCodes(error: object): string[] {
+function collectKimiErrorCodes(error: unknown): string[] {
+  if (typeof error !== 'object' || error === null) return [];
   const codes: string[] = [];
   let current: object | undefined = error;
   for (let depth = 0; current !== undefined && depth < 3; depth += 1) {
@@ -44,62 +50,4 @@ function collectErrorCodes(error: object): string[] {
   return codes;
 }
 
-function matchesAny(message: string, patterns: readonly RegExp[]): boolean {
-  return patterns.some((pattern) => pattern.test(message));
-}
-
-function hasCode(codes: readonly string[], expected: ReadonlySet<string>): boolean {
-  return codes.some((code) => expected.has(code));
-}
-
-function rawErrorInfo(rawError: unknown): LlmStatusErrorInfo {
-  if (typeof rawError !== 'object' || rawError === null) {
-    return { requestId: null, retryAfterMs: null, headers: null, retryable: false };
-  }
-  const headers = (rawError as Record<string, unknown>)['headers'];
-  return {
-    requestId: readStringProp(rawError, 'requestID') ?? null,
-    retryAfterMs: parseRetryAfterMs(headers),
-    headers: headersToRecord(headers),
-    retryable: false,
-  };
-}
-
-export function refineKimiError(
-  rawError: unknown,
-  decoded: LlmRemoteErrorMessage,
-): LlmRemoteErrorMessage {
-  const status = llmStatusErrorMessage(decoded);
-  if (status === null && decoded.kind !== 'provider') return decoded;
-
-  const codes =
-    typeof rawError === 'object' && rawError !== null ? collectErrorCodes(rawError) : [];
-  const message = decoded.message;
-  const lowerMessage = message.toLowerCase();
-  const statusCode = status?.statusCode;
-
-  if (statusCode === 429 || statusCode === undefined) {
-    const info = status ?? { statusCode: 429, ...rawErrorInfo(rawError) };
-    if (
-      hasCode(codes, KIMI_QUOTA_EXHAUSTED_CODES) ||
-      matchesAny(lowerMessage, KIMI_QUOTA_EXHAUSTED_MESSAGE_PATTERNS)
-    ) {
-      return { ...info, kind: 'quota_exhausted', message, retryable: false };
-    }
-    if (
-      hasCode(codes, KIMI_OVERLOADED_CODES) ||
-      matchesAny(lowerMessage, KIMI_OVERLOADED_MESSAGE_PATTERNS)
-    ) {
-      return { ...info, kind: 'overloaded', message, retryable: true };
-    }
-  }
-
-  if (status === null) return decoded;
-  if (hasCode(codes, KIMI_OVERLOADED_CODES)) {
-    return { ...status, kind: 'overloaded', message, retryable: true };
-  }
-  if (status.statusCode === 403 && KIMI_CONCURRENCY_LIMIT_PATTERN.test(lowerMessage)) {
-    return { ...status, kind: 'rate_limit', message, retryable: true };
-  }
-  return decoded;
-}
+export const kimiErrorRulesPatch = errorRulesPatch(KIMI_ERROR_RULES, collectKimiErrorCodes);

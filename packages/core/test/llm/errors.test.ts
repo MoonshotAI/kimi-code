@@ -11,7 +11,6 @@ import {
 } from 'openai';
 import { describe, expect, it } from 'vitest';
 
-import { refineKimiError } from '#/llm/builtin/provider/kimi/errors';
 import {
   kimiAnthropicProtocol,
   kimiOpenAIProtocol,
@@ -328,24 +327,15 @@ describe('retry policy', () => {
   });
 });
 
-describe('refineKimiError', () => {
-  const providerDecoded = (message: string): LlmRemoteErrorMessage => ({
-    kind: 'provider',
-    message,
-    retryable: true,
-  });
-
+describe('kimi error refinement', () => {
   it('as an API consumer, I want structured error codes classified with the backend message preserved', () => {
-    const classified = refineKimiError(
-      {
-        status: 429,
-        message: 'SDK-composed fallback',
-        code: 'exceeded_current_quota_error',
-        error: { message: 'backend quota message' },
-        requestID: 'req-1',
-        headers: new Headers({ 'retry-after': '5', 'x-trace-id': 'trace-1' }),
-      },
-      providerDecoded('backend quota message'),
+    const classified = kimiOpenAIProtocol.decodeError(
+      new RawOpenAISDKAPIError(
+        429,
+        { message: 'backend quota message', code: 'exceeded_current_quota_error' },
+        'SDK-composed fallback',
+        new Headers({ 'retry-after': '5', 'x-request-id': 'req-1', 'x-trace-id': 'trace-1' }),
+      ),
     );
     expect(classified).toMatchObject({
       kind: 'quota_exhausted',
@@ -361,17 +351,8 @@ describe('refineKimiError', () => {
   });
 
   it('as an Anthropic user, I want quota errors read from the nested response body', () => {
-    const classified = refineKimiError(
-      {
-        status: 429,
-        message: 'SDK-composed fallback',
-        error: {
-          type: 'exceeded_current_quota_error',
-          error: { message: 'backend anthropic quota message' },
-        },
-        headers: new Headers(),
-      },
-      providerDecoded('backend anthropic quota message'),
+    const classified = kimiAnthropicProtocol.decodeError(
+      anthropicError(429, 'exceeded_current_quota_error', 'backend anthropic quota message'),
     );
     expect(classified).toMatchObject({
       kind: 'quota_exhausted',
@@ -381,48 +362,32 @@ describe('refineKimiError', () => {
   });
 
   it('as an API consumer, I want generic balance wording without KFC billing phrases left unclassified', () => {
-    const decoded: LlmRemoteErrorMessage = {
-      kind: 'rate_limit',
-      message: 'insufficient balance',
-      statusCode: 429,
-      requestId: null,
-      retryAfterMs: null,
-      headers: null,
-      retryable: true,
-    };
     expect(
-      refineKimiError(
-        {
-          status: 429,
-          message: 'insufficient balance',
-          error: { message: 'insufficient balance' },
-          headers: new Headers(),
-        },
-        decoded,
-      ),
-    ).toBe(decoded);
+      kimiAnthropicProtocol.decodeError(anthropicError(429, 'rate_limit_error', 'insufficient balance')),
+    ).toMatchObject({
+      kind: 'rate_limit',
+      statusCode: 429,
+      message: 'insufficient balance',
+      retryable: true,
+    });
   });
 
   it('as an API consumer, I want non-429 errors ignored even when they carry a quota code', () => {
-    const decoded: LlmRemoteErrorMessage = {
-      kind: 'status',
-      message: 'backend quota message',
-      statusCode: 400,
-      requestId: null,
-      retryAfterMs: null,
-      headers: null,
-      retryable: false,
-    };
     expect(
-      refineKimiError(
-        {
-          status: 400,
-          code: 'exceeded_current_quota_error',
-          error: { message: 'backend quota message' },
-        },
-        decoded,
+      kimiOpenAIProtocol.decodeError(
+        new RawOpenAISDKAPIError(
+          400,
+          { message: 'backend quota message', code: 'exceeded_current_quota_error' },
+          undefined,
+          new Headers(),
+        ),
       ),
-    ).toBe(decoded);
+    ).toMatchObject({
+      kind: 'status',
+      statusCode: 400,
+      message: 'backend quota message',
+      retryable: false,
+    });
   });
 
   function anthropicError(status: number | undefined, type: string, message: string) {
