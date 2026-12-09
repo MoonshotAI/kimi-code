@@ -20,7 +20,7 @@ export async function setColdSessionArchived(
     const archivedAt = archived ? Date.now() : undefined;
     const nextMeta: SessionMeta = { ...persisted, archived, archivedAt };
     await write(nextMeta);
-    const payload = { sessionId, workspaceId: summary.workspaceId };
+    const payload = { sessionId, workspaceId: summary.projectId };
     if (archived) {
       accessor.get(IEventService).publish(new SessionArchived({ payload }));
     } else if (persisted.archived) {

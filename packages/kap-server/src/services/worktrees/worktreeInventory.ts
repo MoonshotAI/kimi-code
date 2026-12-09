@@ -164,7 +164,7 @@ export class WorktreeInventory {
   private async sessionsByDirectory(filter?: WorktreeVisibilityFilter): Promise<SessionsByDirectory> {
     const page = await this.core.accessor.get(ISessionIndex).listRecent({
       includeArchived: true,
-      workspaceIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
+      projectIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
       visibility: filter?.clientKind,
     });
     const entries: { readonly key: string; readonly ref: WorktreeSessionRef }[] = [];

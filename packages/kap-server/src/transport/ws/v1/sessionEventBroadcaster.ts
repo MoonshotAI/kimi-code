@@ -635,7 +635,7 @@ export class SessionEventBroadcaster {
             const ctx = live.accessor.get(ISessionContext);
             summary = {
               id: meta.id,
-              workspaceId: ctx.workspaceId,
+              projectId: ctx.workspaceId,
               cwd: metadata.effectiveCwd,
               environmentId: meta.environmentId,
               environmentCwd: meta.environmentCwd,
@@ -659,10 +659,10 @@ export class SessionEventBroadcaster {
         | (SessionWireFields & { cwd?: string })
         | undefined;
       if (summary === undefined) return undefined;
-      const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.workspaceId))?.root;
+      const cwd = summary.cwd ?? (await this.opts.core.accessor.get(IProjectService).get(summary.projectId))?.root;
       if (cwd === undefined) return undefined;
       await this.opts.worktrees?.refreshFacts([summary]);
-      const workspaceRoot = await workspaceRootOf(this.opts.core, summary.workspaceId);
+      const workspaceRoot = await workspaceRootOf(this.opts.core, summary.projectId);
       session = toWireSession(
         { ...summary, workspaceRoot },
         cwd,
