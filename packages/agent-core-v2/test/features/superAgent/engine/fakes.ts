@@ -264,6 +264,7 @@ export interface HarnessOptions {
   readonly ids?: FakeIds;
   readonly useDefaultIds?: boolean;
   readonly maxWorkers?: number;
+  readonly reviewReady?: boolean;
   readonly maxEvaluationAttempts?: number;
   readonly maxEffectAttempts?: number;
   readonly maxReplyAttempts?: number;
@@ -308,6 +309,7 @@ export async function startEngine(options: HarnessOptions = {}): Promise<EngineH
     ...(options.useDefaultIds === true ? {} : { ids }),
     ...(options.policy === undefined ? {} : { policy: options.policy }),
     ...(options.maxWorkers === undefined ? {} : { maxWorkers: options.maxWorkers }),
+    ...(options.reviewReady === undefined ? {} : { reviewReady: options.reviewReady }),
     ...(options.maxEvaluationAttempts === undefined
       ? {}
       : { maxEvaluationAttempts: options.maxEvaluationAttempts }),

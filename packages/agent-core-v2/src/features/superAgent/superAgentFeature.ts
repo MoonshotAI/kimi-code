@@ -20,6 +20,8 @@ import { IAgentSuperAgentModeService } from './mode/superAgentMode';
 import './mode/superAgentModeService';
 import { ROUTER_PROFILE } from './profiles/routerProfile';
 import { WORKER_PROFILE } from './profiles/workerProfile';
+import { ISuperAgentAcceptTool, SUPERAGENT_ACCEPT_TOOL_NAME } from './tools/accept/accept';
+import { SuperAgentAcceptTool } from './tools/accept/acceptTool';
 import { ISuperAgentAnswerTool, SUPERAGENT_ANSWER_TOOL_NAME } from './tools/answer/answer';
 import { SuperAgentAnswerTool } from './tools/answer/answerTool';
 import { ISuperAgentDispatchTool, SUPERAGENT_DISPATCH_TOOL_NAME } from './tools/dispatch/dispatch';
@@ -30,6 +32,11 @@ import { ISuperAgentModeExitTool, SUPERAGENT_MODE_EXIT_TOOL_NAME } from './tools
 import { SuperAgentModeExitTool } from './tools/modeExit/modeExitTool';
 import { ISuperAgentReadTool, SUPERAGENT_READ_TOOL_NAME } from './tools/read/read';
 import { SuperAgentReadTool } from './tools/read/readTool';
+import {
+  ISuperAgentRememberTool,
+  SUPERAGENT_REMEMBER_TOOL_NAME,
+} from './tools/remember/remember';
+import { SuperAgentRememberTool } from './tools/remember/rememberTool';
 import { ISuperAgentReplyTool, SUPERAGENT_REPLY_TOOL_NAME } from './tools/reply/reply';
 import { SuperAgentReplyTool } from './tools/reply/replyTool';
 import { ISuperAgentReportTool, SUPERAGENT_REPORT_TOOL_NAME } from './tools/report/report';
@@ -37,6 +44,8 @@ import { SuperAgentReportTool } from './tools/report/reportTool';
 import { ISuperAgentRouteTool, SUPERAGENT_ROUTE_TOOL_NAME } from './tools/route/route';
 import { SuperAgentRouteTool } from './tools/route/routeTool';
 import { profileIs } from './tools/shared';
+import { ISuperAgentSpaceTool, SUPERAGENT_SPACE_TOOL_NAME } from './tools/space/space';
+import { SuperAgentSpaceTool } from './tools/space/spaceTool';
 import { ISuperAgentStopTool, SUPERAGENT_STOP_TOOL_NAME } from './tools/stop/stop';
 import { SuperAgentStopTool } from './tools/stop/stopTool';
 import {
@@ -52,7 +61,10 @@ export const SUPERAGENT_TOOL_NAMES = [
   SUPERAGENT_REPLY_TOOL_NAME,
   SUPERAGENT_HANDBACK_TOOL_NAME,
   SUPERAGENT_READ_TOOL_NAME,
+  SUPERAGENT_REMEMBER_TOOL_NAME,
   SUPERAGENT_DISPATCH_TOOL_NAME,
+  SUPERAGENT_ACCEPT_TOOL_NAME,
+  SUPERAGENT_SPACE_TOOL_NAME,
   SUPERAGENT_ANSWER_TOOL_NAME,
   SUPERAGENT_STOP_TICKET_TOOL_NAME,
   SUPERAGENT_MODE_EXIT_TOOL_NAME,
@@ -98,6 +110,11 @@ export class SuperAgentFeature extends Feature {
       domain: 'superagent',
       when: (accessor) => routerOnly(accessor) || workerOnly(accessor),
     });
+    this.contributeTool(ISuperAgentRememberTool, SuperAgentRememberTool, {
+      name: SUPERAGENT_REMEMBER_TOOL_NAME,
+      domain: 'superagent',
+      when: modeOnly,
+    });
     this.contributeTool(ISuperAgentReportTool, SuperAgentReportTool, {
       name: SUPERAGENT_REPORT_TOOL_NAME,
       domain: 'superagent',
@@ -115,6 +132,16 @@ export class SuperAgentFeature extends Feature {
     });
     this.contributeTool(ISuperAgentDispatchTool, SuperAgentDispatchTool, {
       name: SUPERAGENT_DISPATCH_TOOL_NAME,
+      domain: 'superagent',
+      when: modeOnly,
+    });
+    this.contributeTool(ISuperAgentAcceptTool, SuperAgentAcceptTool, {
+      name: SUPERAGENT_ACCEPT_TOOL_NAME,
+      domain: 'superagent',
+      when: modeOnly,
+    });
+    this.contributeTool(ISuperAgentSpaceTool, SuperAgentSpaceTool, {
+      name: SUPERAGENT_SPACE_TOOL_NAME,
       domain: 'superagent',
       when: modeOnly,
     });

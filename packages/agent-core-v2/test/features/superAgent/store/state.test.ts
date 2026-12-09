@@ -151,6 +151,98 @@ describe('SuperAgentState deep validation', () => {
     expect(error.message).toContain('pullRequestOutcomes.ticket_1.state');
   });
 
+  it('round-trips a working state entry', () => {
+    const entry = {
+      id: 'state_1',
+      kind: 'constraint' as const,
+      scope: { kind: 'thread' as const, threadKey: 'issue#1' },
+      text: 'Keep the CLI stable.',
+      status: 'active' as const,
+      createdAt: 10,
+      updatedAt: 20,
+      expiresAt: 30,
+    };
+    const state = {
+      ...createInitialState(),
+      workingState: { state_1: entry },
+    };
+
+    const parsed = parseState(JSON.parse(JSON.stringify(state)));
+
+    expect(parsed.workingState).toEqual(state.workingState);
+  });
+
+  it('round-trips a space, its ticket binding and a space-scoped working state', () => {
+    const space = {
+      id: 'space_1',
+      name: 'Research',
+      goal: 'map the parser',
+      projects: ['packages/parser'],
+      context: 'use the RFCs in docs/',
+      createdAt: 10,
+      updatedAt: 20,
+    };
+    const state = {
+      ...createInitialState(),
+      spaces: { space_1: space },
+      tickets: { ticket_1: { ...validTicket(), spaceId: 'space_1' } },
+      workingState: {
+        state_1: {
+          id: 'state_1',
+          kind: 'constraint' as const,
+          scope: { kind: 'space' as const, spaceId: 'space_1' },
+          text: 'Use tabs.',
+          status: 'active' as const,
+          createdAt: 10,
+          updatedAt: 20,
+        },
+      },
+    };
+
+    const parsed = parseState(JSON.parse(JSON.stringify(state)));
+
+    expect(parsed.spaces).toEqual(state.spaces);
+    expect(parsed.tickets['ticket_1']?.spaceId).toBe('space_1');
+    expect(parsed.workingState).toEqual(state.workingState);
+  });
+
+  it('defaults a state file without spaces to none', () => {
+    const parsed = parseState({ schemaVersion: 2 });
+
+    expect(parsed.spaces).toEqual({});
+  });
+
+  it('defaults a state file without a working state to an empty ledger', () => {
+    const state = createInitialState();
+    const raw = JSON.parse(JSON.stringify(state)) as Record<string, unknown>;
+    delete raw['workingState'];
+
+    const parsed = parseState(raw);
+
+    expect(parsed.workingState).toEqual({});
+  });
+
+  it('rejects a malformed working state scope', () => {
+    const state = {
+      ...createInitialState(),
+      workingState: {
+        state_1: {
+          id: 'state_1',
+          kind: 'constraint',
+          scope: { kind: 'thread' },
+          text: 'Keep the CLI stable.',
+          status: 'active',
+          createdAt: 10,
+          updatedAt: 20,
+        },
+      },
+    };
+
+    const error = corruptOf(() => parseState(state));
+
+    expect(error.message).toContain('workingState.state_1.scope.threadKey');
+  });
+
   it('rejects a ticket whose subscriptions are not an array', () => {
     const state = {
       ...createInitialState(),

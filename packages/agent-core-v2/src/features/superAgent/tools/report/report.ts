@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { createDecorator } from '#/_base/di/instantiation';
 import type { AgentTool } from '#/tool/toolContract';
 
+import { MAX_VERDICT_EVIDENCE_ITEMS, VERDICT_EVIDENCE_KINDS } from '../../bunny/verdict';
+
 export const SUPERAGENT_REPORT_TOOL_NAME = 'SuperAgentReport' as const;
 export const SUPERAGENT_REPORT_STATES = [
   'progress',
@@ -24,6 +26,12 @@ export const SuperAgentPullRequestRefSchema = z.union([
   }),
   z.string().min(1).describe('A GitHub pull request URL or "owner/name#123".'),
 ]);
+
+export const SuperAgentReportEvidenceSchema = z.object({
+  kind: z.enum(VERDICT_EVIDENCE_KINDS).describe('Evidence kind: file, command, output, url, or other.'),
+  ref: z.string().min(1).describe('Referenced file path, command line, or URL.'),
+  detail: z.string().min(1).optional().describe('What was verified or observed.'),
+});
 
 export const SuperAgentReportToolInputSchema = z.object({
   state: z
@@ -47,6 +55,11 @@ export const SuperAgentReportToolInputSchema = z.object({
   pullRequest: SuperAgentPullRequestRefSchema.optional().describe(
     'The pull request a ready report produced, so the ticket can watch it for merge or close even when it was opened from an issue thread.',
   ),
+  evidence: z
+    .array(SuperAgentReportEvidenceSchema)
+    .max(MAX_VERDICT_EVIDENCE_ITEMS)
+    .optional()
+    .describe('Optional structured verification evidence backing this report.'),
 });
 
 export type SuperAgentReportToolInput = z.infer<typeof SuperAgentReportToolInputSchema>;

@@ -24,7 +24,7 @@ import {
   type SuperAgentFeishuConfig,
   type SuperAgentGitHubConfig,
 } from '../configSection';
-import type { Policy, SourcePolicy, Trigger } from '../core/model';
+import type { Policy, SourcePolicy, Trigger, WorkingStateEntry } from '../core/model';
 import { policyOriginOf, policyVersion, policyWithOrigin } from '../core/policy';
 import { setupProblems, type SetupProblem } from '../core/setup';
 import type {
@@ -41,11 +41,17 @@ import type {
   SuperAgentSetupReport,
   SuperAgentSourceDefinition,
   SuperAgentSourceView,
+  SuperAgentSpaceContextResult,
+  SuperAgentSpaceCreateInput,
+  SuperAgentSpaceUpdateInput,
+  SuperAgentSpaceView,
+  SuperAgentSpaceWriteResult,
   SuperAgentStatus,
   SuperAgentTicketFilter,
   SuperAgentTicketView,
   SuperAgentWorktreeCleanupReport,
   SuperAgentWorktreeDiff,
+  SuperAgentWorkingStateInput,
 } from '../engine/ports';
 import { createSuperAgentRuntime, type SuperAgentRuntime } from '../engine/runtime';
 import {
@@ -108,6 +114,19 @@ export interface ISuperAgentService {
   status(): SuperAgentServiceStatus;
   tickets(filter?: SuperAgentTicketFilter): readonly SuperAgentTicketView[];
   ticket(ticketId: string): SuperAgentTicketView | undefined;
+  spaces(): readonly SuperAgentSpaceView[];
+  space(spaceId: string): SuperAgentSpaceView | undefined;
+  spaceContext(spaceId: string): SuperAgentSpaceContextResult;
+  writeSpaceContext(
+    spaceId: string,
+    context: string,
+    revision: string,
+  ): Promise<SuperAgentSpaceContextResult>;
+  createSpace(input: SuperAgentSpaceCreateInput): Promise<SuperAgentSpaceWriteResult>;
+  updateSpace(
+    spaceId: string,
+    input: SuperAgentSpaceUpdateInput,
+  ): Promise<SuperAgentSpaceWriteResult>;
   worktreeDiff(ticketId: string): Promise<SuperAgentWorktreeDiff | undefined>;
   sources(): readonly SuperAgentSourceView[];
   health(): SuperAgentHealthReport;
@@ -120,6 +139,11 @@ export interface ISuperAgentService {
   retryTicket(ticketId: string): Promise<boolean>;
   resumeTicket(ticketId: string): Promise<boolean>;
   answerAttention(ticketId: string, answer: string, attentionId?: string): Promise<boolean>;
+  workingState(ticketId?: string): readonly WorkingStateEntry[];
+  rememberWorkingState(
+    input: SuperAgentWorkingStateInput,
+  ): Promise<WorkingStateEntry | undefined>;
+  closeWorkingState(entryId: string): Promise<boolean>;
   intake(trigger: Trigger): Promise<SuperAgentIntakeResult>;
   dispatch(request: SuperAgentDispatchRequest): Promise<SuperAgentDispatchResult>;
   pollSource(sourceId: string): Promise<SuperAgentPollSummary>;
@@ -516,6 +540,37 @@ export class SuperAgentService implements ISuperAgentService {
     return view === undefined ? undefined : this.withWorktree(view);
   }
 
+  spaces(): readonly SuperAgentSpaceView[] {
+    return this.runtime.engine.spaces();
+  }
+
+  space(spaceId: string): SuperAgentSpaceView | undefined {
+    return this.runtime.engine.space(spaceId);
+  }
+
+  spaceContext(spaceId: string): SuperAgentSpaceContextResult {
+    return this.runtime.engine.spaceContext(spaceId);
+  }
+
+  writeSpaceContext(
+    spaceId: string,
+    context: string,
+    revision: string,
+  ): Promise<SuperAgentSpaceContextResult> {
+    return this.runtime.engine.writeSpaceContext(spaceId, context, revision);
+  }
+
+  createSpace(input: SuperAgentSpaceCreateInput): Promise<SuperAgentSpaceWriteResult> {
+    return this.runtime.engine.createSpace(input);
+  }
+
+  updateSpace(
+    spaceId: string,
+    input: SuperAgentSpaceUpdateInput,
+  ): Promise<SuperAgentSpaceWriteResult> {
+    return this.runtime.engine.updateSpace(spaceId, input);
+  }
+
   async worktreeDiff(ticketId: string): Promise<SuperAgentWorktreeDiff | undefined> {
     const view = this.ticket(ticketId);
     const worktrees = this.worktreesValue;
@@ -584,6 +639,20 @@ export class SuperAgentService implements ISuperAgentService {
     return this.runtime.answerAttention(ticketId, answer, attentionId);
   }
 
+  workingState(ticketId?: string): readonly WorkingStateEntry[] {
+    return this.runtime.engine.workingState(ticketId);
+  }
+
+  rememberWorkingState(
+    input: SuperAgentWorkingStateInput,
+  ): Promise<WorkingStateEntry | undefined> {
+    return this.runtime.engine.rememberWorkingState(input);
+  }
+
+  closeWorkingState(entryId: string): Promise<boolean> {
+    return this.runtime.engine.closeWorkingState(entryId);
+  }
+
   intake(trigger: Trigger): Promise<SuperAgentIntakeResult> {
     return this.runtime.intake(trigger);
   }
@@ -598,6 +667,7 @@ export class SuperAgentService implements ISuperAgentService {
         id: SUPERAGENT_OPERATOR_ACTOR_ID,
       },
       ...(request.sessionId === undefined ? {} : { sessionId: request.sessionId }),
+      ...(request.space === undefined ? {} : { space: request.space }),
     });
   }
 
@@ -644,6 +714,7 @@ export class SuperAgentService implements ISuperAgentService {
       return {
         acceptMode: 'observe',
         maxWorkers: 3,
+        reviewReady: false,
         allowed: [],
         rules: [...SUPERAGENT_DEFAULT_RULES],
       };
@@ -651,6 +722,9 @@ export class SuperAgentService implements ISuperAgentService {
     return {
       acceptMode: value.acceptMode ?? 'observe',
       maxWorkers: value.maxWorkers ?? 3,
+      reviewReady: value.reviewReady ?? false,
+      ...(value.routerModel === undefined ? {} : { routerModel: value.routerModel }),
+      ...(value.workerModel === undefined ? {} : { workerModel: value.workerModel }),
       allowed: value.allowed ?? [],
       rules: value.rules ?? [...SUPERAGENT_DEFAULT_RULES],
       ...(value.workspaceId === undefined ? {} : { workspaceId: value.workspaceId }),
@@ -761,6 +835,8 @@ export class SuperAgentService implements ISuperAgentService {
       sessions: this.sessions,
       worktrees,
       stateDir: () => stateDir,
+      ...(config.routerModel === undefined ? {} : { routerModel: config.routerModel }),
+      ...(config.workerModel === undefined ? {} : { workerModel: config.workerModel }),
       workspaceRoot: (workspaceId) =>
         workspaceId === workspace.workspaceId
           ? workspace.root
@@ -783,6 +859,7 @@ export class SuperAgentService implements ISuperAgentService {
       sources: superAgentSourceDefinitions(stateDir, config),
       policy,
       maxWorkers: config.maxWorkers,
+      reviewReady: config.reviewReady,
       ...(config.pollIntervalMs === undefined ? {} : { pollIntervalMs: config.pollIntervalMs }),
       ...(config.drainIntervalMs === undefined ? {} : { drainIntervalMs: config.drainIntervalMs }),
       ...(config.sourceStaleMs === undefined ? {} : { sourceStaleMs: config.sourceStaleMs }),

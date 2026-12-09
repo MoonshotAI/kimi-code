@@ -4,6 +4,14 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 
 import { IAgentSuperAgentModeService } from './superAgentMode';
+import {
+  renderSuperAgentStateDelta,
+  superAgentStateSnapshot,
+  type SuperAgentStateCounts,
+  type SuperAgentStateSnapshot,
+  type SuperAgentStateSpaceView,
+  type SuperAgentStateTicketView,
+} from './superAgentStateBlock';
 import SUPERAGENT_MODE_EXIT_REMINDER from './superagent-mode-exit-reminder.md?raw';
 import SUPERAGENT_MODE_FULL_REMINDER from './superagent-mode-full-reminder.md?raw';
 import SUPERAGENT_MODE_SPARSE_REMINDER from './superagent-mode-sparse-reminder.md?raw';
@@ -11,13 +19,23 @@ import SUPERAGENT_MODE_SPARSE_REMINDER from './superagent-mode-sparse-reminder.m
 const SUPERAGENT_MODE_DEDUP_MIN_TURNS = 2;
 const SUPERAGENT_MODE_FULL_REFRESH_TURNS = 5;
 const SUPERAGENT_MODE_INJECTION_VARIANT = 'superagent_mode';
+const SUPERAGENT_STATE_INJECTION_VARIANT = 'superagent_state';
 const SUPERAGENT_MODE_EXIT_DISCLOSURE = 'exit';
 
+export interface SuperAgentModeState {
+  readonly counts: SuperAgentStateCounts;
+  readonly views: readonly SuperAgentStateTicketView[];
+  readonly spaces: readonly SuperAgentStateSpaceView[];
+}
+
 export class SuperAgentModeInjection extends Service {
+  private lastState: SuperAgentStateSnapshot | undefined;
+
   constructor(
     injector: IAgentReminderService,
     @IAgentSuperAgentModeService private readonly mode: IAgentSuperAgentModeService,
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
+    private readonly readState: () => SuperAgentModeState | undefined,
   ) {
     super();
     this._register(
@@ -26,7 +44,7 @@ export class SuperAgentModeInjection extends Service {
         ({ injectedPositions, lastInjectedAt: injectedAt, lastDisclosure }) => {
           if (!this.mode.isActive) {
             if (injectedPositions.length === 0 || lastDisclosure === SUPERAGENT_MODE_EXIT_DISCLOSURE) {
-              return undefined;
+              return;
             }
             return { content: SUPERAGENT_MODE_EXIT_REMINDER, disclosure: SUPERAGENT_MODE_EXIT_DISCLOSURE };
           }
@@ -36,10 +54,29 @@ export class SuperAgentModeInjection extends Service {
           const variant = superAgentModeReminderVariant(injectedAt, this.context.get());
           if (variant === 'full') return SUPERAGENT_MODE_FULL_REMINDER;
           if (variant === 'sparse') return SUPERAGENT_MODE_SPARSE_REMINDER;
-          return undefined;
+          return;
         },
       ),
     );
+    this._register(
+      injector.register(SUPERAGENT_STATE_INJECTION_VARIANT, ({ injectedPositions }) => {
+        if (!this.mode.isActive) {
+          this.lastState = undefined;
+          return;
+        }
+        const current = this.readState();
+        if (current === undefined) return;
+        const snapshot = superAgentStateSnapshot(current.counts, current.views, current.spaces);
+        const previous = injectedPositions.length === 0 ? undefined : this.lastState;
+        const content = renderSuperAgentStateDelta(previous, snapshot);
+        if (content !== undefined) this.lastState = snapshot;
+        return content;
+      }),
+    );
+  }
+
+  reset(): void {
+    this.lastState = undefined;
   }
 }
 

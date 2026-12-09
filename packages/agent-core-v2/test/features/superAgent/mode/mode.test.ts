@@ -51,6 +51,8 @@ describe('AgentSuperAgentModeService', () => {
   let profileTools: string[];
   let registryRevision: number;
   let guards: ((tool: { readonly name: string; readonly source: 'builtin' }) => string | undefined)[];
+  let beforeExecuteHooks: Array<(event: Record<string, unknown>) => void>;
+  let reminderNotifications: Array<{ readonly content: string; readonly variant: string }>;
   let allowed: readonly string[];
   let sessionAllowed: readonly string[];
   let restoreHooks: RestoreHook[];
@@ -73,6 +75,8 @@ describe('AgentSuperAgentModeService', () => {
     profileTools = [];
     registryRevision = 0;
     guards = [];
+    beforeExecuteHooks = [];
+    reminderNotifications = [];
     allowed = [];
     sessionAllowed = [];
     restoreHooks = [];
@@ -133,6 +137,14 @@ describe('AgentSuperAgentModeService', () => {
           },
         };
       },
+      onBeforeExecuteTool: (hook: (event: Record<string, unknown>) => void) => {
+        beforeExecuteHooks.push(hook);
+        return {
+          dispose: () => {
+            beforeExecuteHooks = beforeExecuteHooks.filter((entry) => entry !== hook);
+          },
+        };
+      },
     } as unknown as IAgentToolExecutorService);
     ix.stub(IAgentProfileService, {
       data: () => ({ activeToolNames: undefined, disallowedTools: undefined }),
@@ -175,6 +187,9 @@ describe('AgentSuperAgentModeService', () => {
     } as unknown as IAgentToolRegistryService);
     ix.stub(IAgentReminderService, {
       register: () => ({ dispose: () => {} }),
+      notify: (content: string, notification: { readonly variant: string }) => {
+        reminderNotifications.push({ content, variant: notification.variant });
+      },
     } as unknown as IAgentReminderService);
     ix.stub(IAgentContextMemoryService, {
       get: () => [],
@@ -379,5 +394,42 @@ describe('AgentSuperAgentModeService', () => {
     expect(guards).toHaveLength(1);
     expect(sessionAllowed).toEqual([...SUPERAGENT_MODE_ALLOWED_TOOLS]);
     expect(dispatched.map((event) => event.type)).toEqual(['superagent_mode.enter']);
+  });
+
+  it('enforces coordinator round budget across read/poll turns and clears hook on exit', async () => {
+    const mode = ix.get(IAgentSuperAgentModeService);
+    expect(await mode.enter()).toEqual({ entered: true });
+    expect(beforeExecuteHooks).toHaveLength(1);
+
+    const vetoes: Array<{ readonly output: string; readonly isError?: boolean }> = [];
+    const dispatchRead = (batch: readonly unknown[]) => {
+      beforeExecuteHooks[0]?.({
+        turnId: 1,
+        toolCall: { type: 'function', id: 'tc', name: 'SuperAgentRead', arguments: '{}' },
+        toolCalls: batch,
+        args: {},
+        veto: (result: { readonly output: string; readonly isError?: boolean }) => vetoes.push(result),
+      });
+    };
+
+    dispatchRead([]);
+    dispatchRead([]);
+    expect(reminderNotifications).toEqual([]);
+    dispatchRead([]);
+    expect(reminderNotifications).toHaveLength(1);
+    expect(reminderNotifications[0]?.variant).toBe('superagent_round_budget');
+
+    dispatchRead([]);
+    dispatchRead([]);
+    dispatchRead([]);
+    expect(vetoes).toEqual([]);
+
+    dispatchRead([]);
+    expect(vetoes).toHaveLength(1);
+    expect(vetoes[0]?.isError).toBe(true);
+    expect(vetoes[0]?.output).toContain('Coordinator read/poll budget (6 rounds) exceeded');
+
+    await mode.exit();
+    expect(beforeExecuteHooks).toEqual([]);
   });
 });

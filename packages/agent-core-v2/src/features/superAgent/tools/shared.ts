@@ -2,6 +2,7 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
+import { formatVerdictEvidenceLines, renderVerdictSummary } from '../bunny/verdict';
 import type { TicketStage } from '../core/stage';
 import type { SuperAgentTicketView } from '../engine/ports';
 import {
@@ -49,6 +50,7 @@ export function renderTicket(ticketId: string, view: SuperAgentTicketView): stri
     `ticket ${ticket.id}: ${ticket.title}`,
     `stage: ${stageText(view.stage)}`,
     `scope: ${ticket.scope}`,
+    ...(ticket.spaceId === undefined ? [] : [`space: ${ticket.spaceId}`]),
     `mandate: ${ticket.mandate.id} (${ticket.mandate.strength}, policy ${ticket.mandate.policyVersion}, via ${ticket.mandate.basis.via})`,
     `requested by: ${ticket.mandate.actor.id}`,
     `threads: ${ticket.subscriptions.join(', ')}`,
@@ -68,6 +70,7 @@ export function renderTicket(ticketId: string, view: SuperAgentTicketView): stri
     lines.push(`latest report: ${report.state} at ${new Date(report.at).toISOString()}`);
     lines.push(`summary: ${report.summary}`);
     if (report.question !== undefined) lines.push(`question: ${report.question}`);
+    lines.push(...formatVerdictEvidenceLines(report.evidence));
   }
   const history = ticket.reportHistory ?? [];
   if (history.length > 0) {
@@ -90,6 +93,9 @@ export function renderTicket(ticketId: string, view: SuperAgentTicketView): stri
   if (ticket.ended !== undefined) {
     lines.push(`ended: ${ticket.ended.outcome} at ${new Date(ticket.ended.at).toISOString()}`);
     lines.push(`reason: ${ticket.ended.reason}`);
+    if (ticket.ended.verdict !== undefined) {
+      lines.push(renderVerdictSummary(ticket.ended.verdict));
+    }
   }
   return lines.join('\n');
 }

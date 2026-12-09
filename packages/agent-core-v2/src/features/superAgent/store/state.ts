@@ -16,13 +16,18 @@ import type {
   Report,
   Rule,
   SourcePolicy,
+  Space,
   Strength,
   Ticket,
   TicketEnd,
+  WorkingStateEntry,
+  WorkingStateKind,
+  WorkingStateScope,
+  WorkingStateStatus,
 } from '../core/model';
 import { policyVersion } from '../core/policy';
 
-export const SUPERAGENT_SCHEMA_VERSION = 1;
+export const SUPERAGENT_SCHEMA_VERSION = 3;
 export const SUPERAGENT_SEEN_TRIGGER_LIMIT = 4_096;
 
 export type SourceCursor = Readonly<Record<string, unknown>>;
@@ -50,8 +55,10 @@ export interface SuperAgentState {
   readonly policy: Policy;
   readonly seenTriggers: Readonly<Record<string, SeenTrigger>>;
   readonly tickets: Readonly<Record<string, Ticket>>;
+  readonly spaces: Readonly<Record<string, Space>>;
   readonly evaluations: Readonly<Record<string, Evaluation>>;
   readonly attentions: Readonly<Record<string, Attention>>;
+  readonly workingState: Readonly<Record<string, WorkingStateEntry>>;
   readonly effects: Readonly<Record<string, Effect>>;
   readonly pullRequestOutcomes: Readonly<Record<string, PullRequestOutcome>>;
   readonly health: Readonly<Record<string, HealthEntry>>;
@@ -91,8 +98,10 @@ export function createInitialState(policy: Policy = DEFAULT_SUPERAGENT_POLICY): 
     policy,
     seenTriggers: {},
     tickets: {},
+    spaces: {},
     evaluations: {},
     attentions: {},
+    workingState: {},
     effects: {},
     pullRequestOutcomes: {},
     health: {},
@@ -450,6 +459,45 @@ export function parseAttentionRecord(value: unknown, path = 'attention'): Attent
   };
 }
 
+const WORKING_STATE_KINDS = ['correction', 'constraint', 'open_question'] as const;
+const WORKING_STATE_STATUSES = ['active', 'superseded', 'closed'] as const;
+
+function workingStateScopeOf(value: unknown, path: string): WorkingStateScope {
+  if (!isRecord(value)) throw corrupt(`${path} must be an object`);
+  const kind = value['kind'];
+  if (kind === 'global') return { kind: 'global' };
+  if (kind === 'thread') {
+    return { kind: 'thread', threadKey: nonEmptyString(value['threadKey'], `${path}.threadKey`) };
+  }
+  if (kind === 'ticket') {
+    return { kind: 'ticket', ticketId: nonEmptyString(value['ticketId'], `${path}.ticketId`) };
+  }
+  if (kind === 'space') {
+    return { kind: 'space', spaceId: nonEmptyString(value['spaceId'], `${path}.spaceId`) };
+  }
+  throw corrupt(`${path}.kind must be global, thread, ticket or space`);
+}
+
+export function parseWorkingStateRecord(
+  value: unknown,
+  path = 'workingState',
+): WorkingStateEntry {
+  if (!isRecord(value)) throw corrupt(`${path} must be an object`);
+  const replaces = optionalString(value['replaces'], `${path}.replaces`);
+  const expiresAt = optionalNumber(value['expiresAt'], `${path}.expiresAt`);
+  return {
+    id: nonEmptyString(value['id'], `${path}.id`),
+    kind: enumOf<WorkingStateKind>(value['kind'], `${path}.kind`, WORKING_STATE_KINDS),
+    scope: workingStateScopeOf(value['scope'], `${path}.scope`),
+    text: stringOf(value['text'], `${path}.text`),
+    ...(replaces === undefined ? {} : { replaces }),
+    status: enumOf<WorkingStateStatus>(value['status'], `${path}.status`, WORKING_STATE_STATUSES),
+    createdAt: finiteNumber(value['createdAt'], `${path}.createdAt`),
+    updatedAt: finiteNumber(value['updatedAt'], `${path}.updatedAt`),
+    ...(expiresAt === undefined ? {} : { expiresAt }),
+  };
+}
+
 function assignmentOf(value: unknown, path: string): Assignment {
   if (!isRecord(value)) throw corrupt(`${path} must be an object`);
   const startedAt = optionalNumber(value['startedAt'], `${path}.startedAt`);
@@ -548,12 +596,29 @@ export function rememberSeenTriggers(
   return Object.fromEntries(merged);
 }
 
+export function parseSpaceRecord(value: unknown, path = 'space'): Space {
+  if (!isRecord(value)) throw corrupt(`${path} must be an object`);
+  const goal = optionalString(value['goal'], `${path}.goal`);
+  const projects = value['projects'];
+  const context = optionalString(value['context'], `${path}.context`);
+  return {
+    id: nonEmptyString(value['id'], `${path}.id`),
+    name: nonEmptyString(value['name'], `${path}.name`),
+    ...(goal === undefined ? {} : { goal }),
+    ...(projects === undefined ? {} : { projects: stringsOf(projects, `${path}.projects`) }),
+    ...(context === undefined ? {} : { context }),
+    createdAt: finiteNumber(value['createdAt'], `${path}.createdAt`),
+    updatedAt: finiteNumber(value['updatedAt'], `${path}.updatedAt`),
+  };
+}
+
 export function parseTicketRecord(value: unknown, path = 'ticket'): Ticket {
   if (!isRecord(value)) throw corrupt(`${path} must be an object`);
   const assignment = value['assignment'];
   const latestReport = value['latestReport'];
   const reportHistory = value['reportHistory'];
   const dispatchSessionId = optionalString(value['dispatchSessionId'], `${path}.dispatchSessionId`);
+  const spaceId = optionalString(value['spaceId'], `${path}.spaceId`);
   const pullRequest = value['pullRequest'];
   const attention = value['attention'];
   const pendingInputs = value['pendingInputs'];
@@ -584,6 +649,7 @@ export function parseTicketRecord(value: unknown, path = 'ticket'): Ticket {
             : [],
         }),
     ...(dispatchSessionId === undefined ? {} : { dispatchSessionId }),
+    ...(spaceId === undefined ? {} : { spaceId }),
     ...(pullRequest === undefined
       ? {}
       : { pullRequest: pullRequestOf(pullRequest, `${path}.pullRequest`) }),
@@ -696,6 +762,7 @@ export function parseState(raw: unknown): SuperAgentState {
     policy: policy === undefined ? DEFAULT_SUPERAGENT_POLICY : parsePolicyRecord(policy),
     seenTriggers: seenTriggersOf(raw['seenTriggers']),
     tickets: keyedRecordsOf(raw['tickets'], 'tickets', parseTicketRecord, (ticket) => ticket.id),
+    spaces: keyedRecordsOf(raw['spaces'], 'spaces', parseSpaceRecord, (space) => space.id),
     evaluations: keyedRecordsOf(
       raw['evaluations'],
       'evaluations',
@@ -707,6 +774,12 @@ export function parseState(raw: unknown): SuperAgentState {
       'attentions',
       parseAttentionRecord,
       (attention) => attention.id,
+    ),
+    workingState: keyedRecordsOf(
+      raw['workingState'],
+      'workingState',
+      parseWorkingStateRecord,
+      (entry) => entry.id,
     ),
     effects: keyedRecordsOf(raw['effects'], 'effects', parseEffectRecord, (effect) => effect.id),
     pullRequestOutcomes: pullRequestOutcomesOf(raw['pullRequestOutcomes']),

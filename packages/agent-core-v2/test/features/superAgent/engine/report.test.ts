@@ -2,28 +2,44 @@ import { describe, expect, it } from 'bun:test';
 
 import { SOURCE, makePolicy, makeTrigger, startEngine } from './fakes';
 
+function assertAccepted<T extends { readonly accepted: boolean }>(
+  result: T,
+): Extract<T, { readonly accepted: true }> {
+  expect(result.accepted).toBe(true);
+  if (!result.accepted) throw new Error('expected report to be accepted');
+  return result as Extract<T, { readonly accepted: true }>;
+}
+
+function assertRejected<T extends { readonly accepted: boolean }>(
+  result: T,
+): Extract<T, { readonly accepted: false }> {
+  expect(result.accepted).toBe(false);
+  if (result.accepted) throw new Error('expected report to be rejected');
+  return result as Extract<T, { readonly accepted: false }>;
+}
+
 describe('superagent engine worker reports', () => {
   it('moves a ready report into review and ends the ticket when the PR closes', async () => {
     const harness = await startEngine({ policy: makePolicy() });
     const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
     await harness.engine.drainEffects(harness.clock.now());
 
-    const progress = await harness.engine.reportAssignment(ticketId, {
-      state: 'progress',
-      summary: 'parser half fixed',
-    });
-    expect(progress.accepted).toBe(true);
-    if (!progress.accepted) return;
+    const progress = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'progress',
+        summary: 'parser half fixed',
+      }),
+    );
     expect(progress.stage).toEqual({ stage: 'working' });
     expect(harness.engine.snapshot().tickets[ticketId]?.assignment?.state).toBe('running');
 
-    const ready = await harness.engine.reportAssignment(ticketId, {
-      state: 'ready',
-      summary: 'PR #12 is open',
-      pullRequest: { repo: 'acme/widgets', number: 12 },
-    });
-    expect(ready.accepted).toBe(true);
-    if (!ready.accepted) return;
+    const ready = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'ready',
+        summary: 'PR #12 is open',
+        pullRequest: { repo: 'acme/widgets', number: 12 },
+      }),
+    );
     expect(ready.stage).toEqual({ stage: 'person', action: 'review' });
 
     const review = harness.engine.ticketView(ticketId);
@@ -51,18 +67,108 @@ describe('superagent engine worker reports', () => {
     expect(ended?.ticket.assignment?.state).toBe('ended');
   });
 
+  it('completes a ready report without a pull request when review is not required', async () => {
+    const harness = await startEngine({ policy: makePolicy() });
+    const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
+    await harness.engine.drainEffects(harness.clock.now());
+
+    const ready = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'ready',
+        summary: 'docs typo fixed',
+      }),
+    );
+
+    expect(ready.stage).toEqual({ stage: 'ended' });
+    const ended = harness.engine.snapshot().tickets[ticketId];
+    expect(ended?.ended).toEqual({
+      at: harness.clock.now(),
+      outcome: 'completed',
+      reason: 'docs typo fixed',
+    });
+  });
+
+  it('keeps a ready report open for review and completes it on acceptance', async () => {
+    const harness = await startEngine({ policy: makePolicy(), reviewReady: true });
+    const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
+    await harness.engine.drainEffects(harness.clock.now());
+
+    const ready = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'ready',
+        summary: 'docs typo fixed',
+      }),
+    );
+
+    expect(ready.stage).toEqual({ stage: 'person', action: 'review' });
+    const pending = harness.engine.ticketView(ticketId);
+    expect(pending?.stage).toEqual({ stage: 'person', action: 'review' });
+    expect(pending?.ticket.ended).toBeUndefined();
+    expect(pending?.ticket.assignment?.state).toBe('ended');
+
+    const accepted = await harness.engine.acceptTicket(ticketId, 'reviewed the diff');
+
+    expect(accepted).toEqual({ accepted: true, ticketId });
+    const ended = harness.engine.ticketView(ticketId);
+    expect(ended?.stage).toEqual({ stage: 'ended' });
+    expect(ended?.ticket.ended).toEqual({
+      at: harness.clock.now(),
+      outcome: 'completed',
+      reason: 'reviewed the diff',
+    });
+  });
+
+  it('refuses acceptance before a ready report and after the ticket ended', async () => {
+    const harness = await startEngine({ policy: makePolicy(), reviewReady: true });
+    const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
+    await harness.engine.drainEffects(harness.clock.now());
+
+    const early = await harness.engine.acceptTicket(ticketId);
+    expect(early).toEqual({ accepted: false, ticketId, reason: 'not-ready' });
+
+    await harness.engine.reportAssignment(ticketId, { state: 'ready', summary: 'done' });
+    const accepted = await harness.engine.acceptTicket(ticketId);
+    expect(accepted).toEqual({ accepted: true, ticketId });
+    expect(harness.engine.snapshot().tickets[ticketId]?.ended?.reason).toBe('done');
+
+    const again = await harness.engine.acceptTicket(ticketId);
+    expect(again).toEqual({ accepted: false, ticketId, reason: 'ended' });
+    const unknown = await harness.engine.acceptTicket('ticket_missing');
+    expect(unknown).toEqual({
+      accepted: false,
+      ticketId: 'ticket_missing',
+      reason: 'unknown-ticket',
+    });
+  });
+
+  it('refuses acceptance while the ticket follows a pull request', async () => {
+    const harness = await startEngine({ policy: makePolicy(), reviewReady: true });
+    const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
+    await harness.engine.drainEffects(harness.clock.now());
+    await harness.engine.reportAssignment(ticketId, {
+      state: 'ready',
+      summary: 'PR #12 is open',
+      pullRequest: { repo: 'acme/widgets', number: 12 },
+    });
+
+    const refused = await harness.engine.acceptTicket(ticketId);
+
+    expect(refused).toEqual({ accepted: false, ticketId, reason: 'pull-request' });
+    expect(harness.engine.ticketView(ticketId)?.ticket.ended).toBeUndefined();
+  });
+
   it('marks a waiting report as idle without ending the assignment', async () => {
     const harness = await startEngine({ policy: makePolicy() });
     const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
     await harness.engine.drainEffects(harness.clock.now());
 
-    const waiting = await harness.engine.reportAssignment(ticketId, {
-      state: 'waiting',
-      summary: 'CI is still running',
-    });
+    const waiting = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'waiting',
+        summary: 'CI is still running',
+      }),
+    );
 
-    expect(waiting.accepted).toBe(true);
-    if (!waiting.accepted) return;
     expect(waiting.stage).toEqual({ stage: 'idle' });
     expect(harness.engine.snapshot().tickets[ticketId]?.assignment?.state).toBe('running');
   });
@@ -71,13 +177,13 @@ describe('superagent engine worker reports', () => {
     const harness = await startEngine({ policy: makePolicy() });
     const ticketId = (await harness.engine.intake(makeTrigger())).ticketId as string;
 
-    const result = await harness.engine.reportAssignment(ticketId, {
-      state: 'progress',
-      summary: 'not started yet',
-    });
+    const result = assertRejected(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'progress',
+        summary: 'not started yet',
+      }),
+    );
 
-    expect(result.accepted).toBe(false);
-    if (result.accepted) return;
     expect(result.reason).toBe('no-running-assignment');
   });
 
@@ -223,14 +329,15 @@ describe('superagent engine worker reports', () => {
     });
     expect(working.tickets[ticketId]?.assignment?.state).toBe('running');
 
-    const ready = await harness.engine.reportAssignment(ticketId, {
-      state: 'ready',
-      summary: 'PR #7 is ready',
-      pullRequest: { repo: 'acme/widgets', number: 7 },
-    });
+    const ready = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'ready',
+        summary: 'PR #7 is ready',
+        pullRequest: { repo: 'acme/widgets', number: 7 },
+      }),
+    );
 
-    expect(ready.accepted).toBe(true);
-    if (ready.accepted) expect(ready.stage).toEqual({ stage: 'ended' });
+    expect(ready.stage).toEqual({ stage: 'ended' });
     const ended = harness.engine.snapshot().tickets[ticketId];
     expect(ended?.ended?.outcome).toBe('merged');
     expect(ended?.ended?.reason).toBe('merged by a maintainer');
@@ -256,13 +363,14 @@ describe('superagent engine worker reports', () => {
     });
     await harness.engine.pollSource(SOURCE);
 
-    const ready = await harness.engine.reportAssignment(ticketId, {
-      state: 'ready',
-      summary: 'all checks are green',
-    });
+    const ready = assertAccepted(
+      await harness.engine.reportAssignment(ticketId, {
+        state: 'ready',
+        summary: 'all checks are green',
+      }),
+    );
 
-    expect(ready.accepted).toBe(true);
-    if (ready.accepted) expect(ready.stage).toEqual({ stage: 'ended' });
+    expect(ready.stage).toEqual({ stage: 'ended' });
     const ended = harness.engine.snapshot().tickets[ticketId];
     expect(ended?.ended?.outcome).toBe('merged');
     expect(ended?.ended?.reason).toContain('acme/widgets#7');

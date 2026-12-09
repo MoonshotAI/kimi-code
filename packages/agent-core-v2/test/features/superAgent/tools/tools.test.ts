@@ -2,10 +2,15 @@ import { describe, expect, it } from 'bun:test';
 
 import type { ServiceIdentifier, ServicesAccessor } from '#/_base/di/instantiation';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import type { Policy, Ticket } from '#/features/superAgent/core/model';
+import type { Policy, Space, Ticket } from '#/features/superAgent/core/model';
 import type { TicketStage } from '#/features/superAgent/core/stage';
 import type {
   SuperAgentReportInput,
+  SuperAgentSpaceContextResult,
+  SuperAgentSpaceCreateInput,
+  SuperAgentSpaceUpdateInput,
+  SuperAgentSpaceView,
+  SuperAgentSpaceWriteResult,
   SuperAgentStatus,
   SuperAgentTicketView,
 } from '#/features/superAgent/engine/ports';
@@ -18,8 +23,13 @@ import {
   SUPERAGENT_HANDBACK_TOOL_NAME,
   SuperAgentHandbackInputSchema,
 } from '#/features/superAgent/tools/handback/handback';
+import { SuperAgentAcceptTool } from '#/features/superAgent/tools/accept/acceptTool';
+import { SUPERAGENT_ACCEPT_TOOL_NAME } from '#/features/superAgent/tools/accept/accept';
 import { SuperAgentHandbackTool } from '#/features/superAgent/tools/handback/handbackTool';
 import { SuperAgentReadTool } from '#/features/superAgent/tools/read/readTool';
+import { SuperAgentRememberTool } from '#/features/superAgent/tools/remember/rememberTool';
+import { SUPERAGENT_SPACE_TOOL_NAME } from '#/features/superAgent/tools/space/space';
+import { SuperAgentSpaceTool } from '#/features/superAgent/tools/space/spaceTool';
 import {
   SUPERAGENT_REPLY_PURPOSES,
   SuperAgentReplyInputSchema,
@@ -52,6 +62,10 @@ import type {
   ExecutableToolResult,
   ToolExecution,
 } from '#/tool/toolContract';
+
+function outputJson(value: unknown): string {
+  return JSON.stringify(value) ?? '';
+}
 
 const EMPTY_CONTEXT = {
   turnId: 0,
@@ -90,6 +104,9 @@ class FakeEngine {
   readonly closes: { readonly ticketId: string; readonly input: unknown }[] = [];
   readonly closeAssignments: (string | undefined)[] = [];
   readonly closeWorkerSessions: (string | undefined)[] = [];
+  readonly accepts: { readonly ticketId: string; readonly reason?: string }[] = [];
+  acceptResult: { readonly accepted: boolean; readonly reason?: string } = { accepted: true };
+  acceptError: Error | undefined;
   reportError: Error | undefined;
   replyError: Error | undefined;
   closeError: Error | undefined;
@@ -155,9 +172,24 @@ class FakeEngine {
     this.closeWorkerSessions.push(workerSessionId);
     return Promise.resolve(true);
   }
+
+  acceptTicket(ticketId: string, reason?: string): Promise<unknown> {
+    if (this.acceptError !== undefined) return Promise.reject(this.acceptError);
+    this.accepts.push({ ticketId, ...(reason === undefined ? {} : { reason }) });
+    if (this.acceptResult.accepted) return Promise.resolve({ accepted: true, ticketId });
+    return Promise.resolve({
+      accepted: false,
+      ticketId,
+      reason: this.acceptResult.reason ?? 'not-ready',
+    });
+  }
 }
 
 const POLICY: Policy = { version: 'policy-1', acceptMode: 'observe', rules: [], sources: {} };
+
+function spaceOf(id = 'space_1', name = 'Research'): Space {
+  return { id, name, createdAt: 0, updatedAt: 0 };
+}
 
 function ticketOf(overrides: Partial<Ticket> = {}): Ticket {
   return {
@@ -189,11 +221,30 @@ function ticketOf(overrides: Partial<Ticket> = {}): Ticket {
 class FakeService {
   readonly engine = new FakeEngine();
   readonly views = new Map<string, SuperAgentTicketView>();
+  readonly remembered: Record<string, unknown>[] = [];
   readonly routable = new Set<string>();
   readonly routerStops: { readonly sessionId: string; readonly ticketId: string }[] = [];
   routerStopResult: { readonly status: string; readonly detail?: string } = {
     status: 'stopped',
   };
+  readonly spaceViews: SuperAgentSpaceView[] = [];
+  readonly spaceCreates: SuperAgentSpaceCreateInput[] = [];
+  readonly spaceUpdates: {
+    readonly spaceId: string;
+    readonly input: SuperAgentSpaceUpdateInput;
+  }[] = [];
+  createSpaceResult: SuperAgentSpaceWriteResult = { status: 'created', space: spaceOf() };
+  updateSpaceResult: SuperAgentSpaceWriteResult = { status: 'updated', space: spaceOf() };
+  spaceContextResult: SuperAgentSpaceContextResult = { status: 'read', revision: 'c1' };
+  writeSpaceContextResult: SuperAgentSpaceContextResult = {
+    status: 'written',
+    revision: 'c2',
+  };
+  readonly spaceContextWrites: {
+    readonly spaceId: string;
+    readonly context: string;
+    readonly revision: string;
+  }[] = [];
   readonly service: ISuperAgentService;
 
   constructor(tickets: readonly SuperAgentTicketView[] = []) {
@@ -215,6 +266,32 @@ class FakeService {
       },
       ticket: (ticketId: string) => this.views.get(ticketId),
       tickets: () => [...this.views.values()],
+      spaces: () => this.spaceViews,
+      space: (spaceId: string) => this.spaceViews.find((view) => view.space.id === spaceId),
+      spaceContext: () => this.spaceContextResult,
+      writeSpaceContext: (spaceId: string, context: string, revision: string) => {
+        this.spaceContextWrites.push({ spaceId, context, revision });
+        return Promise.resolve(this.writeSpaceContextResult);
+      },
+      createSpace: (input: SuperAgentSpaceCreateInput) => {
+        this.spaceCreates.push(input);
+        return Promise.resolve(this.createSpaceResult);
+      },
+      updateSpace: (spaceId: string, input: SuperAgentSpaceUpdateInput) => {
+        this.spaceUpdates.push({ spaceId, input });
+        return Promise.resolve(this.updateSpaceResult);
+      },
+      workingState: () => [],
+      rememberWorkingState: (input: Record<string, unknown>) => {
+        this.remembered.push(input);
+        return Promise.resolve({
+          id: 'state_1',
+          ...input,
+          status: 'active',
+          createdAt: 0,
+          updatedAt: 0,
+        });
+      },
       policy: () => POLICY,
       status: () =>
         ({
@@ -278,6 +355,7 @@ describe('superagent tool schemas', () => {
       'summary',
       'question',
       'pullRequest',
+      'evidence',
     ]);
     expect(schema.required).toEqual(['state', 'summary']);
     expect(schema.properties).not.toHaveProperty('ticketId');
@@ -431,6 +509,43 @@ describe('SuperAgentStopTool', () => {
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.output) ?? '').toContain('was not announced to this router session');
+  });
+});
+
+describe('SuperAgentAcceptTool', () => {
+  it('accepts a ticket through the engine and forwards the review reason', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentAcceptTool(fake.service);
+
+    const result = await run(tool, { ticketId: 'ticket_1', reason: 'reviewed the diff' });
+
+    expect(result.isError).toBeFalsy();
+    expect(JSON.stringify(result.output) ?? '').toContain('ticket_1 accepted');
+    expect(fake.engine.accepts).toEqual([{ ticketId: 'ticket_1', reason: 'reviewed the diff' }]);
+    expect(SUPERAGENT_ACCEPT_TOOL_NAME).toBe('SuperAgentAccept');
+  });
+
+  it('surfaces a ticket without a ready report as an error', async () => {
+    const fake = new FakeService();
+    fake.engine.acceptResult = { accepted: false, reason: 'not-ready' };
+    const tool = new SuperAgentAcceptTool(fake.service);
+
+    const result = await run(tool, { ticketId: 'ticket_1' });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.output) ?? '').toContain('no ready report');
+    expect(fake.engine.accepts).toHaveLength(1);
+  });
+
+  it('explains why a ticket that follows a pull request cannot be accepted', async () => {
+    const fake = new FakeService();
+    fake.engine.acceptResult = { accepted: false, reason: 'pull-request' };
+    const tool = new SuperAgentAcceptTool(fake.service);
+
+    const result = await run(tool, { ticketId: 'ticket_1' });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.output) ?? '').toContain('follows a pull request');
   });
 });
 
@@ -639,7 +754,7 @@ describe('SuperAgentReplyTool', () => {
     const result = await run(tool, { text: 'I am on it.', purpose: 'acknowledgement' });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.output) ?? '').toContain('assignment_0');
+    expect(outputJson(result.output)).toContain('assignment_0');
   });
 
   it('replies with the calling worker session', async () => {
@@ -677,7 +792,7 @@ describe('SuperAgentReplyTool', () => {
     const result = await run(tool, { text: 'I am on it.', purpose: 'acknowledgement' });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.output) ?? '').toContain(OTHER_WORKER_SESSION);
+    expect(outputJson(result.output)).toContain(OTHER_WORKER_SESSION);
   });
 });
 
@@ -734,7 +849,7 @@ describe('SuperAgentHandbackTool', () => {
     const result = await run(tool, { reason: 'the request is outside the mandate' });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.output) ?? '').toContain('assignment_0');
+    expect(outputJson(result.output)).toContain('assignment_0');
   });
 
   it('hands back with the calling worker session', async () => {
@@ -772,7 +887,7 @@ describe('SuperAgentHandbackTool', () => {
     const result = await run(tool, { reason: 'the request is outside the mandate' });
 
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.output) ?? '').toContain(OTHER_WORKER_SESSION);
+    expect(outputJson(result.output)).toContain(OTHER_WORKER_SESSION);
   });
 });
 
@@ -797,17 +912,31 @@ describe('SuperAgentReadTool', () => {
     );
     const result = await run(tool, {});
     expect(result.isError).toBeFalsy();
-    expect(JSON.stringify(result.output) ?? '').toContain('ticket ticket_1: Fix the parser');
-    expect(JSON.stringify(result.output) ?? '').toContain('stage: person/answer');
-    expect(JSON.stringify(result.output) ?? '').toContain('Which schema?');
+    expect(outputJson(result.output)).toContain('ticket ticket_1: Fix the parser');
+    expect(outputJson(result.output)).toContain('stage: person/answer');
+    expect(outputJson(result.output)).toContain('Which schema?');
   });
 
   it('lists the policy and open tickets when no ticket is bound', async () => {
     const fake = new FakeService([{ ticket: ticketOf(), stage: { stage: 'working' } }]);
     const tool = new SuperAgentReadTool(fake.service, metadataWith({}));
     const result = await run(tool, {});
-    expect(JSON.stringify(result.output) ?? '').toContain('policy policy-1 (mode observe');
-    expect(JSON.stringify(result.output) ?? '').toContain('ticket_1 [working]');
+    expect(outputJson(result.output)).toContain('policy policy-1 (mode observe');
+    expect(outputJson(result.output)).toContain('ticket_1 [working]');
+  });
+
+  it('lists the spaces with their open-ticket counts', async () => {
+    const fake = new FakeService([{ ticket: ticketOf(), stage: { stage: 'working' } }]);
+    fake.spaceViews.push({
+      space: spaceOf('space_1', 'Research'),
+      counts: { open: 1, ended: 0 },
+    });
+    const tool = new SuperAgentReadTool(fake.service, metadataWith({}));
+
+    const result = await run(tool, {});
+
+    expect(outputJson(result.output)).toContain('spaces:');
+    expect(outputJson(result.output)).toContain('space_1 (Research): 1 open');
   });
 
   it('rejects an unknown ticket id', async () => {
@@ -815,7 +944,7 @@ describe('SuperAgentReadTool', () => {
     const tool = new SuperAgentReadTool(fake.service, metadataWith({}));
     const result = await run(tool, { ticketId: 'ticket_missing' });
     expect(result.isError).toBe(true);
-    expect(JSON.stringify(result.output) ?? '').toContain('Unknown superagent ticket ticket_missing');
+    expect(outputJson(result.output)).toContain('Unknown superagent ticket ticket_missing');
   });
 });
 
@@ -825,6 +954,7 @@ interface ModeServiceCalls {
     readonly scope: string;
     readonly instruction: string;
     readonly sessionId?: string;
+    readonly space?: string;
   }[];
   readonly answers: { readonly ticketId: string; readonly answer: string }[];
   readonly stops: { readonly ticketId: string; readonly reason?: string }[];
@@ -843,6 +973,7 @@ function modeService(options: {
       scope: string;
       instruction: string;
       sessionId?: string;
+      space?: string;
     }) => {
       calls.dispatches.push(request);
       if (options.error !== undefined) return Promise.reject(options.error);
@@ -868,6 +999,114 @@ function modeService(options: {
   return { service, calls };
 }
 
+describe('SuperAgentSpaceTool', () => {
+  it('creates a space with its goal and context', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const result = await run(tool, {
+      action: 'create',
+      name: 'Research',
+      goal: 'survey the parser',
+      context: 'use the RFCs in docs/',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(outputJson(result.output)).toContain('space_1');
+    expect(fake.spaceCreates).toEqual([
+      { name: 'Research', goal: 'survey the parser', context: 'use the RFCs in docs/' },
+    ]);
+    expect(SUPERAGENT_SPACE_TOOL_NAME).toBe('SuperAgentSpace');
+  });
+
+  it('resolves a space by name when updating it', async () => {
+    const fake = new FakeService();
+    fake.spaceViews.push({
+      space: spaceOf('space_1', 'Research'),
+      counts: { open: 1, ended: 0 },
+    });
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const result = await run(tool, { action: 'update', space: 'research', goal: 'new goal' });
+
+    expect(result.isError).toBeFalsy();
+    expect(fake.spaceUpdates).toEqual([{ spaceId: 'space_1', input: { goal: 'new goal' } }]);
+  });
+
+  it('lists spaces with open counts and goals', async () => {
+    const fake = new FakeService();
+    fake.spaceViews.push({
+      space: { ...spaceOf('space_1', 'Research'), goal: 'ship it' },
+      counts: { open: 2, ended: 1 },
+    });
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const result = await run(tool, { action: 'list' });
+
+    expect(outputJson(result.output)).toContain(
+      'space_1 (Research): 2 open, 1 ended — ship it',
+    );
+  });
+
+  it('reads a space context with its revision', async () => {
+    const fake = new FakeService();
+    fake.spaceViews.push({
+      space: spaceOf('space_1', 'Research'),
+      counts: { open: 0, ended: 0 },
+    });
+    fake.spaceContextResult = { status: 'read', context: 'use the RFCs', revision: 'c1' };
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const result = await run(tool, { action: 'context', space: 'Research' });
+
+    expect(result.isError).toBeFalsy();
+    expect(outputJson(result.output)).toContain('revision c1');
+    expect(outputJson(result.output)).toContain('use the RFCs');
+  });
+
+  it('writes a space context with the revision and surfaces a conflict', async () => {
+    const fake = new FakeService();
+    fake.spaceViews.push({
+      space: spaceOf('space_1', 'Research'),
+      counts: { open: 0, ended: 0 },
+    });
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const written = await run(tool, {
+      action: 'context-write',
+      space: 'Research',
+      context: 'v2',
+      revision: 'c1',
+    });
+
+    expect(written.isError).toBeFalsy();
+    expect(fake.spaceContextWrites).toEqual([
+      { spaceId: 'space_1', context: 'v2', revision: 'c1' },
+    ]);
+
+    fake.writeSpaceContextResult = { status: 'refused', reason: 'revision' };
+    const conflict = await run(tool, {
+      action: 'context-write',
+      space: 'Research',
+      context: 'v3',
+      revision: 'c1',
+    });
+
+    expect(conflict.isError).toBe(true);
+    expect(outputJson(conflict.output)).toContain('the revision changed');
+  });
+
+  it('rejects an unknown space', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentSpaceTool(fake.service);
+
+    const result = await run(tool, { action: 'get', space: 'missing' });
+
+    expect(result.isError).toBe(true);
+    expect(outputJson(result.output)).toContain('Unknown superagent space missing');
+  });
+});
+
 describe('SuperAgentDispatchTool', () => {
   it('creates a ticket from the person request and reports the worker hand-off', async () => {
     const { service, calls } = modeService({});
@@ -890,6 +1129,29 @@ describe('SuperAgentDispatchTool', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('ticket_9');
     expect(result.output).toContain('worker session');
+  });
+
+  it('forwards the space to a dispatched ticket', async () => {
+    const { service, calls } = modeService({});
+    const tool = new SuperAgentDispatchTool(service, sessionContextOf('coordinator-session'));
+
+    const result = await run(tool, {
+      title: 'Survey the parser',
+      scope: 'research',
+      instruction: 'read the parser and list the gaps',
+      space: 'Research',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(calls.dispatches).toEqual([
+      {
+        title: 'Survey the parser',
+        scope: 'research',
+        instruction: 'read the parser and list the gaps',
+        sessionId: 'coordinator-session',
+        space: 'Research',
+      },
+    ]);
   });
 
   it('surfaces a refused dispatch as an error', async () => {
@@ -970,5 +1232,64 @@ describe('SuperAgentModeExitTool', () => {
 
     expect(exited).toBe(1);
     expect(result.output).toContain('SuperAgent mode is off');
+  });
+});
+
+describe('SuperAgentRememberTool', () => {
+  it('records a global constraint', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentRememberTool(fake.service);
+
+    const result = await run(tool, {
+      kind: 'constraint',
+      text: 'Keep the public API stable.',
+      scope: 'global',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(outputJson(result.output)).toContain('state_1');
+    expect(fake.remembered).toHaveLength(1);
+    expect(fake.remembered[0]?.['scope']).toEqual({ kind: 'global' });
+  });
+
+  it('records a space-scoped constraint', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentRememberTool(fake.service);
+
+    const result = await run(tool, {
+      kind: 'constraint',
+      text: 'Use tabs in this workline.',
+      scope: 'space',
+      spaceId: 'space_1',
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(fake.remembered[0]?.['scope']).toEqual({ kind: 'space', spaceId: 'space_1' });
+  });
+
+  it('requires the target id for ticket, thread and space scopes', async () => {
+    const fake = new FakeService();
+    const tool = new SuperAgentRememberTool(fake.service);
+
+    const ticket = await run(tool, {
+      kind: 'constraint',
+      text: 'Only this ticket.',
+      scope: 'ticket',
+    });
+    const thread = await run(tool, {
+      kind: 'constraint',
+      text: 'Only this thread.',
+      scope: 'thread',
+    });
+    const space = await run(tool, {
+      kind: 'constraint',
+      text: 'Only this space.',
+      scope: 'space',
+    });
+
+    expect(ticket.isError).toBe(true);
+    expect(thread.isError).toBe(true);
+    expect(space.isError).toBe(true);
+    expect(fake.remembered).toHaveLength(0);
   });
 });

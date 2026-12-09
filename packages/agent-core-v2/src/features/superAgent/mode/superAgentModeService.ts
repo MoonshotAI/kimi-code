@@ -19,13 +19,18 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
+import { CoordinatorRoundBudget } from '../bunny/roundBudget';
 import { ISuperAgentService } from '../execution/superAgentService';
 import { SUPERAGENT_FLAG_ID } from '../flag';
 import { IAgentSuperAgentModeService, type SuperAgentModeEnterResult } from './superAgentMode';
 import { isSuperAgentFeatureAssembled } from './superAgentModeAssembled';
-import { SuperAgentModeInjection } from './superAgentModeInjection';
+import {
+  SuperAgentModeInjection,
+  type SuperAgentModeState,
+} from './superAgentModeInjection';
 import { SuperAgentModeEnter, SuperAgentModeExit, superAgentModeKey } from './superAgentModeOps';
 import {
   SUPERAGENT_MODE_ALLOWED_TOOLS,
@@ -45,6 +50,11 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
   private readonly addedTools: string[] = [];
   private applied = false;
   private guard: IDisposable | undefined;
+  private roundBudgetGuard: IDisposable | undefined;
+  private readonly roundBudget = new CoordinatorRoundBudget();
+  private readonly stepIds = new WeakMap<readonly ToolCall[], number>();
+  private nextStepId = 1;
+  private readonly injection: SuperAgentModeInjection;
 
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
@@ -57,14 +67,15 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
     @IFlagService private readonly flags: IFlagService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
-    @IAgentReminderService reminder: IAgentReminderService,
+    @IAgentReminderService private readonly reminder: IAgentReminderService,
     @IAgentContextMemoryService context: IAgentContextMemoryService,
     @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
     @ILogService private readonly log: ILogService,
   ) {
     super();
     this.agentState.contributeState(superAgentModeKey);
-    this._register(new SuperAgentModeInjection(reminder, this, context));
+    this.injection = new SuperAgentModeInjection(reminder, this, context, () => this.modeState());
+    this._register(this.injection);
     this._register(
       toDisposable(() => {
         this.unregisterTools();
@@ -141,6 +152,34 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
     }
   }
 
+  private modeState(): SuperAgentModeState | undefined {
+    const superAgent = this.resolveSuperAgent();
+    if (superAgent === undefined) return undefined;
+    let counts: SuperAgentModeState['counts'];
+    try {
+      counts = superAgent.status().tickets;
+    } catch {
+      return undefined;
+    }
+    let views: SuperAgentModeState['views'] = [];
+    try {
+      views = superAgent.tickets({ limit: 50 });
+    } catch {
+      views = [];
+    }
+    let spaces: SuperAgentModeState['spaces'] = [];
+    try {
+      spaces = superAgent.spaces().map((view) => ({
+        id: view.space.id,
+        name: view.space.name,
+        open: view.counts.open,
+      }));
+    } catch {
+      spaces = [];
+    }
+    return { counts, views, spaces };
+  }
+
   private toolsAvailable(): boolean {
     const data = this.profile.data();
     const activeToolNames =
@@ -170,6 +209,7 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
 
   private rollbackMode(): void {
     this.applied = false;
+    this.injection.reset();
     this.unregisterTools();
     this.deactivateProfileTools();
     this.clearGuard();
@@ -275,11 +315,38 @@ export class AgentSuperAgentModeService extends Disposable implements IAgentSupe
     this.guard = this.toolExecutor.registerToolCallGuard(({ name }) =>
       SUPERAGENT_MODE_ALLOWED_TOOLS.includes(name) ? undefined : superAgentModeDenialReason(name),
     );
+    this.roundBudgetGuard = this.toolExecutor.onBeforeExecuteTool?.((event) => {
+      if (!this.isActive) return;
+      const decision = this.roundBudget.beforeCall({
+        turnId: event.turnId,
+        step: this.stepForBatch(event.toolCalls),
+        toolName: event.toolCall.name,
+        args: event.args,
+      });
+      if (decision.reminder !== undefined) {
+        this.reminder.notify?.(decision.reminder, { variant: 'superagent_round_budget' });
+      }
+      if (decision.decision === 'block' && decision.blockReason !== undefined) {
+        event.veto({ output: decision.blockReason, isError: true });
+      }
+    });
   }
 
   private clearGuard(): void {
     this.guard?.dispose();
     this.guard = undefined;
+    this.roundBudgetGuard?.dispose();
+    this.roundBudgetGuard = undefined;
+    this.roundBudget.reset();
+  }
+
+  private stepForBatch(batch: readonly ToolCall[]): number {
+    const existing = this.stepIds.get(batch);
+    if (existing !== undefined) return existing;
+    const assigned = this.nextStepId;
+    this.nextStepId += 1;
+    this.stepIds.set(batch, assigned);
+    return assigned;
   }
 }
 

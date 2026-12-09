@@ -52,6 +52,8 @@ export interface SuperAgentSessionHostOptions {
   readonly sessions: SuperAgentSessionManagerPort;
   readonly worktrees: SuperAgentWorktreeService;
   readonly stateDir: (workspaceId: string) => string;
+  readonly routerModel?: string;
+  readonly workerModel?: string;
   readonly workspaceRoot: (workspaceId: string) => string | undefined;
 }
 
@@ -109,6 +111,7 @@ export class SuperAgentSessionHostService implements SuperAgentSessionHost {
       workDir: root,
       profile: SUPERAGENT_ROUTER_PROFILE_NAME,
       workspaceId,
+      ...(this.options.routerModel === undefined ? {} : { model: this.options.routerModel }),
     });
     await this.writeMetadata(handle, { superagentRole: 'router' });
     return { sessionId, created: true };
@@ -140,6 +143,7 @@ export class SuperAgentSessionHostService implements SuperAgentSessionHost {
       profile: SUPERAGENT_WORKER_PROFILE_NAME,
       workspaceId,
       environmentCwd: worktree.path,
+      ...(this.options.workerModel === undefined ? {} : { model: this.options.workerModel }),
     });
     await this.prepareWorker(handle, request);
     return { sessionId, created: true };
@@ -250,6 +254,7 @@ export class SuperAgentSessionHostService implements SuperAgentSessionHost {
     readonly profile: string;
     readonly workspaceId: string;
     readonly environmentCwd?: string;
+    readonly model?: string;
   }): Promise<ISessionScopeHandle> {
     try {
       return await this.options.sessions.create({
@@ -258,7 +263,10 @@ export class SuperAgentSessionHostService implements SuperAgentSessionHost {
         workspaceId: input.workspaceId,
         environmentId: LOCAL_ENVIRONMENT_ID,
         ...(input.environmentCwd === undefined ? {} : { environmentCwd: input.environmentCwd }),
-        mainAgentBinding: { profile: input.profile },
+        mainAgentBinding: {
+          profile: input.profile,
+          ...(input.model === undefined ? {} : { model: input.model }),
+        },
         ensureMainAgent: true,
       });
     } catch (error) {

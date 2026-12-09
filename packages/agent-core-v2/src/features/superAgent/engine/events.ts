@@ -5,7 +5,9 @@ import type {
   Evaluation,
   HealthEntry,
   Policy,
+  Space,
   Ticket,
+  WorkingStateEntry,
 } from '../core/model';
 import type { JournalEvent } from '../store/journal';
 import type { SeenTriggerEntry } from '../store/state';
@@ -17,7 +19,9 @@ import {
   parseHealthRecord,
   parsePolicyRecord,
   parseSourceRecord,
+  parseSpaceRecord,
   parseTicketRecord,
+  parseWorkingStateRecord,
   pullRequestOutcomeOf,
   rememberSeenTriggers,
   seenTriggerEntriesOf,
@@ -70,6 +74,8 @@ export type SuperAgentEngineEvent =
   | { readonly type: 'attention.answered'; readonly attention: Attention }
   | { readonly type: 'attention.expired'; readonly attention: Attention }
   | { readonly type: 'attention.removed'; readonly attentionId: string }
+  | { readonly type: 'working_state.updated'; readonly entry: WorkingStateEntry }
+  | { readonly type: 'space.updated'; readonly space: Space }
   | { readonly type: 'effect.updated'; readonly effect: Effect }
   | { readonly type: 'effect.removed'; readonly effectId: string }
   | { readonly type: 'health.updated'; readonly entry: HealthEntry }
@@ -98,6 +104,8 @@ const REQUIRED_KEYS: Readonly<Record<SuperAgentEngineEventType, readonly string[
   'attention.answered': ['attention'],
   'attention.expired': ['attention'],
   'attention.removed': ['attentionId'],
+  'working_state.updated': ['entry'],
+  'space.updated': ['space'],
   'effect.updated': ['effect'],
   'effect.removed': ['effectId'],
   'health.updated': ['entry'],
@@ -198,6 +206,13 @@ function validateEngineEvent(event: SuperAgentEngineEvent): SuperAgentEngineEven
       return { type: event.type, attention: parseAttentionRecord(event.attention, 'attention') };
     case 'attention.removed':
       return { type: event.type, attentionId: requireNonEmpty(event.attentionId, 'attentionId') };
+    case 'working_state.updated':
+      return {
+        type: event.type,
+        entry: parseWorkingStateRecord(event.entry, 'workingState'),
+      };
+    case 'space.updated':
+      return { type: event.type, space: parseSpaceRecord(event.space, 'space') };
     case 'effect.updated':
       return { type: event.type, effect: parseEffectRecord(event.effect, 'effect') };
     case 'effect.removed':
@@ -371,6 +386,13 @@ export function reduceEngineEvent(
       };
     case 'attention.removed':
       return { ...state, attentions: removeRecord(state.attentions, event.attentionId) };
+    case 'working_state.updated':
+      return {
+        ...state,
+        workingState: { ...state.workingState, [event.entry.id]: event.entry },
+      };
+    case 'space.updated':
+      return { ...state, spaces: { ...state.spaces, [event.space.id]: event.space } };
     case 'effect.updated':
       return putEffect(state, event.effect);
     case 'effect.removed':

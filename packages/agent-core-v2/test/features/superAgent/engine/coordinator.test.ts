@@ -92,6 +92,29 @@ describe('superagent coordinator push channel', () => {
     ).toHaveLength(1);
   });
 
+  it('holds a coordinator notice while the dispatching session is busy', async () => {
+    const { harness, ticketId } = await dispatched();
+    harness.sessions.busy.add(COORDINATOR);
+
+    await harness.engine.reportAssignment(ticketId, {
+      state: 'ready',
+      summary: 'the checkout test is fixed',
+    });
+    await harness.engine.drainEffects(harness.clock.now());
+
+    expect(
+      harness.sessions.notifications.filter((entry) => entry.sessionId === COORDINATOR),
+    ).toHaveLength(0);
+
+    harness.sessions.busy.delete(COORDINATOR);
+    harness.clock.advance(60_000);
+    await harness.engine.drainEffects(harness.clock.now());
+
+    expect(
+      harness.sessions.notifications.filter((entry) => entry.sessionId === COORDINATOR),
+    ).toHaveLength(1);
+  });
+
   it('never routes a coordinator notice to the worker session', async () => {
     const { harness, ticketId } = await dispatched();
 

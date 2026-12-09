@@ -1,3 +1,5 @@
+import { formatVerdictEvidenceLines } from '../bunny/verdict';
+import { renderBoundedSpaceContext, renderBoundedWorkingState } from '../bunny/spaceTidy';
 import type {
   Attention,
   Effect,
@@ -6,13 +8,16 @@ import type {
   Policy,
   PullRequestRef,
   Report,
+  Space,
   Strength,
   Thread,
   Ticket,
   Trigger,
+  WorkingStateEntry,
 } from '../core/model';
 import type { MandateScope } from '../core/policy';
 import { allowedSender, listedBot } from '../core/policy';
+import { ticketStage } from '../core/stage';
 import { SourceSendError } from '../sources/kind';
 import type { SourceState } from '../store/state';
 import { SUPERAGENT_SEEN_TRIGGER_LIMIT } from '../store/state';
@@ -40,6 +45,7 @@ export function resolveSettings(
   options: {
     readonly workspaceId: string;
     readonly maxWorkers?: number;
+    readonly reviewReady?: boolean;
     readonly maxEvaluationAttempts?: number;
     readonly maxEffectAttempts?: number;
     readonly maxReplyAttempts?: number;
@@ -65,6 +71,7 @@ export function resolveSettings(
   return {
     workspaceId: options.workspaceId,
     maxWorkers: Math.max(1, options.maxWorkers ?? defaults.maxWorkers),
+    reviewReady: options.reviewReady ?? defaults.reviewReady,
     maxEvaluationAttempts: Math.max(1, options.maxEvaluationAttempts ?? defaults.maxEvaluationAttempts),
     maxEffectAttempts: Math.max(1, options.maxEffectAttempts ?? defaults.maxEffectAttempts),
     maxReplyAttempts: Math.max(1, options.maxReplyAttempts ?? defaults.maxReplyAttempts),
@@ -327,7 +334,10 @@ export function ticketsOnThread(
 
 export function runningWorkers(tickets: Readonly<Record<string, Ticket>>): number {
   return Object.values(tickets).filter(
-    (ticket) => ticket.ended === undefined && ticket.assignment?.state === 'running',
+    (ticket) =>
+      ticket.ended === undefined &&
+      ticket.assignment?.state === 'running' &&
+      ticketStage(ticket).stage === 'working',
   ).length;
 }
 
@@ -407,16 +417,56 @@ export interface AssignmentInput {
   readonly ticket: Ticket;
   readonly threadKey: string;
   readonly request: string;
+  readonly workingState?: readonly WorkingStateEntry[];
+  readonly space?: Space;
+}
+
+export function workingStateFor(
+  entries: Readonly<Record<string, WorkingStateEntry>>,
+  ticket: Ticket,
+  threadKey: string,
+  now: number,
+): readonly WorkingStateEntry[] {
+  return Object.values(entries)
+    .filter((entry) => entry.status === 'active')
+    .filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now)
+    .filter(
+      (entry) =>
+        entry.scope.kind === 'global' ||
+        (entry.scope.kind === 'ticket' && entry.scope.ticketId === ticket.id) ||
+        (entry.scope.kind === 'thread' &&
+          (entry.scope.threadKey === threadKey ||
+            ticket.subscriptions.includes(entry.scope.threadKey))) ||
+        (entry.scope.kind === 'space' &&
+          ticket.spaceId !== undefined &&
+          entry.scope.spaceId === ticket.spaceId),
+    )
+    .toSorted(
+      (left, right) =>
+        left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+    );
+}
+
+export function renderWorkingState(entries: readonly WorkingStateEntry[]): string | undefined {
+  return renderBoundedWorkingState(entries);
+}
+
+export function renderSpaceContext(space: Space | undefined): string | undefined {
+  return renderBoundedSpaceContext(space);
 }
 
 export function renderAssignment(input: AssignmentInput): string {
   const ticket = input.ticket;
+  const workingState = renderWorkingState(input.workingState ?? []);
+  const space = renderSpaceContext(input.space);
   return [
     `Ticket ${ticket.id}: ${ticket.title}`,
     `scope: ${ticket.scope}`,
+    ...(space === undefined ? [] : [space]),
     `mandate: ${ticket.mandate.id} (${ticket.mandate.strength}, policy ${ticket.mandate.policyVersion})`,
     `requested by: ${ticket.mandate.actor.id} via ${ticket.mandate.basis.via}`,
     `thread: ${input.threadKey}`,
+    ...(workingState === undefined ? [] : ['', workingState]),
     'You work in your own worktree and cannot ask the person directly. Stop at a real boundary and call SuperAgentReport with state progress, waiting, ready, blocked, failed or dropped; blocked and failed need one concrete question.',
     '---',
     input.request,
@@ -487,6 +537,7 @@ export function renderCoordinatorNotice(ticket: Ticket, report: Report): string 
     `summary: ${clip(report.summary, 1_000)}`,
   ];
   if (report.question !== undefined) lines.push(`question: ${report.question}`);
+  lines.push(...formatVerdictEvidenceLines(report.evidence));
   lines.push(
     `Read ${ticket.id} with SuperAgentRead for the report history and the worktree diff.`,
   );

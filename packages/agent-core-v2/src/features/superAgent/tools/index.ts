@@ -1,4 +1,11 @@
 export {
+  ISuperAgentAcceptTool,
+  SUPERAGENT_ACCEPT_TOOL_NAME,
+  SuperAgentAcceptInputSchema,
+  type SuperAgentAcceptInput,
+} from './accept/accept';
+export { SuperAgentAcceptTool } from './accept/acceptTool';
+export {
   ISuperAgentAnswerTool,
   SUPERAGENT_ANSWER_TOOL_NAME,
   SuperAgentAnswerInputSchema,
@@ -59,6 +66,14 @@ export {
   type SuperAgentRouteInput,
 } from './route/route';
 export { SuperAgentRouteTool } from './route/routeTool';
+export {
+  ISuperAgentSpaceTool,
+  SUPERAGENT_SPACE_ACTIONS,
+  SUPERAGENT_SPACE_TOOL_NAME,
+  SuperAgentSpaceInputSchema,
+  type SuperAgentSpaceInput,
+} from './space/space';
+export { SuperAgentSpaceTool } from './space/spaceTool';
 export {
   ISuperAgentStopTool,
   SUPERAGENT_STOP_TOOL_NAME,

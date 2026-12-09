@@ -70,14 +70,35 @@ export class SuperAgentReadTool implements ISuperAgentReadTool {
       `policy ${policy.version} (mode ${policy.acceptMode}, rules ${String(policy.rules.length)})`,
       `tickets: ${String(counts.open)} open, ${String(counts.attention)} waiting for a person, ${String(counts.working)} working, ${String(counts.idle)} idle, ${String(counts.ended)} ended`,
     ];
+    const spaces = this.service.spaces();
+    const spaceNames = new Map(spaces.map((view) => [view.space.id, view.space.name]));
+    if (spaces.length > 0) {
+      lines.push('spaces:');
+      for (const view of spaces.slice(0, 10)) {
+        lines.push(
+          `- ${view.space.id} (${view.space.name}): ${String(view.counts.open)} open`,
+        );
+      }
+    }
+    const working = this.service.workingState().slice(0, 10);
+    if (working.length > 0) {
+      lines.push('working state:');
+      for (const entry of working) {
+        lines.push(`- ${entry.id} [${entry.kind}] ${entry.text}`);
+      }
+    }
     if (open.length === 0) {
       lines.push(SUPERAGENT_NO_TICKETS);
       return lines.join('\n');
     }
     for (const view of open) {
       const attention = view.ticket.attention?.status === 'pending' ? ', needs a person' : '';
+      const space =
+        view.ticket.spaceId === undefined
+          ? ''
+          : ` [space ${spaceNames.get(view.ticket.spaceId) ?? view.ticket.spaceId}]`;
       lines.push(
-        `- ${view.ticket.id} [${stageText(view.stage)}${attention}]: ${view.ticket.title}`,
+        `- ${view.ticket.id}${space} [${stageText(view.stage)}${attention}]: ${view.ticket.title}`,
       );
     }
     return lines.join('\n');

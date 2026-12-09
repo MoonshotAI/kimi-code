@@ -66,6 +66,7 @@ export class SuperAgentReportTool implements ISuperAgentReportTool {
               ...(assignmentId === undefined ? {} : { assignmentId }),
               ...(args.question === undefined ? {} : { question: args.question }),
               ...(args.pullRequest === undefined ? {} : { pullRequest: args.pullRequest }),
+              ...(args.evidence === undefined ? {} : { evidence: args.evidence }),
             },
             assignmentId,
             this.sessionContext.sessionId,

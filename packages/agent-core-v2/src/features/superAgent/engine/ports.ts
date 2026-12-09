@@ -1,3 +1,4 @@
+import type { AssignmentVerdict, VerdictEvidence, VerdictOutcome } from '../bunny/verdict';
 import type {
   AcceptMode,
   ActorRef,
@@ -5,8 +6,11 @@ import type {
   HealthEntry,
   Policy,
   ReportState,
+  Space,
   Ticket,
   TicketOutcome,
+  WorkingStateKind,
+  WorkingStateScope,
 } from '../core/model';
 import type { TicketStage } from '../core/stage';
 import type { SetupProblem } from '../core/setup';
@@ -100,6 +104,7 @@ export interface SuperAgentEngineOptions {
   readonly ids?: SuperAgentIds;
   readonly policy?: Policy;
   readonly maxWorkers?: number;
+  readonly reviewReady?: boolean;
   readonly maxEvaluationAttempts?: number;
   readonly maxEffectAttempts?: number;
   readonly maxReplyAttempts?: number;
@@ -124,6 +129,7 @@ export interface SuperAgentEngineOptions {
 export interface SuperAgentSettings {
   readonly workspaceId: string;
   readonly maxWorkers: number;
+  readonly reviewReady: boolean;
   readonly maxEvaluationAttempts: number;
   readonly maxEffectAttempts: number;
   readonly maxReplyAttempts: number;
@@ -219,6 +225,7 @@ export interface SuperAgentTicketFilter {
   readonly stage?: TicketStage['stage'];
   readonly action?: 'delivery' | 'answer' | 'review' | 'blocked' | 'failed' | 'queued';
   readonly attentionOnly?: boolean;
+  readonly spaceId?: string;
   readonly limit?: number;
 }
 
@@ -268,6 +275,7 @@ export interface SuperAgentDispatchInput {
   readonly instruction: string;
   readonly actor: ActorRef;
   readonly sessionId?: string;
+  readonly space?: string;
 }
 
 export interface SuperAgentDispatchRequest {
@@ -275,13 +283,14 @@ export interface SuperAgentDispatchRequest {
   readonly scope: string;
   readonly instruction: string;
   readonly sessionId?: string;
+  readonly space?: string;
 }
 
 export type SuperAgentDispatchResult =
   | { readonly status: 'dispatched'; readonly ticketId: string; readonly stage: TicketStage }
   | {
       readonly status: 'refused';
-      readonly reason: 'paused' | 'not_started' | 'invalid';
+      readonly reason: 'paused' | 'not_started' | 'invalid' | 'unknown-space';
     };
 
 export type SuperAgentAssessmentResult =
@@ -307,9 +316,53 @@ export interface SuperAgentReportInput {
   readonly summary: string;
   readonly question?: string;
   readonly pullRequest?: SuperAgentPullRequestInput | string;
+  readonly evidence?: readonly VerdictEvidence[];
   readonly assignmentId?: string;
   readonly workerSessionId?: string;
 }
+
+export interface SuperAgentWorkingStateInput {
+  readonly kind: WorkingStateKind;
+  readonly scope: WorkingStateScope;
+  readonly text: string;
+  readonly replaces?: string;
+  readonly expiresAt?: number;
+}
+
+export interface SuperAgentSpaceCreateInput {
+  readonly name: string;
+  readonly goal?: string;
+  readonly projects?: readonly string[];
+  readonly context?: string;
+}
+
+export interface SuperAgentSpaceUpdateInput {
+  readonly name?: string;
+  readonly goal?: string;
+  readonly projects?: readonly string[];
+  readonly context?: string;
+}
+
+export interface SuperAgentSpaceView {
+  readonly space: Space;
+  readonly counts: {
+    readonly open: number;
+    readonly ended: number;
+  };
+}
+
+export type SuperAgentSpaceWriteResult =
+  | { readonly status: 'created'; readonly space: Space }
+  | { readonly status: 'updated'; readonly space: Space }
+  | {
+      readonly status: 'refused';
+      readonly reason: 'invalid' | 'duplicate' | 'unknown';
+    };
+
+export type SuperAgentSpaceContextResult =
+  | { readonly status: 'read'; readonly context?: string; readonly revision: string }
+  | { readonly status: 'written'; readonly context?: string; readonly revision: string }
+  | { readonly status: 'refused'; readonly reason: 'invalid' | 'unknown' | 'revision' };
 
 export type SuperAgentReportResult =
   | { readonly accepted: true; readonly ticketId: string; readonly stage: TicketStage }
@@ -318,7 +371,17 @@ export type SuperAgentReportResult =
 export interface SuperAgentCloseInput {
   readonly outcome: Exclude<TicketOutcome, 'stopped'>;
   readonly reason: string;
+  readonly verdict?: AssignmentVerdict;
 }
+
+export interface SuperAgentAcceptOptions {
+  readonly outcome?: VerdictOutcome;
+  readonly evidence?: readonly VerdictEvidence[];
+}
+
+export type SuperAgentAcceptResult =
+  | { readonly accepted: true; readonly ticketId: string }
+  | { readonly accepted: false; readonly ticketId: string; readonly reason: string };
 
 export interface SuperAgentDrainResult {
   readonly processed: number;

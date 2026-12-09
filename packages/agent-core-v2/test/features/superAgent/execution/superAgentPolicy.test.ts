@@ -16,6 +16,7 @@ describe('superAgentPolicy', () => {
     const policy = superAgentPolicy({
       acceptMode: 'observe',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
       github: {
@@ -36,6 +37,7 @@ describe('superAgentPolicy', () => {
     const policy = superAgentPolicy({
       acceptMode: 'auto',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
       github: { repo: 'owner/name' },
@@ -48,6 +50,7 @@ describe('superAgentPolicy', () => {
     const policy = superAgentPolicy({
       acceptMode: 'observe',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
     });
@@ -60,6 +63,7 @@ describe('superAgentPolicy', () => {
     const policy = superAgentPolicy({
       acceptMode: 'observe',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
       feishu: { appId: 'cli_1', allowedUsers: ['ou_bob'] },
@@ -73,6 +77,7 @@ describe('superAgentPolicy', () => {
     const inherited = superAgentPolicy({
       acceptMode: 'auto',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
       feishu: { appId: 'cli_1' },
@@ -82,6 +87,7 @@ describe('superAgentPolicy', () => {
     const absent = superAgentPolicy({
       acceptMode: 'observe',
       maxWorkers: 3,
+      reviewReady: false,
       allowed: ['alice'],
       rules: [],
     });

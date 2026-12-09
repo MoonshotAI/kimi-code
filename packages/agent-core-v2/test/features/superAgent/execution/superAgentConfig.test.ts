@@ -7,6 +7,29 @@ import {
 } from '#/features/superAgent/configSection';
 import { feishuSourceDefinitionConfig } from '#/features/superAgent/execution/superAgentService';
 
+describe('superagent model pairing config', () => {
+  it('accepts optional model aliases and leaves them unset by default', () => {
+    expect(DEFAULT_SUPERAGENT_CONFIG).not.toHaveProperty('routerModel');
+    expect(DEFAULT_SUPERAGENT_CONFIG).not.toHaveProperty('workerModel');
+    const config = SuperAgentConfigSchema.parse({ routerModel: 'reasoner', workerModel: 'flash' });
+    expect(config.routerModel).toBe('reasoner');
+    expect(config.workerModel).toBe('flash');
+    expect(SuperAgentConfigSchema.safeParse({ workerModel: '' }).success).toBe(false);
+    expect(
+      SuperAgentConfigSchema.parse(superAgentFromToml({ worker_model: 'flash' })).workerModel,
+    ).toBe('flash');
+  });
+});
+
+describe('superagent review gate config', () => {
+  it('defaults the review gate off and accepts an explicit switch', () => {
+    expect(DEFAULT_SUPERAGENT_CONFIG.reviewReady).toBe(false);
+    expect(SuperAgentConfigSchema.parse({}).reviewReady).toBe(false);
+    expect(SuperAgentConfigSchema.parse({ reviewReady: true }).reviewReady).toBe(true);
+    expect(SuperAgentConfigSchema.safeParse({ reviewReady: 'yes' }).success).toBe(false);
+  });
+});
+
 describe('superagent timing config', () => {
   it('accepts optional positive timing fields', () => {
     const config = SuperAgentConfigSchema.parse({

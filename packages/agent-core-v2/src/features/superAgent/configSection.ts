@@ -122,6 +122,9 @@ export const SuperAgentConfigSchema = z.object({
   workspaceId: z.string().min(1).optional(),
   acceptMode: z.enum(SUPERAGENT_ACCEPT_MODES).default(SUPERAGENT_DEFAULT_ACCEPT_MODE),
   maxWorkers: z.number().int().min(1).default(SUPERAGENT_DEFAULT_MAX_WORKERS),
+  reviewReady: z.boolean().default(false),
+  routerModel: z.string().min(1).optional(),
+  workerModel: z.string().min(1).optional(),
   pollIntervalMs: z.number().int().min(50).optional(),
   drainIntervalMs: z.number().int().min(20).optional(),
   sourceStaleMs: z.number().int().min(1).optional(),
@@ -140,6 +143,7 @@ export type SuperAgentConfig = z.infer<typeof SuperAgentConfigSchema>;
 export const DEFAULT_SUPERAGENT_CONFIG: SuperAgentConfig = {
   acceptMode: SUPERAGENT_DEFAULT_ACCEPT_MODE,
   maxWorkers: SUPERAGENT_DEFAULT_MAX_WORKERS,
+  reviewReady: false,
   allowed: [],
   rules: [...SUPERAGENT_DEFAULT_RULES],
 };
@@ -189,6 +193,9 @@ export const superAgentEnvBindings: EnvBindings<SuperAgentConfig> = envBindings(
     workspaceId: 'KIMI_SUPERAGENT_WORKSPACE_ID',
     acceptMode: { env: 'KIMI_SUPERAGENT_ACCEPT_MODE', parse: acceptModeOf },
     maxWorkers: { env: 'KIMI_SUPERAGENT_MAX_WORKERS', parse: positiveInteger },
+    reviewReady: { env: 'KIMI_SUPERAGENT_REVIEW_READY', parse: on },
+    routerModel: 'KIMI_SUPERAGENT_ROUTER_MODEL',
+    workerModel: 'KIMI_SUPERAGENT_WORKER_MODEL',
     inboxDir: 'KIMI_SUPERAGENT_INBOX_DIR',
     worktreeSetupScript: 'KIMI_SUPERAGENT_WORKTREE_SETUP_SCRIPT',
     github: {

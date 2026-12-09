@@ -225,7 +225,9 @@ interface HostFixture {
   readonly worktrees: FakeWorktrees;
 }
 
-function makeHost(): HostFixture {
+function makeHost(
+  models: { readonly routerModel?: string; readonly workerModel?: string } = {},
+): HostFixture {
   const sessions = new FakeSessions();
   const worktrees = new FakeWorktrees();
   const host = new SuperAgentSessionHostService({
@@ -233,6 +235,8 @@ function makeHost(): HostFixture {
     sessions,
     worktrees,
     stateDir: (workspaceId) => `${STATE}/${workspaceId}`,
+    ...(models.routerModel === undefined ? {} : { routerModel: models.routerModel }),
+    ...(models.workerModel === undefined ? {} : { workerModel: models.workerModel }),
     workspaceRoot: (workspaceId) => (workspaceId === WORKSPACE ? ROOT : undefined),
   });
   return { host, sessions, worktrees };
@@ -266,6 +270,7 @@ describe('SuperAgentSessionHostService router', () => {
       ensureMainAgent: true,
     });
     expect(sessions.created[0]).not.toHaveProperty('environmentCwd');
+    expect(sessions.created[0]?.mainAgentBinding).not.toHaveProperty('model');
   });
 
   it('returns the live router session without creating a second one', async () => {
@@ -316,6 +321,24 @@ describe('SuperAgentSessionHostService router', () => {
     const ref = await host.ensureRouter(WORKSPACE);
     expect(ref.created).toBe(true);
     expect(sessions.created).toHaveLength(1);
+  });
+});
+
+describe('SuperAgentSessionHostService model pairing', () => {
+  it('binds the configured model aliases to the router and worker sessions', async () => {
+    const { host, sessions } = makeHost({ routerModel: 'reasoner', workerModel: 'flash' });
+
+    await host.ensureRouter(WORKSPACE);
+    await host.ensureWorker(workerRequest());
+
+    expect(sessions.created[0]?.mainAgentBinding).toEqual({
+      profile: 'superagent-router',
+      model: 'reasoner',
+    });
+    expect(sessions.created[1]?.mainAgentBinding).toEqual({
+      profile: 'superagent-worker',
+      model: 'flash',
+    });
   });
 });
 

@@ -9,6 +9,8 @@ import type { SuperAgentStore } from '../store/store';
 
 import { SuperAgentEngine } from './engine';
 import type {
+  SuperAgentAcceptOptions,
+  SuperAgentAcceptResult,
   SuperAgentAssessmentResult,
   SuperAgentCleanupPort,
   SuperAgentClock,
@@ -47,6 +49,7 @@ export interface SuperAgentRuntimeOptions {
   readonly drainIntervalMs?: number;
   readonly healthIntervalMs?: number;
   readonly maxWorkers?: number;
+  readonly reviewReady?: boolean;
   readonly maxEvaluationAttempts?: number;
   readonly maxEffectAttempts?: number;
   readonly maxReplyAttempts?: number;
@@ -169,6 +172,7 @@ export class SuperAgentRuntime {
       ...(options.ids === undefined ? {} : { ids: options.ids }),
       ...(options.policy === undefined ? {} : { policy: options.policy }),
       ...(options.maxWorkers === undefined ? {} : { maxWorkers: options.maxWorkers }),
+      ...(options.reviewReady === undefined ? {} : { reviewReady: options.reviewReady }),
       ...(options.maxEvaluationAttempts === undefined
         ? {}
         : { maxEvaluationAttempts: options.maxEvaluationAttempts }),
@@ -354,6 +358,14 @@ export class SuperAgentRuntime {
     workerSessionId?: string,
   ): Promise<boolean> {
     return this.engine.closeTicket(ticketId, input, assignmentId, workerSessionId);
+  }
+
+  acceptTicket(
+    ticketId: string,
+    reason?: string,
+    options?: SuperAgentAcceptOptions,
+  ): Promise<SuperAgentAcceptResult> {
+    return this.engine.acceptTicket(ticketId, reason, options);
   }
 
   canRouteEvaluation(sessionId: string, evaluationId: string): boolean {

@@ -1,3 +1,7 @@
+export * from './bunny/notifyBatch';
+export * from './bunny/roundBudget';
+export * from './bunny/spaceTidy';
+export * from './bunny/verdict';
 export * from './configSection';
 export * from './core/setup';
 export * from './engine/engine';

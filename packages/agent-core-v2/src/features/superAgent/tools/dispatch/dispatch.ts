@@ -12,6 +12,11 @@ export const SuperAgentDispatchInputSchema = z.object({
     .string()
     .min(1)
     .describe('What the worker must do, in the words the person used.'),
+  space: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Space id or name to run the ticket in; unset runs it outside a space.'),
 });
 
 export type SuperAgentDispatchToolInput = z.infer<typeof SuperAgentDispatchInputSchema>;

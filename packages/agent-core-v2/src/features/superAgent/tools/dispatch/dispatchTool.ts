@@ -42,6 +42,7 @@ export class SuperAgentDispatchTool implements ISuperAgentDispatchTool {
             scope: args.scope,
             instruction: args.instruction,
             sessionId: this.sessionCtx.sessionId,
+            ...(args.space === undefined ? {} : { space: args.space }),
           });
           if (result.status === 'refused') {
             return {

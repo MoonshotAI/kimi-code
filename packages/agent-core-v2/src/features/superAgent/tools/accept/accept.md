@@ -1,0 +1,1 @@
+Accept a ticket whose worker has reported ready. Acceptance closes the ticket as completed and records the review reason for the person and the thread. Only accept after you have reviewed the reported work; a ticket without a ready report cannot be accepted.

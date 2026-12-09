@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import { collectNotifyBatchForSession } from '../bunny/notifyBatch';
+import { normalizeVerdict, normalizeVerdictEvidence } from '../bunny/verdict';
 import { assessmentOutcome, type Assessment } from '../core/assessment';
 import type {
   ActorRef,
@@ -14,8 +16,10 @@ import type {
   PullRequestRef,
   Report,
   Strength,
+  Space,
   Ticket,
   Trigger,
+  WorkingStateEntry,
 } from '../core/model';
 import {
   allowedSender,
@@ -45,6 +49,8 @@ import {
   type SuperAgentEngineEvent,
 } from './events';
 import type {
+  SuperAgentAcceptOptions,
+  SuperAgentAcceptResult,
   SuperAgentAssessmentResult,
   SuperAgentCloseInput,
   SuperAgentDispatchInput,
@@ -65,9 +71,15 @@ import type {
   SuperAgentSourceDefinition,
   SuperAgentSourceHost,
   SuperAgentSourceView,
+  SuperAgentSpaceContextResult,
+  SuperAgentSpaceCreateInput,
+  SuperAgentSpaceUpdateInput,
+  SuperAgentSpaceView,
+  SuperAgentSpaceWriteResult,
   SuperAgentStatusCounts,
   SuperAgentTicketFilter,
   SuperAgentTicketView,
+  SuperAgentWorkingStateInput,
 } from './ports';
 import { NotifiedTickets } from './notices';
 import { RoutableEvaluations } from './routing';
@@ -100,6 +112,7 @@ import {
   renderPullRequestEnd,
   renderReportReply,
   renderResume,
+  renderSpaceContext,
   resolveSettings,
   retryAfterOf,
   runningWorkers,
@@ -115,6 +128,7 @@ import {
   triggerKeyOf,
   withPendingInputs,
   workerSessionOf,
+  workingStateFor,
 } from './support';
 
 export type SuperAgentReplyPurpose = 'acknowledgement' | 'answer' | 'result';
@@ -141,6 +155,7 @@ export class SuperAgentEngineError extends Error {
 const DEFAULTS: SuperAgentSettings = {
   workspaceId: '',
   maxWorkers: 3,
+  reviewReady: false,
   maxEvaluationAttempts: 3,
   maxEffectAttempts: 5,
   maxReplyAttempts: 8,
@@ -164,6 +179,11 @@ const DEFAULTS: SuperAgentSettings = {
 
 const SOURCE_FAILURE_THRESHOLD = 3;
 const MAX_EFFECTS_PER_RUN = 64;
+const SPACE_NAME_MAX = 80;
+const SPACE_GOAL_MAX = 500;
+const SPACE_CONTEXT_MAX = 4_000;
+const SPACE_PROJECT_MAX = 200;
+const SPACE_PROJECTS_MAX = 20;
 
 interface AcceptDraft {
   readonly title: string;
@@ -178,6 +198,7 @@ interface AcceptDraft {
   readonly triggers: readonly Trigger[];
   readonly evaluationId?: string;
   readonly dispatchSessionId?: string;
+  readonly spaceId?: string;
   readonly decision: Decision;
 }
 
@@ -346,6 +367,9 @@ export class SuperAgentEngine {
       .filter((view) => filter.stage === undefined || view.stage.stage === filter.stage)
       .filter((view) => filter.action === undefined || stageActionOf(view.stage) === filter.action)
       .filter(
+        (view) => filter.spaceId === undefined || view.ticket.spaceId === filter.spaceId,
+      )
+      .filter(
         (view) =>
           filter.attentionOnly !== true ||
           (view.ticket.ended === undefined && view.ticket.attention?.status === 'pending'),
@@ -390,6 +414,68 @@ export class SuperAgentEngine {
     return this.enqueue(() => this.dispatchUnlocked(input));
   }
 
+  createSpace(input: SuperAgentSpaceCreateInput): Promise<SuperAgentSpaceWriteResult> {
+    return this.enqueue(() => this.createSpaceUnlocked(input));
+  }
+
+  updateSpace(spaceId: string, input: SuperAgentSpaceUpdateInput): Promise<SuperAgentSpaceWriteResult> {
+    return this.enqueue(() => this.updateSpaceUnlocked(spaceId, input));
+  }
+
+  spaces(): readonly SuperAgentSpaceView[] {
+    return Object.values(this.state.spaces)
+      .toSorted(
+        (left, right) =>
+          left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+      )
+      .map((space) => this.spaceViewOf(space));
+  }
+
+  space(spaceId: string): SuperAgentSpaceView | undefined {
+    const space = this.state.spaces[spaceId];
+    return space === undefined ? undefined : this.spaceViewOf(space);
+  }
+
+  spaceContext(spaceId: string): SuperAgentSpaceContextResult {
+    const space = this.state.spaces[spaceId];
+    if (space === undefined) return { status: 'refused', reason: 'unknown' };
+    return {
+      status: 'read',
+      ...(space.context === undefined ? {} : { context: space.context }),
+      revision: this.spaceRevisionOf(space),
+    };
+  }
+
+  writeSpaceContext(
+    spaceId: string,
+    context: string,
+    revision: string,
+  ): Promise<SuperAgentSpaceContextResult> {
+    return this.enqueue(() => this.writeSpaceContextUnlocked(spaceId, context, revision));
+  }
+
+  private spaceViewOf(space: Space): SuperAgentSpaceView {
+    let open = 0;
+    let ended = 0;
+    for (const ticket of Object.values(this.state.tickets)) {
+      if (ticket.spaceId !== space.id) continue;
+      if (ticket.ended === undefined) open += 1;
+      else ended += 1;
+    }
+    return { space, counts: { open, ended } };
+  }
+
+  private resolveSpaceRef(ref: string): Space | undefined {
+    const key = ref.trim();
+    if (key.length === 0) return undefined;
+    const direct = this.state.spaces[key];
+    if (direct !== undefined) return direct;
+    const folded = key.toLowerCase();
+    return Object.values(this.state.spaces).find(
+      (space) => space.name.trim().toLowerCase() === folded,
+    );
+  }
+
   private async dispatchUnlocked(
     input: SuperAgentDispatchInput,
   ): Promise<SuperAgentDispatchResult> {
@@ -402,6 +488,11 @@ export class SuperAgentEngine {
       return { status: 'refused', reason: 'invalid' };
     }
     if (this.pausedFlag) return { status: 'refused', reason: 'paused' };
+    const spaceRef = input.space?.trim() ?? '';
+    const space = spaceRef.length === 0 ? undefined : this.resolveSpaceRef(spaceRef);
+    if (spaceRef.length > 0 && space === undefined) {
+      return { status: 'refused', reason: 'unknown-space' };
+    }
     const threadKey = `${input.actor.source}:${input.actor.id}:${this.ids.next('thread')}`;
     const dispatchSessionId = input.sessionId?.trim();
     const accepted = await this.acceptUnlocked(
@@ -419,6 +510,7 @@ export class SuperAgentEngine {
         ...(dispatchSessionId === undefined || dispatchSessionId.length === 0
           ? {}
           : { dispatchSessionId }),
+        ...(space === undefined ? {} : { spaceId: space.id }),
         decision: { kind: 'accept', title, scope, reason: 'operator-dispatch', rules: [] },
       },
       this.now(),
@@ -498,6 +590,35 @@ export class SuperAgentEngine {
     return this.enqueue(() => this.answerUnlocked(ticketId, answer, attentionId));
   }
 
+  rememberWorkingState(input: SuperAgentWorkingStateInput): Promise<WorkingStateEntry | undefined> {
+    return this.enqueue(() => this.rememberWorkingStateUnlocked(input));
+  }
+
+  workingState(ticketId?: string): readonly WorkingStateEntry[] {
+    const now = this.now();
+    if (ticketId === undefined) {
+      return Object.values(this.state.workingState)
+        .filter((entry) => entry.status === 'active')
+        .filter((entry) => entry.expiresAt === undefined || entry.expiresAt > now)
+        .toSorted(
+          (left, right) =>
+            left.createdAt - right.createdAt || left.id.localeCompare(right.id),
+        );
+    }
+    const ticket = this.state.tickets[ticketId];
+    if (ticket === undefined) return [];
+    return workingStateFor(
+      this.state.workingState,
+      ticket,
+      ticket.subscriptions[0] ?? '',
+      now,
+    );
+  }
+
+  closeWorkingState(entryId: string): Promise<boolean> {
+    return this.enqueue(() => this.closeWorkingStateUnlocked(entryId));
+  }
+
   closeTicket(
     ticketId: string,
     input: SuperAgentCloseInput,
@@ -505,6 +626,14 @@ export class SuperAgentEngine {
     workerSessionId?: string,
   ): Promise<boolean> {
     return this.enqueue(() => this.closeUnlocked(ticketId, input, assignmentId, workerSessionId));
+  }
+
+  acceptTicket(
+    ticketId: string,
+    reason?: string,
+    options?: SuperAgentAcceptOptions,
+  ): Promise<SuperAgentAcceptResult> {
+    return this.enqueue(() => this.acceptTicketUnlocked(ticketId, reason, options));
   }
 
   policyChanged(policy: Policy, origin: PolicyOrigin = 'api'): Promise<SuperAgentPolicyChange> {
@@ -1141,7 +1270,16 @@ export class SuperAgentEngine {
       payload: {
         ticketId: ticket.id,
         assignmentId,
-        text: renderAssignment({ ticket, threadKey, request }),
+        queuedAt: now,
+        text: renderAssignment({
+          ticket,
+          threadKey,
+          request,
+          workingState: workingStateFor(this.state.workingState, ticket, threadKey, now),
+          ...(ticket.spaceId === undefined || this.state.spaces[ticket.spaceId] === undefined
+            ? {}
+            : { space: this.state.spaces[ticket.spaceId] }),
+        }),
         recovered,
       },
       attempts: 0,
@@ -1166,6 +1304,8 @@ export class SuperAgentEngine {
     reason: 'human' | 'retry' | 'attention' | 'recovery',
     now: number,
   ): Effect {
+    const space = ticket.spaceId === undefined ? undefined : this.state.spaces[ticket.spaceId];
+    const spaceText = renderSpaceContext(space);
     return {
       id: this.ids.next('effect'),
       kind: 'resume',
@@ -1173,7 +1313,7 @@ export class SuperAgentEngine {
       payload: {
         ticketId: ticket.id,
         assignmentId: ticket.assignment?.id ?? '',
-        text,
+        text: spaceText === undefined ? text : `${text}\n\n${spaceText}`,
         reason,
       },
       attempts: 0,
@@ -1413,6 +1553,7 @@ export class SuperAgentEngine {
       ...(draft.dispatchSessionId === undefined
         ? {}
         : { dispatchSessionId: draft.dispatchSessionId }),
+      ...(draft.spaceId === undefined ? {} : { spaceId: draft.spaceId }),
       ...(draft.triggers.some((trigger) => trigger.human) ? { lastHumanInputAt: now } : {}),
     };
     const effects: Effect[] = [
@@ -1574,11 +1715,13 @@ export class SuperAgentEngine {
       input.pullRequest === undefined
         ? undefined
         : this.pullRequestRefOf(ticket, input.pullRequest);
+    const evidence = normalizeVerdictEvidence(input.evidence);
     const report: Report = {
       state: input.state,
       summary: input.summary.trim(),
       ...(input.question === undefined ? {} : { question: input.question.trim() }),
       ...(pullRequest === undefined ? {} : { pullRequest }),
+      ...(evidence.length === 0 ? {} : { evidence }),
       at: now,
     };
     const terminal =
@@ -1639,7 +1782,10 @@ export class SuperAgentEngine {
       }
     }
     const completedWithoutPullRequest =
-      input.state === 'ready' && outcome === undefined && next.pullRequest === undefined;
+      input.state === 'ready' &&
+      outcome === undefined &&
+      next.pullRequest === undefined &&
+      !this.settings.reviewReady;
     if (completedWithoutPullRequest) {
       next = {
         ...next,
@@ -2003,6 +2149,267 @@ export class SuperAgentEngine {
     return true;
   }
 
+  private async rememberWorkingStateUnlocked(
+    input: SuperAgentWorkingStateInput,
+  ): Promise<WorkingStateEntry | undefined> {
+    this.assertOpen();
+    const text = input.text.trim();
+    if (text.length === 0 || text.length > 500) return undefined;
+    if (input.scope.kind === 'space' && this.state.spaces[input.scope.spaceId] === undefined) {
+      return undefined;
+    }
+    const now = this.now();
+    const active = Object.values(this.state.workingState).filter(
+      (entry) => entry.status === 'active',
+    );
+    if (active.length >= 100) return undefined;
+    if (
+      input.expiresAt !== undefined &&
+      (!Number.isFinite(input.expiresAt) || input.expiresAt <= now)
+    ) {
+      return undefined;
+    }
+    const events: SuperAgentEngineEvent[] = [];
+    if (input.replaces !== undefined) {
+      const replaced = this.state.workingState[input.replaces];
+      if (replaced !== undefined && replaced.status === 'active') {
+        events.push({
+          type: 'working_state.updated',
+          entry: { ...replaced, status: 'superseded', updatedAt: now },
+        });
+      }
+    }
+    const entry: WorkingStateEntry = {
+      id: this.ids.next('state'),
+      kind: input.kind,
+      scope: input.scope,
+      text,
+      ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+      ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
+    };
+    events.push({ type: 'working_state.updated', entry });
+    await this.commit(events);
+    return entry;
+  }
+
+  private async closeWorkingStateUnlocked(entryId: string): Promise<boolean> {
+    this.assertOpen();
+    const entry = this.state.workingState[entryId];
+    if (entry === undefined || entry.status !== 'active') return false;
+    await this.commit([
+      {
+        type: 'working_state.updated',
+        entry: { ...entry, status: 'closed', updatedAt: this.now() },
+      },
+    ]);
+    return true;
+  }
+
+  private async createSpaceUnlocked(
+    input: SuperAgentSpaceCreateInput,
+  ): Promise<SuperAgentSpaceWriteResult> {
+    this.assertOpen();
+    const name = input.name.trim();
+    if (name.length === 0 || name.length > SPACE_NAME_MAX) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const goal = input.goal?.trim();
+    if (goal !== undefined && goal.length > SPACE_GOAL_MAX) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const context = input.context?.trim();
+    if (context !== undefined && context.length > SPACE_CONTEXT_MAX) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const projects = input.projects?.map((project) => project.trim());
+    if (
+      projects !== undefined &&
+      (projects.length > SPACE_PROJECTS_MAX ||
+        projects.some(
+          (project) => project.length === 0 || project.length > SPACE_PROJECT_MAX,
+        ))
+    ) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    if (this.spaceNameTaken(name)) return { status: 'refused', reason: 'duplicate' };
+    const now = this.now();
+    const space: Space = {
+      id: this.ids.next('space'),
+      name,
+      ...(goal === undefined || goal.length === 0 ? {} : { goal }),
+      ...(projects === undefined || projects.length === 0 ? {} : { projects }),
+      ...(context === undefined || context.length === 0 ? {} : { context }),
+      contextRevision: 'c1',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.commit([{ type: 'space.updated', space }]);
+    return { status: 'created', space };
+  }
+
+  private async updateSpaceUnlocked(
+    spaceId: string,
+    input: SuperAgentSpaceUpdateInput,
+  ): Promise<SuperAgentSpaceWriteResult> {
+    this.assertOpen();
+    const current = this.state.spaces[spaceId];
+    if (current === undefined) return { status: 'refused', reason: 'unknown' };
+    if (
+      input.name === undefined &&
+      input.goal === undefined &&
+      input.projects === undefined &&
+      input.context === undefined
+    ) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    let name = current.name;
+    if (input.name !== undefined) {
+      name = input.name.trim();
+      if (name.length === 0 || name.length > SPACE_NAME_MAX) {
+        return { status: 'refused', reason: 'invalid' };
+      }
+      if (this.spaceNameTaken(name, current.id)) {
+        return { status: 'refused', reason: 'duplicate' };
+      }
+    }
+    const goal = input.goal === undefined ? current.goal : input.goal.trim();
+    if (goal !== undefined && goal.length > SPACE_GOAL_MAX) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const context =
+      input.context === undefined ? current.context : input.context.trim();
+    if (context !== undefined && context.length > SPACE_CONTEXT_MAX) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const projects =
+      input.projects === undefined
+        ? current.projects
+        : input.projects.map((project) => project.trim());
+    if (
+      projects !== undefined &&
+      (projects.length > SPACE_PROJECTS_MAX ||
+        projects.some(
+          (project) => project.length === 0 || project.length > SPACE_PROJECT_MAX,
+        ))
+    ) {
+      return { status: 'refused', reason: 'invalid' };
+    }
+    const now = this.now();
+    const currentRevision = this.spaceRevisionOf(current);
+    const contextChanged =
+      input.context !== undefined && (context ?? '') !== (current.context ?? '');
+    const revision = contextChanged ? this.nextSpaceRevision(currentRevision) : currentRevision;
+    const space: Space = {
+      id: current.id,
+      name,
+      ...(goal === undefined || goal.length === 0 ? {} : { goal }),
+      ...(projects === undefined || projects.length === 0 ? {} : { projects }),
+      ...(context === undefined || context.length === 0 ? {} : { context }),
+      contextRevision: revision,
+      createdAt: current.createdAt,
+      updatedAt: now,
+    };
+    await this.commit([{ type: 'space.updated', space }]);
+    return { status: 'updated', space };
+  }
+
+  private spaceRevisionOf(space: Space): string {
+    return space.contextRevision ?? 'c1';
+  }
+
+  private nextSpaceRevision(revision: string): string {
+    const match = /^c(\d+)$/.exec(revision);
+    return match === null ? 'c2' : `c${String(Number(match[1]) + 1)}`;
+  }
+
+  private async writeSpaceContextUnlocked(
+    spaceId: string,
+    context: string,
+    revision: string,
+  ): Promise<SuperAgentSpaceContextResult> {
+    this.assertOpen();
+    const space = this.state.spaces[spaceId];
+    if (space === undefined) return { status: 'refused', reason: 'unknown' };
+    const text = context.trim();
+    if (text.length > SPACE_CONTEXT_MAX) return { status: 'refused', reason: 'invalid' };
+    const expected = revision.trim();
+    if (expected.length === 0 || expected !== this.spaceRevisionOf(space)) {
+      return { status: 'refused', reason: 'revision' };
+    }
+    const nextRevision = this.nextSpaceRevision(expected);
+    const next: Space = {
+      id: space.id,
+      name: space.name,
+      ...(space.goal === undefined ? {} : { goal: space.goal }),
+      ...(space.projects === undefined ? {} : { projects: space.projects }),
+      ...(text.length === 0 ? {} : { context: text }),
+      contextRevision: nextRevision,
+      createdAt: space.createdAt,
+      updatedAt: this.now(),
+    };
+    await this.commit([{ type: 'space.updated', space: next }]);
+    return {
+      status: 'written',
+      ...(text.length === 0 ? {} : { context: text }),
+      revision: nextRevision,
+    };
+  }
+
+  private spaceNameTaken(name: string, exceptId?: string): boolean {
+    const folded = name.toLowerCase();
+    return Object.values(this.state.spaces).some(
+      (space) => space.id !== exceptId && space.name.toLowerCase() === folded,
+    );
+  }
+
+  private async acceptTicketUnlocked(
+    ticketId: string,
+    reason?: string,
+    options?: SuperAgentAcceptOptions,
+  ): Promise<SuperAgentAcceptResult> {
+    this.assertOpen();
+    const ticket = this.state.tickets[ticketId];
+    if (ticket === undefined) return { accepted: false, ticketId, reason: 'unknown-ticket' };
+    if (ticket.ended !== undefined) return { accepted: false, ticketId, reason: 'ended' };
+    const report = ticket.latestReport;
+    if (report === undefined || report.state !== 'ready') {
+      return { accepted: false, ticketId, reason: 'not-ready' };
+    }
+    if (
+      ticket.pullRequest !== undefined ||
+      this.state.pullRequestOutcomes[ticketId] !== undefined
+    ) {
+      return { accepted: false, ticketId, reason: 'pull-request' };
+    }
+    const body = reason?.trim() ?? '';
+    const summary = report.summary.trim();
+    const closeReason =
+      body.length > 0 ? body : summary.length > 0 ? summary : 'accepted after review';
+    const hasVerdictInput =
+      options?.outcome !== undefined ||
+      options?.evidence !== undefined ||
+      (report.evidence !== undefined && report.evidence.length > 0);
+    const verdict = hasVerdictInput
+      ? normalizeVerdict({
+          outcome: options?.outcome ?? 'pass',
+          evidence: options?.evidence ?? report.evidence,
+          source: 'coordinator',
+          at: this.now(),
+          summary: closeReason,
+        })
+      : undefined;
+    const closed = await this.closeUnlocked(ticketId, {
+      outcome: 'completed',
+      reason: closeReason,
+      ...(verdict === undefined ? {} : { verdict }),
+    });
+    if (!closed) return { accepted: false, ticketId, reason: 'ended' };
+    return { accepted: true, ticketId };
+  }
+
   private async closeUnlocked(
     ticketId: string,
     input: SuperAgentCloseInput,
@@ -2028,7 +2435,12 @@ export class SuperAgentEngine {
         ? {}
         : { assignment: { ...assignment, state: 'ended' as const, endedAt: now } }),
       pendingInputs: undefined,
-      ended: { at: now, outcome: input.outcome, reason: input.reason },
+      ended: {
+        at: now,
+        outcome: input.outcome,
+        reason: input.reason,
+        ...(input.verdict === undefined ? {} : { verdict: input.verdict }),
+      },
     };
     const events: SuperAgentEngineEvent[] = [
       { type: 'pull_request.outcome', ticketId },
@@ -2492,8 +2904,20 @@ export class SuperAgentEngine {
     }
     const due = [...dueByKey.values()];
     if (due.length === 0) return undefined;
-    due.sort((left, right) => this.priorityOf(right) - this.priorityOf(left));
+    due.sort(
+      (left, right) =>
+        this.priorityOf(right) - this.priorityOf(left) ||
+        this.queuedAtOf(left) - this.queuedAtOf(right) ||
+        left.id.localeCompare(right.id),
+    );
     return due[0];
+  }
+
+  private queuedAtOf(effect: Effect): number {
+    const queuedAt = effect.payload['queuedAt'];
+    return typeof queuedAt === 'number' && Number.isFinite(queuedAt)
+      ? queuedAt
+      : effect.dueAt;
   }
 
   private priorityOf(effect: Effect): number {
@@ -2955,7 +3379,7 @@ export class SuperAgentEngine {
     return { status: 'submitted' };
   }
 
-  private async processNotifyUnlocked(effect: Effect, _now: number): Promise<EffectStep> {
+  private async processNotifyUnlocked(effect: Effect, now: number): Promise<EffectStep> {
     const ticketId = ticketIdOf(effect);
     if (ticketId === undefined) {
       await this.commit([{ type: 'effect.removed', effectId: effect.id }]);
@@ -2966,14 +3390,33 @@ export class SuperAgentEngine {
       await this.commit([{ type: 'effect.removed', effectId: effect.id }]);
       return { status: 'handled' };
     }
-    const explicit = effect.payload['sessionId'];
-    const sessionId =
-      typeof explicit === 'string' && explicit.length > 0
-        ? explicit
-        : ticket.assignment?.workerSessionId;
+    const batch = collectNotifyBatchForSession(this.state.effects, this.state.tickets, effect, now);
+    if (batch !== undefined) {
+      if (await this.sessions.isBusy(batch.sessionId)) {
+        return { status: 'deferred', retryAfterMs: this.settings.busyRetryMs };
+      }
+      try {
+        await this.sessions.notify(batch.sessionId, batch.text);
+      } catch (error) {
+        return {
+          status: 'retried',
+          error: messageOf(error),
+          retryAfterMs: this.backoffFor(effect),
+        };
+      }
+      await this.commit([
+        ...batch.effectIds.map((effectId) => ({ type: 'effect.removed' as const, effectId })),
+        ...batch.ticketIds.flatMap((id) => this.healthRemoval(this.effectHealthKeyFor('notify', id))),
+      ]);
+      return { status: 'handled' };
+    }
+    const sessionId = ticket.assignment?.workerSessionId;
     if (sessionId === undefined || sessionId.length === 0) {
       await this.commit([{ type: 'effect.removed', effectId: effect.id }]);
       return { status: 'handled' };
+    }
+    if (await this.sessions.isBusy(sessionId)) {
+      return { status: 'deferred', retryAfterMs: this.settings.busyRetryMs };
     }
     try {
       await this.sessions.notify(sessionId, textOfEffect(effect));

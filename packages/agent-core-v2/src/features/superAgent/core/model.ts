@@ -1,3 +1,5 @@
+import type { AssignmentVerdict, VerdictEvidence } from '../bunny/verdict';
+
 export type AcceptMode = 'off' | 'observe' | 'auto';
 
 export type Strength = 'explicit' | 'inferred';
@@ -120,6 +122,7 @@ export interface Report {
   readonly summary: string;
   readonly question?: string;
   readonly pullRequest?: PullRequestRef;
+  readonly evidence?: readonly VerdictEvidence[];
   readonly at: number;
 }
 
@@ -145,12 +148,14 @@ export interface TicketEnd {
   readonly at: number;
   readonly outcome: TicketOutcome;
   readonly reason: string;
+  readonly verdict?: AssignmentVerdict;
 }
 
 export interface Ticket {
   readonly id: string;
   readonly title: string;
   readonly scope: string;
+  readonly spaceId?: string;
   readonly mandate: Mandate;
   readonly createdAt: number;
   readonly updatedAt: number;
@@ -239,4 +244,37 @@ export interface HealthEntry {
   readonly state: 'ready' | 'error';
   readonly detail: string;
   readonly at: number;
+}
+
+export type WorkingStateKind = 'correction' | 'constraint' | 'open_question';
+
+export type WorkingStateScope =
+  | { readonly kind: 'global' }
+  | { readonly kind: 'thread'; readonly threadKey: string }
+  | { readonly kind: 'ticket'; readonly ticketId: string }
+  | { readonly kind: 'space'; readonly spaceId: string };
+
+export type WorkingStateStatus = 'active' | 'superseded' | 'closed';
+
+export interface WorkingStateEntry {
+  readonly id: string;
+  readonly kind: WorkingStateKind;
+  readonly scope: WorkingStateScope;
+  readonly text: string;
+  readonly replaces?: string;
+  readonly status: WorkingStateStatus;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly expiresAt?: number;
+}
+
+export interface Space {
+  readonly id: string;
+  readonly name: string;
+  readonly goal?: string;
+  readonly projects?: readonly string[];
+  readonly context?: string;
+  readonly contextRevision?: string;
+  readonly createdAt: number;
+  readonly updatedAt: number;
 }
