@@ -372,7 +372,6 @@ export class SessionManager implements ISessionManager {
   }
 
   private async retained(handle: ISessionScopeHandle): Promise<boolean> {
-    if (this.environments.retainsSession(handle.id)) return true;
     const agents = handle.accessor.get(IAgentLifecycleService);
     const hasCron = agents
       .list()

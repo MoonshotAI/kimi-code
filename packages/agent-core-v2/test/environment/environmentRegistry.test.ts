@@ -169,24 +169,6 @@ describe('EnvironmentRegistry', () => {
     sshLease.dispose();
   });
 
-  it('reports a session as retained only while it holds a resource tracked to retain it', async () => {
-    registry.register(fakeEnvironment('local', 'one'));
-    const lease = registry.acquire({ environmentId: 'local' });
-    const leftover = lease.track({ dispose: () => {} }, 'session-a', { retainsSession: true });
-    lease.track({ dispose: () => {} }, 'session-b');
-    lease.track({ dispose: () => {} }, undefined, { retainsSession: true });
-
-    expect(registry.retainsSession('session-a')).toBe(true);
-    expect(registry.retainsSession('session-b')).toBe(false);
-    leftover.dispose();
-    expect(registry.retainsSession('session-a')).toBe(false);
-
-    lease.track({ dispose: () => {} }, 'session-a', { retainsSession: true });
-    await registry.drainSession('session-a');
-    expect(registry.retainsSession('session-a')).toBe(false);
-    lease.dispose();
-  });
-
   it('drainSession continues past a failing resource', async () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });

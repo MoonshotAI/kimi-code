@@ -1,6 +1,6 @@
 import { Emitter, type Event } from '#/_base/event';
 
-import type { Environment, EnvironmentBinding, EnvironmentCapability, EnvironmentLease, EnvironmentTrackOptions } from './environment';
+import type { Environment, EnvironmentBinding, EnvironmentCapability, EnvironmentLease } from './environment';
 
 export type EnvironmentErrorCode = 'environment.not_found' | 'environment.unavailable' | 'environment.capability_unavailable' | 'environment.conflict' | 'environment.invalid_cwd';
 
@@ -19,7 +19,6 @@ export interface EnvironmentResource {
 
 interface TrackedResource {
   readonly sessionId: string | undefined;
-  readonly retainsSession: boolean;
   readonly dispose: () => void | Promise<void>;
 }
 
@@ -145,7 +144,7 @@ export class EnvironmentRegistry {
     let active = true;
     return {
       environment: entry.environment,
-      track: <T extends EnvironmentResource>(resource: T, sessionId?: string, options?: EnvironmentTrackOptions): T => {
+      track: <T extends EnvironmentResource>(resource: T, sessionId?: string): T => {
         if (!active || entry.closed) throw new EnvironmentError('environment.unavailable', `environment ${binding.environmentId} is unavailable`);
         const originalDispose = resource.dispose.bind(resource);
         const forceKillSync = resource.forceKillSync?.bind(resource);
@@ -153,7 +152,6 @@ export class EnvironmentRegistry {
         let disposed = false;
         const record: TrackedResource = {
           sessionId,
-          retainsSession: options?.retainsSession === true,
           dispose: () => {
             if (disposed) return;
             disposed = true;
@@ -220,15 +218,6 @@ export class EnvironmentRegistry {
     this.entries.clear();
     for (const entry of entries.toReversed()) await this.retire(entry);
     this.changeEmitter.dispose();
-  }
-
-  retainsSession(sessionId: string): boolean {
-    for (const entry of this.entries.values()) {
-      for (const record of entry.resources) {
-        if (record.retainsSession && record.sessionId === sessionId) return true;
-      }
-    }
-    return false;
   }
 
   async drainSession(sessionId: string): Promise<void> {

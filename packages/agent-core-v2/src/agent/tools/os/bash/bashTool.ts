@@ -4,7 +4,7 @@ import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { resolveAgentTaskConfig } from '#/agent/task/configSection';
 import { IConfigService } from '#/app/config/config';
-import type { IHostProcess, IHostProcessGroup, IHostProcessService } from '#/os/interface/hostProcess';
+import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { acquireOrWhenReady, pinnedGeneration, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -252,7 +252,6 @@ export class BashTool implements IBashTool {
     let timedOut = false;
     let stopReason: string | undefined;
     let outputLimitTripped = false;
-    let stopRequested = false;
     let outputBytes = 0;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
@@ -265,20 +264,6 @@ export class BashTool implements IBashTool {
         void proc.kill('SIGTERM').catch(() => {});
       }
       builder.write(text);
-    };
-    const keepLeftoverProcesses = (): void => {
-      const group = proc.adoptProcessGroup?.(resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000);
-      if (group === undefined) return;
-      const stopped = stopRequested || timedOut || outputLimitTripped || signal.aborted;
-      if (stopped) group.forceKillAfterGrace();
-      let tracked: IHostProcessGroup;
-      try {
-        tracked = lease.track(group, this.ctx.sessionId, { retainsSession: !stopped });
-      } catch {
-        if (!stopped) group.dispose();
-        return;
-      }
-      void tracked.wait().then(() => tracked.dispose());
     };
     const forceStop = async (): Promise<void> => {
       try {
@@ -357,7 +342,6 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
-      stopRequested = true;
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
@@ -387,7 +371,7 @@ export class BashTool implements IBashTool {
       }
       let status: 'completed' | 'failed' | 'timed_out' | 'killed';
       try {
-        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text), keepLeftoverProcesses);
+        const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => write?.(text));
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -620,7 +604,6 @@ async function executeProcess(
   signal: AbortSignal,
   onOutput: (kind: ProcessOutputKind, text: string) => void,
   write: (text: string) => void,
-  keepLeftoverProcesses: () => void,
 ): Promise<{ readonly exitCode: number | null }> {
   const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
     if (text.length === 0) return;
@@ -651,7 +634,6 @@ async function executeProcess(
     signal.removeEventListener('abort', requestStop);
     throw error;
   } finally {
-    keepLeftoverProcesses();
     await disposeProcess(proc);
   }
 }

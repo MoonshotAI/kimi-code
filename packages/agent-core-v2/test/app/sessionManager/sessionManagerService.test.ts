@@ -69,7 +69,6 @@ function makeSessionManager(
       if (registry === undefined) throw new Error('environment registry is not stubbed');
       return registry.acquire(binding, required);
     },
-    retainsSession: (sessionId: string) => environmentRegistryOf(workspaces)?.retainsSession(sessionId) ?? false,
   } as unknown as IEnvironmentService;
   return new SessionManager(
     workspaces,
@@ -611,11 +610,9 @@ describe('SessionManager closeIfIdle', () => {
     readonly busy?: boolean;
     readonly pending?: 'none' | 'approval' | 'question';
     readonly cronTasks?: number;
-    readonly leftoverProcesses?: boolean;
   }
 
   const managers: SessionManager[] = [];
-  const registries: EnvironmentRegistry[] = [];
 
   function setup(guards: Guards = {}) {
     const didCreate = new Emitter<SessionCreatedEvent>();
@@ -625,16 +622,9 @@ describe('SessionManager closeIfIdle', () => {
       busy: false,
       pending: 'none' as const,
       cronTasks: 0,
-      leftoverProcesses: false,
       activeAt: Date.now(),
       ...guards,
     };
-    const environments = new EnvironmentRegistry();
-    registries.push(environments);
-    environments.register(fakeEnvironment('leftovers', 'one'));
-    if (state.leftoverProcesses) {
-      environments.acquire({ environmentId: 'leftovers' }).track({ dispose: () => {} }, 'session-1', { retainsSession: true });
-    }
     const agent = {
       accessor: {
         get: (token: unknown) => token === IAgentCronService
@@ -689,7 +679,6 @@ describe('SessionManager closeIfIdle', () => {
     const workspace = {
       id: 'workspace-1',
       root: '/workspace',
-      environments,
       program: { sessionControllerGeneration: 'generation-1', createSessionController: () => service },
     } as unknown as ProjectInstance;
     manager = makeSessionManager(
@@ -706,10 +695,9 @@ describe('SessionManager closeIfIdle', () => {
 
   beforeEach(() => vi.useFakeTimers());
 
-  afterEach(async () => {
+  afterEach(() => {
     for (const manager of managers) manager.dispose();
     managers.length = 0;
-    for (const registry of registries.splice(0)) await registry.dispose();
     vi.useRealTimers();
   });
 
@@ -735,7 +723,6 @@ describe('SessionManager closeIfIdle', () => {
     ['a pending approval', { pending: 'approval' }],
     ['a pending question', { pending: 'question' }],
     ['pending cron tasks', { cronTasks: 1 }],
-    ['processes a command left running', { leftoverProcesses: true }],
   ];
 
   it.each(eligibilityCases)('retains sessions with %s', async (_label, guards) => {
