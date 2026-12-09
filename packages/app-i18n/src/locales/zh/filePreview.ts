@@ -22,9 +22,15 @@ export default {
   fit: '适应',
   actual: '原始',
   pdfNoPreview: '无法内嵌预览此 PDF，可以下载后查看',
-  imageNoPreview: '图片文件 · {mime} · {size} · 暂不预览',
-  binaryNoPreview: '无法预览此文件（{mime} · {size}），可用其他应用打开',
-  unknownType: '未知类型',
+  unsupportedDocument: '暂不支持预览 {kind}',
+  unsupportedImage: '暂不支持预览此图片',
+  unsupportedFile: '暂不支持预览此类文件',
+  openInDefaultAppHint: '可以在默认应用中打开',
+  documentKinds: {
+    word: 'Word 文档',
+    excel: 'Excel 表格',
+    powerpoint: 'PowerPoint 演示文稿',
+  },
   copyCode: '复制代码',
   errors: {
     emptyPath: '文件路径为空',

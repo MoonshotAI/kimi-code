@@ -8,7 +8,7 @@ import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-co
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
+import { isOfficeDocumentPath, officeDocumentKind } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
@@ -233,6 +233,11 @@ const imageSrc = computed<string | null>(() => {
   return null;
 });
 
+const imageFailed = ref(false);
+watch(imageSrc, () => {
+  imageFailed.value = false;
+});
+
 const PDF_VIEWER_PARAMS = '#toolbar=0&navpanes=0';
 
 const pdfSrc = computed<string | null>(() => {
@@ -290,6 +295,17 @@ const warningsStore = useWarningsStore();
 const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
+
+const unsupportedFileLabel = computed(() => {
+  const kind = officeDocumentKind(openTargetPath.value);
+  if (kind === null) return t('filePreview.unsupportedFile');
+  return t('filePreview.unsupportedDocument', { kind: t(`filePreview.documentKinds.${kind}`) });
+});
+
+const unsupportedFileMeta = computed(() => {
+  const size = formatSize(props.file?.size ?? 0);
+  return canOpenInDefaultApp.value ? `${size} · ${t('filePreview.openInDefaultAppHint')}` : size;
+});
 
 async function openInDefaultApp(): Promise<void> {
   if (!canOpenInDefaultApp.value || openWithDefaultApp === undefined) return;
@@ -605,19 +621,23 @@ function menuDownload(): void {
 
         <!-- Body: Image (base64) -->
         <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" data-panel-content>
-          <template v-if="imageSrc">
+          <template v-if="imageSrc && !imageFailed">
             <img
               :src="imageSrc"
               :alt="file.path"
               class="fp-image"
               :class="{ actual: imageFit === 'actual' }"
+              @error="imageFailed = true"
             />
           </template>
           <div v-else class="fp-binary-card">
             <span class="fp-binary-icon">
               <Icon name="image-off" size="lg" />
             </span>
-            <span class="fp-binary-label">{{ t('filePreview.imageNoPreview', { mime: file.mime, size: formatSize(file.size) }) }}</span>
+            <span class="fp-binary-text">
+              <span class="fp-binary-label">{{ t('filePreview.unsupportedImage') }}</span>
+              <span class="fp-binary-meta">{{ formatSize(file.size) }}</span>
+            </span>
           </div>
         </div>
 
@@ -632,8 +652,9 @@ function menuDownload(): void {
             <span class="fp-binary-icon">
               <Icon name="file-off" size="lg" />
             </span>
-            <span class="fp-binary-label">
-              {{ t('filePreview.binaryNoPreview', { mime: file.mime || t('filePreview.unknownType'), size: formatSize(file.size) }) }}
+            <span class="fp-binary-text">
+              <span class="fp-binary-label">{{ unsupportedFileLabel }}</span>
+              <span class="fp-binary-meta">{{ unsupportedFileMeta }}</span>
             </span>
             <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
               <Icon name="external-link" size="sm" />
@@ -845,6 +866,17 @@ function menuDownload(): void {
 .fp-binary-icon {
   color: var(--color-text-quaternary);
   flex: none;
+}
+
+.fp-binary-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-05);
+  min-width: 0;
+}
+
+.fp-binary-meta {
+  font-size: var(--text-sm);
 }
 .fp-error {
   flex-direction: column;
