@@ -197,12 +197,17 @@ export class AgentTaskPersistence {
     });
     if (file !== undefined) {
       try {
+        const body = this.bodies.get(taskId);
         const { size } = await file.stat();
-        const offset = Math.max(0, size - limit);
-        if (offset === size) return { offset, data: new Uint8Array() };
-        const data = Buffer.alloc(size - offset);
-        const { bytesRead } = await file.read(data, 0, data.byteLength, offset);
-        return { offset, data: data.subarray(0, bytesRead) };
+        const rawOffset = Math.max(0, size - limit);
+        if (rawOffset === size) {
+          const empty = new Uint8Array();
+          return { offset: body?.tailOffsetFor(rawOffset, empty) ?? rawOffset, data: empty };
+        }
+        const data = Buffer.alloc(size - rawOffset);
+        const { bytesRead } = await file.read(data, 0, data.byteLength, rawOffset);
+        const slice = data.subarray(0, bytesRead);
+        return { offset: body?.tailOffsetFor(rawOffset, slice) ?? rawOffset, data: slice };
       } finally {
         await file.close();
       }

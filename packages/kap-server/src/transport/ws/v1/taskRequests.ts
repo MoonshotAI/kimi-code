@@ -1,3 +1,5 @@
+import { StringDecoder } from 'node:string_decoder';
+
 import {
   getOrRestoreAgent,
   IAgentTaskHistoryService,
@@ -272,22 +274,28 @@ function firstChunk(
   data: Uint8Array,
   sinceOffset: number | undefined,
 ): { readonly offset: number; readonly text: string; readonly end: number } {
-  const stop = completeUtf8Length(data);
+  let leadingSkip = 0;
+  while (leadingSkip < data.byteLength && isUtf8Continuation(data[leadingSkip]!)) leadingSkip += 1;
+  const baseOffset = tailOffset + leadingSkip;
+  const decoded = Buffer.from(
+    new StringDecoder('utf8').write(
+      Buffer.from(data.buffer, data.byteOffset + leadingSkip, data.byteLength - leadingSkip),
+    ),
+    'utf-8',
+  );
   let start = 0;
   if (
     sinceOffset !== undefined &&
-    sinceOffset >= tailOffset &&
-    sinceOffset <= tailOffset + stop &&
-    isCharBoundary(data, sinceOffset - tailOffset)
+    sinceOffset >= baseOffset &&
+    sinceOffset <= baseOffset + decoded.byteLength &&
+    isCharBoundary(decoded, sinceOffset - baseOffset)
   ) {
-    start = sinceOffset - tailOffset;
-  } else {
-    while (start < stop && isUtf8Continuation(data[start]!)) start += 1;
+    start = sinceOffset - baseOffset;
   }
   return {
-    offset: tailOffset + start,
-    text: Buffer.from(data.buffer, data.byteOffset + start, stop - start).toString('utf-8'),
-    end: tailOffset + stop,
+    offset: baseOffset + start,
+    text: decoded.subarray(start).toString('utf-8'),
+    end: baseOffset + decoded.byteLength,
   };
 }
 
@@ -299,20 +307,6 @@ function chunkAfter(
   const bytes = Buffer.from(chunk.text, 'utf-8');
   if (chunk.offset + bytes.byteLength <= end) return undefined;
   return { offset: end, text: bytes.subarray(end - chunk.offset).toString('utf-8') };
-}
-
-function completeUtf8Length(data: Uint8Array): number {
-  let lead = data.byteLength - 1;
-  while (lead >= 0 && data.byteLength - lead < 4 && isUtf8Continuation(data[lead]!)) lead -= 1;
-  if (lead < 0) return data.byteLength;
-  return lead + utf8SequenceLength(data[lead]!) <= data.byteLength ? data.byteLength : lead;
-}
-
-function utf8SequenceLength(leadByte: number): number {
-  if (leadByte >= 0xf0) return 4;
-  if (leadByte >= 0xe0) return 3;
-  if (leadByte >= 0xc0) return 2;
-  return 1;
 }
 
 function isCharBoundary(data: Uint8Array, index: number): boolean {

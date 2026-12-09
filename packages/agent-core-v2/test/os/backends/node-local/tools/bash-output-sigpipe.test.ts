@@ -76,7 +76,10 @@ function localHostEnv(workDir: string): IHostEnvironment {
 function createHarness(
   workDir: string,
   sessionDir: string,
-  configOverrides: { readonly bashAutoBackgroundOnTimeout?: boolean } = {},
+  configOverrides: {
+    readonly bashAutoBackgroundOnTimeout?: boolean;
+    readonly killGracePeriodMs?: number;
+  } = {},
 ) {
   const persistence = createAgentTaskPersistence(sessionDir);
   const channel = createTaskChannel({ persistence });
@@ -116,6 +119,9 @@ function createHarness(
   const configValues: Record<string, unknown> = {
     task: {
       bashAutoBackgroundOnTimeout: configOverrides.bashAutoBackgroundOnTimeout ?? false,
+      ...(configOverrides.killGracePeriodMs !== undefined
+        ? { killGracePeriodMs: configOverrides.killGracePeriodMs }
+        : {}),
     },
   };
   const config: IConfigService = {
@@ -377,6 +383,62 @@ setInterval(() => {
         }
       }
     }
+  });
+
+  it('escalates to SIGKILL for SIGTERM-ignoring descendants on timeout and TaskStop cancellation', async () => {
+    const workDir = await makeTempDir('kimi-bash-bg-stop-work-');
+    const sessionDir = await makeTempDir('kimi-bash-bg-stop-session-');
+    const { runBash } = createHarness(workDir, sessionDir, { killGracePeriodMs: 100 });
+
+    const runStubbornCase = async (name: string, trigger: 'timeout' | 'stop'): Promise<void> => {
+      const pidFile = join(workDir, `${name}.pid`);
+      const scriptPath = await writeScript(
+        workDir,
+        `${name}.cjs`,
+        `const fs = require('node:fs');
+process.on('SIGTERM', () => {});
+fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+process.stdout.write('started\\n');
+setInterval(() => {
+  process.stdout.write('tick\\n');
+}, 25);
+`,
+      );
+      let childPid: number | undefined;
+      try {
+        const handler = runBash(`call_bg_${name}`, {
+          command: `${shellQuote(process.execPath)} ${shellQuote(scriptPath)} & wait`,
+          run_in_background: true,
+          description: `stubborn child ${name}`,
+          ...(trigger === 'timeout' ? { timeout: 1 } : {}),
+        });
+        const ack = await handler;
+        expect(isToolDetachAck(ack)).toBe(true);
+
+        await vi.waitFor(async () => {
+          const raw = await readFile(pidFile, 'utf8').catch(() => '');
+          expect(Number(raw.trim())).toBeGreaterThan(0);
+        });
+        childPid = Number((await readFile(pidFile, 'utf8')).trim());
+        expect(() => process.kill(childPid!, 0)).not.toThrow();
+
+        if (trigger === 'stop') {
+          await handler.stop('Stopped by test');
+        }
+        await handler.wait();
+        expect(() => process.kill(childPid!, 0)).toThrow();
+      } finally {
+        if (childPid !== undefined) {
+          try {
+            process.kill(childPid, 'SIGKILL');
+          } catch {
+          }
+        }
+      }
+    };
+
+    await runStubbornCase('stop', 'stop');
+    await runStubbornCase('timeout', 'timeout');
   });
 
   it('captures post-exit grandchild output within the bounded drain window for direct-file background tasks without hanging on daemons', async () => {

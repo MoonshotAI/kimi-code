@@ -1501,4 +1501,82 @@ describe('WsConnectionV1 task output', () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('keeps watched task.output offsets contiguous across initial tail and live chunks after invalid UTF-8', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kap-ws-direct-invalid-utf8-'));
+    try {
+      const persistence = createAgentTaskPersistence(dir);
+      const channel = createTaskChannel({ persistence });
+      let resolveDone!: () => void;
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve;
+      });
+      let preparedPath = '';
+      channel.raw.addExecute({
+        name: 'DirectInvalidUtf8Task',
+        description: 'Direct invalid UTF-8 task',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async (ctx) => {
+          const target = await ctx.prepareOutputFile();
+          preparedPath = target?.path ?? '';
+          ctx.detach('started');
+          await done;
+          return { content: [{ type: 'text', text: 'done' }], outcome: 'success' };
+        },
+      });
+      const handler = channel.raw.execute(
+        { id: 'call_direct_invalid_utf8', type: 'function', name: 'DirectInvalidUtf8Task', arguments: '{}' },
+        { origin: 'loop', turnId: 1 },
+      );
+      channel.handlers.set(handler.taskId, handler);
+      await handler;
+      await vi.waitFor(() => expect(preparedPath).not.toBe(''));
+      await appendFile(preparedPath, Buffer.concat([Buffer.from('history\n', 'utf8'), Buffer.from([0xff])]));
+      await persistence.readTaskOutputTail(handler.taskId, 64);
+
+      const socket = new FakeSocket();
+      const conn = makeConn(socket, {
+        taskSource: async (sessionId, agentId, id) => {
+          if (sessionId !== 's1' || agentId !== 'main' || id !== handler.taskId) {
+            return { kind: 'task_not_found' };
+          }
+          return {
+            kind: 'found',
+            channel: { executor: channel.toolExecutor, history: channel.history, outputs: channel.outputs },
+          };
+        },
+      });
+
+      const frames = () =>
+        (taskFrames(socket) as Array<{ readonly type?: string; readonly offset?: number; readonly text?: string }>)
+          .filter((frame) => frame.type === 'task.output');
+
+      send(socket, {
+        type: 'task.watch',
+        request_id: 'r-invalid-utf8',
+        session_id: 's1',
+        agent_id: 'main',
+        task_id: handler.taskId,
+      });
+      await vi.waitFor(() => expect(frames().length).toBeGreaterThanOrEqual(1));
+
+      await appendFile(preparedPath, 'READY\n');
+      await vi.waitFor(() => {
+        expect(frames().map((frame) => frame.text ?? '').join('')).toBe('history\n\uFFFDREADY\n');
+      });
+
+      let expectedOffset = 0;
+      for (const frame of frames()) {
+        expect(frame.offset).toBe(expectedOffset);
+        expectedOffset += Buffer.byteLength(frame.text ?? '', 'utf8');
+      }
+      expect(expectedOffset).toBe(17);
+
+      resolveDone();
+      await handler.wait();
+      conn.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

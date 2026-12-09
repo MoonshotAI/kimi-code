@@ -47,6 +47,7 @@ const MS_PER_SECOND = 1000;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const OUTPUT_BUDGET_POLL_MS = 10;
 const OUTPUT_LIMIT_FORCE_KILL_GRACE_MS = 250;
+const SIGKILL_REAP_GRACE_MS = 500;
 const FILE_DRAIN_POLL_MS = 20;
 
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
@@ -265,7 +266,10 @@ export class BashTool implements IBashTool {
     let outputLimitTripped = false;
     let outputBytes = 0;
     let stopReason: string | undefined;
+    let stopRequested = false;
+    let termRequestedAt: number | undefined;
     const killForOutputLimit = (target: IHostProcess): void => {
+      termRequestedAt ??= Date.now();
       void target.kill('SIGTERM').catch(() => {});
       if (outputLimitForceHandle !== undefined) return;
       outputLimitForceHandle = setTimeout(() => {
@@ -333,7 +337,7 @@ export class BashTool implements IBashTool {
     let forceHandle: ReturnType<typeof setTimeout> | undefined;
     const forceStop = async (): Promise<void> => {
       try {
-        if (proc.exitCode === null) await proc.kill('SIGKILL');
+        if (proc.exitCode === null || proc.isProcessGroupAlive?.() === true) await proc.kill('SIGKILL');
       } finally {
         await disposeProcess(proc);
         lease.dispose();
@@ -372,9 +376,11 @@ export class BashTool implements IBashTool {
           return;
         }
         timedOut = true;
+        termRequestedAt ??= Date.now();
         stopReason = 'Timed out';
         void proc.kill('SIGTERM').catch(() => {});
         const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+        if (forceHandle !== undefined) clearTimeout(forceHandle);
         forceHandle = setTimeout(() => {
           void forceStop();
         }, graceMs);
@@ -408,11 +414,14 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      stopRequested = true;
+      termRequestedAt ??= Date.now();
       if (typeof reason === 'string') stopReason = reason;
       else if (isAbortError(reason)) stopReason = userCancellationReason().message;
       else if (reason instanceof Error) stopReason = reason.message;
       void proc.kill('SIGTERM').catch(() => {});
       const graceMs = resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000;
+      if (forceHandle !== undefined) clearTimeout(forceHandle);
       forceHandle = setTimeout(() => {
         void forceStop().finally(() => {
           setFields('killed', proc.exitCode);
@@ -446,7 +455,10 @@ export class BashTool implements IBashTool {
             flushOutput: async () => {
               await flush?.();
             },
-            isTimedOut: () => timedOut,
+            isStopping: () => timedOut || stopRequested,
+            onSignalStop: () => {
+              termRequestedAt ??= Date.now();
+            },
             isOutputLimitTripped: () => outputLimitTripped,
             checkOutputBudget: () => {
               budgetMonitor?.checkNow();
@@ -477,12 +489,26 @@ export class BashTool implements IBashTool {
         unsubscribeOutput = undefined;
         budgetMonitor?.dispose();
         budgetMonitor = undefined;
-        if (outputLimitTripped) {
-          await ensureProcessGroupStopped(proc, OUTPUT_LIMIT_FORCE_KILL_GRACE_MS);
+        if (timeoutHandle !== undefined) {
+          clearTimeout(timeoutHandle);
+          timeoutHandle = undefined;
+        }
+        if (forceHandle !== undefined) {
+          clearTimeout(forceHandle);
+          forceHandle = undefined;
         }
         if (outputLimitForceHandle !== undefined) {
           clearTimeout(outputLimitForceHandle);
           outputLimitForceHandle = undefined;
+        }
+        if (outputLimitTripped || timedOut || stopRequested || signal.aborted) {
+          const graceMs = outputLimitTripped
+            ? OUTPUT_LIMIT_FORCE_KILL_GRACE_MS
+            : (resolveAgentTaskConfig(this.config)?.killGracePeriodMs ?? 5_000);
+          const remainingGraceMs = termRequestedAt === undefined
+            ? graceMs
+            : Math.max(0, graceMs - (Date.now() - termRequestedAt));
+          await ensureProcessGroupStopped(proc, remainingGraceMs);
         }
         if (outputLimitTripped && outputTarget !== undefined) {
           await truncateOutputFile(outputTarget.path, MAX_OUTPUT_BYTES);
@@ -804,7 +830,7 @@ async function waitUntilProcessGroupGone(proc: IHostProcess, maxMs: number): Pro
 async function ensureProcessGroupStopped(proc: IHostProcess, graceMs: number): Promise<void> {
   if (await waitUntilProcessGroupGone(proc, graceMs)) return;
   await proc.kill('SIGKILL').catch(() => {});
-  await waitUntilProcessGroupGone(proc, graceMs);
+  await waitUntilProcessGroupGone(proc, Math.min(Math.max(graceMs, SIGKILL_REAP_GRACE_MS), 1_000));
 }
 
 async function waitForOutputFileDrain(
@@ -834,12 +860,14 @@ async function executeProcess(
   write: (text: string) => void,
   options: {
     readonly flushOutput: () => Promise<void>;
-    readonly isTimedOut: () => boolean;
+    readonly isStopping: () => boolean;
+    readonly onSignalStop: () => void;
     readonly isOutputLimitTripped: () => boolean;
     readonly checkOutputBudget: () => boolean;
   },
 ): Promise<{ readonly exitCode: number | null }> {
   const requestStop = (): void => {
+    options.onSignalStop();
     void proc.kill('SIGTERM').catch(() => {});
   };
   if (signal.aborted) requestStop();
@@ -848,7 +876,7 @@ async function executeProcess(
   if (proc.outputFile !== undefined) {
     try {
       const exitCode = await proc.wait();
-      const shouldStopDrain = (): boolean => options.isTimedOut() || options.checkOutputBudget();
+      const shouldStopDrain = (): boolean => options.isStopping() || options.checkOutputBudget();
       if (!signal.aborted && !shouldStopDrain()) {
         await waitForOutputFileDrain(proc, options.flushOutput, signal, shouldStopDrain);
       } else if (!options.isOutputLimitTripped()) {
@@ -887,7 +915,7 @@ async function executeProcess(
   try {
     const exitCode = await proc.wait();
     const drained = await waitForStreamDrain(streamDrained);
-    keepOpenOutputStreams = !drained && !signal.aborted && !options.isTimedOut();
+    keepOpenOutputStreams = !drained && !signal.aborted && !options.isStopping();
     if (!drained) {
       stdoutObserver.detach();
       stderrObserver.detach();

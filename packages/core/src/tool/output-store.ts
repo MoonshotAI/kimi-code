@@ -1,6 +1,7 @@
 import { closeSync, constants, openSync, readSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { appendFile, chmod, mkdir, open as openFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 import type { ToolOutput, ToolOutputSnapshot, ToolOutputStore } from './types';
 
@@ -133,7 +134,9 @@ export class FileBody implements OutputStoreBody {
   private readonly pending: Buffer[] = [];
   private pendingBytes = 0;
   private diskOffsetBeforePending: number | undefined;
+  private readOffset = 0;
   private emittedOffset = 0;
+  private readonly decoder = new StringDecoder('utf8');
   private readonly appendListeners = new Set<(chunk: string, offset: number) => void>();
   private watcher: FSWatcher | undefined;
   private pollTimer: ReturnType<typeof setInterval> | undefined;
@@ -143,7 +146,9 @@ export class FileBody implements OutputStoreBody {
   constructor(path: string, private readonly directoryMode?: number) {
     this.path = path;
     try {
-      this.emittedOffset = statSync(path).size;
+      const size = statSync(path).size;
+      this.readOffset = size;
+      this.emittedOffset = size;
     } catch (error) {
       if (!isMissingFile(error)) this.failure = errorMessage(error);
     }
@@ -186,15 +191,17 @@ export class FileBody implements OutputStoreBody {
 
   append(text: string): number | undefined {
     if (this.failure !== undefined) return undefined;
-    if (text.length === 0) return this.currentSize();
+    if (text.length === 0) return Math.max(this.emittedOffset, this.currentSize());
     if (this.pending.length === 0) {
       this.diskOffsetBeforePending = this.safeDiskSize();
     }
-    const offset = (this.diskOffsetBeforePending ?? 0) + this.pendingBytes;
+    const diskOffset = (this.diskOffsetBeforePending ?? 0) + this.pendingBytes;
+    const offset = Math.max(this.emittedOffset, diskOffset);
     const bytes = Buffer.from(text, 'utf8');
     this.pending.push(bytes);
     this.pendingBytes += bytes.length;
-    this.emittedOffset = Math.max(this.emittedOffset, offset + bytes.length);
+    this.readOffset = Math.max(this.readOffset, diskOffset + bytes.length);
+    this.emittedOffset = offset + bytes.length;
     this.queue = this.queue.then(async () => {
       if (this.failure !== undefined) return;
       await this.persist(text);
@@ -211,6 +218,21 @@ export class FileBody implements OutputStoreBody {
     });
     for (const listener of this.appendListeners) listener(text, offset);
     return offset;
+  }
+
+  tailOffsetFor(rawOffset: number, data: Uint8Array): number {
+    if (this.emittedOffset === this.readOffset) return rawOffset;
+    if (rawOffset === 0) return 0;
+    if (data.byteLength === 0) {
+      return rawOffset === this.readOffset ? this.emittedOffset : rawOffset;
+    }
+    if (rawOffset + data.byteLength !== this.readOffset) return rawOffset;
+    let start = 0;
+    while (start < data.byteLength && (data[start]! & 0xc0) === 0x80) start += 1;
+    const decoded = new StringDecoder('utf8').write(
+      Buffer.from(data.buffer, data.byteOffset + start, data.byteLength - start),
+    );
+    return Math.max(0, this.emittedOffset - Buffer.byteLength(decoded, 'utf8') - start);
   }
 
   preview(maxPreviewBytes = DEFAULT_PREVIEW_BYTES): ToolOutputSnapshot {
@@ -371,24 +393,32 @@ export class FileBody implements OutputStoreBody {
       file = await openFile(this.path, 'r');
       const { size } = await file.stat();
       while (
-        this.emittedOffset < size &&
+        this.readOffset < size &&
         this.pending.length === 0 &&
         this.appendListeners.size > 0
       ) {
-        const remaining = size - this.emittedOffset;
+        const remaining = size - this.readOffset;
         const toRead = Math.min(remaining, FILE_TAIL_CHUNK_BYTES);
         const buffer = Buffer.alloc(toRead);
-        const { bytesRead } = await file.read(buffer, 0, toRead, this.emittedOffset);
+        const { bytesRead } = await file.read(buffer, 0, toRead, this.readOffset);
         if (bytesRead <= 0) break;
-        const raw = buffer.subarray(0, bytesRead);
-        const atEof = this.emittedOffset + bytesRead >= size;
-        const validLength = final && atEof ? bytesRead : completeUtf8Length(raw);
-        if (validLength === 0) break;
+        this.readOffset += bytesRead;
+        const text = this.decoder.write(buffer.subarray(0, bytesRead));
+        if (text.length === 0) continue;
         const chunkOffset = this.emittedOffset;
-        this.emittedOffset += validLength;
-        const text = raw.subarray(0, validLength).toString('utf8');
+        this.emittedOffset += Buffer.byteLength(text, 'utf8');
         for (const listener of this.appendListeners) {
           listener(text, chunkOffset);
+        }
+      }
+      if (final && this.pending.length === 0 && this.appendListeners.size > 0) {
+        const trailing = this.decoder.end();
+        if (trailing.length > 0) {
+          const chunkOffset = this.emittedOffset;
+          this.emittedOffset += Buffer.byteLength(trailing, 'utf8');
+          for (const listener of this.appendListeners) {
+            listener(trailing, chunkOffset);
+          }
         }
       }
     } catch (error) {
@@ -510,27 +540,6 @@ function readRangeSync(path: string, start: number, length: number): Buffer {
   } finally {
     if (file !== undefined) closeSync(file);
   }
-}
-
-function completeUtf8Length(buffer: Buffer): number {
-  const len = buffer.length;
-  if (len === 0) return 0;
-  for (let back = 1; back <= Math.min(3, len); back += 1) {
-    const byte = buffer[len - back]!;
-    if ((byte & 0x80) === 0) return len;
-    if ((byte & 0xc0) === 0xc0) {
-      const expected =
-        (byte & 0xe0) === 0xc0
-          ? 2
-          : (byte & 0xf0) === 0xe0
-            ? 3
-            : (byte & 0xf8) === 0xf0
-              ? 4
-              : 1;
-      return back < expected ? len - back : len;
-    }
-  }
-  return len;
 }
 
 function byteCount(value: number, fallback: number): number {

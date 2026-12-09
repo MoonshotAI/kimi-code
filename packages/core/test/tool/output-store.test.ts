@@ -364,4 +364,36 @@ describe('As an output consumer, I want explicit persistence failures and safe f
     expect(truncatedEvents[0]!.text).not.toContain('\uFFFD');
     expect(truncatedEvents.map((event) => event.text).join('')).toBe(`${payload}\uFFFD`);
   });
+
+  it('keeps streamed UTF-8 byte offsets contiguous when decoding invalid UTF-8 bytes', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'invalid-utf8.log');
+    const body = new FileBody(path);
+    const output = body.open();
+    const events: Array<{ readonly offset: number; readonly text: string }> = [];
+    const unsubscribe = output.onAppend?.((text, offset) => {
+      events.push({ offset, text });
+    });
+
+    await output.prepareFile?.();
+    await appendFile(path, Buffer.concat([Buffer.from('history\n', 'utf8'), Buffer.from([0xff])]));
+    await output.flush();
+    await appendFile(path, Buffer.from('READY\n', 'utf8'));
+    await output.close();
+    unsubscribe?.();
+
+    expect(events).toEqual([
+      { offset: 0, text: 'history\n\uFFFD' },
+      { offset: 11, text: 'READY\n' },
+    ]);
+
+    let buffer: { text: string; endOffset: number } | undefined;
+    for (const event of events) {
+      const endOffset = event.offset + Buffer.byteLength(event.text, 'utf8');
+      const text = buffer !== undefined && buffer.endOffset === event.offset ? buffer.text + event.text : event.text;
+      buffer = { text, endOffset };
+    }
+    expect(buffer).toEqual({ text: 'history\n\uFFFDREADY\n', endOffset: 17 });
+    expect(body.tailOffsetFor(9, Buffer.from('READY\n', 'utf8'))).toBe(11);
+  });
 });
