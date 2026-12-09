@@ -405,23 +405,6 @@ describe('ConversationToc adaptive layout', () => {
     expect(container.querySelector('.toc-directory')).toBeNull();
   });
 
-  it('steps aside while a wide table is expanded', async () => {
-    const tableExpanded = ref(true);
-    await mountToc(() => ({
-      items: [turn(1), turn(2), turn(3)],
-      activeTurnId: null,
-      tableExpanded: tableExpanded.value,
-    }));
-
-    expect(nav()!.classList.contains('toc-clipped')).toBe(true);
-    expect(nav()!.getAttribute('aria-hidden')).toBe('true');
-
-    tableExpanded.value = false;
-    await nextTick();
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
-    expect(nav()!.getAttribute('aria-hidden')).toBeNull();
-  });
-
   it('stays away while the session is loading and reappears once loaded', async () => {
     const sessionLoading = ref(true);
     await mountToc(() => ({

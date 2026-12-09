@@ -2,4 +2,4 @@
 'kimi-code-app': patch
 ---
 
-Keep the session info panel open and toggleable while a chat table is expanded.
+Expanding a chat table no longer hides the session info panel or the conversation outline.

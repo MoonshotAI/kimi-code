@@ -8,7 +8,6 @@ import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { ChatPane, JumpToBottomPill } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { isWideTableLayoutActive, useWideTableToc } from '@moonshot-ai/app-components';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -477,12 +476,6 @@ const conversationTocItems = computed<ConversationTocItem[]>(() =>
     })),
 );
 
-const { tocHidden: tocHiddenByWideTable, syncWideTable } = useWideTableToc();
-
-function syncWideTableToc(): void {
-  syncWideTable(panesRef.value);
-}
-
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
 );
@@ -537,7 +530,6 @@ watch(
 );
 const {
   panesRef,
-  transcriptWidth,
   dockRef,
   bindChatPane,
   bindDock,
@@ -567,11 +559,9 @@ const {
   loadingMore,
   conversationTocItems,
   loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
-  syncWideTableToc,
   keyScrollBlocked: (event) => isComposingKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
-const wideTableActive = computed(() => isWideTableLayoutActive(tocHiddenByWideTable.value, transcriptWidth.value));
 type ComposerHandle = {
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean | void;
   insertQuote?: (quote: string, comment?: string, source?: string) => boolean | void;
@@ -869,7 +859,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       :active-turn-id="activeTurnId"
       :mobile="mobile"
       :session-loading="sessionLoading"
-      :table-expanded="wideTableActive"
       :window-history="!mobile && turns.length > 40"
       @select="scrollToTurn"
     />

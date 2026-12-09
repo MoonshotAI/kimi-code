@@ -1076,7 +1076,7 @@ describe('Wide table session info layout', () => {
     const source = conversationPaneSource;
     expect(source).toContain('v-if="sessionInfoVisible"');
     expect(source).toContain(':session-info-enabled="sessionInfoVisible"');
-    expect(source).not.toContain('!wideTableActive');
+    expect(source).not.toContain('wideTableActive');
     expect(source).not.toContain('session-info-disabled');
     expect(chatHeaderSource).not.toContain('sessionInfoDisabled');
   });
@@ -1085,8 +1085,11 @@ describe('Wide table session info layout', () => {
     const source = conversationPaneSource;
     expect(source).toMatch(/\.panes\.is-transcript \{\s*container-type: inline-size;/);
     expect(source).toContain("'is-transcript': !isEmptyDraft");
-    expect(source).toContain('isWideTableLayoutActive(tocHiddenByWideTable.value, transcriptWidth.value)');
-    expect(source).toContain(':table-expanded="wideTableActive"');
+  });
+
+  it('keeps the conversation directory in place while a table is expanded', () => {
+    expect(conversationPaneSource).not.toContain('table-expanded');
+    expect(conversationPaneSource).not.toContain('useWideTableToc');
   });
 
   it.each([

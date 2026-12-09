@@ -18,7 +18,6 @@ const props = defineProps<{
   activeTurnId: string | null;
   mobile?: boolean;
   sessionLoading?: boolean;
-  tableExpanded?: boolean;
   windowHistory?: boolean;
 }>();
 
@@ -132,7 +131,7 @@ async function scrollFromRail(event: WheelEvent): Promise<void> {
   list.scrollTop += event.deltaY * unit;
   syncRail();
 }
-const panelVisible = computed(() => expanded.value && visible.value && fits.value && !props.tableExpanded);
+const panelVisible = computed(() => expanded.value && visible.value && fits.value);
 const itemIndices = computed(() => new Map(props.items.map((item, index) => [item.id, index])));
 const hoveredIndex = computed(() => hoveredId.value === null ? -1 : itemIndices.value.get(hoveredId.value) ?? -1);
 const wavePosition = computed(() => railWavePosition.value ?? (hoveredIndex.value < 0 ? null : hoveredIndex.value));
@@ -269,10 +268,10 @@ onBeforeUnmount(() => {
     v-if="visible"
     ref="navRef"
     class="conversation-toc"
-    :class="{ 'toc-clipped': !fits || tableExpanded, expanded: panelVisible }"
+    :class="{ 'toc-clipped': !fits, expanded: panelVisible }"
     :style="{ '--toc-rail-step': `${RAIL_ROW_HEIGHT}px`, '--toc-expanded-width': `${expandedWidth}px`, '--toc-panel-height': `${panelHeight}px` }"
     :aria-label="t('conversation.toc')"
-    :aria-hidden="fits && !tableExpanded ? undefined : true"
+    :aria-hidden="fits ? undefined : true"
     @mouseenter="openDirectory"
     @mouseleave="closeDirectory"
     @focusout="clearPreviewOnBlur"
