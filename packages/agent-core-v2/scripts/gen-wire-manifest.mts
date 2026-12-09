@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EVENT2_REGISTRY } from '#/app/event/event2';
+import { EVENT2_REGISTRY, registerEvent2Class } from '#/app/event/event2';
 
 import {
   asJsonSchema,
@@ -49,7 +49,7 @@ function scanEventDeclarations(): {
     for (const [i, match] of matches.entries()) {
       const type = match[1];
       if (type === undefined) continue;
-      owners.set(type, relative(PKG, file));
+      owners.set(type, relative(PKG, file).split('\\').join('/'));
       const windowEnd = i + 1 < matches.length ? matches[i + 1]!.index : source.length;
       if (DURABLE_DECL_RE.test(source.slice(match.index, windowEnd))) durableTypes.add(type);
     }
@@ -94,7 +94,6 @@ interface ReplayableStateScan {
 
 const ON_FOLD_RE = /\.on\(\s*([A-Za-z_$][\w$]*)/g;
 const KEY_ON_RE = /\b([A-Za-z_$][\w$]*)\.on\(\s*([A-Za-z_$][\w$]*)/g;
-const PROTOCOL_EVENT_RE = /(?:appendMessage|applyCompaction|clear|undo):\s*([A-Za-z_$][\w$]*)/g;
 
 function readCallArguments(text: string, parenIndex: number): string {
   let depth = 0;
@@ -177,28 +176,6 @@ function scanReplayableStates(): ReplayableStateScan[] {
     }
   }
   return states;
-}
-
-function scanUndoableProtocolTypes(classTypes: ReadonlyMap<string, string>): string[] {
-  for (const file of walk(SRC)) {
-    const source = readFileSync(file, 'utf-8');
-    const index = source.indexOf('registerUndoableProtocol(');
-    if (index === -1) continue;
-    const window = readChain(source, index);
-    const types: string[] = [];
-    for (const match of window.matchAll(PROTOCOL_EVENT_RE)) {
-      const cls = match[1]!;
-      const type = classTypes.get(cls);
-      if (type === undefined) {
-        throw new Error(
-          `[gen-wire-manifest] undoable protocol event class '${cls}' has no resolved type`,
-        );
-      }
-      types.push(type);
-    }
-    return types;
-  }
-  throw new Error('[gen-wire-manifest] registerUndoableProtocol call not found under src/');
 }
 
 type SketchDict = { [key: string]: Sketch };
@@ -899,11 +876,17 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const entries = [...EVENT2_REGISTRY.values()].toSorted((a, b) => a.type.localeCompare(b.type));
+  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/turnUndo');
+  for (const cls of UNDO_PROTOCOL_EVENTS) {
+    registerEvent2Class(cls);
+  }
+  const protocolTypes = UNDO_PROTOCOL_EVENTS.map((cls) => cls.type);
+  const entries = [...EVENT2_REGISTRY.values()]
+    .filter((cls) => cls.durable)
+    .toSorted((a, b) => a.type.localeCompare(b.type));
   const migrationChain = scanMigrationChain();
 
   const folding = new Map<string, { states: string[]; blobs: string[] }>();
-  const protocolTypes = scanUndoableProtocolTypes(classTypes);
   for (const state of scanReplayableStates()) {
     const eventTypes = new Set<string>();
     for (const cls of state.foldClasses) {
@@ -949,9 +932,9 @@ export async function buildWireManifest(): Promise<string> {
     `// protocol_version: "${WIRE_PROTOCOL_VERSION}" (migrations: ${migrationChain})`,
     `// min_protocol_version: "${WIRE_MIN_READER_VERSION}"`,
     '//',
-    '// One declaration per durable record type — an Event2 subclass declaring',
-    '// `static type` + `static durable = true` + `static schema` — drained from the',
-    '// runtime EVENT2_REGISTRY ("import = register"). Every payload declaration',
+    '// One declaration per persisted record type — durable Event2 classes and',
+    '// manually persisted undoable protocol events — drained from the runtime',
+    '// EVENT2_REGISTRY ("import = register"). Every payload declaration',
     '// carries its record type in a `_name` field. Payload sketches use TypeScript',
     '// type syntax; when a named type is expanded inline, its name appears as a doc',
     '// comment (`/** ContextMessage */`). Bare type names (ContentPart,',
@@ -962,8 +945,8 @@ export async function buildWireManifest(): Promise<string> {
     '// {"type", ...payload,',
     '// "time"} — object payloads spread at the top level.',
     '//',
-    '// Every listed type is durable by construction — transient Event2 classes',
-    '// never enter EVENT2_REGISTRY, so there is no persisted flag. Declaration',
+    '// Every listed type is persisted by the dispatcher or a journal adapter;',
+    '// transient Event2 classes outside that protocol are excluded. Declaration',
     '// header lines: states (every state folding this record type on dispatch and',
     '// replay; any state beyond the first is what the retired format listed as',
     '// cross-reducers), blobs (the folding states whose blob codec offloads inline',

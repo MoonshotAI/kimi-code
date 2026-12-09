@@ -1,28 +1,28 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createControlledPromise } from '@antfu/utils';
+import { held, say } from '@moonshot-ai/testkit/model';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { basename } from 'pathe';
 
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { summarizeSkill } from '#/features/skill/catalog/types';
 import { IAgentSkillService } from '#/features/skill/skillService';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import type { LlmRequester } from '#human/llm-requester/requester';
+import { DEFAULT_TOOL_RESULT_MAX_CHARS } from '#/tool/toolContract';
 import {
   ISkillTool,
-  MAX_SKILL_QUERY_DEPTH,
-  NestedSkillTooDeepError,
   SkillToolInputSchema,
 } from '#/features/skill/tools/skill';
-import { SkillTool } from '#/features/skill/tools/skillTool';
 import { executeTool } from '../../tools/fixtures/execute-tool';
 import { stubSkill } from './catalog/stubs';
 import {
-  createTestAgent,
   InMemoryWireRecordPersistence,
+  openTestAgent,
   skillServices,
+  useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
-
-type GenerateFn = LlmRequester;
 
 const COMMIT_SKILL = stubSkill('commit', {
   description: 'commit changes',
@@ -40,6 +40,7 @@ function catalogWithCommit(): InMemorySkillCatalog {
 }
 
 describe('AgentSkillService', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
@@ -47,14 +48,14 @@ describe('AgentSkillService', () => {
   });
 
   it('activate prompts with the rendered skill for a known skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    ctx = await openTestAgent(skillServices(catalogWithCommit()), { model: model() });
+    model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
     expect(launched.turn_id).toBe(0);
     await ctx.untilTurnEnd();
 
-    const activation = ctx.context.get().find((m) => m.origin?.kind === 'skill_activation');
+    const activation = ctx.context.history().find((m) => m.origin?.kind === 'skill_activation');
     expect(activation?.role).toBe('user');
     expect(activation?.origin).toMatchObject({
       kind: 'skill_activation',
@@ -63,7 +64,7 @@ describe('AgentSkillService', () => {
   });
 
   it('activate throws for an unknown skill', async () => {
-    ctx = createTestAgent(skillServices(catalogWithCommit()));
+    ctx = await openTestAgent(skillServices(catalogWithCommit()));
 
     await expect(ctx.get(IAgentSkillService).activate({ name: 'missing' })).rejects.toThrow(
       /not found/i,
@@ -76,7 +77,7 @@ describe('AgentSkillService', () => {
       resolveReady = resolve;
     });
     const skills = catalogWithCommit();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices({
         _serviceBrand: undefined,
         catalog: skills,
@@ -86,8 +87,9 @@ describe('AgentSkillService', () => {
         reload: async () => {},
         list: async () => skills.listSkills().map(summarizeSkill),
       }),
+      { model: model() },
     );
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    model().script(say('done'));
 
     let finished = false;
     const activation = ctx
@@ -105,7 +107,7 @@ describe('AgentSkillService', () => {
 
     expect(finished).toBe(true);
     await ctx.untilTurnEnd();
-    expect(ctx.context.get().some((m) => m.origin?.kind === 'skill_activation')).toBe(true);
+    expect(ctx.context.history().some((m) => m.origin?.kind === 'skill_activation')).toBe(true);
   });
 });
 
@@ -113,9 +115,9 @@ describe('SkillTool', () => {
   let ctx: TestAgentContext;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = catalogWithCommit();
-    ctx = createTestAgent(skillServices(skills));
+    ctx = await openTestAgent(skillServices(skills));
   });
 
   afterEach(async () => {
@@ -131,13 +133,8 @@ describe('SkillTool', () => {
     };
   }
 
-  function makeTool(depth?: number): SkillTool {
-    const tool = ctx.get(ISkillTool) as SkillTool;
-    return depth === undefined ? tool : tool.withInitialQueryDepth(depth);
-  }
-
   it('exposes metadata and schema for model-invoked skills', () => {
-    const tool = makeTool();
+    const tool = ctx.get(ISkillTool);
 
     expect(tool.name).toBe('Skill');
     expect(tool.parameters).toMatchObject({
@@ -162,21 +159,24 @@ describe('SkillTool', () => {
     );
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'rename-session', args: 'Tokenizer Myths' }),
     );
-    const part = result.delivery?.message.content[0];
-    const text = part?.type === 'text' ? part.text : '';
+    await ctx.restorePersisted();
+    ctx.get(IAgentLoopService).flushReminders();
+    const text = ctx.context.history().flatMap((message) => message.content).map((part) => part.type === 'text' ? part.text : '').join('\n');
     const sessionId = ctx.get(ISessionContext).sessionId;
 
-    expect(text).toContain(`Run "Tokenizer Myths" with "${sessionId}"`);
+    expect(text).toContain('Tokenizer Myths');
+    expect(text).toContain(sessionId);
     expect(text).not.toContain('${KIMI_SESSION_ID}');
     expect(text).toContain('dir="/skills/rename-session"');
+    expect(text).not.toContain('Tool output exceeded');
   });
 
   it('returns a tool error when the skill is unknown', async () => {
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'missing' }),
     );
 
@@ -190,7 +190,7 @@ describe('SkillTool', () => {
     skills.register(stubSkill('private', { metadata: { disableModelInvocation: true } }));
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'private' }),
     );
 
@@ -204,7 +204,7 @@ describe('SkillTool', () => {
     skills.register(stubSkill('flow-only', { metadata: { type: 'flow' } }));
 
     const result = await executeTool(
-      makeTool(),
+      ctx.get(ISkillTool),
       toolContext({ skill: 'flow-only' }),
     );
 
@@ -214,75 +214,68 @@ describe('SkillTool', () => {
     });
   });
 
-  it('loads inline skills through the model-tool wrapper without exposing the body in output', async () => {
+  it('loads inline skills through the model-tool wrapper and truncates oversized content', async () => {
+    const bulk = `${'x'.repeat(99)}\n`.repeat(Math.ceil(DEFAULT_TOOL_RESULT_MAX_CHARS / 100) + 1);
+    const skillContent = `HEAD_MARKER\n${bulk}TAIL_MARKER`;
+    const renderedSkillContent = `${skillContent}\n\nARGUMENTS: src/app.ts`;
+    skills.register(stubSkill('oversized', { content: skillContent }));
+
     const result = await executeTool(
-      makeTool(),
-      toolContext({ skill: 'commit', args: 'src/app.ts' }),
+      ctx.get(ISkillTool),
+      toolContext({ skill: 'oversized', args: 'src/app.ts' }),
     );
 
     expect(result).toMatchObject({
-      output: 'Skill "commit" loaded inline. Follow its instructions.',
+      output: 'Skill "oversized" loaded inline. Follow its instructions.',
     });
-    expect(result.output).not.toContain('# Commit');
-    expect(ctx.context.get()).toHaveLength(0);
-    expect(result.delivery?.kind).toBe('steer');
-    expect(result.delivery?.message.origin).toMatchObject({
+    expect(result.output).not.toContain('HEAD_MARKER');
+    expect(ctx.context.history()).toHaveLength(0);
+
+    await ctx.restorePersisted();
+    ctx.get(IAgentLoopService).flushReminders();
+    const [reminder] = ctx.context.history();
+    expect(reminder?.origin).toMatchObject({
       kind: 'skill_activation',
-      skillName: 'commit',
+      skillName: 'oversized',
       trigger: 'model-tool',
     });
-    expect(result.delivery?.message.content[0]).toMatchObject({
+    const reminderPart = reminder?.content[0];
+    expect(reminderPart).toMatchObject({
       type: 'text',
       text: expect.stringContaining(
-        '<skill-loaded name="commit" trigger="model-tool" source="user" dir="/skills/commit" args="src/app.ts">',
+        '<skill-loaded name="oversized" trigger="model-tool" source="user" dir="/skills/oversized" args="src/app.ts">',
       ),
     });
-    expect(result.delivery?.message.content[0]).toMatchObject({
-      type: 'text',
-      text: expect.stringContaining('ARGUMENTS: src/app.ts'),
-    });
+    const reminderText = reminderPart?.type === 'text' ? reminderPart.text : '';
+    expect(reminderText).toContain('Tool output exceeded 50000 characters');
+    expect(reminderText).toContain('tool_call_id: call_skill');
+    expect(reminderText).toContain('HEAD_MARKER');
+    expect(reminderText).toContain('TAIL_MARKER');
+    expect(reminderText).toContain('ARGUMENTS: src/app.ts');
+    expect(reminderText.length).toBeLessThan(DEFAULT_TOOL_RESULT_MAX_CHARS);
+
+    const outputPath = /^output_path: (.+)$/m.exec(reminderText)?.[1];
+    expect(outputPath).toBeDefined();
+    if (outputPath === undefined) throw new Error('expected a spill output path');
+    const storage = ctx.get(IFileSystemStorageService);
+    const scope = ctx.get(IAgentScopeContext).scope('tool-results');
+    const saved = await storage.read(scope, basename(outputPath));
+    expect(saved).toBeDefined();
+    if (saved === undefined) throw new Error('expected saved skill content');
+    expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);
   });
 
-  it('honors initialQueryDepth as an alias for queryDepth', async () => {
-    const nested = await executeTool(
-      makeTool(2),
-      toolContext({ skill: 'commit' }),
-    );
-    const root = await executeTool(
-      makeTool(0),
-      toolContext({ skill: 'commit' }),
-    );
-
-    expect(ctx.context.get()).toHaveLength(0);
-    expect(nested.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'nested-skill',
-    });
-    expect(root.delivery?.message.origin).toMatchObject({
-      kind: 'skill_activation',
-      trigger: 'model-tool',
-    });
-  });
-
-  it('throws a structured recursion error when nested skill invocation is too deep', async () => {
-    await expect(
-      executeTool(
-        makeTool(MAX_SKILL_QUERY_DEPTH),
-        toolContext({ skill: 'commit' }),
-      ),
-    ).rejects.toBeInstanceOf(NestedSkillTooDeepError);
-    expect(ctx.context.get()).toHaveLength(0);
-  });
 });
 
 describe('AgentSkillService busy delivery (harness)', () => {
+  const model = useTestkitModel();
   let ctx: TestAgentContext;
 
   afterEach(async () => {
     await ctx.dispose();
   });
 
-  it('steers the activation into the running turn and launches a new one when idle', async () => {
+  it('launches a busy activation in the next turn and an idle activation immediately', async () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(
       stubSkill('tower', {
@@ -291,50 +284,27 @@ describe('AgentSkillService busy delivery (harness)', () => {
       }),
     );
 
-    const gate = createControlledPromise<void>();
-    let generateCalls = 0;
-    const generate: GenerateFn = {
-      generate: async (_config, _content, control) => {
-        generateCalls += 1;
-        const n = generateCalls;
-        control.onEvent?.({ type: 'llm.sent' });
-        if (n === 1) await gate;
-        control.signal.throwIfAborted();
-        const text = `response-${String(n)}`;
-        control.onEvent?.({ type: 'llm.streaming.part', part: { type: 'text', text } });
-        control.onEvent?.({
-          type: 'llm.streaming.usage',
-          usage: { inputOther: 1, output: 1, inputCacheRead: 0, inputCacheCreation: 0 },
-        });
-        control.onEvent?.({
-          type: 'llm.streaming.finish',
-          finish: { finishReason: 'completed', rawFinishReason: 'stop' },
-        });
-        control.onEvent?.({ type: 'llm.streaming.message_id', messageId: `mock-${String(n)}` });
-        control.onEvent?.({ type: 'llm.done' });
-      },
-    };
+    model().script(held('first-turn', say('response-1')), say('response-2'), say('response-3'));
 
     const persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(skillServices(catalog), { generate, persistence });
+    ctx = await openTestAgent(skillServices(catalog), { model: model(), persistence });
 
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
-    await vi.waitFor(() => {
-      expect(generateCalls).toBe(1);
-    });
+    const firstTurn = model().hold('first-turn');
+    await firstTurn.reached();
 
-    const busyResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
-    expect(busyResult.turn_id).toBe(0);
-    expect(generateCalls).toBe(1);
+    const busyPromise = ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
+    firstTurn.release();
+    const busyResult = await busyPromise;
+    expect(busyResult.turn_id).toBe(1);
 
-    gate.resolve();
     await promptPromise;
-    await ctx.untilTurnEnd();
+    await ctx.get(IAgentLoopService).settled();
 
     const idleResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-2' });
     expect(idleResult.turn_id).toBe(2);
-    await ctx.untilTurnEnd();
-    expect(generateCalls).toBe(3);
+    await ctx.get(IAgentLoopService).settled();
+    expect(model().requests()).toHaveLength(3);
 
     const activations = ctx
       .contextData()
@@ -345,41 +315,30 @@ describe('AgentSkillService busy delivery (harness)', () => {
     ]);
 
     const types = persistence.records.map((record) => record.type);
-    expect(types.filter((type) => type === 'turn.prompt')).toHaveLength(2);
-    expect(types.filter((type) => type === 'turn.steer')).toHaveLength(1);
-    const steer = persistence.records.find((record) => record.type === 'turn.steer');
-    expect(steer).toMatchObject({ origin: { kind: 'skill_activation', skillArgs: 'mission-1' } });
+    expect(types.filter((type) => type === 'turn.prompt')).toHaveLength(3);
+    expect(types.filter((type) => type === 'turn.steer')).toHaveLength(0);
+    const busyPrompt = persistence.records.find((record) => record.type === 'turn.prompt' && record['turnId'] === 1);
+    expect(busyPrompt).toMatchObject({ turnId: 1, origin: { kind: 'skill_activation', skillArgs: 'mission-1' } });
   });
 
-  it('resets nesting depth for each user activation in the same running turn', async () => {
+  it('tracks each user activation as the parent in the same running turn', async () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('tower'));
-    const gate = createControlledPromise<void>();
-    let generateCalls = 0;
-    const generate: GenerateFn = {
-      generate: async (_config, _content, control) => {
-        generateCalls += 1;
-        control.onEvent?.({ type: 'llm.sent' });
-        await gate;
-        control.signal.throwIfAborted();
-        control.onEvent?.({ type: 'llm.streaming.part', part: { type: 'text', text: 'done' } });
-        control.onEvent?.({ type: 'llm.streaming.finish', finish: { finishReason: 'completed', rawFinishReason: 'stop' } });
-        control.onEvent?.({ type: 'llm.streaming.message_id', messageId: 'mock-depth-reset' });
-        control.onEvent?.({ type: 'llm.done' });
-      },
-    };
-    ctx = createTestAgent(skillServices(catalog), { generate });
+    model().script(held('first-turn', say('done')), say('done'));
+    ctx = await openTestAgent(skillServices(catalog), { model: model() });
     const promptPromise = ctx.rpc.prompt({ input: [{ type: 'text', text: 'start' }] });
-    await vi.waitFor(() => { expect(generateCalls).toBe(1); });
+    const firstTurn = model().hold('first-turn');
+    await firstTurn.reached();
     const service = ctx.get(IAgentSkillService);
 
-    await service.activate({ name: 'tower', args: 'one' });
-    await service.activate({ name: 'tower', args: 'two' });
-    await service.activate({ name: 'tower', args: 'three' });
+    const one = service.activate({ name: 'tower', args: 'one' });
+    const two = service.activate({ name: 'tower', args: 'two' });
+    const three = service.activate({ name: 'tower', args: 'three' });
 
-    expect(service.modelToolContext()).toEqual({ queryDepth: 1, workspaceDir: undefined });
-    gate.resolve();
+    firstTurn.release();
+    await Promise.all([one, two, three]);
     await promptPromise;
-    await ctx.untilTurnEnd();
+    expect(service.modelToolContext()).toEqual({ workspaceDir: undefined });
+    await ctx.get(IAgentLoopService).settled();
   });
 });

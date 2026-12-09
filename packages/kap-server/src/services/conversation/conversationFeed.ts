@@ -14,31 +14,27 @@ import {
   InteractionRequestEvent,
   InteractionResolvedEvent,
   PromptCompleted,
+  retryErrorFields,
   SubagentSpawned,
+  onCoreLoopEvent,
   type DurableAgentRuntimeParticipant,
   type IAgentScopeHandle,
   type IDisposable,
-  type ToolUpdate,
 } from '@moonshot-ai/agent-core-v2';
 import {
   ContextAppendLoopEvent,
   ContextAppendMessage,
   ContextApplyCompaction,
   ContextClear,
+  ContextUndo,
 } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import {
-  AssistantDelta,
-  ThinkingDelta,
-  ToolCallDelta,
-  TurnStepInterrupted,
-  TurnStepRetrying,
-  TurnStepStreamReset,
-} from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/agent/mcp/mcpEvents';
 import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
-import { ToolProgress } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
-import { isMediaPart } from '@moonshot-ai/agent-core-v2/human/llm/message';
+import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
+import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
+import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 
 import type {
   AssistantMessageItem,
@@ -56,14 +52,16 @@ import type {
 } from '../../protocol/conversation';
 import {
   applyConversationRecord,
+  clearConversationRetry,
   createConversationState,
   settleOrphanTurns,
-  undoConversationTurns,
+  withConversationRetry,
   type ConversationFork,
   type ConversationState,
+  type FeedbackTurnAttribution,
   type RunningWork,
 } from './conversationFold';
-import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf } from './conversationItems';
+import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf, retryStateOf } from './conversationItems';
 
 const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
 
@@ -79,11 +77,12 @@ interface LiveItem {
   item: AssistantMessageItem | ReasoningItem | ToolCallItem;
 }
 
-type LiveToolFields = Pick<ToolCallItem, 'output' | 'progress'>;
+type LiveToolFields = Pick<ToolCallItem, 'output' | 'fields'>;
 
 interface LiveTool {
   readonly turnId: string;
   readonly fields: LiveToolFields;
+  readonly outputOffset: number;
 }
 
 const RECORD_EVENTS = [
@@ -92,18 +91,18 @@ const RECORD_EVENTS = [
   ContextAppendLoopEvent,
   TurnSteer,
   TurnCancel,
-  TurnStepInterrupted,
-  TurnStepRetrying,
   TurnEnded,
   PromptCompleted,
   InteractionRequestEvent,
   InteractionResolvedEvent,
   SubagentSpawned,
+  TaskStarted,
   FullCompactionBegin,
   ContextApplyCompaction,
   FullCompactionComplete,
   FullCompactionCancel,
   ContextClear,
+  ContextUndo,
 ];
 
 const BLOBREF_PREFIX = 'blobref:';
@@ -126,8 +125,10 @@ export class ConversationFeed implements IDisposable {
   private firstReplay: ((ok: boolean) => void) | undefined;
   private readonly live = new Map<string, LiveItem>();
   private readonly tools = new Map<string, LiveTool>();
+  private readonly streamToolIds = new Map<string, Map<number | string | undefined, string>>();
   private readonly listeners = new Set<ConversationListener>();
   private readonly disposables: IDisposable[] = [];
+  private undoQueue: Promise<unknown> = Promise.resolve();
   readonly ready: Promise<ConversationFeed>;
 
   constructor(
@@ -148,7 +149,49 @@ export class ConversationFeed implements IDisposable {
     return this.state.turns;
   }
 
-  async undo(turnId: string): Promise<readonly string[]> {
+  hasTrailingRejectedPrompt(): boolean {
+    return this.state.trailingRejectedPrompt;
+  }
+
+  latestPromptId(): string | undefined {
+    return this.state.latestPromptId;
+  }
+
+  feedbackTurn(turnId: string, replyId?: string): FeedbackTurnAttribution | undefined {
+    const turn = this.state.turns.find((entry) => entry.turn_id === turnId);
+    if (turn?.kind !== 'agent' || turn.status !== 'ended') return undefined;
+    const replyIndex = turn.items.findLastIndex((item) =>
+      item.type === 'assistant_message' && item.text.trim().length > 0 &&
+      (replyId === undefined || item.item_id === replyId),
+    );
+    if (replyIndex === -1) return undefined;
+    const saved = this.state.feedbackAttribution.get(turnId);
+    const stepIndex = turn.items[replyIndex]?.step_index;
+    const step = saved?.modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
+    if (step !== undefined) return {
+      requestId: step.requestId,
+      replyModel: step,
+      modelSteps: saved?.modelSteps?.filter(entry => entry.step <= step.step),
+    };
+    const lastStep = this.state.steps[turnId]?.at(-1);
+    const finalRequest = lastStep === undefined
+      ? turn.outcome === 'completed' && replyIndex === turn.items.length - 1
+      : lastStep.index === stepIndex;
+    if (!finalRequest || saved?.modelSteps !== undefined) return {};
+    const lastReplyIndex = turn.items.findLastIndex(item =>
+      (item.type === 'assistant_message' && item.text.trim().length > 0) || (item.type === 'user_message' && item.placement === 'steer'),
+    );
+    if (replyIndex !== lastReplyIndex) return {};
+    return saved ?? {};
+  }
+
+  undo(turnId: string): Promise<readonly string[]> {
+    const run = this.undoQueue.then(() => this.undoNow(turnId));
+    this.undoQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  private async undoNow(turnId: string): Promise<readonly string[]> {
     const turns = this.state.turns;
     const index = turns.findIndex((turn) => turn.turn_id === turnId);
     if (index === -1) throw new Error2(ErrorCodes.TURN_NOT_FOUND, `turn not found: ${turnId}`);
@@ -168,6 +211,7 @@ export class ConversationFeed implements IDisposable {
   }
 
   async page(before: number | undefined, limit: number): Promise<ConversationTurnsPage> {
+    this.flushPending();
     const turns = (this.beforeReplay ?? this.state).turns;
     const end = before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
     const stop = end === -1 ? turns.length : end;
@@ -187,33 +231,46 @@ export class ConversationFeed implements IDisposable {
     return { turns: page, has_more: start > 0 || page.length < selected.length };
   }
 
+  flushPending(): void {
+    if (this.flushQueued) this.flush();
+  }
+
   dispose(): void {
     if (this.disposed) return;
+    this.flushPending();
     this.disposed = true;
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.listeners.clear();
     this.live.clear();
     this.tools.clear();
+    this.streamToolIds.clear();
   }
 
   private async start(): Promise<void> {
     const bus = this.handle.accessor.get(IEventBus);
     this.disposables.push(
-      bus.subscribe(AssistantDelta, (event) => {
-        this.onTextDelta('assistant_message', event.turnId, event.block, event.delta);
+      onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
+        this.onStreamPart(event.turnId, event.step, event.block, event.part);
       }),
-      bus.subscribe(ThinkingDelta, (event) => {
-        this.onTextDelta('reasoning', event.turnId, event.block, event.delta);
+      bus.subscribe(ToolUpdated, (event) => {
+        this.onToolUpdated(event);
       }),
-      bus.subscribe(ToolCallDelta, (event) => {
-        this.onToolCallDelta(event.turnId, event.toolCallId, event.name, event.argumentsPart);
+      onCoreLoopEvent(bus, 'llm.retry', (event) => {
+        this.onLlmRetry(event);
       }),
-      bus.subscribe(ToolProgress, (event) => {
-        this.onToolProgress(event.toolCallId, event.update);
+      onCoreLoopEvent(bus, 'llm.requested', (event) => {
+        if (this.beforeReplay !== undefined || !this.started) return;
+        const cleared = clearConversationRetry(this.state, event.turnId);
+        if (cleared !== this.state) this.commit(cleared);
       }),
-      bus.subscribe(TurnStepStreamReset, (event) => {
-        this.flushPending();
-        this.dropLive((entry) => entry.stepId === event.stepId);
+      onCoreLoopEvent(bus, 'step.ended', (event) => {
+        this.streamToolIds.delete(stepKey(event.turnId, event.step));
+      }),
+      onCoreLoopEvent(bus, 'turn.ended', (event) => {
+        const prefix = `${event.turnId}:`;
+        for (const key of this.streamToolIds.keys()) {
+          if (key.startsWith(prefix)) this.streamToolIds.delete(key);
+        }
       }),
       bus.subscribe(WarningIssued, (event) => {
         this.notify({ level: 'warning', title: event.message, code: event.code });
@@ -233,7 +290,6 @@ export class ConversationFeed implements IDisposable {
       transition: (draft, event) => {
         applyConversationRecord(draft, event.serialize());
       },
-      onUndo: (draft, count) => undoConversationTurns(draft, count),
       onWillReplay: () => {
         this.willReplay();
       },
@@ -245,21 +301,22 @@ export class ConversationFeed implements IDisposable {
         this.commit(next);
       },
     };
-    if (dispatcher.restorePhase === 'new') {
-      await new Promise<void>((resolve, reject) => {
-        this.firstReplay = (ok) => {
-          if (ok) resolve();
-          else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
-        };
+    await new Promise<void>((resolve, reject) => {
+      this.firstReplay = (ok) => {
+        if (ok) resolve();
+        else reject(new Error(`agent ${this.handle.id} failed to restore its conversation`));
+      };
+      try {
         this.disposables.push(dispatcher.attach(participant), {
           dispose: () => {
             reject(new Error(`agent ${this.handle.id} closed before its conversation was restored`));
           },
         });
-      });
-    } else {
-      this.disposables.push(await dispatcher.attachLate(participant));
-    }
+      } catch (error) {
+        this.firstReplay = undefined;
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
     this.sent = this.state.turns;
     this.started = true;
   }
@@ -268,6 +325,7 @@ export class ConversationFeed implements IDisposable {
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
     this.tools.clear();
+    this.streamToolIds.clear();
   }
 
   private didReplay(replayed: ConversationState, ok: boolean): void {
@@ -291,10 +349,6 @@ export class ConversationFeed implements IDisposable {
     queueMicrotask(() => {
       this.flushPending();
     });
-  }
-
-  private flushPending(): void {
-    if (this.flushQueued) this.flush();
   }
 
   private flush(): void {
@@ -346,6 +400,10 @@ export class ConversationFeed implements IDisposable {
 
   private emitItemChanges(before: ConversationTurn | undefined, turn: ConversationTurn): void {
     const previous = new Map(before?.items.map((item) => [item.item_id, item]));
+    const kept = new Set(turn.items.map((item) => item.item_id));
+    for (const itemId of previous.keys()) {
+      if (!kept.has(itemId)) this.emit({ type: 'item.removed', turn_id: turn.turn_id, item_id: itemId });
+    }
     for (const item of turn.items) {
       const old = previous.get(item.item_id);
       if (old === item) continue;
@@ -369,6 +427,67 @@ export class ConversationFeed implements IDisposable {
     if (before.type !== 'tool_call' || after.type !== 'tool_call') return;
     const set = changedFields(before, after);
     if (Object.keys(set).length > 0) this.emit({ type: 'item.updated', turn_id: turnId, item_id: after.item_id, set });
+  }
+
+  private onStreamPart(
+    turnNumber: number,
+    step: number,
+    block: number | undefined,
+    part: StreamedMessagePart,
+  ): void {
+    if (this.beforeReplay !== undefined) return;
+    switch (part.type) {
+      case 'text':
+        this.onTextDelta('assistant_message', turnNumber, block, part.text);
+        return;
+      case 'think':
+        if (part.hidden === true) return;
+        this.onTextDelta('reasoning', turnNumber, block, part.think);
+        return;
+      case 'function': {
+        const key = stepKey(turnNumber, step);
+        const ids = this.streamToolIds.get(key) ?? new Map<number | string | undefined, string>();
+        ids.set(part._streamIndex, part.id);
+        this.streamToolIds.set(key, ids);
+        this.onToolCallDelta(turnNumber, part.id, part.name, part.arguments ?? undefined);
+        return;
+      }
+      case 'tool_call_part': {
+        const toolCallId = this.streamToolIds.get(stepKey(turnNumber, step))?.get(part.index);
+        if (toolCallId === undefined) return;
+        this.onToolCallDelta(turnNumber, toolCallId, undefined, part.argumentsPart ?? undefined);
+        return;
+      }
+      case 'image_url':
+      case 'audio_url':
+      case 'video_url':
+        return;
+    }
+  }
+
+  private onLlmRetry(event: Extract<LoopEmitted, { type: 'llm.retry' }>): void {
+    const { turnId, step } = event;
+    this.streamToolIds.delete(stepKey(turnId, step));
+    if (this.beforeReplay !== undefined || !this.started) return;
+    this.flushPending();
+    const target = this.liveTarget(turnId);
+    if (target?.stepIndex === step) {
+      const stepId = target.stepId;
+      this.dropLive((entry) => entry.stepId === stepId);
+    }
+    if (event.reason === 'recovery') return;
+    const fields = retryErrorFields(event.error);
+    const withRetry = withConversationRetry(this.state, turnId, retryStateOf({
+      attempt: event.failedAttempt,
+      nextAttempt: event.nextAttempt,
+      maxAttempts: event.maxAttempts,
+      delayMs: event.delayMs,
+      errorName: fields.errorName,
+      errorMessage: fields.errorMessage,
+      statusCode: fields.statusCode,
+    }));
+    if (withRetry === this.state) return;
+    this.commit(withRetry);
   }
 
   private onTextDelta(
@@ -433,25 +552,25 @@ export class ConversationFeed implements IDisposable {
     this.emit({ type: 'item.started', turn_id: target.turn.turn_id, item });
   }
 
-  private onToolProgress(toolCallId: string, update: ToolUpdate): void {
+  private onToolUpdated(event: ToolUpdated): void {
     if (this.beforeReplay !== undefined) return;
     this.flushPending();
-    const target = this.runningTool(toolCallId);
+    const target = this.runningTool(event.toolCallId);
     if (target === undefined) return;
-    const fields = this.tools.get(toolCallId)?.fields ?? {};
-    if ((update.kind === 'stdout' || update.kind === 'stderr') && update.replace !== true) {
-      const text = update.text ?? '';
-      if (text.length === 0) return;
-      this.tools.set(toolCallId, { turnId: target.turn.turn_id, fields: { ...fields, output: (fields.output ?? '') + text } });
-      this.emit({ type: 'item.delta', turn_id: target.turn.turn_id, item_id: toolCallId, field: 'output', delta: text });
-      return;
-    }
-    const next: LiveToolFields = update.kind === 'stdout' || update.kind === 'stderr'
-      ? { ...fields, output: update.text ?? '' }
-      : { ...fields, progress: nextProgress(fields.progress, update) };
+    const current = this.tools.get(event.toolCallId);
+    const outputOffset = current?.outputOffset ?? 0;
     const before = this.withLiveFields(target.item);
-    this.tools.set(toolCallId, { turnId: target.turn.turn_id, fields: next });
+    const fields: LiveToolFields = { output: current?.fields.output, fields: event.fields };
+    this.tools.set(event.toolCallId, { turnId: target.turn.turn_id, fields, outputOffset });
     this.emitItemChange(target.turn.turn_id, before, this.withLiveFields(target.item));
+    if (event.output === undefined || event.output.offset !== outputOffset || event.output.text.length === 0) return;
+    const text = event.output.text;
+    this.tools.set(event.toolCallId, {
+      turnId: target.turn.turn_id,
+      fields: { ...fields, output: (fields.output ?? '') + text },
+      outputOffset: outputOffset + Buffer.byteLength(text),
+    });
+    this.emit({ type: 'item.delta', turn_id: target.turn.turn_id, item_id: event.toolCallId, field: 'output', delta: text });
   }
 
   private notify(notice: Notice): void {
@@ -536,6 +655,10 @@ export class ConversationFeed implements IDisposable {
   }
 }
 
+function stepKey(turnId: number, step: number): string {
+  return `${turnId}:${step}`;
+}
+
 function opensWithUserInput(turn: ConversationTurn): boolean {
   const opener = turn.items.find((item) => item.type === 'user_message' && item.placement === 'opener');
   return turn.kind === 'agent' && opener?.type === 'user_message' && UNDOABLE_ORIGINS.has(opener.origin.kind);
@@ -580,17 +703,6 @@ function withLoadedUrls(item: ConversationItem, loaded: ReadonlyMap<string, stri
 
 function turnBytes(turn: ConversationTurn): number {
   return Buffer.byteLength(JSON.stringify(turn)) + 1;
-}
-
-function nextProgress(progress: ToolCallItem['progress'], update: ToolUpdate): NonNullable<ToolCallItem['progress']> {
-  switch (update.kind) {
-    case 'progress':
-      return { ...progress, percent: update.percent ?? progress?.percent, status: update.text ?? progress?.status };
-    case 'status':
-      return { ...progress, status: update.text ?? progress?.status };
-    default:
-      return { ...progress, custom_kind: update.customKind, custom_data: update.customData };
-  }
 }
 
 function changedFields<T extends object>(before: T, after: T): Partial<T> {

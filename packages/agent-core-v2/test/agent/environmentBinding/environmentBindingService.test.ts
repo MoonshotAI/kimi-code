@@ -2,10 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ISessionEventBus } from '#/app/event/eventBus';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import '#/agent/contextMemory/conversationTime';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { AgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { AgentEnvironmentBindingService, PROJECT_CONTEXT_REMINDER_VARIANT } from '#/agent/environmentBinding/environmentBindingService';
+import { AgentEnvironmentService, type IAgentEnvironmentOverlay } from '#/agent/environmentBinding/agentEnvironment';
+import {
+  AgentEnvironmentBindingService,
+  MISSING_WORKDIR_REMINDER_VARIANT,
+  PROJECT_CONTEXT_REMINDER_VARIANT,
+} from '#/agent/environmentBinding/environmentBindingService';
+import type { ContextInjectionProvider } from '#/features/reminder/types';
+import { HostFsError } from '#/os/interface/hostFsErrors';
 import { environmentBindingKey, EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -80,9 +85,20 @@ function stubScopeContext(agentId: string) {
   };
 }
 
-function stubReminder(reminders: { content: string; variant: string }[]): IAgentReminderService {
+function stubReminder(
+  reminders: { content: string; variant: string }[],
+  providers?: Map<string, ContextInjectionProvider>,
+): IAgentReminderService {
   return {
     _serviceBrand: undefined,
+    register: (variant: string, provider: ContextInjectionProvider) => {
+      providers?.set(variant, provider);
+      return {
+        dispose: () => {
+          providers?.delete(variant);
+        },
+      };
+    },
     notify: (content: string, notification: { variant: string }) => {
       reminders.push({ content, variant: notification.variant });
     },
@@ -119,10 +135,6 @@ function environment(
   return fakeEnvironment(environmentId, generation, { status, capabilities, host });
 }
 
-interface RestoreHook {
-  (ctx: unknown, next: () => Promise<void>): Promise<void>;
-}
-
 function setup(options: {
   agentId?: string;
   sessionCwd?: string;
@@ -143,20 +155,16 @@ function setup(options: {
     cwd: options.sessionCwd ?? '/workspace',
   });
   const dispatched: EnvironmentSetBinding[] = [];
-  const restoreHooks = new Map<string, RestoreHook>();
+  const restoreTasks = new Map<string, () => void | Promise<void>>();
   const dispatcher = {
     _serviceBrand: undefined,
     dispatch: (event: EnvironmentSetBinding) => {
       dispatched.push(event);
       return Promise.resolve();
     },
-    hooks: {
-      onDidRestore: {
-        register: (id: string, hook: RestoreHook) => {
-          restoreHooks.set(id, hook);
-          return { dispose: () => {} };
-        },
-      },
+    afterRestore: (id: string, task: () => void | Promise<void>) => {
+      restoreTasks.set(id, task);
+      return { dispose: () => {} };
     },
   } as unknown as IEventDispatcher;
   const workDirWrites: string[] = [];
@@ -179,7 +187,8 @@ function setup(options: {
     for (const handler of busHandlers.get(type) ?? []) handler(event);
   };
   const reminders: { content: string; variant: string }[] = [];
-  const reminder = stubReminder(reminders);
+  const reminderProviders = new Map<string, ContextInjectionProvider>();
+  const reminder = stubReminder(reminders, reminderProviders);
   const sessionState = new SessionStateService();
   sessionState.contributeState(workspaceContextWorkDirKey);
   sessionState.contributeState(workspaceContextAdditionalDirsKey);
@@ -209,7 +218,10 @@ function setup(options: {
     );
     return {
       binding: agentBinding,
-      agentEnvironment: new AgentEnvironmentService(agentScopeContext, agentBinding, registry as unknown as IEnvironmentService, eventBus, session, workspaceInfo),
+      agentEnvironment: new AgentEnvironmentService(agentScopeContext, agentBinding, registry as unknown as IEnvironmentService, eventBus, session, workspaceInfo, {
+        _serviceBrand: undefined,
+        decorate: (lease) => lease,
+      } satisfies IAgentEnvironmentOverlay),
       state: agentState,
     };
   };
@@ -224,12 +236,13 @@ function setup(options: {
     remote,
     localRegistration,
     dispatched,
-    restoreHooks,
+    restoreTasks,
     workDirWrites,
     publishBus,
     published,
     sessionState,
     reminders,
+    reminderProviders,
     makeAgent,
     agentEnvironment: main.agentEnvironment,
   };
@@ -240,7 +253,7 @@ describe('AgentEnvironmentBindingService', () => {
     const restored = setup({ seedBinding: { environmentId: 'acp:example', cwd } });
     restored.registry.register(environment('acp:example', 'acp-one', 'ready', ['process'], { ...LOCAL_HOST, pathClass: 'win32' }));
     restored.state.set(environmentBindingKey, { environmentId: 'acp:example', cwd });
-    await restored.restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restored.restoreTasks.get('agent-environment-binding')?.();
     expect(restored.binding.current).toEqual({ environmentId: 'acp:example', cwd });
     expect(restored.workDirWrites).toEqual([cwd]);
     restored.agentEnvironment.acquire().dispose();
@@ -296,7 +309,7 @@ describe('AgentEnvironmentBindingService', () => {
   });
 
   it('pushes the effective workDir to the session context for the main agent', async () => {
-    const { binding, workDirWrites, restoreHooks } = setup();
+    const { binding, workDirWrites, restoreTasks } = setup();
 
     binding.bind('remote', '/remote/work');
     expect(workDirWrites).toEqual(['/remote/work']);
@@ -305,7 +318,7 @@ describe('AgentEnvironmentBindingService', () => {
     expect(workDirWrites).toEqual(['/remote/work', '/workspace']);
 
     workDirWrites.length = 0;
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
     expect(workDirWrites).toEqual(['/workspace']);
   });
 
@@ -318,29 +331,29 @@ describe('AgentEnvironmentBindingService', () => {
 
 describe('AgentEnvironmentBindingService environment reminder', () => {
   it('emits no reminder for a local create-seed on a fresh session restore', async () => {
-    const { restoreHooks, reminders } = setup();
+    const { restoreTasks, reminders } = setup();
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(0);
   });
 
   it('emits the seed binding environment for a remote create-seed on a fresh session restore', async () => {
-    const { restoreHooks, reminders } = setup({
+    const { restoreTasks, reminders } = setup({
       seedBinding: { environmentId: 'remote', cwd: '/remote/work' },
     });
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(1);
     expect(reminders[0]!.content).toBe(reminderText('remote', REMOTE_HOST, '/remote/work'));
   });
 
   it('emits no reminder when the binding is restored from a replayed op', async () => {
-    const { state, restoreHooks, reminders } = setup();
+    const { state, restoreTasks, reminders } = setup();
     state.set(environmentBindingKey, { environmentId: 'remote', cwd: '/remote/work' });
 
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     expect(reminders).toHaveLength(0);
   });
@@ -409,6 +422,120 @@ describe('AgentEnvironmentBindingService project context reminder', () => {
         '- /remote/work/sub/AGENTS.md\n' +
         'Read them before making changes in this working directory.',
     );
+  });
+});
+
+describe('AgentEnvironmentBindingService missing workdir reminder', () => {
+  async function setupLocalFs(directories: readonly string[]) {
+    const ctx = setup({ sessionCwd: '/workspace/gone' });
+    const fs = {
+      stat: vi.fn(async (path: string): Promise<HostFileStat> => {
+        if (directories.includes(path)) return { isFile: false, isDirectory: true, size: 0 };
+        throw new HostFsError('os.fs.not_found', `missing: ${path}`);
+      }),
+    } as unknown as IHostFileSystem;
+    await ctx.localRegistration.remove();
+    ctx.registry.register(probingEnvironment('local', LOCAL_HOST, fs));
+    return { ...ctx, fs };
+  }
+
+  function injectionContext(overrides: { isNewTurn?: boolean; lastDisclosure?: { readonly missingCwd?: string } } = {}) {
+    return {
+      injectedPositions: [] as readonly number[],
+      lastInjectedAt: null,
+      isNewTurn: overrides.isNewTurn ?? true,
+      lastDisclosure: overrides.lastDisclosure,
+    };
+  }
+
+  it('notifies once on a new turn when the local working directory is missing', async () => {
+    const { reminderProviders } = await setupLocalFs([]);
+    const provider = reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT);
+    expect(provider).toBeDefined();
+
+    const first = await provider!(injectionContext());
+    expect(first).toEqual({
+      content: 'The working directory `/workspace/gone` no longer exists.',
+      disclosure: { missingCwd: '/workspace/gone' },
+    });
+
+    const repeat = await provider!(injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone' } }));
+    expect(repeat).toBeUndefined();
+
+    const midTurn = await provider!(injectionContext({ isNewTurn: false }));
+    expect(midTurn).toBeUndefined();
+  });
+
+  it('re-arms the missing-workdir reminder after the directory reappears and is deleted again', async () => {
+    const dirs: string[] = [];
+    const { reminderProviders } = await setupLocalFs(dirs);
+    const provider = reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT)!;
+
+    const firstMissing = await provider(injectionContext());
+    expect(firstMissing).toEqual({
+      content: 'The working directory `/workspace/gone` no longer exists.',
+      disclosure: { missingCwd: '/workspace/gone' },
+    });
+
+    dirs.push('/workspace/gone');
+    const recovered = await provider(injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone' } }));
+    expect(recovered).toEqual({
+      content: 'The working directory `/workspace/gone` is available again.',
+      disclosure: {},
+    });
+
+    dirs.length = 0;
+    const secondMissing = await provider(injectionContext({ lastDisclosure: {} }));
+    expect(secondMissing).toEqual({
+      content: 'The working directory `/workspace/gone` no longer exists.',
+      disclosure: { missingCwd: '/workspace/gone' },
+    });
+  });
+
+  it('matches a missing directory an earlier version recorded in another spelling', async () => {
+    const dirs: string[] = [];
+    const { reminderProviders } = await setupLocalFs(dirs);
+    const provider = reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT)!;
+    const recordedEarlier = injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone/' } });
+
+    expect(await provider(recordedEarlier)).toBeUndefined();
+
+    dirs.push('/workspace/gone');
+    expect(await provider(recordedEarlier)).toEqual({
+      content: 'The working directory `/workspace/gone` is available again.',
+      disclosure: {},
+    });
+  });
+
+  it('does not report recovery when stat fails with an unexpected error', async () => {
+    const ctx = setup({ sessionCwd: '/workspace/gone' });
+    const fs = {
+      stat: vi.fn(async (): Promise<HostFileStat> => {
+        throw new HostFsError('os.fs.permission_denied', 'denied');
+      }),
+    } as unknown as IHostFileSystem;
+    await ctx.localRegistration.remove();
+    ctx.registry.register(probingEnvironment('local', LOCAL_HOST, fs));
+    const provider = ctx.reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT)!;
+
+    const result = await provider(injectionContext({ lastDisclosure: { missingCwd: '/workspace/gone' } }));
+    expect(result).toBeUndefined();
+  });
+
+  it('stays silent when the directory exists or the agent is bound to a remote environment', async () => {
+    const existing = await setupLocalFs(['/workspace/gone']);
+    const existingProvider = existing.reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT);
+    expect(await existingProvider!(injectionContext())).toBeUndefined();
+
+    const remote = await setupLocalFs([]);
+    remote.binding.bind('remote', '/remote/gone');
+    const remoteProvider = remote.reminderProviders.get(MISSING_WORKDIR_REMINDER_VARIANT);
+    expect(await remoteProvider!(injectionContext())).toBeUndefined();
+  });
+
+  it('does not register for non-main agents', () => {
+    const { reminderProviders } = setup({ agentId: 'subagent-1' });
+    expect(reminderProviders.has(MISSING_WORKDIR_REMINDER_VARIANT)).toBe(false);
   });
 });
 
@@ -512,10 +639,10 @@ describe('AgentEnvironmentService on-demand connect', () => {
   }
 
   it('connects a restored disconnected environment on the first acquireWhenReady and keeps serving the turn', async () => {
-    const { registry, state, restoreHooks, agentEnvironment, publishBus } = setup();
+    const { registry, state, restoreTasks, agentEnvironment, publishBus } = setup();
     const { calls } = connectSwappingEnvironment(registry, 'remote-x');
     state.set(environmentBindingKey, { environmentId: 'remote-x', cwd: '/remote/x' });
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
     publishBus('turn.started', { agentId: 'main' });
 
     expect(calls).toEqual([]);
@@ -532,10 +659,10 @@ describe('AgentEnvironmentService on-demand connect', () => {
   });
 
   it('propagates a failed on-demand connect and retries on the next call', async () => {
-    const { registry, state, restoreHooks, agentEnvironment } = setup();
+    const { registry, state, restoreTasks, agentEnvironment } = setup();
     const { calls } = connectSwappingEnvironment(registry, 'remote-x', { failFirst: true });
     state.set(environmentBindingKey, { environmentId: 'remote-x', cwd: '/remote/x' });
-    await restoreHooks.get('agent-environment-binding')?.(undefined, async () => {});
+    await restoreTasks.get('agent-environment-binding')?.();
 
     await expect(agentEnvironment.acquireWhenReady(['fs'])).rejects.toThrow('connect failed');
 

@@ -23,10 +23,6 @@ export {
   TERMINAL_THEME_LIGHT,
 } from "#/tui/constant/terminal";
 
-export function hasTerminalThemeReport(data: string): boolean {
-  return data.includes(TERMINAL_THEME_DARK) || data.includes(TERMINAL_THEME_LIGHT);
-}
-
 export interface TerminalThemeInputState {
   osc11Buffer: string;
 }

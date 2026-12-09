@@ -3,15 +3,22 @@ import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
+import { Error2, ErrorCodes } from '#/errors';
 import { defineState } from '#/state/state';
 import { ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { buildSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { initialVisibility, parseClientKind, parseVisibility, type VisibilityClientKind } from '#/app/clientKind/clientKind';
+import { IProjectService } from '#/app/project/project';
+import { sessionIndexLine } from '#/app/project/projectAlias';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
-import { ISessionWorkspaceInfo } from '#/session/workspaceInfo/workspaceInfo';
-import { resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
+import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
+import { normalizeSessionDirs, resolveEffectiveWorkspaceRoots } from '#/session/workspaceContext/workspaceRoots';
 import { LOCAL_ENVIRONMENT_ID, type EnvironmentBinding } from '#/environment/environment';
 
 import {
@@ -23,6 +30,7 @@ import {
   type SessionMetaPatch,
   type SessionTitleKind,
 } from './sessionMetadata';
+import type { SessionSnapshot } from '#/session/sessionSnapshot/sessionSnapshot';
 import { isUntitled } from './promptMetadata';
 
 const META_KEY = 'state.json';
@@ -31,6 +39,16 @@ const pendingWrites = new Set<Promise<void>>();
 
 export async function drainSessionMetadataWrites(): Promise<void> {
   await Promise.all(pendingWrites);
+}
+
+function trackPendingWrite(write: Promise<unknown>): Promise<void> {
+  const tracked = write.then(
+    () => undefined,
+    () => undefined,
+  );
+  pendingWrites.add(tracked);
+  void tracked.finally(() => pendingWrites.delete(tracked));
+  return tracked;
 }
 
 export const sessionMetadataDataKey = defineState<SessionMeta | undefined>(
@@ -59,7 +77,11 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     @ILogService private readonly log: ILogService,
     @ISessionIndexMirror private readonly mirror: ISessionIndexMirror,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
-    @ISessionWorkspaceInfo private readonly workspaceInfo: ISessionWorkspaceInfo,
+    @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
+    @IProjectService private readonly projects: IProjectService,
+    @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
   ) {
     super();
     this._register({
@@ -74,13 +96,14 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     );
     this.states.contributeState(sessionMetadataDataKey);
     this._register(
-      this.workspaceInfo.onDidChange(() => {
+      this.projectInfo.onDidChange(() => {
         if (this.states.get(sessionMetadataDataKey) !== undefined) this.mirrorToReadModel();
       }),
     );
     this.scope = ctx.metaScope;
     this.onDidChangeMetadata = this._onDidChangeMetadata.event;
     this.ready = this.load();
+    void trackPendingWrite(this.ready);
   }
 
   private get data(): SessionMeta {
@@ -102,7 +125,10 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   ): Promise<void> {
     return this.enqueueUpdate(async () => {
       if (!(await this.prepareWrite())) return;
-      await this.applyUpdate(patch, opts);
+      const { snapshot: _ignored, ...safePatch } = patch as SessionMetaPatch & {
+        readonly snapshot?: unknown;
+      };
+      await this.applyUpdate(safePatch, opts);
     });
   }
 
@@ -120,15 +146,22 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     return !this.disposed;
   }
 
+  async updateSnapshot(snapshot: SessionSnapshot): Promise<void> {
+    return this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      await this.applyUpdate({ snapshot }, { touchUpdatedAt: false });
+    });
+  }
+
   private async applyUpdate(
-    patch: SessionMetaPatch,
+    patch: SessionMetaPatch & { readonly snapshot?: SessionSnapshot },
     opts?: { readonly touchUpdatedAt?: boolean },
   ): Promise<boolean> {
     const lease = this.sessionLocks.lease(this.ctx.sessionId);
     try {
       const updatedAt =
         patch.updatedAt ?? (opts?.touchUpdatedAt === false ? this.data.updatedAt : Date.now());
-      this.data = { ...this.data, ...patch, updatedAt };
+      this.data = normalizeSessionDirs({ ...this.data, ...patch, updatedAt });
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
       if (this.disposed) return false;
       this.mirrorToReadModel();
@@ -142,7 +175,15 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   }
 
   async setTitle(title: string): Promise<void> {
-    await this.update({ title, titleKind: 'custom' }, { touchUpdatedAt: false });
+    await this.enqueueUpdate(async () => {
+      if (!(await this.prepareWrite())) return;
+      const renamed = title.trim().length > 0 && title !== this.data.title;
+      const applied = await this.applyUpdate(
+        { title, titleKind: 'custom' },
+        { touchUpdatedAt: false },
+      );
+      if (applied && renamed) this.telemetry.track2('session_renamed');
+    });
   }
 
   async setGeneratedTitleIfUncustomized(
@@ -164,6 +205,46 @@ export class SessionMetadata extends Service implements ISessionMetadata {
         ? { lastPrompt, title, titleKind: 'replaceable' }
         : { lastPrompt };
       return (await this.applyUpdate(patch)) && applyTitle;
+    });
+  }
+
+  async addVisibleClients(clientKinds: readonly VisibilityClientKind[]): Promise<readonly VisibilityClientKind[] | undefined> {
+    return this.enqueueUpdate(async () => {
+      if (clientKinds.length === 0) return undefined;
+      if (!(await this.prepareWrite())) return undefined;
+      await this.projects.addVisibleClients(this.ctx.workspaceId, clientKinds);
+      const current = this.data.visibility;
+      if (current === undefined) return undefined;
+      const merged = [...new Set([...current, ...clientKinds])];
+      if (merged.length === current.length) return undefined;
+      const lease = this.sessionLocks.lease(this.ctx.sessionId);
+      try {
+        this.data = { ...this.data, visibility: merged };
+        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+        if (this.disposed) return undefined;
+        this.mirrorToReadModel();
+        const workDir = this.data.cwd ?? this.ctx.cwd;
+        const projectRoot = (await this.projects.get(this.ctx.workspaceId))?.root ?? workDir;
+        this.appendLogStore.append(
+          '',
+          'session_index.jsonl',
+          sessionIndexLine(
+            {
+              sessionId: this.ctx.sessionId,
+              sessionDir: this.ctx.sessionDir,
+              workDir,
+              clientKind: this.data.clientKind,
+              visibility: merged,
+            },
+            projectRoot,
+          ),
+        );
+        await this.appendLogStore.flush();
+        this._onDidChangeMetadata.fire({ changed: ['visibility'] });
+        return merged;
+      } finally {
+        lease.release();
+      }
     });
   }
 
@@ -194,15 +275,28 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     });
   }
 
+  async unregisterAgent(agentId: string): Promise<void> {
+    return this.enqueueUpdate(async () => {
+      await this.ready;
+      if (this.disposed) {
+        throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} metadata is disposed`);
+      }
+      if (this.data.agents?.[agentId] === undefined) return;
+      if (!(await this.prepareWrite())) {
+        throw new Error2(ErrorCodes.SESSION_STALE, `session ${this.ctx.sessionId} metadata is disposed`);
+      }
+      if (this.data.agents?.[agentId] === undefined) return;
+      const { [agentId]: _removed, ...rest } = this.data.agents;
+      await this.applyUpdate(
+        { agents: Object.keys(rest).length === 0 ? undefined : rest },
+        { touchUpdatedAt: false },
+      );
+    });
+  }
+
   private enqueueUpdate<T>(work: () => Promise<T>): Promise<T> {
     const run = this.updateQueue.then(work, work);
-    const tracked: Promise<void> = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.updateQueue = tracked;
-    pendingWrites.add(tracked);
-    void tracked.finally(() => pendingWrites.delete(tracked));
+    this.updateQueue = trackPendingWrite(run);
     return run;
   }
 
@@ -214,7 +308,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       environmentId: this.data.environmentId ?? LOCAL_ENVIRONMENT_ID,
       cwd: this.data.environmentCwd,
     };
-    return resolveEffectiveWorkspaceRoots(this.ctx, binding, this.workspaceInfo).workDir;
+    return resolveEffectiveWorkspaceRoots(this.ctx, binding, this.projectInfo).workDir;
   }
 
   private mirrorToReadModel(): void {
@@ -234,6 +328,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
           archivedAt: this.data.archivedAt,
           custom: this.data.custom,
           lastTurnReason: this.data.lastTurnReason,
+          clientKind: this.data.clientKind,
+          visibility: this.data.visibility,
         }),
       );
     } catch (error) {
@@ -265,6 +361,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       return;
     }
     const now = Date.now();
+    const clientKind = this.ctx.clientKind ?? this.bootstrap.clientKind;
+    const visibility = initialVisibility(clientKind);
     this.data = {
       id: this.ctx.sessionId,
       version: SESSION_META_VERSION,
@@ -274,6 +372,8 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       archived: false,
       agents: {},
       custom: {},
+      clientKind,
+      visibility,
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
       await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
@@ -319,7 +419,7 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
       ? legacyWorkDir
       : undefined);
   const { title, titleKind } = normalizedTitle;
-  return {
+  return normalizeSessionDirs({
     ...clean,
     id: clean.version === SESSION_META_VERSION ? clean.id : sessionId,
     version: SESSION_META_VERSION,
@@ -329,7 +429,9 @@ export function normalizeSessionMeta(raw: SessionMeta, sessionId: string): Sessi
     createdAt: toEpochMs(legacyCreatedAt),
     updatedAt: toEpochMs(legacyUpdatedAt),
     archived: clean.archived === true,
-  };
+    clientKind: parseClientKind(clean.clientKind),
+    visibility: parseVisibility(clean.visibility),
+  });
 }
 
 type LegacySessionMeta = Omit<SessionMeta, 'createdAt' | 'updatedAt'> & {

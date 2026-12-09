@@ -4,7 +4,7 @@ import {
   WIRE_MIN_READER_VERSION,
   WIRE_PROTOCOL_VERSION,
   EVENT2_REGISTRY,
-  IAgentContextMemoryService,
+  IAgentLoopService,
   IAgentGoalService,
   type ContextMessage,
   type WireRecord,
@@ -12,7 +12,6 @@ import {
 import {
   InMemoryWireRecordPersistence,
   createTestAgent,
-  testAgent,
   type TestAgentContext,
 } from './harness';
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -28,9 +27,8 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { TokenCountingMeasured } from '#/agent/tokenCounting/tokenCountingOps';
-import { TurnStepInterrupted } from '#/agent/loop/turnEvents';
-import { TurnStepRetrying } from '#/agent/loop/turnEvents';
+import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Event2Class } from '#/app/event/event2';
@@ -63,6 +61,7 @@ const V1_RECORD_TYPES: ReadonlySet<string> = new Set([
   'usage.record',
   'context.append_message',
   'context.append_loop_event',
+  'context.spliced',
   'context.clear',
   'context.apply_compaction',
   'context.undo',
@@ -75,6 +74,7 @@ const V1_RECORD_TYPES: ReadonlySet<string> = new Set([
 ]);
 const V2_ONLY_RECORD_TYPES: ReadonlySet<string> = new Set([
   'tools.reset_active_tools',
+  'tools.settled',
   'profile.bind',
 ]);
 
@@ -89,6 +89,7 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'plan.revision',
   'file_history.tracked',
   'file_history.checkpoint',
+  'interruptionReminder.requested',
   'interruptionReminder.recorded',
   'plugin.session_start',
   'changeNotifier.snapshot',
@@ -146,7 +147,9 @@ describe('v1 wire vocabulary', () => {
   }
 
   it('every durable event type is a known (v1 or v2) record type', () => {
-    for (const type of EVENT2_REGISTRY.keys()) {
+    for (const cls of EVENT2_REGISTRY.values()) {
+      if (!cls.durable) continue;
+      const type = cls.type;
       expect(
         V1_RECORD_TYPES.has(type) ||
           V2_ONLY_RECORD_TYPES.has(type) ||
@@ -180,29 +183,40 @@ describe('v1 wire vocabulary', () => {
     ]);
   });
 
-  it('persists step retrying and interrupted records with full payloads and replays them safely', async () => {
+  it('keeps core loop retry and step-ended events live-only and replays safely', async () => {
     await dispatcher.restore();
     await dispatcher.dispatch(
-      new TurnStepRetrying({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        errorName: 'APIStatusError',
-        errorMessage: 'Overloaded',
-        statusCode: 429,
+        event: {
+          type: 'llm.retry',
+          turnId: 1,
+          step: 2,
+          reason: 'backoff',
+          error: {
+            kind: 'rate_limit',
+            message: 'Overloaded',
+            requestId: null,
+            retryAfterMs: null,
+            headers: null,
+            retryable: true,
+          },
+          failedAttempt: 1,
+          nextAttempt: 2,
+          maxAttempts: 10,
+          delayMs: 500,
+        },
       }),
     );
     await dispatcher.dispatch(
-      new TurnStepInterrupted({
+      new CoreLoopEvent({
         agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        reason: 'error',
-        message: 'boom',
+        event: {
+          type: 'step.ended',
+          turnId: 1,
+          step: 2,
+          outcome: { type: 'failed', error: new Error('boom') },
+        },
       }),
     );
     const records = await readRecords();
@@ -212,29 +226,6 @@ describe('v1 wire vocabulary', () => {
         protocol_version: WIRE_PROTOCOL_VERSION,
         min_protocol_version: WIRE_MIN_READER_VERSION,
         created_at: expect.any(Number),
-      },
-      {
-        type: 'turn.step.retrying',
-        agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        failedAttempt: 1,
-        nextAttempt: 2,
-        maxAttempts: 10,
-        delayMs: 500,
-        errorName: 'APIStatusError',
-        errorMessage: 'Overloaded',
-        statusCode: 429,
-        time: expect.any(Number),
-      },
-      {
-        type: 'turn.step.interrupted',
-        agentId: 'test-agent',
-        turnId: 1,
-        step: 2,
-        reason: 'error',
-        message: 'boom',
-        time: expect.any(Number),
       },
     ]);
 
@@ -299,7 +290,7 @@ describe('conversation-time checkpoint registration', () => {
     const violations: string[] = [];
     let entries = 0;
     const undoable = new Set(BUILTIN_REPLAYABLE_STATE_KEYS.filter(
-      (key) => key.replayable.undoable !== undefined,
+      (key) => key.replayable.undoable,
     ));
     for (const key of BUILTIN_REPLAYABLE_STATE_KEYS) {
       if (key.name === CONTEXT_OWNER_STATE) continue;
@@ -315,7 +306,7 @@ describe('conversation-time checkpoint registration', () => {
 });
 
 describe('AgentRecords persistence metadata', () => {
-  let context: IAgentContextMemoryService;
+  let context: IAgentLoopService;
   let tokenCounting: TestAgentContext['tokenCounting'];
   let ctx: TestAgentContext;
   let expectResumeMatches: boolean;
@@ -325,9 +316,13 @@ describe('AgentRecords persistence metadata', () => {
     expectResumeMatches = true;
     persistence = new RecordingInMemoryWireRecordPersistence();
     ctx = createTestAgent({ persistence, autoConfigure: false });
-    context = ctx.get(IAgentContextMemoryService);
-    tokenCounting = ctx.tokenCounting;
   });
+
+  async function restorePersisted(): Promise<void> {
+    await ctx.restorePersisted();
+    context = ctx.get(IAgentLoopService);
+    tokenCounting = ctx.tokenCounting;
+  }
 
   afterEach(async () => {
     try {
@@ -338,6 +333,14 @@ describe('AgentRecords persistence metadata', () => {
       await ctx.dispose();
     }
   });
+
+  async function restoreSeeded(): Promise<void> {
+    await ctx.dispose();
+    ctx = createTestAgent({ persistence, autoConfigure: false });
+    await ctx.restorePersisted();
+    context = ctx.get(IAgentLoopService);
+    tokenCounting = ctx.tokenCounting;
+  }
 
   it('heals an envelope-less stream on restore instead of rejecting it', async () => {
     persistence.records.push(
@@ -353,7 +356,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     expectResumeMatches = false;
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.records.map((record) => record.type)).toEqual([
       'metadata',
@@ -363,7 +366,7 @@ describe('AgentRecords persistence metadata', () => {
       type: 'metadata',
       protocol_version: WIRE_PROTOCOL_VERSION,
     });
-    expect(ctx.context.get()).toHaveLength(1);
+    expect(ctx.context.history()).toHaveLength(1);
   });
 
   it('restores existing metadata records without rewriting them', async () => {
@@ -384,7 +387,7 @@ describe('AgentRecords persistence metadata', () => {
       },
     );
 
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.rewrites).toEqual([]);
     expect(persistence.records.filter((record) => record.type === 'metadata')).toHaveLength(1);
@@ -403,8 +406,8 @@ describe('AgentRecords persistence metadata', () => {
     for await (const record of ctx.get(IAppendLogStore).read<WireRecord>('', AGENT_WIRE_RECORD_KEY)) {
       if (record.type === 'context.append_message') break;
     }
-    await ctx.restorePersisted();
-    expect(ctx.context.get()).toHaveLength(2);
+    await restoreSeeded();
+    expect(ctx.context.history()).toHaveLength(2);
   });
 
   it('rewrites migrated records to the current wire version after replay', async () => {
@@ -433,7 +436,7 @@ describe('AgentRecords persistence metadata', () => {
       } as unknown as WireRecord,
     );
 
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.rewrites).toHaveLength(1);
     expect(persistence.records[0]).toMatchObject({
@@ -509,8 +512,8 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'goal.update', status: 'blocked', reason: 'needs credentials', actor: 'model' },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
-    expect(context.get()).toHaveLength(0);
+    await restorePersisted();
+    expect(context.history()).toHaveLength(0);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'g1',
       objective: 'do work',
@@ -533,14 +536,16 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'forked', time: 2 },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(persistence.records.slice(0, 3).map((record) => record.type)).toEqual([
       'metadata',
       'goal.create',
       'forked',
     ]);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toBeNull();
-    const reminder = context.get().at(-1);
+    expect(context.history()).toHaveLength(1);
+    context.flushReminders();
+    const reminder = context.history().at(-1);
     expect(reminder?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
@@ -564,12 +569,14 @@ describe('AgentRecords persistence metadata', () => {
       },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'fork-goal',
       objective: 'fork work',
     });
-    expect(context.get().at(-1)?.origin).toEqual({
+    expect(context.history()).toHaveLength(1);
+    context.flushReminders();
+    expect(context.history().at(-1)?.origin).toEqual({
       kind: 'injection',
       variant: 'goal_fork_cleared',
     });
@@ -581,11 +588,12 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'forked', time: 2 },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
-    expect(context.get()).toHaveLength(0);
+    await restorePersisted();
+    expect(context.history()).toHaveLength(0);
   });
 
   it('keeps context size tracking live across runtime restore', async () => {
+    await ctx.open();
     await ctx.restore([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
       {
@@ -609,7 +617,9 @@ describe('AgentRecords persistence metadata', () => {
       },
     ]);
 
-    expect(context.get()).toHaveLength(1);
+    context = ctx.get(IAgentLoopService);
+    tokenCounting = ctx.tokenCounting;
+    expect(context.history()).toHaveLength(1);
     const restored = tokenCounting.get();
     expect(restored.measured).toBe(0);
     expect(restored.size).toBe(restored.estimated);

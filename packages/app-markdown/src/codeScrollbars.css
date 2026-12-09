@@ -1,0 +1,19 @@
+.md-code-scroll-host { position: relative; min-width: 0; }
+.md-code-scroll-viewport { scrollbar-width: none; }
+.md-code-scroll-viewport::-webkit-scrollbar { display: none; }
+.md-code-scrollbar { position: absolute; z-index: var(--markdown-z-scrollbar); touch-action: none; user-select: none; background: transparent; }
+.md-code-scrollbar[hidden] { display: none; }
+.md-code-scrollbar--horizontal { height: var(--markdown-code-scrollbar-size); }
+.md-code-scrollbar--vertical { right: var(--markdown-code-scrollbar-edge-gap); width: var(--markdown-code-scrollbar-size); }
+.md-code-scrollbar-thumb { display: block; position: absolute; border-radius: var(--markdown-code-scrollbar-size); background: var(--markdown-code-scrollbar-thumb); }
+.md-code-scrollbar--horizontal .md-code-scrollbar-thumb { bottom: 0; height: var(--markdown-code-scrollbar-idle-size); transition: height var(--markdown-code-scrollbar-transition-duration) ease-out, background-color var(--markdown-code-scrollbar-transition-duration) ease-out; }
+.md-code-scrollbar--horizontal:hover .md-code-scrollbar-thumb,
+.md-code-scrollbar--horizontal.is-dragging .md-code-scrollbar-thumb { height: 100%; }
+.md-code-scrollbar--vertical .md-code-scrollbar-thumb { right: 0; width: var(--markdown-code-scrollbar-idle-size); transition: width var(--markdown-code-scrollbar-transition-duration) ease-out, background-color var(--markdown-code-scrollbar-transition-duration) ease-out; }
+.md-code-scrollbar--vertical:hover .md-code-scrollbar-thumb,
+.md-code-scrollbar--vertical.is-dragging .md-code-scrollbar-thumb { width: 100%; }
+.md-code-scrollbar:hover .md-code-scrollbar-thumb,
+.md-code-scrollbar.is-dragging .md-code-scrollbar-thumb { background: var(--markdown-code-scrollbar-thumb-hover); }
+@media (prefers-reduced-motion: reduce) {
+  .md-code-scrollbar .md-code-scrollbar-thumb { transition: none; }
+}

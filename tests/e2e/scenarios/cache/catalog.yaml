@@ -1,0 +1,1367 @@
+entries:
+  - id: A1
+    operation: Restart the product and continue the conversation, after the workspace changed before the restart
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/restart-keeps-the-prefix.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+
+  - id: A2
+    operation: Start a new session, then go back to the earlier session and continue it
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/going-back-to-an-earlier-session-keeps-its-prefix.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/new-session-asks-again.spec.ts
+
+  - id: A3
+    operation: Compact the context by hand, then send the next message
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/conversation/compact-builds-the-next-turn-from-the-summary.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+
+  - id: A4
+    operation: The context grows past the compaction trigger in the middle of a turn
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/automatic-compaction-keeps-the-prefix.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+
+  - id: A5
+    operation: Withdraw the last prompt with /undo, then send another message
+    promise: breaks
+    break:
+      at: history
+      reason: the user withdrew the last prompt, so the history ends before it
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/undo-breaks-only-the-history.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/conversation/undo-puts-the-prompt-back.spec.ts
+
+  - id: A6
+    operation: Quit the product while a turn is running, open it again and continue
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/conversation/quit-during-turn-keeps-the-prompt.spec.ts
+
+  - id: A7
+    operation: The model service rejects a compaction request as too long, and the product retries it with a shorter history
+    promise: breaks
+    break:
+      at: history
+      reason: the compaction request was too long, so the product retries it without the oldest messages
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        case: auto-compacts over-window context by shrinking after the provider rejects the full history
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts
+        case: reduces the compacted prefix and retries when compaction receives plain 413
+
+  - id: A8
+    operation: A tool call ends without running, because a permission rule denies it or the user stops the turn before it starts, then the product restarts and the conversation goes on
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/config/permission-rules-from-the-config-file-apply.spec.ts
+      - kind: engine
+        test: packages/agent-core-v2/test/wire/resume.test.ts
+        case: carries every kind of tool result exactly as the live session sent it
+      - kind: engine
+        test: packages/agent-core-v2/test/wire/resume.test.ts
+        case: keeps a parallel batch in the order the model sent it when one of its calls is denied
+
+  - id: A9
+    operation: Restart the product or reload the session after tool calls of many kinds returned their results, then send the next message
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/tool-results-keep-the-prefix-across-a-restart-and-a-reload.spec.ts
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/projection.test.ts
+        case: is sent the same after the session is restored as it was live
+      - kind: engine
+        test: packages/agent-core-v2/test/wire/resume.test.ts
+        case: carries every kind of tool result exactly as the live session sent it
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: RestartCommand
+
+  - id: A10
+    operation: Fork the session with /fork, then go back to the source session and continue it
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/sessions/fork-and-source-continue-apart.spec.ts
+
+  - id: A11
+    operation: Fork the session with /fork, then continue in the forked session
+    promise: unknown
+    gap: The forked session sends the source's prefix under its own session id as the prompt cache key, so the ledger has nothing to compare its first request with, and the product keeps that new key on purpose. Find out on the real model service whether a request under a new prompt cache key reuses a prefix cached under another key.
+
+  - id: A12
+    operation: Clear the context with /clear or /reset in VS Code, then send the next message
+    promise: breaks
+    break:
+      at: history
+      reason: the user cleared the context, so the history starts again
+    coverage:
+      - kind: engine
+        test: packages/node-sdk/test/session-prompt-events.test.ts
+        case: starts the history again after clearContext and keeps the cleared history across turns and a resume
+
+  - id: B1
+    operation: Switch the permission mode between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/permission-mode-changes-keep-the-prefix-across-a-restart.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/permission-mode-changes-what-asks.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: switching to manual approvals
+
+  - id: B2
+    operation: Turn plan mode on or off between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/plan-mode-keeps-the-prefix.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: turning plan mode on
+
+  - id: B3
+    operation: Switch to another model with /model, then switch back
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/switching-to-another-model-and-back-keeps-the-prefix.spec.ts
+
+  - id: B4
+    operation: Change the thinking effort with /effort
+    promise: breaks
+    break:
+      at: header
+      reason: the user changed the thinking effort, which is part of the model settings
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/thinking-effort-change-breaks-only-the-model-settings.spec.ts
+
+  - id: B5
+    operation: Hold a whole conversation with every experimental feature on
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: every experimental feature on
+
+  - id: B6
+    operation: Turn swarm, tower or goal mode on between two turns
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: turning swarm mode on
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: turning tower mode on
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps the goal turn on the same prompt cache prefix
+
+  - id: B7
+    operation: Add a workspace directory with /add-dir between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/adding-a-workspace-directory-keeps-the-prefix.spec.ts
+
+  - id: B8
+    operation: Run /reload without changing the configuration
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/reload-keeps-the-prefix.spec.ts
+
+  - id: B9
+    operation: Turn an experimental feature on or off with /experiments in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: turning an experimental feature off and reloading the session
+
+  - id: B10
+    operation: Change the subagent model with /secondary-model between two turns
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder
+    gap: Only the main agent is covered. A subagent resumed after the switch keeps the model it was bound to, so its own requests should keep their prefix; the engine tests can show that once each subagent writes its own wire log in the test harness, because there a subagent's requests still carry the main agent's history.
+
+  - id: B11
+    operation: Change the Read limits, or disable or enable a tool, in the configuration in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a tool is disabled and enabled again in the configuration
+
+  - id: B12
+    operation: The model catalog refreshes and changes what the session's model supports, then the conversation goes on
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: 'issue 125: a model catalog refresh that gives the session model'
+    gap: Known bug (issue 125). When a refresh gives the session model image or video input, or on-demand tool loading, ReadMediaFile or select_tools joins the tool list one request later and breaks the prefix without telling the model. The two issue 125 tests declare the break until the product announces the tool in a reminder instead.
+
+  - id: C1
+    operation: An MCP server adds a tool in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/mcp-tool-change-keeps-the-tool-list.spec.ts
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/mcp-tool-change-with-on-demand-loading-keeps-the-prefix.spec.ts
+
+  - id: C2
+    operation: An MCP server drops the connection and the product connects again
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/mcp-reconnect-keeps-the-prefix.spec.ts
+
+  - id: C3
+    operation: Load a deferred tool with select_tools while on-demand tool loading is on
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: a deferred MCP server behind progressive tool loading
+
+  - id: C4
+    operation: Use a skill or a slash command between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/skill-keeps-the-prefix.spec.ts
+
+  - id: C5
+    operation: Turn the Desktop built-in browser control off and on again
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/turning-the-browser-control-off-and-on-keeps-the-prefix.spec.ts
+
+  - id: C6
+    operation: An ACP editor passes MCP servers in session/new or session/load
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/editor-mcp-server-on-session-load-keeps-the-prefix.spec.ts
+
+  - id: C7
+    operation: Enable a plugin with /plugins in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: enabling a plugin
+    gap: An E2E scenario needs a way to install a plugin into the scenario's home and a plugins action.
+
+  - id: C8
+    operation: Send an image or a video with a prompt, or let the model read a media file, then continue the conversation
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/grammar.ts
+        case: prompt with an image
+    gap: No scenario sends media yet; it needs an attachment action. The engine's random sequences send images with prompts, across restarts too, but no test sends a video, lets the model read a media file, retries a failed upload or switches to a model without image input and back.
+
+  - id: C9
+    operation: A program that embeds the engine registers or removes its own tool in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/loop/dynamicActiveTools.verify.test.ts
+        case: keeps the tool list when a user tool is registered or removed between turns, and tells the model each time
+
+  - id: C10
+    operation: External hooks block a tool call, change what it returns or add context to a prompt, then the conversation goes on across a restart
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/integration/conversation/randomSequences/runner.ts
+        case: hookResults
+
+  - id: D1
+    operation: Approve, approve for the session, reject or reject with feedback, then continue
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/approve-for-session-skips-the-next-ask.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/reject-keeps-file.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/reject-with-feedback-tells-the-model.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/shell/reject-command.spec.ts
+
+  - id: D2
+    operation: Answer a question, answer it in your own words or dismiss it, then continue
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/question/chosen-option-reaches-the-model.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/question/other-answer-reaches-the-model.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/question/dismissed-question-tells-the-model.spec.ts
+
+  - id: D3
+    operation: Queue messages while a turn is running
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/queued-messages-run-in-order.spec.ts
+
+  - id: D4
+    operation: Steer a running turn while the model writes or a command runs
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/steer-reaches-the-running-turn.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/steer-twice-while-thinking.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: resends the interrupted request on the same prompt cache prefix
+
+  - id: D5
+    operation: Stop a turn, then send the next message
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/stopped-turns-keep-the-prefix-across-a-restart.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/stop-mid-turn.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/stop-running-command.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/approval/stop-while-waiting-drops-the-command.spec.ts
+
+  - id: D6
+    operation: The model service fails once after a finished turn, the product retries, and the conversation goes on
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/retry-after-a-finished-turn-keeps-the-prefix.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+
+  - id: D7
+    operation: A subagent runs, then the main agent continues
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/subagent-requests-extend-each-other.spec.ts
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps every main request and every request of a subagent on the prompt cache prefix through a retry, compaction, a restart, an automatic compaction and a subagent
+
+  - id: D8
+    operation: A background task finishes while the editor waits between prompts
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/turn/background-task-reply-reaches-acp-editor.spec.ts
+
+  - id: D9
+    operation: Ask a side question with /btw, then go back to the main conversation
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/side-question-keeps-the-prefix.spec.ts
+
+  - id: D10
+    operation: The model service rejects a request because of its message structure, and the product retries it with a strictly repaired history
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/agent/llmRequester/llmRequester.test.ts
+        case: keeps the prompt cache prefix when the model service rejects the message structure and the strict retry resends a well-formed history
+    gap: The test covers a history the strict repair leaves as it is. The repair changes a history only when it holds repeated tool call ids, two assistant messages in a row or a first message that is not the user's; the product rewrites repeated ids when they arrive and no known path writes the other two, so only a session written by an older version should reach it. No test builds such a history.
+
+  - id: E1
+    operation: Write or change AGENTS.md in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: writing AGENTS.md into the workspace
+    gap: The product notices the new file only once its file watch fires, which can come after the next request or be lost across a restart, so no scenario can show yet that the product took the file in before comparing prefixes. Add the E2E scenario once the product checks for changed instruction files before each request.
+
+  - id: E2
+    operation: Change and add workspace files outside the product between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/files-changed-outside-the-product-keep-the-prefix.spec.ts
+
+  - id: E3
+    operation: Switch the git branch in a terminal between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/git-branch-switch-keeps-the-prefix.spec.ts
+
+  - id: E4
+    operation: Trust a new folder, then hold a conversation across a restart
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/trusting-a-new-folder-keeps-the-prefix.spec.ts
+
+  - id: E5
+    operation: The local date changes in the middle of a session
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/date-change-keeps-the-prefix.spec.ts
+      - kind: engine
+        test: packages/agent-core-v2/test/features/dateChange/dateChangeInjection.test.ts
+
+  - id: E6
+    operation: Generate AGENTS.md with /init, then continue
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/init-keeps-the-prefix.spec.ts
+
+  - id: E7
+    operation: Move the session into a new git worktree between two turns
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/features/worktree/agent/workdirMove.test.ts
+      - kind: engine
+        test: packages/node-sdk/test/worktree-session-move.test.ts
+    gap: Needs a workspace.git setup and a worktree action on TUI.
+
+  - id: E8
+    operation: The organization's managed instructions change, then the session resumes
+    promise: breaks
+    break:
+      at: header
+      reason: managed instructions updated
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/app/managedPolicy/managedDelivery.test.ts
+        case: sends updated managed instructions on resume instead of the old snapshot
+
+  - id: E9
+    operation: Switch between a business and a personal workspace while a session is open, then continue it
+    promise: keeps
+    coverage:
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: rebuilds a byte-identical system prompt for an open session after the business workspace changes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: captures once per new session, including lazy sessions, and isolates existing sessions from refreshes
+      - kind: engine
+        test: packages/agent-core-v2/test/project/sessionLifecycle/businessSystemPromptSnapshot.test.ts
+        case: restores persisted snapshots across restart and freezes legacy sessions without one to null
+
+  - id: F1
+    operation: Two clients follow the same session
+    promise: keeps
+    coverage:
+      - kind: kap
+        test: tests/scenarios/prompt-cache.test.ts
+        case: keeps the next request on the same prompt cache prefix when a second client subscribes in the middle of the session
+
+  - id: F2
+    operation: Resize the window between two turns
+    promise: keeps
+    coverage:
+      - kind: implicit
+        test: tests/e2e/scenarios/layout/narrow-window-keeps-the-reply-whole.spec.ts
+
+  - id: F3
+    operation: Refresh the Web page between two turns
+    promise: keeps
+    coverage:
+      - kind: explicit
+        test: tests/e2e/scenarios/cache/page-refresh-keeps-the-prefix.spec.ts
+
+sources:
+  - kind: resolver
+    name: agent-media
+    affects: request
+    entries: [C8]
+
+  - kind: resolver
+    name: agent-media-tools
+    affects: request
+    entries: [B3, C8]
+
+  - kind: resolver
+    name: agent-request-metadata
+    affects: nothing
+    reason: Adds the X-Msh-Client-Metadata request header for attribution and leaves the body, which is what the provider caches, as it was.
+
+  - kind: resolver
+    name: managed-instructions
+    affects: request
+    entries: [E8]
+
+  - kind: resolver
+    name: structure
+    affects: request
+    entries: [A8, A9, D5, D10]
+
+  - kind: resolver
+    name: tool-select
+    affects: request
+    entries: [C3]
+
+  - kind: recovery
+    name: createStructureRecovery
+    affects: request
+    entries: [D10]
+
+  - kind: recovery
+    name: credentialRecovery
+    affects: nothing
+    reason: Refreshes the credentials before the next attempt and sends the same request again.
+
+  - kind: recovery
+    name: registerAgentMediaPolicy
+    affects: request
+    entries: [C8]
+
+  - kind: rebuild
+    name: initializeHistory
+    file: packages/agent-core-v2/src/session/agentLifecycle/agentLifecycleService.ts
+    affects: request
+    entries: [A10, A11]
+
+  - kind: rebuild
+    name: replaceHistory clear
+    file: packages/node-sdk/src/sdk-rpc-client-v2.ts
+    affects: request
+    entries: [A12]
+
+  - kind: rebuild
+    name: replaceHistory compaction
+    file: packages/agent-core-v2/src/agent/fullCompaction/fullCompactionService.ts
+    affects: request
+    entries: [A3, A4, A7]
+
+  - kind: rebuild
+    name: replaceHistory fork
+    file: packages/agent-core-v2/src/agent/loop/loopService.ts
+    affects: request
+    entries: [A10, A11]
+
+  - kind: rebuild
+    name: restoreLoopJournal
+    file: packages/agent-core-v2/src/agent/loop/journal.ts
+    affects: request
+    entries: [A1, A6, A9]
+
+  - kind: record
+    name: changeNotifier.snapshot
+    affects: request
+    entries: [A1, B7, C4, E1]
+
+  - kind: record
+    name: config.update
+    affects: request
+    entries: [A1, B3, B4]
+
+  - kind: record
+    name: context.append_loop_event
+    affects: request
+    entries: [A8, A9, D4, D5]
+
+  - kind: record
+    name: context.append_message
+    affects: request
+    entries: [A1, A6, A9]
+
+  - kind: record
+    name: context.apply_compaction
+    affects: request
+    entries: [A3, A4]
+
+  - kind: record
+    name: context.clear
+    affects: request
+    entries: [A12]
+
+  - kind: record
+    name: context.undo
+    affects: request
+    entries: [A5]
+
+  - kind: record
+    name: cron.add
+    affects: nothing
+    reason: Keeps the cron schedule; a job that fires sends a new message at the end of the history and changes nothing earlier requests sent.
+
+  - kind: record
+    name: cron.cursor
+    affects: nothing
+    reason: Keeps the cron schedule; a job that fires sends a new message at the end of the history and changes nothing earlier requests sent.
+
+  - kind: record
+    name: cron.delete
+    affects: nothing
+    reason: Keeps the cron schedule; a job that fires sends a new message at the end of the history and changes nothing earlier requests sent.
+
+  - kind: record
+    name: environment.set_binding
+    affects: request
+    entries: [E7]
+
+  - kind: record
+    name: file_history.checkpoint
+    affects: nothing
+    reason: Keeps file contents so the product can restore files; nothing from it is sent to the model service.
+
+  - kind: record
+    name: file_history.tracked
+    affects: nothing
+    reason: Keeps file contents so the product can restore files; nothing from it is sent to the model service.
+
+  - kind: record
+    name: forked
+    affects: nothing
+    reason: Marks where a forked agent starts, for replay and clients; the forked history itself is built by initializeHistory and recorded by the context records.
+
+  - kind: record
+    name: full_compaction.begin
+    affects: nothing
+    reason: Tracks whether a compaction is running; after a restore the product cancels a compaction left running, and the history a compaction leaves is recorded by context.apply_compaction.
+
+  - kind: record
+    name: full_compaction.cancel
+    affects: nothing
+    reason: Tracks whether a compaction is running; after a restore the product cancels a compaction left running, and the history a compaction leaves is recorded by context.apply_compaction.
+
+  - kind: record
+    name: full_compaction.complete
+    affects: nothing
+    reason: Tracks whether a compaction is running; after a restore the product cancels a compaction left running, and the history a compaction leaves is recorded by context.apply_compaction.
+
+  - kind: record
+    name: goal.clear
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: goal.create
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: goal.update
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: interaction.request
+    affects: nothing
+    reason: Keeps a pending approval or question for clients; the answer reaches the model only through the tool result that context.append_loop_event records.
+
+  - kind: record
+    name: interaction.resolved
+    affects: nothing
+    reason: Keeps a pending approval or question for clients; the answer reaches the model only through the tool result that context.append_loop_event records.
+
+  - kind: record
+    name: interruptionReminder.recorded
+    affects: request
+    entries: [D5]
+
+  - kind: record
+    name: interruptionReminder.requested
+    affects: request
+    entries: [D5]
+
+  - kind: record
+    name: llm.request
+    affects: nothing
+    reason: Request trace for observability; it describes a request after the product sent it and is never read to build one.
+
+  - kind: record
+    name: llm.tools_snapshot
+    affects: nothing
+    reason: Keeps the tool list of a traced request for observability; the tool list a request carries comes from tools.settled and the tool services.
+
+  - kind: record
+    name: mcp.server_failed
+    affects: nothing
+    reason: Remembers which MCP servers are failing so the failure is recorded once; the tool list comes from mcp.tools_discovered and the live connections.
+
+  - kind: record
+    name: mcp.server_failure_resolved
+    affects: nothing
+    reason: Remembers which MCP servers are failing so the failure is recorded once; the tool list comes from mcp.tools_discovered and the live connections.
+
+  - kind: record
+    name: mcp.tools_discovered
+    affects: request
+    entries: [C1, C2, C6]
+
+  - kind: record
+    name: permission.record_approval_result
+    affects: nothing
+    reason: Remembers approvals given for the session, which decide whether the product asks again; the model only sees the tool result.
+
+  - kind: record
+    name: permission.set_mode
+    affects: request
+    entries: [B1]
+
+  - kind: record
+    name: plan.revision
+    affects: request
+    entries: [B2]
+
+  - kind: record
+    name: plan_mode.cancel
+    affects: request
+    entries: [B2]
+
+  - kind: record
+    name: plan_mode.enter
+    affects: request
+    entries: [B2]
+
+  - kind: record
+    name: plan_mode.exit
+    affects: request
+    entries: [B2]
+
+  - kind: record
+    name: plugin.session_start
+    affects: request
+    entries: [C7]
+
+  - kind: record
+    name: profile.bind
+    affects: request
+    entries: [A1, B3]
+
+  - kind: record
+    name: prompt.aborted
+    affects: nothing
+    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
+
+  - kind: record
+    name: prompt.completed
+    affects: nothing
+    reason: Prompt lifecycle for clients and the prompt queue; what the model receives goes through the turn.* and context.* records.
+
+  - kind: record
+    name: prompt.steered
+    affects: nothing
+    reason: Takes a steered prompt off the queue; the steered message reaches the model through turn.steer and context.append_message.
+
+  - kind: record
+    name: subagent.cancelled
+    affects: nothing
+    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
+
+  - kind: record
+    name: subagent.completed
+    affects: nothing
+    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
+
+  - kind: record
+    name: subagent.failed
+    affects: nothing
+    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
+
+  - kind: record
+    name: subagent.spawned
+    affects: nothing
+    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
+
+  - kind: record
+    name: subagent.started
+    affects: nothing
+    reason: Mirrors a subagent's run into the parent's records for clients; the parent sees the subagent only through the Agent tool result, and the subagent rebuilds its own requests from its own records.
+
+  - kind: record
+    name: swarm_mode.enter
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: swarm_mode.exit
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: task.started
+    affects: request
+    entries: [D8]
+
+  - kind: record
+    name: task.terminated
+    affects: request
+    entries: [D8]
+
+  - kind: record
+    name: token_counting.measured
+    affects: request
+    entries: [A4]
+
+  - kind: record
+    name: token_counting.rebased
+    affects: request
+    entries: [A4]
+
+  - kind: record
+    name: token_counting.truncated
+    affects: request
+    entries: [A4]
+
+  - kind: record
+    name: token_counting.turn_recorded
+    affects: request
+    entries: [A4]
+
+  - kind: record
+    name: tool_select.initialized
+    affects: request
+    entries: [C3]
+
+  - kind: record
+    name: tool_select.tools_changed
+    affects: request
+    entries: [C3]
+
+  - kind: record
+    name: tools.register_user_tool
+    affects: request
+    entries: [C9]
+
+  - kind: record
+    name: tools.reset_active_tools
+    affects: request
+    entries: [D7]
+
+  - kind: record
+    name: tools.set_active_tools
+    affects: request
+    entries: [D7]
+
+  - kind: record
+    name: tools.settled
+    affects: request
+    entries: [A9, C1]
+
+  - kind: record
+    name: tools.unregister_user_tool
+    affects: request
+    entries: [C9]
+
+  - kind: record
+    name: tools.update_store
+    affects: request
+    entries: [A9]
+
+  - kind: record
+    name: tower_mode.enter
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: tower_mode.exit
+    affects: request
+    entries: [B6]
+
+  - kind: record
+    name: turn.cancel
+    affects: request
+    entries: [D5]
+
+  - kind: record
+    name: turn.ended
+    affects: request
+    entries: [A9, D5]
+
+  - kind: record
+    name: turn.prompt
+    affects: request
+    entries: [A5, A9]
+
+  - kind: record
+    name: turn.steer
+    affects: request
+    entries: [D4]
+
+  - kind: record
+    name: usage.record
+    affects: nothing
+    reason: Token usage for accounting and display.
+
+  - kind: command
+    name: add-dir
+    affects: request
+    entries: [B7]
+
+  - kind: command
+    name: afk
+    affects: request
+    entries: [B1]
+
+  - kind: command
+    name: auto
+    affects: request
+    entries: [B1]
+
+  - kind: command
+    name: btw
+    affects: request
+    entries: [D9]
+
+  - kind: command
+    name: clear
+    affects: request
+    entries: [A2, A12]
+
+  - kind: command
+    name: compact
+    affects: request
+    entries: [A3]
+
+  - kind: command
+    name: copy
+    affects: nothing
+    reason: Copies the last reply to the clipboard.
+
+  - kind: command
+    name: desktop
+    affects: request
+    entries: [F1]
+
+  - kind: command
+    name: editor
+    affects: nothing
+    reason: Opens an external editor to write the prompt; what it produces is sent as an ordinary prompt.
+
+  - kind: command
+    name: effort
+    affects: request
+    entries: [B4]
+
+  - kind: command
+    name: exit
+    affects: nothing
+    reason: Quits the product; what the next start sends is rebuilt by restoreLoopJournal.
+
+  - kind: command
+    name: export
+    affects: nothing
+    reason: Writes the conversation to a file.
+
+  - kind: command
+    name: export-debug-zip
+    affects: nothing
+    reason: Writes the session records to a file for debugging.
+
+  - kind: command
+    name: export-md
+    affects: nothing
+    reason: Writes the conversation to a Markdown file.
+
+  - kind: command
+    name: feedback
+    affects: nothing
+    reason: Sends feedback to the developers.
+
+  - kind: command
+    name: find
+    affects: nothing
+    reason: Searches the conversation in the client.
+
+  - kind: command
+    name: fork
+    affects: request
+    entries: [A10, A11]
+
+  - kind: command
+    name: goal
+    affects: request
+    entries: [B6]
+
+  - kind: command
+    name: help
+    affects: nothing
+    reason: Shows the command list.
+
+  - kind: command
+    name: import
+    affects: nothing
+    reason: Sends the content of a file as a prompt, at the end of the history.
+
+  - kind: command
+    name: import-sessions
+    affects: nothing
+    reason: Imports sessions from other tools as new sessions; the open conversation is untouched.
+
+  - kind: command
+    name: init
+    affects: request
+    entries: [E6]
+
+  - kind: command
+    name: lab
+    affects: request
+    entries: [B9]
+
+  - kind: command
+    name: login
+    affects: nothing
+    reason: Signs in; credentials travel in request headers, not in the body the provider caches.
+
+  - kind: command
+    name: logout
+    affects: nothing
+    reason: Signs out; the product sends nothing until the user signs in again.
+
+  - kind: command
+    name: mcp
+    affects: request
+    entries: [C1, C2]
+
+  - kind: command
+    name: model
+    affects: request
+    entries: [B3]
+
+  - kind: command
+    name: new
+    affects: request
+    entries: [A2]
+
+  - kind: command
+    name: permission
+    affects: request
+    entries: [B1]
+
+  - kind: command
+    name: plan
+    affects: request
+    entries: [B2]
+
+  - kind: command
+    name: plugins
+    affects: request
+    entries: [C7]
+
+  - kind: command
+    name: provider
+    affects: request
+    entries: [B3]
+
+  - kind: command
+    name: reload
+    affects: request
+    entries: [B8]
+
+  - kind: command
+    name: reload-tui
+    affects: nothing
+    reason: Reloads only the TUI preferences in tui.toml.
+
+  - kind: command
+    name: remote-control
+    affects: request
+    entries: [F1]
+
+  - kind: command
+    name: reset
+    affects: request
+    entries: [A12]
+
+  - kind: command
+    name: secondary-model
+    affects: request
+    entries: [D7, B10]
+
+  - kind: command
+    name: sessions
+    affects: request
+    entries: [A2]
+
+  - kind: command
+    name: settings
+    affects: request
+    entries: [B1, B3, B9, D3, D4]
+
+  - kind: command
+    name: status
+    affects: nothing
+    reason: Shows the session status.
+
+  - kind: command
+    name: swarm
+    affects: request
+    entries: [B6]
+
+  - kind: command
+    name: tasks
+    affects: nothing
+    reason: Lists background tasks.
+
+  - kind: command
+    name: theme
+    affects: nothing
+    reason: Changes the TUI colors.
+
+  - kind: command
+    name: title
+    affects: nothing
+    reason: Renames the session; the title is never sent to the model service.
+
+  - kind: command
+    name: tower
+    affects: request
+    entries: [B6]
+
+  - kind: command
+    name: undo
+    affects: request
+    entries: [A5]
+
+  - kind: command
+    name: usage
+    affects: nothing
+    reason: Shows token usage.
+
+  - kind: command
+    name: version
+    affects: nothing
+    reason: Shows the product version.
+
+  - kind: command
+    name: web
+    affects: request
+    entries: [F1]
+
+  - kind: command
+    name: workspace
+    affects: request
+    entries: [E9]
+
+  - kind: command
+    name: worktree
+    affects: request
+    entries: [E7]
+
+  - kind: command
+    name: yolo
+    affects: request
+    entries: [B1]
+
+  - kind: config
+    name: background
+    affects: nothing
+    reason: Background task timeouts and print-mode limits; none of it is part of a request.
+
+  - kind: config
+    name: builtinProductSkills
+    affects: request
+    entries: [C4]
+
+  - kind: config
+    name: cron
+    affects: nothing
+    reason: Debug and scheduling switches of the cron service; a job that fires sends a new message at the end of the history.
+
+  - kind: config
+    name: database
+    affects: nothing
+    reason: Settings of the local database and search index.
+
+  - kind: config
+    name: defaultPermissionMode
+    affects: request
+    entries: [B1]
+
+  - kind: config
+    name: defaultPlanMode
+    affects: request
+    entries: [B2]
+
+  - kind: config
+    name: environments
+    affects: request
+    entries: [E7]
+
+  - kind: config
+    name: experimental
+    affects: request
+    entries: [B5, B9]
+
+  - kind: config
+    name: extraAgentDirs
+    affects: request
+    entries: [D7]
+
+  - kind: config
+    name: extraSkillDirs
+    affects: request
+    entries: [C4]
+
+  - kind: config
+    name: hooks
+    affects: request
+    entries: [C10]
+
+  - kind: config
+    name: hosts
+    affects: nothing
+    reason: Host entries for remote connections; nothing from them is part of a request.
+
+  - kind: config
+    name: identity
+    affects: request
+    gap: The product name in the system prompt comes from the identity frozen when the app starts, so changing it in the middle of a session does not reach the request. After a restart the new name changes the system prompt and the next request breaks once at the header; only a KAP scenario can restart with a new name, and none does yet.
+
+  - kind: config
+    name: image
+    affects: request
+    entries: [C8]
+
+  - kind: config
+    name: loopControl
+    affects: request
+    entries: [A4]
+
+  - kind: config
+    name: mcp
+    affects: request
+    entries: [C1, C2, C3]
+
+  - kind: config
+    name: mergeAllAvailableSkills
+    affects: request
+    entries: [C4]
+
+  - kind: config
+    name: modelCatalog
+    affects: request
+    entries: [B3, B12]
+
+  - kind: config
+    name: models
+    affects: request
+    entries: [B3, B4, B12]
+
+  - kind: config
+    name: permission
+    affects: request
+    entries: [A8]
+
+  - kind: config
+    name: providers
+    affects: request
+    entries: [B3]
+
+  - kind: config
+    name: read
+    affects: request
+    entries: [B11]
+
+  - kind: config
+    name: secondaryModel
+    affects: request
+    entries: [D7, B10]
+
+  - kind: config
+    name: services
+    affects: nothing
+    reason: Endpoints and credentials of the sign-in services; they decide where to sign in and go in request headers.
+
+  - kind: config
+    name: subagent
+    affects: nothing
+    reason: How long a subagent may run; it limits the run, not what the subagent sends.
+
+  - kind: config
+    name: swarm
+    affects: nothing
+    reason: How long a swarm member may run; it limits the run, not what the member sends.
+
+  - kind: config
+    name: task
+    affects: nothing
+    reason: Background task timeouts and print-mode limits; none of it is part of a request.
+
+  - kind: config
+    name: thinking
+    affects: request
+    entries: [B4]
+
+  - kind: config
+    name: tokenCounting
+    affects: request
+    entries: [A4]
+
+  - kind: config
+    name: tools
+    affects: request
+    entries: [B11]
+
+  - kind: config
+    name: updateChannel
+    affects: nothing
+    reason: Which release channel the product updates from.
+
+  - kind: config
+    name: watch
+    affects: request
+    entries: [E1, E2]
+
+  - kind: config
+    name: workspace
+    affects: request
+    entries: [E4]

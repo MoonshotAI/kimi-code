@@ -1,10 +1,8 @@
-import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE } from '#/agent/mcp/tools/auth';
+import { MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE, createMcpAuthTool } from '#/agent/mcp/tools/auth';
 import { describe, expect, it } from 'vitest';
 
 import { AlreadyAuthorizedError, type BeginAuthorizationResult, type McpOAuthService } from '#/mcpCore/oauth/service';
-import { createMcpAuthTool } from '#/agent/mcp/tools/auth';
-import type { ToolUpdate } from '#/tool/toolContract';
-
+import { LegacyExecutableToolAdapter, ToolExecutor } from '#/tool/executor';
 import { executeTool } from '../../../mcpCore/stubs';
 
 function fakeOAuthService(
@@ -31,16 +29,21 @@ function runTool(opts: {
     reconnect: opts.reconnect,
     timeoutMs: 100,
   });
-  const signal = opts.signal ?? new AbortController().signal;
-  const updates: ToolUpdate[] = [];
-  const result = executeTool(tool, {
-    turnId: 0,
-    toolCallId: 'tc',
-    args: {},
-    signal,
-    onUpdate: (u) => updates.push(u),
+  const handler = new ToolExecutor([new LegacyExecutableToolAdapter(tool)]).execute(
+    { type: 'function', id: 'tc', name: tool.name, arguments: '{}' },
+    { origin: 'loop', turnId: 0 },
+  );
+  const snapshots: Array<Readonly<Record<string, unknown>>> = [];
+  handler.observe((event) => {
+    if (event.type === 'change') snapshots.push(event.snapshot.fields);
   });
-  return { result, updates, tool };
+  const result = handler.wait().then(() => {
+    const prepared = handler.snapshot().prepared;
+    if (prepared?.kind === 'execute' && prepared.result !== undefined) return prepared.result;
+    if (prepared?.kind === 'synthetic') return prepared.result;
+    throw new Error('missing legacy result');
+  });
+  return { result, snapshots, handler, tool };
 }
 
 describe('createMcpAuthTool', () => {
@@ -52,7 +55,7 @@ describe('createMcpAuthTool', () => {
       complete: async () => undefined,
       cancel: async () => undefined,
     }));
-    const { result, updates } = runTool({
+    const { result, snapshots, handler } = runTool({
       oauthService,
       reconnect: async () => {
         reconnectCalls += 1;
@@ -62,16 +65,17 @@ describe('createMcpAuthTool', () => {
     expect(final.isError).toBeUndefined();
     expect(final.output).toMatch(/authenticated successfully/);
     expect(reconnectCalls).toBe(1);
-    expect(updates.some((u) => u.text?.includes('https://example.com/authorize'))).toBe(true);
-    const authUpdate = updates.find(
-      (u) => u.kind === 'custom' && u.customKind === MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE,
-    );
-    expect(authUpdate?.customData).toMatchObject({
+    expect(snapshots.some((fields) => {
+      const status = fields['status'];
+      return typeof status === 'string' && status.includes('https://example.com/authorize');
+    })).toBe(true);
+    const authUpdate = handler.fields()[MCP_OAUTH_AUTHORIZATION_URL_TOOL_UPDATE];
+    expect(authUpdate).toMatchObject({
       waitId: 'auth-wait',
       serverName: 'notion',
       authorizationUrl: 'https://example.com/authorize?state=abc',
     });
-    const { expiresAt } = authUpdate?.customData as { expiresAt?: number };
+    const { expiresAt } = authUpdate as { expiresAt?: number };
     expect(expiresAt).toBeGreaterThan(Date.now());
     expect(expiresAt).toBeLessThanOrEqual(Date.now() + 15 * 60 * 1000);
   });
@@ -106,7 +110,7 @@ describe('createMcpAuthTool', () => {
     expect(final.output).toMatch(/DCR unsupported/);
   });
 
-  it('returns isError and surfaces the URL when complete rejects', async () => {
+  it('returns the error without saving the authorization URL when complete rejects', async () => {
     const oauthService = fakeOAuthService(async () => ({
       waitId: 'auth-wait',
       authorizationUrl: new URL('https://example.com/authorize?state=abc'),
@@ -122,7 +126,30 @@ describe('createMcpAuthTool', () => {
     const final = await result;
     expect(final.isError).toBe(true);
     expect(final.output).toMatch(/timed out/);
-    expect(final.output).toMatch(/https:\/\/example\.com\/authorize/);
+    expect(final.output).not.toContain('https://example.com/authorize');
+  });
+
+  it.each(['new grant', 'existing grant'] as const)('reports cancellation during reconnect (%s)', async (grant) => {
+    const controller = new AbortController();
+    const tool = createMcpAuthTool({
+      serverName: 'example',
+      serverUrl: 'https://example.com/mcp',
+      oauthService: fakeOAuthService(() => {
+        if (grant === 'existing grant') throw new AlreadyAuthorizedError('example');
+        return {
+          waitId: 'auth-wait',
+          authorizationUrl: new URL('https://example.com/authorize'),
+          complete: async () => undefined,
+          cancel: async () => undefined,
+        };
+      }),
+      reconnect: async (signal) => {
+        controller.abort();
+        signal?.throwIfAborted();
+      },
+    });
+    const result = executeTool(tool, { turnId: 0, toolCallId: 'tc', args: {}, signal: controller.signal });
+    await expect(result).resolves.toMatchObject({ isError: true, note: 'mcp.oauth.cancelled' });
   });
 
   it('returns isError when reconnect after success fails', async () => {
@@ -141,5 +168,6 @@ describe('createMcpAuthTool', () => {
     const final = await result;
     expect(final.isError).toBe(true);
     expect(final.output).toMatch(/reconnect failed/);
+    expect(final.note).toBe('mcp.oauth.reconnect_failed');
   });
 });

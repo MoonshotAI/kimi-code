@@ -3,34 +3,36 @@ import {
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
-  type Event2,
+  onCoreLoopEvent,
   type IAgentLifecycleService,
   type IAgentScopeHandle,
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
+import { Event } from '@moonshot-ai/agent-core-v2/_base/event';
 
 import type {
   AgentEventMessage,
   AgentFeedMessage,
+  AgentState,
+  ContextEventMessage,
+  ContextState,
   GoalEventMessage,
   GoalState,
   TodoEventMessage,
-  UsageEventMessage,
-  UsageState,
 } from '../../../protocol/ws-agent';
 import {
   optionalService,
   readAgentState,
+  readContextState,
   readGoalState,
   readTodoItems,
-  readUsageState,
 } from './agentState';
 
-export const USAGE_FRAME_INTERVAL_MS = 250;
+export const CONTEXT_FRAME_INTERVAL_MS = 250;
+
+const TURN_EVENT_TYPES = ['turn.started', 'step.started', 'turn.resumed', 'turn.ended'] as const;
 
 const STATE_EVENT_TYPES = [
-  'turn.started',
-  'turn.ended',
   'compaction.started',
   'compaction.completed',
   'compaction.cancelled',
@@ -41,6 +43,10 @@ const STATE_EVENT_TYPES = [
 
 export type AgentFeedSend = (agentId: string, message: AgentFeedMessage) => void;
 
+export interface AgentFeedLogger {
+  warn(obj: unknown, msg: string): void;
+}
+
 export class SessionAgentFeed implements IDisposable {
   private readonly watches = new Map<string, AgentWatch>();
   private readonly lifecycleWatches: readonly IDisposable[];
@@ -49,17 +55,29 @@ export class SessionAgentFeed implements IDisposable {
     private readonly sessionId: string,
     private readonly agents: IAgentLifecycleService,
     private readonly send: AgentFeedSend,
-    private readonly usageIntervalMs = USAGE_FRAME_INTERVAL_MS,
+    onDidPolicyChange: Event<void> = Event.None as Event<void>,
+    private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
+    private readonly logger?: AgentFeedLogger,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId, false);
     this.lifecycleWatches = [
       agents.onDidCreate((agent) => {
         this.watch(agent.agentId, true);
       }),
+      agents.onWillClose((agent) => {
+        this.watches.get(agent.agentId)?.captureBeforeClose();
+      }),
       agents.onDidClose((agent) => {
-        this.unwatch(agent.agentId);
+        this.close(agent.agentId);
+      }),
+      onDidPolicyChange(() => {
+        this.refresh();
       }),
     ];
+  }
+
+  refresh(): void {
+    for (const watch of this.watches.values()) watch.refresh();
   }
 
   agentIds(): readonly string[] {
@@ -82,26 +100,36 @@ export class SessionAgentFeed implements IDisposable {
     if (handle === undefined) return;
     this.watches.set(
       agentId,
-      new AgentWatch(this.sessionId, agentId, handle, this.send, this.usageIntervalMs, announce),
+      new AgentWatch(
+        this.sessionId,
+        agentId,
+        handle,
+        this.send,
+        this.contextIntervalMs,
+        announce,
+        this.logger,
+      ),
     );
   }
 
-  private unwatch(agentId: string): void {
-    this.watches.get(agentId)?.dispose();
+  private close(agentId: string): void {
+    const watch = this.watches.get(agentId);
+    if (watch === undefined) return;
     this.watches.delete(agentId);
+    watch.close();
   }
 }
 
 class AgentWatch implements IDisposable {
-  private running: boolean;
   private flushQueued = false;
   private disposed = false;
+  private lastState: AgentState;
   private lastAgent?: string;
   private lastGoal?: string;
   private lastTodo?: string;
-  private lastUsage?: string;
-  private pendingUsage?: UsageState;
-  private usageTimer?: ReturnType<typeof setTimeout>;
+  private lastContext?: string;
+  private pendingContext?: ContextState;
+  private contextTimer?: ReturnType<typeof setTimeout>;
   private readonly subscriptions: IDisposable[] = [];
 
   constructor(
@@ -109,16 +137,24 @@ class AgentWatch implements IDisposable {
     private readonly agentId: string,
     private readonly handle: IAgentScopeHandle,
     private readonly send: AgentFeedSend,
-    private readonly usageIntervalMs: number,
+    private readonly contextIntervalMs: number,
     announce: boolean,
+    private readonly logger?: AgentFeedLogger,
   ) {
-    this.running = loopRunning(handle);
+    this.lastState = readAgentState(handle, loopRunning(handle));
     const bus = optionalService(handle, IEventBus);
     if (bus !== undefined) {
+      for (const type of TURN_EVENT_TYPES) {
+        this.subscriptions.push(
+          onCoreLoopEvent(bus, type, () => {
+            this.schedule();
+          }),
+        );
+      }
       for (const type of STATE_EVENT_TYPES) {
         this.subscriptions.push(
-          bus.subscribe(type, (event) => {
-            this.onEvent(event);
+          bus.subscribe(type, () => {
+            this.schedule();
           }),
         );
       }
@@ -136,11 +172,16 @@ class AgentWatch implements IDisposable {
   }
 
   snapshot(): AgentFeedMessage[] {
-    const messages: AgentFeedMessage[] = [this.agentMessage()];
-    const usage = readUsageState(this.handle);
-    if (usage !== undefined) messages.push(this.usageMessage(usage));
-    if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
-    messages.push(this.todoMessage());
+    const messages: AgentFeedMessage[] = [];
+    try {
+      messages.push(this.agentMessage());
+      const context = this.tryReadContext('snapshot');
+      if (context !== undefined) messages.push(this.contextMessage(context));
+      if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
+      messages.push(this.todoMessage());
+    } catch (error) {
+      this.warnReadFailure('snapshot', error);
+    }
     return messages;
   }
 
@@ -148,14 +189,28 @@ class AgentWatch implements IDisposable {
     this.disposed = true;
     for (const subscription of this.subscriptions) subscription.dispose();
     this.subscriptions.length = 0;
-    if (this.usageTimer !== undefined) clearTimeout(this.usageTimer);
-    this.usageTimer = undefined;
+    if (this.contextTimer !== undefined) clearTimeout(this.contextTimer);
+    this.contextTimer = undefined;
   }
 
-  private onEvent(event: Event2<unknown>): void {
-    if (event.type === 'turn.started') this.running = true;
-    else if (event.type === 'turn.ended') this.running = false;
+  captureBeforeClose(): void {
+    if (this.disposed) return;
+    this.lastState = readAgentState(this.handle, false);
+  }
+
+  refresh(): void {
     this.schedule();
+  }
+
+  close(): void {
+    this.dispose();
+    this.send(this.agentId, {
+      type: 'agent',
+      ...this.frameFields(),
+      ...this.lastState,
+      status: 'ended',
+      compacting: false,
+    });
   }
 
   private schedule(): void {
@@ -163,16 +218,42 @@ class AgentWatch implements IDisposable {
     this.flushQueued = true;
     queueMicrotask(() => {
       this.flushQueued = false;
-      if (!this.disposed) this.flush();
+      if (this.disposed) return;
+      try {
+        this.flush();
+      } catch (error) {
+        this.warnReadFailure('flush', error);
+      }
     });
   }
 
   private prime(): void {
-    this.lastAgent = agentKey(this.agentMessage());
-    if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
-    this.lastTodo = todoKey(this.todoMessage());
-    const usage = readUsageState(this.handle);
-    this.lastUsage = usage === undefined ? undefined : JSON.stringify(usage);
+    try {
+      this.lastAgent = agentKey(this.agentMessage());
+      if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastTodo = todoKey(this.todoMessage());
+      const context = this.tryReadContext('prime');
+      this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    } catch (error) {
+      this.warnReadFailure('prime', error);
+    }
+  }
+
+  private tryReadContext(stage: 'prime' | 'snapshot' | 'flush'): ContextState | undefined {
+    try {
+      return readContextState(this.handle);
+    } catch (error) {
+      this.lastContext = undefined;
+      this.warnReadFailure(stage, error);
+      return undefined;
+    }
+  }
+
+  private warnReadFailure(stage: 'prime' | 'snapshot' | 'flush', error: unknown): void {
+    this.logger?.warn(
+      { sessionId: this.sessionId, agentId: this.agentId, stage, err: error },
+      `agent state ${stage} failed`,
+    );
   }
 
   private flush(): void {
@@ -199,32 +280,35 @@ class AgentWatch implements IDisposable {
       this.send(this.agentId, todo);
     }
 
-    const usage = readUsageState(this.handle);
-    if (usage === undefined) return;
-    const nextUsage = JSON.stringify(usage);
-    if (nextUsage === this.lastUsage) return;
-    this.lastUsage = nextUsage;
-    this.pendingUsage = usage;
-    if (this.usageTimer !== undefined) return;
-    this.usageTimer = setTimeout(() => {
-      this.usageTimer = undefined;
-      const pending = this.pendingUsage;
-      this.pendingUsage = undefined;
-      if (pending !== undefined && !this.disposed) this.send(this.agentId, this.usageMessage(pending));
-    }, this.usageIntervalMs);
-    this.usageTimer.unref?.();
+    const context = this.tryReadContext('flush');
+    if (context === undefined) return;
+    const nextContext = JSON.stringify(context);
+    if (nextContext === this.lastContext) return;
+    this.lastContext = nextContext;
+    this.pendingContext = context;
+    if (this.contextTimer !== undefined) return;
+    this.contextTimer = setTimeout(() => {
+      this.contextTimer = undefined;
+      const pending = this.pendingContext;
+      this.pendingContext = undefined;
+      if (pending !== undefined && !this.disposed) {
+        this.send(this.agentId, this.contextMessage(pending));
+      }
+    }, this.contextIntervalMs);
+    this.contextTimer.unref?.();
   }
 
   private agentMessage(): AgentEventMessage {
+    this.lastState = readAgentState(this.handle, loopRunning(this.handle));
     return {
       type: 'agent',
       ...this.frameFields(),
-      ...readAgentState(this.handle, this.running),
+      ...this.lastState,
     };
   }
 
-  private usageMessage(usage: UsageState): UsageEventMessage {
-    return { type: 'usage', ...this.frameFields(), ...usage };
+  private contextMessage(context: ContextState): ContextEventMessage {
+    return { type: 'context', ...this.frameFields(), ...context };
   }
 
   private goalMessage(goal: GoalState | undefined): GoalEventMessage {

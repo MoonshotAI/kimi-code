@@ -1,13 +1,13 @@
 import {
   agentContextOf,
-  IAgentProfileService,
+  IAgentLoopService,
   ISessionTokenCountingService,
   ISessionUsageService,
-  IModelCatalog,
-  IModelService,
+  isMissingConfiguredModelError,
   type IAgentScopeHandle,
   type UsageStatus,
 } from '@moonshot-ai/agent-core-v2';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export interface LegacyStatusSnapshot {
   readonly usage?: UsageStatus;
@@ -17,8 +17,8 @@ export interface LegacyStatusSnapshot {
 }
 
 export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot | undefined {
-  const profile = agent.accessor.get(IAgentProfileService) as
-    | IAgentProfileService
+  const profile = agent.accessor.get(IAgentLoopService) as
+    | IAgentLoopService
     | undefined;
   const usageService = agent.accessor.get(ISessionUsageService) as
     | ISessionUsageService
@@ -32,12 +32,17 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
   const context = agentContextOf(agent);
   const usage = usageService.status(context);
   const contextTokens = tokenCounting.statusSize(context);
-  const capabilities = profile.getModelCapabilities();
-  let maxContextTokens = capabilities.max_input_tokens ?? capabilities.max_context_tokens;
-  if (maxContextTokens === 0 && profile.getModel() === '') {
+  const model = profile.getModel();
+  let modelSpec;
+  try {
+    modelSpec = model === '' ? undefined : profile.resolveModelContext().model;
+  } catch (error) {
+    if (!isMissingConfiguredModelError(error, model)) throw error;
+  }
+  let maxContextTokens = modelSpec?.maxInputSize ?? modelSpec?.maxContextSize ?? 0;
+  if (maxContextTokens === 0) {
     maxContextTokens = defaultModelContextTokens(agent) ?? 0;
   }
-  const model = profile.getModel();
   return {
     usage,
     contextTokens,
@@ -47,15 +52,14 @@ export function readLegacyStatus(agent: IAgentScopeHandle): LegacyStatusSnapshot
 }
 
 function defaultModelContextTokens(agent: IAgentScopeHandle): number | undefined {
-  const models = agent.accessor.get(IModelService) as IModelService | undefined;
-  const catalog = agent.accessor.get(IModelCatalog) as IModelCatalog | undefined;
-  const defaultModel = models?.getDefaultModel();
+  const catalog = agent.accessor.get(IProviderCatalogService) as IProviderCatalogService | undefined;
+  const defaultModel = catalog?.getDefaultModelId();
   if (defaultModel === undefined || defaultModel.length === 0 || catalog === undefined) {
     return undefined;
   }
   try {
-    const capabilities = catalog.get(defaultModel).capabilities;
-    return capabilities.max_input_tokens ?? capabilities.max_context_tokens;
+    const model = catalog.get(defaultModel);
+    return model.spec.maxInputSize ?? model.spec.maxContextSize;
   } catch {
     return undefined;
   }

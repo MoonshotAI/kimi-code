@@ -2,8 +2,9 @@ import { Disposable, toDisposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
 import { LifecycleScope } from '#/app/scopes';
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { SessionErrors } from '#/session/errors';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -19,6 +20,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private releasing = false;
+  private openedReadOnly = false;
 
   constructor(
     @ISessionContext private readonly ctx: ISessionContext,
@@ -26,6 +28,7 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
     @IAgentLifecycleService private readonly agents: IAgentLifecycleService,
     @ISessionActivityView private readonly activity: ISessionActivityView,
+    @ISessionAdmission private readonly admission: ISessionAdmission,
   ) {
     super();
     this._register(this.activity.onDidChange(() => this.schedule()));
@@ -43,15 +46,26 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
   }
 
   begin(): void {
+    this.admission.assertAdmits(this.ctx.sessionId);
+    this.hold();
+  }
+
+  private hold(): void {
+    this.sessionLocks.hold(this.ctx.sessionId);
+    this.checkWritable();
+  }
+
+  private checkWritable(): void {
     const sessionId = this.ctx.sessionId;
-    this.sessionLocks.hold(sessionId);
-    const stale = this.agents
-      .list()
-      .some(
-        (agent) =>
-          this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).externallyModified() ??
-          false,
-      );
+    const stale =
+      this.openedReadOnly ||
+      this.agents
+        .list()
+        .some(
+          (agent) =>
+            this.agents.handleOf(agent.agentId)?.accessor.get(IWireService).externallyModified() ??
+            false,
+        );
     if (!stale) return;
     this.sessionLocks.release(sessionId);
     throw new Error2(
@@ -59,6 +73,20 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
       `Session "${sessionId}" was updated by another client; reload it before continuing`,
       { details: { sessionId } },
     );
+  }
+
+  acquire(): SessionLockLease {
+    this.hold();
+    return this.sessionLocks.lease(this.ctx.sessionId);
+  }
+
+  tryAcquire(): SessionLockLease | undefined {
+    if (this.openedReadOnly || !this.sessionLocks.tryHold(this.ctx.sessionId)) {
+      this.openedReadOnly = true;
+      return undefined;
+    }
+    this.checkWritable();
+    return this.sessionLocks.lease(this.ctx.sessionId);
   }
 
   private schedule(): void {

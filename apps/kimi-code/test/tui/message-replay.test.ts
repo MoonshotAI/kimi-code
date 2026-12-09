@@ -29,12 +29,18 @@ import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { ReadGroupComponent } from '#/tui/components/messages/read-group';
 import { replayBackgroundProjection } from '#/tui/utils/message-replay';
 import type { TaskNotificationOrigin } from '#/tui/utils/message-replay';
+import { isToolCallId, monotonicNow, phaseAt, type ToolCallId } from '#/tui/utils/turn-timeline';
 
 vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
 
 type GoalReplayRecord = Extract<AgentReplayRecord, { type: 'goal_updated' }>;
 
 const REPLAY_TIME = 1_700_000_000_000;
+
+function callId(id: string): ToolCallId {
+  if (!isToolCallId(id)) throw new Error('a tool call id is never empty');
+  return id;
+}
 
 function stripAnsi(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
@@ -70,7 +76,7 @@ function makeStartupInput(): KimiTUIStartupInput {
       editorCommand: null,
       notifications: { enabled: true, condition: 'unfocused' },
       upgrade: { autoInstall: true },
-      transcript: { groupTools: 'auto', groupThinking: true },
+      transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
       statusLine: { items: null, command: null },
     },
     version: '0.0.0-test',
@@ -161,6 +167,7 @@ function baseAgentState(
       cwd: '/tmp/proj-a',
       modelAlias: 'k2',
       provider: undefined,
+      model: { provider: 'test', name: 'k2', maxContextSize: 100 },
       modelCapabilities: {
         image_in: false,
         video_in: false,
@@ -233,6 +240,7 @@ function makeHarness(initialSession: Session) {
     setConfig: vi.fn(async () => ({ providers: {} })),
     resolveSessionEnvironment: vi.fn(async () => ({ environmentId: 'local', cwd: undefined })),
     onConfigSectionChanged: vi.fn(() => vi.fn()),
+    onConfigDiagnosticsChanged: vi.fn(() => vi.fn()),
     createSession: vi.fn(async () => initialSession),
     resumeSession: vi.fn(async () => initialSession),
     forkSession: vi.fn(async () => initialSession),
@@ -252,7 +260,6 @@ function makeHarness(initialSession: Session) {
       login: vi.fn(),
       logout: vi.fn(),
       getManagedUsage: vi.fn(),
-      submitFeedback: vi.fn(async () => ({ kind: 'ok', feedbackId: 3 })),
     },
   };
 }
@@ -330,9 +337,6 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it('renders an uploaded image daemon ref as a bare placeholder on replay', async () => {
-    // An uploaded image persists as a self-contained `kimi-file://` part; on
-    // replay it renders as a bare `[image]` placeholder — neither the
-    // materialization path nor the internal url may surface.
     const driver = await replayIntoDriver([
       message(
         'user',
@@ -355,9 +359,6 @@ describe('KimiTUI resume message replay', () => {
   });
 
   it('keeps the tag of a legacy upload pair as user text on replay', async () => {
-    // Legacy history paired the daemon ref with an `<image path>` tag. The
-    // pairing is gone: the tag is plain user text and replays verbatim while
-    // the ref still renders as `[image]`.
     const driver = await replayIntoDriver([
       message(
         'user',
@@ -784,6 +785,8 @@ describe('KimiTUI resume message replay', () => {
     expect(driver.streamingUI.hasPendingReadGroup()).toBe(false);
     expect(driver.streamingUI.getToolComponent('call_read_1')).toBeUndefined();
     expect(driver.streamingUI.getToolComponent('call_read_2')).toBeUndefined();
+    expect(phaseAt(driver.streamingUI.timeline.call(callId('call_read_1')), monotonicNow())).toEqual({ kind: 'history' });
+    expect(driver.streamingUI.timeline.turn()).toBeUndefined();
   });
 
   it('renders replayed AgentSwarm calls as compact result summaries', async () => {
@@ -1021,9 +1024,6 @@ describe('KimiTUI resume message replay', () => {
     ).toBe(false);
     expect(driver.sessionEventHandler.backgroundTaskTranscriptedTerminal.has('task-bg-timeout'))
       .toBe(true);
-    // An agent-kind task termination mounts no transcript card on its own —
-    // the subagent lifecycle path owns agent terminal cards, and here it is
-    // suppressed because the task was already transcripted as timed out.
     expect(
       driver.state.transcriptEntries.some(
         (entry) => entry.backgroundAgentStatus?.phase === 'failed',
@@ -1089,7 +1089,6 @@ describe('KimiTUI resume message replay', () => {
 
     expect(status?.backgroundAgentStatus?.headline).toBe('bash task completed in background');
     expect(status?.backgroundAgentStatus?.detail).toContain('Codex comment poller');
-    // The raw notification XML must not leak into the visible transcript.
     expect(
       driver.state.transcriptEntries.some(
         (entry) => entry.kind === 'user' && entry.content.includes('<notification'),
@@ -1826,9 +1825,7 @@ describe('KimiTUI resume message replay', () => {
     const driver = await replayIntoDriver(replay);
     const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
 
-    // Continuation prompts are model-facing and never render as user bubbles.
     expect(transcript).not.toContain('Continue working toward the active goal.');
-    // Only the most recent REPLAY_TURN_LIMIT goal turns are replayed.
     expect(transcript).not.toContain('round 0 summary');
     expect(transcript).not.toContain('round 14 summary');
     expect(transcript).toContain('round 15 summary');
@@ -1842,8 +1839,6 @@ describe('KimiTUI resume message replay', () => {
 
   it('folds oversized goal rounds even though continuation boundaries are hidden', async () => {
     const replay: AgentReplayRecord[] = [goalReplay(goalSnapshot(), { kind: 'created' })];
-    // Ten continuation rounds — exactly at the replay turn limit, so nothing
-    // is trimmed and only folding can bound the oversized final round.
     for (let i = 0; i < 9; i++) {
       replay.push(
         message('user', [{ type: 'text', text: 'Continue working toward the active goal.' }], {
@@ -1855,7 +1850,6 @@ describe('KimiTUI resume message replay', () => {
         message('tool', [{ type: 'text', text: 'ok' }], { toolCallId: `call_${i}` }),
       );
     }
-    // Final round: 40 tool calls and 5 assistant texts in one continuation turn.
     replay.push(
       message('user', [{ type: 'text', text: 'Continue working toward the active goal.' }], {
         origin: { kind: 'system_trigger', name: 'goal_continuation' },
@@ -1873,8 +1867,6 @@ describe('KimiTUI resume message replay', () => {
     const driver = await replayIntoDriver(replay);
     const children = driver.state.transcriptContainer.children;
 
-    // The oversized round folds to the per-turn caps even with no visible
-    // boundary component mounted for the continuation prompt.
     const tools = children.filter((child) => child instanceof ToolCallComponent);
     expect(tools).toHaveLength(9 + TRANSCRIPT_KEEP_RECENT_STEPS);
     const assistants = children.filter((child) => child instanceof AssistantMessageComponent);
@@ -1886,7 +1878,6 @@ describe('KimiTUI resume message replay', () => {
     expect(summaryText).toContain(`call ${40 - TRANSCRIPT_KEEP_RECENT_STEPS} tools`);
     expect(summaryText).toContain(`${5 - TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED} messages`);
 
-    // The folded content is gone from view; the latest work stays.
     const transcript = stripAnsi(driver.state.transcriptContainer.render(140).join('\n'));
     expect(transcript).not.toContain('final text 0');
     expect(transcript).toContain('final text 4');

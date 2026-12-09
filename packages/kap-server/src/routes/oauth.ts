@@ -6,9 +6,14 @@ import {
   oauthFlowStartSchema,
   oauthLoginCancelResponseSchema,
   oauthLogoutResponseSchema,
+  oauthManagedWorkspacesResultSchema,
   oauthRegionResultSchema,
-} from '@moonshot-ai/agent-core-v2/app/auth/oauthProtocol';
-import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+  oauthWorkspaceSwitchResponseSchema,
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
+import {
+  isBusinessMembershipRevokedCode,
+  KIMI_CODE_PROVIDER_NAME,
+} from '@moonshot-ai/kimi-code-oauth';
 import {
   inspectRemoteControlLock,
   type RemoteControlDeviceClient,
@@ -24,6 +29,7 @@ import {
   oauthLoginQuerySchema,
   oauthLoginStartRequestSchema,
   oauthLogoutRequestSchema,
+  oauthWorkspaceSwitchRequestSchema,
 } from '../protocol/rest-oauth';
 import {
   acquireRemoteControlStartGate,
@@ -140,6 +146,14 @@ export function registerOAuthRoutes(
   );
 
   let kimiLogoutQueue: Promise<void> = Promise.resolve();
+  const enqueueKimiAuthMutation = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = kimiLogoutQueue.then(work, work);
+    kimiLogoutQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
 
   const logoutRoute = defineRoute(
     {
@@ -152,18 +166,20 @@ export function registerOAuthRoutes(
       tags: ['auth'],
     },    async (req, reply) => {
       const provider = req.body.provider ?? KIMI_CODE_PROVIDER_NAME;
+      const logoutOptions =
+        req.body.reason === 'revoked' ? { reason: 'revoked' as const } : undefined;
       if (provider !== KIMI_CODE_PROVIDER_NAME) {
-        const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+        const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
         requestLog(req)?.info({ provider: req.body.provider, action: 'logout' }, 'oauth logout');
         reply.send(okEnvelope(result, req.id));
         return;
       }
-      const serialized = kimiLogoutQueue.then(async () => {
+      await enqueueKimiAuthMutation(async () => {
         try {
           const status = remoteControl.status();
           if (status.state === 'on') {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
             remoteControlDevices.clear();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
             reply.send(okEnvelope(result, req.id));
@@ -228,7 +244,7 @@ export function registerOAuthRoutes(
           };
           try {
             remoteControlDevices.clear();
-            const result = await core.accessor.get(IOAuthService).logout(req.body.provider);
+            const result = await core.accessor.get(IOAuthService).logout(req.body.provider, logoutOptions);
             remoteControlDevices.clear();
             await releaseGate();
             requestLog(req)?.info({ provider, action: 'logout' }, 'oauth logout');
@@ -248,11 +264,6 @@ export function registerOAuthRoutes(
           );
         }
       });
-      kimiLogoutQueue = serialized.then(
-        () => undefined,
-        () => undefined,
-      );
-      await serialized;
     },
   );
   app.post(
@@ -299,6 +310,72 @@ export function registerOAuthRoutes(
     userInfoRoute.path,
     userInfoRoute.options,
     userInfoRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const workspacesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/oauth/workspaces',
+      querystring: oauthLoginQuerySchema,
+      success: { data: oauthManagedWorkspacesResultSchema },
+      description: 'List managed personal and business workspaces for the signed-in account',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const result = await core.accessor
+        .get(IOAuthService)
+        .listManagedWorkspaces(req.query.provider);
+      reply.send(okEnvelope(result, req.id));
+    },
+  );
+  app.get(
+    workspacesRoute.path,
+    workspacesRoute.options,
+    workspacesRoute.handler as Parameters<RouteHost['get']>[2],
+  );
+
+  const switchWorkspaceRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/oauth/workspaces/switch',
+      body: oauthWorkspaceSwitchRequestSchema,
+      success: { data: oauthWorkspaceSwitchResponseSchema },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {} },
+      description: 'Switch the active managed workspace without restarting OAuth login',
+      tags: ['auth'],
+    },
+    async (req, reply) => {
+      const provider = req.body.provider ?? KIMI_CODE_PROVIDER_NAME;
+      const runSwitch = () =>
+        core.accessor.get(IOAuthService).switchManagedWorkspace(req.body.target, req.body.provider);
+      const result =
+        provider === KIMI_CODE_PROVIDER_NAME
+          ? await enqueueKimiAuthMutation(async () => {
+              const switched = await runSwitch();
+              if (
+                switched.kind === 'ok' ||
+                isBusinessMembershipRevokedCode(switched.error_code)
+              ) {
+                remoteControlDevices.clear();
+              }
+              return switched;
+            })
+          : await runSwitch();
+      requestLog(req)?.info(
+        {
+          provider,
+          targetKind: req.body.target.kind,
+          ok: result.kind === 'ok',
+        },
+        'oauth switch workspace',
+      );
+      reply.send(okEnvelope(result, req.id));
+    },
+  );
+  app.post(
+    switchWorkspaceRoute.path,
+    switchWorkspaceRoute.options,
+    switchWorkspaceRoute.handler as Parameters<RouteHost['post']>[2],
   );
 
   const regionRoute = defineRoute(

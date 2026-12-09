@@ -6,6 +6,7 @@ import { AsyncEmitter, Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import type { HookDef } from '#/features/externalHooks/internal/types';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import { IRegionService } from '#/app/region/region';
 import { LifecycleScope } from '#/app/scopes';
@@ -14,7 +15,6 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
 import { BugIndicatingError, Error2, ErrorCodes, PluginErrors } from '#/errors';
-import { IProviderService } from '#/llm-adapter/provider/provider';
 import type { McpServerConfig } from '#/mcpCore/config-schema';
 import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
@@ -54,10 +54,19 @@ import type {
   PluginUpdateStatus,
   ReloadSummary,
 } from './types';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const KIMI_CODE_BASE_URL_ENV = 'KIMI_CODE_BASE_URL';
 const KIMI_CODE_OAUTH_HOST_ENV = 'KIMI_CODE_OAUTH_HOST';
 const KIMI_OAUTH_HOST_ENV = 'KIMI_OAUTH_HOST';
+const HOST_IDENTITY_ENV_BY_HEADER: Readonly<Record<string, string>> = {
+  'X-Msh-Platform': 'KIMI_MSH_PLATFORM',
+  'X-Msh-Version': 'KIMI_MSH_VERSION',
+  'X-Msh-Device-Name': 'KIMI_MSH_DEVICE_NAME',
+  'X-Msh-Device-Model': 'KIMI_MSH_DEVICE_MODEL',
+  'X-Msh-Os-Version': 'KIMI_MSH_OS_VERSION',
+  'X-Msh-Device-Id': 'KIMI_MSH_DEVICE_ID',
+};
 const NO_ABORT = new AbortController().signal;
 
 interface PluginReloadNotification {
@@ -81,6 +90,7 @@ export class PluginService extends Service implements IPluginService {
   private readonly homeDir: string;
   private readonly envBaseUrl: string | undefined;
   private readonly envOAuthHost: string | undefined;
+  private readonly hostIdentityEnv: Readonly<Record<string, string>>;
   private readonly manager: PluginManager;
   private readonly marketplace: PluginMarketplaceService;
   private readonly availability: PluginAvailabilityStore;
@@ -101,17 +111,19 @@ export class PluginService extends Service implements IPluginService {
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
     @ISkillDiscovery discovery: ISkillDiscovery,
-    @IProviderService private readonly providers: IProviderService,
+    @IProviderCatalogService private readonly providers: IProviderCatalogService,
     @IRegionService regions: IRegionService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IMcpOAuthService private readonly oauth: McpOAuthService,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
     this.homeDir = bootstrap.homeDir;
     this.envBaseUrl = bootstrap.getEnv(KIMI_CODE_BASE_URL_ENV);
     this.envOAuthHost =
       bootstrap.getEnv(KIMI_CODE_OAUTH_HOST_ENV) ?? bootstrap.getEnv(KIMI_OAUTH_HOST_ENV);
+    this.hostIdentityEnv = hostIdentityEnvForPlugins(bootstrap);
     this.availability = new PluginAvailabilityStore(this.homeDir);
     this.client = pluginClientForIdentity(bootstrap.clientIdentity.platform);
     this.platform = bootstrap.platform;
@@ -121,8 +133,19 @@ export class PluginService extends Service implements IPluginService {
       platform: this.platform,
       availability: this.availability,
       discoverSkills: (roots) => discovery.discover(roots),
+      managedPlugins: () => this.managedPolicy?.managedPlugins ?? [],
+      pluginsPolicy: () => this.managedPolicy?.policy.plugins ?? {},
     });
     this.marketplace = new PluginMarketplaceService(bootstrap, providers, regions, this.availability);
+    if (this.managedPolicy !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          void this.reloadPlugins().catch((error: unknown) => {
+            this.log.warn(`plugin reload after managed policy change failed: ${String(error)}`);
+          });
+        }),
+      );
+    }
   }
 
   listPlugins(): Promise<readonly PluginSummary[]> {
@@ -378,8 +401,16 @@ export class PluginService extends Service implements IPluginService {
     return this.runConsumptionRead([], async () => this.manager.pluginSkillRoots());
   }
 
+  managedPluginSkillRoots(): Promise<readonly SkillRoot[]> {
+    return this.runConsumptionRead([], async () => this.manager.managedPluginSkillRoots());
+  }
+
   pluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
     return this.runConsumptionRead([], async () => this.manager.pluginAgentRoots());
+  }
+
+  managedPluginAgentRoots(): Promise<readonly PluginAgentRoot[]> {
+    return this.runConsumptionRead([], async () => this.manager.managedPluginAgentRoots());
   }
 
   enabledSessionStarts(): Promise<readonly EnabledPluginSessionStart[]> {
@@ -391,17 +422,25 @@ export class PluginService extends Service implements IPluginService {
   }
 
   enabledMcpServers(): Promise<Record<string, McpServerConfig>> {
-    return this.runConsumptionRead({}, async () => {
-      const pluginServers = this.manager.enabledMcpServers();
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(false));
+  }
+
+  enabledManagedMcpServers(): Promise<Record<string, McpServerConfig>> {
+    return this.runConsumptionRead({}, () => this.pluginMcpServers(true));
+  }
+
+  private async pluginMcpServers(managed: boolean): Promise<Record<string, McpServerConfig>> {
+    const pluginServers = this.manager.enabledMcpServers(managed);
+    if (!managed) {
       for (const entry of this.manager.mcpServerEntries()) {
         if (this.mcpSuspensions.has(entry.pluginId)) delete pluginServers[entry.name];
       }
-      if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
-        return pluginServers;
-      }
-      const managedEnv = await this.managedKimiCodeEnvForPlugins();
-      return withManagedKimiPluginEnv(pluginServers, managedEnv);
-    });
+    }
+    if (!Object.values(pluginServers).some((server) => server.transport === 'stdio')) {
+      return pluginServers;
+    }
+    const managedEnv = await this.managedKimiCodeEnvForPlugins();
+    return withManagedKimiPluginEnv(pluginServers, managedEnv);
   }
 
   mcpServerEntries(): Promise<readonly PluginMcpServerEntry[]> {
@@ -421,6 +460,10 @@ export class PluginService extends Service implements IPluginService {
 
   enabledHooks(): Promise<readonly HookDef[]> {
     return this.runConsumptionRead([], async () => this.manager.enabledHooks());
+  }
+
+  enabledManagedHooks(): Promise<readonly HookDef[]> {
+    return this.runConsumptionRead([], async () => this.manager.enabledManagedHooks());
   }
 
   hasLoadedSnapshot(): boolean {
@@ -499,13 +542,13 @@ export class PluginService extends Service implements IPluginService {
 
   private async managedKimiCodeEnvForPlugins(): Promise<Record<string, string>> {
     await this.providers.ready;
-    const provider = this.providers.get(KIMI_CODE_PROVIDER_NAME);
+    const provider = this.providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME);
     const envBaseUrl = this.envBaseUrl;
     const envOAuthHost = this.envOAuthHost;
     const hasEnvOverride = envBaseUrl !== undefined || envOAuthHost !== undefined;
     const baseUrl = envBaseUrl !== undefined ? envBaseUrl.replace(/\/+$/, '') : provider?.baseUrl;
     const oauthHost = hasEnvOverride ? envOAuthHost : provider?.oauth?.oauthHost;
-    const env: Record<string, string> = {};
+    const env: Record<string, string> = { ...this.hostIdentityEnv };
     if (baseUrl !== undefined) env[KIMI_CODE_BASE_URL_ENV] = baseUrl;
     if (oauthHost !== undefined) env[KIMI_CODE_OAUTH_HOST_ENV] = oauthHost;
     return env;
@@ -525,6 +568,15 @@ export function installResolvedMarketplacePlugin(
     ): Promise<PluginSummary>;
   };
   return service.installPlugin(input, { resolved, requiredSkill });
+}
+
+function hostIdentityEnvForPlugins(bootstrap: IBootstrapService): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [header, name] of Object.entries(HOST_IDENTITY_ENV_BY_HEADER)) {
+    const value = bootstrap.getEnv(name) ?? bootstrap.args.requestHeaders[header];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
 }
 
 function withManagedKimiPluginEnv(

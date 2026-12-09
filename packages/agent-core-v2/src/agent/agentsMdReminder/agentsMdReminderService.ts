@@ -26,7 +26,8 @@ import {
   extractAgentsMdPathsFromSystemPrompt,
   loadAgentsMdDetailed,
 } from '#/agent/profile/context';
-import { profileKey } from '#/agent/profile/profileOps';
+import { IInstantiationService } from '#/_base/di/instantiation';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type {
@@ -34,7 +35,9 @@ import type {
   ContextInjectionResult,
 } from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { legacyDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
@@ -83,6 +86,7 @@ export class AgentAgentsMdReminderService
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
     @ILogService private readonly log: ILogService,
+    @IInstantiationService private readonly instantiation: IInstantiationService,
   ) {
     super();
     this.states.contributeState(agentsMdReminderKnownKey);
@@ -99,19 +103,24 @@ export class AgentAgentsMdReminderService
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('agentsMdReminder', async (_ctx, next) => {
-        const profile = this.states.get(profileKey);
-        const paths =
+      this.dispatcher.afterRestore('agentsMdReminder', () => {
+        const profile = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentLoopService)).data();
+        const promptPaths =
           profile.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(profile.systemPrompt);
-        this.seedInjected(paths, this.sessionContext.cwd);
-        await next();
+        let snapshotPaths: readonly string[] = [];
+        try {
+          const files = this.states.get(changeNotifierSnapshotKey).agentsMdFiles;
+          if (files !== undefined) snapshotPaths = Object.keys(files);
+        } catch {}
+        const effectiveCwd = this.environment.workspaceRoots().workDir || this.sessionContext.cwd;
+        this.seedInjected([...promptPaths, ...snapshotPaths], effectiveCwd);
       }),
     );
-    const handler = async (ctx: ToolDidExecuteContext, next: () => Promise<void>): Promise<void> => {
-      await this.probeAndRemind(ctx);
-      await next();
-    };
-    this._register(toolExecutor.hooks.onDidExecuteTool.register('agentsMdReminder', handler));
+    this._register(toolExecutor.registerHook({
+      afterExecute: async (context) => {
+        await this.probeAndRemind(legacyDidExecuteContext(context));
+      },
+    }));
   }
 
   seedInjected(paths: readonly string[], cwd: string): void {

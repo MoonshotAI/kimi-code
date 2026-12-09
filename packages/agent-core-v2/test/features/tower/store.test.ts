@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   appendFile,
   type FileHandle,
@@ -15,7 +16,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -36,6 +37,7 @@ import {
   scopesOverlap,
   worktreeAddNewBranch,
 } from '../../../src/features/tower/protocol';
+import * as towerGit from '../../../src/features/tower/protocol/git';
 import type {
   TowerFindingType,
   TowerMission,
@@ -45,7 +47,7 @@ import type {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, link: vi.fn(actual.link) };
+  return { ...actual, link: vi.fn(actual.link), rm: vi.fn(actual.rm) };
 });
 
 const execFileAsync = promisify(execFile);
@@ -98,15 +100,24 @@ async function setupMission(input: {
   file: string;
   content: string;
   deps?: string[];
+  kind?: TowerMission['kind'];
   status?: TowerMission['status'];
 }): Promise<TowerMission> {
   const missions = await store.plan([
-    { title: input.title, scope: [input.scope], deps: input.deps },
+    { title: input.title, scope: [input.scope], deps: input.deps, kind: input.kind },
   ]);
   const mission = missions[0]!;
   const state = await store.load();
   await store.addWorktree(mission.worktree, mission.branch, state.base);
   await commitFile(worktreeOf(mission), input.file, input.content, `work on ${mission.id}`);
+  if (input.kind === 'artifact' && (input.status ?? 'completed') === 'completed') {
+    const worker = `worker-${mission.id}`;
+    await store.registerAgent(
+      rosterEntry({ name: worker, kind: 'worker', missionId: mission.id }),
+    );
+    await store.complete(worker, `Key artifact: ${input.file}`, [input.file]);
+    return mission;
+  }
   await store.updateMission(
     'tower',
     mission.id,
@@ -128,10 +139,25 @@ async function spliceMissionIntoState(mission: TowerMission): Promise<void> {
 }
 
 async function completeMission(mission: TowerMission): Promise<void> {
+  if (mission.kind === 'artifact') {
+    const base = (await store.load()).base;
+    const changed = await git(repo, 'diff', '--name-only', `${base}...${mission.branch}`);
+    const keyArtifacts = changed.split('\n').filter((path) => path.length > 0);
+    await store.complete(`worker-${mission.id}`, `Key artifacts:\n${changed}`, keyArtifacts);
+    return;
+  }
   await store.updateMission('tower', mission.id, { status: 'completed' }, { silent: true });
 }
 
 async function cleanReview(reviewer: string, target: string): Promise<void> {
+  const state = await store.load();
+  const acceptanceTip = state.missions.find(
+    (mission) =>
+      mission.branch === target &&
+      mission.kind === 'artifact' &&
+      mission.status !== 'merged' &&
+      mission.status !== 'abandoned',
+  )?.completionTip;
   await store.submitReview(reviewer, {
     target,
     status: 'clean',
@@ -139,6 +165,7 @@ async function cleanReview(reviewer: string, target: string): Promise<void> {
     findings: 'none',
     checks: ['tests pass'],
     decision: 'looks good',
+    acceptanceTip,
   });
 }
 
@@ -420,13 +447,13 @@ describe('state loss degradation', () => {
     expect(await store.isInitialized()).toBe(false);
     expect(await store.isStateLost()).toBe(false);
     await expect(store.load()).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
     await expect(store.loadOrRecover()).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
     await expect(store.merge('feat/x')).rejects.toThrow(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
   });
 
@@ -768,6 +795,54 @@ describe('plan', () => {
     expect(missionFile).toContain('- [ ] implement');
   });
 
+  it('lists only open rows in MISSIONS.md while labeling closed dependencies and bounding closed history', async () => {
+    await store.init();
+    await store.plan([
+      ...Array.from({ length: 6 }, (_, index) => ({
+        title: `Done part ${String(index + 1)}`,
+        scope: [`src/done${String(index + 1)}/**`],
+      })),
+      { title: 'Open tail', scope: ['src/tail/**'], deps: ['M1'] },
+    ]);
+    for (const id of ['M1', 'M2', 'M3', 'M4', 'M5', 'M6']) {
+      await store.updateMission('tower', id, { status: 'abandoned' });
+    }
+
+    const index = await readFile(join(repo, '.tower/comms/MISSIONS.md'), 'utf8');
+    expect(index).toContain('Open: 1 · Closed: 6 mission(s) omitted');
+    expect(index).toContain('| M7 | Open tail |');
+    expect(index).not.toContain('| M1 |');
+    expect(index).not.toContain('| M6 |');
+    expect(index).toContain('M1 (abandoned) → M7');
+    expect(index).toContain('M6 🚫 abandoned');
+    expect(index).toContain('M2 🚫 abandoned');
+    expect(index).not.toContain('M1 🚫 abandoned');
+    expect(index).toContain('include_closed: true');
+    const missionFiles = await readdir(join(repo, '.tower/comms/missions'));
+    expect(missionFiles.some((name) => name.startsWith('M1-'))).toBe(true);
+  });
+
+  it('renders the mission kind in MISSIONS.md and the mission file', async () => {
+    await store.plan([
+      { title: 'Artifact engine', scope: ['artifacts/**'], kind: 'artifact' },
+    ]);
+
+    const index = await readFile(join(repo, '.tower/comms/MISSIONS.md'), 'utf8');
+    expect(index).toContain('| ID | Mission | Branch | Worktree | Status | Owner | Kind |');
+    expect(index).toContain(
+      '| M1 | Artifact engine | feat/artifact-engine | wt-1 | 🟡 | — | artifact |',
+    );
+
+    const missionFile = await readFile(
+      join(repo, '.tower/comms/missions/M1-artifact-engine.md'),
+      'utf8',
+    );
+    expect(missionFile).toContain('| Branch | Worktree | Status | Scope | Owner | Kind |');
+    expect(missionFile).toContain(
+      '| feat/artifact-engine | wt-1 | 🟡 | artifacts/** | — | artifact |',
+    );
+  });
+
   it('carries the mission context into state and renders it in the mission file', async () => {
     const [mission] = await store.plan([
       {
@@ -1074,6 +1149,38 @@ describe('inbox read tracking', () => {
     );
   });
 
+  it('refreshes cached inbox items when a message file is rewritten or removed', async () => {
+    const file = await store.send('w1', { to: 'tower', subject: 'first', body: 'one' });
+    expect((await store.readInbox('tower', 10)).map((item) => item.subject)).toEqual(['first']);
+
+    const abs = store.abs(file);
+    const info = await stat(abs);
+    await writeFile(abs, (await readFile(abs, 'utf8')).replace('first', 'updated'));
+    await utimes(abs, info.atime, new Date(info.mtimeMs + 1000));
+    expect((await store.readInbox('tower', 10)).map((item) => item.subject)).toEqual(['updated']);
+
+    await rm(abs);
+    expect(await store.readInbox('tower', 10)).toEqual([]);
+  });
+
+  it('counts only messages addressed to the tower as incoming unread', async () => {
+    await seedOwnedMission();
+    await store.send('tower', { to: 'w1', subject: 'guidance', body: 'stay in scope' });
+    await store.send('tower', { to: 'all', subject: 'policy', body: 'no rush' });
+    expect(await store.hasIncomingUnread()).toBe(false);
+
+    await store.registerAgent(
+      rosterEntry({ name: 'w2', kind: 'worker', spawnedAt: '2026-09-20T00:00:00.000Z' }),
+    );
+    await store.send('w1', { to: 'w2', subject: 'peer note', body: 'fyi' });
+    expect(await store.hasIncomingUnread()).toBe(false);
+
+    await store.send('w2', { to: 'tower', subject: 'question', body: 'blocked' });
+    expect(await store.hasIncomingUnread()).toBe(true);
+    await store.ackInbox('tower', (await store.readUnreadInbox('tower', 10)).map((item) => item.messageId));
+    expect(await store.hasIncomingUnread()).toBe(false);
+  });
+
   it('refuses a worker completion while unread inbox messages wait and names the count', async () => {
     const mission = await seedOwnedMission();
     await store.registerAgent(
@@ -1084,7 +1191,7 @@ describe('inbox read tracking', () => {
     await store.send('tower', { to: 'w2', subject: 'not for w1', body: 'ignore me' });
 
     await expect(store.updateMission('w1', mission.id, { status: 'completed' })).rejects.toThrow(
-      /cannot transition to completed — 2 unread inbox message\(s\) for w1.*call TowerInbox/s,
+      /cannot transition to completed — 2 unread inbox message\(s\) for w1.*call tower.inbox.list\(\) and tower.inbox.ack\(\)/s,
     );
     expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('planned');
   });
@@ -1388,6 +1495,42 @@ describe('merge gate', () => {
     expect(state.missions.find((m) => m.id === consumer.id)?.status).toBe('merged');
   });
 
+  it('refuses to rebase a mission branch while its reviewer is mid-review', async () => {
+    const base = await setupMission({
+      title: 'base lib',
+      scope: 'src/lib/**',
+      file: 'src/lib/a.ts',
+      content: 'a\n',
+    });
+    const target = await setupMission({
+      title: 'target app',
+      scope: 'src/app/**',
+      file: 'src/app/b.ts',
+      content: 'b\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev-base', kind: 'reviewer', reviewTarget: base.branch }),
+    );
+    await store.registerAgent(
+      rosterEntry({
+        name: 'rev-live',
+        kind: 'reviewer',
+        agentId: 'agent-rev-live',
+        reviewTarget: target.branch,
+        reviewTargetTip: await git(repo, 'rev-parse', target.branch),
+      }),
+    );
+    await cleanReview('rev-base', base.branch);
+    await store.merge(base.branch);
+
+    await expect(
+      store.rebaseMission('tower', target.id, { activeAgentIds: new Set(['agent-rev-live']) }),
+    ).rejects.toThrow(/reviewer\(s\) rev-live are mid-review/);
+
+    const rebased = await store.rebaseMission('tower', target.id, { activeAgentIds: new Set() });
+    expect(rebased.status).toBe('rebased');
+  });
+
   it('refuses files outside the mission scope until the tower widens it', async () => {
     const mission = await setupMission({
       title: 'feature x',
@@ -1456,6 +1599,323 @@ describe('merge gate', () => {
     expect(conflictsWith).toEqual([
       { branch: second.branch, files: ['src/a/shared.ts'] },
     ]);
+  });
+
+  it('requires mission-matching tower acceptance for an artifact and performs a real merge', async () => {
+    const mission = await setupMission({
+      title: 'render summary',
+      scope: 'reports/**',
+      file: 'reports/summary.html',
+      content: '<h1>Summary</h1>\n',
+      kind: 'artifact',
+    });
+
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /waiting for artifact acceptance/,
+    );
+
+    await store.registerAgent(
+      rosterEntry({
+        name: 'rev',
+        kind: 'reviewer',
+        reviewTarget: mission.branch,
+        reviewMissionId: mission.id,
+      }),
+    );
+    await cleanReview('rev', mission.branch);
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /recorded by reviewer=tower/,
+    );
+
+    await store.submitReview('tower', {
+      target: mission.branch,
+      status: 'clean',
+      merge: 'fix-then-merge',
+      findings: 'none',
+      decision: 'not merge acceptance',
+    });
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /merge verdict "fix-then-merge"/,
+    );
+
+    await cleanReview('tower', mission.branch);
+    const acceptedTip = await git(repo, 'rev-parse', mission.branch);
+    const result = await store.merge(mission.branch, { activeAgentIds: new Set() });
+
+    expect(result.status).toBe('merged');
+    expect(result.noop).toBeUndefined();
+    expect(result.evaluatedBranchTip).toBe(acceptedTip);
+    expect(result.mergeCommit).toBe(await git(repo, 'rev-parse', 'HEAD'));
+    expect(await git(repo, 'rev-parse', 'HEAD^2')).toBe(acceptedTip);
+    expect(await readFile(join(repo, 'reports/summary.html'), 'utf8')).toBe('<h1>Summary</h1>\n');
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+  });
+
+  it('rejects unstamped legacy tower acceptance for an artifact', async () => {
+    const mission = await setupMission({
+      title: 'render legacy summary',
+      scope: 'reports/**',
+      file: 'reports/legacy.html',
+      content: '<h1>Legacy</h1>\n',
+      kind: 'artifact',
+    });
+    await cleanReview('tower', mission.branch);
+    const review = (await store.latestReview(mission.branch))!;
+    const raw = await readFile(store.abs(review.file), 'utf8');
+    await writeFile(store.abs(review.file), raw.replace(/^mission:.*\r?\n/m, ''));
+
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /mission-matching artifact acceptance/,
+    );
+
+    await store.submitReview('tower', {
+      target: mission.branch,
+      status: 'clean',
+      merge: 'merge',
+      findings: 'none',
+      decision: 'fresh explicit approval for this mission',
+      acceptanceTip: (await store.load()).missions.find((m) => m.id === mission.id)!.completionTip,
+    });
+    await store.merge(mission.branch, { activeAgentIds: new Set() });
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+  });
+
+  it('refuses artifact acceptance that does not match the completion tip', async () => {
+    const mission = await setupMission({
+      title: 'render accepted summary',
+      scope: 'reports/**',
+      file: 'reports/accepted.html',
+      content: '<h1>Accepted</h1>\n',
+      kind: 'artifact',
+    });
+    await cleanReview('tower', mission.branch);
+    const completionTip = (await store.load()).missions.find((m) => m.id === mission.id)!
+      .completionTip;
+    await commitFile(worktreeOf(mission), 'reports/extra.csv', 'name,value\na,1\n', 'add data');
+    const advancedTip = await git(repo, 'rev-parse', mission.branch);
+    const review = (await store.latestReview(mission.branch))!;
+    const raw = await readFile(store.abs(review.file), 'utf8');
+    await writeFile(
+      store.abs(review.file),
+      raw.replace(/^reviewed_commit:.*$/m, `reviewed_commit: ${advancedTip}`),
+    );
+
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      new RegExp(`acceptance-request covered ${completionTip!.slice(0, 7)}`),
+    );
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /ask the worker to run tower\.complete \(inside TowerExec\) at the current tip/,
+    );
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe(
+      'completed',
+    );
+  });
+
+  it('requires fresh completion and artifact acceptance after a tip move and a clean rebase', async () => {
+    const mission = await setupMission({
+      title: 'render rebased summary',
+      scope: 'reports/**',
+      file: 'reports/rebased.html',
+      content: '<h1>Rebased</h1>\n',
+      kind: 'artifact',
+    });
+    await cleanReview('tower', mission.branch);
+
+    await commitFile(worktreeOf(mission), 'reports/extra.csv', 'name,value\na,1\n', 'add data');
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /fresh artifact acceptance/,
+    );
+    await expect(cleanReview('tower', mission.branch)).rejects.toThrow(
+      /advanced after the artifact acceptance-request.*tower\.complete \(inside TowerExec\) at the current tip/,
+    );
+    expect(await store.reviewsFor(mission.branch)).toHaveLength(1);
+
+    await completeMission(mission);
+    await cleanReview('tower', mission.branch);
+    const completionTip = (await store.load()).missions.find((m) => m.id === mission.id)!
+      .completionTip;
+    await commitFile(repo, 'docs/base.md', 'base moves\n', 'base moves on');
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /behind base "main"/,
+    );
+    const rebased = await store.rebaseMission('tower', mission.id, {
+      activeAgentIds: new Set(),
+    });
+    expect(rebased.status).toBe('rebased');
+
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /rebase never waives artifact acceptance/,
+    );
+    const state = await store.load();
+    const current = state.missions.find((m) => m.id === mission.id)!;
+    expect(current.completionTip).toBe(completionTip);
+    expect(current.completionTip).not.toBe(rebased.toCommit);
+    const gate = await store.missionGate(state, current);
+    expect(gate.reviewBinding).toBe('stale-tip');
+    await expect(cleanReview('tower', mission.branch)).rejects.toThrow(
+      /advanced after the artifact acceptance-request/,
+    );
+
+    await completeMission(mission);
+    await cleanReview('tower', mission.branch);
+    await store.merge(mission.branch, { activeAgentIds: new Set() });
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+  });
+
+  it('keeps artifact scope, checkout-base, and dirty-base checks after acceptance', async () => {
+    const mission = await setupMission({
+      title: 'render guarded summary',
+      scope: 'reports/**',
+      file: 'reports/guarded.html',
+      content: '<h1>Guarded</h1>\n',
+      kind: 'artifact',
+    });
+    await commitFile(worktreeOf(mission), 'README.md', '# outside the key artifacts\n', 'auxiliary change');
+    await store.complete(`worker-${mission.id}`, 'Key artifact: reports/guarded.html', [
+      'reports/guarded.html',
+    ]);
+    await cleanReview('tower', mission.branch);
+
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /outside mission M1 scope/,
+    );
+    await store.updateMission('tower', mission.id, { scope: ['reports/**', 'README.md'] });
+
+    await git(repo, 'checkout', '-b', 'hotfix');
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /not the recorded base/,
+    );
+    await git(repo, 'checkout', 'main');
+
+    await writeFile(join(repo, 'README.md'), 'local wip\n');
+    await expect(store.merge(mission.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      /uncommitted changes in file\(s\)/,
+    );
+    await git(repo, 'checkout', '--', 'README.md');
+
+    await store.merge(mission.branch, { activeAgentIds: new Set() });
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+  });
+
+  it('keeps artifact dependencies blocking the real merge', async () => {
+    const dependency = await setupMission({
+      title: 'source artifact',
+      scope: 'reports/source/**',
+      file: 'reports/source/data.csv',
+      content: 'name,value\na,1\n',
+      kind: 'artifact',
+    });
+    const consumer = await setupMission({
+      title: 'downstream artifact',
+      scope: 'reports/downstream/**',
+      file: 'reports/downstream/summary.html',
+      content: '<h1>Downstream</h1>\n',
+      deps: [dependency.id],
+      kind: 'artifact',
+    });
+    await cleanReview('tower', consumer.branch);
+
+    await expect(store.merge(consumer.branch, { activeAgentIds: new Set() })).rejects.toThrow(
+      new RegExp(`dependencies not merged yet \\(${dependency.id}\\)`),
+    );
+
+    await store.updateMission('tower', dependency.id, { status: 'abandoned' });
+    await store.merge(consumer.branch, { activeAgentIds: new Set() });
+    expect((await store.load()).missions.find((m) => m.id === consumer.id)?.status).toBe('merged');
+  });
+
+  it('does not bind acceptance to a generic artifact completion', async () => {
+    const [mission] = await store.plan([
+      { title: 'render generic summary', scope: ['reports/**'], kind: 'artifact' },
+    ]);
+    const state = await store.load();
+    await store.addWorktree(mission!.worktree, mission!.branch, state.base);
+    await commitFile(worktreeOf(mission!), 'reports/generic.html', '<h1>Generic</h1>\n', 'render');
+
+    const completed = await store.updateMission('tower', mission!.id, { status: 'completed' });
+    expect(completed.completionTip).toBeUndefined();
+    await expect(cleanReview('tower', mission!.branch)).rejects.toThrow(
+      /has no completion tip recorded/,
+    );
+
+    await store.registerAgent(
+      rosterEntry({ name: 'late-worker', kind: 'worker', missionId: mission!.id }),
+    );
+    await store.complete('late-worker', 'Key artifact: reports/generic.html', [
+      'reports/generic.html',
+    ]);
+    await cleanReview('tower', mission!.branch);
+    await store.merge(mission!.branch, { activeAgentIds: new Set() });
+    expect((await store.load()).missions.find((m) => m.id === mission!.id)?.status).toBe('merged');
+  });
+
+  it('refreshes the completion tip and rejects an older acceptance request identity', async () => {
+    const mission = await setupMission({
+      title: 'render revised summary',
+      scope: 'reports/**',
+      file: 'reports/revised.html',
+      content: '<h1>Initial</h1>\n',
+      kind: 'artifact',
+    });
+    const report = 'Key artifact: reports/revised.html';
+    const keyArtifacts = ['reports/revised.html'];
+    const initialTip = (await store.load()).missions.find((m) => m.id === mission.id)!
+      .completionTip;
+    const initialRequest = (await store.readInbox('tower', 20)).find(
+      (item) => item.subject === 'acceptance-request',
+    );
+    await commitFile(worktreeOf(mission), 'reports/revised.html', '<h1>Revised</h1>\n', 'revise');
+    const currentTip = await git(repo, 'rev-parse', mission.branch);
+    expect(currentTip).not.toBe(initialTip);
+
+    const completed = await store.complete(`worker-${mission.id}`, report, keyArtifacts);
+
+    expect(completed.notificationCreated).toBe(true);
+    expect(completed.mission?.completionTip).toBe(currentTip);
+    expect(completed.message?.item.body).toContain(`Completion tip: ${currentTip}`);
+    expect(completed.message?.item.body).not.toBe(initialRequest?.body);
+    await expect(
+      store.submitReview('tower', {
+        target: mission.branch,
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'stale approval',
+        acceptanceTip: initialTip,
+      }),
+    ).rejects.toThrow(/acceptance references.*latest acceptance-request/s);
+    await expect(
+      store.submitReview('tower', {
+        target: mission.branch,
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: 'missing request identity',
+      }),
+    ).rejects.toThrow(/requires acceptance_tip/);
+    await cleanReview('tower', mission.branch);
+    await store.merge(mission.branch, { activeAgentIds: new Set() });
+    expect(await readFile(join(repo, 'reports/revised.html'), 'utf8')).toBe('<h1>Revised</h1>\n');
+  });
+
+  it('keeps the recorded completion tip when a generic patch re-completes after the tip moves', async () => {
+    const mission = await setupMission({
+      title: 'render re-completed summary',
+      scope: 'reports/**',
+      file: 'reports/recompleted.html',
+      content: '<h1>Recompleted</h1>\n',
+      kind: 'artifact',
+    });
+    const recorded = (await store.load()).missions.find((m) => m.id === mission.id)!.completionTip;
+    await commitFile(worktreeOf(mission), 'reports/extra.csv', 'name,value\na,1\n', 'add data');
+
+    await store.updateMission('tower', mission.id, { status: 'completed' }, { silent: true });
+
+    const updated = (await store.load()).missions.find((m) => m.id === mission.id)!;
+    expect(updated.completionTip).toBe(recorded);
+    await expect(cleanReview('tower', mission.branch)).rejects.toThrow(
+      /advanced after the artifact acceptance-request/,
+    );
   });
 
   it('closes a zero-diff survey with a noop merge — no review, no git ceremony', async () => {
@@ -2180,6 +2640,68 @@ describe('rebaseMission', () => {
     expect(log).toContain('review_waived=yes');
   });
 
+  it('keeps the clean review waived across chained conflict-free rebases', async () => {
+    const mission = await setupMission({
+      title: 'feature x',
+      scope: 'src/x/**',
+      file: 'src/x/x.ts',
+      content: 'x\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: mission.branch }),
+    );
+    await cleanReview('rev', mission.branch);
+    const reviewedCommit = await git(repo, 'rev-parse', mission.branch);
+
+    await commitFile(repo, 'docs/first.md', 'one\n', 'base moves once');
+    const first = await store.rebaseMission('tower', mission.id);
+    expect(first.status).toBe('rebased');
+
+    await commitFile(repo, 'docs/second.md', 'two\n', 'base moves twice');
+    await expect(store.merge(mission.branch)).rejects.toThrow(/behind base "main"/);
+    const second = await store.rebaseMission('tower', mission.id);
+    expect(second.status).toBe('rebased');
+    expect(second.fromCommit).toBe(first.toCommit);
+
+    const state = await store.load();
+    const current = state.missions.find((m) => m.id === mission.id)!;
+    expect(current.rebaseWaivers).toEqual([
+      { fromCommit: reviewedCommit, toCommit: first.toCommit },
+      { fromCommit: first.toCommit, toCommit: second.toCommit },
+    ]);
+    const gate = await store.missionGate(state, current);
+    expect(gate.ready).toBe(true);
+    expect(gate.reviewBinding).toBe('clean-rebase-waived');
+
+    await store.merge(mission.branch);
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('merged');
+    expect((await store.recentLog(10)).join('\n')).toContain('review_waived=yes');
+  });
+
+  it('honors a legacy single-hop lastRebase waiver from an older state file', async () => {
+    const mission = await setupMission({
+      title: 'feature x',
+      scope: 'src/x/**',
+      file: 'src/x/x.ts',
+      content: 'x\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev', kind: 'reviewer', reviewTarget: mission.branch }),
+    );
+    await cleanReview('rev', mission.branch);
+    const reviewedCommit = await git(repo, 'rev-parse', mission.branch);
+    await commitFile(repo, 'docs/readme.md', 'docs\n', 'base moves on');
+    const rebased = await store.rebaseMission('tower', mission.id);
+
+    const state = await store.load();
+    const current = state.missions.find((m) => m.id === mission.id)!;
+    delete current.rebaseWaivers;
+    current.lastRebase = { fromCommit: reviewedCommit, toCommit: rebased.toCommit! };
+    const gate = await store.missionGate(state, current);
+    expect(gate.ready).toBe(true);
+    expect(gate.reviewBinding).toBe('clean-rebase-waived');
+  });
+
   it('a worker commit after the tower rebase voids the review waiver', async () => {
     const mission = await setupMission({
       title: 'feature x',
@@ -2277,31 +2799,16 @@ describe('rebaseMission', () => {
     });
     const worktree = worktreeOf(mission);
     await commitFile(worktree, 'src/x/more.ts', 'more\n', 'branch advances');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-head-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const originalBranchTip = towerGit.branchTip;
+    const gitSpy = vi.spyOn(towerGit, 'branchTip').mockImplementation((cwd, ref) =>
+      originalBranchTip(cwd, cwd === worktree && ref === 'HEAD' ? 'HEAD~1' : ref),
+    );
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rev-parse" ] && [ "$2" = "HEAD" ]; then',
-          `  exec '${realGit}' rev-parse HEAD~1`,
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
-      );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
-
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
         /does not match mission branch/,
       );
     } finally {
-      process.env['PATH'] = previousPath;
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
     }
     expect((await store.load()).missions.find((candidate) => candidate.id === mission.id)?.lastRebase).toBeUndefined();
   });
@@ -2323,6 +2830,7 @@ describe('rebaseMission', () => {
     expect(after.status).toBe('completed');
     expect(after.blockers).toEqual([]);
     expect(after.lastRebase).toBeUndefined();
+    expect(after.rebaseWaivers).toBeUndefined();
   });
 
   it('reports recovery-required without claiming recovery when rebase abort fails', async () => {
@@ -2333,36 +2841,31 @@ describe('rebaseMission', () => {
       content: 'from branch\n',
     });
     await commitFile(repo, 'src/x/shared.ts', 'from base\n', 'base touches the same file');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
-    const previousPath = process.env['PATH'] ?? '';
+    const worktree = worktreeOf(mission);
+    const originalGit = towerGit.git;
+    const gitSpy = vi.spyOn(towerGit, 'git').mockImplementation(async (cwd, args, options) => {
+      if (args[0] === 'rebase' && args[1] === '--abort') {
+        throw new towerGit.GitError(args, 'fixture abort failure', 97);
+      }
+      return originalGit(cwd, args, options);
+    });
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rebase" ] && [ "$2" = "--abort" ]; then',
-          '  exit 97',
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
+      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
+        /recovery-required: .*git rebase --abort also failed: .*fixture abort failure/,
       );
-      process.env['PATH'] = `${wrapperDir}:${previousPath}`;
+      gitSpy.mockRestore();
 
-      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
+      const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
+      expect(after.status).toBe('completed');
+      expect(after.blockers).toEqual([]);
+      expect(after.lastRebase).toBeUndefined();
+      expect(after.rebaseWaivers).toBeUndefined();
+      const gitDir = await git(worktree, 'rev-parse', '--absolute-git-dir');
+      expect(existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))).toBe(true);
     } finally {
-      process.env['PATH'] = previousPath;
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
+      await git(worktree, 'rebase', '--abort');
     }
-
-    const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
-    expect(after.status).toBe('completed');
-    expect(after.blockers).toEqual([]);
-    expect(after.lastRebase).toBeUndefined();
-    await git(worktreeOf(mission), 'rebase', '--abort');
   });
 
   it('runs the whole rebase under the tower state lock', async () => {
@@ -2991,10 +3494,10 @@ describe('updateMission', () => {
 
   it('rejects direct merged patches from both the owner worker and the tower', async () => {
     await expect(store.updateMission('w1', 'M1', { status: 'merged' })).rejects.toThrow(
-      /only TowerMerge/,
+      /only tower\.merge/,
     );
     await expect(store.updateMission('tower', 'M1', { status: 'merged' })).rejects.toThrow(
-      /only TowerMerge/,
+      /only tower\.merge/,
     );
     expect((await store.load()).missions[0]?.status).toBe('planned');
   });
@@ -3044,9 +3547,9 @@ describe('updateMission', () => {
     const updated = await store.updateMission('tower', 'M1', { owner: 'w1' });
     expect(updated.owner).toBe('w1');
     const file = await readFile(join(repo, '.tower/comms/missions/M1-alpha.md'), 'utf8');
-    expect(file).toContain('| feat/alpha | wt-1 | 🟡 | src/alpha/** | w1 |');
+    expect(file).toContain('| feat/alpha | wt-1 | 🟡 | src/alpha/** | w1 | build |');
     const index = await readFile(join(repo, '.tower/comms/MISSIONS.md'), 'utf8');
-    expect(index).toContain('| M1 | alpha | feat/alpha | wt-1 | 🟡 | w1 |');
+    expect(index).toContain('| M1 | alpha | feat/alpha | wt-1 | 🟡 | w1 | build |');
   });
 
   it('lets only the tower abandon a mission, and logs it', async () => {
@@ -3215,56 +3718,70 @@ describe('concurrent state writes', () => {
     type LockDriver = { withStateLock: <T>(fn: () => Promise<T>) => Promise<T> };
     const drive = <T>(s: TowerStore, fn: () => Promise<T>): Promise<T> =>
       (s as unknown as LockDriver).withStateLock(fn);
+    const hold = (
+      s: TowerStore,
+    ): { readonly entered: Promise<void>; readonly release: () => void; readonly run: Promise<void> } => {
+      let markEntered!: () => void;
+      const entered = new Promise<void>((resolve) => {
+        markEntered = resolve;
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const run = drive(s, async () => {
+        markEntered();
+        await gate;
+      });
+      return { entered, release, run };
+    };
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const first = new TowerStore(repo);
     const impatient = new TowerStore(repo, { stateLockTimeoutMs: 150, stateLockPollMs: 20 });
-    const second = new TowerStore(repo);
 
-    let markEntered!: () => void;
-    const entered = new Promise<void>((resolve) => {
-      markEntered = resolve;
-    });
-    let openGate!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      openGate = resolve;
-    });
-    const firstRun = drive(first, async () => {
-      markEntered();
-      await gate;
-    });
-    await entered;
-
+    const staleDuringCreate = hold(new TowerStore(repo));
+    await staleDuringCreate.entered;
     await expect(drive(impatient, async () => undefined)).rejects.toThrow(/tower state lock/);
-
     await rm(lockPath, { force: true });
-    let releaseSecond!: () => void;
-    const secondGate = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
-    const secondRun = drive(second, async () => {
-      await secondGate;
-    });
 
-    let heldContent = '';
-    for (;;) {
-      try {
-        heldContent = await readFile(lockPath, 'utf8');
-        break;
-      } catch {
-        await new Promise<void>((resolve) => {
-          setTimeout(resolve, 10);
-        });
-      }
+    const staleAfterWrite = hold(new TowerStore(repo));
+    await staleAfterWrite.entered;
+    await rm(lockPath, { force: true });
+
+    const probe = await open(store.abs(STATE_FILE), 'r');
+    const fileHandlePrototype = Object.getPrototypeOf(probe) as FileHandle;
+    await probe.close();
+    const originalWrite = fileHandlePrototype.writeFile;
+    let windowOpened = false;
+    let contentAfterStaleRelease: unknown;
+    const writeSpy = vi.spyOn(fileHandlePrototype, 'writeFile').mockImplementation(
+      (async function (this: FileHandle, data: string, options?: BufferEncoding) {
+        if (!windowOpened && data.startsWith('pid=')) {
+          windowOpened = true;
+          staleDuringCreate.release();
+          await staleDuringCreate.run;
+          contentAfterStaleRelease = await readFile(lockPath, 'utf8').catch((error: unknown) => error);
+        }
+        return originalWrite.call(this, data, options);
+      }) as typeof originalWrite,
+    );
+    const holder = hold(new TowerStore(repo));
+    try {
+      await holder.entered;
+    } finally {
+      writeSpy.mockRestore();
     }
+
+    expect(windowOpened).toBe(true);
+    expect(contentAfterStaleRelease).toBe('');
+    const heldContent = await readFile(lockPath, 'utf8');
     expect(heldContent).toMatch(/pid=\d+ since=\S+ token=[0-9a-f-]+/);
 
-    openGate();
-    await firstRun;
-
+    staleAfterWrite.release();
+    await staleAfterWrite.run;
     expect(await readFile(lockPath, 'utf8')).toBe(heldContent);
 
-    releaseSecond();
-    await secondRun;
+    holder.release();
+    await holder.run;
     await expect(readFile(lockPath, 'utf8')).rejects.toThrow(/ENOENT/);
   });
 });
@@ -3278,7 +3795,7 @@ describe('completion invariants', () => {
     title: string,
     options: {
       tasks?: string[];
-      kind?: 'build' | 'survey';
+      kind?: TowerMission['kind'];
       withWorktree?: boolean;
       withCommit?: boolean;
     } = {},
@@ -3450,6 +3967,120 @@ describe('completion invariants', () => {
     ).rejects.toThrow(/does not exist, so no work has landed/);
   });
 
+  it('requires committed key artifacts and emits whole-tip acceptance-request only after a nonzero diff', async () => {
+    const mission = await seedMission('render report', { kind: 'artifact' });
+    await store.registerAgent(
+      rosterEntry({
+        name: 'w1',
+        kind: 'worker',
+        missionId: mission.id,
+        worktree: mission.worktree,
+        branch: mission.branch,
+      }),
+    );
+
+    await expect(
+      store.complete('w1', 'render the report', ['src/render-report/result.html']),
+    ).rejects.toThrow(/does not exist, so no work has landed/);
+    const state = await store.load();
+    await store.addWorktree(mission.worktree, mission.branch, state.base);
+    await expect(
+      store.complete('w1', 'render the report', ['src/render-report/result.html']),
+    ).rejects.toThrow(/has no changes vs "main"/);
+
+    await commitFile(
+      worktreeOf(mission),
+      'src/render-report/result.html',
+      '<h1>Result</h1>\n',
+      'render result',
+    );
+    await commitFile(
+      worktreeOf(mission),
+      'src/render-report/result',
+      'supporting data\n',
+      'add supporting data',
+    );
+    await expect(store.complete('w1', 'delivery without key artifacts')).rejects.toThrow(
+      /must name at least one committed key deliverable/,
+    );
+    await writeFile(join(worktreeOf(mission), 'src/render-report/uncommitted.html'), 'not included\n');
+    await expect(
+      store.complete('w1', 'wrong key artifact', ['src/render-report/uncommitted.html']),
+    ).rejects.toThrow(/must name paths from the committed branch diff.*uncommitted\.html/s);
+    await commitFile(worktreeOf(mission), 'README.md', '# auxiliary\n', 'auxiliary change');
+    await expect(store.complete('w1', 'out of scope key artifact', ['README.md'])).rejects.toThrow(
+      /must stay inside its scope.*README\.md/s,
+    );
+
+    const result = await store.complete(
+      'w1',
+      'Key deliverable for acceptance:\n- src/render-report/result.html',
+      ['./src/render-report/result.html'],
+    );
+
+    expect(result.notificationCreated).toBe(true);
+    expect(result.mission?.status).toBe('completed');
+    expect(result.mission?.keyArtifacts).toEqual(['src/render-report/result.html']);
+    expect(result.message?.item).toMatchObject({
+      subject: 'acceptance-request',
+      scope: mission.id,
+      action: 'complete',
+    });
+    expect(result.message?.item.body).toContain('Approval authorizes the entire current mission tip presented for acceptance');
+    expect(result.message?.item.body).toContain('Additional committed files included in this approval: 2.');
+    expect(result.message?.item.body).toContain('Optional full manifest:');
+    expect(result.message?.item.body).not.toContain('- src/render-report/result\n');
+    expect(result.message?.item.body).not.toContain('uncommitted.html');
+    const messages = await store.readInbox('tower', 20);
+    expect(messages.filter((item) => item.action === 'complete')).toHaveLength(1);
+    expect(messages.some((item) => item.subject === 'review-request')).toBe(false);
+  });
+
+  it('accepts key artifacts whose paths git would quote in default output', async () => {
+    const mission = await seedMission('non-ascii report', { kind: 'artifact', withWorktree: true });
+    await store.registerAgent(
+      rosterEntry({
+        name: 'w1',
+        kind: 'worker',
+        missionId: mission.id,
+        worktree: mission.worktree,
+        branch: mission.branch,
+      }),
+    );
+    const artifact = 'src/non-ascii-report/结果.html';
+    await commitFile(worktreeOf(mission), artifact, '<h1>结果</h1>\n', 'render non-ascii report');
+
+    const result = await store.complete('w1', `Key deliverable:\n- ${artifact}`, [artifact]);
+
+    expect(result.mission?.keyArtifacts).toEqual([artifact]);
+    expect(result.message?.item.body).toContain(artifact);
+  });
+
+  it('rejects a deleted file as a key artifact at the completion tip', async () => {
+    await commitFile(repo, 'src/remove-report/old.html', '<h1>Old</h1>\n', 'seed old artifact');
+    const mission = await seedMission('remove report', { kind: 'artifact', withWorktree: true });
+    await store.registerAgent(
+      rosterEntry({
+        name: 'w1',
+        kind: 'worker',
+        missionId: mission.id,
+        worktree: mission.worktree,
+        branch: mission.branch,
+      }),
+    );
+    await rm(join(worktreeOf(mission), 'src/remove-report/old.html'));
+    await git(worktreeOf(mission), 'add', '-A');
+    await git(worktreeOf(mission), 'commit', '-m', 'remove old artifact');
+
+    await expect(
+      store.complete('w1', 'Deleted the old artifact', ['src/remove-report/old.html']),
+    ).rejects.toThrow(/must name files present at completion tip.*old\.html/s);
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('planned');
+    expect((await store.readInbox('tower', 20)).some((item) => item.action === 'complete')).toBe(
+      false,
+    );
+  });
+
   it('lets a survey mission complete with no branch and no diff', async () => {
     const mission = await seedMission('scan layer', { kind: 'survey' });
 
@@ -3533,6 +4164,48 @@ describe('review round cap', () => {
     expect(reviews).toHaveLength(MAX_REVIEW_ROUNDS + 1);
     expect(reviews.at(-1)?.reviewer).toBe('rev-2');
     expect(reviews.at(-1)?.round).toBe(1);
+  });
+
+  it('allows tower artifact acceptance and feedback beyond five rounds with ordinary rework', async () => {
+    const mission = await setupMission({
+      title: 'artifact feedback loop',
+      scope: 'reports/**',
+      file: 'reports/feedback.html',
+      content: '<h1>Feedback</h1>\n',
+      kind: 'artifact',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'w1', kind: 'worker', missionId: mission.id }),
+    );
+    await store.updateMission('tower', mission.id, { owner: 'w1' }, { silent: true });
+
+    for (let round = 1; round <= MAX_REVIEW_ROUNDS + 1; round += 1) {
+      await store.submitReview('tower', {
+        target: mission.branch,
+        status: 'clean',
+        merge: 'merge',
+        findings: 'none',
+        decision: `human acceptance round ${String(round)}`,
+        acceptanceTip: (await store.load()).missions.find((m) => m.id === mission.id)!
+          .completionTip,
+      });
+    }
+
+    const accepted = await store.reviewsFor(mission.branch);
+    expect(accepted).toHaveLength(MAX_REVIEW_ROUNDS + 1);
+    expect(accepted.map((review) => review.round)).toEqual([1, 2, 3, 4, 5, 6]);
+
+    const feedback = await store.submitReview('tower', {
+      target: mission.branch,
+      status: 'p1-1items',
+      merge: 'hold',
+      findings: 'the summary needs a correction',
+      decision: 'human requested rework',
+    });
+
+    expect(feedback.review.round).toBe(MAX_REVIEW_ROUNDS + 2);
+    expect(feedback.storedMessages.map((message) => message.item.to)).toContain('w1');
+    expect((await store.load()).missions.find((m) => m.id === mission.id)?.status).toBe('active');
   });
 });
 
@@ -3681,11 +4354,11 @@ describe('teardown', () => {
     await writeFile(join(wt, 'uncommitted.txt'), 'dirty\n');
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)}`);
     expect((await stat(wt)).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true });
-    expect(forced.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(forced.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
@@ -3698,11 +4371,11 @@ describe('teardown', () => {
     });
     const wt = worktreeOf(mission);
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
-  it('removes mission worktrees when the repository path contains a newline', async () => {
+  it.skipIf(process.platform === 'win32')('removes mission worktrees when the repository path contains a newline', async () => {
     const nlRepo = await mkdtemp(join(tmpdir(), 'tower-store-nl\n-'));
     try {
       await git(nlRepo, 'init', '-b', 'main');
@@ -3717,7 +4390,7 @@ describe('teardown', () => {
 
       const report = await nlStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await rm(nlRepo, { recursive: true, force: true });
     }
@@ -3735,7 +4408,7 @@ describe('teardown', () => {
 
       const report = await linkedStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await git(repo, 'worktree', 'remove', '--force', linked).catch(() => {});
       await git(repo, 'branch', '-D', 'linked-checkout').catch(() => {});
@@ -3752,7 +4425,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'remove', '--force', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`already removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', mission.worktree)}`);
     expect(report.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(20)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -3774,12 +4447,12 @@ describe('teardown', () => {
     await writeFile(join(worktreeOf(dirty), 'uncommitted.txt'), 'dirty\n');
 
     const first = await store.teardown();
-    expect(first.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(first.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(first.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(first.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
 
     const second = await store.teardown();
-    expect(second.join('\n')).toContain(`already removed .tower/worktrees/${clean.worktree}`);
-    expect(second.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(second.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(second.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
     expect(second.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(50)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -3795,7 +4468,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'lock', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`failed to remove .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`failed to remove ${join('.tower', 'worktrees', mission.worktree)}`);
     const log = (await store.recentLog(20)).join('\n');
     expect(log).toContain('worktree.remove.failed');
   });
@@ -3820,7 +4493,7 @@ describe('teardown', () => {
       await git(wt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init');
 
       const report = await store.teardown();
-      expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+      expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
       await expect(stat(wt)).rejects.toThrow();
     } finally {
       await rm(subRepo, { recursive: true, force: true });
@@ -3846,18 +4519,18 @@ describe('teardown', () => {
 
     const report = await store.teardown({ liveAgentIds: live });
     expect(report.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true, liveAgentIds: live });
     expect(forced.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const settled = await store.teardown({ liveAgentIds: new Set() });
-    expect(settled.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(settled.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(worktreeOf(mission))).rejects.toThrow();
   });
 
@@ -3870,12 +4543,12 @@ describe('teardown', () => {
     });
 
     const report = await store.teardown({ exclude: [mission.worktree, 'wt-999'] });
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (excluded)`);
     expect(report.join('\n')).toContain('excluded worktree "wt-999" matched no mission worktree');
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const after = await store.teardown();
-    expect(after.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(after.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('dry run reports the decisions without changing worktrees, state, or the log', async () => {
@@ -3921,11 +4594,11 @@ describe('teardown', () => {
       liveAgentIds: new Set(['agent-dry-live']),
     });
     const text = report.join('\n');
-    expect(text).toContain(`would remove .tower/worktrees/${clean.worktree}`);
-    expect(text).toContain(`would keep .tower/worktrees/${dirty.worktree} (uncommitted changes`);
-    expect(text).toContain(`would keep .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
-    expect(text).toContain(`already removed .tower/worktrees/${gone.worktree}`);
-    expect(text).not.toMatch(/(^|\n)removed \.tower\/worktrees/);
+    expect(text).toContain(`would remove ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', dirty.worktree)} (uncommitted changes`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
+    expect(text).toContain(`already removed ${join('.tower', 'worktrees', gone.worktree)}`);
+    expect(text).not.toMatch(/(^|\n)removed \.tower[\\/]worktrees/);
     expect(text).not.toContain(`excluded worktree "${gone.worktree}" matched no mission worktree`);
     expect((await stat(worktreeOf(clean))).isDirectory()).toBe(true);
     expect((await stat(worktreeOf(dirty))).isDirectory()).toBe(true);
@@ -3933,8 +4606,8 @@ describe('teardown', () => {
     expect(await store.recentLog(200)).toEqual(logBefore);
 
     const real = await store.teardown({ liveAgentIds: new Set(['agent-dry-live']) });
-    expect(real.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(real.join('\n')).toContain(`kept .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
+    expect(real.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(real.join('\n')).toContain(`kept ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
   });
 });
 
@@ -4009,6 +4682,57 @@ describe('addWorktree branch ownership', () => {
     expect(added.spawnBase).toBeUndefined();
     expect(await readFile(join(wt, 'src/x/x.ts'), 'utf8')).toBe('x\n');
   });
+
+  it('rejects without creating a worktree when the signal is already aborted', async () => {
+    const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
+    const state = await store.load();
+    const controller = new AbortController();
+    controller.abort(new Error('tower exec stopped'));
+
+    await expect(
+      store.addWorktree(mission!.worktree, mission!.branch, state.base, {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/tower exec stopped/);
+    expect(await branchExists(repo, mission!.branch)).toBe(false);
+  });
+
+  it.skipIf(process.platform === 'win32')('kills a stuck git worktree add child when the caller signal aborts', async () => {
+    const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
+    const state = await store.load();
+    const realGit = (await execFileAsync('which', ['git'])).stdout.trim();
+    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-hang-'));
+    const marker = join(wrapperDir, 'started');
+    const controller = new AbortController();
+    try {
+      await writeFile(
+        join(wrapperDir, 'git'),
+        [
+          '#!/bin/sh',
+          'if [ "$1" = "worktree" ]; then',
+          `  : > '${marker}'`,
+          `  exec '${process.execPath}' -e 'setInterval(() => {}, 1000)'`,
+          'fi',
+          `exec '${realGit}' "$@"`,
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${wrapperDir}:${process.env['PATH'] ?? ''}`);
+
+      const pending = store.addWorktree(mission!.worktree, mission!.branch, state.base, {
+        signal: controller.signal,
+      });
+      await vi.waitFor(async () => {
+        await stat(marker);
+      }, { timeout: 5_000 });
+      controller.abort(new Error('spawn cancelled'));
+      await expect(pending).rejects.toThrow(/spawn cancelled/);
+      expect(await branchExists(repo, mission!.branch)).toBe(false);
+    } finally {
+      await rm(wrapperDir, { recursive: true, force: true });
+    }
+  });
 });
 
 
@@ -4079,154 +4803,155 @@ describe('state lock recovery and prepared writes', () => {
   });
 
   type LockDriver = {
+    readDeadStateLockHolder(lockPath: string): Promise<string | undefined>;
     reapStaleStateLock(lockPath: string): Promise<boolean>;
-    stateLockReaperRef(lockPath: string): Promise<string>;
-    stateLockHolderIsDead(pid: number): Promise<boolean>;
     tryAcquireStateLock(lockPath: string, token: string): Promise<boolean>;
     releaseStateLock(lockPath: string, token: string): Promise<void>;
     withStateLock<T>(fn: () => Promise<T>): Promise<T>;
   };
 
-  it('never deletes a replacement created after stale removal', async () => {
+  it('rechecks the holder before removal and never deletes a replacement lock', async () => {
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
     await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
     const driver = store as unknown as LockDriver;
-    const originalCheck = driver.stateLockHolderIsDead;
-    const paused = deferred();
-    const entered = deferred();
-    let staleChecks = 0;
-    driver.stateLockHolderIsDead = async (pid) => {
-      if (pid === 999999 && staleChecks === 0) {
-        staleChecks += 1;
-        entered.resolve();
-        await paused.promise;
+    const original = driver.readDeadStateLockHolder;
+    const reachedSecondCheck = deferred();
+    const replaced = deferred();
+    let calls = 0;
+    driver.readDeadStateLockHolder = async (path) => {
+      calls += 1;
+      const value = await original.call(store, path);
+      if (calls === 1) {
+        reachedSecondCheck.resolve();
+        await replaced.promise;
       }
-      return originalCheck(pid);
+      return value;
     };
-    const first = driver.reapStaleStateLock(lockPath);
+    const reap = driver.reapStaleStateLock(lockPath);
     try {
-      await entered.promise;
-      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
-      expect(staleChecks).toBe(1);
-      paused.resolve();
-      expect(await first).toBe(true);
+      await reachedSecondCheck.promise;
+      await rm(lockPath);
       expect(await driver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
+      replaced.resolve();
+      expect(await reap).toBe(false);
       expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
       expect(await readFile(lockPath, 'utf8')).toContain('token=replacement');
     } finally {
-      paused.resolve();
-      await Promise.allSettled([first]);
-      driver.stateLockHolderIsDead = originalCheck;
+      replaced.resolve();
+      await Promise.allSettled([reap]);
+      driver.readDeadStateLockHolder = original;
       await driver.releaseStateLock(lockPath, 'replacement');
       await rm(lockPath, { force: true });
     }
   });
 
-  it('uses one reaper guard across real and symlink checkout aliases', async () => {
+  it('keeps a second waiter out while the first is removing the same dead lock', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    const first = store as unknown as LockDriver;
+    const second = new TowerStore(repo) as unknown as LockDriver;
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let secondTurn: Promise<{ reaped: boolean; acquired: boolean }> | undefined;
+    const removeSpy = vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (path === lockPath && options === undefined && secondTurn === undefined) {
+        secondTurn = (async () => ({
+          reaped: await second.reapStaleStateLock(lockPath),
+          acquired: await second.tryAcquireStateLock(lockPath, 'second'),
+        }))();
+        await secondTurn;
+      }
+      return actual.rm(path, options);
+    });
+    try {
+      const firstReaped = await first.reapStaleStateLock(lockPath);
+
+      expect({ firstReaped, second: await secondTurn }).toEqual({
+        firstReaped: true,
+        second: { reaped: false, acquired: false },
+      });
+      await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+      expect(
+        (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+      ).toEqual([]);
+    } finally {
+      removeSpy.mockRestore();
+      await second.releaseStateLock(lockPath, 'second');
+    }
+  });
+
+  it('reclaims a dead lock whose reclaim claim was left by a dead reclaimer', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    await writeFile(`${lockPath}.reap`, 'pid=999998 since=2026-09-26T00:00:00.000Z token=reaper');
+
+    await (store as unknown as LockDriver).withStateLock(async () => {});
+
+    expect(
+      (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+    ).toEqual([]);
+  });
+
+  it('shares the protocol lock between real and symlink checkout aliases', async () => {
     const alias = `${repo}-alias`;
     await symlink(repo, alias, 'dir');
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    const aliasLockPath = `${join(alias, '.tower/comms')}/state.json.lock`;
     const realDriver = store as unknown as LockDriver;
-    const aliasStore = new TowerStore(alias);
-    const aliasDriver = aliasStore as unknown as LockDriver;
-    const aliasLockPath = `${aliasStore.abs(STATE_FILE)}.lock`;
-    const originalCheck = realDriver.stateLockHolderIsDead;
-    const paused = deferred();
-    const entered = deferred();
-    let staleChecks = 0;
-    realDriver.stateLockHolderIsDead = async (pid) => {
-      if (pid === 999999 && staleChecks === 0) {
-        staleChecks += 1;
-        entered.resolve();
-        await paused.promise;
-      }
-      return originalCheck(pid);
-    };
-    let first: Promise<boolean> | undefined;
-    let contender: Promise<unknown> | undefined;
+    const aliasDriver = new TowerStore(alias) as unknown as LockDriver;
     try {
-      expect(await realDriver.stateLockReaperRef(lockPath)).toBe(
-        await aliasDriver.stateLockReaperRef(aliasLockPath),
-      );
       await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
-      first = realDriver.reapStaleStateLock(lockPath);
-      await entered.promise;
+      expect(await realDriver.reapStaleStateLock(lockPath)).toBe(true);
       expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
-      paused.resolve();
-      expect(await first).toBe(true);
       expect(await realDriver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
       expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
-      const replacement = await readFile(lockPath, 'utf8');
-      expect(replacement).toContain('token=replacement');
-
-      let contenderEntered = false;
-      contender = aliasDriver.withStateLock(async () => {
-        contenderEntered = true;
-      });
-      await delay(20);
-      expect(contenderEntered).toBe(false);
-      expect(await readFile(lockPath, 'utf8')).toBe(replacement);
+      expect(await aliasDriver.tryAcquireStateLock(aliasLockPath, 'alias-claim')).toBe(false);
       await realDriver.releaseStateLock(lockPath, 'replacement');
-      await contender;
-      expect(contenderEntered).toBe(true);
+      expect(await aliasDriver.tryAcquireStateLock(aliasLockPath, 'alias-claim')).toBe(true);
+      await aliasDriver.releaseStateLock(aliasLockPath, 'alias-claim');
     } finally {
-      paused.resolve();
-      realDriver.stateLockHolderIsDead = originalCheck;
       await realDriver.releaseStateLock(lockPath, 'replacement');
-      if (first !== undefined) await Promise.allSettled([first]);
-      if (contender !== undefined) await Promise.allSettled([contender]);
+      await aliasDriver.releaseStateLock(aliasLockPath, 'alias-claim');
       await rm(lockPath, { force: true });
       await rm(alias, { force: true });
     }
   });
 
-  it('recovers from incomplete legacy claims and a crashed reaper guard', async () => {
-    const logDir = join(repo, '.tower/comms/log');
-    const empty = join(logDir, 'state-lock-claim-crashed');
-    const partial = join(logDir, 'state-lock-claim-partial');
-    await writeFile(empty, '');
-    await writeFile(partial, 'pid=');
-    const driver = store as unknown as LockDriver;
-
-    let entered = false;
-    await driver.withStateLock(async () => {
-      entered = true;
-      expect(await readFile(`${store.abs(STATE_FILE)}.lock`, 'utf8')).toContain('token=');
-    });
-
-    expect(entered).toBe(true);
-    expect(await readFile(empty, 'utf8')).toBe('');
-    expect(await readFile(partial, 'utf8')).toBe('pid=');
+  it.each([
+    ['this process', process.pid],
+    ['another live process', process.ppid],
+  ])('waits for a live holder in %s without reclaiming it or writing git refs', async (_holder, pid) => {
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const guardFile = join(repo, 'crashed-reaper.txt');
-    await writeFile(guardFile, 'pid=999999 since=2026-09-26T00:00:00.000Z token=crashed');
-    const guardToken = await git(repo, 'hash-object', '-w', guardFile);
-    const guardRef = await driver.stateLockReaperRef(lockPath);
-    await git(repo, 'update-ref', guardRef, guardToken, '');
-    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
-
-    expect(await driver.reapStaleStateLock(lockPath)).toBe(true);
-    await expect(git(repo, 'rev-parse', '--verify', '--quiet', guardRef)).rejects.toThrow();
-    await rm(guardFile, { force: true });
+    await writeFile(lockPath, `pid=${String(pid)} since=2026-09-26T00:00:00.000Z token=live`);
+    const waiter = new TowerStore(repo, { stateLockTimeoutMs: 50, stateLockPollMs: 10 });
+    const driver = waiter as unknown as LockDriver;
+    try {
+      await expect(driver.withStateLock(async () => {})).rejects.toThrow(
+        /timed out.*tower state lock/s,
+      );
+      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
+      expect(await readFile(lockPath, 'utf8')).toContain('token=live');
+    } finally {
+      await rm(lockPath, { force: true });
+    }
   });
 
-  it('keeps one deleting reaper and preserves replacements under contention', async () => {
+  it('reclaims dead locks concurrently without writing git reaper refs', async () => {
+    await store.plan([{ title: 'alpha', scope: ['src/alpha/**'] }]);
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const driver = store as unknown as LockDriver;
-    for (let round = 0; round < 8; round += 1) {
-      await writeFile(
-        lockPath,
-        `pid=999999 since=2026-09-26T00:00:00.000Z token=stale-${String(round)}`,
-      );
-      const outcomes = await Promise.all(
-        Array.from({ length: 6 }, () => driver.reapStaleStateLock(lockPath)),
-      );
-      expect(outcomes.filter(Boolean)).toHaveLength(1);
-      const token = `replacement-${String(round)}`;
-      expect(await driver.tryAcquireStateLock(lockPath, token)).toBe(true);
-      expect(await readFile(lockPath, 'utf8')).toContain(`token=${token}`);
-      await driver.releaseStateLock(lockPath, token);
-    }
+    const drivers = Array.from({ length: 4 }, () => new TowerStore(repo));
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+
+    await Promise.all(
+      drivers.map((instance, index) =>
+        instance.updateMission('tower', 'M1', { note: `note-${String(index)}` }),
+      ),
+    );
+
+    expect((await store.load()).missions[0]?.notes).toEqual(
+      expect.arrayContaining(['note-0', 'note-1', 'note-2', 'note-3']),
+    );
+    expect(await git(repo, 'for-each-ref', '--format=%(refname)', 'refs/tower/')).toBe('');
+    await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
   });
 
   it('sends without waiting for the state lock and preserves concurrent roster writes', async () => {
@@ -4285,7 +5010,7 @@ describe('state lock recovery and prepared writes', () => {
     }
   });
 
-  it('runs TowerComplete validation outside the state lock and stays idempotent under concurrency', async () => {
+  it('runs TowerComplete validation outside the state lock', async () => {
     const mission = await setupMission({
       title: 'feature x',
       scope: 'src/x/**',
@@ -4306,18 +5031,32 @@ describe('state lock recovery and prepared writes', () => {
       },
     );
     try {
-      const results = await Promise.all([
-        store.complete('w1', 'same completion report'),
-        store.complete('w1', 'same completion report'),
-      ]);
+      await store.complete('w1', 'same completion report');
       expect(observed.length).toBeGreaterThan(0);
       expect(observed).not.toContain(true);
-      expect(results.filter((result) => result.notificationCreated)).toHaveLength(1);
-      const messages = await store.readInbox('tower', 20);
-      expect(messages.filter((item) => item.action === 'complete')).toHaveLength(1);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('keeps TowerComplete idempotent under concurrency', async () => {
+    const mission = await setupMission({
+      title: 'feature x',
+      scope: 'src/x/**',
+      file: 'src/x/x.ts',
+      content: 'x\n',
+      status: 'active',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'w1', kind: 'worker', missionId: mission.id }),
+    );
+    const results = await Promise.all([
+      store.complete('w1', 'same completion report'),
+      store.complete('w1', 'same completion report'),
+    ]);
+    expect(results.filter((result) => result.notificationCreated)).toHaveLength(1);
+    const messages = await store.readInbox('tower', 20);
+    expect(messages.filter((item) => item.action === 'complete')).toHaveLength(1);
   });
 
   it('publishes a completion notification atomically while another complete prepares', async () => {

@@ -1,7 +1,7 @@
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ImageCompressEvent, ImageCropEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
-import { DEFAULT_INLINE_IMAGE_BYTE_BUDGET } from '#human/llm/protocol/kit/media';
+import { DEFAULT_INLINE_IMAGE_BYTE_BUDGET } from '@moonshot-ai/core/llm/protocol/kit/media';
 
 import { sniffImageDimensions } from './file-type';
 import {
@@ -570,11 +570,7 @@ export function buildImageCompressionCaption(input: ImageCompressionCaptionInput
     'Fine detail may be lost.',
   ];
   if (typeof input.originalPath === 'string' && input.originalPath.length > 0) {
-    sentences.push(
-      `The uncompressed original is saved at "${input.originalPath}"; if you need fine detail ` +
-        '(e.g. small text), call ReadMediaFile on that path with the region parameter ' +
-        '(original-pixel coordinates) to view a crop at full fidelity.',
-    );
+    sentences.push(`The uncompressed original is saved at "${input.originalPath}".`);
   } else {
     sentences.push('The uncompressed original was not preserved.');
   }

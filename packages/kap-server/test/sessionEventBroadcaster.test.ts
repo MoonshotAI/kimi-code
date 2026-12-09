@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type {
   AgentContext,
+  ClientKind,
   IScopeHandle,
   Scope,
   SessionActivityCause,
@@ -11,40 +12,47 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CoreLoopEvent,
+  Error2,
   ErrorCodes,
+  IBootstrapService,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
+  ManagedPolicyErrors,
   IAgentLifecycleService,
   IAgentConversationUndoParticipantRegistry,
   IAgentGoalService,
   IAgentLoopService,
   IAgentPermissionModeService,
-  IAgentProfileService,
   IAgentScopeContext,
   IAgentTaskService,
   IAgentTodoService,
   IEventBus,
   IEventService,
-  IModelCatalog,
-  IModelService,
+  IConfigService,
   ISessionActivityView,
+  ISessionContext,
   ISessionMetadata,
   ISessionLifecycleService,
+  ISessionIndex,
   ISessionManager,
   ISessionTokenCountingService,
   ISessionUsageService,
-  IWorkspaceInstanceManager,
-  IWorkspaceSessions,
+  IProjectInstanceManager,
+  IProjectAliases,
+  IProjectService,
+  IProjectSessions,
   MAIN_AGENT_ID,
   interactions,
   makeAgentScopeContext,
 } from '@moonshot-ai/agent-core-v2';
-import { Event2 } from '@moonshot-ai/agent-core-v2/app/event/event2';
+import type { Event2Class } from '@moonshot-ai/agent-core-v2/app/event/event2';
 import {
   AgentEventBusView,
   EventBusService,
 } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import type { AgentActivitySnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import { TaskStarted, TaskTerminatedNotice } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,11 +70,13 @@ import type {
 import { mapError } from '../src/transport/errors';
 import {
   type BroadcastDelivery,
+  type BroadcastFrame,
+  type BroadcastLogger,
   type BroadcastTarget,
-  type EventEnvelope,
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
-import { USAGE_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
+import { CONTEXT_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type FakeBusEvent = { type: string };
 
@@ -74,9 +84,9 @@ class FakeAgentBus {
   private allHandlers: Array<(e: FakeBusEvent) => void> = [];
   private perType = new Map<string, Array<(e: FakeBusEvent) => void>>();
   subscribe(handler: (e: FakeBusEvent) => void): { dispose(): void };
-  subscribe(type: string, handler: (e: FakeBusEvent) => void): { dispose(): void };
-  subscribe(typeOrHandler: string | ((e: FakeBusEvent) => void), handler?: (e: FakeBusEvent) => void) {
-    if (typeof typeOrHandler === 'function') {
+  subscribe(type: string | Event2Class, handler: (e: FakeBusEvent) => void): { dispose(): void };
+  subscribe(typeOrHandler: string | Event2Class | ((e: FakeBusEvent) => void), handler?: (e: FakeBusEvent) => void) {
+    if (typeof typeOrHandler === 'function' && !('type' in typeOrHandler)) {
       this.allHandlers.push(typeOrHandler);
       return {
         dispose: () => {
@@ -85,9 +95,10 @@ class FakeAgentBus {
         },
       };
     }
-    const list = this.perType.get(typeOrHandler) ?? [];
+    const type = typeof typeOrHandler === 'string' ? typeOrHandler : typeOrHandler.type;
+    const list = this.perType.get(type) ?? [];
     list.push(handler!);
-    this.perType.set(typeOrHandler, list);
+    this.perType.set(type, list);
     return {
       dispose: () => {
         const i = list.indexOf(handler!);
@@ -101,9 +112,15 @@ class FakeAgentBus {
   }
 }
 
+interface FakeCoreEvent {
+  type: string;
+  payload: unknown;
+  time?: number;
+}
+
 class FakeEventBus {
-  private handlers: Array<(e: { type: string; payload: unknown }) => void> = [];
-  subscribe(handler: (e: { type: string; payload: unknown }) => void) {
+  private handlers: Array<(e: FakeCoreEvent) => void> = [];
+  subscribe(handler: (e: FakeCoreEvent) => void) {
     this.handlers.push(handler);
     return {
       dispose: () => {
@@ -112,7 +129,7 @@ class FakeEventBus {
       },
     };
   }
-  emit(e: { type: string; payload: unknown }): void {
+  emit(e: FakeCoreEvent): void {
     for (const h of [...this.handlers]) h(e);
   }
 }
@@ -163,6 +180,12 @@ class FakeManagerEvents {
     for (const handler of [...this.didCreateHandlers]) handler({ sessionId, handle });
   }
 
+  fireWillDelete(sessionId: string): void {
+    for (const handler of [...this.willDeleteHandlers]) {
+      handler({ sessionId, signal: new AbortController().signal, waitUntil: () => {} });
+    }
+  }
+
   fireDidClose(sessionId: string): void {
     for (const handler of [...this.didCloseHandlers]) handler({ sessionId });
   }
@@ -173,34 +196,40 @@ class FakeManagerEvents {
 
 }
 
-class FakeAgentTasks {
-  private readonly listeners = new Set<(info: AgentTaskInfo) => void>();
+class FakeAgentTasks implements Pick<IAgentTaskService, 'getTask' | 'list' | 'onDidChangeTask'> {
   private readonly tasks = new Map<string, AgentTaskInfo>();
+  private readonly listeners = new Set<(info: AgentTaskInfo) => void>();
 
   readonly onDidChangeTask = (listener: (info: AgentTaskInfo) => void) => {
     this.listeners.add(listener);
     return { dispose: () => this.listeners.delete(listener) };
   };
 
-  list(activeOnly = true): AgentTaskInfo[] {
-    return [...this.tasks.values()].filter((info) => !activeOnly || info.status === 'running');
+  getTask(taskId: string): AgentTaskInfo | undefined {
+    return this.tasks.get(taskId);
+  }
+
+  list(activeOnly = true, limit?: number): AgentTaskInfo[] {
+    const infos = [...this.tasks.values()].filter((info) => !activeOnly || info.status === 'running');
+    return limit === undefined ? infos : infos.slice(0, limit);
   }
 
   change(info: AgentTaskInfo): void {
     this.tasks.set(info.taskId, info);
-    for (const listener of this.listeners) listener(info);
+    for (const listener of [...this.listeners]) listener(info);
   }
 }
 
 class FakeAgentHandle {
   readonly kind = LifecycleScope.Agent;
   readonly bus = new FakeAgentBus();
-  readonly tasks = new FakeAgentTasks();
+  readonly tasks: FakeAgentTasks;
   readonly accessor;
   readonly context: AgentContext;
   activity: AgentActivitySnapshot = {};
   private readonly services = new Map<unknown, unknown>();
   constructor(readonly id: string) {
+    this.tasks = new FakeAgentTasks();
     const scope = makeAgentScopeContext({
       agentId: id,
       agentScope: `agents/${id}`,
@@ -214,6 +243,8 @@ class FakeAgentHandle {
       register: () => ({ dispose: () => {} }),
     });
     this.services.set(IAgentLoopService, {
+      getModel: () => 'k2',
+      getEffectiveThinkingLevel: () => 'off',
       snapshot: () => ({
         state: this.activity.turn === undefined ? 'idle' : 'running',
         turn: this.activity.turn,
@@ -229,9 +260,17 @@ class FakeAgentHandle {
   dispose(): void {}
 }
 
+interface FakeLiveSessionMeta {
+  readonly workspaceId: string;
+  readonly cwd: string;
+  readonly fields: Record<string, unknown>;
+}
+
 class FakeLifecycle {
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
+  visibility?: readonly ClientKind[];
+  meta?: FakeLiveSessionMeta;
 
   constructor(readonly sessionId = 's1') {
     this.workView = new FakeSessionActivityView(this);
@@ -256,6 +295,10 @@ class FakeLifecycle {
     this.createHandlers.push(h);
     return { dispose: () => {} };
   }
+  onWillClose(h: (context: AgentContext) => void) {
+    this.disposeHandlers.push(h);
+    return { dispose: () => {} };
+  }
   onDidClose(h: (context: AgentContext) => void) {
     this.disposeHandlers.push(h);
     return { dispose: () => {} };
@@ -263,10 +306,12 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.started') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: (e as { turnId?: number }).turnId ?? 0,
+          turnId: inner.turnId,
           phase: 'running',
           step: 1,
           ending: false,
@@ -276,7 +321,9 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.ended') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -460,6 +507,7 @@ function makeCore(
   eventBus = new FakeEventBus(),
   metaAgents: Record<string, { type?: string; parentAgentId?: string }> = {},
   managerEvents?: FakeManagerEvents,
+  clientKind?: ClientKind,
 ): Scope {
   const handles = new WeakMap<FakeLifecycle, IScopeHandle>();
   const sessionFor = (sid: string) => {
@@ -471,7 +519,15 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
-        if (t === ISessionMetadata) return { read: async () => ({ agents: metaAgents }) };
+        if (t === ISessionMetadata) {
+          return {
+            read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
+            effectiveCwd: lifecycle.meta?.cwd,
+          };
+        }
+        if (t === ISessionContext && lifecycle.meta !== undefined) {
+          return { workspaceId: lifecycle.meta.workspaceId };
+        }
         return undefined;
       },
     };
@@ -506,13 +562,40 @@ function makeCore(
           onDidArchiveSession: managerEvents?.onDidArchiveSession,
         };
       }
-      if (token === IWorkspaceInstanceManager) {
+      if (token === IProjectInstanceManager) {
         return {
           list: () => [{ program: { accessor: handler.accessor } }],
           onDidChange: () => ({ dispose: () => {} }),
         };
       }
-      if (token === IWorkspaceSessions) {
+      if (token === IBootstrapService) {
+        return { clientKind };
+      }
+      if (token === ISessionIndex) {
+        return {
+          get: async (sessionId: string) => ({
+            id: sessionId,
+            workspaceId: 'wd_aaa_000000000000',
+            cwd: '/repo/a',
+            createdAt: 1,
+            updatedAt: 2,
+            archived: false,
+            visibility: sessions.get(sessionId)?.visibility,
+          }),
+          listRecent: async () => ({ items: [] }),
+          count: async () => 3,
+        };
+      }
+      if (token === IProjectAliases) {
+        return { resolveAliasIds: async (id: string) => [id] };
+      }
+      if (token === IProjectService) {
+        return { get: async () => ({ root: '/repo/a' }) };
+      }
+      if (token === IConfigService) {
+        return { ready: Promise.resolve(), getAll: () => ({}), diagnostics: () => [] };
+      }
+      if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
       }
       return undefined;
@@ -525,6 +608,15 @@ function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusE
   return { type, ...extra };
 }
 
+function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
+  return agentEvent('core.loop.event', {
+    agentId,
+    event: kind === 'started'
+      ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
+      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+  });
+}
+
 function settle(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
@@ -533,17 +625,33 @@ function sessionHandle(core: Scope, sessionId: string): IScopeHandle {
   return core.accessor.get(ISessionManager).get(sessionId) as IScopeHandle;
 }
 
-function workChanges(envelopes: readonly EventEnvelope[]): EventEnvelope[] {
-  return envelopes.filter((e) => e.type === 'event.session.work_changed');
+function sessionInfo(id: string, workspaceId = 'wd_aaa_000000000000') {
+  return {
+    id,
+    workspace_id: workspaceId,
+    cwd: '/repo/a',
+    title: id,
+    created_at: '2026-01-01T00:00:00.000Z',
+    updated_at: '2026-01-01T00:00:00.000Z',
+    activity: 'idle' as const,
+    archived: false,
+  };
+}
+
+function workChanges(envelopes: readonly BroadcastFrame[]) {
+  return envelopes.filter(
+    (frame): frame is Extract<BroadcastFrame, { type: 'session' }> =>
+      frame.type === 'session' && frame.change === 'updated',
+  );
 }
 
 function collectingTarget(): {
   target: BroadcastTarget;
-  envelopes: EventEnvelope[];
+  envelopes: BroadcastFrame[];
   interactionMessages: InteractionEventMessage[];
   deliveries: BroadcastDelivery[];
 } {
-  const envelopes: EventEnvelope[] = [];
+  const envelopes: BroadcastFrame[] = [];
   const interactionMessages: InteractionEventMessage[] = [];
   const deliveries: BroadcastDelivery[] = [];
   return {
@@ -552,7 +660,7 @@ function collectingTarget(): {
         if (frame.type === 'interaction' && !('payload' in frame)) {
           interactionMessages.push(frame);
         } else {
-          envelopes.push(frame as EventEnvelope);
+          envelopes.push(frame);
         }
         deliveries.push(delivery);
       },
@@ -682,7 +790,29 @@ describe('SessionEventBroadcaster', () => {
     await expect(bc.subscribe('nope', target, ['main'])).rejects.toMatchObject({ code: ErrorCodes.SESSION_NOT_FOUND });
   });
 
-  it('broadcasts session.meta.updated under the real session id and fans out to every connection', async () => {
+  it('subscribe does not reject or emit an unhandled error when the session model is blocked by managed policy', async () => {
+    const lc = openSession('s1');
+    const main = lc.addAgent('main');
+    Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+      getModel: () => 'blocked-model',
+      resolveModelContext: () => {
+        throw new Error2(
+          ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED,
+          'Blocked by managed policy: model is pinned to "k2"',
+        );
+      },
+    });
+    conversations.serve('s1', 'main', new FakeFeed());
+
+    const view = collectingTarget();
+    await bc.subscribe('s1', view.target, ['main']);
+    await settle();
+
+    expect(view.envelopes.filter((frame) => frame.type === 'notice')).toHaveLength(0);
+    expect(view.envelopes.some((frame) => frame.type === 'turns.failed')).toBe(false);
+  });
+
+  it('broadcasts a full session on session.meta.updated and fans out to every connection', async () => {
 
     const s1View = collectingTarget();
     const s2View = collectingTarget();
@@ -703,28 +833,25 @@ describe('SessionEventBroadcaster', () => {
     await vi.waitFor(() => expect(s2View.envelopes).toHaveLength(1));
 
     expect(s1View.envelopes[0]).toMatchObject({
-      type: 'session.meta.updated',
-      session_id: 's1',
-      payload: {
-        type: 'session.meta.updated',
-        agentId: 'main',
-        sessionId: 's1',
-        title: '测试',
-        patch: { title: '测试', lastPrompt: '测试' },
-      },
+      type: 'session',
+      change: 'updated',
+      session: { id: 's1', title: '测试', last_prompt: '测试' },
     });
-    expect(s1View.envelopes[0]!.session_id).not.toBe('__global__');
-    expect(s2View.envelopes[0]!.session_id).toBe('s1');
+    expect(s2View.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'updated',
+      session: { id: 's1', title: '测试', last_prompt: '测试' },
+    });
   });
 
-  it('broadcasts event.session.created under the real session id and fans out to every connection', async () => {
+  it('broadcasts a full session on creation and fans out to every connection', async () => {
 
     const s1View = collectingTarget();
     const s2View = collectingTarget();
     bc.addGlobalTarget(s1View.target);
     bc.addGlobalTarget(s2View.target);
 
-    const session = { id: 's1', title: 't', status: 'idle' };
+    const session = sessionInfo('s1');
     eventBus.emit({
       type: 'event.session.created',
       payload: { agentId: 'main', sessionId: 's1', session },
@@ -734,17 +861,15 @@ describe('SessionEventBroadcaster', () => {
     await vi.waitFor(() => expect(s2View.envelopes).toHaveLength(1));
 
     expect(s1View.envelopes[0]).toMatchObject({
-      type: 'event.session.created',
-      session_id: 's1',
-      payload: {
-        type: 'event.session.created',
-        agentId: 'main',
-        sessionId: 's1',
-        session,
-      },
+      type: 'session',
+      change: 'created',
+      session,
     });
-    expect(s1View.envelopes[0]!.session_id).not.toBe('__global__');
-    expect(s2View.envelopes[0]!.session_id).toBe('s1');
+    expect(s2View.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'created',
+      session,
+    });
   });
 
   it('fans out event.session.archived to every connection, including for cold sessions', async () => {
@@ -753,21 +878,90 @@ describe('SessionEventBroadcaster', () => {
 
     eventBus.emit({
       type: 'event.session.archived',
-      payload: { sessionId: 'cold-1', workspaceId: 'wd_cold' },
+      payload: { sessionId: 'cold-1', workspaceId: 'wd_cold_000000000000', session: sessionInfo('cold-1', 'wd_cold_000000000000') },
     });
 
     await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
     expect(globalView.envelopes[0]).toMatchObject({
-      type: 'event.session.archived',
-      session_id: '__global__',
-      payload: {
-        type: 'event.session.archived',
-        agentId: 'main',
-        sessionId: 'cold-1',
-        workspace_id: 'wd_cold',
-      },
+      type: 'session',
+      change: 'archived',
+      session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
     });
     expect(globalView.deliveries).toEqual(['immediate']);
+  });
+
+  it('reports the archive in its frame when the session summary predates it', async () => {
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+    const archivedAt = Date.parse('2026-02-01T00:00:00.000Z');
+
+    eventBus.emit({
+      type: 'event.session.archived',
+      time: archivedAt,
+      payload: {
+        sessionId: 'cold-1',
+        workspaceId: 'wd_cold_000000000000',
+        session: { ...sessionInfo('cold-1', 'wd_cold_000000000000'), activity: 'turn', pending_interaction: 'approval' },
+      },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'archived',
+      session: { id: 'cold-1', archived: true, archived_at: '2026-02-01T00:00:00.000Z', activity: 'idle', pending_interaction: undefined },
+    });
+  });
+
+  it('reports the outcome of the last turn when a session is archived while still live', async () => {
+    const lifecycle = openSession('s1');
+    lifecycle.addAgent('main');
+    lifecycle.meta = {
+      workspaceId: 'wd_aaa_000000000000',
+      cwd: '/repo/a',
+      fields: {
+        id: 's1',
+        lastPrompt: 'Hello.',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: true,
+        archivedAt: 3,
+        lastTurnReason: 'completed',
+      },
+    };
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+    await settle();
+    globalView.envelopes.length = 0;
+
+    eventBus.emit({
+      type: 'event.session.archived',
+      payload: { sessionId: 's1', workspaceId: 'wd_aaa_000000000000' },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'archived',
+      session: { id: 's1', archived: true, last_prompt: 'Hello.', last_turn_outcome: 'completed' },
+    });
+  });
+
+  it('fans out event.session.restored to every connection, including for cold sessions', async () => {
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+
+    eventBus.emit({
+      type: 'event.session.restored',
+      payload: { sessionId: 'cold-1', workspaceId: 'wd_cold_000000000000', session: sessionInfo('cold-1', 'wd_cold_000000000000') },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'restored',
+      session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
+    });
   });
 
   it('fans out event.session.deleted to every connection, including for cold sessions', async () => {
@@ -776,19 +970,14 @@ describe('SessionEventBroadcaster', () => {
 
     eventBus.emit({
       type: 'event.session.deleted',
-      payload: { sessionId: 'cold-1', workspaceId: 'wd_cold' },
+      payload: { sessionId: 'cold-1', workspaceId: 'wd_cold_000000000000', session: sessionInfo('cold-1', 'wd_cold_000000000000') },
     });
 
     await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
     expect(globalView.envelopes[0]).toMatchObject({
-      type: 'event.session.deleted',
-      session_id: '__global__',
-      payload: {
-        type: 'event.session.deleted',
-        agentId: 'main',
-        sessionId: 'cold-1',
-        workspace_id: 'wd_cold',
-      },
+      type: 'session',
+      change: 'deleted',
+      session: { id: 'cold-1', workspace_id: 'wd_cold_000000000000' },
     });
     expect(globalView.deliveries).toEqual(['immediate']);
   });
@@ -808,20 +997,15 @@ describe('SessionEventBroadcaster', () => {
 
     await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
     expect(globalView.envelopes[0]).toMatchObject({
-      type: 'event.workspace.created',
-      session_id: '__global__',
-      payload: {
-        type: 'event.workspace.created',
-        agentId: 'main',
-        sessionId: '__global__',
-        workspace: {
-          id: 'wd_a',
-          root: '/repo/a',
-          name: 'repo-a',
-          created_at: new Date(1_000).toISOString(),
-          last_opened_at: new Date(2_000).toISOString(),
-          session_count: 3,
-        },
+      type: 'workspace',
+      change: 'created',
+      workspace: {
+        id: 'wd_a',
+        root: '/repo/a',
+        name: 'repo-a',
+        created_at: new Date(1_000).toISOString(),
+        last_opened_at: new Date(2_000).toISOString(),
+        session_count: 3,
       },
     });
 
@@ -831,11 +1015,9 @@ describe('SessionEventBroadcaster', () => {
     });
     await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
     expect(globalView.envelopes[1]).toMatchObject({
-      type: 'event.workspace.updated',
-      payload: {
-        type: 'event.workspace.updated',
-        workspace: { id: 'wd_a', name: 'renamed', session_count: 3 },
-      },
+      type: 'workspace',
+      change: 'updated',
+      workspace: { id: 'wd_a', name: 'renamed', session_count: 3 },
     });
     expect(globalView.deliveries).toEqual(['immediate', 'immediate']);
   });
@@ -851,15 +1033,9 @@ describe('SessionEventBroadcaster', () => {
 
     await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
     expect(globalView.envelopes[0]).toMatchObject({
-      type: 'event.workspace.deleted',
-      session_id: '__global__',
-      payload: {
-        type: 'event.workspace.deleted',
-        agentId: 'main',
-        sessionId: '__global__',
-        workspace_id: 'wd_a',
-        root: '/repo/a',
-      },
+      type: 'workspace',
+      change: 'deleted',
+      workspace: { id: 'wd_a', root: '/repo/a' },
     });
   });
 
@@ -870,7 +1046,7 @@ describe('SessionEventBroadcaster', () => {
       const globalView = collectingTarget();
       bc.addGlobalTarget(globalView.target);
 
-      const session = { id: 's1', title: 't', status: 'idle' };
+      const session = sessionInfo('s1');
       eventBus.emit({
         type: 'event.session.created',
         payload: { agentId: 'main', sessionId: 's1', session },
@@ -878,10 +1054,179 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.session.created',
-        session_id: 's1',
+        type: 'session',
+        change: 'created',
+        session,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('suppresses hidden session and workspace events for unrelated global targets and delivers deletion only to subscribers', async () => {
+      const hidden = new FakeLifecycle('s-hidden');
+      hidden.visibility = ['cli'];
+      sessions.set('s-hidden', hidden);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalOnly = collectingTarget();
+      const subscribed = collectingTarget();
+      desktopBc.addGlobalTarget(globalOnly.target);
+      desktopBc.addGlobalTarget(subscribed.target);
+      await desktopBc.subscribe('s-hidden', subscribed.target, ['main']);
+      subscribed.envelopes.length = 0;
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'cli' as const,
+        visibility: ['cli'] as const,
+      };
+
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-hidden',
+            session: { ...sessionInfo('s-hidden'), client_kind: 'cli', visibility: ['cli'] },
+          },
+        });
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-hidden', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({ type: 'event.workspace.created', payload: { workspace: hiddenWorkspace } });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        eventBus.emit({
+          type: 'event.workspace.deleted',
+          payload: { workspaceId: hiddenWorkspace.id, root: hiddenWorkspace.root, workspace: hiddenWorkspace },
+        });
+        await settle();
+        expect(globalOnly.envelopes).toEqual([]);
+        expect(subscribed.envelopes.filter((e) => e['type'] === 'session' || e['type'] === 'workspace')).toEqual([]);
+
+        managerEvents.fireWillDelete('s-hidden');
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-hidden',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-hidden'), visibility: ['cli'] },
+          },
+        });
+        await vi.waitFor(() =>
+          expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+        expect(globalOnly.envelopes).toEqual([]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers the deletion of a visible subscribed session to every global target', async () => {
+      const visible = new FakeLifecycle('s-visible');
+      visible.visibility = ['desktop', 'cli'];
+      sessions.set('s-visible', visible);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalOnly = collectingTarget();
+      const subscribed = collectingTarget();
+      desktopBc.addGlobalTarget(globalOnly.target);
+      desktopBc.addGlobalTarget(subscribed.target);
+      await desktopBc.subscribe('s-visible', subscribed.target, ['main']);
+
+      try {
+        managerEvents.fireWillDelete('s-visible');
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-visible',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-visible'), visibility: ['desktop', 'cli'] },
+          },
+        });
+        await vi.waitFor(() =>
+          expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+        await vi.waitFor(() =>
+          expect(globalOnly.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers hidden-to-desktop sessions to a cli web host global target', async () => {
+      sessions.set('s1', new FakeLifecycle('s1'));
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      cliBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's1',
+            session: { ...sessionInfo('s1'), client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({ type: 'session', change: 'created' });
+      } finally {
+        await cliBc.close();
+      }
+    });
+
+    it('leaves visibility filtering of host-bridged connections to the proxying host', async () => {
+      const widened = new FakeLifecycle('s-widened');
+      widened.visibility = ['vscode', 'desktop'];
+      sessions.set('s-widened', widened);
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const local = collectingTarget();
+      const bridged = collectingTarget();
+      cliBc.addGlobalTarget(local.target);
+      cliBc.addGlobalTarget({ ...bridged.target, viaHostBridge: true });
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'vscode' as const,
+        visibility: ['vscode', 'desktop'] as const,
+      };
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-widened',
+            session: { ...sessionInfo('s-widened'), client_kind: 'vscode', visibility: ['vscode', 'desktop'] },
+          },
+        });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        await vi.waitFor(() =>
+          expect(bridged.envelopes.map((e) => e['type']).toSorted()).toEqual(['session', 'workspace']),
+        );
+        expect(local.envelopes).toEqual([]);
+      } finally {
+        await cliBc.close();
+      }
     });
 
     it('stops delivering after removeGlobalTarget', async () => {
@@ -893,7 +1238,7 @@ describe('SessionEventBroadcaster', () => {
 
       eventBus.emit({
         type: 'event.session.created',
-        payload: { agentId: 'main', sessionId: 's1', session: { id: 's1' } },
+        payload: { agentId: 'main', sessionId: 's1', session: sessionInfo('s1') },
       });
       await settle();
 
@@ -909,10 +1254,10 @@ describe('SessionEventBroadcaster', () => {
 
       eventBus.emit({
         type: 'event.session.created',
-        payload: { agentId: 'main', sessionId: 's1', session: { id: 's1' } },
+        payload: { agentId: 'main', sessionId: 's1', session: sessionInfo('s1') },
       });
 
-      const sessionEvents = () => both.envelopes.filter((e) => e.type.startsWith('event.'));
+      const sessionEvents = () => both.envelopes.filter((e) => e.type === 'session');
       await vi.waitFor(() => expect(sessionEvents()).toHaveLength(1));
       await settle();
       expect(sessionEvents()).toHaveLength(1);
@@ -934,11 +1279,60 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.config.warning',
-        session_id: '__global__',
-        payload: { warnings },
+        type: 'config',
+        config: { providers: {} },
+        warnings,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('replays the current config warnings only to the target that just connected', async () => {
+      const brokenConfigCore = {
+        accessor: {
+          get: (token: unknown) =>
+            token === IConfigService
+              ? {
+                  ready: Promise.resolve(),
+                  getAll: () => ({}),
+                  diagnostics: () => [
+                    { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+                    { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+                  ],
+                }
+              : core.accessor.get(token as Parameters<Scope['accessor']['get']>[0]),
+        },
+      } as unknown as Scope;
+      const broadcaster = new SessionEventBroadcaster({ core: brokenConfigCore, conversations: conversationService() });
+      const first = collectingTarget();
+      broadcaster.addGlobalTarget(first.target);
+      await vi.waitFor(() => expect(first.envelopes).toHaveLength(1));
+
+      const second = collectingTarget();
+      broadcaster.addGlobalTarget(second.target);
+      await vi.waitFor(() => expect(second.envelopes).toHaveLength(1));
+      await settle();
+
+      expect(first.envelopes).toHaveLength(1);
+      expect(second.envelopes[0]).toMatchObject({
+        type: 'config',
+        config: { providers: {} },
+        warnings: [
+          { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+          { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+        ],
+      });
+      expect(second.deliveries).toEqual(['immediate']);
+      await broadcaster.close();
+    });
+
+    it('replays nothing to a connecting target while the config has no warnings', async () => {
+      const globalView = collectingTarget();
+      bc.addGlobalTarget(globalView.target);
+
+      eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+      expect(globalView.envelopes[0]).toMatchObject({ type: 'invalidated', kind: 'plugins' });
     });
 
     it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
@@ -956,16 +1350,13 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(2));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.plugin.changed',
-        session_id: '__global__',
+        type: 'invalidated',
+        kind: 'plugins',
       });
       expect(globalView.envelopes[1]).toMatchObject({
         type: 'event.capability.changed',
-        session_id: '__global__',
-        payload: {
-          capability_id: 'kimi-webbridge',
-          install: { running: true, step: 'download', percent: 42 },
-        },
+        capability_id: 'kimi-webbridge',
+        install: { running: true, step: 'download', percent: 42 },
       });
     });
 
@@ -983,7 +1374,7 @@ describe('SessionEventBroadcaster', () => {
         expect(globalView.envelopes).toHaveLength(1);
       });
       expect(globalView.envelopes[0]).toMatchObject({
-        payload: { install: { running: false, confirmationRequired: 'stop-processes' } },
+        install: { running: false, confirmation_required: 'stop-processes' },
       });
     });
 
@@ -1009,7 +1400,8 @@ describe('SessionEventBroadcaster', () => {
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
         type: 'event.capability.changed',
-        payload: { capability_id: 'kimi-cu', install: { running: false } },
+        capability_id: 'kimi-cu',
+        install: { running: false },
       });
     });
 
@@ -1026,8 +1418,9 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.config.warning',
-        payload: { warnings },
+        type: 'config',
+        config: { providers: {} },
+        warnings,
       });
     });
 
@@ -1043,9 +1436,8 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.config.changed',
-        session_id: '__global__',
-        payload: { changedFields: ['defaultModel'], config },
+        type: 'config',
+        config,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
     });
@@ -1062,9 +1454,8 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.config.changed',
-        session_id: '__global__',
-        payload: { changedFields: ['mcp'], config },
+        type: 'config',
+        config,
       });
     });
 
@@ -1098,8 +1489,8 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.config.changed',
-        payload: { changedFields: ['models'], config: { models: {} } },
+        type: 'config',
+        config: { models: {} },
       });
     });
 
@@ -1118,14 +1509,13 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.model_catalog.changed',
-        session_id: '__global__',
-        payload: { changed, unchanged: ['openai-main'], failed },
+        type: 'invalidated',
+        kind: 'models',
       });
       expect(globalView.deliveries).toEqual(['immediate']);
     });
 
-    it('forwards retired_default on event.model_catalog.changed', async () => {
+    it('collapses model catalog changes into invalidated', async () => {
       const globalView = collectingTarget();
       bc.addGlobalTarget(globalView.target);
 
@@ -1142,9 +1532,8 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.model_catalog.changed',
-        session_id: '__global__',
-        payload: { changed, unchanged: [], failed: [], retired_default: retiredDefault },
+        type: 'invalidated',
+        kind: 'models',
       });
       expect(globalView.deliveries).toEqual(['immediate']);
     });
@@ -1214,8 +1603,8 @@ describe('SessionEventBroadcaster', () => {
 
       await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
       expect(globalView.envelopes[0]).toMatchObject({
-        type: 'event.model_catalog.changed',
-        payload: { changed, unchanged: [], failed: [] },
+        type: 'invalidated',
+        kind: 'models',
       });
     });
   });
@@ -1232,24 +1621,14 @@ describe('SessionEventBroadcaster', () => {
       main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
       await settle();
 
-      expect(globalView.envelopes.map((e) => e.type)).toEqual([
-        'event.session.work_changed',
-        'event.session.work_changed',
-      ]);
+      expect(globalView.envelopes.map((e) => e.type)).toEqual(['session', 'session']);
       expect(globalView.envelopes[0]).toMatchObject({
-        session_id: 's1',
-        payload: {
-          type: 'event.session.work_changed',
-          busy: true,
-          main_turn_active: true,
-          last_turn_reason: undefined,
-          agentId: 'main',
-          sessionId: 's1',
-        },
+        change: 'updated',
+        session: { id: 's1', activity: 'turn', last_turn_outcome: undefined },
       });
       expect(globalView.envelopes[1]).toMatchObject({
-        session_id: 's1',
-        payload: { busy: false, main_turn_active: false, last_turn_reason: 'completed' },
+        change: 'updated',
+        session: { id: 's1', activity: 'idle', last_turn_outcome: 'completed' },
       });
       expect(globalView.deliveries).toEqual(['immediate', 'immediate']);
     });
@@ -1269,7 +1648,7 @@ describe('SessionEventBroadcaster', () => {
 
       for (const view of [s1View, s2View]) {
         expect(workChanges(view.envelopes)).toHaveLength(1);
-        expect(workChanges(view.envelopes)[0]).toMatchObject({ session_id: 's1' });
+        expect(workChanges(view.envelopes)[0]).toMatchObject({ session: { id: 's1' } });
       }
     });
 
@@ -1303,7 +1682,7 @@ describe('SessionEventBroadcaster', () => {
       main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
       await settle();
       expect(workChanges(globalView.envelopes)).toHaveLength(1);
-      expect(workChanges(globalView.envelopes)[0]!.payload).toMatchObject({ busy: false });
+      expect(workChanges(globalView.envelopes)[0]!.session).toMatchObject({ activity: 'idle' });
     });
 
     it('stops tracking an archived session', async () => {
@@ -1319,7 +1698,7 @@ describe('SessionEventBroadcaster', () => {
       expect(workChanges(globalView.envelopes)).toHaveLength(0);
     });
 
-    it('maps the main turn outcome into last_turn_reason on the post-turn work_changed', async () => {
+    it('maps the main turn outcome into last_turn_outcome on the post-turn work_changed', async () => {
       const lc = openSession('s1');
       const main = lc.addAgent('main');
       const globalView = collectingTarget();
@@ -1336,13 +1715,13 @@ describe('SessionEventBroadcaster', () => {
         await settle();
       }
 
-      expect(workChanges(globalView.envelopes).map((e) => e.payload)).toMatchObject([
-        { busy: true, last_turn_reason: undefined },
-        { busy: false, last_turn_reason: 'cancelled' },
-        { busy: true, last_turn_reason: undefined },
-        { busy: false, last_turn_reason: 'failed' },
-        { busy: true, last_turn_reason: undefined },
-        { busy: false, last_turn_reason: 'failed' },
+      expect(workChanges(globalView.envelopes).map((e) => e.session)).toMatchObject([
+        { activity: 'turn', last_turn_outcome: undefined },
+        { activity: 'idle', last_turn_outcome: 'interrupted' },
+        { activity: 'turn', last_turn_outcome: undefined },
+        { activity: 'idle', last_turn_outcome: 'failed' },
+        { activity: 'turn', last_turn_outcome: undefined },
+        { activity: 'idle', last_turn_outcome: 'failed' },
       ]);
     });
 
@@ -1357,9 +1736,9 @@ describe('SessionEventBroadcaster', () => {
       main.bus.emit(agentEvent('task.terminated', { agentId: 'main' }));
       await settle();
 
-      expect(workChanges(globalView.envelopes).map((e) => e.payload)).toMatchObject([
-        { busy: true, last_turn_reason: undefined },
-        { busy: false, last_turn_reason: undefined },
+      expect(workChanges(globalView.envelopes).map((e) => e.session)).toMatchObject([
+        { activity: 'background', last_turn_outcome: undefined },
+        { activity: 'idle', last_turn_outcome: undefined },
       ]);
     });
 
@@ -1377,14 +1756,14 @@ describe('SessionEventBroadcaster', () => {
       main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
       await settle();
 
-      expect(workChanges(globalView.envelopes).map((e) => e.payload)).toMatchObject([
-        { busy: true, main_turn_active: false },
-        { busy: true, main_turn_active: true },
-        { busy: true, main_turn_active: false, last_turn_reason: 'completed' },
+      expect(workChanges(globalView.envelopes).map((e) => e.session)).toMatchObject([
+        { activity: 'background' },
+        { activity: 'turn' },
+        { activity: 'background', last_turn_outcome: 'completed' },
       ]);
     });
 
-    it('flips busy but never touches last_turn_reason from sub-agent turn boundaries', async () => {
+    it('flips busy but never touches last_turn_outcome from sub-agent turn boundaries', async () => {
       const lc = openSession('s1');
       const main = lc.addAgent('main');
       const sub = lc.addAgent('agent-0');
@@ -1404,11 +1783,11 @@ describe('SessionEventBroadcaster', () => {
       sub.bus.emit(agentEvent('turn.ended', { turnId: 11, reason: 'cancelled' }));
       await settle();
 
-      expect(workChanges(globalView.envelopes).map((e) => e.payload)).toMatchObject([
-        { busy: true, last_turn_reason: undefined },
-        { busy: false, last_turn_reason: 'completed' },
-        { busy: true, last_turn_reason: 'completed' },
-        { busy: false, last_turn_reason: 'completed' },
+      expect(workChanges(globalView.envelopes).map((e) => e.session)).toMatchObject([
+        { activity: 'turn', last_turn_outcome: undefined },
+        { activity: 'idle', last_turn_outcome: 'completed' },
+        { activity: 'background', last_turn_outcome: 'completed' },
+        { activity: 'idle', last_turn_outcome: 'completed' },
       ]);
     });
   });
@@ -1614,6 +1993,210 @@ describe('SessionEventBroadcaster', () => {
     expect(interactionMessages).toHaveLength(0);
   });
 
+  describe('the pending interaction a session frame reports', () => {
+    const approval = {
+      toolCallId: 'call_1',
+      toolName: 'Bash',
+      action: 'run',
+      display: { kind: 'command', command: 'ls' },
+    };
+    const question = { questions: [{ question: 'Pick', options: [{ label: 'A' }] }] };
+
+    function framesAbout(sessionId: string): { target: BroadcastTarget; sent: string[] } {
+      const sent: string[] = [];
+      return {
+        sent,
+        target: {
+          send: (frame) => {
+            if (frame.type === 'session' && frame.change === 'updated' && frame.session.id === sessionId) {
+              sent.push(`session ${frame.session.activity} ${String(frame.session.pending_interaction)}`);
+            } else if (frame.type === 'interaction' && !('payload' in frame) && frame.session_id === sessionId) {
+              sent.push(`${frame.interaction_id} ${frame.status}`);
+            }
+          },
+        },
+      };
+    }
+
+    async function subscribedTo(sessionId: string): Promise<{ target: BroadcastTarget; sent: string[] }> {
+      const view = framesAbout(sessionId);
+      bc.addGlobalTarget(view.target);
+      await bc.subscribe(sessionId, view.target, ['main']);
+      await settle();
+      view.sent.length = 0;
+      return view;
+    }
+
+    function sessionStatesAfter(sent: readonly string[], frame: string): string[] {
+      const at = sent.lastIndexOf(frame);
+      if (at < 0) return [`${frame} was never sent`];
+      return [...new Set(sent.slice(at + 1).filter((later) => later.startsWith('session ')))];
+    }
+
+    function titleChanged(sessionId: string): void {
+      eventBus.emit({
+        type: 'session.meta.updated',
+        payload: { agentId: 'main', sessionId, title: 'Title', patch: { title: 'Title', lastPrompt: 'Prompt' } },
+      });
+    }
+
+    async function statesAfterARequestAtEveryPointOf(change: (sessionId: string, main: FakeAgentHandle) => void): Promise<string[][]> {
+      const states: string[][] = [];
+      let sentBeforeTheRequest = 0;
+      for (let ticks = 0; sentBeforeTheRequest < 3; ticks += 1) {
+        expect(ticks).toBeLessThan(200);
+        const sessionId = `s${ticks}`;
+        const main = openSession(sessionId).addAgent('main');
+        const view = await subscribedTo(sessionId);
+
+        change(sessionId, main);
+        for (let tick = 0; tick < ticks; tick += 1) await Promise.resolve();
+        interactions.enqueue({ id: `a${ticks}`, kind: 'approval', payload: approval, tags: { sessionId } });
+        await settle();
+
+        if (view.sent.indexOf(`a${ticks} pending`) > 0) sentBeforeTheRequest += 1;
+        states.push(sessionStatesAfter(view.sent, `a${ticks} pending`));
+      }
+      return states;
+    }
+
+    it('reports an approval requested right after a turn started in the session frames sent after the request', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session turn approval']);
+    });
+
+    it('reports the next approval when the previous one was answered just before it', async () => {
+      openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+      view.sent.length = 0;
+
+      interactions.respond('a1', { decision: 'approved' });
+      interactions.enqueue({ id: 'a2', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a2 pending')).toEqual(['session idle approval']);
+    });
+
+    it('reports a question asked right after a turn started in the session frames sent after it', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'q1', kind: 'question', payload: question, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'q1 pending')).toEqual(['session turn question']);
+    });
+
+    it('reports an approval requested right after a turn ended in the session frames sent after the request', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      await settle();
+      view.sent.length = 0;
+
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session idle approval']);
+    });
+
+    it('reports the pending approval in the session frames sent after an accepted subscription got it again', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      bc.sendPendingInteractions('s1', view.target);
+      await settle();
+
+      expect(view.sent.filter((frame) => frame === 'a1 pending')).toHaveLength(2);
+      expect(sessionStatesAfter(view.sent, 'a1 pending')).toEqual(['session turn approval']);
+    });
+
+    it('no longer reports an approval that was answered before the session frame was sent', async () => {
+      openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      interactions.respond('a1', { decision: 'approved' });
+      await settle();
+
+      expect(sessionStatesAfter(view.sent, 'a1 ended')).toEqual(['session idle none']);
+    });
+
+    it('reports an approval in the frames of a started turn, at whichever point of preparing them the request arrives', async () => {
+      const states = await statesAfterARequestAtEveryPointOf((_sessionId, main) => {
+        main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      });
+
+      expect(states).toEqual(states.map(() => ['session turn approval']));
+    });
+
+    it('reports an approval in the frame of a title change, at whichever point of preparing it the request arrives', async () => {
+      const states = await statesAfterARequestAtEveryPointOf((sessionId) => {
+        titleChanged(sessionId);
+      });
+
+      expect(states).toEqual(states.map(() => ['session idle approval']));
+    });
+
+    it('still reports every other part of the session state as it was when it changed', async () => {
+      const main = openSession('s1').addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'completed' }));
+      await settle();
+
+      expect(view.sent).toEqual(['session turn none', 'session idle none']);
+    });
+
+    it('still sends the session frames of a session whose current state can no longer be read', async () => {
+      const lifecycle = openSession('s1');
+      const main = lifecycle.addAgent('main');
+      const view = await subscribedTo('s1');
+
+      main.bus.emit(agentEvent('turn.started', { turnId: 1 }));
+      main.bus.emit(agentEvent('turn.ended', { turnId: 1, reason: 'cancelled' }));
+      Object.defineProperty(lifecycle, 'workView', {
+        get: () => {
+          throw new Error('the session scope was disposed');
+        },
+      });
+      await settle();
+
+      expect(view.sent).toEqual(['session turn none', 'session idle none']);
+    });
+
+    it('leaves the frame of an archived session without a pending interaction', async () => {
+      openSession('s1').addAgent('main');
+      const archived = collectingTarget();
+      bc.addGlobalTarget(archived.target);
+      interactions.enqueue({ id: 'a1', kind: 'approval', payload: approval, tags: { sessionId: 's1' } });
+      await settle();
+      archived.envelopes.length = 0;
+
+      eventBus.emit({
+        type: 'event.session.archived',
+        payload: { sessionId: 's1', workspaceId: 'wd_aaa_000000000000', session: sessionInfo('s1') },
+      });
+      await settle();
+
+      expect(archived.envelopes).toMatchObject([{ type: 'session', change: 'archived' }]);
+      expect(archived.envelopes[0]).not.toHaveProperty('session.pending_interaction', 'approval');
+    });
+  });
+
   describe('conversation subscriptions', () => {
     function openMainAgent(): void {
       const lc = new FakeLifecycle();
@@ -1692,23 +2275,45 @@ describe('SessionEventBroadcaster', () => {
   describe('agent frames', () => {
     function makeBroadcasterForAgents(
       metaAgents?: Record<string, { type?: string; parentAgentId?: string }>,
+      logger?: BroadcastLogger,
     ): SessionEventBroadcaster {
-      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService() });
+      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService(), logger });
     }
 
-    function shellTask(taskId: string, status: AgentTaskInfo['status']): AgentTaskInfo {
+    function shellTask(taskId: string, status: AgentTaskInfo['status'], detached = true): AgentTaskInfo {
       return {
         taskId,
         kind: 'process',
         description: 'dev server',
         status,
-        detached: true,
+        detached,
         startedAt: 1_700_000_000_000,
         endedAt: status === 'running' ? null : 1_700_000_005_000,
         command: 'npm run dev',
         pid: 1,
         exitCode: null,
         parentToolCallId: 'call_bash',
+      };
+    }
+
+    function swarmMemberTask(
+      agentId: string,
+      swarmIndex: number,
+      status: AgentTaskInfo['status'],
+    ): Extract<AgentTaskInfo, { kind: 'agent' }> {
+      return {
+        taskId: agentId,
+        kind: 'agent',
+        description: `3-way explore #${swarmIndex} (explore)`,
+        status,
+        detached: false,
+        startedAt: 1_700_000_001_000,
+        endedAt: status === 'running' ? null : 1_700_000_006_000,
+        agentId,
+        subagentType: 'explore',
+        parentToolCallId: 'call_swarm',
+        swarmIndex,
+        resultSummary: status === 'completed' ? 'explored docs' : undefined,
       };
     }
 
@@ -1727,7 +2332,7 @@ describe('SessionEventBroadcaster', () => {
     it('lists the running tasks of every subscribed agent, then streams each change as a task frame', async () => {
       const lc = new FakeLifecycle();
       const main = lc.addAgent('main');
-      main.tasks.change(shellTask('bash-1', 'running'));
+      main.tasks.change(shellTask('bash-1', 'running', false));
       main.tasks.change(shellTask('bash-0', 'completed'));
       sessions.set('s1', lc);
       bc = makeBroadcasterForAgents();
@@ -1736,7 +2341,20 @@ describe('SessionEventBroadcaster', () => {
       const offView = collectingTarget();
       await bc.subscribe('s1', view.target, ['main']);
       await bc.subscribe('s1', offView.target, ['agent-9']);
-      main.tasks.change(shellTask('bash-1', 'killed'));
+      main.tasks.change(shellTask('bash-2', 'running', false));
+      main.tasks.change({ ...shellTask('bash-2', 'running', false), detached: true });
+      main.bus.emit(new TaskStarted({ agentId: 'main', info: shellTask('bash-2', 'running', true) }));
+      main.tasks.change(shellTask('bash-2', 'killed'));
+      main.bus.emit(new TaskTerminatedNotice({ agentId: 'main', info: shellTask('bash-2', 'killed', true) }));
+      main.bus.emit(
+        new TaskStarted({
+          agentId: 'main',
+          info: { ...swarmMemberTask('agent-plain', 1, 'running'), swarmIndex: undefined },
+        }),
+      );
+      main.bus.emit(new TaskStarted({ agentId: 'other', info: swarmMemberTask('agent-foreign', 1, 'running') }));
+      main.bus.emit(new TaskStarted({ agentId: 'main', info: swarmMemberTask('agent-0', 1, 'running') }));
+      main.bus.emit(new TaskTerminatedNotice({ agentId: 'main', info: swarmMemberTask('agent-0', 1, 'completed') }));
 
       expect(taskFramesOf(view)).toEqual([
         {
@@ -1748,7 +2366,7 @@ describe('SessionEventBroadcaster', () => {
               task_id: 'bash-1',
               kind: 'shell',
               status: 'running',
-              detached: true,
+              detached: false,
               description: 'dev server',
               parent_tool_call_id: 'call_bash',
               command: 'npm run dev',
@@ -1759,10 +2377,53 @@ describe('SessionEventBroadcaster', () => {
         expect.objectContaining({
           type: 'task',
           agent_id: 'main',
-          task_id: 'bash-1',
+          task_id: 'bash-2',
+          status: 'running',
+          detached: false,
+          parent_tool_call_id: 'call_bash',
+        }),
+        expect.objectContaining({
+          type: 'task',
+          agent_id: 'main',
+          task_id: 'bash-2',
+          status: 'running',
+          detached: true,
+          parent_tool_call_id: 'call_bash',
+        }),
+        expect.objectContaining({
+          type: 'task',
+          agent_id: 'main',
+          task_id: 'bash-2',
           status: 'ended',
           outcome: 'killed',
           ended_at: new Date(1_700_000_005_000).toISOString(),
+        }),
+        expect.objectContaining({
+          type: 'task',
+          agent_id: 'main',
+          task_id: 'agent-0',
+          kind: 'subagent',
+          status: 'running',
+          phase: 'working',
+          detached: false,
+          description: '3-way explore #1 (explore)',
+          child_agent_id: 'agent-0',
+          parent_tool_call_id: 'call_swarm',
+          swarm_index: 1,
+        }),
+        expect.objectContaining({
+          type: 'task',
+          agent_id: 'main',
+          task_id: 'agent-0',
+          kind: 'subagent',
+          status: 'ended',
+          outcome: 'completed',
+          detached: false,
+          child_agent_id: 'agent-0',
+          parent_tool_call_id: 'call_swarm',
+          swarm_index: 1,
+          result_summary: 'explored docs',
+          ended_at: new Date(1_700_000_006_000).toISOString(),
         }),
       ]);
       expect(summarize(taskFramesOf(offView))).toEqual(['list:agent-9']);
@@ -1826,7 +2487,7 @@ describe('SessionEventBroadcaster', () => {
     });
 
     type StateFrame = { type: string; agent_id: string } & Record<string, unknown>;
-    const STATE_FRAME_TYPES = new Set(['agent', 'usage', 'goal', 'todo']);
+    const STATE_FRAME_TYPES = new Set(['agent', 'context', 'goal', 'todo']);
     const stateFramesOf = (view: ReturnType<typeof collectingTarget>): StateFrame[] =>
       view.envelopes.filter((frame) => STATE_FRAME_TYPES.has(frame.type)) as unknown as StateFrame[];
     const settle = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -1847,10 +2508,10 @@ describe('SessionEventBroadcaster', () => {
         },
       });
       handle.set(IAgentGoalService, { getGoal: () => ({ goal }) });
-      handle.set(IAgentProfileService, {
+      Object.assign(handle.accessor.get(IAgentLoopService) as Record<string, unknown>, {
         getModel: () => 'k2',
         getEffectiveThinkingLevel: () => 'high',
-        getModelCapabilities: () => ({ max_context_tokens: 1000 }),
+        resolveModelContext: () => ({ model: { maxContextSize: 1000 } }),
       });
       handle.set(ISessionUsageService, { status: () => undefined });
       handle.set(ISessionTokenCountingService, {
@@ -1908,7 +2569,7 @@ describe('SessionEventBroadcaster', () => {
           swarm_mode: false,
           tower_mode: false,
         }),
-        expect.objectContaining({ type: 'usage', agent_id: 'main', context_tokens: 0, max_context_tokens: 1000 }),
+        expect.objectContaining({ type: 'context', agent_id: 'main', context_tokens: 0, max_context_tokens: 1000 }),
         expect.objectContaining({ type: 'goal', agent_id: 'main' }),
         expect.objectContaining({
           type: 'todo',
@@ -1918,6 +2579,185 @@ describe('SessionEventBroadcaster', () => {
       ]);
       expect(JSON.parse(JSON.stringify(frames[2]))).not.toHaveProperty('goal');
       expect(stateFramesOf(offView)).toEqual([]);
+    });
+
+    it('pushes updated agent state when the model catalog changes', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      let model = 'k2';
+      Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => model,
+      });
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      expect(stateFramesOf(view)).toContainEqual(expect.objectContaining({ type: 'agent', model: 'k2' }));
+
+      model = 'k3';
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: { changed: [{ provider_id: 'openai-main', provider_name: 'OpenAI', added: 0, removed: 1 }], unchanged: [], failed: [] },
+      });
+      await settle();
+
+      const agentFrames = stateFramesOf(view).filter((frame) => frame.type === 'agent');
+      expect(agentFrames).toHaveLength(2);
+      expect(agentFrames[1]).toMatchObject({ model: 'k3' });
+    });
+
+    it('pushes fallback context state when a subagent or side-chat model is retired by a catalog refresh', async () => {
+      const lc = new FakeLifecycle();
+      lc.addAgent('main');
+      const sub = lc.addAgent('agent-1');
+      const btw = lc.addAgent('btw-1');
+      let retired = false;
+      for (const handle of [sub, btw]) {
+        withAgentState(handle);
+        Object.assign(handle.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+          getModel: () => 'legacy-provider/retired-model',
+          resolveModelContext: () => {
+            if (retired) {
+              throw new Error2(
+                ErrorCodes.CONFIG_INVALID,
+                'Model "legacy-provider/retired-model" is not configured in config.toml.',
+                { details: { model: 'legacy-provider/retired-model' } },
+              );
+            }
+            return { model: { maxContextSize: 65_536 } };
+          },
+        });
+        handle.set(IProviderCatalogService, {
+          getDefaultModelId: () => 'k2',
+          get: () => ({ spec: { maxContextSize: 1000 } }),
+        });
+      }
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'agent-1', 'btw-1']);
+      expect(stateFramesOf(view)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 65_536 }),
+          expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 65_536 }),
+        ]),
+      );
+      const subscribed = stateFramesOf(view).length;
+
+      retired = true;
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: {
+          changed: [{ provider_id: 'legacy-provider', provider_name: 'Legacy Provider', added: 0, removed: 1 }],
+          unchanged: [],
+          failed: [],
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view).slice(subscribed)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 1000 }),
+            expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 1000 }),
+          ]),
+        );
+      });
+    });
+
+    it('logs and skips unexpected agent state read failures instead of throwing from background pushes', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      let failure: Error2 | undefined = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'broken' },
+      });
+      sub.set(ISessionUsageService, { status: () => undefined });
+      sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'broken',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['agent-1']);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(stateFramesOf(view)).toEqual([
+        expect.objectContaining({ type: 'agent', agent_id: 'agent-1', model: 'broken', status: 'idle' }),
+        expect.objectContaining({ type: 'todo', agent_id: 'agent-1', items: [] }),
+      ]);
+
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
+      expect(logger.warn).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 's1', agentId: 'agent-1', err: failure }),
+        expect.stringContaining('agent state'),
+      );
+
+      failure = undefined;
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view)).toContainEqual(
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', context_tokens: 10, max_context_tokens: 1000 }),
+        );
+      });
+      expect(stateFramesOf(view).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it('delivers the agent and todo baseline to a subscriber that joins during a context read failure', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      const state = withAgentState(sub);
+      state.setTodos([{ title: 'inspect logs', status: 'pending' }]);
+      let failure: Error2 | undefined;
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'legacy-provider/retired-model',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const firstView = collectingTarget();
+      await bc.subscribe('s1', firstView.target, ['agent-1']);
+      expect(stateFramesOf(firstView).map((frame) => frame.type)).toEqual(['agent', 'context', 'todo']);
+
+      failure = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+      const lateView = collectingTarget();
+      await bc.subscribe('s1', lateView.target, ['agent-1']);
+      expect(stateFramesOf(lateView)).toEqual([
+        expect.objectContaining({
+          type: 'agent',
+          agent_id: 'agent-1',
+          model: 'legacy-provider/retired-model',
+          status: 'idle',
+        }),
+        expect.objectContaining({
+          type: 'todo',
+          agent_id: 'agent-1',
+          items: [{ title: 'inspect logs', status: 'pending' }],
+        }),
+      ]);
+
+      failure = undefined;
+      state.setContextTokens(0);
+      await vi.waitFor(() => {
+        expect(stateFramesOf(lateView).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      });
+      expect(stateFramesOf(lateView)[2]).toMatchObject({ context_tokens: 0, max_context_tokens: 1000 });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
     });
 
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {
@@ -1977,20 +2817,27 @@ describe('SessionEventBroadcaster', () => {
       const lc = new FakeLifecycle();
       const main = lc.addAgent('main');
       withAgentState(main);
-      main.set(IAgentProfileService, {
+      Object.assign(main.accessor.get(IAgentLoopService) as Record<string, unknown>, {
         getModel: () => model,
         getEffectiveThinkingLevel: () => 'high',
-        getModelCapabilities: () => capabilities,
+        resolveModelContext: () => ({
+          model: {
+            maxInputSize: capabilities.max_input_tokens,
+            maxContextSize: capabilities.max_context_tokens,
+          },
+        }),
       });
-      main.set(IModelService, { getDefaultModel: () => 'k3' });
-      main.set(IModelCatalog, { get: () => ({ capabilities: { max_input_tokens: 800 } }) });
+      main.set(IProviderCatalogService, {
+        getDefaultModelId: () => 'k3',
+        get: () => ({ spec: { maxInputSize: 800 } }),
+      });
       sessions.set('s1', lc);
       bc = makeBroadcasterForAgents();
 
       const view = collectingTarget();
       await bc.subscribe('s1', view.target, ['main']);
 
-      expect(stateFramesOf(view).find((frame) => frame.type === 'usage')).toMatchObject({
+      expect(stateFramesOf(view).find((frame) => frame.type === 'context')).toMatchObject({
         max_context_tokens: expected,
       });
     });
@@ -2011,10 +2858,10 @@ describe('SessionEventBroadcaster', () => {
       state.setContextTokens(200);
       await settle();
       state.setContextTokens(300);
-      await settle(USAGE_FRAME_INTERVAL_MS + 50);
+      await settle(CONTEXT_FRAME_INTERVAL_MS + 50);
 
       expect(stateFramesOf(view).slice(subscribed)).toEqual([
-        expect.objectContaining({ type: 'usage', context_tokens: 300, max_context_tokens: 1000 }),
+        expect.objectContaining({ type: 'context', context_tokens: 300, max_context_tokens: 1000 }),
       ]);
     });
 
@@ -2052,19 +2899,69 @@ describe('SessionEventBroadcaster', () => {
 
       bc.unsubscribe('s1', view.target, ['main']);
       expect(bc.sessionsOf(view.target)).toEqual(['s1']);
-      main.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
-      sub.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 2));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'started', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
       bc.unsubscribe('s1', view.target, ['agent-0']);
       expect(bc.sessionsOf(view.target)).toEqual([]);
-      sub.bus.emit(agentEvent('turn.ended', { turnId: 2, reason: 'completed' }));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'ended', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
       await bc.subscribe('s1', view.target, ['main']);
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0', 'main']);
+    });
+
+    it('preserves main subscription across session close and reopen while dropping closed side agents', async () => {
+      const lc = openSession('s1');
+      lc.addAgent('main');
+      lc.addAgent('btw-1');
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'btw-1']);
+
+      lc.removeAgent('btw-1');
+      lc.removeAgent('main');
+      managerEvents.fireDidClose('s1');
+
+      const reopened = openSession('s1');
+      const reopenedMain = reopened.addAgent('main');
+      managerEvents.fireDidCreate('s1', sessionHandle(core, 's1'));
+      await settle();
+
+      reopenedMain.bus.emit(turnBoundaryEvent('main', 'started', 5));
+      await settle();
+
+      const afterEnded = stateFramesOf(view).filter(
+        (frame) => frame.type === 'agent' && frame.agent_id === 'main' && frame['status'] === 'running',
+      );
+      expect(afterEnded.length).toBeGreaterThan(0);
+    });
+
+    it('pushes idle when subscribing mid-turn and the in-flight turn ends', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const state = withAgentState(main);
+      sessions.set('s1', lc);
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      const statuses = (): unknown[] =>
+        stateFramesOf(view)
+          .filter((frame) => frame.type === 'agent' && frame.agent_id === 'main')
+          .map((frame) => frame['status']);
+      expect(statuses()).toEqual(['running']);
+      const attached = statuses().length;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+      state.setPermission('auto');
+      await settle();
+
+      expect(statuses().slice(attached)).toEqual(['idle', 'idle']);
     });
   });
 });
@@ -2072,30 +2969,16 @@ describe('SessionEventBroadcaster', () => {
 describe('sessionEventMessageSchema', () => {
   const timestamp = '2026-08-27T00:00:00.000Z';
 
-  function envelope(payload: Record<string, unknown>): Record<string, unknown> {
-    return {
-      type: payload['type'],
-      session_id: '__global__',
-      timestamp,
-      payload: { agentId: 'main', sessionId: '__global__', ...payload },
-    };
+  function frame(fields: Record<string, unknown>): Record<string, unknown> {
+    return { event_created_at: timestamp, ...fields };
   }
 
-  it('accepts config changed, config warning, and model catalog changed envelopes', () => {
+  it('accepts flat config, session, and invalidated frames', () => {
     expect(
       sessionEventMessageSchema.safeParse(
-        envelope({
-          type: 'event.config.changed',
-          changedFields: ['defaultModel'],
+        frame({
+          type: 'config',
           config: { default_model: 'k2', providers: {} },
-        }),
-      ).success,
-    ).toBe(true);
-
-    expect(
-      sessionEventMessageSchema.safeParse(
-        envelope({
-          type: 'event.config.warning',
           warnings: [{ domain: 'loopControl', message: 'deprecated key' }, { message: 'other' }],
         }),
       ).success,
@@ -2103,62 +2986,35 @@ describe('sessionEventMessageSchema', () => {
 
     expect(
       sessionEventMessageSchema.safeParse(
-        envelope({
-          type: 'event.model_catalog.changed',
-          changed: [
-            { provider_id: 'managed:kimi-code', provider_name: 'Kimi Code', added: 2, removed: 1 },
-          ],
-          unchanged: ['openai-main'],
-          failed: [{ provider: 'managed:kimi-code', reason: 'network disabled' }],
-        }),
+        frame({ type: 'session', change: 'created', session: sessionInfo('s1') }),
       ).success,
+    ).toBe(true);
+
+    expect(
+      sessionEventMessageSchema.safeParse(frame({ type: 'invalidated', kind: 'models' })).success,
+    ).toBe(true);
+    expect(
+      sessionEventMessageSchema.safeParse(frame({ type: 'invalidated', kind: 'plugins' })).success,
     ).toBe(true);
   });
 
   it('rejects raw agent events, which are no longer pushed', () => {
     expect(
-      sessionEventMessageSchema.safeParse(envelope({ type: 'turn.started', turnId: 1 })).success,
+      sessionEventMessageSchema.safeParse(frame({ type: 'turn.started', turnId: 1 })).success,
     ).toBe(false);
   });
 
-  it('rejects malformed config and model catalog event envelopes', () => {
+  it('rejects malformed config and invalidated frames', () => {
+    expect(
+      sessionEventMessageSchema.safeParse(frame({ type: 'config', config: [] })).success,
+    ).toBe(false);
     expect(
       sessionEventMessageSchema.safeParse(
-        envelope({ type: 'event.config.changed', changedFields: 'defaultModel', config: {} }),
+        frame({ type: 'config', config: {}, warnings: [{ domain: 'loopControl' }] }),
       ).success,
     ).toBe(false);
-
     expect(
-      sessionEventMessageSchema.safeParse(
-        envelope({ type: 'event.config.changed', changedFields: [], config: [] }),
-      ).success,
-    ).toBe(false);
-
-    expect(
-      sessionEventMessageSchema.safeParse(
-        envelope({ type: 'event.config.warning', warnings: [{ domain: 'loopControl' }] }),
-      ).success,
-    ).toBe(false);
-
-    expect(
-      sessionEventMessageSchema.safeParse(
-        envelope({
-          type: 'event.model_catalog.changed',
-          changed: [],
-          failed: [],
-        }),
-      ).success,
-    ).toBe(false);
-
-    expect(
-      sessionEventMessageSchema.safeParse(
-        envelope({
-          type: 'event.model_catalog.changed',
-          changed: [],
-          unchanged: [],
-          failed: [{ provider: 'managed:kimi-code', reason: 42 }],
-        }),
-      ).success,
+      sessionEventMessageSchema.safeParse(frame({ type: 'invalidated', kind: 'capabilities' })).success,
     ).toBe(false);
   });
 });

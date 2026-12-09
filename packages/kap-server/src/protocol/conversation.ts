@@ -18,6 +18,9 @@ export const turnEndReasonSchema = z.enum([
 ]);
 export type TurnEndReason = z.infer<typeof turnEndReasonSchema>;
 
+export const conversationContinuationSchema = z.enum(['turn', 'background', 'none']);
+export type ConversationContinuation = z.infer<typeof conversationContinuationSchema>;
+
 export const errorInfoSchema = z.object({
   code: z.string(),
   message: z.string(),
@@ -25,6 +28,7 @@ export const errorInfoSchema = z.object({
   status_code: z.number().int().optional(),
   request_id: z.string().optional(),
   retryable: z.boolean().optional(),
+  provider_error_code: z.string().optional(),
 });
 export type ErrorInfo = z.infer<typeof errorInfoSchema>;
 
@@ -161,13 +165,8 @@ export type ReasoningItem = z.infer<typeof reasoningItemSchema>;
 export const toolStageSchema = z.enum(['input', 'awaiting_approval', 'executing']);
 export type ToolStage = z.infer<typeof toolStageSchema>;
 
-export const toolProgressSchema = z.object({
-  percent: z.number().optional(),
-  status: z.string().optional(),
-  custom_kind: z.string().optional(),
-  custom_data: z.unknown().optional(),
-});
-export type ToolProgress = z.infer<typeof toolProgressSchema>;
+export const toolFieldsSchema = z.record(z.string(), z.unknown());
+export type ToolFields = z.infer<typeof toolFieldsSchema>;
 
 export const agentRefSchema = z.object({
   agent_id: z.string().min(1),
@@ -201,7 +200,9 @@ export const toolCallItemSchema = z.object({
   output: z.string().optional(),
   media: z.array(mediaSchema).optional(),
   error: z.string().optional(),
-  progress: toolProgressSchema.optional(),
+  note: z.string().optional(),
+  fields: toolFieldsSchema.optional(),
+  task_id: z.string().optional(),
   interaction_id: z.string().optional(),
   agent_refs: z.array(agentRefSchema).optional(),
   started_at: isoDateTimeSchema,
@@ -247,6 +248,7 @@ export const compactionItemSchema = z.object({
   tokens_after: z.number().nonnegative().optional(),
   compacted_count: z.number().int().nonnegative().optional(),
   summary: z.string().optional(),
+  error: errorInfoSchema.optional(),
 });
 export type CompactionItem = z.infer<typeof compactionItemSchema>;
 
@@ -277,6 +279,7 @@ export const conversationTurnHeaderSchema = z.object({
   status: conversationStatusSchema,
   outcome: conversationOutcomeSchema.optional(),
   end_reason: turnEndReasonSchema.optional(),
+  continuation: conversationContinuationSchema.optional(),
   error: errorInfoSchema.optional(),
   retry: retryStateSchema.optional(),
   turn_number: z.number().int().nonnegative().optional(),

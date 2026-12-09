@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -106,12 +107,12 @@ describe('skillRoots', () => {
       const roots = await projectRootsForDirs([primary, secondary, primary]);
 
       expect(roots.map((entry) => entry.path)).toEqual([
-        await realpath(primarySkills),
-        await realpath(secondarySkills),
+        slashPathOf(await realpath(primarySkills)),
+        slashPathOf(await realpath(secondarySkills)),
       ]);
       expect(roots.map((entry) => entry.workspaceDir)).toEqual([
-        await realpath(primary),
-        await realpath(secondary),
+        slashPathOf(await realpath(primary)),
+        slashPathOf(await realpath(secondary)),
       ]);
     });
   });
@@ -149,14 +150,32 @@ describe('skillRoots', () => {
       await mkdir(absDir, { recursive: true });
       await mkdir(join(root, 'relative'), { recursive: true });
 
-      const roots = await configuredRoots(['~', '~/notes', absDir, 'relative'], root, homeDir, 'extra');
+      const roots = await configuredRoots(['~', '~/notes', absDir, 'relative'], [root], homeDir, 'extra');
       const paths = roots.map((root) => root.path);
 
       expect(roots.every((root) => root.source === 'extra')).toBe(true);
-      expect(paths).toContain(await realpath(homeDir));
-      expect(paths).toContain(await realpath(join(homeDir, 'notes')));
-      expect(paths).toContain(await realpath(absDir));
-      expect(paths).toContain(await realpath(join(root, 'relative')));
+      expect(paths).toContain(slashPathOf(await realpath(homeDir)));
+      expect(paths).toContain(slashPathOf(await realpath(join(homeDir, 'notes'))));
+      expect(paths).toContain(slashPathOf(await realpath(absDir)));
+      expect(paths).toContain(slashPathOf(await realpath(join(root, 'relative'))));
+    });
+
+    it('resolves relative paths against every work dir and absolute paths once, primary first', async () => {
+      const homeDir = join(root, 'home');
+      const absDir = join(root, 'abs');
+      const primary = join(root, 'primary');
+      const secondary = join(root, 'secondary');
+      for (const dir of [homeDir, absDir, join(primary, 'team'), join(secondary, 'team')]) {
+        await mkdir(dir, { recursive: true });
+      }
+
+      const roots = await configuredRoots(['team', absDir], [primary, secondary, primary], homeDir, 'extra');
+
+      expect(roots.map((entry) => entry.path)).toEqual([
+        slashPathOf(await realpath(join(primary, 'team'))),
+        slashPathOf(await realpath(absDir)),
+        slashPathOf(await realpath(join(secondary, 'team'))),
+      ]);
     });
   });
 });

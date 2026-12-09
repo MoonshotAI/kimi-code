@@ -3,11 +3,13 @@ import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
-import { HOOKS_SECTION, type HookDefConfig } from '../configSection';
+import { HOOKS_SECTION } from '../configSection';
+import type { HookDefConfig } from '../hookConfig';
 import {
   type HookExecutionError,
   IExternalHooksRunnerService,
@@ -21,6 +23,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   declare readonly _serviceBrand: undefined;
 
   private byEvent = new Map<string, HookDef[]>();
+  private reloadTail: Promise<void>;
   readonly ready: Promise<void>;
 
   private readonly _onDidReload = this._register(new Emitter<void>());
@@ -35,16 +38,33 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IHostProcessService private readonly hostProcess: IHostProcessService,
     @ILogService private readonly log: ILogService,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ITelemetryService private readonly telemetry: ITelemetryService = noopTelemetryService,
     private readonly callbacks: HookRunCallbacks = {},
   ) {
     super();
     this.ready = this.loadSafe();
+    this.reloadTail = this.ready;
     this._register(
       this.plugins.onDidReload(() => {
         void this.reloadSafe();
       }),
     );
+    if (this.config.onDidSectionChange !== undefined) {
+      this._register(
+        this.config.onDidSectionChange((event) => {
+          if (event.domain !== HOOKS_SECTION) return;
+          void this.reloadSafe();
+        }),
+      );
+    }
+    if (this.managedPolicy?.onDidReload !== undefined) {
+      this._register(
+        this.managedPolicy.onDidReload(() => {
+          void this.reloadSafe();
+        }),
+      );
+    }
   }
 
   get summary(): Record<string, number> {
@@ -85,6 +105,10 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     return (this.byEvent.get(event)?.length ?? 0) > 0;
   }
 
+  settled(): Promise<void> {
+    return this.reloadTail;
+  }
+
   private reportFailure(
     event: string,
     hook: HookDef | undefined,
@@ -104,7 +128,7 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     event: string,
     args: ExternalHooksRunnerTriggerArgs,
   ): Promise<HookResult[]> {
-    await this.ready;
+    await this.reloadTail;
     const results = await runMatchedHooks(
       this.hostProcess,
       this.byEvent,
@@ -142,22 +166,40 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   }
 
   private async loadSafe(): Promise<void> {
+    await this.managedPolicy?.ready;
     try {
       await this.load();
     } catch {}
   }
 
-  private async reloadSafe(): Promise<void> {
-    try {
-      await this.load();
-    } catch {}
+  private reloadSafe(): Promise<void> {
+    this.reloadTail = this.reloadTail.catch(() => undefined).then(() => this.loadSafe());
+    return this.reloadTail;
   }
 
   private async load(): Promise<void> {
+    await this.managedPolicy?.ready;
     await this.config.ready;
+    const policy = this.managedPolicy?.policy?.hooks;
+    const disabled = new Set(policy?.disabled ?? []);
+    const managedHooks = (this.managedPolicy?.managedHooks ?? []).filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    const managedPluginHooks = (await this.plugins.enabledManagedHooks()).filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    const managedLayer = [...managedHooks, ...managedPluginHooks];
+    if (policy?.allowManagedOnly === true) {
+      this.byEvent = indexHooks(managedLayer);
+      this._onDidReload.fire();
+      return;
+    }
     const configured = this.config.get(HOOKS_SECTION) as readonly HookDefConfig[] | undefined;
     const pluginHooks = await this.plugins.enabledHooks();
-    this.byEvent = indexHooks([...(configured ?? []), ...pluginHooks]);
+    const userAndPlugin = [...(configured ?? []), ...pluginHooks].filter(
+      (hook) => !disabled.has(hook.event),
+    );
+    this.byEvent = indexHooks([...managedLayer, ...userAndPlugin]);
     this._onDidReload.fire();
   }
 }

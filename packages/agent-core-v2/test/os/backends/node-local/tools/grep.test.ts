@@ -13,7 +13,8 @@ import type {
 } from '#/tool/toolContract';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
-import { IAgentProfileService, type ProfileData } from '#/agent/profile/profile';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import {
   _clearAgentToolContributionsForTests,
   AgentToolContribution,
@@ -22,9 +23,12 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import type { PathClass } from '#/_base/execEnv/environmentProbe';
 import {
   PathSecurityError,
@@ -357,6 +361,11 @@ describe('GrepTool', () => {
             catalog: { getSkillRoots: () => [] },
           } as unknown as ISessionSkillCatalog);
           reg.define(IGrepTool, ProductionGrepTool);
+          reg.defineInstance(IAgentStateService, new AgentStateService());
+          reg.definePartialInstance(IAgentToolPolicyService, {
+            isToolActive: () => true,
+            isToolActiveForDisclosure: () => true,
+          });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
@@ -364,9 +373,7 @@ describe('GrepTool', () => {
             disabledTools: [],
             onDidChange: Event.None as Event<void>,
           } satisfies ISessionToolPolicyGate);
-          reg.definePartialInstance(IAgentProfileService, {
-            data: () => ({}) as unknown as ProfileData,
-          });
+          reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           reg.definePartialInstance(IEventBus, {
             subscribe: () => toDisposable(() => {}),
           });

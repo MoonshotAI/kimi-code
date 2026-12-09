@@ -22,7 +22,7 @@ export class GoalFeature extends Feature {
     super();
     this.contributeAgentService(IAgentGoalService, AgentGoalService);
     this.contributeService(LifecycleScope.App, IGoalDeadlineScheduler, GoalDeadlineSchedulerService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeTool(ICreateGoalTool, CreateGoalTool, {
       name: 'CreateGoal',

@@ -1,26 +1,29 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
-import type { ToolCall } from '#human/message';
+import { call, reply, say } from '@moonshot-ai/testkit/model';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
-import { IAgentProfileService } from '#/agent/profile/profile';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import { executeModelSkill } from '#/features/skill/tools/skillTool';
 import { type SkillCatalog, type SkillDefinition } from '#/features/skill/catalog/types';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import {
   InMemoryWireRecordPersistence,
-  createTestAgent,
+  openTestAgent,
   skillServices,
   telemetryServices,
+  useTestkitModel,
   wireRecordPersistenceServices,
   type TestAgentContext,
+  type TestAgentOptions,
 } from '../../../harness';
 import { recordingTelemetry } from '../../../app/telemetry/stubs';
+import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
 import { stubSkill } from './stubs';
 
 function makeSkill(name: string, metadata: SkillDefinition['metadata'] = {}): SkillDefinition {
@@ -59,12 +62,12 @@ function isRecordWithMessage(
 
 describe('ToolManager SkillTool registration', () => {
   let ctx: TestAgentContext;
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let tools: IAgentToolRegistryService;
 
-  beforeEach(() => {
-    ctx = createTestAgent();
-    profile = ctx.get(IAgentProfileService);
+  beforeEach(async () => {
+    ctx = await openTestAgent();
+    profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
 
@@ -88,15 +91,15 @@ describe('ToolManager SkillTool registration', () => {
 
 describe('ToolManager SkillTool registration with an empty model skill catalog', () => {
   let ctx: TestAgentContext;
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('private', { disableModelInvocation: true }));
-    ctx = createTestAgent(skillServices(skills));
-    profile = ctx.get(IAgentProfileService);
+    ctx = await openTestAgent(skillServices(skills));
+    profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
 
@@ -120,16 +123,16 @@ describe('ToolManager SkillTool registration with an empty model skill catalog',
 
 describe('ToolManager SkillTool registration with inline skills', () => {
   let ctx: TestAgentContext;
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let tools: IAgentToolRegistryService;
   let skills: InMemorySkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     skills.register(makeSkill('flow-only', { type: 'flow' }));
-    ctx = createTestAgent(skillServices(skills));
-    profile = ctx.get(IAgentProfileService);
+    ctx = await openTestAgent(skillServices(skills));
+    profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
 
@@ -157,11 +160,11 @@ describe('ToolManager SkillTool registration with inline skills', () => {
 
 describe('ToolManager SkillTool registration with a structural catalog', () => {
   let ctx: TestAgentContext;
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let tools: IAgentToolRegistryService;
   let skills: SkillCatalog;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const skill = makeSkill('review');
     skills = {
       getSkill: (name) => (name === skill.name ? skill : undefined),
@@ -175,8 +178,8 @@ describe('ToolManager SkillTool registration with a structural catalog', () => {
       getSkippedByPolicy: () => [],
       getModelSkillListing: () => '- review: desc for review',
     };
-    ctx = createTestAgent(skillServices(skills));
-    profile = ctx.get(IAgentProfileService);
+    ctx = await openTestAgent(skillServices(skills));
+    profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
   });
 
@@ -229,41 +232,51 @@ describe('SkillTool nested variants', () => {
       activate: vi.fn(),
       promptWithSkills: vi.fn(),
       recordModelToolActivation: vi.fn(),
-      modelToolContext: () => ({ queryDepth: 0 }),
+      modelToolContext: () => ({}),
     };
 
-    const result = await executeModelSkill(
+    const reminders: unknown[] = [];
+    await executeModelSkill(
       sessionCatalog,
       skillService,
+      { remind: (...entries: unknown[]) => reminders.push(...entries) } as unknown as IAgentLoopService,
+      stubToolResultTruncationService(),
       { skill: 'parent.child' },
-      1,
       'session-1',
+      'call_skill',
       '/work/B',
     );
 
-    expect(JSON.stringify(result.delivery)).toContain('from B');
-    expect(JSON.stringify(result.delivery)).toContain('/work/B/parent/child/SKILL.md');
+    expect(JSON.stringify(reminders)).toContain('from B');
+    expect(JSON.stringify(reminders)).toContain('/work/B/parent/child/SKILL.md');
   });
 });
 
 describe('ToolManager SkillTool wire behavior', () => {
+  const model = useTestkitModel();
+  const repeatedLoadModel = useTestkitModel({ checkMessages: false });
   let ctx: TestAgentContext;
-  let context: IAgentContextMemoryService;
-  let profile: IAgentProfileService;
+  let context: IAgentLoopService;
+  let profile: IAgentLoopService;
   let persistence: InMemoryWireRecordPersistence;
   let skills: InMemorySkillCatalog;
-
-  beforeEach(() => {
+  async function setup(options: TestAgentOptions = {}): Promise<void> {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     persistence = new InMemoryWireRecordPersistence();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
+      { model: model() },
+      options,
       skillServices(skills),
       wireRecordPersistenceServices(persistence),
     );
-    context = ctx.get(IAgentContextMemoryService);
-    profile = ctx.get(IAgentProfileService);
+    context = ctx.get(IAgentLoopService);
+    profile = ctx.get(IAgentLoopService);
     profile.update({ activeToolNames: ['Skill'] });
+  }
+
+  beforeEach(async () => {
+    await setup();
   });
 
   afterEach(async () => {
@@ -275,14 +288,9 @@ describe('ToolManager SkillTool wire behavior', () => {
   });
 
   it('persists model-invoked inline skill reminders through agent wire', async () => {
-    const skillCall: ToolCall = {
-      type: 'function',
-      id: 'call_skill',
-      name: 'Skill',
-      arguments: '{"skill":"review"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'I will load the review skill.' }, skillCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Review skill loaded.' });
+    const skillCall = call('Skill', { skill: 'review' }, { id: 'call_skill' });
+    model().script(reply(say('I will load the review skill.'), skillCall));
+    model().script(say('Review skill loaded.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Review this change' }] });
     await ctx.untilTurnEnd();
 
@@ -315,11 +323,11 @@ describe('ToolManager SkillTool wire behavior', () => {
       },
     ]);
     expect(persistence.records.some((record) => record.type === 'skill.activate')).toBe(false);
-    expect(context.get().at(-1)).toMatchObject({
+    expect(context.history().at(-1)).toMatchObject({
       role: 'assistant',
       content: [{ type: 'text', text: 'Review skill loaded.' }],
     });
-    expect(context.get().at(-2)).toMatchObject({
+    expect(context.history().at(-2)).toMatchObject({
       role: 'user',
       origin: {
         kind: 'skill_activation',
@@ -335,21 +343,11 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load parent from B.' }, parentCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load its child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child' });
+    model().script(reply(say('Load parent from B.'), parentCall));
+    model().script(reply(say('Load its child.'), childCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use the parent skill' }] });
     await ctx.untilTurnEnd();
 
@@ -357,10 +355,11 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
-  it('uses the resolved depth for sibling nested calls', async () => {
+  it('keeps the parent workspace for sibling calls after a nested call', async () => {
     const names = ['parent', 'first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
@@ -369,34 +368,14 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' },
       { ...makeSkill(name), path: `/work/B/${name}/SKILL.md`, dir: `/work/B/${name}`, content: `${name} from B`, workspaceDir: '/work/B' },
     ]), { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const firstCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_first',
-      name: 'Skill',
-      arguments: '{"skill":"first"}',
-    };
-    const secondCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_second',
-      name: 'Skill',
-      arguments: '{"skill":"second"}',
-    };
-    const thirdCall: ToolCall = {
-      type: 'function',
-      id: 'call_depth_third',
-      name: 'Skill',
-      arguments: '{"skill":"third"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load the parent.' }, parentCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, firstCall, secondCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Load the next child.' }, thirdCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_depth_parent' });
+    const firstCall = call('Skill', { skill: 'first' }, { id: 'call_depth_first' });
+    const secondCall = call('Skill', { skill: 'second' }, { id: 'call_depth_second' });
+    const thirdCall = call('Skill', { skill: 'third' }, { id: 'call_depth_third' });
+    model().script(reply(say('Load the parent.'), parentCall));
+    model().script(reply(say('Load siblings.'), firstCall, secondCall));
+    model().script(reply(say('Load the next child.'), thirdCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use nested skills' }] });
     await ctx.untilTurnEnd();
 
@@ -407,7 +386,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     for (const name of names.slice(1)) {
       expect(JSON.stringify(nested)).toContain(`${name} from B`);
       expect(JSON.stringify(nested)).toContain(`/work/B/${name}/SKILL.md`);
-      expect(JSON.stringify(nested)).toContain('nested-skill');
+      expect(JSON.stringify(nested)).toContain('model-tool');
+      expect(JSON.stringify(nested)).not.toContain('nested-skill');
     }
   });
   it('keeps the bundled parent workspace for nested model-tool calls', async () => {
@@ -417,14 +397,9 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load its child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child' });
+    model().script(reply(say('Load its child.'), childCall));
+    model().script(say('Done.'));
     await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Use the parent skill' }],
       skills: [{ name: 'parent', path: '/work/B/parent/SKILL.md' }],
@@ -435,7 +410,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
   it('uses one context for all skill calls in the same assistant response', async () => {
@@ -447,20 +423,10 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentCall: ToolCall = {
-      type: 'function',
-      id: 'call_batch_parent',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_batch_child',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, parentCall, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentCall = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_batch_parent' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_batch_child' });
+    model().script(reply(say('Load siblings.'), parentCall, childCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use both skills' }] });
     await ctx.untilTurnEnd();
 
@@ -472,26 +438,16 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(JSON.stringify(siblings[0])).not.toContain('child from B');
     expect(JSON.stringify(siblings[0])).not.toContain('nested-skill');
   });
-  it('resets depth for sibling root calls after a batch', async () => {
+  it('keeps sibling root calls after a batch as model-tool calls', async () => {
     const names = ['first', 'second', 'third'];
     for (const name of names) {
       skills.register({ ...makeSkill(name), path: `/work/A/${name}/SKILL.md`, dir: `/work/A/${name}`, content: `${name} from A`, workspaceDir: '/work/A' });
     }
-    const calls: ToolCall[] = names.map((name) => ({
-      type: 'function',
-      id: `call_${name}`,
-      name: 'Skill',
-      arguments: JSON.stringify({ skill: name }),
-    }));
-    const nextCall: ToolCall = {
-      type: 'function',
-      id: 'call_next',
-      name: 'Skill',
-      arguments: '{"skill":"first"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load siblings.' }, ...calls);
-    ctx.mockNextResponse({ type: 'text', text: 'Load another sibling.' }, nextCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const calls = names.map((name) => call('Skill', { skill: name }, { id: `call_${name}` }));
+    const nextCall = call('Skill', { skill: 'first' }, { id: 'call_next' });
+    model().script(reply(say('Load siblings.'), ...calls));
+    model().script(reply(say('Load another sibling.'), nextCall));
+    model().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use sibling skills' }] });
     await ctx.untilTurnEnd();
 
@@ -502,6 +458,8 @@ describe('ToolManager SkillTool wire behavior', () => {
     expect(JSON.stringify(loaded.slice(0, 3))).not.toContain('nested-skill');
   });
   it('clears the parent workspace after a cross-workspace root batch', async () => {
+    await ctx.dispose();
+    await setup({ model: repeatedLoadModel() });
     skills.register({ ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' });
     skills.registerVariants([
       { ...makeSkill('parent'), path: '/work/A/parent/SKILL.md', dir: '/work/A/parent', content: 'parent from A', workspaceDir: '/work/A' },
@@ -509,33 +467,13 @@ describe('ToolManager SkillTool wire behavior', () => {
       { ...makeSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...makeSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    const parentA: ToolCall = {
-      type: 'function',
-      id: 'call_parent_a',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/A/parent/SKILL.md"}',
-    };
-    const parentB: ToolCall = {
-      type: 'function',
-      id: 'call_parent_b',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const parentBAgain: ToolCall = {
-      type: 'function',
-      id: 'call_parent_b_again',
-      name: 'Skill',
-      arguments: '{"skill":"parent","path":"/work/B/parent/SKILL.md"}',
-    };
-    const childCall: ToolCall = {
-      type: 'function',
-      id: 'call_child_after_batch',
-      name: 'Skill',
-      arguments: '{"skill":"child"}',
-    };
-    ctx.mockNextResponse({ type: 'text', text: 'Load both parents.' }, parentA, parentB, parentBAgain);
-    ctx.mockNextResponse({ type: 'text', text: 'Load the child.' }, childCall);
-    ctx.mockNextResponse({ type: 'text', text: 'Done.' });
+    const parentA = call('Skill', { skill: 'parent', path: '/work/A/parent/SKILL.md' }, { id: 'call_parent_a' });
+    const parentB = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent_b' });
+    const parentBAgain = call('Skill', { skill: 'parent', path: '/work/B/parent/SKILL.md' }, { id: 'call_parent_b_again' });
+    const childCall = call('Skill', { skill: 'child' }, { id: 'call_child_after_batch' });
+    repeatedLoadModel().script(reply(say('Load both parents.'), parentA, parentB, parentBAgain));
+    repeatedLoadModel().script(reply(say('Load the child.'), childCall));
+    repeatedLoadModel().script(say('Done.'));
     await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Use both parents' }] });
     await ctx.untilTurnEnd();
 
@@ -551,21 +489,21 @@ describe('ToolManager SkillTool wire behavior', () => {
 
 describe('ToolManager SkillTool restore behavior', () => {
   let ctx: TestAgentContext;
-  let context: IAgentContextMemoryService;
+  let context: IAgentLoopService;
   let skills: InMemorySkillCatalog;
   let emit: ReturnType<typeof vi.spyOn>;
   let track: ReturnType<typeof vi.spyOn>;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     skills = new InMemorySkillCatalog();
     skills.register(makeSkill('review'));
     const telemetry = recordingTelemetry([]);
     track = vi.spyOn(telemetry, 'track2');
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       skillServices(skills),
       telemetryServices(telemetry),
     );
-    context = ctx.get(IAgentContextMemoryService);
+    context = ctx.get(IAgentLoopService);
     const events = ctx.get(IEventBus);
     emit = vi.spyOn(events, 'publish');
   });
@@ -606,13 +544,13 @@ describe('ToolManager SkillTool restore behavior', () => {
       expect.objectContaining({ type: '[rpc]', event: 'skill.activated' }),
     );
     expect(track).not.toHaveBeenCalledWith('skill_invoked', expect.anything());
-    expect(context.get()).toMatchObject([message]);
+    expect(context.history()).toMatchObject([message]);
   });
 });
 
 describe('ToolManager SkillTool workspace refresh', () => {
   let ctx: TestAgentContext;
-  let profile: IAgentProfileService;
+  let profile: IAgentLoopService;
   let tmp: string;
   let tools: IAgentToolRegistryService;
 
@@ -636,11 +574,11 @@ describe('ToolManager SkillTool workspace refresh', () => {
     };
     skills.register(skill);
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { cwd: workDir },
       skillServices(skills),
     );
-    profile = ctx.get(IAgentProfileService);
+    profile = ctx.get(IAgentLoopService);
     tools = ctx.get(IAgentToolRegistryService);
     profile.update({ activeToolNames: ['Skill'] });
   });
@@ -652,7 +590,7 @@ describe('ToolManager SkillTool workspace refresh', () => {
       try {
         await ctx.dispose();
       } finally {
-        await rm(tmp, { recursive: true, force: true, maxRetries: 3, retryDelay: 10 });
+        await removeDirectory(tmp);
       }
     }
   });

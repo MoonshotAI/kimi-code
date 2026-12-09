@@ -6,13 +6,16 @@ import { defineState } from '#/state/state';
 import { escapeXmlAttr } from '#/_base/utils/xml-escape';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext } from '#/features/reminder/types';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { systemReminderContent } from '#/features/reminder/systemReminder';
 import { IPluginService } from '#/app/plugin/plugin';
 import type { EnabledPluginSessionStart, PluginMutation } from '#/app/plugin/types';
-import { PLUGIN_SKILL_SOURCE_ID } from '#/features/skill/catalog/skillSource';
+import {
+  MANAGED_PLUGIN_SKILL_SOURCE_ID,
+  PLUGIN_SKILL_SOURCE_ID,
+} from '#/features/skill/catalog/skillSource';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
@@ -66,7 +69,7 @@ export class AgentPluginService extends Service implements IAgentPluginService {
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
-    @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
+    @IAgentLoopService private readonly context: IAgentLoopService,
     @IPluginService private readonly plugins: IPluginService,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
     @ISessionContext private readonly sessionContext: ISessionContext,
@@ -85,7 +88,9 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     );
     this._register(
       this.skillCatalog.onDidChange((sourceId) => {
-        if (sourceId !== PLUGIN_SKILL_SOURCE_ID) return;
+        if (sourceId !== PLUGIN_SKILL_SOURCE_ID && sourceId !== MANAGED_PLUGIN_SKILL_SOURCE_ID) {
+          return;
+        }
         if (this.pendingMutationCatalogChanges > 0) {
           this.pendingMutationCatalogChanges--;
           return;
@@ -115,7 +120,6 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
     this.refreshPending = true;
     await this.skillCatalog.ready;
-    await this.reminder.reconcileWhenIdle(SESSION_START_INJECTION_VARIANT);
   }
 
   private async renderSessionStartReminder(): Promise<string | undefined> {
@@ -141,7 +145,7 @@ export class AgentPluginService extends Service implements IAgentPluginService {
     if (desired === undefined) {
       if (
         latest === undefined &&
-        (!forceRefresh || !shouldNeutralizePluginSessionStart(this.context.get()))
+        (!forceRefresh || !shouldNeutralizePluginSessionStart(this.context.history()))
       ) {
         return undefined;
       }

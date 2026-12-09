@@ -6,6 +6,8 @@ import type { GitWorkTree } from './workTree';
 
 export type { GitWorkTree } from './workTree';
 
+export const READ_ONLY_GIT_ENV: Readonly<Record<string, string>> = { GIT_OPTIONAL_LOCKS: '0' };
+
 export const fsGitStatusSchema = z.enum([
   'clean',
   'modified',
@@ -25,10 +27,26 @@ export const fsPullRequestSchema = z.object({
 });
 export type FsPullRequest = z.infer<typeof fsPullRequestSchema>;
 
+export const fsPullRequestStatusSchema = z.enum(['found', 'none', 'unavailable', 'failed']);
+export type FsPullRequestStatus = z.infer<typeof fsPullRequestStatusSchema>;
+
+export const fsPullRequestLookupStatusSchema = z.object({
+  pull_request_status: fsPullRequestStatusSchema,
+  pull_request_error: z.string().optional(),
+});
+export type FsPullRequestLookupStatus = z.infer<typeof fsPullRequestLookupStatusSchema>;
+
+export interface FsPullRequestLookup {
+  readonly pullRequest: FsPullRequest | null;
+  readonly status: FsPullRequestStatus;
+  readonly error?: string;
+}
+
 export const fsGitStatusRequestSchema = z.object({
   root: z.string().min(1).optional(),
   paths: z.array(z.string().min(1)).optional(),
   include_pull_request: z.boolean().optional(),
+  include_untracked: z.boolean().optional(),
 });
 export type FsGitStatusRequest = z.infer<typeof fsGitStatusRequestSchema>;
 
@@ -41,6 +59,7 @@ export interface GitStatusOptions {
   pathFilter?: ReadonlySet<string>;
   scopeToCwd?: boolean;
   includePullRequest?: boolean;
+  includeUntracked?: boolean;
 }
 
 export const fsGitStatusResponseSchema = z.object({
@@ -51,6 +70,12 @@ export const fsGitStatusResponseSchema = z.object({
   additions: z.number().int().nonnegative(),
   deletions: z.number().int().nonnegative(),
   pullRequest: fsPullRequestSchema.nullable(),
+  upstream: z.string().optional(),
+  head: z.string().optional(),
+  detached: z.boolean().optional(),
+  stats_error: z.string().optional(),
+  pull_request_status: fsPullRequestStatusSchema.optional(),
+  pull_request_error: z.string().optional(),
 });
 export type FsGitStatusResponse = z.infer<typeof fsGitStatusResponseSchema>;
 
@@ -63,6 +88,7 @@ export type FsBatchError = z.infer<typeof fsBatchErrorSchema>;
 export const fsGitStatusBatchRequestSchema = z.object({
   roots: z.array(z.string().min(1)).min(1).max(32),
   include_pull_request: z.boolean().optional(),
+  include_untracked: z.boolean().optional(),
 });
 export type FsGitStatusBatchRequest = z.infer<typeof fsGitStatusBatchRequestSchema>;
 
@@ -80,6 +106,7 @@ export type FsPullRequestBatchRequest = z.infer<typeof fsPullRequestBatchRequest
 export const fsPullRequestBatchResponseSchema = z.object({
   results: z.record(z.string(), fsPullRequestSchema.nullable()),
   errors: z.record(z.string(), fsBatchErrorSchema),
+  statuses: z.record(z.string(), fsPullRequestLookupStatusSchema).optional(),
 });
 export type FsPullRequestBatchResponse = z.infer<typeof fsPullRequestBatchResponseSchema>;
 
@@ -101,6 +128,7 @@ export interface IGitService {
 
   status(cwd: string, options?: GitStatusOptions): Promise<FsGitStatusResponse>;
   pullRequest(cwd: string): Promise<FsPullRequest | null>;
+  pullRequestLookup(cwd: string): Promise<FsPullRequestLookup>;
   diff(cwd: string, relPath: string, absPath: string): Promise<FsDiffResponse>;
   findWorkTree(cwd: string): Promise<GitWorkTree | null>;
 }

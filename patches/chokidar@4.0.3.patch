@@ -1,0 +1,50 @@
+diff --git a/esm/handler.js b/esm/handler.js
+index bbda010174650be45dd52668df88a19fc197e08b..f11b3cf8e7bc4db83372e2891e82d1ec0d14ccd9 100644
+--- a/esm/handler.js
++++ b/esm/handler.js
+@@ -160,6 +160,20 @@ const setFsWatchListener = (path, fullPath, options, handlers) => {
+         watcher = createFsWatchInstance(path, options, listener, errHandler, rawEmitter);
+         if (!watcher)
+             return;
++        watcher.on(EV.ERROR, async (error) => {
++            if (isWindows && error.code === 'EPERM') {
++                try {
++                    const fd = await open(path, 'r');
++                    await fd.close();
++                    errHandler(error);
++                }
++                catch (err) {
++                }
++            }
++            else {
++                errHandler(error);
++            }
++        });
+         return watcher.close.bind(watcher);
+     }
+     if (cont) {
+diff --git a/handler.js b/handler.js
+index 9c2ef2877268c815fd4e5c9e71454cd8779f3087..55acdd62ed59769a0d049fae5cbd4fc5e9a1d35c 100644
+--- a/handler.js
++++ b/handler.js
+@@ -165,6 +165,20 @@ const setFsWatchListener = (path, fullPath, options, handlers) => {
+         watcher = createFsWatchInstance(path, options, listener, errHandler, rawEmitter);
+         if (!watcher)
+             return;
++        watcher.on(EV.ERROR, async (error) => {
++            if (exports.isWindows && error.code === 'EPERM') {
++                try {
++                    const fd = await (0, promises_1.open)(path, 'r');
++                    await fd.close();
++                    errHandler(error);
++                }
++                catch (err) {
++                }
++            }
++            else {
++                errHandler(error);
++            }
++        });
+         return watcher.close.bind(watcher);
+     }
+     if (cont) {

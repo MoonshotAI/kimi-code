@@ -6,7 +6,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   fileHistoryChangesQuerySchema,
@@ -20,18 +20,7 @@ const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
 });
 
-interface FileHistoryRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
-    handler: (
-      req: { id: string; query: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
-
-export function registerFileHistoryRoutes(app: FileHistoryRouteHost, core: Scope): void {
+export function registerFileHistoryRoutes(app: GetRouteHost, core: Scope): void {
   const changesRoute = defineRoute(
     {
       method: 'GET',
@@ -60,8 +49,8 @@ export function registerFileHistoryRoutes(app: FileHistoryRouteHost, core: Scope
       reply.send(
         okEnvelope(
           {
-            changes: await history.changes(req.query.turn_id),
-            recorded: await history.turnRecorded(req.query.turn_id),
+            changes: await history.changes(req.query.turn_number),
+            recorded: await history.turnRecorded(req.query.turn_number),
           },
           req.id,
         ),
@@ -71,7 +60,7 @@ export function registerFileHistoryRoutes(app: FileHistoryRouteHost, core: Scope
   app.get(
     changesRoute.path,
     changesRoute.options,
-    changesRoute.handler as Parameters<FileHistoryRouteHost['get']>[2],
+    changesRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 
   const contentRoute = defineRoute(
@@ -99,13 +88,13 @@ export function registerFileHistoryRoutes(app: FileHistoryRouteHost, core: Scope
       }
       const agent = await ensureMainAgent(session);
       const history = agent.accessor.get(IAgentFileHistoryService);
-      const content = await history.contentAt(req.query.turn_id, req.query.path, req.query.phase);
+      const content = await history.contentAt(req.query.turn_number, req.query.path, req.query.phase);
       reply.send(okEnvelope({ content: content ?? null }, req.id));
     },
   );
   app.get(
     contentRoute.path,
     contentRoute.options,
-    contentRoute.handler as Parameters<FileHistoryRouteHost['get']>[2],
+    contentRoute.handler as Parameters<GetRouteHost['get']>[2],
   );
 }

@@ -9,10 +9,11 @@ import { Emitter, type Event } from '#/_base/event';
 import { defineState } from '#/state/state';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import { onCoreTurnLifecycle, turnOutcomeReason } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { TurnStarted, type TurnEndReason } from '#/agent/loop/turnEvents';
-import { TurnEnded, turnKey } from '#/agent/loop/turnOps';
-import { IAgentTaskService } from '#/agent/task/task';
+import type { TurnEndReason } from '#/agent/loop/turnEvents';
+import { turnKey } from '#/agent/loop/turnOps';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import {
@@ -132,22 +133,23 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     if (bus === undefined) return;
     const subscriptions = new DisposableStore();
     subscriptions.add(
-      bus.subscribe(TurnStarted, () =>
-        this.patchFold(handle.id, (fold) => ({
-          ...fold,
-          turnActive: true,
-          lastTurnReason: handle.id === MAIN_AGENT_ID ? undefined : fold.lastTurnReason,
-        })),
-      ),
-    );
-    subscriptions.add(
-      bus.subscribe(TurnEnded, (event) =>
-        this.patchFold(handle.id, (fold) => ({
-          ...fold,
-          turnActive: false,
-          lastTurnReason: handle.id === MAIN_AGENT_ID ? mapTurnReason(event.reason) : fold.lastTurnReason,
-        })),
-      ),
+      onCoreTurnLifecycle(bus, {
+        onStarted: () =>
+          this.patchFold(handle.id, (fold) => ({
+            ...fold,
+            turnActive: true,
+            lastTurnReason: handle.id === MAIN_AGENT_ID ? undefined : fold.lastTurnReason,
+          })),
+        onEnded: (event) =>
+          this.patchFold(handle.id, (fold) => ({
+            ...fold,
+            turnActive: false,
+            lastTurnReason:
+              handle.id === MAIN_AGENT_ID
+                ? mapTurnReason(turnOutcomeReason(event.outcome))
+                : fold.lastTurnReason,
+          })),
+      }),
     );
     subscriptions.add(
       bus.subscribe(TaskStarted, (event) =>
@@ -185,10 +187,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const dispatcher = handle.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
     if (dispatcher !== undefined) {
       subscriptions.add(
-        dispatcher.hooks.onDidRestore.register('sessionActivity', async (_ctx, next) => {
+        dispatcher.afterRestore('sessionActivity', () => {
           this.folds.set(handle.id, seedFold(handle));
           this.recompute('agent_lifecycle');
-          await next();
         }),
       );
     }
@@ -244,7 +245,7 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
 
 function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
   const loop = handle.accessor.get(IAgentLoopService) as IAgentLoopService | undefined;
-  const tasks = handle.accessor.get(IAgentTaskService) as IAgentTaskService | undefined;
+  const toolExecutor = handle.accessor.get(IAgentToolExecutorService) as IAgentToolExecutorService | undefined;
   const compaction = handle.accessor.get(IAgentFullCompactionService) as
     | IAgentFullCompactionService
     | undefined;
@@ -255,7 +256,9 @@ function seedFold(handle: IAgentScopeHandle): AgentWorkFold {
       : undefined;
   return {
     turnActive: loop?.snapshot().state === 'running',
-    background: new Set(tasks?.list(true).map((task) => task.taskId) ?? []),
+    background: new Set(toolExecutor?.handlers().flatMap((handler) =>
+      handler.snapshot().fields.task === undefined ? [] : [handler.taskId]
+    ) ?? []),
     compacting: (compaction?.compacting ?? null) !== null,
     lastTurnReason:
       loop?.snapshot().state === 'running' ? undefined : mapTurnReason(lastEnded?.reason),

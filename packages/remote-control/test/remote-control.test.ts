@@ -1,12 +1,14 @@
 import { createServer, type IncomingMessage } from 'node:http';
 import { spawn } from 'node:child_process';
 import type { Duplex } from 'node:stream';
-import { existsSync, chmodSync, mkdtempSync, rmSync } from 'node:fs';
-import { mkdir, chmod, readFile, writeFile } from 'node:fs/promises';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 
+import { currentProcessLiveness } from '@moonshot-ai/agent-core-v2/_base/utils/processLiveness';
 import {
   FileTokenStorage,
   KIMI_CODE_PROVIDER_NAME,
@@ -14,6 +16,7 @@ import {
   resolveKimiTokenStorageName,
   type TokenInfo,
 } from '@moonshot-ai/kimi-code-oauth';
+import { startHttpProxy } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
@@ -29,10 +32,21 @@ import {
   type RemoteControlHandle,
 } from '../src/remote-control';
 import { RemoteControlDeviceClient } from '../src/device-client';
-import { remoteControlLockPath } from '../src/lock';
+import { acquireRemoteControlLock, remoteControlLockPath } from '../src/lock';
 import { createRemoteControlManager } from '../src/manager';
 
+vi.mock('node:timers/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:timers/promises')>();
+  return { ...actual, setTimeout: vi.fn(actual.setTimeout) };
+});
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, unlink: vi.fn(fs.unlink) };
+});
+
 const CLIENT_VERSION = 'kimi-code/test';
+const TEST_RECONNECT_DELAY_MS = 1;
 
 const TOKEN: TokenInfo = {
   accessToken: 'access-token',
@@ -108,7 +122,7 @@ describe('Remote Control HTTP forwarding', () => {
   it('parses raw requests and replaces relay credentials with local bearer auth', () => {
     const parsed = parseRawHttpRequest([
       Buffer.from(
-        'POST /api/v1/messages?q=1 HTTP/1.1\r\nHost: relay.example\r\nAuthorization: Bearer relay\r\nCookie: sid=1\r\nOrigin: https://relay.example\r\nConnection: keep-alive, X-Hop\r\nX-Hop: remove\r\nX-Keep: yes\r\nContent-Length: 4\r\n\r',
+        'POST /api/v1/messages?q=1 HTTP/1.1\r\nHost: relay.example\r\nAuthorization: Bearer relay\r\nCookie: sid=1\r\nOrigin: https://relay.example\r\nConnection: keep-alive, X-Hop\r\nX-Hop: remove\r\nX-Keep: yes\r\nX-Kimi-Access-Channel: spoofed\r\nContent-Length: 4\r\n\r',
       ),
       Buffer.from('\nda'),
       Buffer.from('ta'),
@@ -122,6 +136,8 @@ describe('Remote Control HTTP forwarding', () => {
       '4',
       'Authorization',
       'Bearer local-token',
+      'x-kimi-access-channel',
+      'rc',
     ]);
   });
 
@@ -210,7 +226,7 @@ describe('Remote Control tunnel', () => {
     ).rejects.toThrow(/DEVICE_LIMIT_EXCEEDED.*membership allows 3 devices/);
   });
 
-  it('uses only Authorization when the refresh token is not a valid subprotocol token', async () => {
+  it('uses HTTP_PROXY for relay WebSockets and only Authorization when the refresh token is not a valid subprotocol token', async () => {
     const homeDir = mkdtempSync(join(tmpdir(), 'kimi-rc-auth-'));
     cleanups.push(() => rmSync(homeDir, { recursive: true, force: true }));
     const oauthRef = resolveKimiCodeOAuthRef({
@@ -222,6 +238,13 @@ describe('Remote Control tunnel', () => {
       { ...TOKEN, refreshToken: 'invalid/token=' },
     );
     const relay = await startAuthRelay();
+    const proxy = await startHttpProxy();
+    cleanups.push(() => proxy.close());
+    const proxyOrigin = proxy.url;
+    vi.stubEnv('HTTP_PROXY', proxyOrigin);
+    vi.stubEnv('http_proxy', proxyOrigin);
+    vi.stubEnv('NO_PROXY', '');
+    vi.stubEnv('no_proxy', '');
     let handle: RemoteControlHandle | undefined;
     cleanups.push(async () => handle?.close());
 
@@ -233,10 +256,12 @@ describe('Remote Control tunnel', () => {
       urlSource: 'kimi_code_cli',
       configuredOAuthKey: oauthRef.key,
       configuredOAuthHost: oauthRef.oauthHost,
-      relayOrigin: `http://127.0.0.1:${relay.port}/coding-relay`,
+      relayOrigin: `http://relay.test:${relay.port}/coding-relay`,
       stderr: { write: () => true },
     });
 
+    expect(proxy.targets()).toEqual([`relay.test:${relay.port}`, `relay.test:${relay.port}`]);
+    proxy.verify();
     expect(relay.requests).toHaveLength(2);
     expect(relay.requests.every((request) => request.protocol === undefined)).toBe(true);
     expect(relay.requests.every((request) => request.authorization === 'Bearer invalid/token=')).toBe(
@@ -273,8 +298,16 @@ describe('Remote Control tunnel', () => {
   });
 
   it('keeps the initial start pending through transient failures and recovers', async () => {
+    const reconnectDelays: number[] = [];
+    const reconnectWait = vi.mocked(sleep);
+    reconnectWait.mockImplementation(async (delay) => {
+      reconnectDelays.push(delay ?? 0);
+    });
+    cleanups.push(async () => {
+      reconnectWait.mockReset();
+    });
     const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
-    const relay = await startAuthRelay({ rejectUpgrades: 2 });
+    const relay = await startAuthRelay({ rejectUpgrades: 14 });
     let handle: RemoteControlHandle | undefined;
     cleanups.push(async () => handle?.close());
 
@@ -288,7 +321,8 @@ describe('Remote Control tunnel', () => {
       stderr: { write: () => true },
     });
 
-    expect(relay.requests.length).toBeGreaterThanOrEqual(4);
+    expect(reconnectDelays).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000]);
+    expect(relay.requests.length).toBeGreaterThanOrEqual(16);
     expect(handle.url).toContain('?rc=1&from=kimi_code_cli');
   }, 6000);
 
@@ -306,6 +340,7 @@ describe('Remote Control tunnel', () => {
       urlSource: 'kimi_code_cli',
       relayOrigin: `http://127.0.0.1:${relay.port}/coding-relay`,
       stderr: { write: () => true },
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
     });
 
     expect(relay.requests.length).toBeGreaterThanOrEqual(4);
@@ -794,7 +829,12 @@ describe('Remote Control tunnel', () => {
         payload: {
           stream_id: 'stream-1',
           path: '/api/v1/ws',
-          headers: { Cookie: 'relay-cookie', Origin: 'https://relay.test', 'X-Keep': 'yes' },
+          headers: {
+            Cookie: 'relay-cookie',
+            Origin: 'https://relay.test',
+            'X-Keep': 'yes',
+            'X-Kimi-Access-Channel': 'spoofed',
+          },
         },
       }),
     );
@@ -806,6 +846,7 @@ describe('Remote Control tunnel', () => {
     expect(scenario.state.localWsRequest?.headers.cookie).toBeUndefined();
     expect(scenario.state.localWsRequest?.headers.origin).toBeUndefined();
     expect(scenario.state.localWsRequest?.headers['x-keep']).toBe('yes');
+    expect(scenario.state.localWsRequest?.headers['x-kimi-access-channel']).toBe('rc');
     await waitFor(() =>
       scenario.managementMessages.some(
         (value) =>
@@ -834,7 +875,10 @@ describe('Remote Control tunnel', () => {
   });
 
   it('reconnects the tunnel pair after the relay drops it', async () => {
-    const scenario = await startTunnelScenario();
+    const scenario = await startTunnelScenario({
+      earlyHttpProbe: 'request-20',
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
+    });
 
     try {
       scenario.httpConnections[0]!.terminate();
@@ -843,10 +887,14 @@ describe('Remote Control tunnel', () => {
         'request_chunk,response_chunk,abort',
         'request_chunk,response_chunk,abort',
       ]);
-      const reconnectResponsePromise = nextJsonMessage(scenario.httpConnections[1]!);
-      scenario.httpConnections[1]!.send(tunnelRequestFrame('request-20', probeRawRequest(), true));
-      const reconnectResponse = frameBody(await reconnectResponsePromise).toString();
-      expect(reconnectResponse).toContain('HTTP/1.1 200 OK');
+      await waitFor(
+        () => scenario.httpMessages.some((message) => message['request_id'] === 'request-20'),
+        10_000,
+      );
+      const reconnectResponse = scenario.httpMessages.find(
+        (message) => message['request_id'] === 'request-20',
+      )!;
+      expect(frameBody(reconnectResponse).toString()).toContain('HTTP/1.1 200 OK');
 
       await scenario.handle.close();
       await waitFor(() =>
@@ -912,6 +960,7 @@ describe('Remote Control tunnel', () => {
       urlSource: 'kimi_code_cli',
       relayOrigin: `http://127.0.0.1:${relay.port}/coding-relay`,
       stderr: { write: (text) => ((logs += String(text)), true) },
+      reconnectDelayMs: TEST_RECONNECT_DELAY_MS,
     });
 
     expect(relay.registrations).toHaveLength(1);
@@ -926,6 +975,141 @@ describe('Remote Control tunnel', () => {
     expect(logs).toContain('DEPLOYING');
     expect(handle.url).toContain('?rc=1&from=kimi_code_cli');
   }, 15_000);
+
+  it('reloads a rotated OAuth refresh token for new WebSocket streams and relay reconnects', async () => {
+    const scenario = await startTunnelScenario({ reconnectDelayMs: TEST_RECONNECT_DELAY_MS });
+
+    expect(scenario.relayUpgradeRequests).toEqual([
+      {
+        pathname: '/coding-relay/v1/remote/create',
+        authorization: undefined,
+        protocol: `kimi-code.bearer.${TOKEN.refreshToken}`,
+      },
+      {
+        pathname: '/coding-relay/v1/remote/http',
+        authorization: undefined,
+        protocol: `kimi-code.bearer.${TOKEN.refreshToken}`,
+      },
+    ]);
+
+    const rotatedRefreshToken = 'rotated-workspace-refresh-token';
+    await new FileTokenStorage(join(scenario.homeDir, 'credentials')).save(
+      resolveKimiTokenStorageName({ providerName: KIMI_CODE_PROVIDER_NAME }),
+      {
+        ...TOKEN,
+        accessToken: 'rotated-workspace-access-token',
+        refreshToken: rotatedRefreshToken,
+      },
+    );
+
+    scenario.managementConnections[0]!.send(
+      JSON.stringify({
+        type: 'open_ws',
+        payload: {
+          stream_id: 'stream-rotated',
+          path: '/api/v1/ws',
+        },
+      }),
+    );
+    await waitFor(
+      () =>
+        scenario.streamConnections.length === 1 &&
+        scenario.managementMessages.some(
+          (value) =>
+            (value as { type?: string }).type === 'open_ws_result' &&
+            (value as { payload?: { stream_id?: string; success?: boolean } }).payload?.stream_id ===
+              'stream-rotated' &&
+            (value as { payload?: { success?: boolean } }).payload?.success === true,
+        ),
+    );
+
+    expect(scenario.relayUpgradeRequests[2]).toEqual({
+      pathname: '/coding-relay/v1/remote/stream/stream-rotated',
+      authorization: undefined,
+      protocol: `kimi-code.bearer.${rotatedRefreshToken}`,
+    });
+
+    scenario.httpConnections[0]!.terminate();
+    await waitFor(
+      () => scenario.registrations.length === 2 && scenario.httpConnections.length === 2,
+      5000,
+    );
+
+    expect(scenario.relayUpgradeRequests.slice(3)).toEqual([
+      {
+        pathname: '/coding-relay/v1/remote/create',
+        authorization: undefined,
+        protocol: `kimi-code.bearer.${rotatedRefreshToken}`,
+      },
+      {
+        pathname: '/coding-relay/v1/remote/http',
+        authorization: undefined,
+        protocol: `kimi-code.bearer.${rotatedRefreshToken}`,
+      },
+    ]);
+  }, 10_000);
+
+  it('rejects start promptly and releases the lock when credentials are tombstoned or removed before relay connect', async () => {
+    const cases: Array<TokenInfo | undefined> = [
+      { ...TOKEN, refreshToken: '' },
+      undefined,
+    ];
+    for (const missingCredential of cases) {
+      const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
+      const relay = await startAuthRelay();
+      const original = FileTokenStorage.prototype.load;
+      let loads = 0;
+      const loadSpy = vi.spyOn(FileTokenStorage.prototype, 'load').mockImplementation(function (
+        this: FileTokenStorage,
+        ...args: Parameters<FileTokenStorage['load']>
+      ) {
+        loads += 1;
+        if (loads >= 3) return Promise.resolve(missingCredential);
+        return original.apply(this, args);
+      });
+
+      try {
+        await expect(
+          startRemoteControl({
+            homeDir,
+            localOrigin: 'http://127.0.0.1:58627',
+            localServerToken: 'local-server-token',
+            clientVersion: CLIENT_VERSION,
+            urlSource: 'kimi_code_cli',
+            relayOrigin: `http://127.0.0.1:${relay.port}`,
+            stderr: { write: () => true },
+          }),
+        ).rejects.toThrow('Remote Control requires a Kimi login');
+        expect(existsSync(remoteControlLockPath(homeDir))).toBe(false);
+        expect(relay.requests).toHaveLength(0);
+      } finally {
+        loadSpy.mockRestore();
+      }
+    }
+  });
+
+  it('exits cleanly and releases the lock on reconnect when stored credentials are tombstoned', async () => {
+    const scenario = await startTunnelScenario({ reconnectDelayMs: TEST_RECONNECT_DELAY_MS });
+
+    expect(existsSync(remoteControlLockPath(scenario.homeDir))).toBe(true);
+
+    await new FileTokenStorage(join(scenario.homeDir, 'credentials')).save(
+      resolveKimiTokenStorageName({ providerName: KIMI_CODE_PROVIDER_NAME }),
+      {
+        ...TOKEN,
+        accessToken: '',
+        refreshToken: '',
+      },
+    );
+
+    scenario.httpConnections[0]!.terminate();
+
+    await expect(scenario.handle.closed).resolves.toBe('local_close');
+    expect(existsSync(remoteControlLockPath(scenario.homeDir))).toBe(false);
+    expect(scenario.logs).toContain('Remote Control requires a Kimi login');
+    expect(scenario.registrations).toHaveLength(1);
+    expect(scenario.relayUpgradeRequests).toHaveLength(2);
+  }, 10_000);
 });
 
 describe('Remote Control single-instance lock', () => {
@@ -996,6 +1180,48 @@ describe('Remote Control single-instance lock', () => {
       pid: number;
     };
     expect(lock.pid).toBe(process.pid);
+  });
+
+  it('reaps a lock whose pid now belongs to a process started after it', async () => {
+    const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
+    await mkdir(join(homeDir, 'server'), { recursive: true });
+    const lockedAt = Date.now() - 60_000;
+    const reused = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    cleanups.push(() => {
+      reused.kill('SIGKILL');
+    });
+    await new Promise<void>((resolve) => reused.once('spawn', () => resolve()));
+    await writeFile(
+      remoteControlLockPath(homeDir),
+      JSON.stringify({
+        pid: reused.pid,
+        nonce: 'reused-pid',
+        local_origin: 'http://127.0.0.1:1',
+        device_id: 'old-device',
+        url: 'https://code-rc.kimi.com/devices/old-device/',
+        started_at: lockedAt,
+        liveness: 'kimi-code-live-0-00000000000000000000000000000000',
+      }),
+    );
+    const relay = await startAuthRelay();
+
+    const handle = await startRemoteControl({
+      homeDir,
+      localOrigin: 'http://127.0.0.1:58627',
+      localServerToken: 'local-server-token',
+      clientVersion: CLIENT_VERSION,
+      urlSource: 'kimi_code_cli',
+      relayOrigin: `http://127.0.0.1:${relay.port}`,
+      stderr: { write: () => true },
+    });
+    cleanups.push(async () => handle.close());
+
+    const lock = JSON.parse(await readFile(remoteControlLockPath(homeDir), 'utf8')) as {
+      pid: number;
+      liveness?: string;
+    };
+    expect(lock.pid).toBe(process.pid);
+    expect(lock.liveness).toBe(currentProcessLiveness());
   });
 
   it('releases the lock on close and on relay-initiated shutdown', async () => {
@@ -1099,6 +1325,81 @@ describe('Remote Control single-instance lock', () => {
       nonce: string;
     };
     expect(lock.nonce).toBe('successor');
+  });
+
+  it('releases held locks synchronously when the process exit hook fires and preserves a successor lock', async () => {
+    const homeA = mkdtempSync(join(tmpdir(), 'kimi-rc-exit-a-'));
+    const homeB = mkdtempSync(join(tmpdir(), 'kimi-rc-exit-b-'));
+    cleanups.push(() => {
+      rmSync(homeA, { recursive: true, force: true });
+      rmSync(homeB, { recursive: true, force: true });
+    });
+    const onSpy = vi.spyOn(process, 'on');
+    const offSpy = vi.spyOn(process, 'off');
+    try {
+      await acquireRemoteControlLock(homeA, {
+        localOrigin: 'http://127.0.0.1:58627',
+        deviceId: 'device-a',
+        url: 'https://code-rc.kimi.com/devices/device-a/',
+      });
+      await acquireRemoteControlLock(homeB, {
+        localOrigin: 'http://127.0.0.1:58628',
+        deviceId: 'device-b',
+        url: 'https://code-rc.kimi.com/devices/device-b/',
+      });
+      expect(existsSync(remoteControlLockPath(homeA))).toBe(true);
+      expect(existsSync(remoteControlLockPath(homeB))).toBe(true);
+
+      await writeFile(
+        remoteControlLockPath(homeB),
+        JSON.stringify({
+          pid: process.pid,
+          nonce: 'successor',
+          local_origin: 'http://127.0.0.1:58629',
+          device_id: 'device-b-next',
+          url: 'https://code-rc.kimi.com/devices/device-b-next/',
+          started_at: Date.now(),
+        }),
+      );
+
+      const exitCalls = onSpy.mock.calls.filter(([event]) => event === 'exit');
+      expect(exitCalls).toHaveLength(1);
+      const exitListener = exitCalls[0]?.[1] as () => void;
+      exitListener();
+
+      expect(existsSync(remoteControlLockPath(homeA))).toBe(false);
+      const surviving = JSON.parse(await readFile(remoteControlLockPath(homeB), 'utf8')) as {
+        nonce: string;
+      };
+      expect(surviving.nonce).toBe('successor');
+      expect(offSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+    } finally {
+      onSpy.mockRestore();
+      offSpy.mockRestore();
+    }
+  });
+
+  it('unregisters the exit listener once all held locks are released', async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), 'kimi-rc-exit-release-'));
+    cleanups.push(() => {
+      rmSync(homeDir, { recursive: true, force: true });
+    });
+    const onSpy = vi.spyOn(process, 'on');
+    const offSpy = vi.spyOn(process, 'off');
+    try {
+      const lock = await acquireRemoteControlLock(homeDir, {
+        localOrigin: 'http://127.0.0.1:58627',
+        deviceId: 'device-a',
+        url: 'https://code-rc.kimi.com/devices/device-a/',
+      });
+      expect(onSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+      await lock.release();
+      expect(existsSync(remoteControlLockPath(homeDir))).toBe(false);
+      expect(offSpy.mock.calls.filter(([event]) => event === 'exit')).toHaveLength(1);
+    } finally {
+      onSpy.mockRestore();
+      offSpy.mockRestore();
+    }
   });
 });
 
@@ -1725,13 +2026,15 @@ describe('Remote Control manager', () => {
     );
     await waitFor(() => existsSync(remoteControlLockPath(homeDir)));
 
-    const serverDir = join(homeDir, 'server');
-    await chmod(serverDir, 0o555);
-    await expect(manager.disable()).rejects.toThrow(/could not release the machine lock/);
-    expect(existsSync(remoteControlLockPath(homeDir))).toBe(true);
-    await enablingSettled;
+    vi.mocked(unlink).mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
+    try {
+      await expect(manager.disable()).rejects.toThrow(/could not release the machine lock/);
+      expect(existsSync(remoteControlLockPath(homeDir))).toBe(true);
+      await enablingSettled;
+    } finally {
+      vi.mocked(unlink).mockReset();
+    }
 
-    await chmod(serverDir, 0o755);
     const status = await manager.disable();
     expect(status.state).toBe('off');
     expect(existsSync(remoteControlLockPath(homeDir))).toBe(false);
@@ -1804,7 +2107,7 @@ describe('Remote Control manager', () => {
     await manager.enable();
 
     const lockPath = remoteControlLockPath(homeDir);
-    chmodSync(join(homeDir, 'server'), 0o555);
+    vi.mocked(unlink).mockRejectedValue(Object.assign(new Error('permission denied'), { code: 'EACCES' }));
     let error: unknown;
     try {
       error = await manager.disable().then(
@@ -1812,7 +2115,7 @@ describe('Remote Control manager', () => {
         (disableError: unknown) => disableError,
       );
     } finally {
-      chmodSync(join(homeDir, 'server'), 0o755);
+      vi.mocked(unlink).mockReset();
     }
 
     expect(error).toBeInstanceOf(Error);
@@ -1858,13 +2161,22 @@ interface TunnelScenarioState {
   hangClosedCount: number;
 }
 
+interface RelayUpgradeRequest {
+  pathname: string;
+  authorization?: string;
+  protocol?: string;
+}
+
 interface TunnelScenario {
+  homeDir: string;
   handle: RemoteControlHandle;
   registrations: unknown[];
   httpCapabilities: Array<string | null>;
+  relayUpgradeRequests: RelayUpgradeRequest[];
   managementConnections: WebSocket[];
   managementMessages: unknown[];
   httpConnections: WebSocket[];
+  httpMessages: Array<Record<string, unknown>>;
   streamConnections: WebSocket[];
   streamMessages: string[];
   uploadBodyBytes: Map<string, number>;
@@ -1888,6 +2200,8 @@ async function startTunnelScenario(
     localServerToken?: string | (() => string);
     bigBytes?: number;
     alignedResponseBytes?: number;
+    earlyHttpProbe?: string;
+    reconnectDelayMs?: number;
   } = {},
 ): Promise<TunnelScenario> {
   const homeDir = await createRemoteControlHome(TOKEN.refreshToken);
@@ -2006,11 +2320,13 @@ async function startTunnelScenario(
   const relayServer = createServer();
   const managementConnections: WebSocket[] = [];
   const httpConnections: WebSocket[] = [];
+  const httpMessages: Array<Record<string, unknown>> = [];
   const streamConnections: WebSocket[] = [];
   const registrations: unknown[] = [];
   const managementMessages: unknown[] = [];
   const streamMessages: string[] = [];
   const httpCapabilities: Array<string | null> = [];
+  const relayUpgradeRequests: RelayUpgradeRequest[] = [];
 
   managementServer.on('connection', (ws) => {
     managementConnections.push(ws);
@@ -2023,7 +2339,15 @@ async function startTunnelScenario(
       }
     });
   });
-  httpTunnelServer.on('connection', (ws) => httpConnections.push(ws));
+  httpTunnelServer.on('connection', (ws) => {
+    httpConnections.push(ws);
+    ws.on('message', (data) => {
+      httpMessages.push(JSON.parse(rawDataText(data)) as Record<string, unknown>);
+    });
+    if (options.earlyHttpProbe !== undefined && httpConnections.length === 2) {
+      ws.send(tunnelRequestFrame(options.earlyHttpProbe, probeRawRequest(), true));
+    }
+  });
   streamServer.on('connection', (ws) => {
     streamConnections.push(ws);
     ws.on('message', (data) => streamMessages.push(rawDataText(data)));
@@ -2034,6 +2358,13 @@ async function startTunnelScenario(
   });
   relayServer.on('upgrade', (request, socket, head) => {
     const upgradeUrl = new URL(request.url!, 'http://relay.test');
+    const authorization = request.headers.authorization;
+    const protocol = request.headers['sec-websocket-protocol'];
+    relayUpgradeRequests.push({
+      pathname: upgradeUrl.pathname,
+      authorization: Array.isArray(authorization) ? authorization[0] : authorization,
+      protocol: Array.isArray(protocol) ? protocol[0] : protocol,
+    });
     if (upgradeUrl.pathname.endsWith('/v1/remote/http')) {
       httpCapabilities.push(upgradeUrl.searchParams.get('capabilities'));
     }
@@ -2060,18 +2391,22 @@ async function startTunnelScenario(
     relayOrigin: `http://127.0.0.1:${relayPort}/coding-relay`,
     stderr: { write: (text) => ((logs += String(text)), true) },
     httpTunnelLimits: options.limits,
+    reconnectDelayMs: options.reconnectDelayMs,
   });
 
   return {
+    homeDir,
     handle,
     get logs() {
       return logs;
     },
     registrations,
     httpCapabilities,
+    relayUpgradeRequests,
     managementConnections,
     managementMessages,
     httpConnections,
+    httpMessages,
     streamConnections,
     streamMessages,
     uploadBodyBytes,
@@ -2118,7 +2453,6 @@ async function startAuthRelay(
   const httpSockets: WebSocket[] = [];
   let remainingRejections = options.rejectUpgrades ?? 0;
   let closeManagement = options.closeManagementDuringFirstHttpHandshake === true;
-  let delayHttpUpgrade = closeManagement;
   let pendingNaks = options.nakRegistrationsAfterFirst ?? 0;
 
   managementServer.on('connection', (ws) => {
@@ -2143,10 +2477,6 @@ async function startAuthRelay(
           return;
         }
         ws.send(JSON.stringify({ type: 'register_ack', payload: { success: true } }));
-        if (closeManagement) {
-          closeManagement = false;
-          setTimeout(() => ws.close(), 10);
-        }
       }
     });
   });
@@ -2175,9 +2505,11 @@ async function startAuthRelay(
     const upgrade = (): void => {
       target.handleUpgrade(request, socket, head, (ws) => target.emit('connection', ws, request));
     };
-    if (target === httpTunnelServer && delayHttpUpgrade) {
-      delayHttpUpgrade = false;
-      setTimeout(upgrade, 50);
+    if (target === httpTunnelServer && closeManagement) {
+      closeManagement = false;
+      const management = managementSockets[0]!;
+      management.once('close', upgrade);
+      management.close();
       return;
     }
     upgrade();

@@ -1,12 +1,23 @@
 import { release as osRelease, type as osType } from 'node:os';
 
-import type { McpServerInfo, SessionStatus, SessionUsage } from '@moonshot-ai/kimi-code-sdk';
+import type {
+  ManagedAccountProfile,
+  McpServerInfo,
+  SessionStatus,
+  SessionUsage,
+} from '@moonshot-ai/kimi-code-sdk';
 
 import { buildMcpStatusReportLines } from '../components/messages/mcp-status-panel';
 import { buildStatusReportLines } from '../components/messages/status-panel';
 import { buildUsageReportLines, UsagePanelComponent, type ManagedUsageReport } from '../components/messages/usage-panel';
+import type { ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { quotaUsageRows } from '#/utils/usage/usage-format';
+import {
+  isBusinessMembershipRevokedResult,
+  revokeCliBusinessMembership,
+  toManagedWorkspaceSummary,
+} from '../utils/business-membership';
 import {
   FEEDBACK_ISSUE_URL,
   FEEDBACK_STATUS_CANCELLED,
@@ -22,17 +33,14 @@ import {
   kimiCodeSignupUrl,
   withFeedbackVersionPrefix,
 } from '../constant/feedback';
-import { DEFAULT_OAUTH_PROVIDER_NAME, isManagedUsageProvider } from '../constant/kimi-tui';
-import { submitFeedbackWithAttachments } from '../../feedback/feedback-attachments';
+import { detectInstallSource } from '#/cli/update/source';
+import { isManagedUsageProvider } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import { sessionWorkDir } from '../utils/session-work-dir';
 import { openUrl } from '#/utils/open-url';
+import { detectShellEnvironment } from '#/utils/process/shell-env';
 import { promptFeedbackAttachment, promptFeedbackInput } from './prompts';
 import type { SlashCommandHost } from './dispatch';
-
-// ---------------------------------------------------------------------------
-// Feedback
-// ---------------------------------------------------------------------------
 
 export async function handleFeedbackCommand(host: SlashCommandHost): Promise<void> {
   const fallback = (reason: string): void => {
@@ -41,39 +49,35 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
     openUrl(FEEDBACK_ISSUE_URL);
   };
 
-  // Gate on the OAuth token rather than the active model's provider: a
-  // signed-in user running an API-key model can still submit feedback
-  // through the authenticated channel.
-  let signedIn = false;
+  const modelAlias = host.state.appState.model.length > 0 ? host.state.appState.model : undefined;
+  let availability: Awaited<ReturnType<SlashCommandHost['harness']['feedbackAvailability']>>;
   try {
-    const status = await host.harness.auth.status(DEFAULT_OAUTH_PROVIDER_NAME);
-    signedIn = status.providers.some(
-      (provider) => provider.providerName === DEFAULT_OAUTH_PROVIDER_NAME && provider.hasToken,
+    availability = await host.harness.feedbackAvailability(
+      modelAlias,
+      host.state.appState.sessionId,
     );
   } catch {
-    // The sign-in state is unreadable — keep the feedback entry usable by
-    // falling back to GitHub Issues instead of failing the command.
     fallback(FEEDBACK_STATUS_FALLBACK);
     return;
   }
-  if (!signedIn) {
+  if (availability.kind === 'needs-login') {
     host.showStatus(FEEDBACK_STATUS_NOT_SIGNED_IN);
     host.showStatus(kimiCodeSignupUrl());
     host.showStatus(FEEDBACK_ISSUE_URL);
     return;
   }
+  if (availability.kind === 'error') {
+    host.showStatus(availability.message);
+    fallback(FEEDBACK_STATUS_FALLBACK);
+    return;
+  }
 
-  // Stage 1: collect the free-form feedback text.
   const input = await promptFeedbackInput(host);
   if (input === undefined) {
     host.showStatus(FEEDBACK_STATUS_CANCELLED);
     return;
   }
 
-  // Stage 2: ask whether to attach diagnostics (logs / codebase).
-  // The codebase scanner reads the local filesystem, so a remote-bound
-  // session cannot package its codebase — drop the option with a hint
-  // instead of scanning the wrong machine.
   const remoteSession =
     host.state.appState.environment !== undefined &&
     host.state.appState.environment.environmentId !== 'local';
@@ -82,7 +86,7 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
       'Codebase attachment is not supported for remote sessions — the scanner only reads the local filesystem.',
     );
   }
-  const level = await promptFeedbackAttachment(host, remoteSession);
+  const level = await promptFeedbackAttachment(host, remoteSession, availability.session);
   if (level === undefined) {
     host.showStatus(FEEDBACK_STATUS_CANCELLED);
     return;
@@ -90,9 +94,6 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
 
   const version = withFeedbackVersionPrefix(host.state.appState.version);
   const spinner = host.showLoginProgressSpinner(FEEDBACK_STATUS_SUBMITTING);
-  // Guarantee the spinner's underlying setInterval is always cleared, even when
-  // submitFeedback throws — otherwise the interval (and its per-frame
-  // requestRender) leaks for the rest of the session.
   let stopped = false;
   const stopSpinner = (opts: { ok: boolean; label: string }): void => {
     if (stopped) return;
@@ -100,36 +101,36 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
     spinner.stop(opts);
   };
   try {
-    const res = await host.harness.auth.submitFeedback({
+    const body = {
       content: input.value,
       sessionId: host.state.appState.sessionId,
       version,
       os: `${osType()} ${osRelease()}`,
       model: host.state.appState.model.length > 0 ? host.state.appState.model : null,
-    });
+      attachmentLevel: level,
+      workDir: host.state.appState.workDir,
+      installSource: await detectInstallSource(),
+      shellEnv: detectShellEnvironment(),
+    };
+    const res = await host.harness.submitFeedback(body, modelAlias);
 
+    if (res.kind === 'needs-login') {
+      stopSpinner({ ok: false, label: FEEDBACK_STATUS_NOT_SIGNED_IN });
+      host.showStatus(kimiCodeSignupUrl());
+      host.showStatus(FEEDBACK_ISSUE_URL);
+      return;
+    }
     if (res.kind !== 'ok') {
       stopSpinner({ ok: false, label: res.message });
       fallback(FEEDBACK_STATUS_FALLBACK);
       return;
     }
 
-    // Stage 3: prepare and upload each requested attachment independently.
-    // Attachment failures are non-fatal partial failures — the text feedback
-    // already exists server-side — so a throw here degrades to the
-    // partial-failure status, never to the GitHub fallback in the outer catch.
-    let attachmentFailed = false;
-    try {
-      attachmentFailed = await submitFeedbackWithAttachments(host, res.feedbackId, level);
-    } catch {
-      attachmentFailed = true;
-    }
-
     stopSpinner({ ok: true, label: FEEDBACK_STATUS_SUCCESS });
     host.showStatus(feedbackSessionLine(host.state.appState.sessionId));
     host.showStatus(feedbackIdLine(res.feedbackId));
     host.track(FEEDBACK_TELEMETRY_EVENT);
-    if (attachmentFailed) {
+    if (res.attachmentFailed === true) {
       host.showStatus(FEEDBACK_STATUS_UPLOAD_FAILED);
     }
   } catch (error) {
@@ -138,10 +139,6 @@ export async function handleFeedbackCommand(host: SlashCommandHost): Promise<voi
     throw error;
   }
 }
-
-// ---------------------------------------------------------------------------
-// Info commands
-// ---------------------------------------------------------------------------
 
 interface SessionUsageResult {
   readonly usage?: SessionUsage;
@@ -155,6 +152,13 @@ interface RuntimeStatusResult {
 
 interface ManagedUsageResult {
   readonly usage?: ManagedUsageReport;
+  readonly error?: string;
+}
+
+interface ManagedWorkspaceResult {
+  readonly workspace?: ManagedWorkspaceSummary;
+  readonly profile?: ManagedAccountProfile;
+  readonly generation?: number;
   readonly error?: string;
 }
 
@@ -176,11 +180,35 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
-  const [runtimeStatus, managedUsage] = await Promise.all([
+  const [runtimeStatus, managedUsage, managedWorkspace] = await Promise.all([
     loadRuntimeStatusReport(host),
     loadManagedUsageReport(host),
+    loadManagedWorkspaceReport(host),
   ]);
+  let resolvedWorkspace = managedWorkspace?.workspace;
+  if (managedWorkspace?.profile !== undefined) {
+    if (host.authFlow !== undefined) {
+      const currentGen = host.authFlow.captureWorkspaceGeneration?.();
+      if (
+        managedWorkspace.generation !== undefined &&
+        currentGen !== undefined &&
+        managedWorkspace.generation !== currentGen
+      ) {
+        resolvedWorkspace = undefined;
+      } else {
+        resolvedWorkspace = host.authFlow.applyAccountProfile(
+          managedWorkspace.profile,
+          managedWorkspace.generation,
+        );
+      }
+    } else {
+      host.setAppState({ managedWorkspace: managedWorkspace.workspace });
+    }
+  }
   const appState = host.state.appState;
+  const isManagedModel = isManagedUsageProvider(
+    appState.availableModels[appState.model]?.provider,
+  );
   const reportArgs = {
     version: appState.version,
     model: appState.model,
@@ -200,6 +228,10 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
     statusError: runtimeStatus.error,
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
+    managedWorkspace: isManagedModel
+      ? (resolvedWorkspace ?? appState.managedWorkspace)
+      : undefined,
+    managedWorkspaceError: managedWorkspace?.error,
   };
   const panel = new UsagePanelComponent(() => buildStatusReportLines(reportArgs), 'primary', ' Status ');
   host.state.transcriptContainer.addChild(panel);
@@ -212,9 +244,10 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
     if (host.session !== undefined) {
       servers = await host.session.listMcpServers();
     } else {
-      // v2 session-less: the MCP connection set is workspace-scoped, so it is
-      // inspectable before the first session exists.
-      servers = await host.harness.listWorkspaceMcpServers(host.state.appState.workDir);
+      servers = await host.harness.listWorkspaceMcpServers(
+        host.state.appState.workDir,
+        await host.environmentForNewSession(),
+      );
     }
   } catch (error) {
     host.showError(`Failed to load MCP servers: ${formatErrorMessage(error)}`);
@@ -249,19 +282,71 @@ async function loadRuntimeStatusReport(host: SlashCommandHost): Promise<RuntimeS
   }
 }
 
-async function loadManagedUsageReport(host: SlashCommandHost): Promise<ManagedUsageResult | undefined> {
+type ManagedReportFetchResult<T> =
+  | { readonly kind: 'ok'; readonly value: T; readonly generation?: number }
+  | { readonly kind: 'error'; readonly error: string }
+  | undefined;
+
+async function fetchManagedReportResult<
+  T extends
+    | { readonly kind: 'ok' }
+    | { readonly kind: 'error'; readonly errorCode?: unknown; readonly message: string },
+>(
+  host: SlashCommandHost,
+  request: (providerKey: string) => Promise<T>,
+): Promise<ManagedReportFetchResult<Extract<T, { readonly kind: 'ok' }>>> {
   const alias = host.state.appState.model;
   const providerKey = host.state.appState.availableModels[alias]?.provider;
   if (!isManagedUsageProvider(providerKey)) return undefined;
 
-  let res;
+  const generation = host.authFlow?.captureWorkspaceGeneration?.();
+  let res: T;
   try {
-    res = await host.harness.auth.getManagedUsage(providerKey);
+    res = await request(providerKey);
   } catch (error) {
-    return { error: formatErrorMessage(error) };
+    return { kind: 'error', error: formatErrorMessage(error) };
   }
+  const stale =
+    generation !== undefined &&
+    host.authFlow !== undefined &&
+    generation !== host.authFlow.captureWorkspaceGeneration?.();
+  if (stale) return undefined;
   if (res.kind === 'error') {
-    return { error: res.message };
+    if (isBusinessMembershipRevokedResult(res)) {
+      const error = revokeCliBusinessMembership(host);
+      await host.authFlow?.waitForRevocationLogout?.();
+      return { kind: 'error', error };
+    }
+    return { kind: 'error', error: res.message };
   }
-  return { usage: { rows: quotaUsageRows(res.quota), extraUsage: res.quota.extraUsage } };
+  return {
+    kind: 'ok',
+    value: res as Extract<T, { readonly kind: 'ok' }>,
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+async function loadManagedUsageReport(host: SlashCommandHost): Promise<ManagedUsageResult | undefined> {
+  const res = await fetchManagedReportResult(host, (providerKey) =>
+    host.harness.auth.getManagedUsage(providerKey),
+  );
+  if (res === undefined) return undefined;
+  if (res.kind === 'error') return { error: res.error };
+  return { usage: { rows: quotaUsageRows(res.value.quota), extraUsage: res.value.quota.extraUsage } };
+}
+
+async function loadManagedWorkspaceReport(
+  host: SlashCommandHost,
+): Promise<ManagedWorkspaceResult | undefined> {
+  if (typeof host.harness.auth.getAccountProfile !== 'function') return undefined;
+  const res = await fetchManagedReportResult(host, (providerKey) =>
+    host.harness.auth.getAccountProfile(providerKey),
+  );
+  if (res === undefined) return undefined;
+  if (res.kind === 'error') return { error: res.error };
+  return {
+    workspace: toManagedWorkspaceSummary(res.value.profile),
+    profile: res.value.profile,
+    generation: res.generation,
+  };
 }

@@ -1,13 +1,3 @@
-/**
- * Kimi Code CLI implementation.
- *
- * Loaded dynamically from the `src/main.ts` process entry after the
- * exec-server argv pre-dispatch, so the executor path never pays for the
- * SDK's full registration. Parses CLI arguments via Commander.js, validates
- * options, runs the outer update preflight, then delegates to the requested
- * UI runner.
- */
-
 import {
   createKimiHarness,
   ErrorCodes,
@@ -20,18 +10,18 @@ import {
   type TelemetryClient,
 } from '@moonshot-ai/kimi-code-sdk';
 import {
+  flushTelemetry,
   installCrashHandlers,
   setTelemetryContext,
   shutdownTelemetry,
   track,
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
+import { takeProgramResumeToken } from '@moonshot-ai/pi-tui';
 
-import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
+import { CLI_CLIENT_KIND, CLI_SHUTDOWN_TIMEOUT_MS, CLI_UI_MODE, PROCESS_NAME } from '#/constant/app';
 import { runHeadlessMigrate, type MigrateCommandOptions } from '#/migration/index';
-import { installMinidbTextBuildWorker } from '#/native/minidb-worker';
 import { installNativeModuleHook } from '#/native/module-hook';
-import { installKapSearchWorker } from '#/native/search-worker';
 import { cleanupStaleNativeCacheForCurrent } from '#/native/native-assets';
 import { runNativeAssetSmokeIfRequested } from '#/native/smoke';
 import { startupTrace } from '#/utils/startup-trace';
@@ -48,20 +38,14 @@ import { runPluginNodeEntry } from './sub/plugin-run-node';
 import { runUpdateDownloadCommand } from './sub/update-download';
 import { handleUpgrade } from './sub/upgrade';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
+import { loadConfiguredUpdateChannel } from './update/config-channel';
 import { runUpdatePreflight } from './update/preflight';
+import { runForcedUpgradePreflight } from './update/forced';
 import { detectNativeInstall } from './update/source';
 import { maybeRelaunchWithStagedNativeUpdate } from './update/native-swap';
 import { createKimiCodeHostIdentity } from './host-identity';
 import { getVersion } from './version';
 
-/**
- * Outcome of a CLI command run, reported back to the process entrypoint.
- *
- * `handleMainCommand` is a reusable, unit-tested handler — it must not terminate
- * the process itself. It reports here whether a headless (`kimi -p`) run
- * completed so the entrypoint (the only place that owns the process) can arm the
- * force-exit fallback.
- */
 export interface MainCommandOutcome {
   readonly headlessCompleted: boolean;
 }
@@ -69,6 +53,7 @@ export interface MainCommandOutcome {
 export async function handleMainCommand(
   opts: CLIOptions,
   version: string,
+  programResumeToken?: string,
 ): Promise<MainCommandOutcome> {
   let validated: ReturnType<typeof validateOptions>;
   startupTrace('main:enter');
@@ -83,10 +68,24 @@ export async function handleMainCommand(
   }
 
   startupTrace('preflight:begin');
-  const preflightResult = await runUpdatePreflight(
-    version,
-    validated.uiMode === 'print' ? { track, isTTY: false } : { track },
-  );
+  const configuredChannel =
+    validated.uiMode === 'print' ? undefined : await loadConfiguredUpdateChannel(version).catch(() => null);
+  const updateOptions = validated.uiMode === 'print'
+    ? { track, isTTY: false }
+    : { track, configuredChannel: configuredChannel ?? undefined };
+  const shouldCheckUpdates = validated.uiMode !== 'print' && configuredChannel !== null;
+  const forcedResult = shouldCheckUpdates
+    ? await runForcedUpgradePreflight(version, updateOptions)
+    : 'continue';
+  if (forcedResult === 'interrupt') {
+    process.exit(130);
+  }
+  if (forcedResult === 'exit') {
+    process.exit(0);
+  }
+  const preflightResult = forcedResult === 'skip-passive' || !shouldCheckUpdates
+    ? 'continue'
+    : await runUpdatePreflight(version, updateOptions);
   startupTrace('preflight:end');
   if (preflightResult === 'exit') {
     process.exit(0);
@@ -98,11 +97,14 @@ export async function handleMainCommand(
   }
 
   startupTrace('runShell:begin');
-  await runShell(validated.options, version);
+  if (programResumeToken === undefined) {
+    await runShell(validated.options, version);
+  } else {
+    await runShell(validated.options, version, { programResumeToken });
+  }
   return { headlessCompleted: false };
 }
 
-/** `kimi migrate`: launch the migration screen only, then exit. `--run` runs the full migration headlessly with step logs instead. */
 async function handleMigrateCommand(
   version: string,
   options: MigrateCommandOptions,
@@ -113,9 +115,6 @@ async function handleMigrateCommand(
     return;
   }
   if (options.run) {
-    // Set the exit code and return normally — an immediate process.exit here
-    // could terminate before buffered step/report output is flushed when the
-    // command is piped or redirected.
     process.exitCode = await runHeadlessMigrate({ configOnly: options.configOnly });
     return;
   }
@@ -128,10 +127,12 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
     track,
     withContext: withTelemetryContext,
     setContext: setTelemetryContext,
+    flush: () => flushTelemetry(),
   };
   const harness = createKimiHarness({
     homeDir: telemetryBootstrap.homeDir,
     identity: createKimiCodeHostIdentity(version),
+    clientKind: CLI_CLIENT_KIND,
     telemetry: telemetryClient,
   });
   let exitCode = 1;
@@ -145,7 +146,7 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
       version,
       uiMode: CLI_UI_MODE,
     });
-    exitCode = await handleUpgrade(version, { track, logger: log, yes });
+    exitCode = await handleUpgrade(version, { track, logger: log, yes, configuredChannel: config.updateChannel });
   } finally {
     await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS }).catch(() => {});
     await harness.close().catch(() => {});
@@ -153,7 +154,6 @@ export async function handleUpgradeCommand(version: string, yes: boolean): Promi
   process.exit(exitCode);
 }
 
-/** A neutral CLIOptions value — `kimi migrate` never opens a chat session. */
 const MIGRATE_CLI_OPTIONS: CLIOptions = {
   session: undefined,
   continue: false,
@@ -172,10 +172,6 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
 export function main(): void {
   process.title = PROCESS_NAME;
   installCrashHandlers();
-  // A staged native update is swapped in and re-exec'd here, before any other
-  // initialization, so the user session immediately runs the new binary (and
-  // the old process never replaces itself while running). Every failure path
-  // inside falls back to a normal startup with the current exe.
   void maybeRelaunchWithStagedNativeUpdate({
     exePath: process.execPath,
     argv: process.argv,
@@ -190,41 +186,15 @@ export function main(): void {
 }
 
 function bootstrap(): void {
-  // Route all outbound fetch through HTTP_PROXY/HTTPS_PROXY (honoring NO_PROXY)
-  // before any client is constructed. No-op when no proxy variable is set; an
-  // invalid proxy URL is reported and ignored rather than aborting startup.
+  const programResumeToken = takeProgramResumeToken(process.env);
   installGlobalProxyDispatcher();
   installNativeModuleHook();
-  // Best-effort SEA worker installation. Diagnostics are trace-only and avoid
-  // exposing the user's cache path; failure keeps MiniDb's bounded inline mode.
-  const workerInstall = installMinidbTextBuildWorker();
-  startupTrace(
-    workerInstall.status === 'installed'
-      ? `minidb-worker:installed basename=${workerInstall.basename} sha256=${workerInstall.assetSha256}`
-      : workerInstall.status === 'failed'
-        ? `minidb-worker:failed code=${workerInstall.errorCode} sha256=${workerInstall.assetSha256 ?? 'unknown'}`
-        : `minidb-worker:${workerInstall.status}`,
-  );
-  // Same pattern for the global-search worker: extracted from the SEA blob so
-  // the search index runs off the main thread; a failure leaves the search
-  // surface degraded ([database] search = false restores the inline host).
-  const searchWorkerInstall = installKapSearchWorker();
-  startupTrace(
-    searchWorkerInstall.status === 'installed'
-      ? `search-worker:installed basename=${searchWorkerInstall.basename} sha256=${searchWorkerInstall.assetSha256}`
-      : searchWorkerInstall.status === 'failed'
-        ? `search-worker:failed code=${searchWorkerInstall.errorCode} sha256=${searchWorkerInstall.assetSha256 ?? 'unknown'}`
-        : `search-worker:${searchWorkerInstall.status}`,
-  );
   if (runNativeAssetSmokeIfRequested()) return;
 
-  // Start the background cleanup of stale native cache. Fire-and-forget; must not block startup or throw.
   queueMicrotask(() => {
     try {
       cleanupStaleNativeCacheForCurrent();
-    } catch {
-      // ignore: cache GC must never affect process startup
-    }
+    } catch {}
   });
 
   const version = getVersion();
@@ -232,13 +202,8 @@ function bootstrap(): void {
   const program = createProgram(
     version,
     (opts) => {
-      void handleMainCommand(opts, version)
+      void handleMainCommand(opts, version, programResumeToken)
         .then(async (outcome) => {
-          // Only the process entrypoint disposes of the process. Print mode
-          // relies on the event loop draining to exit; flush any buffered output
-          // and then arm an unref'd fallback so a stray ref'd handle left over
-          // from the run can't wedge a completed `kimi -p` until an external
-          // timeout. A healthy run drains and exits before the fallback fires.
           if (outcome.headlessCompleted) {
             await finalizeHeadlessRun(
               process,
@@ -248,15 +213,6 @@ function bootstrap(): void {
           }
         })
         .catch(async (error: unknown) => {
-          // Set the failure exit code synchronously, before any `await`. The
-          // terminal `process.exit(1)` below is our intended exit, but it sits
-          // behind `await logStartupFailure(...)`; by the time we reach that
-          // await, the failed run's `finally` cleanup has already torn down its
-          // ref'd handles (sockets, timers, background tasks). If the event loop
-          // drains during the await, Node exits on its own with the DEFAULT code
-          // 0 and `process.exit(1)` never runs — headless (`kimi -p`) failures
-          // would then exit 0 nondeterministically. Setting `process.exitCode`
-          // up front makes that drain-exit report failure too.
           process.exitCode = 1;
           const operation = opts.prompt !== undefined ? 'run prompt' : 'start shell';
           await logStartupFailure(operation, error);
@@ -304,10 +260,6 @@ function bootstrap(): void {
       );
     },
     (listen) => {
-      // Reached only when the argv pre-dispatch in `src/main.ts` did not match
-      // the exact light shape (e.g. `--listen=stdio` or a bad transport) — the
-      // full CLI is already loaded, so correctness matters here, not startup
-      // cost. stdout still carries protocol frames only.
       void runExecServerCommand(listen).then((code) => {
         process.exitCode = code;
       });
@@ -328,7 +280,5 @@ async function logStartupFailure(operation: string, error: unknown): Promise<voi
   });
   try {
     await flushDiagnosticLogs();
-  } catch {
-    // Best-effort diagnostic flush only.
-  }
+  } catch {}
 }

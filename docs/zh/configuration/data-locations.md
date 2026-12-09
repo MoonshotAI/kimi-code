@@ -36,12 +36,15 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 │   ├── installed.json      # 已安装 plugin 记录与启用状态
 │   └── managed/            # zip/本地路径安装的 plugin 副本
 ├── session_index.jsonl     # 会话索引
+├── database/               # SQLite 派生索引（如 session-index-v4.sqlite）
 ├── credentials/            # OAuth 凭据（目录 0700，文件 0600）
 │   ├── <name>.json
 │   └── mcp/
 │       └── <key>-<suffix>.json
 ├── sessions/               # 会话数据（详见下文）
 │   └── <workDirKey>/<sessionId>/
+├── worktrees/              # Kimi 托管的 Git worktree
+│   └── <repoKey>/<name>/
 ├── locks/
 │   └── sessions/           # 客户端写会话期间持有的跨进程占用锁
 ├── bin/
@@ -69,10 +72,13 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 - **`skills/`**：Kimi 专属用户级 Skills。该目录会随 `KIMI_CODE_HOME` 移动；跨工具通用 Skills 仍可放在 `~/.agents/skills/`。详见 [Agent Skills](../customization/skills.md)。
 - **`plugins/installed.json`**：记录已安装的 plugin、每个 plugin 的启用状态，以及通过 `/plugins` 或 `/plugins mcp disable|enable` 修改的 MCP server 能力状态。本地路径和 zip URL 安装的文件会复制到 `plugins/managed/<id>/`。详见 [Plugins](../customization/plugins.md)。
 - **`credentials/`**：OAuth 凭据目录，权限 `0o700`（目录）/ `0o600`（文件），仅当前用户可读写。托管供应商凭据存为 `credentials/<name>.json`，MCP server 凭据存在 `credentials/mcp/` 子目录下。凭据写入使用原子流程（tmp → fsync → rename）防止写损。
+- **`worktrees/`**：Kimi 托管的 [Git worktree](../guides/worktrees.md)，按 `worktrees/<repoKey>/<name>/` 存放。建议通过 `/worktree` 或退出提示删除，避免残留 Git worktree 记录。
 
 ## 会话数据
 
-每个会话的数据存在 `sessions/<workspaceId>/<sessionId>/` 下，同时在顶层 `session_index.jsonl` 里维护一份索引（每行一条记录，含 `sessionId`、`sessionDir`、`workDir` 三个字段）。隐式工作区的 `workspaceId` 是从工作目录路径生成的桶名，格式为 `wd_<slug>_<sha256前12位>`；显式创建的项目工作区使用生成的 `wm_<uuid>`。
+每个会话的数据存在 `sessions/<workspaceId>/<sessionId>/` 下，同时在顶层 `session_index.jsonl` 里维护一份索引（每行一条记录，含 `sessionId`、`sessionDir`、`workDir` 字段；会话不在项目根目录运行时，还有记录项目根目录的 `projectRoot`）。隐式工作区的 `workspaceId` 是从项目根目录路径生成的桶名，格式为 `wd_<slug>_<sha256前12位>`，Git 仓库的 worktree 和子目录与主检出共用一个桶；显式创建的项目工作区使用生成的 `wm_<uuid>`。
+
+会话列表与分页查询的派生索引使用内置 `node:sqlite` 存储在 `database/session-index-v4.sqlite`（详见[配置文件](./config-files.md#database)）。该文件可从 `sessions/` 下的权威会话数据重建。
 
 会话目录内部包含：
 
@@ -110,7 +116,7 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 | --- | --- |
 | 重置配置 | 删除 `~/.kimi-code/config.toml` |
 | 重置终端界面偏好 | 删除 `~/.kimi-code/tui.toml` |
-| 清理所有会话 | 删除 `~/.kimi-code/sessions/` 和 `session_index.jsonl` |
+| 清理所有会话 | 删除 `~/.kimi-code/sessions/`、`session_index.jsonl` 和 `database/` |
 | 清理诊断日志 | 删除 `~/.kimi-code/logs/` |
 | 清理输入历史 | 删除 `~/.kimi-code/user-history/` |
 | 重置更新状态 | 删除 `~/.kimi-code/updates/latest.json` |

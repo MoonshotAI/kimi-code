@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  flushTelemetrySync,
+  flushTelemetry,
   initializeTelemetry,
   setTelemetryEnabled,
   setTelemetryModel,
@@ -354,6 +354,23 @@ describe('TelemetryClient', () => {
     await client.flush();
 
     expect(transport.sent.flat().map((event) => event.event)).toEqual(['after']);
+  });
+
+  it('flushTelemetry flushes the default client without stopping periodic flush and swallows errors', async () => {
+    const client = getDefaultTelemetryClient();
+    const transport = new RecordingTransport();
+    const sink = makeSink(transport);
+    const stopSpy = vi.spyOn(sink, 'stopPeriodicFlush');
+    client.attachSink(sink);
+
+    track('before_logout');
+    await flushTelemetry({ timeoutMs: 100 });
+
+    expect(transport.sent.flat().map((event) => event.event)).toEqual(['before_logout']);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(client, 'flush').mockRejectedValueOnce(new Error('network down'));
+    await expect(flushTelemetry({ timeoutMs: 100 })).resolves.toBeUndefined();
   });
 });
 
@@ -1027,21 +1044,15 @@ describe('telemetry bootstrap', () => {
   it('disables the singleton without attaching a sink when opted out', async () => {
     const fetchImpl = vi.fn(async () => new Response('', { status: 200 }));
     vi.stubGlobal('fetch', fetchImpl);
-    const saved = process.env['KIMI_DISABLE_TELEMETRY'];
-    try {
-      process.env['KIMI_DISABLE_TELEMETRY'] = 'true';
-      initializeTelemetry({
-        homeDir: await tempHome(),
-        deviceId: 'dev',
-        appName: 'kimi-code-cli',
-        version: '1.2.3',
-      });
-      track('dropped');
-      await shutdownTelemetry();
-    } finally {
-      if (saved === undefined) delete process.env['KIMI_DISABLE_TELEMETRY'];
-      else process.env['KIMI_DISABLE_TELEMETRY'] = saved;
-    }
+    vi.stubEnv('KIMI_DISABLE_TELEMETRY', 'true');
+    initializeTelemetry({
+      homeDir: await tempHome(),
+      deviceId: 'dev',
+      appName: 'kimi-code-cli',
+      version: '1.2.3',
+    });
+    track('dropped');
+    await shutdownTelemetry();
 
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -1212,7 +1223,6 @@ describe('telemetry bootstrap', () => {
     track('first');
     setTelemetryModel('model-b');
     track('second');
-    // An unresolved (undefined) model leaves the sink untouched.
     setTelemetryModel(undefined);
     track('third');
     await shutdownTelemetry();
@@ -1239,7 +1249,7 @@ describe('telemetry bootstrap', () => {
     });
     track('sync_flush');
 
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1258,7 +1268,7 @@ describe('telemetry bootstrap', () => {
     });
 
     vi.advanceTimersByTime(1_500);
-    flushTelemetrySync();
+    getDefaultTelemetryClient().flushSync();
 
     const telemetryDir = join(homeDir, 'telemetry');
     const file = readFileSync(join(telemetryDir, readdirOne(telemetryDir)), 'utf-8');
@@ -1399,8 +1409,6 @@ describe('crash handler', () => {
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
     installCrashHandlersForClient(client);
-    // The TUI registers its own rejection handler; while one exists the
-    // crash handler must observe (not rethrow) so the lifecycle is untouched.
     const owner = (): void => {};
     process.on('unhandledRejection', owner);
     try {
@@ -1444,8 +1452,6 @@ describe('crash handler', () => {
     expect(transport.saved).toHaveLength(0);
 
     uninstallCrashHandlers();
-    // Drop every other listener so the crash handler is the sole one, as in
-    // print/server mode; an aborted-operation rejection must not be rethrown.
     const others = process.listeners('unhandledRejection');
     process.removeAllListeners('unhandledRejection');
     installCrashHandlersForClient(client);
@@ -1470,8 +1476,6 @@ describe('crash handler', () => {
     const transport = new RecordingTransport();
     client.attachSink(makeSink(transport));
     setCrashPhase('runtime');
-    // Vitest keeps its own rejection listeners; temporarily drop every
-    // listener so the crash handler is the sole one, as in print/server mode.
     const others = process.listeners('unhandledRejection');
     process.removeAllListeners('unhandledRejection');
     installCrashHandlersForClient(client);
@@ -1485,8 +1489,6 @@ describe('crash handler', () => {
         ),
       ).toThrow(reason);
 
-      // Tracked once as a rejection; when the rethrow later surfaces at the
-      // uncaughtException monitor it must not be reported a second time.
       expect(transport.saved[0]?.[0]).toMatchObject({
         event: 'crash',
         properties: {
@@ -1527,8 +1529,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(reason);
 
-      // The plain-object reason is rethrown through the monitor; it must be
-      // deduped there, not reported as a second crash.
       (process.emit as (event: string, ...args: unknown[]) => boolean)(
         'uncaughtExceptionMonitor',
         reason,
@@ -1572,8 +1572,6 @@ describe('crash handler', () => {
       }
       expect(caught).toBe(null);
 
-      // The rethrown null reaches the monitor: deduped, and the error-type
-      // classification must not itself throw on null/undefined.
       expect(() => {
         emitCrash(null as unknown as Error);
       }).not.toThrow();

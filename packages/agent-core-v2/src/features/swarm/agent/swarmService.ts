@@ -1,19 +1,17 @@
+import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
-import { TurnEnded } from '#/agent/loop/turnOps';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IEventBus } from '#/app/event/eventBus';
 import type { SwarmModeTransitionEvent } from '#/app/telemetry/events';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { Error2, ErrorCodes } from '#/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { SwarmInjection } from './injection/swarmInjection';
 import { IAgentSwarmService, type SwarmModeTrigger } from './swarm';
 import { SwarmModeEnter, SwarmModeExit, swarmKey } from '../swarmOps';
 
@@ -22,51 +20,44 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
 
   constructor(
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IAgentReminderService reminder: IAgentReminderService,
     @IEventBus eventBus: IEventBus,
-    @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
     @IAgentToolApprovalService private readonly toolApproval: IAgentToolApprovalService,
-    @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
+    @IAgentLoopService loop: IAgentLoopService,
     @IAgentScopeContext private readonly agentCtx: IAgentScopeContext,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
+    @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
   ) {
     super();
     this.agentState.contributeState(swarmKey);
     this._register(
-      new SwarmInjection(
-        { getTrigger: () => this.agentState.get(swarmKey) },
-        reminder,
-        this.context,
-      ),
-    );
-    this._register(
-      eventBus.subscribe(TurnEnded, () => {
-        if (this.shouldAutoExit) {
+      onCoreTurnLifecycle(eventBus, {
+        onEnded: () => {
+          if (!this.shouldAutoExit) return;
           this.exit();
-        }
+        },
       }),
     );
-    this._register(
-      toolExecutor.onBeforeExecuteTool((event) => {
-        if (!this.isActive) return;
-        const agentSwarmCount = event.toolCalls.filter(
-          (toolCall) => toolCall.name === 'AgentSwarm',
-        ).length;
-        if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
-          return;
-        }
-        event.veto(
-          denyToolExecution(
-            this.toolApproval.formatDenyMessage(
-              agentSwarmCount > 1
-                ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
-                : mixedAgentSwarmDeniedMessage(),
-            ),
+    this._register(loop.registerToolBatchStarting((event) => {
+      if (!this.isActive) return undefined;
+      const agentSwarmCount = event.toolCalls.filter(
+        (toolCall) => toolCall.name === 'AgentSwarm',
+      ).length;
+      if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
+        return undefined;
+      }
+      return {
+        blocked: {
+          by: 'swarm',
+          reason: 'agent_swarm_batch',
+          message: this.toolApproval.formatDenyMessage(
+            agentSwarmCount > 1
+              ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
+              : mixedAgentSwarmDeniedMessage(),
           ),
-        );
-      }),
-    );
+        },
+      };
+    }));
   }
 
   enter(trigger: SwarmModeTrigger): void {
@@ -74,6 +65,7 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
       throw new Error2(ErrorCodes.VALIDATION_FAILED, 'Only the user can turn on swarm mode.');
     }
     if (this.agentState.get(swarmKey) !== null) return;
+    this.modeMutex.current?.beforeSwarmEnter();
     void this.dispatcher.dispatch(new SwarmModeEnter({ agentId: this.agentCtx.agentId, trigger }));
     const properties: SwarmModeTransitionEvent = { trigger };
     this.telemetry.track2('swarm_mode_entered', properties);
@@ -82,10 +74,8 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
   exit(): void {
     const trigger = this.agentState.get(swarmKey);
     if (trigger === null) return;
-    const history = this.context.get();
     void this.dispatcher.dispatch(new SwarmModeExit({ agentId: this.agentCtx.agentId }));
     this.telemetry.track2('swarm_mode_exited', { trigger });
-    this.context.publishTrailingRemoval(history);
   }
 
   get isActive(): boolean {

@@ -6,9 +6,9 @@ import {
   HostFolderNotAbsoluteError,
   HostFolderNotFoundError,
   HostFolderPermissionError,
+  IBootstrapService,
   IHostFileSystem,
   IHostFolderBrowser,
-  IEnvironmentService,
   isError2,
   type HostFileStat,
   type Scope,
@@ -28,11 +28,13 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { parseRangeHeader, pickHeader } from '../lib/httpRange';
+import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { createEnvironmentReadStream, type EnvironmentReadStreamSource } from './fs';
-import { sendEnvironmentError } from './environment';
+import { EDITABLE_FILE_MAX_BYTES, FileWriteError, WritableHostFiles } from '../services/writableHostFiles';
+import type { FastifyInstance } from 'fastify';
 
 interface FsContentReply {
   type(mime: string): FsContentReply;
@@ -41,14 +43,14 @@ interface FsContentReply {
   send(payload: unknown): unknown;
 }
 
-interface WorkspaceFsRouteHost {
+interface WorkspaceFsRouteHost extends Pick<FastifyInstance, 'register'> {
   get(
     path: string,
     options: { preHandler: unknown[]; schema?: Record<string, unknown> } | undefined,
     handler: (
       req: {
         id: string;
-        query: { path?: string; environment_id?: string };
+        query: { path?: string };
         headers: Record<string, unknown>;
       },
       reply: FsContentReply,
@@ -123,16 +125,15 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
         200: { type: 'string', format: 'binary' },
         206: { type: 'string', format: 'binary' },
       },
+      rawErrorStatus: true,
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.FS_PERMISSION_DENIED]: {},
         [ErrorCode.FS_IS_DIRECTORY]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
       },
       description:
-        'Serve the raw content of any file on the host filesystem by absolute path. Supports ETag caching and single-range requests. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.',
+        'Serve the raw content of any file on the local host filesystem by absolute path. Supports ETag caching and single-range requests.',
       tags: ['workspaces'],
       operationId: 'fsContent',
     },
@@ -146,6 +147,53 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
     contentRoute.handler as unknown as Parameters<WorkspaceFsRouteHost['get']>[2],
   );
 
+  const writable = new WritableHostFiles(core.accessor.get(IBootstrapService).homeDir);
+  app.register(async (scope) => {
+    scope.setErrorHandler((error, req, reply) => {
+      if (error instanceof FileWriteError) return sendRawError(reply, errEnvelope(error.code, error.message, req.id));
+      if (error instanceof Error && 'code' in error) {
+        if (error.code === 'FST_ERR_CTP_BODY_TOO_LARGE') return sendRawError(reply, errEnvelope(ErrorCode.FS_TOO_LARGE, 'File exceeds the edit size limit', req.id));
+        if (error.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') return sendRawError(reply, errEnvelope(ErrorCode.VALIDATION_FAILED, 'Expected a text/plain UTF-8 file', req.id));
+      }
+      throw error;
+    });
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('text/plain', { parseAs: 'buffer' }, (_req, bytes: Buffer, done) => {
+      try {
+        done(null, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
+      } catch {
+        done(new FileWriteError(ErrorCode.VALIDATION_FAILED, 'Expected valid UTF-8 text'));
+      }
+    });
+    const route = defineRoute({
+      method: 'PUT', path: '/fs::content', consumes: ['text/plain'], body: z.string(),
+      querystring: fsContentQuerySchema.extend({ revision: z.union([z.literal('missing'), z.string().regex(/^[0-9a-f]{64}$/)]) }).strict(),
+      success: { data: z.object({ revision: z.string() }) },
+      errors: { [ErrorCode.VALIDATION_FAILED]: {}, [ErrorCode.INTERNAL_ERROR]: {} },
+      rawResponse: {
+        400: httpErrorSchema(ErrorCode.VALIDATION_FAILED),
+        403: { oneOf: [httpErrorSchema(ErrorCode.HOST_NOT_ALLOWED), httpErrorSchema(ErrorCode.FS_WRITE_NOT_ALLOWED)] },
+        412: httpErrorSchema(ErrorCode.FS_CONTENT_CHANGED),
+        413: httpErrorSchema(ErrorCode.FS_TOO_LARGE),
+      },
+      description: 'Create or replace an allowlisted UTF-8 host file. Supply the SHA-256 of the bytes read, or missing to create only.',
+      tags: ['workspaces'], operationId: 'writeFsContent',
+    }, async (req, reply) => {
+      const fail = (code: ErrorCode, message: string) => sendRawError(reply as FsContentReply, errEnvelope(code, message, req.id));
+      const mediaType = pickHeader(req.headers, 'content-type')?.split(';')[0]?.trim().toLowerCase();
+      if (mediaType !== 'text/plain' || req.body.includes('\0')) return void fail(ErrorCode.VALIDATION_FAILED, 'Expected a text/plain UTF-8 file');
+      try {
+        reply.send(okEnvelope(await writable.replace(req.query.path, req.body, req.query.revision), req.id));
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') return void fail(ErrorCode.FS_CONTENT_CHANGED, 'File is no longer present');
+        if (code === 'EACCES' || code === 'EPERM' || code === 'ELOOP') return void fail(ErrorCode.FS_WRITE_NOT_ALLOWED, 'Writing this file is not allowed');
+        throw err;
+      }
+    });
+    scope.put(route.path, { ...route.options, preHandler: route.options.preHandler as never, bodyLimit: EDITABLE_FILE_MAX_BYTES }, route.handler as never);
+  });
+
   const mkdirRoute = defineRoute(
     {
       method: 'POST',
@@ -157,11 +205,9 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
         [ErrorCode.FS_PERMISSION_DENIED]: {},
         [ErrorCode.FS_ALREADY_EXISTS]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
       },
       description:
-        'Create a directory on the host filesystem by absolute path (folder-picker "new folder" backend). Non-recursive: the parent directory must already exist. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.',
+        'Create a directory on the local host filesystem by absolute path (folder-picker "new folder" backend). Non-recursive: the parent directory must already exist.',
       tags: ['workspaces'],
       operationId: 'fsMkdir',
     },
@@ -178,36 +224,19 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
 
 const fsContentQuerySchema = z.object({
   path: z.string().min(1),
-  environment_id: z.string().min(1).optional(),
 });
 
 interface FsContentRequest {
   id: string;
-  query: { path: string; environment_id?: string };
+  query: { path: string };
   headers: Record<string, unknown>;
 }
 
-async function acquireFsSource(
-  core: Scope,
-  environmentId: string,
-): Promise<EnvironmentReadStreamSource> {
-  if (environmentId === 'local') {
-    return {
-      hostFs: core.accessor.get(IHostFileSystem),
-      lease: { track: (resource) => resource, dispose: () => {} },
-    };
-  }
-  const lease = core.accessor.get(IEnvironmentService).acquire({ environmentId }, ['fs']);
-  return { hostFs: lease.environment.fs!, lease };
-}
-
-function sendAcquireError(
-  reply: { send(payload: unknown): unknown },
-  requestId: string,
-  err: unknown,
-): void {
-  if (sendEnvironmentError(reply, requestId, err)) return;
-  throw err;
+function localFsSource(core: Scope): EnvironmentReadStreamSource {
+  return {
+    hostFs: core.accessor.get(IHostFileSystem),
+    lease: { track: (resource) => resource, dispose: () => {} },
+  };
 }
 
 async function handleFsContent(
@@ -218,19 +247,14 @@ async function handleFsContent(
   const requestId = req.id;
   const { path } = req.query;
   if (!isAbsolute(path)) {
-    reply.send(
+    sendRawError(
+      reply,
       errEnvelope(ErrorCode.VALIDATION_FAILED, `path must be absolute: ${path}`, requestId),
     );
     return;
   }
 
-  let source: EnvironmentReadStreamSource;
-  try {
-    source = await acquireFsSource(core, req.query.environment_id ?? 'local');
-  } catch (error) {
-    sendAcquireError(reply, requestId, error);
-    return;
-  }
+  const source = localFsSource(core);
 
   let streaming = false;
   try {
@@ -242,18 +266,20 @@ async function handleFsContent(
       abs = await hostFs.realpath(path);
       st = await hostFs.stat(abs);
     } catch (error) {
-      sendOsFsError(reply, requestId, error, path);
+      sendOsFsError(reply, requestId, error, path, true);
       return;
     }
 
     if (st.isDirectory) {
-      reply.send(
+      sendRawError(
+        reply,
         errEnvelope(ErrorCode.FS_IS_DIRECTORY, `path is a directory: ${path}`, requestId),
       );
       return;
     }
     if (!st.isFile) {
-      reply.send(
+      sendRawError(
+        reply,
         errEnvelope(
           ErrorCode.VALIDATION_FAILED,
           `path is not a regular file: ${path}`,
@@ -271,7 +297,7 @@ async function handleFsContent(
       const classification = classifyTextSample(sample);
       isBinary = classification.isBinary || classification.encoding !== 'utf-8';
     } catch (error) {
-      sendOsFsError(reply, requestId, error, path);
+      sendOsFsError(reply, requestId, error, path, true);
       return;
     }
 
@@ -319,7 +345,6 @@ async function handleFsContent(
 
 const fsMkdirBodySchema = z.object({
   path: z.string().min(1),
-  environment_id: z.string().min(1).optional(),
 });
 
 const fsMkdirResponseSchema = z.object({
@@ -328,7 +353,7 @@ const fsMkdirResponseSchema = z.object({
 
 interface FsMkdirRequest {
   id: string;
-  body: { path: string; environment_id?: string };
+  body: { path: string };
 }
 
 async function handleFsMkdir(
@@ -345,13 +370,7 @@ async function handleFsMkdir(
     return;
   }
 
-  let source: EnvironmentReadStreamSource;
-  try {
-    source = await acquireFsSource(core, req.body.environment_id ?? 'local');
-  } catch (error) {
-    sendAcquireError(reply, requestId, error);
-    return;
-  }
+  const source = localFsSource(core);
 
   try {
     await source.hostFs.mkdir(path);
@@ -370,26 +389,34 @@ function sendOsFsError(
   requestId: string,
   err: unknown,
   path: string,
+  rawResponse = false,
 ): void {
+  const send = (envelope: { code: number }): unknown =>
+    rawResponse ? sendRawError(reply as FsContentReply, envelope) : reply.send(envelope);
   if (isError2(err)) {
     switch (err.code) {
       case ErrorCodes.OS_FS_NOT_FOUND:
       case ErrorCodes.OS_FS_NOT_DIRECTORY:
-        reply.send(
-          errEnvelope(ErrorCode.FS_PATH_NOT_FOUND, `path not found: ${path}`, requestId),
-        );
+        send(errEnvelope(ErrorCode.FS_PATH_NOT_FOUND, `path not found: ${path}`, requestId));
         return;
       case ErrorCodes.OS_FS_ALREADY_EXISTS:
-        reply.send(
-          errEnvelope(ErrorCode.FS_ALREADY_EXISTS, `path already exists: ${path}`, requestId),
-        );
+        send(errEnvelope(ErrorCode.FS_ALREADY_EXISTS, `path already exists: ${path}`, requestId));
         return;
       case ErrorCodes.OS_FS_PERMISSION_DENIED:
-        reply.send(
-          errEnvelope(ErrorCode.FS_PERMISSION_DENIED, `permission denied: ${path}`, requestId),
-        );
+        send(errEnvelope(ErrorCode.FS_PERMISSION_DENIED, `permission denied: ${path}`, requestId));
         return;
     }
+  }
+  if (rawResponse) {
+    send(
+      errEnvelope(
+        ErrorCode.INTERNAL_ERROR,
+        err instanceof Error ? err.message : String(err),
+        requestId,
+        err instanceof Error ? err.stack : undefined,
+      ),
+    );
+    return;
   }
   throw err;
 }
@@ -400,15 +427,15 @@ function sendMappedError(
   err: unknown,
 ): void {
   if (err instanceof HostFolderNotAbsoluteError) {
-    reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId, err.stack));
+    reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, err.message, requestId));
     return;
   }
   if (err instanceof HostFolderNotFoundError) {
-    reply.send(errEnvelope(ErrorCode.FS_PATH_NOT_FOUND, err.message, requestId, err.stack));
+    reply.send(errEnvelope(ErrorCode.FS_PATH_NOT_FOUND, err.message, requestId));
     return;
   }
   if (err instanceof HostFolderPermissionError) {
-    reply.send(errEnvelope(ErrorCode.FS_PERMISSION_DENIED, err.message, requestId, err.stack));
+    reply.send(errEnvelope(ErrorCode.FS_PERMISSION_DENIED, err.message, requestId));
     return;
   }
   throw err;

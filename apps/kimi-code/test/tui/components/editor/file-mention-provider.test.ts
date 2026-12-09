@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,10 @@ function ctrl(): AbortSignal {
 }
 
 const NO_FD = null;
+
+function quotedMention(path: string): string {
+  return `@"${path.replaceAll('\\', '/')}"`;
+}
 
 function resolveFdPath(): string | null {
   const command = process.platform === 'win32' ? 'where' : 'which';
@@ -210,9 +214,6 @@ describe('FileMentionProvider', () => {
   it('opens @ file mention when typed in the middle of a slash command argument', async () => {
     writeFileSync(join(workDir, 'README.md'), 'readme');
     const provider = new FileMentionProvider([GOAL_COMMAND], workDir, NO_FD);
-    // Cursor sits in the middle of the /goal argument text, right after a
-    // freshly typed `@`. The slash-argument guard must not suppress the @
-    // file list here.
     const line = '/goal Fix the @checkout docs';
     const result = await provider.getSuggestions([line], 0, '/goal Fix the @'.length, {
       signal: ctrl(),
@@ -321,8 +322,6 @@ describe('FileMentionProvider', () => {
 
   it('joins multiple aliases with an ASCII comma in the label', async () => {
     const provider = new FileMentionProvider([HELP_FULL_COMMAND], workDir, NO_FD);
-    // '?' only matches the alias, not the primary name, so the label must
-    // list the aliases.
     const result = await provider.getSuggestions(['/?'], 0, 2, { signal: ctrl() });
 
     expect(result).not.toBeNull();
@@ -407,6 +406,52 @@ describe('FileMentionProvider', () => {
       '@"docs/with space.md"',
     ]);
     expect(result!.items.some((item) => item.value.includes('local-only'))).toBe(false);
+
+    const preview = provider.getAutocompletePreview({
+      lines: ['@app'],
+      cursorLine: 0,
+      cursorCol: 4,
+      previous: { lines: ['@'], cursorLine: 0, cursorCol: 1, suggestions: result! },
+    });
+    expect(preview?.prefix).toBe('@app');
+    expect(preview?.items.map((item) => item.value)).toEqual(['@src/app.ts']);
+
+    const deletion = provider.getAutocompletePreview({
+      lines: ['@'],
+      cursorLine: 0,
+      cursorCol: 1,
+      previous: { lines: ['@app'], cursorLine: 0, cursorCol: 4, suggestions: preview! },
+    });
+    expect(deletion).toBeNull();
+
+    const replaced = provider.getAutocompletePreview({
+      lines: ['@zzz'],
+      cursorLine: 0,
+      cursorCol: 4,
+      previous: { lines: ['@app'], cursorLine: 0, cursorCol: 4, suggestions: preview! },
+    });
+    expect(replaced).toBeNull();
+
+    const changedQuote = provider.getAutocompletePreview({
+      lines: ['@"app'],
+      cursorLine: 0,
+      cursorCol: 5,
+      previous: { lines: ['@app'], cursorLine: 0, cursorCol: 4, suggestions: preview! },
+    });
+    expect(changedQuote).toBeNull();
+
+    const changedRoot = provider.getAutocompletePreview({
+      lines: ['@src/a'],
+      cursorLine: 0,
+      cursorCol: 6,
+      previous: {
+        lines: ['@src'],
+        cursorLine: 0,
+        cursorCol: 4,
+        suggestions: { prefix: '@src', items: result!.items },
+      },
+    });
+    expect(changedRoot).toBeNull();
   });
 
   it('returns null instead of local candidates when remote suggestions are unavailable', async () => {
@@ -459,7 +504,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
   });
 
@@ -477,7 +522,7 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'target-needle.ts')),
     );
   });
 
@@ -512,16 +557,13 @@ describe('FileMentionProvider', () => {
 
     expect(result).not.toBeNull();
     expect(result!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
     );
   });
 
   it.runIf(IS_FD_INSTALLED)(
     'uses fd for additionalDirs even when cwd is large enough to exhaust the fallback scanner',
     async () => {
-      // Fill cwd with enough entries to push the filesystem fallback past its
-      // 2000-entry scan cap, so it would never reach the additional root. fd
-      // searches each root independently and still finds the deep target.
       for (let i = 0; i < 2000; i++) {
         writeFileSync(join(workDir, `filler-${i}.ts`), 'export {};');
       }
@@ -536,7 +578,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -544,9 +586,6 @@ describe('FileMentionProvider', () => {
   it.runIf(IS_FD_INSTALLED)(
     'treats a bare fd command name as executable and resolves it via PATH',
     async () => {
-      // A bare "fd" (system PATH lookup) must not be mistaken for unavailable;
-      // otherwise the large cwd would push the fallback scanner past its cap
-      // and hide the deep target in the additional root.
       for (let i = 0; i < 2000; i++) {
         writeFileSync(join(workDir, `filler-${i}.ts`), 'export {};');
       }
@@ -561,7 +600,7 @@ describe('FileMentionProvider', () => {
 
       expect(result).not.toBeNull();
       expect(result!.items.map((item) => item.value)).toContain(
-        `@${join(extraDir, 'deep', 'target-needle.ts').replaceAll('\\', '/')}`,
+        quotedMention(join(extraDir, 'deep', 'target-needle.ts')),
       );
     },
   );
@@ -581,8 +620,23 @@ describe('FileMentionProvider', () => {
     const additionalResult = await provider.getSuggestions(['@add'], 0, 4, { signal: ctrl() });
     expect(additionalResult).not.toBeNull();
     expect(additionalResult!.items.map((item) => item.value)).toContain(
-      `@${join(extraDir, 'src', 'Additional.ts').replaceAll('\\', '/')}`,
+      quotedMention(join(extraDir, 'src', 'Additional.ts')),
     );
+  });
+
+  it('describes filesystem fallback @ mentions by the path they insert: relative in cwd, absolute in additionalDirs', async () => {
+    mkdirSync(join(workDir, 'src'), { recursive: true });
+    writeFileSync(join(workDir, 'src', 'beta.ts'), 'export {};');
+    const extraDir = createExtraDir();
+    writeFileSync(join(extraDir, 'beta-extra.ts'), 'export {};');
+    const provider = new FileMentionProvider([], workDir, NO_FD, [extraDir]);
+
+    const result = await provider.getSuggestions(['@beta'], 0, 5, { signal: ctrl() });
+
+    expect(result).not.toBeNull();
+    const described = result!.items.map((item) => [item.label, item.description]);
+    expect(described).toContainEqual(['beta.ts', 'src/beta.ts']);
+    expect(described).toContainEqual(['beta-extra.ts', join(extraDir, 'beta-extra.ts').replaceAll('\\', '/')]);
   });
 
   it('deduplicates cwd and additionalDir candidates by absolute path', async () => {
@@ -594,9 +648,7 @@ describe('FileMentionProvider', () => {
     const result = await provider.getSuggestions(['@overlap'], 0, 8, { signal: ctrl() });
 
     expect(result).not.toBeNull();
-    const overlapItems = result!.items.filter(
-      (item) => item.description === join(extraDir, 'src', 'Overlap.ts').replaceAll('\\', '/'),
-    );
+    const overlapItems = result!.items.filter((item) => item.label === 'Overlap.ts');
     expect(overlapItems).toHaveLength(1);
     expect(overlapItems[0]?.value).toBe('@extra/src/Overlap.ts');
   });
@@ -615,18 +667,27 @@ describe('FileMentionProvider', () => {
     },
   );
 
-  it('filesystem fallback returns folders and excludes .git', async () => {
+  it('filesystem fallback ranks match quality before gitignored status and excludes .git', async () => {
+    expect(spawnSync('git', ['init', '--quiet'], { cwd: workDir }).status).toBe(0);
     mkdirSync(join(workDir, 'src'));
-    mkdirSync(join(workDir, '.git'));
-    writeFileSync(join(workDir, '.git', 'config'), 'secret');
+    writeFileSync(join(workDir, '.gitignore'), 'ignored.ts\n');
+    writeFileSync(join(workDir, 'kept.ts'), 'kept');
+    writeFileSync(join(workDir, 'ignored.ts'), 'ignored');
     const provider = new FileMentionProvider([], workDir, NO_FD);
 
-    const result = await provider.getSuggestions(['@'], 0, 1, { signal: ctrl() });
+    const result = await provider.getSuggestions(['@ts'], 0, 3, { signal: ctrl() });
 
     expect(result).not.toBeNull();
     const values = result!.items.map((item) => item.value);
-    expect(values).toContain('@src/');
+    expect(values).toEqual(['@kept.ts', '@ignored.ts']);
     expect(values.some((value) => value.startsWith('@.git'))).toBe(false);
+
+    writeFileSync(join(workDir, '.gitignore'), '.tmp/**\n');
+    mkdirSync(join(workDir, '.tmp'));
+    writeFileSync(join(workDir, '.tmp', 'ignored.ts'), 'ignored');
+    for (let i = 0; i < 25; i++) writeFileSync(join(workDir, `weak-${i}.tmp.ts`), 'weak');
+    const exact = await provider.getSuggestions(['@.tmp'], 0, 5, { signal: ctrl() });
+    expect(exact?.items[0]?.value).toBe('@.tmp/');
   });
 
   it('uses the filesystem fallback for an unclosed quoted @ mention', async () => {
@@ -885,7 +946,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, 'normal.txt'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -904,7 +965,7 @@ describe('FileMentionProvider', () => {
       writeFileSync(join(workDir, '.dotfile'), '');
 
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'prompt');
-      const text = `cd ${workDir}/`;
+      const text = `cd "${workDir}/`;
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),
         force: true,
@@ -915,6 +976,33 @@ describe('FileMentionProvider', () => {
       expect(labels).toContain('.hidden/');
       expect(labels).toContain('.dotfile');
     });
+  });
+
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
   });
 
   describe('bash-mode path applyCompletion', () => {
@@ -954,7 +1042,6 @@ describe('FileMentionProvider', () => {
         '/tmp/My',
       );
       expect(result.lines[0]).toBe('cd "/tmp/My Dir/"');
-      // Cursor sits before the closing quote so the next `/` continues inside it.
       expect(result.cursorCol).toBe('cd "/tmp/My Dir/'.length);
     });
 
@@ -967,7 +1054,6 @@ describe('FileMentionProvider', () => {
         { value: 'help', label: 'help' },
         '/',
       );
-      // pi-tui's slash-command branch: beforePrefix + '/' + value + ' '
       expect(result.lines[0]).toBe('/help ');
     });
   });
@@ -1005,10 +1091,6 @@ describe('FileMentionProvider', () => {
         () => 'bash',
       );
 
-      // `/add-dir ` (trailing space) used to be re-triggered with force:false,
-      // which let pi-tui's own slash-command handling return subcommand
-      // completions. Bash mode now only ever triggers force:true path
-      // completion, so the argument completer must not run.
       const text = '/add-dir ';
       const result = await provider.getSuggestions([text], 0, text.length, {
         signal: ctrl(),

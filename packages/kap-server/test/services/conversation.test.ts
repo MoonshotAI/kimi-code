@@ -1,4 +1,5 @@
 import {
+  CoreLoopEvent,
   IAgentBlobService,
   IAgentLoopService,
   IEventBus,
@@ -10,14 +11,16 @@ import {
   type IAgentScopeHandle,
 } from '@moonshot-ai/agent-core-v2';
 import type { CollectionView } from '@moonshot-ai/agent-core-v2/_base/di/collection';
-import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
+import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
-import { AssistantDelta, ThinkingDelta, ToolCallDelta } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
 import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentStateService';
-import { ToolProgress } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
+import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
-import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/llm/message';
+import type { ContentPart, StreamedMessagePart } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { EventDispatcherService } from '@moonshot-ai/agent-core-v2/state/eventDispatcherService';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import type { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
@@ -128,10 +131,30 @@ describe('conversation fold', () => {
         llmFirstTokenLatencyMs: 40,
         llmServerDecodeMs: 7,
       }),
+      record('turn.step.retrying', {
+        turnId: 0,
+        step: 1,
+        stepId: 's1',
+        failedAttempt: 1,
+        nextAttempt: 2,
+        maxAttempts: 2,
+        delayMs: 0,
+        errorName: 'APIStatusError',
+        errorMessage: 'retry',
+        statusCode: 429,
+      }),
+    ]);
+
+    expect(state.turns[0]?.retry).toMatchObject({ attempt: 1, next_attempt: 2, max_attempts: 2 });
+    applyConversationRecord(state, record('turn.step.started', { turnId: 0, step: 1, stepId: 's1' }));
+    expect(state.turns[0]?.retry).toBeUndefined();
+    for (const entry of [
       stepBegin(0, 2, 's2'),
       stepEnd(0, 2, 's2', { finishReason: 'end_turn', usage: { inputOther: 5, output: 1, inputCacheRead: 4, inputCacheCreation: 0 } }),
       turnEnded(0, 'completed', { durationMs: 120 }),
-    ]);
+    ]) {
+      applyConversationRecord(state, entry);
+    }
 
     const [turn] = state.turns;
     expect(turn?.turn_id).toMatch(/^t_[0-9a-f]{12}$/);
@@ -172,6 +195,38 @@ describe('conversation fold', () => {
     });
     expect(turn?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0', 's1:2', 'call-1']);
     expect(turn?.items[3]).toMatchObject({ name: 'Bash', input: { command: 'ls' }, output: 'a\nb', outcome: 'completed', step_index: 1 });
+  });
+
+  it('folds turn.ended continuation onto the turn header and omits it for legacy records', () => {
+    const state = fold([
+      turnPrompt(0, 'p0'), userMessage('p0', 'first'), turnEnded(0, 'completed', { continuation: 'turn' }),
+      turnPrompt(1, 'p1'), userMessage('p1', 'second'), turnEnded(1, 'completed', { continuation: 'background' }),
+      turnPrompt(2, 'p2'), userMessage('p2', 'third'), turnEnded(2, 'completed', { continuation: 'none' }),
+      turnPrompt(3, 'p3'), userMessage('p3', 'legacy'), turnEnded(3, 'completed'),
+    ]);
+
+    expect(state.turns.map((turn) => turn.continuation)).toEqual(['turn', 'background', 'none', undefined]);
+  });
+
+  it('appends the parts of a step without rescanning the items already in its turn', () => {
+    const state = fold([turnPrompt(0, 'p1'), userMessage('p1', 'hello'), stepBegin(0, 1, 's1')]);
+    const turn = state.turns[0]!;
+    let itemReads = 0;
+    turn.items = new Proxy(turn.items, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) itemReads++;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const parts = 200;
+    for (let block = 0; block < parts; block++) {
+      applyConversationRecord(state, contentPart(0, 1, 's1', { type: 'think', think: `t${String(block)}` }, block));
+    }
+    applyConversationRecord(state, contentPart(0, 1, 's1', { type: 'think', think: 'rewritten' }, 0));
+
+    expect(itemReads).toBeLessThan(parts * 2);
+    expect(turn.items).toHaveLength(parts + 1);
+    expect(turn.items[1]).toMatchObject({ item_id: 's1:0', text: 'rewritten' });
   });
 
   it('attaches the request debug to the last item of each step only when debugging', () => {
@@ -270,13 +325,20 @@ describe('conversation fold', () => {
       userMessage('g1', 'Continue working toward the active goal', { kind: 'system_trigger', name: 'goal_continuation' }),
       userMessage(undefined, 'Report back to the parent agent', { kind: 'system_trigger', name: 'subagent' }),
       turnPrompt(2, 'cron-1', { kind: 'cron_job' }),
-      userMessage('cron-1', 'nightly report', {
+      userMessage('cron-1', '<cron-fire jobId="job-1" cron="0 3 * * *" recurring="true" coalescedCount="2" stale="false">\n<prompt>\nnightly report\n</prompt>\n</cron-fire>', {
         kind: 'cron_job',
         jobId: 'job-1',
         cron: '0 3 * * *',
         recurring: true,
         coalescedCount: 2,
         stale: false,
+      }),
+      turnPrompt(6, 'cron-nested', { kind: 'cron_job' }),
+      userMessage('cron-nested', '<cron-fire jobId="job-3" cron="0 * * * *" recurring="true" coalescedCount="1" stale="false">\n<prompt>\nSummarize:\n<prompt>\ninner\n</prompt>\n</prompt>\n</cron-fire>', {
+        kind: 'cron_job',
+        jobId: 'job-3',
+        cron: '0 * * * *',
+        recurring: true,
       }),
       turnPrompt(3, 'cron-legacy', { kind: 'cron_job' }),
       userMessage('cron-legacy', 'weekly digest', { kind: 'cron_job', jobId: 'job-2', cron: '0 9 * * 1', recurring: true }),
@@ -294,6 +356,7 @@ describe('conversation fold', () => {
       [{ kind: 'goal' }, [], ''],
       [{ kind: 'system' }, [], 'Report back to the parent agent'],
       [{ kind: 'cron', job_id: 'job-1', schedule: '0 3 * * *', recurring: true, coalesced_count: 2, stale: false }, [], 'nightly report'],
+      [{ kind: 'cron', job_id: 'job-3', schedule: '0 * * * *', recurring: true, coalesced_count: 1, stale: false }, [], 'Summarize:\n<prompt>\ninner\n</prompt>'],
       [{ kind: 'cron', job_id: 'job-2', schedule: '0 9 * * 1', recurring: true, coalesced_count: 1, stale: false }, [], 'weekly digest'],
       [{ kind: 'system' }, [], 'missed runs'],
       [{ kind: 'hook', hook_event: 'SessionStart' }, [], 'hook output'],
@@ -392,7 +455,7 @@ describe('conversation fold', () => {
       turnPrompt(0, 'p1'),
       userMessage('p1', 'work'),
       stepBegin(0, 1, 's1'),
-      userMessage(undefined, notificationXml('a'), { kind: 'task', taskId: 'a' }),
+      userMessage(undefined, notificationXml('a', '\n<output-file path="/tmp/a.log" bytes="123">\nRead output.\n</output-file>'), { kind: 'task', taskId: 'a' }),
       turnEnded(0, 'completed'),
       turnPrompt(1, undefined, { kind: 'task', taskId: 'b' }),
       userMessage(undefined, notificationXml('b'), { kind: 'task', taskId: 'b' }),
@@ -409,6 +472,7 @@ describe('conversation fold', () => {
     expect(state.turns[1]).toMatchObject({ turn_number: 1, status: 'ended' });
     expect(state.turns[2]).toMatchObject({ status: 'ended', outcome: 'completed' });
     expect(state.turns[2]?.items.map((item) => item.item_id)).toEqual(['n-c', 'n-c:1']);
+    expect(state.turns[0]?.items[1]).toMatchObject({ output: { file: '/tmp/a.log', bytes: 123 } });
   });
 
   it('reads the answer of a background question into structured fields', () => {
@@ -585,6 +649,61 @@ describe('conversation fold', () => {
     expect(turns[2]?.items[0]).toMatchObject({ kind: 'compaction', trigger: 'auto', summary: 'legacy' });
   });
 
+  it('shows a failed compaction with its reason and keeps a later summary out of it', () => {
+    const error = {
+      code: 'compaction.failed',
+      message: 'APIStatusError: 400 Bad Request',
+      retryable: false,
+      cause: {
+        code: 'provider.api_error',
+        message: '400 Bad Request',
+        retryable: false,
+        details: { statusCode: 400, requestId: 'req-1' },
+      },
+    };
+    const state = fold([
+      record('full_compaction.begin', { source: 'manual' }),
+      record('full_compaction.cancel', { error }),
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'go'),
+      stepBegin(0, 1, 's1'),
+      record('full_compaction.begin', { source: 'auto' }),
+      record('full_compaction.cancel', { error: { ...error, message: 'mid-turn refusal' } }),
+      turnEnded(0, 'completed'),
+      record('context.apply_compaction', { summary: 'legacy', compactedCount: 2 }),
+    ]);
+
+    const turns = state.turns;
+    expect(turns.map((turn) => `${turn.kind}:${turn.status}:${turn.outcome}`)).toEqual([
+      'system:ended:completed',
+      'agent:ended:completed',
+      'system:ended:completed',
+    ]);
+    expect(turns[0]?.items).toEqual([{
+      type: 'system',
+      item_id: `${turns[0]!.turn_id}#0`,
+      status: 'ended',
+      outcome: 'failed',
+      created_at: expect.any(String),
+      kind: 'compaction',
+      trigger: 'manual',
+      error: {
+        code: 'compaction.failed',
+        message: 'APIStatusError: 400 Bad Request',
+        status_code: 400,
+        request_id: 'req-1',
+        retryable: false,
+      },
+    }]);
+    expect(turns[1]?.items[1]).toMatchObject({
+      kind: 'compaction',
+      trigger: 'auto',
+      outcome: 'failed',
+      error: { message: 'mid-turn refusal' },
+    });
+    expect(turns[2]?.items[0]).toMatchObject({ kind: 'compaction', outcome: 'completed', summary: 'legacy' });
+  });
+
   it('opens a forked conversation with a boundary turn and hides what it inherited', () => {
     const state = fold([
       userMessage('m1', 'inherited question'),
@@ -627,6 +746,20 @@ describe('conversation fold', () => {
     expect(new Set(ordinals).size).toBe(ordinals.length);
   });
 
+  it('reports a turn stopped without a turn.cancel record as cancelled by the user', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'go'),
+      stepBegin(0, 1, 's1'),
+      stepEnd(0, 1, 's1', { finishReason: 'interrupted' }),
+      record('turn.step.interrupted', { turnId: 0, step: 1, stepId: 's1', reason: 'aborted' }),
+      turnEnded(0, 'cancelled'),
+    ]);
+
+    expect(state.turns[0]).toMatchObject({ status: 'ended', outcome: 'interrupted', end_reason: 'user_cancelled' });
+    expect(state.turns[0]?.steps.map((step) => step.outcome)).toEqual(['interrupted']);
+  });
+
   it('keeps the newer turn open when a cancelled turn it interleaved with ends', () => {
     const state = fold([
       turnPrompt(0, 'p1'),
@@ -643,6 +776,118 @@ describe('conversation fold', () => {
 
     expect(state.turns).toHaveLength(2);
     expect(shape(state.turns[1])).toEqual(['opener:second', 'steer:more']);
+  });
+
+  it('ends the tool calls a stop cuts short as interrupted and keeps earlier results as they were', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'run them'),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'Read_0', 'Read', { path: 'a.ts' }),
+      toolCall(0, 1, 's1', 'Read_1', 'Read', { path: 'missing.ts' }),
+      toolCall(0, 1, 's1', 'Bash_2', 'Bash', { command: 'sleep 60' }),
+      toolCall(0, 1, 's1', 'Bash_3', 'Bash', { command: 'make' }),
+      toolResult('Read_0', 'file body'),
+      toolResult('Read_1', 'file not found', true),
+      record('turn.cancel', { turnId: 0, target: 'active', reason: 'user' }),
+      toolResult('Bash_2', 'Interrupted by user', true),
+      toolResult('Bash_3', 'The user manually interrupted "Bash".', true),
+      turnEnded(0, 'cancelled'),
+    ]);
+
+    const items = state.turns[0]?.items ?? [];
+    expect(state.turns[0]).toMatchObject({ outcome: 'interrupted' });
+    expect(items[1]).toMatchObject({ item_id: 'Read_0', outcome: 'completed', output: 'file body' });
+    expect(items[2]).toMatchObject({ item_id: 'Read_1', outcome: 'failed', error: 'file not found' });
+    expect(items[3]).toMatchObject({ item_id: 'Bash_2', outcome: 'interrupted', error: 'Interrupted by user' });
+    expect(items[4]).toMatchObject({ item_id: 'Bash_3', outcome: 'interrupted' });
+    expect(items[3]).not.toHaveProperty('output', expect.anything());
+  });
+
+  it('keeps tool errors failed when the step failed instead of being stopped', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'run it'),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'Bash_0', 'Bash', { command: 'make' }),
+      record('turn.step.interrupted', { turnId: 0, step: 1, stepId: 's1', reason: 'error' }),
+      toolResult('Bash_0', 'Tool "Bash" was aborted', true),
+      turnEnded(0, 'failed', { error: { name: 'ProviderError', message: 'boom' } }),
+    ]);
+
+    expect(state.turns[0]?.items[1]).toMatchObject({ item_id: 'Bash_0', outcome: 'failed' });
+  });
+
+  it('replaces the partial reply of a failed attempt with the attempt that retries its step', () => {
+    const failedAttempt = [
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'Which regions?'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'Affected: eu-west ' }, 0),
+      stepEnd(0, 1, 's1', { finishReason: 'error' }),
+    ];
+
+    const retried = fold([
+      ...failedAttempt,
+      stepBegin(0, 1, 's2'),
+      contentPart(0, 1, 's2', { type: 'text', text: 'Affected regions are eu-west and us-east.' }, 0),
+      stepEnd(0, 1, 's2', { finishReason: 'end_turn' }),
+      turnEnded(0, 'completed'),
+    ]);
+    const exhausted = fold([...failedAttempt, turnEnded(0, 'failed', { error: { name: 'APIConnectionError', message: 'terminated' } })]);
+
+    expect(shape(retried.turns[0])).toEqual(['opener:Which regions?', 'assistant_message:Affected regions are eu-west and us-east.']);
+    expect(shape(exhausted.turns[0])).toEqual(['opener:Which regions?', 'assistant_message:Affected: eu-west ']);
+  });
+
+  it('keeps the note of a tool result beside its output', () => {
+    const note = 'Read image file. Mime type: image/png. Size: 1234 bytes. Original dimensions: 640x480 pixels.';
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'look'),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'ReadMediaFile_0', 'ReadMediaFile', { path: '/tmp/a.png' }),
+      toolCall(0, 1, 's1', 'Read_1', 'Read', { path: 'a.ts' }),
+      loop({
+        type: 'tool.result',
+        toolCallId: 'ReadMediaFile_0',
+        result: {
+          output: [
+            { type: 'text', text: '<image path="/tmp/a.png">' },
+            { type: 'text', text: '</image>' },
+          ],
+          note,
+        },
+      }),
+      toolResult('Read_1', 'file body'),
+    ]);
+
+    const items = state.turns[0]?.items ?? [];
+    expect(items[1]).toMatchObject({ item_id: 'ReadMediaFile_0', outcome: 'completed', output: '<image path="/tmp/a.png"></image>', note });
+    expect(items[2]).toMatchObject({ item_id: 'Read_1', output: 'file body' });
+    expect(items[2]).not.toHaveProperty('note', expect.anything());
+  });
+
+  it('links each tool call to the task it runs as', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'start the server, audit, and ask'),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'Bash_0', 'Bash', { command: 'npm run dev', run_in_background: true }),
+      record('task.started', { info: { kind: 'process', taskId: 'bash-k3f9', parentToolCallId: 'Bash_0' } }),
+      toolCall(0, 1, 's1', 'Agent_1', 'Agent', { prompt: 'audit the docs' }),
+      record('task.started', { info: { kind: 'agent', taskId: 'agent-1', parentToolCallId: 'Agent_1' } }),
+      toolCall(0, 1, 's1', 'Ask_2', 'AskUserQuestion', { questions: [] }),
+      record('task.started', { info: { kind: 'question', taskId: 'question-1', toolCallId: 'Ask_2' } }),
+      record('task.started', { info: { kind: 'process', taskId: 'bash-other', parentToolCallId: 'Bash_9' } }),
+      toolResult('Bash_0', 'task_id: bash-k3f9\nstatus: running'),
+    ]);
+
+    const byId = new Map((state.turns[0]?.items ?? []).map((item) => [item.item_id, item]));
+    expect(byId.get('Bash_0')).toMatchObject({ task_id: 'bash-k3f9', outcome: 'completed' });
+    expect(byId.get('Agent_1')).toMatchObject({ task_id: 'agent-1' });
+    expect(byId.get('Ask_2')).toMatchObject({ task_id: 'question-1' });
+    expect([...byId.keys()]).not.toContain('Bash_9');
   });
 
   it('keeps a running turn open while ownerless messages land beside it', () => {
@@ -757,10 +1002,22 @@ describe('orphan turns', () => {
 
     expect(settled.turns[0]).toMatchObject({ status: 'ended', outcome: 'completed' });
   });
+
+  it('ends a crashed first turn from the modern engine (carrying trigger) as interrupted', () => {
+    const modernFirstTurn: WireRecord[] = [
+      record('turn.prompt', { turnId: 0, promptId: 'p1', origin: { kind: 'user' }, input: [], trigger: 'normal' }),
+      userMessage('p1', 'first turn crash'),
+      stepBegin(0, 1, 's0'),
+    ];
+    const settled = settleOrphanTurns(fold(modernFirstTurn));
+
+    expect(settled.turns[0]).toMatchObject({ status: 'ended', outcome: 'interrupted', end_reason: 'aborted' });
+  });
 });
 
 const passThroughBlobs = {
-  offloadParts: async (parts: readonly ContentPart[]) => parts,
+  dehydrateParts: (parts: readonly ContentPart[]) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts: readonly ContentPart[]) => parts,
   isBlobRef: (url: string) => url.startsWith('blobref:'),
 } as unknown as IAgentBlobService;
@@ -770,6 +1027,8 @@ function emptyView<T>(): CollectionView<T> {
 }
 
 interface FeedHarness {
+  readonly bus: EventBusService;
+  readonly agentContext: ReturnType<typeof makeAgentScopeContext>['agentContext'];
   readonly dispatcher: EventDispatcherService;
   readonly feed: ConversationFeed;
   readonly events: ConversationEvent[];
@@ -789,25 +1048,29 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
     appendRecord: (entry: WireRecord) => {
       journal.push(entry);
     },
-    flush: async () => {},
-    readRestoreChains: async () => {
+    ensureOpened: async () => {},
+    flush: async () => {
       const held = hold;
       hold = undefined;
       if (held !== undefined) {
         held.reach();
         await held.released;
       }
+    },
+    readRestoreChains: () => {
       if (failReplay) {
         failReplay = false;
         throw new Error('wire read failed');
       }
       return { restorable: [...journal], journal: [...journal] };
     },
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
   } as unknown as IWireService;
   const scope = makeAgentScopeContext({ agentId: 'main', agentScope: 'agents/main' });
   const bus = new EventBusService();
   bus.activateAgent(scope.agentContext);
-  const dispatcher = new EventDispatcherService(wire, bus, scope, blobs, new AgentStateService(), logger, emptyView(), emptyView());
+  const dispatcher = new EventDispatcherService(wire, bus, scope, new AgentStateService(), logger, emptyView(), emptyView());
   const services = new Map<unknown, unknown>([
     [IEventBus, bus],
     [IEventDispatcher, dispatcher],
@@ -820,6 +1083,8 @@ function feedHarness(records: readonly WireRecord[], blobs: IAgentBlobService = 
   const events: ConversationEvent[] = [];
   feed.subscribe((event) => events.push(event));
   return {
+    bus,
+    agentContext: scope.agentContext,
     dispatcher,
     feed,
     events,
@@ -853,8 +1118,117 @@ const userPrompt = (id: string, text: string): ContextAppendMessage =>
 
 const loopEvent = (event: LoopRecordedEvent): ContextAppendLoopEvent => new ContextAppendLoopEvent({ agentId: 'main', event });
 
-const progress = (update: ToolProgress['update']): ToolProgress =>
-  new ToolProgress({ agentId: 'main', turnId: 0, toolCallId: 'call-1', update });
+const emitCore = (h: FeedHarness, event: LoopEmitted): void => {
+  h.bus.publish(new CoreLoopEvent({ agentId: 'main', event }), h.agentContext);
+};
+
+const streamPart = (
+  h: FeedHarness,
+  part: StreamedMessagePart,
+  options: { turnId?: number; step?: number; block?: number } = {},
+): void => {
+  emitCore(h, {
+    type: 'llm.delta.part',
+    turnId: options.turnId ?? 0,
+    step: options.step ?? 1,
+    block: options.block,
+    part,
+  });
+};
+
+const retryAttempt = (
+  h: FeedHarness,
+  options: { turnId?: number; step?: number; reason: 'backoff' | 'recovery' },
+): void => {
+  const turnId = options.turnId ?? 0;
+  const step = options.step ?? 1;
+  const error = {
+    kind: 'rate_limit',
+    message: 'rate limited',
+    statusCode: 429,
+    requestId: null,
+    retryAfterMs: null,
+    headers: null,
+    retryable: true,
+  } as const;
+  if (options.reason === 'recovery') {
+    emitCore(h, { type: 'llm.retry', turnId, step, reason: 'recovery', strategy: 'structure', action: 'strict', error });
+  } else {
+    emitCore(h, {
+      type: 'llm.retry',
+      turnId,
+      step,
+      reason: 'backoff',
+      error,
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 1,
+    });
+  }
+};
+
+const beginAttempt = (
+  h: FeedHarness,
+  options: { turnId?: number; step?: number } = {},
+): void => {
+  const turnId = options.turnId ?? 0;
+  const step = options.step ?? 1;
+  emitCore(h, {
+    type: 'llm.requested',
+    turnId,
+    step,
+    provider: 'testkit',
+    model: 'testkit-model',
+    systemPromptHash: 'system',
+    toolsHash: 'tools',
+    messageCount: 1,
+    attempt: '2',
+  });
+};
+
+const frameSummary = (events: readonly ConversationEvent[]): unknown[] => {
+  const summary: unknown[] = [];
+  for (const event of events) {
+    if (event.type === 'item.started' || event.type === 'item.ended') {
+      summary.push(`${event.type}:${event.item.item_id}`);
+      continue;
+    }
+    if (event.type === 'item.removed') {
+      summary.push(`${event.type}:${event.item_id}`);
+      continue;
+    }
+    if (event.type === 'item.delta') {
+      summary.push(`${event.type}:${event.item_id}:${event.field}:${event.delta}`);
+      continue;
+    }
+    if (event.type === 'turn.updated') {
+      summary.push({
+        type: event.type,
+        step: event.step === undefined ? undefined : { index: event.step.index, outcome: event.step.outcome },
+        retry: event.retry?.attempt,
+      });
+      continue;
+    }
+    summary.push(event.type);
+  }
+  return summary;
+};
+
+const updated = (
+  fields: Readonly<Record<string, unknown>>,
+  output?: { offset: number; text: string },
+): ToolUpdated => new ToolUpdated({
+  agentId: 'main',
+  origin: 'loop',
+  turnId: 0,
+  toolCallId: 'call-1',
+  taskId: 'task-1',
+  status: 'running',
+  detached: false,
+  fields,
+  output,
+});
 
 const flushed = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -869,6 +1243,85 @@ async function runningTurn(h: FeedHarness): Promise<void> {
 }
 
 describe('conversation feed', () => {
+  it('publishes turn continuation on live turn.ended frames, REST pages, and replay', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed', continuation: 'turn' }));
+    await flushed();
+    expect(h.events).toEqual([
+      expect.objectContaining({ type: 'turn.ended', turn: expect.objectContaining({ status: 'ended', continuation: 'turn' }) }),
+    ]);
+    expect((await h.feed.page(undefined, 20)).turns[0]?.continuation).toBe('turn');
+
+    h.events.length = 0;
+    await h.dispatcher.dispatch(prompt(1, 'p2'));
+    await h.dispatcher.dispatch(userPrompt('p2', 'after background'));
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' }));
+    await flushed();
+    expect(h.events.filter((event) => event.type === 'turn.ended')).toEqual([
+      expect.objectContaining({ turn: expect.objectContaining({ continuation: 'none' }) }),
+    ]);
+
+    h.events.length = 0;
+    await h.dispatcher.restore();
+    expect(h.events).toEqual([]);
+    expect((await h.feed.page(undefined, 20)).turns.map((turn) => turn.continuation)).toEqual(['turn', 'none']);
+    h.dispatcher.dispose();
+  });
+
+  it('only reuses the historical request ID when its step produced the rated reply', async () => {
+    const h = feedHarness([
+      turnPrompt(0, 'p0'), userMessage('p0', 'First question'),
+      stepBegin(0, 1, 'answer'), contentPart(0, 1, 'answer', { type: 'text', text: 'First answer' }),
+      stepEnd(0, 1, 'answer', { finishReason: 'end_turn' }), turnEnded(0, 'completed', { requestId: 'first-request' }),
+      turnPrompt(1, 'p1'), userMessage('p1', 'Second question'),
+      stepBegin(1, 1, 'explain'), contentPart(1, 1, 'explain', { type: 'text', text: 'I will read the file.' }),
+      toolCall(1, 1, 'explain', 'read', 'Read', { path: 'example.txt' }), toolResult('read', 'file content'),
+      stepEnd(1, 1, 'explain', { finishReason: 'tool_use' }), stepBegin(1, 2, 'failed'),
+      stepEnd(1, 2, 'failed', { finishReason: 'error' }), turnEnded(1, 'failed', { requestId: 'failed-request' }),
+      turnPrompt(2, 'p2'), userMessage('p2', 'Third question'), message('assistant', 'Plain answer'),
+      turnEnded(2, 'completed', { requestId: 'text-request' }),
+      turnPrompt(3, 'p3'), userMessage('p3', 'Fourth question'), message('assistant', 'A previous reply'),
+      turnEnded(3, 'failed', { requestId: 'unproven-request' }),
+    ]);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    const [first, second, third, fourth] = h.feed.turns();
+    expect(h.feed.feedbackTurn(first!.turn_id, 'answer:0')).toMatchObject({ requestId: 'first-request' });
+    expect(h.feed.feedbackTurn(second!.turn_id, 'explain:0')).toEqual({});
+    expect(h.feed.feedbackTurn(third!.turn_id)).toMatchObject({ requestId: 'text-request' });
+    expect(h.feed.feedbackTurn(fourth!.turn_id)).toEqual({});
+    h.dispatcher.dispose();
+  });
+
+  it.each([true, false])('preserves only provable reply attribution after undoing a steer (per-step records: %s)', async (perStep) => {
+    const first = { step: 1, role: 'step', provider: 'example', model: 'earlier', isKfc: false, requestId: 'first-request' };
+    const child = { ...first, role: 'subagent', model: 'helper', requestId: 'child-request' };
+    const last = { ...first, step: 2, model: 'later', requestId: 'last-request' };
+    const h = feedHarness([
+      turnPrompt(0, 'start'), userMessage('start', 'First question'),
+      stepBegin(0, 1, 'first'), contentPart(0, 1, 'first', { type: 'text', text: 'First reply' }),
+      stepEnd(0, 1, 'first', { finishReason: 'tool_use' }),
+      userMessage('followup', 'Follow-up question', { kind: 'user', inTurn: true }),
+      stepBegin(0, 2, 'last'), contentPart(0, 2, 'last', { type: 'text', text: 'Last reply' }),
+      stepEnd(0, 2, 'last', { finishReason: 'end_turn' }),
+      turnEnded(0, 'completed', { requestId: last.requestId, replyModel: last, modelSteps: perStep ? [first, child, last] : undefined }),
+    ]);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    const turnId = h.feed.turns()[0]!.turn_id;
+    expect(h.feed.feedbackTurn(turnId, 'last:0')).toMatchObject({ requestId: last.requestId });
+
+    await h.dispatcher.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
+
+    const retained = perStep ? { requestId: first.requestId, replyModel: first, modelSteps: [first, child] } : {};
+    expect(h.feed.feedbackTurn(turnId, 'first:0')).toEqual(retained);
+    await h.dispatcher.restore();
+    expect(h.feed.feedbackTurn(turnId, 'first:0')).toEqual(retained);
+    expect(h.feed.feedbackTurn(turnId, 'last:0')).toBeUndefined();
+    h.dispatcher.dispose();
+  });
+
   it('rejects ready when the first replay fails', async () => {
     const h = feedHarness([prompt(0, 'p1').serialize()]);
     h.failNextReplay();
@@ -970,8 +1423,8 @@ describe('conversation feed', () => {
     void h.dispatcher.dispatch(prompt(0, 'p1'));
     void h.dispatcher.dispatch(userPrompt('p1', 'stream'));
     void h.dispatcher.dispatch(loopEvent({ type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }));
-    void h.dispatcher.dispatch(new AssistantDelta({ agentId: 'main', turnId: 0, block: 0, delta: 'hi' }));
-    void h.dispatcher.dispatch(new AssistantDelta({ agentId: 'main', turnId: 0, block: 0, delta: ' there' }));
+    streamPart(h, { type: 'text', text: 'hi' }, { block: 0 });
+    streamPart(h, { type: 'text', text: ' there' }, { block: 0 });
 
     expect(h.events.map((event) => ('item' in event ? `${event.type}:${event.item.item_id}` : event.type))).toEqual([
       'turn.started',
@@ -983,12 +1436,16 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
-  it('ends a streamed item once, from the recorded step, with the duration the engine measured', async () => {
+  it('ends a streamed item once, from the recorded step, with the duration the engine measured, and ignores hidden thinking and media parts', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
 
-    await h.dispatcher.dispatch(new ThinkingDelta({ agentId: 'main', turnId: 0, block: 0, delta: 'plan' }));
-    await h.dispatcher.dispatch(new AssistantDelta({ agentId: 'main', turnId: 0, block: 1, delta: 'answer' }));
+    streamPart(h, { type: 'think', think: 'secret draft', hidden: true }, { block: 0 });
+    streamPart(h, { type: 'image_url', imageUrl: { url: 'https://example.com/a.png' } }, { block: 1 });
+    expect(h.events).toEqual([]);
+
+    streamPart(h, { type: 'think', think: 'plan' }, { block: 0 });
+    streamPart(h, { type: 'text', text: 'answer' }, { block: 1 });
     await flushed();
     expect(h.events.map((event) => event.type)).toEqual(['item.started', 'item.started']);
 
@@ -1002,13 +1459,176 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
-  it('streams a tool call through its stages, input, output and progress', async () => {
+  it('drops partial live items immediately on llm.retry and reuses the logical step id across attempts', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+
+    streamPart(h, { type: 'text', text: 'Affected: eu-west ' }, { block: 0 });
+    streamPart(h, { type: 'function', id: 'call-retry', name: 'Bash', arguments: '{"command":', _streamIndex: 0 });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' });
+
+    retryAttempt(h, { reason: 'backoff' });
+
+    expect(frameSummary(h.events)).toEqual([
+      'item.started:s1:0',
+      'item.started:call-retry',
+      'item.delta:call-retry:input_text:"ls"}',
+      'item.removed:s1:0',
+      'item.removed:call-retry',
+    ]);
+
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: 'ignored-after-retry' });
+    await flushed();
+    expect(frameSummary(h.events.slice(5))).toEqual([
+      { type: 'turn.updated', step: undefined, retry: 1 },
+    ]);
+
+    beginAttempt(h);
+    streamPart(h, { type: 'text', text: 'Affected regions are eu-west and us-east.' }, { block: 0 });
+    await h.dispatcher.dispatch(loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's1', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }));
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'end_turn' }));
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
+    await flushed();
+
+    expect(frameSummary(h.events.slice(6))).toEqual([
+      { type: 'turn.updated', step: undefined, retry: undefined },
+      'item.started:s1:0',
+      'item.ended:s1:0',
+      { type: 'turn.updated', step: { index: 1, outcome: 'completed' }, retry: undefined },
+      'turn.ended',
+    ]);
+    const page = (await h.feed.page(undefined, 20)).turns;
+    expect(page[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
+    expect(page[0]?.retry).toBeUndefined();
+
+    const replayed = feedHarness([
+      prompt(0, 'p1').serialize(),
+      userPrompt('p1', 'run it').serialize(),
+      loopEvent({ type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }).serialize(),
+      loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'error' }).serialize(),
+      loopEvent({ type: 'step.begin', uuid: 's2', turnId: '0', step: 1 }).serialize(),
+      loopEvent({ type: 'content.part', turnId: '0', step: 1, stepUuid: 's2', block: 0, part: { type: 'text', text: 'Affected regions are eu-west and us-east.' } }).serialize(),
+      loopEvent({ type: 'step.end', uuid: 's2', turnId: '0', step: 1, finishReason: 'end_turn' }).serialize(),
+      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+    ]);
+    await replayed.dispatcher.restore();
+    await replayed.feed.ready;
+    expect(replayed.events).toEqual([]);
+    const [replayedTurn] = (await replayed.feed.page(undefined, 20)).turns;
+    expect(replayedTurn).toMatchObject({ status: 'ended', outcome: 'completed' });
+    expect(replayedTurn?.retry).toBeUndefined();
+    expect(replayedTurn?.items.map((item) => item.item_id)).toEqual(['p1', 's2:0']);
+    expect(replayedTurn?.items.map((item) => 'text' in item ? item.text : '')).toEqual(['run it', 'Affected regions are eu-west and us-east.']);
+    expect(replayedTurn?.steps.map((step) => [step.index, step.outcome, step.finish_reason])).toEqual([[1, 'completed', 'end_turn']]);
+    replayed.dispatcher.dispose();
+    h.dispatcher.dispose();
+  });
+
+  it('resets partial live items on a recovery retry without emitting a backoff retry frame', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+
+    streamPart(h, { type: 'text', text: 'partial before recovery' }, { block: 0 });
+    retryAttempt(h, { reason: 'recovery' });
+    await flushed();
+
+    expect(frameSummary(h.events)).toEqual([
+      'item.started:s1:0',
+      'item.removed:s1:0',
+    ]);
+
+    beginAttempt(h);
+    streamPart(h, { type: 'text', text: 'recovered' }, { block: 0 });
+    await flushed();
+
+    expect(frameSummary(h.events.slice(2))).toEqual(['item.started:s1:0']);
+    expect((await h.feed.page(undefined, 20)).turns[0]?.items.map((item) => item.item_id)).toEqual(['p1', 's1:0']);
+    h.dispatcher.dispose();
+  });
+
+  it('scopes streamed tool call index mappings to their step and clears them on step and turn boundaries', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+
+    streamPart(h, { type: 'tool_call_part', index: 7, argumentsPart: 'orphan' });
+    streamPart(h, { type: 'function', id: 'call-a', name: 'Bash', arguments: null, _streamIndex: 0 });
+    streamPart(h, { type: 'function', id: 'call-b', name: 'Read', arguments: '{"path":', _streamIndex: 1 });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '{"command":"ls"}' });
+    streamPart(h, { type: 'tool_call_part', index: 1, argumentsPart: '"a.ts"}' });
+
+    expect(frameSummary(h.events)).toEqual([
+      'item.started:call-a',
+      'item.started:call-b',
+      'item.delta:call-a:input_text:{"command":"ls"}',
+      'item.delta:call-b:input_text:"a.ts"}',
+    ]);
+
+    emitCore(h, { type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'continue' } });
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.end', uuid: 's1', turnId: '0', step: 1, finishReason: 'tool_use' }));
+    emitCore(h, { type: 'step.started', turnId: 0, step: 2, stepId: 's2' });
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.begin', uuid: 's2', turnId: '0', step: 2 }));
+    await flushed();
+    h.events.length = 0;
+
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: 'stale-step' }, { step: 2 });
+    expect(h.events).toEqual([]);
+
+    streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
+    emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+    await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
+    await flushed();
+
+    await h.dispatcher.dispatch(prompt(1, 'p2'));
+    await h.dispatcher.dispatch(userPrompt('p2', 'next turn'));
+    emitCore(h, { type: 'step.started', turnId: 1, step: 1, stepId: 's3' });
+    await h.dispatcher.dispatch(loopEvent({ type: 'step.begin', uuid: 's3', turnId: '1', step: 1 }));
+    await flushed();
+    h.events.length = 0;
+
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: 'stale-turn' }, { turnId: 1, step: 1 });
+    expect(h.events).toEqual([]);
+    h.dispatcher.dispose();
+  });
+
+  it('announces the task a running tool call starts', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    await h.dispatcher.dispatch(loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'call-1', name: 'Bash', args: { command: 'npm test' }, turnId: '0', step: 1 }));
+    await flushed();
+    const info = { kind: 'process', taskId: 'bash-p81', parentToolCallId: 'call-1' } as unknown as AgentTaskInfo;
+    await h.dispatcher.dispatch(new TaskStarted({ agentId: 'main', info }));
+    await flushed();
+
+    expect(h.events.at(-1)).toMatchObject({ type: 'item.updated', item_id: 'call-1', set: { task_id: 'bash-p81' } });
+  });
+
+  it('delivers the pending OAuth URL both live and on reconnect without retaining it on completion', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    const display = { kind: 'generic', summary: 'Authenticate example', detail: { kind: 'mcp_oauth', serverName: 'example' } } as const;
+    await h.dispatcher.dispatch(loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'call-1', name: 'mcp__example__authenticate', args: {}, display, turnId: '0', step: 1 }));
+    await flushed();
+    const request = { waitId: 'wait-1', serverName: 'example', authorizationUrl: 'https://auth.example.test/authorize?state=test', expiresAt: Date.now() + 60_000 };
+    const fields = { 'mcp.oauth.authorization_url': request };
+    await h.dispatcher.dispatch(updated(fields));
+    await h.dispatcher.dispatch(updated({ ...fields, status: 'Waiting for callback' }));
+    expect(h.events).toContainEqual(expect.objectContaining({ type: 'item.updated', item_id: 'call-1', set: { fields } }));
+    expect((await h.feed.page(undefined, 20)).turns[0]?.items[1]).toMatchObject({ status: 'running', display, fields });
+    await h.dispatcher.dispatch(loopEvent({ type: 'tool.result', toolCallId: 'call-1', result: { output: 'Connected' } }));
+    await flushed();
+    const ended = (await h.feed.page(undefined, 20)).turns[0]?.items[1];
+    expect(ended).toMatchObject({ status: 'ended', display });
+    expect(JSON.stringify(ended)).not.toContain(request.authorizationUrl);
+    h.dispatcher.dispose();
+  });
+
+  it('streams a tool call through its stages, input, output and fields', async () => {
     const h = feedHarness([]);
     await runningTurn(h);
 
     const display = { kind: 'command', command: 'ls' } as const;
-    await h.dispatcher.dispatch(new ToolCallDelta({ agentId: 'main', turnId: 0, toolCallId: 'call-1', name: 'Bash', argumentsPart: '{"command":' }));
-    await h.dispatcher.dispatch(new ToolCallDelta({ agentId: 'main', turnId: 0, toolCallId: 'call-1', argumentsPart: '"ls"}' }));
+    streamPart(h, { type: 'function', id: 'call-1', name: 'Bash', arguments: '{"command":', _streamIndex: 0 });
+    streamPart(h, { type: 'tool_call_part', index: 0, argumentsPart: '"ls"}' });
     await h.dispatcher.dispatch(new InteractionRequestEvent({
       agentId: 'main',
       id: 'i1',
@@ -1021,15 +1641,13 @@ describe('conversation feed', () => {
     await flushed();
     await h.dispatcher.dispatch(loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'call-1', name: 'Bash', args: { command: 'ls' }, display, turnId: '0', step: 1 }));
     await flushed();
-    await h.dispatcher.dispatch(progress({ kind: 'stdout', text: 'a\n' }));
-    await h.dispatcher.dispatch(progress({ kind: 'stderr', text: 'b\n' }));
-    await h.dispatcher.dispatch(progress({ kind: 'stdout', text: 'fresh', replace: true }));
-    await h.dispatcher.dispatch(progress({ kind: 'progress', percent: 40, text: 'copying' }));
-    await h.dispatcher.dispatch(progress({ kind: 'status', text: 'verifying' }));
-    await h.dispatcher.dispatch(progress({ kind: 'custom', customKind: 'example.kind', customData: { url: 'https://example.com/auth' } }));
+    await h.dispatcher.dispatch(updated({}, { offset: 0, text: 'a\n' }));
+    await h.dispatcher.dispatch(updated({}, { offset: 0, text: 'a\n' }));
+    await h.dispatcher.dispatch(updated({}, { offset: 2, text: 'b\n' }));
+    await h.dispatcher.dispatch(updated({ progress: { percent: 40, text: 'copying' } }));
+    await h.dispatcher.dispatch(updated({ progress: { percent: 40, text: 'copying' }, status: 'verifying' }));
+    await h.dispatcher.dispatch(updated({ progress: { percent: 40, text: 'copying' }, status: 'verifying', 'example.kind': { url: 'https://example.com/auth' } }));
     const midway = (await h.feed.page(undefined, 20)).turns[0]?.items[1];
-    await h.dispatcher.dispatch(loopEvent({ type: 'tool.result', toolCallId: 'call-1', result: { output: 'done' } }));
-    await flushed();
 
     const tool = { turn_id: expect.any(String), item_id: 'call-1' };
     expect(h.events).toMatchObject([
@@ -1038,20 +1656,43 @@ describe('conversation feed', () => {
       { type: 'item.updated', ...tool, set: { stage: 'awaiting_approval', interaction_id: 'i1', display } },
       { type: 'item.updated', ...tool, set: { stage: 'executing' } },
       { type: 'item.updated', ...tool, set: { input: { command: 'ls' } } },
+      { type: 'item.updated', ...tool, set: { fields: {} } },
       { type: 'item.delta', ...tool, field: 'output', delta: 'a\n' },
       { type: 'item.delta', ...tool, field: 'output', delta: 'b\n' },
-      { type: 'item.updated', ...tool, set: { output: 'fresh' } },
-      { type: 'item.updated', ...tool, set: { progress: { percent: 40, status: 'copying' } } },
-      { type: 'item.updated', ...tool, set: { progress: { percent: 40, status: 'verifying' } } },
-      { type: 'item.updated', ...tool, set: { progress: { percent: 40, status: 'verifying', custom_kind: 'example.kind', custom_data: { url: 'https://example.com/auth' } } } },
-      { type: 'item.ended', turn_id: expect.any(String), item: { item_id: 'call-1', status: 'ended', outcome: 'completed', output: 'done', interaction_id: 'i1' } },
+      { type: 'item.updated', ...tool, set: { fields: { progress: { percent: 40, text: 'copying' } } } },
+      { type: 'item.updated', ...tool, set: { fields: { progress: { percent: 40, text: 'copying' }, status: 'verifying' } } },
+      { type: 'item.updated', ...tool, set: { fields: { progress: { percent: 40, text: 'copying' }, status: 'verifying', 'example.kind': { url: 'https://example.com/auth' } } } },
     ]);
     expect(Object.keys((h.events[3] as { set: object }).set)).toEqual(['stage']);
     expect(Object.keys((h.events[4] as { set: object }).set)).toEqual(['input']);
-    expect(midway).toMatchObject({ stage: 'executing', output: 'fresh', progress: { status: 'verifying', custom_kind: 'example.kind' } });
+    expect(midway).toMatchObject({
+      stage: 'executing',
+      output: 'a\nb\n',
+      fields: { status: 'verifying', 'example.kind': { url: 'https://example.com/auth' } },
+    });
+
+    await h.dispatcher.dispatch(loopEvent({ type: 'tool.result', toolCallId: 'call-1', result: { output: 'done' } }));
+    await flushed();
     const ended = (h.events.at(-1) as { item: ConversationItem }).item;
+    expect(ended).toMatchObject({ type: 'tool_call', status: 'ended', outcome: 'completed', output: 'done', interaction_id: 'i1' });
     expect(ended).not.toHaveProperty('stage', expect.anything());
-    expect(ended).not.toHaveProperty('progress', expect.anything());
+    expect(ended).not.toHaveProperty('fields', expect.anything());
+
+    const replayed = feedHarness([
+      prompt(0, 'p1').serialize(),
+      userPrompt('p1', 'run it').serialize(),
+      loopEvent({ type: 'step.begin', uuid: 's1', turnId: '0', step: 1 }).serialize(),
+      loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'call-1', name: 'Bash', args: { command: 'ls' }, display, turnId: '0', step: 1 }).serialize(),
+      loopEvent({ type: 'tool.result', toolCallId: 'call-1', result: { output: 'done' } }).serialize(),
+      new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }).serialize(),
+    ]);
+    await replayed.dispatcher.restore();
+    await replayed.feed.ready;
+    const reloaded = (await replayed.feed.page(undefined, 20)).turns[0]?.items.find((item) => item.item_id === 'call-1');
+    expect(reloaded).toMatchObject({ status: 'ended', output: 'done' });
+    expect(reloaded).not.toHaveProperty('fields');
+    expect(replayed.events.filter((event) => event.type === 'item.delta' && event.field === 'output')).toEqual([]);
+    replayed.dispatcher.dispose();
     h.dispatcher.dispose();
   });
 
@@ -1076,5 +1717,97 @@ describe('conversation feed', () => {
     await huge.feed.ready;
     expect(await huge.feed.page(undefined, 10)).toMatchObject({ turns: [{ ordinal: 0 }], has_more: false });
     huge.dispatcher.dispose();
+  });
+
+  it('does not mark a failed notification-opened turn as a trailing rejected prompt', () => {
+    const state = fold([
+      turnPrompt(0, 'notif-p1', { kind: 'background_task', taskId: 'bg-1' }),
+      userMessage('notif-p1', notificationXml('bg-1'), { kind: 'background_task', taskId: 'bg-1' }),
+      turnEnded(0, 'failed'),
+      record('prompt.completed', { promptId: 'notif-p1', reason: 'failed' }),
+    ]);
+    expect(state.trailingRejectedPrompt).toBe(false);
+    expect(state.turns[0]).toMatchObject({ status: 'ended', outcome: 'failed' });
+
+    const rejected = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'failed'),
+      record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
+    ]);
+    expect(rejected.trailingRejectedPrompt).toBe(true);
+  });
+
+  it('keeps a failed continuation turn continuable while rejecting subsequent failed submissions', () => {
+    const continuedFailed = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'cancelled'),
+      record('turn.prompt', {
+        turnId: 1,
+        promptId: undefined,
+        origin: { kind: 'injection', variant: 'turn_continue', ownerPromptId: 'p1' },
+        input: [],
+        trigger: 'continue',
+      }),
+      loop({ type: 'step.begin', uuid: 'step-c1', turnId: '1', step: 1 }),
+      turnEnded(1, 'failed'),
+      record('prompt.completed', { promptId: 'generated-waiter-1', reason: 'failed' }),
+    ]);
+    expect(continuedFailed.trailingRejectedPrompt).toBe(false);
+    expect(continuedFailed.turns.at(-1)).toMatchObject({ status: 'ended', outcome: 'failed' });
+
+    const subsequentGateFailure = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'cancelled'),
+      record('turn.prompt', {
+        turnId: 1,
+        promptId: undefined,
+        origin: { kind: 'injection', variant: 'turn_continue', ownerPromptId: 'p1' },
+        input: [],
+        trigger: 'continue',
+      }),
+      loop({ type: 'step.begin', uuid: 'step-c1', turnId: '1', step: 1 }),
+      turnEnded(1, 'failed'),
+      record('prompt.completed', { promptId: 'generated-waiter-1', reason: 'failed' }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+    expect(subsequentGateFailure.trailingRejectedPrompt).toBe(true);
+
+    const crashedContinuation = settleOrphanTurns(
+      fold([
+        turnPrompt(0, 'p1'),
+        userMessage('p1', 'work'),
+        turnEnded(0, 'cancelled'),
+        record('turn.prompt', {
+          turnId: 1,
+          promptId: undefined,
+          origin: { kind: 'injection', variant: 'turn_continue', ownerPromptId: 'p1' },
+          input: [],
+          trigger: 'continue',
+        }),
+        loop({ type: 'step.begin', uuid: 'step-c1', turnId: '1', step: 1 }),
+      ]),
+    );
+    applyConversationRecord(crashedContinuation, record('prompt.completed', { promptId: 'p2', reason: 'failed' }));
+    expect(crashedContinuation.trailingRejectedPrompt).toBe(true);
+
+    const cancelledContinuationThenGateFailure = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'cancelled'),
+      record('turn.prompt', {
+        turnId: 1,
+        promptId: undefined,
+        origin: { kind: 'injection', variant: 'turn_continue', ownerPromptId: 'p1' },
+        input: [],
+        trigger: 'continue',
+      }),
+      loop({ type: 'step.begin', uuid: 'step-c1', turnId: '1', step: 1 }),
+      turnEnded(1, 'cancelled'),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+    expect(cancelledContinuationThenGateFailure.trailingRejectedPrompt).toBe(true);
   });
 });

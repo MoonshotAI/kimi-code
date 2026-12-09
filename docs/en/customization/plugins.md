@@ -11,11 +11,14 @@ Run `/plugins` in the TUI to open the plugin manager. It is a single panel with 
 - **Curated**: Third-party plugins from Kimi partners in the default marketplace
 - **Custom**: Install from a URL
 
+The panel keeps its dimensions while you scroll or switch tabs. Use `↑` / `↓` to move through long catalogs one plugin at a time. Marketplace entries show up to three lines of description and omit the ID, category, and keyword metadata row.
+
 Common keys:
 
 | Key | Action |
 | --- | --- |
 | `Tab` / `Shift-Tab` | Switch between the Installed / Official / Curated / Custom tabs |
+| `↑` / `↓` | Move through the list |
 | `Space` | Enable or disable the selected installed plugin (Installed tab) |
 | `D` | Remove the selected installed plugin (Installed tab) |
 | `M` | Manage MCP servers for the selected plugin (Installed tab) |
@@ -172,7 +175,7 @@ Look up national (GB), industry, local, and association standards by number or t
 
 ### Kimi Browser Extension <Badge type="tip" text="v2.0.11" />
 
-Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.com/en/products/kimi-browser-extension) for a product overview.
+Kimi Browser Extension lets AI drive your browser directly: not an emulator, not a crawler, but the browser you use every day, with your login sessions and cookies. AI can open pages, read content, click buttons, fill in forms, and take screenshots just like you do, taking repetitive web operations off your hands. See the [Kimi Browser Extension site](https://www.kimi.ai/products/kimi-browser-extension) for a product overview.
 
 #### Install the browser extension
 
@@ -503,6 +506,8 @@ Plugins have a limited loading scope. The following operations do not occur duri
 - All paths must remain within the plugin root directory after symbolic link resolution
 - MCP servers of enabled plugins start after `/reload` or in new sessions and can be disabled at any time from `/plugins`
 - Broken manifests or unsafe paths appear in `/plugins info <id>` diagnostics and do not affect other sessions
+
+IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins-plugins).
 
 ## Next steps
 
