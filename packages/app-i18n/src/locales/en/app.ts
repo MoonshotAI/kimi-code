@@ -38,4 +38,6 @@ export default {
   updateRestartMessageRemoteControl: 'Remote Control is running and will be interrupted by the restart',
   updateRestartContinueSessions: 'Continue these sessions after restart',
   updateRestartConfirm: 'Restart & Update',
+  restartConfirmTitle: 'Restart Kimi Code?',
+  restartConfirmConfirm: 'Restart',
 } as const;

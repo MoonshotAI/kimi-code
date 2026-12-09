@@ -1,6 +1,11 @@
 import type { ConfirmCheckbox, ConfirmCheckboxResult, ConfirmOptions } from '@moonshot-ai/app-client/composables';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { updateRestartMessage, type QuitBlockReason, type QuitConfirmDetails } from '../../shared/quit-confirm';
+import {
+  isRestartConfirmPurpose,
+  updateRestartMessage,
+  type QuitBlockReason,
+  type QuitConfirmDetails,
+} from '../../shared/quit-confirm';
 
 type QuitConfirmChoice = 'quit' | 'cancel' | 'unavailable';
 
@@ -57,12 +62,13 @@ export function createQuitConfirmHandler(options: {
     return { confirmed, checked: false };
   }
 
-  async function askUpdateRestart(
+  async function askRestart(
+    purpose: 'update' | 'restart',
     reasons: QuitBlockReason[],
     sessionTitles: readonly string[],
   ): Promise<ConfirmCheckboxResult> {
     const dialog: ConfirmOptions = {
-      title: t('app.updateRestartTitle'),
+      title: t(purpose === 'update' ? 'app.updateRestartTitle' : 'app.restartConfirmTitle'),
       message: updateRestartMessage(
         {
           busy: t('app.updateRestartMessage'),
@@ -73,7 +79,7 @@ export function createQuitConfirmHandler(options: {
         reasons,
         sessionTitles,
       ),
-      confirmLabel: t('app.updateRestartConfirm'),
+      confirmLabel: t(purpose === 'update' ? 'app.updateRestartConfirm' : 'app.restartConfirmConfirm'),
       cancelLabel: t('app.quitConfirmCancel'),
       variant: 'primary',
       initialFocus: 'cancel',
@@ -95,10 +101,9 @@ export function createQuitConfirmHandler(options: {
       }
       activeRequestId = requestId;
       try {
-        const answer =
-          details.purpose === 'update'
-            ? await askUpdateRestart(reasons, details.sessionTitles)
-            : await askQuit(reasons);
+        const answer = isRestartConfirmPurpose(details.purpose)
+          ? await askRestart(details.purpose === 'update' ? 'update' : 'restart', reasons, details.sessionTitles)
+          : await askQuit(reasons);
         if (activeRequestId === requestId) {
           options.respond(answer.confirmed ? 'quit' : 'cancel', requestId, answer.confirmed && answer.checked);
         }

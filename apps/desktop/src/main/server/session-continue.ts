@@ -3,17 +3,39 @@ import { app } from 'electron';
 import { log } from '../diagnostics/log';
 import { trySendDesktopEvent } from '../diagnostics/track';
 import { savePendingSessionContinue, takePendingSessionContinue } from '../app/ui-state';
+import { getPrPreviewRuntimeContext } from '../release/pr-preview-runtime';
 
 const SESSION_CONTINUE_TTL_MS = 10 * 60 * 1_000;
 const BUSY_SESSIONS_PAGE_SIZE = 100;
 const BUSY_SESSIONS_PAGE_LIMIT = 10;
 const CONTINUE_TIMEOUT_MS = 15_000;
 const SESSION_TITLE_MAX_LENGTH = 60;
+const PR_PREVIEW_HOST_SUFFIX = '+pr:host';
+
+export type SessionContinueReason = 'update' | 'pr-preview';
 
 export interface BusySession {
   readonly id: string;
   readonly title: string;
   readonly turnRunning: boolean;
+}
+
+function currentRuntimeId(): string {
+  const version = app.getVersion();
+  const prCommitSha = getPrPreviewRuntimeContext()?.active.commitSha;
+  return prCommitSha === undefined ? version : `${version}+pr:${prCommitSha}`;
+}
+
+function sessionContinueFromVersion(reason: SessionContinueReason): string {
+  const runtimeId = currentRuntimeId();
+  if (reason === 'pr-preview' && getPrPreviewRuntimeContext() === null) {
+    return `${runtimeId}${PR_PREVIEW_HOST_SUFFIX}`;
+  }
+  return runtimeId;
+}
+
+function sameRuntime(fromVersion: string, currentId: string): boolean {
+  return fromVersion === currentId || fromVersion === `${currentId}${PR_PREVIEW_HOST_SUFFIX}`;
 }
 
 export async function listBusySessions(
@@ -35,13 +57,21 @@ export async function listBusySessions(
   return sessions;
 }
 
-export function prepareSessionContinue(sessionIds: readonly string[]): void {
+export function prepareSessionContinue(
+  sessionIds: readonly string[],
+  reason: SessionContinueReason = 'update',
+): void {
   if (sessionIds.length === 0) {
     savePendingSessionContinue(undefined);
     return;
   }
-  savePendingSessionContinue({ sessionIds: [...sessionIds], armedAt: Date.now(), fromVersion: app.getVersion() });
-  log.info(`[kimi-desktop] ${sessionIds.length} running sessions will continue after the update restart`);
+  savePendingSessionContinue({
+    sessionIds: [...sessionIds],
+    armedAt: Date.now(),
+    fromVersion: sessionContinueFromVersion(reason),
+  });
+  const restartKind = reason === 'pr-preview' ? 'PR preview' : 'update';
+  log.info(`[kimi-desktop] ${sessionIds.length} running sessions will continue after the ${restartKind} restart`);
   trySendDesktopEvent('update_session_continue', { outcome: 'armed', session_count: sessionIds.length });
 }
 
@@ -53,7 +83,7 @@ export async function continueSessionsAfterRestart(
   const pending = takePendingSessionContinue();
   if (pending === undefined || pending.sessionIds.length === 0) return;
   const sessionCount = pending.sessionIds.length;
-  if (pending.fromVersion === app.getVersion()) {
+  if (sameRuntime(pending.fromVersion, currentRuntimeId())) {
     log.info(`[kimi-desktop] skipped continuing ${sessionCount} sessions: the update was not applied`);
     trySendDesktopEvent('update_session_continue', { outcome: 'not_updated', session_count: sessionCount });
     return;

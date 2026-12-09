@@ -17,12 +17,14 @@ import {
   getPrPreviewState,
   startPrPreview,
 } from '../../release/pr-preview';
-import { shouldBlockQuit } from '../../app/quit-confirm';
+import { confirmRestart, shouldBlockQuit } from '../../app/quit-confirm';
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { getRemoteControlRestoreState, setRemoteControlPreviousEnabled, setRemoteControlRestoreEnabled } from '../../app/ui-state';
 import { stableSettingsPrecheck, stableUserDataDir, writeImportMarker } from '../../release/stable-settings-import';
 import { log } from '../../diagnostics/log';
 import { scheduleDesktopRelaunch } from '../../app/relaunch';
+import { closeServerHandle } from '../../server/connect';
+import { prepareSessionContinue } from '../../server/session-continue';
 import {
   areRuntimeEnvironmentOverridesEqual,
   getRuntimeEnvironmentState,
@@ -125,6 +127,11 @@ export function registerReleaseIpc(): void {
     }
     return getPrPreviewState();
   });
+  const prPreviewRestartDeps = () => ({
+    confirmRestart: () => confirmRestart(getMainWindow(), { interceptWindowClose: false }),
+    prepareSessionContinue: (sessionIds: readonly string[]) => prepareSessionContinue(sessionIds, 'pr-preview'),
+    beforeRestart: closeServerHandle,
+  });
   ipcMain.handle(IPC.prPreviewStart, (event, input: unknown) => {
     if (!prPreviewAllowed(event)) return { status: 'unavailable' as const };
     if (typeof input !== 'string') {
@@ -136,7 +143,7 @@ export function registerReleaseIpc(): void {
     }
     return startPrPreview(input, {
       onProgress: (progress) => sendToRenderer(IPC.prPreviewProgress, progress),
-      shouldBlockRelaunch: () => shouldBlockQuit(getMainWindow(), { interceptWindowClose: false }),
+      ...prPreviewRestartDeps(),
     });
   });
   ipcMain.handle(IPC.prPreviewCancel, (event) => {
@@ -145,9 +152,7 @@ export function registerReleaseIpc(): void {
   });
   ipcMain.handle(IPC.prPreviewExit, (event) => {
     if (!prPreviewAllowed(event)) return { status: 'unavailable' as const };
-    return exitPrPreview({
-      shouldBlockRelaunch: () => shouldBlockQuit(getMainWindow(), { interceptWindowClose: false }),
-    });
+    return exitPrPreview(prPreviewRestartDeps());
   });
   ipcMain.handle(IPC.prPreviewDismissRollback, (event) => {
     if (!prPreviewAllowed(event)) return;

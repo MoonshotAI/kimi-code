@@ -13,8 +13,9 @@ import {
   type PrPreviewState,
 } from '../../shared/pr-preview';
 import { log } from '../diagnostics/log';
-import { scheduleDesktopRelaunch } from '../app/relaunch';
+import { runBeforeRestart, scheduleDesktopRelaunch } from '../app/relaunch';
 import { isCanaryChannelEnabled } from './release-channel';
+import type { RestartDecision } from './updater';
 import { extractNpmTarballToDirectory } from './pr-preview-tgz';
 import { getEffectiveHostCompat, getPrPreviewRuntimeContext } from './pr-preview-runtime';
 import {
@@ -50,7 +51,9 @@ export interface PrPreviewServiceDeps {
   platform?: NodeJS.Platform;
   arch?: string;
   onProgress?: (progress: PrPreviewProgress) => void;
-  shouldBlockRelaunch?: () => Promise<boolean>;
+  confirmRestart?: () => Promise<RestartDecision>;
+  prepareSessionContinue?: (sessionIds: readonly string[]) => void;
+  beforeRestart?: () => Promise<void>;
   triggerRelaunch?: () => void;
 }
 
@@ -275,6 +278,33 @@ async function downloadTarballBuffer(
   return { ok: true, buffer: Buffer.concat(chunks, downloadedBytes) };
 }
 
+async function confirmPrPreviewRelaunch(deps: PrPreviewServiceDeps): Promise<RestartDecision> {
+  if (deps.confirmRestart === undefined) return { proceed: true, continueSessionIds: [] };
+  try {
+    return await deps.confirmRestart();
+  } catch (error) {
+    log.warn(
+      `[kimi-desktop] PR preview restart confirmation skipped: check failed (${error instanceof Error ? error.message : String(error)})`,
+    );
+    return { proceed: true, continueSessionIds: [] };
+  }
+}
+
+async function finalizePrPreviewRelaunch(
+  deps: PrPreviewServiceDeps,
+  continueSessionIds: readonly string[],
+): Promise<void> {
+  try {
+    deps.prepareSessionContinue?.(continueSessionIds);
+  } catch (error) {
+    log.warn(
+      `[kimi-desktop] sessions will not continue after the PR preview restart (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+  await runBeforeRestart(deps.beforeRestart, 'PR preview pre-restart');
+  (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
+}
+
 export async function startPrPreview(
   rawInput: string,
   deps: PrPreviewServiceDeps = {},
@@ -425,7 +455,8 @@ export async function startPrPreview(
       };
     }
 
-    if (deps.shouldBlockRelaunch !== undefined && (await deps.shouldBlockRelaunch())) {
+    const decision = await confirmPrPreviewRelaunch(deps);
+    if (!decision.proceed) {
       return { status: 'cancelled' };
     }
 
@@ -451,7 +482,7 @@ export async function startPrPreview(
 
     pruneCachedBundlesSync(userDataDir, new Set([activeInfo.commitSha]));
     emitProgress?.({ pr, phase: 'ready' });
-    (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
+    await finalizePrPreviewRelaunch(deps, decision.continueSessionIds);
     return { status: 'relaunching', info: activeInfo };
   } catch (error) {
     if (controller.signal.aborted) {
@@ -481,7 +512,8 @@ export async function exitPrPreview(deps: PrPreviewServiceDeps = {}): Promise<Pr
   if (runtime === null && persisted.active === null) {
     return { status: 'noop' };
   }
-  if (deps.shouldBlockRelaunch !== undefined && (await deps.shouldBlockRelaunch())) {
+  const decision = await confirmPrPreviewRelaunch(deps);
+  if (!decision.proceed) {
     return { status: 'cancelled' };
   }
   try {
@@ -494,6 +526,6 @@ export async function exitPrPreview(deps: PrPreviewServiceDeps = {}): Promise<Pr
   } catch (error) {
     return { status: 'error', error: error instanceof Error ? error.message : String(error) };
   }
-  (deps.triggerRelaunch ?? scheduleDesktopRelaunch)();
+  await finalizePrPreviewRelaunch(deps, decision.continueSessionIds);
   return { status: 'relaunching' };
 }

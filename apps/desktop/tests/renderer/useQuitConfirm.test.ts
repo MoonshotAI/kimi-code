@@ -231,6 +231,21 @@ describe('createQuitConfirmHandler', () => {
       );
       expect(respond).toHaveBeenCalledWith('quit', 8, false);
     });
+
+    it('uses generic restart title and button for non-update restarts', async () => {
+      const { handler, confirmWithCheckbox, respond } = makeHandler();
+      await handler.prompt(9, ['busy'], { purpose: 'restart', sessionTitles: ['Fix login bug'] });
+      expect(confirmWithCheckbox).toHaveBeenCalledWith({
+        title: 'app.restartConfirmTitle',
+        message: 'app.updateRestartMessageSessions\n• Fix login bug',
+        confirmLabel: 'app.restartConfirmConfirm',
+        cancelLabel: 'app.quitConfirmCancel',
+        variant: 'primary',
+        initialFocus: 'cancel',
+        checkbox: { label: 'app.updateRestartContinueSessions', checked: true },
+      });
+      expect(respond).toHaveBeenCalledWith('quit', 9, true);
+    });
   });
 });
 

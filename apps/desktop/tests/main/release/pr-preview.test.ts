@@ -471,14 +471,96 @@ describe('startPrPreview, exitPrPreview, and cache GC', () => {
       return new Response(JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/a', repo: { full_name: 'MoonshotAI/kimi-code' } } }), { status: 200 });
     };
 
-    expect(await startPrPreview('5970', { ...baseDeps(), fetchImpl: fetchOnlyGithub, shouldBlockRelaunch: async () => true })).toEqual({ status: 'cancelled' });
+    const cancelledPrepare = vi.fn();
+    const cancelledBeforeRestart = vi.fn(async () => undefined);
+    expect(
+      await startPrPreview('5970', {
+        ...baseDeps(),
+        fetchImpl: fetchOnlyGithub,
+        confirmRestart: async () => ({ proceed: false, continueSessionIds: ['s1'] }),
+        prepareSessionContinue: cancelledPrepare,
+        beforeRestart: cancelledBeforeRestart,
+      }),
+    ).toEqual({ status: 'cancelled' });
     expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+    expect(cancelledPrepare).not.toHaveBeenCalled();
+    expect(cancelledBeforeRestart).not.toHaveBeenCalled();
 
-    const relaunchSpy = vi.fn();
-    expect(await startPrPreview('5970', { ...baseDeps(), fetchImpl: fetchOnlyGithub, triggerRelaunch: relaunchSpy })).toMatchObject({ status: 'relaunching' });
+    const order: string[] = [];
+    const prepareSpy = vi.fn((ids: readonly string[]) => {
+      expect(readPersistedPrPreviewState(tempRoot).active?.commitSha).toBe(SHA_A);
+      order.push(`prepare:${ids.join(',')}`);
+    });
+    const beforeRestartSpy = vi.fn(async () => {
+      order.push('beforeRestart');
+    });
+    const relaunchSpy = vi.fn(() => {
+      order.push('relaunch');
+    });
+    expect(
+      await startPrPreview('5970', {
+        ...baseDeps(),
+        fetchImpl: fetchOnlyGithub,
+        confirmRestart: async () => ({ proceed: true, continueSessionIds: ['s1', 's2'] }),
+        prepareSessionContinue: prepareSpy,
+        beforeRestart: beforeRestartSpy,
+        triggerRelaunch: relaunchSpy,
+      }),
+    ).toMatchObject({ status: 'relaunching' });
+    expect(order).toEqual(['prepare:s1,s2', 'beforeRestart', 'relaunch']);
     expect(getPrPreviewState(baseDeps()).active?.pr).toBe(5970);
     expect(pruneCachedBundlesSync(tempRoot, new Set([SHA_A]), 1).removedCount).toBe(1);
-    expect(await exitPrPreview({ ...baseDeps(), triggerRelaunch: relaunchSpy })).toEqual({ status: 'relaunching' });
+
+    const exitCancelledPrepare = vi.fn();
+    expect(
+      await exitPrPreview({
+        ...baseDeps(),
+        confirmRestart: async () => ({ proceed: false, continueSessionIds: ['s1'] }),
+        prepareSessionContinue: exitCancelledPrepare,
+        triggerRelaunch: relaunchSpy,
+      }),
+    ).toEqual({ status: 'cancelled' });
+    expect(readPersistedPrPreviewState(tempRoot).active?.pr).toBe(5970);
+    expect(exitCancelledPrepare).not.toHaveBeenCalled();
+
+    order.length = 0;
+    const exitPrepareSpy = vi.fn((ids: readonly string[]) => {
+      expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+      order.push(`exit-prepare:${ids.join(',')}`);
+    });
+    expect(
+      await exitPrPreview({
+        ...baseDeps(),
+        confirmRestart: async () => ({ proceed: true, continueSessionIds: ['s3'] }),
+        prepareSessionContinue: exitPrepareSpy,
+        beforeRestart: beforeRestartSpy,
+        triggerRelaunch: relaunchSpy,
+      }),
+    ).toEqual({ status: 'relaunching' });
+    expect(order).toEqual(['exit-prepare:s3', 'beforeRestart', 'relaunch']);
     expect(readPersistedPrPreviewState(tempRoot).active).toBeNull();
+  });
+
+  it('still relaunches when prepareSessionContinue or beforeRestart fails', async () => {
+    writeBundleOnDisk(tempRoot, { pr: 5970, commitSha: SHA_A });
+    const relaunchSpy = vi.fn();
+    const res = await startPrPreview('5970', {
+      ...baseDeps(),
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({ number: 5970, head: { sha: SHA_A, ref: 'feat/a', repo: { full_name: 'MoonshotAI/kimi-code' } } }),
+          { status: 200 },
+        ),
+      confirmRestart: async () => ({ proceed: true, continueSessionIds: ['s1'] }),
+      prepareSessionContinue: () => {
+        throw new Error('disk full');
+      },
+      beforeRestart: async () => {
+        throw new Error('server stuck');
+      },
+      triggerRelaunch: relaunchSpy,
+    });
+    expect(res).toMatchObject({ status: 'relaunching' });
+    expect(relaunchSpy).toHaveBeenCalledOnce();
   });
 });

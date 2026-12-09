@@ -131,6 +131,9 @@ const mocks = vi.hoisted(() => ({
   browserOverlayActivate: vi.fn(),
   browserOverlayDismiss: vi.fn(),
   shouldBlockQuit: vi.fn(async () => false),
+  confirmRestart: vi.fn(async () => ({ proceed: true, continueSessionIds: [] as string[] })),
+  closeServerHandle: vi.fn(async () => undefined),
+  prepareSessionContinue: vi.fn(),
   resolveQuitConfirmResponse: vi.fn(),
   stableSettingsPrecheck: vi.fn(() => 'ok'),
   writeImportMarker: vi.fn(),
@@ -275,7 +278,13 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   dismissBrowserOverlay: mocks.browserOverlayDismiss,
   isBrowserOverlaySender: vi.fn((sender: unknown) => sender === mocks.overlaySender),
 }));
-vi.mock('../../../src/main/server/connect', () => ({ readServerToken: vi.fn() }));
+vi.mock('../../../src/main/server/connect', () => ({
+  readServerToken: vi.fn(),
+  closeServerHandle: mocks.closeServerHandle,
+}));
+vi.mock('../../../src/main/server/session-continue', () => ({
+  prepareSessionContinue: mocks.prepareSessionContinue,
+}));
 vi.mock('../../../src/main/system/open-in', () => ({
   listAvailableOpenInApps: mocks.listAvailableOpenInApps,
   openInApp: mocks.openInApp,
@@ -361,6 +370,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 vi.mock('../../../src/main/diagnostics/renderer-log', () => ({ createRendererLogWriter: vi.fn(() => vi.fn()) }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/app/quit-confirm', () => ({
+  confirmRestart: mocks.confirmRestart,
   resolveQuitConfirmResponse: mocks.resolveQuitConfirmResponse,
   setQuitConfirmLocale: vi.fn(),
   shouldBlockQuit: mocks.shouldBlockQuit,
@@ -377,9 +387,9 @@ const prPreviewMocks = vi.hoisted(() => ({
     active: null,
     lastRollback: null,
   })),
-  startPrPreview: vi.fn(async () => ({ status: 'cancelled' as const })),
+  startPrPreview: vi.fn(async (_input: unknown, _deps?: Record<string, unknown>) => ({ status: 'cancelled' as const })),
   cancelPrPreviewDownload: vi.fn(),
-  exitPrPreview: vi.fn(async () => ({ status: 'relaunching' as const })),
+  exitPrPreview: vi.fn(async (_deps?: Record<string, unknown>) => ({ status: 'relaunching' as const })),
   dismissPrPreviewRollbackNotice: vi.fn(),
 }));
 vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
@@ -1469,6 +1479,30 @@ describe('prPreview and runtimeEnvironment IPC sender guards', () => {
     expect(await handler(IPC.prPreviewStart)({ sender: mainWebContents }, 999)).toMatchObject({ status: 'error', code: 'invalid-pr' });
     await handler(IPC.prPreviewStart)({ sender: mainWebContents }, '5970');
     expect(prPreviewMocks.startPrPreview).toHaveBeenCalledOnce();
+    const startDeps = prPreviewMocks.startPrPreview.mock.calls[0]![1] as {
+      confirmRestart: () => Promise<unknown>;
+      prepareSessionContinue: (ids: readonly string[]) => void;
+      beforeRestart: () => Promise<void>;
+    };
+    await startDeps.confirmRestart();
+    expect(mocks.confirmRestart).toHaveBeenCalledWith(
+      expect.objectContaining({ webContents: mainWebContents }),
+      { interceptWindowClose: false },
+    );
+    startDeps.prepareSessionContinue(['s1']);
+    expect(mocks.prepareSessionContinue).toHaveBeenCalledWith(['s1'], 'pr-preview');
+    expect(startDeps.beforeRestart).toBe(mocks.closeServerHandle);
+
+    await handler(IPC.prPreviewExit)({ sender: mainWebContents });
+    expect(prPreviewMocks.exitPrPreview).toHaveBeenCalledOnce();
+    const exitDeps = prPreviewMocks.exitPrPreview.mock.calls[0]![0] as {
+      confirmRestart: () => Promise<unknown>;
+      prepareSessionContinue: (ids: readonly string[]) => void;
+      beforeRestart: () => Promise<void>;
+    };
+    exitDeps.prepareSessionContinue(['s2']);
+    expect(mocks.prepareSessionContinue).toHaveBeenLastCalledWith(['s2'], 'pr-preview');
+    expect(exitDeps.beforeRestart).toBe(mocks.closeServerHandle);
 
     expect(await handler(IPC.runtimeEnvironmentGetState)({ sender: {} })).toMatchObject({ available: false });
     expect(await handler(IPC.runtimeEnvironmentSave)({ sender: {} }, { enabled: false, rawJson: '{}' })).toEqual({ status: 'unavailable' });

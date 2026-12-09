@@ -22,6 +22,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: mocks.info, w
 vi.mock('../../../src/main/diagnostics/track', () => ({ trySendDesktopEvent: mocks.track }));
 
 import { loadUiState, savePendingSessionContinue } from '../../../src/main/app/ui-state';
+import { setPrPreviewRuntimeContext } from '../../../src/main/release/pr-preview-runtime';
 import {
   continueSessionsAfterRestart,
   listBusySessions,
@@ -59,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setPrPreviewRuntimeContext(undefined);
   vi.useRealTimers();
   rmSync(mocks.userData, { recursive: true, force: true });
 });
@@ -247,5 +249,93 @@ describe('continueSessionsAfterRestart', () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect(mocks.track).toHaveBeenCalledWith('update_session_continue', { outcome: 'expired', session_count: 1 });
     expect(loadUiState().pendingSessionContinue).toBeUndefined();
+  });
+
+  describe('PR preview runtime switches', () => {
+    const activatePreview = (commitSha: string): void => {
+      setPrPreviewRuntimeContext({
+        bootstrapped: true,
+        hostVersion: '1.5.0',
+        hostAppPath: '/app.asar',
+        hostResourcesPath: '/resources',
+        hostCompat: {
+          desktopVersion: '1.5.0',
+          electronVersion: '45.1.0',
+          electronMajor: 45,
+          nodePtyVersion: '1.1.0',
+          nativeSourceHash: 'native-hash',
+          windowsBashLockHash: 'win-hash',
+        },
+        bundleDir: `/bundles/${commitSha}`,
+        nativeDir: null,
+        active: {
+          pr: 5970,
+          commitSha,
+          shortSha: commitSha.slice(0, 7),
+          branch: 'feat/test',
+          builtAt: '2026-11-22T09:00:00Z',
+          activatedAt: '2026-11-22T09:30:00Z',
+          nativeIncluded: false,
+          nativeFallback: false,
+        },
+      });
+    };
+
+    it('continues sessions when switching from host to a PR preview bundle', async () => {
+      prepareSessionContinue(['s1'], 'pr-preview');
+      expect(loadUiState().pendingSessionContinue?.fromVersion).toBe('1.5.0+pr:host');
+
+      activatePreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+      const fetcher = vi.fn().mockResolvedValue(continued());
+      await continueSessionsAfterRestart(ORIGIN, 'secret', fetcher);
+
+      expect(requestedUrls(fetcher)).toEqual([`${ORIGIN}/api/v1/sessions/s1:continue`]);
+    });
+
+    it('skips continuing when a PR preview fails to boot and rolls back to host', async () => {
+      prepareSessionContinue(['s1'], 'pr-preview');
+      const fetcher = vi.fn();
+
+      await continueSessionsAfterRestart(ORIGIN, 'secret', fetcher);
+
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(mocks.track).toHaveBeenLastCalledWith('update_session_continue', {
+        outcome: 'not_updated',
+        session_count: 1,
+      });
+    });
+
+    it('continues sessions when switching between PR preview commits or exiting back to host', async () => {
+      activatePreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+      prepareSessionContinue(['s1'], 'pr-preview');
+      expect(loadUiState().pendingSessionContinue?.fromVersion).toBe(
+        '1.5.0+pr:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      );
+
+      activatePreview('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+      const switchFetcher = vi.fn().mockResolvedValue(continued());
+      await continueSessionsAfterRestart(ORIGIN, 'secret', switchFetcher);
+      expect(requestedUrls(switchFetcher)).toEqual([`${ORIGIN}/api/v1/sessions/s1:continue`]);
+
+      prepareSessionContinue(['s2'], 'pr-preview');
+      setPrPreviewRuntimeContext(undefined);
+      const exitFetcher = vi.fn().mockResolvedValue(continued());
+      await continueSessionsAfterRestart(ORIGIN, 'secret', exitFetcher);
+      expect(requestedUrls(exitFetcher)).toEqual([`${ORIGIN}/api/v1/sessions/s2:continue`]);
+    });
+
+    it('skips continuing when restarting into the same PR preview commit', async () => {
+      activatePreview('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+      prepareSessionContinue(['s1'], 'pr-preview');
+      const fetcher = vi.fn();
+
+      await continueSessionsAfterRestart(ORIGIN, 'secret', fetcher);
+
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(mocks.track).toHaveBeenLastCalledWith('update_session_continue', {
+        outcome: 'not_updated',
+        session_count: 1,
+      });
+    });
   });
 });

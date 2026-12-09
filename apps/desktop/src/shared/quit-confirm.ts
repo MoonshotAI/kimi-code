@@ -1,6 +1,10 @@
 export type QuitBlockReason = 'busy' | 'remote-control';
 
-export type QuitConfirmPurpose = 'quit' | 'update';
+export type QuitConfirmPurpose = 'quit' | 'update' | 'restart';
+
+export function isRestartConfirmPurpose(purpose: QuitConfirmPurpose): boolean {
+  return purpose === 'update' || purpose === 'restart';
+}
 
 export interface QuitConfirmDetails {
   readonly purpose: QuitConfirmPurpose;
@@ -20,7 +24,7 @@ export function asQuitConfirmDetails(value: unknown): QuitConfirmDetails {
   if (value === null || typeof value !== 'object') return { purpose: 'quit', sessionTitles: [] };
   const { purpose, sessionTitles } = value as { purpose?: unknown; sessionTitles?: unknown };
   return {
-    purpose: purpose === 'update' ? 'update' : 'quit',
+    purpose: purpose === 'update' || purpose === 'restart' ? purpose : 'quit',
     sessionTitles: Array.isArray(sessionTitles)
       ? sessionTitles.filter((title): title is string => typeof title === 'string')
       : [],
