@@ -130,9 +130,11 @@ async function readResponsePreview(response: Response): Promise<string | undefin
   }
 }
 
-async function readJsonWithLimit(response: Response): Promise<unknown> {
-  if (response.body === null) return undefined;
-  const reader = response.body.getReader();
+async function readStreamChunksWithLimit(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+): Promise<{ chunks: Uint8Array<ArrayBuffer>[]; size: number }> {
+  const reader = body.getReader();
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
   try {
@@ -140,9 +142,22 @@ async function readJsonWithLimit(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > ERROR_ENVELOPE_MAX_BYTES) return undefined;
+      if (size > limit) {
+        throw new FileTooLargeError({ size, limit });
+      }
       chunks.push(new Uint8Array(value));
     }
+    return { chunks, size };
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+async function readJsonWithLimit(response: Response): Promise<unknown> {
+  if (response.body === null) return undefined;
+  try {
+    const { chunks, size } = await readStreamChunksWithLimit(response.body, ERROR_ENVELOPE_MAX_BYTES);
     const bytes = new Uint8Array(size);
     let offset = 0;
     for (const chunk of chunks) {
@@ -152,9 +167,6 @@ async function readJsonWithLimit(response: Response): Promise<unknown> {
     return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
   } catch {
     return undefined;
-  } finally {
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
   }
 }
 
@@ -195,7 +207,7 @@ export class DaemonHttpClient {
   async getBlob(
     path: string,
     query?: RestQuery,
-    opts?: MediaBlobOptions & { maxBytes?: number },
+    opts?: MediaBlobOptions,
   ): Promise<Blob> {
     let url = buildRestUrl(this.opts.origin, path);
     if (query) {
@@ -283,25 +295,9 @@ export class DaemonHttpClient {
         code: 0,
         msg: '',
       });
-      if (opts?.prefixBytes !== undefined && response.body !== null) {
-        const reader = response.body.getReader();
-        const chunks: Uint8Array<ArrayBuffer>[] = [];
-        let size = 0;
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            size += value.byteLength;
-            if (size > opts.prefixBytes) {
-              throw new FileTooLargeError({ size, limit: opts.prefixBytes });
-            }
-            chunks.push(new Uint8Array(value));
-          }
-          return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
-        } finally {
-          await reader.cancel();
-          reader.releaseLock();
-        }
+      if (limit !== undefined && response.body !== null) {
+        const { chunks } = await readStreamChunksWithLimit(response.body, limit);
+        return new Blob(chunks, { type: response.headers.get('content-type') ?? '' });
       }
       return response.blob();
     }

@@ -407,6 +407,29 @@ describe('DaemonHttpClient.getBlob maxBytes', () => {
     const blob = await client.getBlob('/fs:content', { path: '/small.txt' }, { maxBytes: 10 });
     expect(blob.size).toBe(3);
   });
+
+  it('rejects a chunked body without Content-Length when streamed bytes exceed maxBytes', async () => {
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(8));
+        controller.enqueue(new Uint8Array(8));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(stream, { status: 200, headers: { 'content-type': 'image/png' } })),
+    );
+    const client = makeClient({});
+
+    await expect(
+      client.getBlob('/sessions/s1/media/f_big', undefined, { maxBytes: 10 }),
+    ).rejects.toMatchObject({ name: 'FileTooLargeError', limit: 10 });
+    expect(cancelled).toBe(true);
+  });
 });
 
 describe('DaemonHttpClient.getBlob error envelopes', () => {

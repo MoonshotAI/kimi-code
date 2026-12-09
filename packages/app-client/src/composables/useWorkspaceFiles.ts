@@ -1,6 +1,14 @@
 import { watch } from 'vue';
 import { isDaemonApiError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import {
+  blobToBase64,
+  isAbsoluteLocalPath,
+  isKimiFileUrl,
+  logWarn,
+  parseKimiFileId,
+  pathRelativeTo,
+  workspaceRootKey,
+} from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -10,6 +18,8 @@ import type { FileSearch } from './useMentionMenu';
 
 const FS_PATH_NOT_FOUND_CODE = 40409;
 const IMAGE_READ_MAX_BYTES = 10_485_760;
+const SESSION_MEDIA_CACHE_MAX_ENTRIES = 64;
+const SESSION_MEDIA_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 
 type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
@@ -252,10 +262,70 @@ export function useWorkspaceFiles() {
     }
   }
 
-  async function resolveImageUrl(src: string): Promise<string> {
+  const sessionMediaImageCache = new Map<string, string>();
+  let sessionMediaCacheBytes = 0;
+
+  function readSessionMediaCache(key: string): string | undefined {
+    const hit = sessionMediaImageCache.get(key);
+    if (hit === undefined) return undefined;
+    sessionMediaImageCache.delete(key);
+    sessionMediaImageCache.set(key, hit);
+    return hit;
+  }
+
+  function writeSessionMediaCache(key: string, dataUrl: string): void {
+    const bytes = dataUrl.length * 2;
+    if (bytes > SESSION_MEDIA_CACHE_MAX_BYTES) return;
+    const existing = sessionMediaImageCache.get(key);
+    if (existing !== undefined) {
+      sessionMediaCacheBytes -= existing.length * 2;
+      sessionMediaImageCache.delete(key);
+    }
+    while (
+      sessionMediaImageCache.size >= SESSION_MEDIA_CACHE_MAX_ENTRIES ||
+      sessionMediaCacheBytes + bytes > SESSION_MEDIA_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = sessionMediaImageCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = sessionMediaImageCache.get(oldestKey);
+      if (oldest !== undefined) sessionMediaCacheBytes -= oldest.length * 2;
+      sessionMediaImageCache.delete(oldestKey);
+    }
+    sessionMediaImageCache.set(key, dataUrl);
+    sessionMediaCacheBytes += bytes;
+  }
+
+  async function resolveSessionMediaImage(sessionId: string, fileId: string, fallbackSrc: string): Promise<string> {
+    const cacheKey = `${sessionId}\0${fileId}`;
+    const cached = readSessionMediaCache(cacheKey);
+    if (cached !== undefined) return cached;
+    try {
+      const blob = await getClientApi().getSessionMediaBlob(sessionId, fileId, {
+        maxBytes: IMAGE_READ_MAX_BYTES,
+      });
+      const mime = blob.type.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+      if (!mime.startsWith('image/') || blob.size === 0 || blob.size > IMAGE_READ_MAX_BYTES) {
+        return fallbackSrc;
+      }
+      const content = await blobToBase64(blob);
+      const dataUrl = `data:${mime};base64,${content}`;
+      writeSessionMediaCache(cacheKey, dataUrl);
+      return dataUrl;
+    } catch {
+      return fallbackSrc;
+    }
+  }
+
+  async function resolveImageUrl(src: string, options?: { sessionId?: string }): Promise<string> {
     if (/^(https?:|data:|blob:)/i.test(src)) return src;
-    const sid = sessionsStore().activeSessionId;
+    const sid = options?.sessionId || sessionsStore().activeSessionId;
     if (!sid) return src;
+
+    if (isKimiFileUrl(src)) {
+      const fileId = parseKimiFileId(src);
+      if (fileId === null) return src;
+      return resolveSessionMediaImage(sid, fileId, src);
+    }
 
     let path = src;
     if (isAbsoluteLocalPath(path)) {
