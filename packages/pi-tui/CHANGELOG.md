@@ -1,5 +1,11 @@
 # @moonshot-ai/pi-tui
 
+## 0.88.1
+
+### Patch Changes
+
+- [#6065](https://github.com/MoonshotAI/kimi-code/pull/6065) [`c7e276e`](https://github.com/MoonshotAI/kimi-code/commit/c7e276e2a6fa5c9e5807ee140def778d7c897022) Thanks [@RealKai42](https://github.com/RealKai42)! - Path and `@` completion treat prefixes the host platform considers absolute, such as Windows drive-letter and UNC paths, as absolute, and a trailing platform separator as a directory, instead of joining them onto the base path.
+
 ## 0.88.0
 
 ### Minor Changes
