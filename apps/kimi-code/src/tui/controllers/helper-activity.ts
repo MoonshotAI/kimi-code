@@ -157,7 +157,10 @@ export class HelperActivityController {
     this.attachedTo = undefined;
     // pi-tui's `Component` has no `remove()`; `Container.removeChild` is the
     // only removal API, so the DOM-flavoured rule does not apply here.
-    this.host.state.activityContainer.removeChild(line);
+    const removeChild = this.host.state.activityContainer.removeChild.bind(
+      this.host.state.activityContainer,
+    );
+    removeChild(line);
     this.spinner?.stop();
     this.spinner = undefined;
     this.host.state.ui.requestRender();

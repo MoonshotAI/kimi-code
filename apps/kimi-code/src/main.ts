@@ -33,38 +33,38 @@ function doctorOptions(argv: readonly string[]): { target?: 'config' | 'tui'; pa
   return argv.length === 4 ? { target } : { target, path: argv[4] };
 }
 
-if (isSshAskpassEnvironment()) {
-  delete process.env['OSC7577_TOKEN'];
-  void runSshAskpass().then((code) => {
-    process.exitCode = code;
-    return code;
-  });
-} else if (isExecServerArgv(process.argv)) {
-  delete process.env['OSC7577_TOKEN'];
-  // stdout is reserved for protocol frames; the runner logs to stderr only.
-  void runExecServerCommand('stdio').then((code) => {
-    process.exitCode = code;
-    return code;
-  });
-} else if (isBareVersionArgv(process.argv) && process.env['KIMI_CODE_NATIVE_ASSET_SMOKE'] !== '1') {
-  void import('./cli/version-info').then(({ getVersion }) => {
-    const version = getVersion();
-    process.stdout.write(`${version}\n`);
-    return version;
-  });
-} else if (isDoctorArgv(process.argv)) {
-  const options = doctorOptions(process.argv);
-  void import('./cli/sub/doctor')
-    .then(({ runDoctorCli }) => runDoctorCli(options))
-    .catch(() =>
-      import('./cli/main').then(({ main }) => {
-        main();
-        return true;
-      }),
-    );
-} else {
-  void import('./cli/main').then(({ main }) => {
+function startProcess(): void {
+  const run = async (): Promise<void> => {
+    if (isSshAskpassEnvironment()) {
+      delete process.env['OSC7577_TOKEN'];
+      process.exitCode = await runSshAskpass();
+      return;
+    }
+    if (isExecServerArgv(process.argv)) {
+      delete process.env['OSC7577_TOKEN'];
+      // stdout is reserved for protocol frames; the runner logs to stderr only.
+      process.exitCode = await runExecServerCommand('stdio');
+      return;
+    }
+    if (isBareVersionArgv(process.argv) && process.env['KIMI_CODE_NATIVE_ASSET_SMOKE'] !== '1') {
+      const { getVersion } = await import('./cli/version-info');
+      process.stdout.write(`${getVersion()}\n`);
+      return;
+    }
+    if (isDoctorArgv(process.argv)) {
+      const options = doctorOptions(process.argv);
+      try {
+        const { runDoctorCli } = await import('./cli/sub/doctor');
+        await runDoctorCli(options);
+        return;
+      } catch (error) {
+        void error;
+      }
+    }
+    const { main } = await import('./cli/main');
     main();
-    return true;
-  });
+  };
+  void run();
 }
+
+startProcess();

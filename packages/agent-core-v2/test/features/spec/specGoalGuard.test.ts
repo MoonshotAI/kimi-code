@@ -6,6 +6,15 @@ import { specRunKey } from '#/features/spec/run/specRunOps';
 
 import { createTestAgent, execEnvServices, type TestAgentContext } from '../../harness';
 
+async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
 describe('goal and spec-goal isolation', () => {
   let ctx: TestAgentContext;
 
@@ -26,9 +35,9 @@ describe('goal and spec-goal isolation', () => {
       verifierErrors: 0,
     });
 
-    await expect(
-      ctx.get(IAgentGoalService).createGoal({ objective: 'do work' }),
-    ).rejects.toMatchObject({ code: 'goal.status_invalid' });
+    expect(
+      await captureRejection(ctx.get(IAgentGoalService).createGoal({ objective: 'do work' })),
+    ).toMatchObject({ code: 'goal.status_invalid' });
   });
 
   it('refuses to create a goal while a spec-goal is verifying', async () => {
@@ -39,8 +48,8 @@ describe('goal and spec-goal isolation', () => {
       verifierErrors: 0,
     });
 
-    await expect(
-      ctx.get(IAgentGoalService).createGoal({ objective: 'do work' }),
-    ).rejects.toMatchObject({ code: 'goal.status_invalid' });
+    expect(
+      await captureRejection(ctx.get(IAgentGoalService).createGoal({ objective: 'do work' })),
+    ).toMatchObject({ code: 'goal.status_invalid' });
   });
 });

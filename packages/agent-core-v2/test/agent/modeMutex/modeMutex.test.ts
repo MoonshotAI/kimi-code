@@ -32,6 +32,15 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { registerTestAgentWire, testWireScope } from '../../wire/stubs';
 
+async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+    return undefined;
+  } catch (error) {
+    return error;
+  }
+}
+
 describe('AgentModeMutexService', () => {
   let disposables: DisposableStore;
   let ix: TestInstantiationService;
@@ -162,7 +171,9 @@ describe('AgentModeMutexService', () => {
     ix.set(IAgentModeMutexService, new SyncDescriptor(AgentModeMutexService));
     mutex = ix.get(IAgentModeMutexService);
   });
-  afterEach(() => disposables.dispose());
+  afterEach(() => {
+    disposables.dispose();
+  });
 
   function publish(
     event:
@@ -327,7 +338,9 @@ describe('AgentModeMutexService', () => {
       await mutex.switchTo('spec');
       state.set(specRunKey, { phase: 'implementing', round: 0, turns: 1, verifierErrors: 0 });
 
-      await expect(mutex.switchTo('plan')).rejects.toThrow(/spec-goal is running/);
+      expect(await captureRejection(mutex.switchTo('plan'))).toMatchObject({
+        message: expect.stringMatching(/spec-goal is running/),
+      });
 
       expect(state.get(specKey).active).toBe(true);
       expect(planEnter).not.toHaveBeenCalled();
@@ -342,7 +355,7 @@ describe('AgentModeMutexService', () => {
 
     it('is a no-op when the target mode is already active', async () => {
       await mutex.switchTo('spec');
-      await expect(mutex.switchTo('spec')).resolves.toBeUndefined();
+      await mutex.switchTo('spec');
       expect(specEnter).toHaveBeenCalledTimes(1);
     });
 
@@ -436,7 +449,9 @@ describe('AgentModeMutexService', () => {
       await mutex.switchTo('plan');
       specEnter.mockRejectedValueOnce(new Error('spec directory is not writable'));
 
-      await expect(mutex.switchTo('spec')).rejects.toThrow('spec directory is not writable');
+      expect(await captureRejection(mutex.switchTo('spec'))).toMatchObject({
+        message: expect.stringContaining('spec directory is not writable'),
+      });
 
       expect(state.get(planKey).active).toBe(true);
       expect(state.get(specKey).active).toBe(false);
@@ -447,12 +462,16 @@ describe('AgentModeMutexService', () => {
       specEnter.mockRejectedValueOnce(new Error('target failed'));
       planEnter.mockRejectedValueOnce(new Error('restore failed'));
 
-      await expect(mutex.switchTo('spec')).rejects.toThrow('target failed');
+      expect(await captureRejection(mutex.switchTo('spec'))).toMatchObject({
+        message: expect.stringContaining('target failed'),
+      });
     });
 
     it('does not evict anything when the target entry throws and nothing was active', async () => {
       specEnter.mockRejectedValueOnce(new Error('nope'));
-      await expect(mutex.switchTo('spec')).rejects.toThrow('nope');
+      expect(await captureRejection(mutex.switchTo('spec'))).toMatchObject({
+        message: expect.stringContaining('nope'),
+      });
       expect(mutex.activeMode()).toBeNull();
     });
   });
