@@ -147,7 +147,7 @@ import {
   sliceMainRecordsForFork,
   sliceRecordsBeforePendingWork,
   sliceSubagentRecordsAtTime,
-} from './internal/forkTurnSlice';
+} from '#/wire/forkTurnSlice';
 import {
   type CreateChildSessionOptions,
   type CreateSessionOptions,

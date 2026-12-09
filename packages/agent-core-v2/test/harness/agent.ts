@@ -214,7 +214,7 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { flattenChain } from '#/wire/tree/fork';
-import { sliceMainRecordsForFork, type PendingMainWork } from '#/project/sessionLifecycle/internal/forkTurnSlice';
+import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { UsageRecord } from '#/features/usage/agent/usageOps';
 import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
