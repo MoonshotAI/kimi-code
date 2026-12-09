@@ -1,11 +1,10 @@
-import { kimiCliCommand, kimiCliEnv, kimiServiceStubs, TestProcess } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliCommand, kimiCliEnv, kimiServiceStubs, RICH_CONTINUE_ANSWER, RICH_CONTINUE_PROMPT, TestProcess } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { say } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base } from 'vitest';
 
 import { expectContinuedContext } from '../support/released-checks';
-import { RICH_CONTINUE_ANSWER, RICH_CONTINUE_PROMPT } from '../support/released-corpus';
 import { writerEnv } from '../support/released-writer';
 import { prepareUpgradeSession, sessionsForWorkspace, untilUpgradeTurnEndedOnDisk, UPGRADE_ENV, upgradeWriter, type SessionList } from '../support/upgrade-in-place';
 

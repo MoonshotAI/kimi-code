@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
-  killProcessTree,
   kimiCliCommand,
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
@@ -49,6 +48,7 @@ import {
   type GoalAction,
   type GoalState,
   type KimiAccount,
+  type SignInEnding,
   type PlanModeState,
   type ReopenState,
   type SurfaceDriver,
@@ -64,7 +64,7 @@ import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TU
 import { offlineStubs } from './offline';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
-import { loadNodePty } from './terminal-process';
+import { killTerminal, loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
 const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
@@ -349,7 +349,9 @@ const LOGOUT_PICKER = 'Select a provider to log out';
 const CODING_PLAN_ACCOUNT = 'Kimi Code';
 const VERIFICATION_CODE = 'Verification code:';
 const LOGGED_IN = '✓ Logged in.';
-const LOGIN_FAILURES = ['✗ Login failed.', '✗ Login cancelled.'];
+const LOGIN_CANCELLED = '✗ Login cancelled.';
+const LOGIN_CANCEL_HINT = 'Press Ctrl-C to cancel';
+const LOGIN_FAILURES = ['✗ Login failed.', LOGIN_CANCELLED];
 const LOGIN_FAILURE_DETAIL = /^Error: Login (?:failed|cancelled): .+$/;
 const LOGGED_OUT = 'Logged out from Kimi Code.';
 const NOTHING_TO_LOG_OUT = 'Nothing to logout.';
@@ -1687,16 +1689,20 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const cards = await this.openSessionPicker('expectSessions()');
-    const shown = await this.read();
-    await this.closeSessionPicker();
-    if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
-      throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
-    }
-    const listed = cards.map((card) => card.title).toSorted();
     const wanted = titles.toSorted();
-    if (JSON.stringify(listed) !== JSON.stringify(wanted)) {
-      throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(listed)}.`, shown);
+    const deadline = Date.now() + TIMEOUTS.server;
+    for (;;) {
+      const cards = await this.openSessionPicker('expectSessions()');
+      const shown = await this.read();
+      await this.closeSessionPicker();
+      if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
+        throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
+      }
+      const listed = cards.map((card) => card.title).toSorted();
+      if (JSON.stringify(listed) === JSON.stringify(wanted)) return;
+      if (Date.now() >= deadline) {
+        throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it still listed ${JSON.stringify(listed)} after ${TIMEOUTS.server} ms.`, shown);
+      }
     }
   }
 
@@ -1950,7 +1956,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const outcome = await this.wait(`the terminal UI to resume session ${target.id} and show ${JSON.stringify(title)} in its conversation`, (screen) => {
       if (resumeFailures(screen) > failed) return 'failed' as const;
       if (screen.input !== 'editor' || !resumedSession(screen, target.id)) return undefined;
-      if (userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
+      if (title === target.id || userMessages(screen, firstPrompt) > 0) return 'resumed' as const;
       return this.fullscreen ? ('scrolled' as const) : undefined;
     });
     if (outcome === 'failed') throw this.failure(`${verb} picked ${JSON.stringify(title)}, but the terminal UI could not resume it.`, await this.read());
@@ -2944,7 +2950,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     throw this.failure(`setPlanMode() asked to turn plan mode ${state}, but the transcript did not record "${PLAN_SET[state]}".`, answered);
   }
 
-  async signIn(): Promise<void> {
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     const account = this.signInAccount('signIn()');
     const before = await this.idleScreen('signIn()');
     this.assertEmptyInput('signIn()', before);
@@ -2965,18 +2971,36 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     if (this.browser !== undefined) {
       await this.wait(`the CLI to open ${login.verificationUrl} in the browser`, () => (this.browser?.opened().includes(login.verificationUrl) === true ? true : undefined));
     }
-    await loadSignInPage(login.verificationUrl);
+    if (ending === 'cancelled') {
+      await this.wait(`the CLI to show ${JSON.stringify(LOGIN_CANCEL_HINT)}`, (screen) => (screen.viewport.some((row) => row.includes(LOGIN_CANCEL_HINT)) ? true : undefined));
+      this.write(KEYS.interrupt);
+    } else {
+      await loadSignInPage(login.verificationUrl);
+    }
     const outcome = await this.wait('the CLI to report how the sign-in ended', (screen) => {
       if (this.appeared(before, screen, (shown) => rowsReading(shown, LOGGED_IN))) return 'signed-in' as const;
-      return LOGIN_FAILURES.some((failure) => this.appeared(before, screen, (shown) => rowsReading(shown, failure))) ? ('failed' as const) : undefined;
+      return LOGIN_FAILURES.find((failure) => this.appeared(before, screen, (shown) => rowsReading(shown, failure)));
     });
-    if (outcome === 'failed') {
+    if (ending === 'cancelled') {
+      if (outcome !== LOGIN_CANCELLED) throw this.failure(`signIn() expected the sign-in to be cancelled, but the CLI reported ${JSON.stringify(outcome)}.`, await this.read());
+      await this.wait('the CLI to return to the editor after cancelling the sign-in', (screen) => (screen.input === 'editor' ? true : undefined));
+      const state = account.signIns()[earlier]?.state;
+      if (state !== 'pending') throw this.failure(`signIn() expected the cancelled sign-in to stay pending without visiting the verification page, but the account recorded ${String(state)}.`, await this.read());
+      return;
+    }
+    if (outcome !== 'signed-in') {
       const screen = await this.wait('the CLI to say why the sign-in failed', (current) => {
         const detail = commandNotes(current).findLast((row) => LOGIN_FAILURE_DETAIL.test(row));
         return detail === undefined || current.input !== 'editor' ? undefined : { current, detail };
       });
+      if (ending === 'declined') {
+        const state = account.signIns()[earlier]?.state;
+        if (outcome === LOGIN_CANCELLED && screen.detail.startsWith('Error: Login cancelled: ') && state === 'denied') return;
+        throw this.failure(`signIn() expected the sign-in to be declined, but the CLI reported ${JSON.stringify(outcome)} with ${screen.detail} and the account recorded ${String(state)}.`, screen.current);
+      }
       throw this.failure(`signIn() saw the CLI report that the sign-in did not finish: ${screen.detail}`, screen.current);
     }
+    if (ending === 'declined') throw this.failure(`signIn() expected the sign-in to be declined, but the CLI reported ${JSON.stringify(LOGGED_IN)}.`, await this.read());
     await this.wait(`the CLI to finish the sign-in and show ${account.modelDisplayName} as the session model`, (screen) =>
       screen.input === 'editor' && screen.viewport.some((line) => namesSessionModel(line, [account.modelDisplayName])) ? true : undefined,
     );
@@ -3212,7 +3236,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async kill(): Promise<void> {
     if (this.released) return;
-    if (!this.closed) killProcessTree(this.pty.pid);
+    if (!this.closed) killTerminal(this.pty);
     try {
       await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
     } catch {
@@ -3735,7 +3759,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, configuredModel, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -3777,7 +3801,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     pty = spawn('/bin/sh', [launcher], options);
   }
   const flagged = modelFlag(given);
-  const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
+  const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
   const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);

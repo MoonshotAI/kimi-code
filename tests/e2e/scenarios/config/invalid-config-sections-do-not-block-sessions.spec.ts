@@ -19,8 +19,8 @@ scenario(
     await product.expectReply('The emitter writes files.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.texts('assistant')).toContain('The parser reads tokens.');
-    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('Describe the emitter.');
+    expect(requests, '配置有误仍可对话，重启未额外请求模型').toHaveLength(2);
+    expect(requests[1]?.texts('assistant'), '配置有误不影响重启后恢复之前的回复').toContain('The parser reads tokens.');
+    expect(requests[1]?.userTextsSinceReply.at(-1), '配置有误不影响新问题原样发给模型').toBe('Describe the emitter.');
   },
 );

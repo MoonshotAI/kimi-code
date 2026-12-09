@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
-import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
@@ -121,6 +121,15 @@ class WebDriver extends PageDriver {
 
   sendWithoutServer(text: string): Promise<void> {
     return this.sendUnanswered(text);
+  }
+
+  override async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    if (ending === 'cancelled') {
+      throw new Error(
+        "signIn('cancelled') cannot run on web: the browser that shows kimi web opens the verification page itself, and the fake account approves the sign-in as soon as the page loads, so the user never gets to close the dialog first. Leave web out of this scenario with except.",
+      );
+    }
+    await super.signIn(ending);
   }
 
 

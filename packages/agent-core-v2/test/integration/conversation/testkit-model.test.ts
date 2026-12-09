@@ -3,7 +3,7 @@ import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
 import { createTestHome, deferred, fakeMcpServer, readMcpCalls, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
-import { call, createFakeModel, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
+import { agent as subagent, call, createFakeModel, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
 
@@ -16,6 +16,7 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {
+  MOCK_PROVIDER,
   appService,
   configServices,
   createCommandRunner,
@@ -107,6 +108,38 @@ test('drives the engine from the shared testkit script and reads the request the
     { role: 'assistant', text: 'Hello from the agent.' },
     { role: 'user', text: 'Do you remember?' },
   ]);
+});
+
+test('sends the writing rules in the communication section for built-in full and read-only profiles', async ({ agent, model }) => {
+  await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+  model.script(
+    subagent({ prompt: 'Inspect the workspace.', description: 'scout', subagent_type: 'explore' }),
+    say('Done.'),
+  );
+  model.lane('subagent').script(say('Nothing unusual.'));
+
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Inspect the workspace.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  const mainSystem = model.requests('main')[0]!.view.system;
+  const exploreSystem = model.requests('subagent')[0]!.view.system;
+  expect(mainSystem).toContain('# Coding');
+  expect(exploreSystem).not.toContain('# Coding');
+
+  for (const prompt of [mainSystem, exploreSystem]) {
+    const start = prompt.indexOf('# Communicating with the user');
+    const end = prompt.indexOf('# Tool use', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const section = prompt.slice(start, end);
+    expect(section).toContain(
+      'Follow these rules in all user-facing responses, progress notes and final answers alike:\n1. State what you did',
+    );
+    expect(section).toContain('NEVER use defensive contrastive framing');
+    expect(section).toContain(
+      'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
+    );
+  }
 });
 
 test('holds the provider stream at a named point until the test releases it', async ({ agent, model }) => {

@@ -6473,13 +6473,6 @@
           },
           "created_at": {},
           "cwd": {
-            "deprecated": true,
-            "type": "string"
-          },
-          "environment_cwd": {
-            "type": "string"
-          },
-          "environment_id": {
             "type": "string"
           },
           "git": {
@@ -8226,22 +8219,13 @@
     },
     "/api/v1/fs:content": {
       "get": {
-        "description": "Serve the raw content of any file on the host filesystem by absolute path. Supports ETag caching and single-range requests. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Serve the raw content of any file on the local host filesystem by absolute path. Supports ETag caching and single-range requests.",
         "operationId": "fsContent",
         "parameters": [
           {
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -8344,15 +8328,6 @@
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -8562,26 +8537,13 @@
     },
     "/api/v1/fs:mkdir": {
       "post": {
-        "description": "Create a directory on the host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Create a directory on the local host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist.",
         "operationId": "fsMkdir",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "properties": {
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "path"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
               }
             }
           },
@@ -8640,13 +8602,7 @@
                       "$ref": "#/components/schemas/ErrorFsPermissionDenied"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorFsAlreadyExists"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     }
                   ]
                 }
@@ -14370,14 +14326,6 @@
                     "minLength": 1,
                     "type": "string"
                   },
-                  "environment_cwd": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
                   "metadata": {
                     "$ref": "#/components/schemas/PostSessionsRequestMetadata"
                   },
@@ -14440,9 +14388,6 @@
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorGoalAlreadyExists"
                     },
                     {
@@ -14462,9 +14407,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorGoalUnsupportedAgent"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeUnsupported"
@@ -16180,206 +16122,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/v1/sessions/{session_id}/environment": {
-      "get": {
-        "description": "Get the main agent environment binding",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "cwd": {
-                              "deprecated": true,
-                              "type": "string"
-                            },
-                            "environment_cwd": {
-                              "type": "string"
-                            },
-                            "environment_id": {
-                              "type": "string"
-                            },
-                            "workspace_id": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "workspace_id",
-                            "environment_id"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/v1/sessions/{session_id}/environments": {
-      "get": {
-        "description": "List the environments available to the session",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "environments": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "connect_error": {
-                                    "type": "string"
-                                  },
-                                  "environment_id": {
-                                    "type": "string"
-                                  },
-                                  "status": {
-                                    "enum": [
-                                      "pending",
-                                      "connecting",
-                                      "ready",
-                                      "disconnected",
-                                      "disposed"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "local",
-                                      "ssh",
-                                      "docker",
-                                      "command"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "environment_id",
-                                  "type",
-                                  "status"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "environments"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
                     }
                   ]
                 }

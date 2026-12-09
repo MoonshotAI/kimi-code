@@ -31,11 +31,11 @@ scenario(
     await workspace.expectMissing('greeting.txt');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(6);
-    expect(requests[2]?.texts('tool').at(-1)).toContain(`User rejected the plan. Feedback:\n\n${FEEDBACK}`);
-    expect(requests[3]?.texts('tool').at(-1)).toContain(PLAN_FILE_ONLY);
+    expect(requests, '计划修改与再次批准各步骤仅回传一次结果').toHaveLength(6);
+    expect(requests[2]?.texts('tool').at(-1), '用户要求修改计划的意见原样交给模型').toContain(`User rejected the plan. Feedback:\n\n${FEEDBACK}`);
+    expect(requests[3]?.texts('tool').at(-1), '修改期间仍限制模型只能写计划文件').toContain(PLAN_FILE_ONLY);
     const approved = requests[5]?.texts('tool').at(-1);
-    expect(approved).toContain('## Approved Plan:');
-    expect(approved).toContain('Mention the release date');
+    expect(approved, '再次批准后模型收到已批准计划的标记').toContain('## Approved Plan:');
+    expect(approved, '再次批准后模型收到修改过的计划内容').toContain('Mention the release date');
   },
 );

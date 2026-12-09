@@ -20,9 +20,9 @@ scenario('hands the approved plan to the model and lets it change the workspace 
   await product.setPlanMode('on');
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(4);
+  expect(requests, '批准计划后写入文件，各步骤仅回传一次结果').toHaveLength(4);
   const approved = requests[2]?.texts('tool').at(-1);
-  expect(approved).toContain('## Approved Plan:');
-  expect(approved).toContain('Add greeting.txt with a hello line');
-  expect(requests[2]?.remindersSinceReply.join('\n')).toContain(PLAN_OFF);
+  expect(approved, '模型收到明确标为已批准的计划').toContain('## Approved Plan:');
+  expect(approved, '批准的计划内容原样交给模型').toContain('Add greeting.txt with a hello line');
+  expect(requests[2]?.remindersSinceReply.join('\n'), '批准计划后提醒模型已退出计划模式').toContain(PLAN_OFF);
 });
