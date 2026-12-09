@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import type { TestHome } from '#/fixtures/home';
 
@@ -14,7 +13,7 @@ export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
 export const RICH_CONTINUE_ANSWER = 'The released session continues.';
 
-const CORPUS_ROOT = fileURLToPath(new URL('../../corpus/', import.meta.url));
+const CORPUS_ROOT = join(import.meta.dirname, '../../corpus');
 const DATA_DIR = '{{DATA_DIR}}';
 const WORKSPACE = '{{WORKSPACE}}';
 const HOME = '{{HOME}}';

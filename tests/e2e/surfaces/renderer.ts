@@ -2119,17 +2119,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async expectSessions(titles: readonly string[]): Promise<void> {
     const wanted = titles.toSorted();
-    let previous: string | undefined;
-    const shown = await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-      const listed = (await this.sessionRows()).map((row) => row.title).toSorted();
-      const reading = JSON.stringify(listed);
-      if (reading === JSON.stringify(wanted)) return listed;
-      const settled = reading === previous && (await this.idle());
-      previous = reading;
-      return settled ? listed : undefined;
-    });
-    if (JSON.stringify(shown) !== JSON.stringify(wanted)) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    let shown: readonly string[] = [];
+    try {
+      await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
+        shown = (await this.sessionRows()).map((row) => row.title).toSorted();
+        return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+      });
+    } catch (cause) {
+      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
     }
   }
 

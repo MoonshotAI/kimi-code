@@ -1690,16 +1690,20 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   async expectSessions(titles: readonly string[]): Promise<void> {
-    const cards = await this.openSessionPicker('expectSessions()');
-    const shown = await this.read();
-    await this.closeSessionPicker();
-    if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
-      throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
-    }
-    const listed = cards.map((card) => card.title).toSorted();
     const wanted = titles.toSorted();
-    if (JSON.stringify(listed) !== JSON.stringify(wanted)) {
-      throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(listed)}.`, shown);
+    const deadline = Date.now() + TIMEOUTS.server;
+    for (;;) {
+      const cards = await this.openSessionPicker('expectSessions()');
+      const shown = await this.read();
+      await this.closeSessionPicker();
+      if (shown.viewport.some((row) => SESSION_LIST_WINDOW.test(row.trim()))) {
+        throw this.failure('expectSessions() can read only the sessions /sessions shows at once; keep the scenario to fewer sessions.', shown);
+      }
+      const listed = cards.map((card) => card.title).toSorted();
+      if (JSON.stringify(listed) === JSON.stringify(wanted)) return;
+      if (Date.now() >= deadline) {
+        throw this.failure(`expectSessions() wanted /sessions to list ${JSON.stringify(wanted)}, but it still listed ${JSON.stringify(listed)} after ${TIMEOUTS.server} ms.`, shown);
+      }
     }
   }
 
