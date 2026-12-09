@@ -103,6 +103,8 @@ export default {
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
     towerPendingRestart: '重启 Kimi Code 后生效',
+    autoReview: '自动复核',
+    autoReviewHint: '在「必要时询问」和「完全自动」模式下，先由独立模型复核「始终询问」模式会向你确认的 Bash 和 MCP 工具调用',
   },
   plugins: {
     localOnlyHint: '插件和 MCP 服务器仅对本机项目生效，SSH 主机上的项目使用各主机自己的配置',
