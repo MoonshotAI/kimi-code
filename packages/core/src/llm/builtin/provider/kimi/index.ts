@@ -9,7 +9,7 @@ import {
   kimiResponsesProtocol,
 } from './protocol';
 
-export { classifyKimiQuotaError } from './errors';
+export { refineKimiError } from './errors';
 export { KIMI_DEFAULT_BASE_URL, kimiAnthropicProtocol, kimiOpenAIProtocol, kimiResponsesProtocol } from './protocol';
 
 const kimiEndpoint: LlmEndpoint = {
