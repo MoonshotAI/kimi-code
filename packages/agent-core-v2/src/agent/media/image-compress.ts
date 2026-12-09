@@ -25,7 +25,9 @@ export const READ_IMAGE_BYTE_BUDGET = 256 * 1024;
 
 const JPEG_QUALITY_STEPS = [80, 60, 40, 20] as const;
 
-const FALLBACK_EDGES_PX = [2000, 1000, 768, 512, 384, 256] as const;
+const DOWNSCALE_RATIO = 0.75;
+
+const MIN_DOWNSCALE_EDGE_PX = 256;
 
 const PNG_RESCALE_FLOOR_PX = 1000;
 
@@ -130,7 +132,6 @@ export async function compressImageForModel(
     const encoded = await encodeWithinBudget(image, {
       preferLossless,
       byteBudget,
-      fallbackEdges: FALLBACK_EDGES_PX,
     });
 
     const originalPixels = decodedWidth * decodedHeight;
@@ -487,7 +488,6 @@ export async function cropImageForModel(
     const encoded = await encodeWithinBudget(image, {
       preferLossless,
       byteBudget,
-      fallbackEdges: FALLBACK_EDGES_PX,
     });
     return succeed({
       ok: true,
@@ -611,7 +611,6 @@ interface EncodedImage {
 interface EncodeOptions {
   readonly preferLossless: boolean;
   readonly byteBudget: number;
-  readonly fallbackEdges: readonly number[];
 }
 
 async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<JimpImage> {
@@ -628,59 +627,46 @@ async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<
 }
 
 async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
-  const { preferLossless, byteBudget, fallbackEdges } = opts;
+  const { preferLossless, byteBudget } = opts;
+  const preserveAlpha = preferLossless && image.hasAlpha();
   let smallest: EncodedImage | null = null;
+  let tryPng = preferLossless;
 
-  const consider = (data: Buffer, mimeType: string): EncodedImage => {
+  const consider = (data: Buffer, mimeType: string): EncodedImage | null => {
     const candidate: EncodedImage = { data, mimeType, width: image.width, height: image.height };
     if (smallest === null || candidate.data.length < smallest.data.length) {
       smallest = candidate;
     }
-    return candidate;
+    return candidate.data.length <= byteBudget ? candidate : null;
   };
 
-  const jpegLadder = async (): Promise<EncodedImage | null> => {
+  while (true) {
+    if (tryPng) {
+      const png = consider(await image.getBuffer('image/png', { deflateLevel: 9 }), 'image/png');
+      if (png !== null) return png;
+      if (!preserveAlpha || Math.max(image.width, image.height) < PNG_RESCALE_FLOOR_PX) {
+        tryPng = false;
+      } else {
+        if (!downscale(image)) break;
+        continue;
+      }
+    }
+
     for (const quality of JPEG_QUALITY_STEPS) {
-      const jpeg = await image.getBuffer('image/jpeg', { quality });
-      if (jpeg.length <= byteBudget) return consider(jpeg, 'image/jpeg');
-      consider(jpeg, 'image/jpeg');
-    }
-    return null;
-  };
-
-  if (preferLossless) {
-    const png = await image.getBuffer('image/png', { deflateLevel: 9 });
-    if (png.length <= byteBudget) return consider(png, 'image/png');
-    consider(png, 'image/png');
-
-    for (const edge of fallbackEdges) {
-      if (edge < PNG_RESCALE_FLOOR_PX) break;
-      if (!fitWithinEdge(image, edge)) continue;
-      const smallerPng = await image.getBuffer('image/png', { deflateLevel: 9 });
-      if (smallerPng.length <= byteBudget) return consider(smallerPng, 'image/png');
-      consider(smallerPng, 'image/png');
+      const jpeg = consider(await image.getBuffer('image/jpeg', { quality }), 'image/jpeg');
+      if (jpeg !== null) return jpeg;
     }
 
-    const atFloor = await jpegLadder();
-    if (atFloor !== null) return atFloor;
-    for (const edge of fallbackEdges) {
-      if (edge >= PNG_RESCALE_FLOOR_PX) continue;
-      if (!fitWithinEdge(image, edge)) continue;
-      const atEdge = await jpegLadder();
-      if (atEdge !== null) return atEdge;
-    }
-    return smallest!;
-  }
-
-  const atFitted = await jpegLadder();
-  if (atFitted !== null) return atFitted;
-  for (const edge of fallbackEdges) {
-    if (!fitWithinEdge(image, edge)) continue;
-    const atEdge = await jpegLadder();
-    if (atEdge !== null) return atEdge;
+    if (!downscale(image)) break;
   }
 
   return smallest!;
+}
+
+function downscale(image: JimpImage): boolean {
+  const longest = Math.max(image.width, image.height);
+  if (longest <= MIN_DOWNSCALE_EDGE_PX) return false;
+  return fitWithinEdge(image, Math.max(MIN_DOWNSCALE_EDGE_PX, Math.floor(longest * DOWNSCALE_RATIO)));
 }
 
 function fitWithinEdge(image: JimpImage, edge: number): boolean {

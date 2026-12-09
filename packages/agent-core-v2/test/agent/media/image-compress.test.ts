@@ -70,6 +70,28 @@ async function randomNoisePng(width: number, height: number): Promise<Uint8Array
   return new Uint8Array(await image.getBuffer('image/png'));
 }
 
+async function texturedPng(
+  width: number,
+  height: number,
+  transparentCutout = false,
+): Promise<Uint8Array> {
+  const image = new Jimp({ width, height, color: 0xfafafaff });
+  const data = image.bitmap.data;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const wave = Math.sin(x * 0.013) * Math.cos(y * 0.017);
+      const grain = (((x * 73_856_093) ^ (y * 19_349_663)) >>> 0) % 7;
+      const textBand = y % 22 > 5 && y % 22 < 17 && x % 180 < 130 && x > 290;
+      data[i] = (textBand ? 40 + wave * 30 : 228 + wave * 24) + grain;
+      data[i + 1] = (textBand ? 50 + wave * 20 : 232 + wave * 22) + grain;
+      data[i + 2] = (textBand ? 90 + wave * 40 : 240 + wave * 15) + grain;
+      data[i + 3] = transparentCutout && x >= width / 2 && y >= height / 2 ? 0 : 0xff;
+    }
+  }
+  return new Uint8Array(await image.getBuffer('image/png'));
+}
+
 async function randomNoiseJpeg(width: number, height: number): Promise<Uint8Array> {
   const image = new Jimp({ width, height, color: 0x000000ff });
   fillXorshiftNoise(image.bitmap.data);
@@ -243,7 +265,67 @@ describe('compressImageForModel — byte budget', () => {
     expect(result.finalByteLength).toBeLessThan(result.originalByteLength);
   });
 
-  it('steps down through the 2000px edge before the 1000px fallback', async () => {
+  it(
+    'keeps an over-budget opaque screenshot at native resolution by switching to JPEG instead of downscaling',
+    async () => {
+      const png = await texturedPng(1920, 1080);
+      expect(png.length).toBeGreaterThan(READ_IMAGE_BYTE_BUDGET);
+
+      const result = await compressImageForModel(png, 'image/png', {
+        byteBudget: READ_IMAGE_BYTE_BUDGET,
+      });
+      expect(result.changed).toBe(true);
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.width).toBe(1920);
+      expect(result.height).toBe(1080);
+      expect(result.finalByteLength).toBeLessThanOrEqual(READ_IMAGE_BYTE_BUDGET);
+    },
+    15_000,
+  );
+
+  it(
+    'downscales progressively when native-resolution JPEG still exceeds the budget',
+    async () => {
+      const png = await randomNoisePng(1920, 1080);
+      const probe = await Jimp.fromBuffer(Buffer.from(png));
+      const nativeQ20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
+      probe.resize({ w: 1440, h: 810 });
+      const stepQ40Size = (await probe.getBuffer('image/jpeg', { quality: 40 })).length;
+      expect(nativeQ20Size).toBeGreaterThan(stepQ40Size + 256);
+
+      const result = await compressImageForModel(png, 'image/png', {
+        byteBudget: stepQ40Size + 256,
+      });
+      expect(result.changed).toBe(true);
+      expect(result.mimeType).toBe('image/jpeg');
+      expect(result.width).toBe(1440);
+      expect(result.height).toBe(810);
+    },
+    15_000,
+  );
+
+  it(
+    'preserves alpha on an over-budget transparent PNG while downscaling progressively',
+    async () => {
+      const png = await texturedPng(1920, 1080, true);
+      const probe = await Jimp.fromBuffer(Buffer.from(png));
+      probe.resize({ w: 1440, h: 810 });
+      const stepPngSize = (await probe.getBuffer('image/png', { deflateLevel: 9 })).length;
+      expect(png.length).toBeGreaterThan(stepPngSize + 1024);
+
+      const result = await compressImageForModel(png, 'image/png', {
+        byteBudget: stepPngSize + 1024,
+      });
+      expect(result.changed).toBe(true);
+      expect(result.mimeType).toBe('image/png');
+      expect(result.width).toBe(1440);
+      expect(result.height).toBe(810);
+      expect(await decodeAlpha(result.data)).toBe(true);
+    },
+    15_000,
+  );
+
+  it('fits the capped 2000px edge in lossless PNG before trying lossy fallbacks', async () => {
     const png = await randomNoisePng(2400, 600);
     const probe = await compressImageForModel(png, 'image/png', {
       maxEdge: 2000,
@@ -268,18 +350,21 @@ describe('compressImageForModel — byte budget', () => {
       const jpeg = await randomNoiseJpeg(2400, 300);
       const probe = await Jimp.fromBuffer(Buffer.from(jpeg));
       probe.resize({ w: 2000, h: 250 });
-      probe.resize({ w: 1000, h: 125 });
-      const q60Size = (await probe.getBuffer('image/jpeg', { quality: 60 })).length;
+      const cappedQ20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
+      probe.resize({ w: 1500, h: 188 });
+      const q40Size = (await probe.getBuffer('image/jpeg', { quality: 40 })).length;
       const q20Size = (await probe.getBuffer('image/jpeg', { quality: 20 })).length;
-      expect(q60Size).toBeGreaterThan(q20Size);
+      expect(q40Size).toBeGreaterThan(q20Size);
+      expect(cappedQ20Size).toBeGreaterThan(q40Size + 256);
 
       const result = await compressImageForModel(jpeg, 'image/jpeg', {
-        byteBudget: q60Size + 256,
+        byteBudget: q40Size + 256,
       });
       expect(result.changed).toBe(true);
       expect(result.mimeType).toBe('image/jpeg');
-      expect(Math.max(result.width, result.height)).toBe(1000);
-      expect(result.finalByteLength).toBe(q60Size);
+      expect(result.width).toBe(1500);
+      expect(result.height).toBe(188);
+      expect(result.finalByteLength).toBe(q40Size);
     },
     15_000,
   );
