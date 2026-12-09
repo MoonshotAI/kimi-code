@@ -1,5 +1,6 @@
 import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolSelectService, SELECT_TOOLS_TOOL_NAME } from '#/agent/toolSelect/toolSelect';
+import { matchMcpServerQuery } from '#/agent/toolSelect/toolRetriever';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { RepoMutations } from '#/tool/toolContract';
 import type { ToolExecution } from '#/tool/toolContract';
@@ -42,7 +43,8 @@ export class SelectToolsTool implements ISelectToolsTool {
           if (query.length === 0) {
             return { output: 'Provide names to load or a query to search.', isError: true };
           }
-          const hits = this.toolSelect.search(query, 10);
+          const limit = matchMcpServerQuery(query) !== undefined ? 20 : 10;
+          const hits = this.toolSelect.search(query, limit);
           if (hits.length === 0) {
             return {
               output:

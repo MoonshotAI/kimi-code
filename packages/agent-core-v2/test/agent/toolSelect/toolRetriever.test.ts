@@ -66,4 +66,37 @@ describe('rankToolsByQuery', () => {
     expect(hits[0]?.name).toBe('mcp__db__query');
     expect(performance.now() - startedAt).toBeLessThan(500);
   });
+
+  it('splits camelCase, PascalCase, and alpha-digit identifiers', () => {
+    const entries = [
+      tool('mcp__gh__getIssueListV2', 'Fetch items from tracker', {
+        type: 'object',
+        properties: { repoOwnerName: { type: 'string' } },
+      }),
+      tool('mcp__fs__listDir', 'List directory entries'),
+    ];
+    expect(rankToolsByQuery(entries, 'issue', 2)[0]?.name).toBe('mcp__gh__getIssueListV2');
+    expect(rankToolsByQuery(entries, 'owner', 2)[0]?.name).toBe('mcp__gh__getIssueListV2');
+    expect(rankToolsByQuery(entries, 'v2', 2)[0]?.name).toBe('mcp__gh__getIssueListV2');
+  });
+
+  it('boosts exact tool names above description matches', () => {
+    const entries = [
+      tool('mcp__a__alpha', 'Uses mcp__b__beta internally'),
+      tool('mcp__b__beta', 'Other utility'),
+    ];
+    expect(rankToolsByQuery(entries, 'mcp__b__beta', 2)[0]?.name).toBe('mcp__b__beta');
+  });
+
+  it('lists all tools of a server when queried as mcp__<server>', () => {
+    const entries = [
+      tool('mcp__srv__b', 'Second tool'),
+      tool('mcp__other__x', 'Other server tool'),
+      tool('mcp__srv__a', 'First tool'),
+    ];
+    expect(rankToolsByQuery(entries, 'mcp__srv', 10).map((hit) => hit.name)).toEqual([
+      'mcp__srv__a',
+      'mcp__srv__b',
+    ]);
+  });
 });
