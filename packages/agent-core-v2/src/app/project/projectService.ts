@@ -1,8 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
 import { basename, isAbsolute } from 'pathe';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import {
   encodeWorkDirKey,
@@ -681,11 +679,3 @@ function implicitEntry(
     visibility,
   };
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IProjectService,
-  ProjectService,
-  ScopeActivation.OnScopeCreated,
-  'workspace',
-);

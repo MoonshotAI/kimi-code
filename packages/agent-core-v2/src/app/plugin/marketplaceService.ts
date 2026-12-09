@@ -6,12 +6,9 @@ import {
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
 } from '@moonshot-ai/kimi-code-oauth';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes, PluginErrors } from '#/errors';
 
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
@@ -334,11 +331,3 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
   if (typeof input === 'string') return input;
   return input instanceof URL ? input.href : input.url;
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IPluginMarketplaceService,
-  PluginMarketplaceService,
-  ScopeActivation.OnScopeCreated,
-  'plugin',
-);

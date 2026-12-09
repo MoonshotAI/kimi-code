@@ -1,7 +1,6 @@
 import { ScopeActivation } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import { IAgentTitlePromptSource } from './agentTitlePromptSource';
 import { AgentTitlePromptSourceService } from './agentTitlePromptSourceService';
@@ -19,5 +18,3 @@ export class SessionTitleFeature extends Feature {
     });
   }
 }
-
-registerFeature(SessionTitleFeature);

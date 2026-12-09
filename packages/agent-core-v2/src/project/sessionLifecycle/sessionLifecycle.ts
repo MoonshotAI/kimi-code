@@ -1,3 +1,4 @@
+import type { SyncDescriptor } from '#/_base/di/descriptors';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { type Event, type IWaitUntil } from '#/_base/event';
@@ -82,7 +83,7 @@ export interface SessionWillCreateEvent {
   readonly sessionId: string;
   readonly onDidCreateScope: Event<ISessionScopeHandle>;
   readSeed<T>(id: ServiceIdentifier<T>): T;
-  contributeSeed<T>(id: ServiceIdentifier<T>, value: T): void;
+  contributeSeed<T>(id: ServiceIdentifier<T>, value: T | SyncDescriptor<T>): void;
   onSessionDispose(dispose: () => void): void;
 }
 

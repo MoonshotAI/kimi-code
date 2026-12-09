@@ -5,8 +5,6 @@ import { parse as parseToml } from 'smol-toml';
 
 import { type CollectionView } from '#/_base/di/collection';
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { BugIndicatingError, Error2, ErrorCodes, onUnexpectedError } from '#/errors';
@@ -1087,18 +1085,3 @@ export class ConfigService extends Disposable implements IConfigService {
     this.raw = stagedRaw;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IConfigRegistry,
-  ConfigRegistry,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);
-registerScopedService(
-  LifecycleScope.App,
-  IConfigService,
-  ConfigService,
-  ScopeActivation.OnScopeCreated,
-  'config',
-);

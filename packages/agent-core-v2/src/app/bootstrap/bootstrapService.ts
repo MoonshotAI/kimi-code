@@ -1,8 +1,6 @@
 import { basename, join, relative } from 'pathe';
 
 import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { ClientKind } from '#/app/clientKind/clientKind';
 
 import {
@@ -70,5 +68,3 @@ export class BootstrapService implements IBootstrapService {
     return this.scopes[name];
   }
 }
-
-registerScopedService(LifecycleScope.App, IBootstrapService, BootstrapService, ScopeActivation.OnScopeCreated, 'bootstrap');

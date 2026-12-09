@@ -10,7 +10,7 @@ import type { Scope, ScopeSeed } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';

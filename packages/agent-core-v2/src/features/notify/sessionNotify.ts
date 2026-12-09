@@ -1,6 +1,4 @@
 import { createDecorator } from '#/_base/di/instantiation';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IFlagService } from '#/app/flag/flag';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
@@ -56,11 +54,3 @@ export class SessionNotify implements ISessionNotify {
     this.enabled = enabled;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionNotify,
-  SessionNotify,
-  ScopeActivation.OnScopeCreated,
-  'notify',
-);

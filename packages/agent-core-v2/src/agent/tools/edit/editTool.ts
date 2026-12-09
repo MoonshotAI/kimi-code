@@ -16,7 +16,6 @@ import {
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
 import { EditInputSchema, IEditTool, type EditInput } from './edit';
 import editDescriptionTemplate from './edit.md?raw';
@@ -140,9 +139,3 @@ export class EditTool implements IEditTool {
     };
   }
 }
-
-registerAgentToolService(IEditTool, EditTool, {
-  name: 'Edit',
-  domain: 'edit',
-  requiredEnvironmentCapabilities: ['fs'],
-});

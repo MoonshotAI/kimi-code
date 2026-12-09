@@ -1,7 +1,5 @@
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Error2 } from '#/_base/errors/errors';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionLockService, type SessionLockLease } from '#/persistence/interface/sessionLock';
@@ -119,11 +117,3 @@ export class SessionRunGateService extends Disposable implements ISessionRunGate
     this.timer = undefined;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionRunGate,
-  SessionRunGateService,
-  ScopeActivation.OnScopeCreated,
-  'sessionActivity',
-);

@@ -1,8 +1,6 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { BugIndicatingError } from '#/errors';
 
 export interface AgentConversationUndoParticipant {
@@ -23,7 +21,7 @@ export const IAgentConversationUndoParticipantRegistry =
     'agentConversationUndoParticipantRegistry',
   );
 
-class AgentConversationUndoParticipantRegistry
+export class AgentConversationUndoParticipantRegistry
   extends Service
   implements IAgentConversationUndoParticipantRegistry
 {
@@ -49,11 +47,3 @@ class AgentConversationUndoParticipantRegistry
     return [...this.participants.values()];
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentConversationUndoParticipantRegistry,
-  AgentConversationUndoParticipantRegistry,
-  ScopeActivation.OnScopeCreated,
-  'conversationUndoParticipants',
-);

@@ -1,7 +1,5 @@
 import { join } from 'pathe';
 import { createDecorator } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { ILogService } from '#/_base/log/log';
 import { escapeXml, escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 import { userCancellationReason } from '#/_base/utils/abort';
@@ -298,11 +296,3 @@ function renderOutputPreviewBlock(output: AgentTaskOutputSnapshot): string {
 function isSerializedUserCancellation(reason: string | undefined): boolean {
   return reason === userCancellationReason().message;
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTaskOutputService,
-  AgentTaskOutputService,
-  ScopeActivation.OnScopeCreated,
-  'taskOutput',
-);

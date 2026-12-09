@@ -1,30 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { createScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import {
-  buildAgentIdentitySnapshot,
-  DEFAULT_IDENTITY_SLUG,
-  IAgentIdentity,
-  normalizeIdentitySlug,
-  type AgentIdentitySnapshot,
+    buildAgentIdentitySnapshot,
+    DEFAULT_IDENTITY_SLUG,
+    IAgentIdentity,
+    normalizeIdentitySlug,
+    type AgentIdentitySnapshot,
 } from '#/app/agentIdentity/agentIdentity';
 import { AgentIdentityService } from '#/app/agentIdentity/agentIdentityService';
 import { IDENTITY_SECTION } from '#/app/agentIdentity/configSection';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { LifecycleScope } from '#/app/scopes';
-import { _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/scope';
-
-import { stubBootstrap } from '../bootstrap/stubs';
 import { StubConfigService } from '../../stubs';
+import { stubBootstrap } from '../bootstrap/stubs';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IAgentIdentity, AgentIdentityService),
+};
 
 const hosts: Array<{ dispose(): void }> = [];
-
-beforeEach(() => {
-  _clearScopedRegistryForTests();
-  registerScopedService(LifecycleScope.App, IAgentIdentity, AgentIdentityService);
-});
-
 afterEach(() => {
   while (hosts.length > 0) hosts.pop()?.dispose();
 });
@@ -48,7 +42,7 @@ function createIdentity(
         requestHeaders: options.hostRequestHeaders ?? {},
       }),
     ],
-  ]);
+  ], scopedTestServices);
   hosts.push(host);
   return { identity: host.app.accessor.get(IAgentIdentity), config };
 }

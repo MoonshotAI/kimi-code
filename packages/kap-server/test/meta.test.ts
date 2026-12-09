@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { IConfigService } from '@moonshot-ai/agent-core-v2';
 import { IFeatureManager } from '@moonshot-ai/agent-core-v2/app/feature/featureManager';
-import { getFeatureRecipes } from '@moonshot-ai/agent-core-v2/features/featureRegistry';
+import { defaultFeatures } from '@moonshot-ai/agent-core-v2/app/composition/defaultFeatures';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -379,7 +379,7 @@ describe('/api/v1/meta features', () => {
   it('lists every registered built-in feature as Active with an empty meta', async () => {
     const base = await boot();
     const features = await getMetaFeatures(base);
-    const expected = getFeatureRecipes()
+    const expected = defaultFeatures
       .map((recipe) => recipe.name)
       .toSorted();
     expect(features.map((feature) => feature.name).toSorted()).toEqual(expected);

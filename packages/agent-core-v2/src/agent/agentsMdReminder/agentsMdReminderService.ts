@@ -2,8 +2,6 @@ import { basename, dirname, isAbsolute, join, normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -375,11 +373,3 @@ function reminderText(paths: readonly string[]): string {
     '\nRead them before making changes in those directories.'
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentAgentsMdReminderService,
-  AgentAgentsMdReminderService,
-  ScopeActivation.OnScopeCreated,
-  'agentsMdReminder',
-);

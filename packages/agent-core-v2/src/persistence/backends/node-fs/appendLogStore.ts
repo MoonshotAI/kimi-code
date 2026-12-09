@@ -1,6 +1,4 @@
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { AppendLogStore as CoreAppendLogStore } from '@moonshot-ai/core/store/append-log';
 import type { LogArgs } from '@moonshot-ai/core/utils/log';
@@ -30,11 +28,3 @@ export class AppendLogStore extends CoreAppendLogStore implements IAppendLogStor
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IAppendLogStore,
-  AppendLogStore,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

@@ -1,11 +1,8 @@
 import { Service } from '#/_base/di/service';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { Error2, ErrorCodes } from '#/errors';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
 import { applyProfilePromptPrefix } from '#/app/agentProfileCatalog/promptPrefix';
@@ -216,11 +213,3 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     return handle;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentService,
-  SessionSubagentService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

@@ -1,21 +1,17 @@
-import type {
-  FsDiffResponse,
-  FsGitStatusResponse,
-  FsPullRequest,
-  FsPullRequestLookup,
-  GitStatusOptions,
-} from './git';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { join } from 'pathe';
+import {
+    type FsDiffResponse,
+    type FsGitStatusResponse,
+    type FsPullRequest,
+    type FsPullRequestLookup,
+    type GitStatusOptions, IGitService, READ_ONLY_GIT_ENV
+} from './git';
 
-import { ErrorCodes, Error2 } from '#/errors';
-import { IHostFileSystem } from '#/os/interface/hostFileSystem';
+import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { resolveProgramPath } from '#/environment/programPath';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
-
-import { IGitService, READ_ONLY_GIT_ENV } from './git';
+import { Error2, ErrorCodes } from '#/errors';
+import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { countTextLines, parseNumstat, parsePorcelain, parsePullRequest } from './gitParsers';
 import { findGitWorkTree, type GitWorkTree } from './workTree';
 
@@ -355,5 +351,3 @@ async function collect(stream: AsyncIterable<Uint8Array | string>): Promise<stri
   out += decoder.decode();
   return out;
 }
-
-registerScopedService(LifecycleScope.App, IGitService, GitService, ScopeActivation.OnScopeCreated, 'git');

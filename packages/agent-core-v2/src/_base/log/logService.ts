@@ -1,7 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-
 import {
   type ILogger,
   type ILogWriter,
@@ -171,11 +168,3 @@ export class AppLogService extends BoundLogger implements ILogService {
     super.dispose();
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ILogService,
-  AppLogService,
-  ScopeActivation.OnScopeCreated,
-  'log',
-);

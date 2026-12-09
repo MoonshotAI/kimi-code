@@ -1,6 +1,5 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import './configSection';
 import { IAgentExternalHooksService } from './agent/agentExternalHooks';
@@ -28,5 +27,3 @@ export class ExternalHooksFeature extends Feature {
     this.contributeAgentService(IAgentExternalHooksService, AgentExternalHooksService);
   }
 }
-
-registerFeature(ExternalHooksFeature);

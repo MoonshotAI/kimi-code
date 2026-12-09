@@ -8,7 +8,6 @@ import {
 } from '#/tool/toolContract';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService } from '#/features/auth/auth';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
@@ -358,11 +357,6 @@ export class GrepTool implements IGrepTool {
   }
 }
 
-registerAgentToolService(IGrepTool, GrepTool, {
-  name: 'Grep',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
 
 function formatSpawnError(error: unknown, environment: Environment): string {
   return isHostFsNotFound(error)

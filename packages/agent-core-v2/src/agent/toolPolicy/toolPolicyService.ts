@@ -1,6 +1,4 @@
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ProfileError, ProfileErrors } from '#/agent/profile/profile';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { TOOLS_SECTION, type ToolsConfig } from './configSection';
@@ -146,11 +144,3 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     await this.sessionToolPolicy.setDisabledTools(names);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolPolicyService,
-  AgentToolPolicyService,
-  ScopeActivation.OnScopeCreated,
-  'toolPolicy',
-);

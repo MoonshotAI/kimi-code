@@ -1,5 +1,3 @@
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { ErrorCodes, Error2 } from '#/errors';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
@@ -75,11 +73,3 @@ function parseProjectPermissionRules(raw: readonly unknown[]): readonly Permissi
     throw new Error2(ErrorCodes.CONFIG_INVALID, 'Invalid project permission rule', { cause: error });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  IProjectPermissionRulesService,
-  ProjectPermissionRulesService,
-  ScopeActivation.OnScopeCreated,
-  'projectPermissionRules',
-);

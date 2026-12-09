@@ -7,14 +7,8 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter } from '#/_base/event';
-import { LifecycleScope } from '#/app/scopes';
-import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  overrideScopedService,
-  registerScopedService,
-} from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { ScopeActivation } from '#/_base/di/scope';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -87,14 +81,6 @@ describe('FileSessionIndex (legacy)', () => {
   let disposeHost: (() => void) | undefined;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ISessionIndex,
-      FileSessionIndex,
-      ScopeActivation.OnDemand,
-      'sessionIndex',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'ws-sessions-'));
     sessionsDir = join(homeDir, 'sessions');
     projectId = encodeWorkDirKey(WORK_DIR);
@@ -119,7 +105,7 @@ describe('FileSessionIndex (legacy)', () => {
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: false } })),
       stubPair(ITelemetryService, noopTelemetryService),
       stubPair(ILogService, stubLog()),
-    ]);
+    ], { app: (add) => add(ISessionIndex, FileSessionIndex, ScopeActivation.OnDemand, 'sessionIndex') });
     disposeHost = () => {
       host.dispose();
     };
@@ -508,32 +494,12 @@ describe('FileSessionIndex (read model)', () => {
   let projectId: string;
   let disposeHost: (() => void | Promise<void>) | undefined;
   let queryStore: IQueryStore;
+      let queryStoreCtor: new (...args: any[]) => IQueryStore;
   let mirror: ISessionIndexMirror;
   let activatePrimary: () => void = () => {};
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ISessionIndex,
-      FileSessionIndex,
-      ScopeActivation.OnDemand,
-      'sessionIndex',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      ISessionIndexMirror,
-      SessionIndexMirror,
-      ScopeActivation.OnDemand,
-      'sessionIndex',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      SqliteQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+      queryStoreCtor = SqliteQueryStore;
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'ws-sessions-rm-'));
     sessionsDir = join(homeDir, 'sessions');
     projectId = encodeWorkDirKey(WORK_DIR);
@@ -546,6 +512,16 @@ describe('FileSessionIndex (read model)', () => {
     await drainQueryStoreDisposals();
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
+
+  function readModelServices(): ScopedTestServices {
+    return {
+      app: (add) => {
+        add(ISessionIndex, FileSessionIndex, ScopeActivation.OnDemand, 'sessionIndex');
+        add(ISessionIndexMirror, SessionIndexMirror, ScopeActivation.OnDemand, 'sessionIndex');
+        add(IQueryStore, queryStoreCtor, ScopeActivation.OnDemand, 'storage');
+      },
+    };
+  }
 
   function build(
     fileStorage: FileStorageService = new FileStorageService(homeDir),
@@ -568,7 +544,7 @@ describe('FileSessionIndex (read model)', () => {
         stubPair(IProjectService, primary.service),
         stubPair(IProjectPersistence, primary.persistence),
       ]),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
       return host.app.instantiation.disposeAsync();
@@ -1518,13 +1494,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.batch(ops);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      GatedQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = GatedQueryStore;
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -1534,7 +1504,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -1627,13 +1597,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.pageByColumn<T>(collection, query);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      StalledQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = StalledQueryStore;
     const ids = Array.from({ length: 40 }, (_, i) => `s${String(i + 1).padStart(2, '0')}`);
     for (const [i, id] of ids.entries()) {
       await seedSession(id, { createdAt: i + 1, updatedAt: i + 1 });
@@ -1702,13 +1666,7 @@ describe('FileSessionIndex (read model)', () => {
           return super.pageByColumn<T>(collection, query);
         }
       }
-      overrideScopedService(
-        LifecycleScope.App,
-        IQueryStore,
-        LimitRecordingQueryStore,
-        ScopeActivation.OnDemand,
-        'storage',
-      );
+      queryStoreCtor = LimitRecordingQueryStore;
       for (let i = 1; i <= 10; i++) {
         await seedSession(`s${String(i).padStart(2, '0')}`, { createdAt: i, updatedAt: i });
       }
@@ -1747,13 +1705,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.batch(ops);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      FlakyQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = FlakyQueryStore;
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -1763,7 +1715,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -1832,13 +1784,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.batch(ops);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      FlakyQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = FlakyQueryStore;
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -1848,7 +1794,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -1941,7 +1887,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -1986,13 +1932,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.getCheckpoint(source);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      GatedQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = GatedQueryStore;
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -2002,7 +1942,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2065,7 +2005,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2138,13 +2078,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.size(scope, key);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      GatedQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = GatedQueryStore;
     const fileStorage = new CountingStorage(homeDir);
     const docs = new CountingDocs(fileStorage);
     const host = createScopedTestHost([
@@ -2155,7 +2089,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2220,13 +2154,7 @@ describe('FileSessionIndex (read model)', () => {
         return super.batch(ops);
       }
     }
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      GatedFlakyQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = GatedFlakyQueryStore;
     const fileStorage = new FileStorageService(homeDir);
     const host = createScopedTestHost([
       stubPair(ISessionLockService, new SessionLockService(stubBootstrap(homeDir), stubLog())),
@@ -2236,7 +2164,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2307,7 +2235,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2664,7 +2592,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2712,7 +2640,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2758,7 +2686,7 @@ describe('FileSessionIndex (read model)', () => {
         stubPair(ILogService, stubLog()),
         stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
         stubPair(ITelemetryService, noopTelemetryService),
-      ]);
+      ], readModelServices());
       disposeHost = () => {
         host.dispose();
       };
@@ -2832,7 +2760,7 @@ describe('FileSessionIndex (read model)', () => {
         stubPair(ITelemetryService, noopTelemetryService),
         stubPair(IProjectService, primary.service),
         stubPair(IProjectPersistence, primary.persistence),
-      ]);
+      ], readModelServices());
       disposeHost = () => {
         host.dispose();
         return host.app.instantiation.disposeAsync();
@@ -2923,7 +2851,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, telemetry),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -2992,7 +2920,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, telemetry),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -3026,7 +2954,7 @@ describe('FileSessionIndex (read model)', () => {
       stubPair(ILogService, stubLog()),
       stubPair(IConfigService, stubConfigService({ [DATABASE_SECTION]: { base: true } })),
       stubPair(ITelemetryService, noopTelemetryService),
-    ]);
+    ], readModelServices());
     disposeHost = () => {
       host.dispose();
     };
@@ -3106,13 +3034,7 @@ describe('FileSessionIndex (read model)', () => {
   const baseline = { retry: 1, timeout: 120_000 };
 
   it('baseline: warm listRecent(limit=20) at 1k vs 10k vs 50k sessions', baseline, async () => {
-    overrideScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      CountingQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
+    queryStoreCtor = CountingQueryStore;
     const fileStorage = new CountingStorage(homeDir);
     const store = build(fileStorage);
     const countingStore = queryStore as CountingQueryStore;

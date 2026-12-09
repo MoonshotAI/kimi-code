@@ -1,8 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import {
   IFileService,
@@ -185,11 +182,3 @@ export class FileServiceImpl implements IFileService {
     await write;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IFileService,
-  FileServiceImpl,
-  ScopeActivation.OnScopeCreated,
-  'file',
-);

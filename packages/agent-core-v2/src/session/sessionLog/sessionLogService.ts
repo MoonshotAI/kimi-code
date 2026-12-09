@@ -1,6 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -65,11 +62,3 @@ export class SessionLogService extends BoundLogger implements ILogService {
     super.dispose();
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ILogService,
-  SessionLogService,
-  ScopeActivation.OnScopeCreated,
-  'log',
-);
