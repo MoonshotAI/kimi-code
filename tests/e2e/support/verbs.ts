@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
 
+import type { Recording } from './replay';
+
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
 export type Surface = (typeof SURFACES)[number];
@@ -662,10 +664,12 @@ export type Diagnostic = { readonly name: string; readonly body: string } | { re
 
 export class StartupFailure extends Error {
   readonly diagnostics: readonly Diagnostic[];
+  readonly recordings: readonly Recording[];
 
-  constructor(cause: unknown, diagnostics: readonly Diagnostic[], message = cause instanceof Error ? cause.message : String(cause)) {
+  constructor(cause: unknown, diagnostics: readonly Diagnostic[], message = cause instanceof Error ? cause.message : String(cause), recordings: readonly Recording[] = []) {
     super(message, { cause });
     this.diagnostics = diagnostics;
+    this.recordings = recordings;
   }
 }
 
@@ -697,6 +701,8 @@ export interface SurfaceControls {
   processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;
   diagnostics(): Promise<readonly Diagnostic[]>;
+  mark(label: string): Promise<void>;
+  recordings(): Promise<readonly Recording[]>;
 }
 
 export type DriverActionsOn<S extends Surface> = Omit<ProductOn<S>, SessionVerb>;

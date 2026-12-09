@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 
+import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
@@ -147,7 +148,7 @@ class DesktopDriver extends PageDriver {
     const diagnostics = await this.diagnostics();
     const state = this.describe();
     await this.kill();
-    return new StartupFailure(error, diagnostics, [`The Desktop app did not become ready: ${reasonOf(error)}`, page, state].join('\n'));
+    return new StartupFailure(error, diagnostics, [`The Desktop app did not become ready: ${reasonOf(error)}`, page, state].join('\n'), await this.recordings());
   }
 
   async close(): Promise<void> {
@@ -306,6 +307,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }
       ...systemBrowserEnv(browserLogOf(home.root)),
     },
     timeout: TIMEOUTS.server,
+    ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
   app.context().on('dialog', () => undefined);
   const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount });
