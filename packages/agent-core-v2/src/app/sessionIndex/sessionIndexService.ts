@@ -60,10 +60,12 @@ import { SessionIndexProjector, type ReconcileResult } from './sessionIndexProje
 import {
   listSessionIds,
   listProjectIds,
+  mapBounded,
   readSessionSummary,
   summaryMatchesChildOf,
 } from './sessionIndexSource';
 
+const AUTHORITATIVE_READ_CONCURRENCY = 16;
 const RECONCILE_INTERVAL_MS = 60_000;
 const DEGRADED_RETRY_MS = 5_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
@@ -260,13 +262,15 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
       if (!samePrimaryByProject(manifest.workspacePrimaries, primaries)) return false;
       if (marks.length > 0) return false;
       if (workspaceIds.length !== Object.keys(signals).length) return false;
-      for (const workspaceId of workspaceIds) {
-        const recorded = signals[workspaceId];
-        if (recorded === undefined) return false;
-        const current = await this.storage.mtime(this.sessionsScope, workspaceId);
-        if (current !== recorded) return false;
-      }
-      return true;
+      const mtimes = await Promise.all(
+        workspaceIds.map(async (workspaceId) => {
+          const recorded = signals[workspaceId];
+          if (recorded === undefined) return false;
+          const current = await this.storage.mtime(this.sessionsScope, workspaceId);
+          return current === recorded;
+        }),
+      );
+      return mtimes.every(Boolean);
     } catch (error) {
       this.log.warn('session index freshness check failed; treating the index as stale', {
         error: String(error),
@@ -872,7 +876,7 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
   ): Promise<SessionSummary[]> {
     const ISessionProjectInfo = await this.ISessionProjectInfo();
     let collected: SessionSummary[];
-    if (this.readModelEnabled() && (this.state === 'uninitialized' || this.state === 'preparing')) {
+    if (this.readModelEnabled()) {
       const { summaries } = await this.projector.sharedScanForRead();
       collected =
         workspaceIds === undefined
@@ -880,23 +884,25 @@ export class FileSessionIndex extends Disposable implements ISessionIndex {
           : summaries.filter((summary) => workspaceIds.includes(summary.workspaceId));
     } else {
       const ids = workspaceIds ?? (await listProjectIds(this.storage, this.sessionsScope));
-      collected = [];
+      const entries: Array<{ readonly workspaceId: string; readonly sessionId: string }> = [];
       for (const workspaceId of ids) {
         for (const sessionId of await listSessionIds(
           this.storage,
           this.sessionsScope,
           workspaceId,
         )) {
-          const summary = await readSessionSummary(
-            this.docs,
-            this.sessionsScope,
-            workspaceId,
-            sessionId,
-            ISessionProjectInfo[workspaceId],
-          );
-          if (summary !== undefined) collected.push(summary);
+          entries.push({ workspaceId, sessionId });
         }
       }
+      collected = await mapBounded(entries, AUTHORITATIVE_READ_CONCURRENCY, (entry) =>
+        readSessionSummary(
+          this.docs,
+          this.sessionsScope,
+          entry.workspaceId,
+          entry.sessionId,
+          ISessionProjectInfo[entry.workspaceId],
+        ),
+      );
     }
     const pending = this.mirror.pending();
     if (pending.length === 0) return collected;

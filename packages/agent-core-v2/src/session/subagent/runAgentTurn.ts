@@ -29,15 +29,10 @@ export const AGENT_RUN_PROMPT_ORIGIN: PromptOrigin = {
   name: 'subagent',
 };
 
-export const PROMPT_OPTIMIZER_AGENT_ORIGIN: PromptOrigin = {
-  kind: 'system_trigger',
-  name: 'subagent',
-  backgroundHelper: 'prompt_optimizer',
-};
-
 function originForRequest(request: AgentRunRequest): PromptOrigin {
   if (request.kind !== 'prompt') return { kind: 'retry' };
-  return request.helper === undefined ? AGENT_RUN_PROMPT_ORIGIN : PROMPT_OPTIMIZER_AGENT_ORIGIN;
+  if (request.helper === undefined) return AGENT_RUN_PROMPT_ORIGIN;
+  return { kind: 'system_trigger', name: 'subagent', backgroundHelper: request.helper };
 }
 
 const SUBAGENT_MAX_TOKENS_ERROR =

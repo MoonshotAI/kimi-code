@@ -108,7 +108,9 @@ export class LegacyExecutableToolAdapter<Input = unknown>
   async prepare(
     context: ToolPrepareContext<Input, LegacyToolAgentContext>,
   ): Promise<ToolPreparation<LegacyToolPreparation>> {
-    const execution = await this.legacy.resolveExecution(context.args);
+    const execution = await this.legacy.resolveExecution(context.args, {
+      signal: context.signal,
+    });
     if (!('execute' in execution)) {
       const result = await this.finalize(
         context.call.id,

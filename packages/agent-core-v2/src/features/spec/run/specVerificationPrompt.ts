@@ -59,9 +59,10 @@ export function buildSpecVerificationPrompt(input: {
     '## Output',
     '',
     'Return ONLY one JSON object, with no markdown fence and no extra text:',
-    '{"ok": true, "reason": "each requirement and task is satisfied; cite evidence", "requirements": [{"id": "R1", "ok": true, "evidence": "file:line or command output"}], "tasks": [{"id": "T1.1", "ok": true, "evidence": "command + exit code"}], "checks": [{"command": "bun test ...", "exitCode": 0, "summary": "..."}], "unverifiable": []}',
+    '{"ok": true, "reason": "each requirement and task is satisfied; cite evidence", "requirements": [{"id": "R1", "ok": true, "evidence": "file:line or command output"}], "tasks": [{"id": "T1.1", "ok": true, "evidence": "command + exit code", "command": "bun test ...", "exitCode": 0, "fileLine": "src/a.ts:42", "dataFlow": "input -> output", "trace": {}}], "checks": [{"taskId": "T1.1", "command": "bun test ...", "exitCode": 0, "summary": "..."}], "unverifiable": []}',
     'or',
     '{"ok": false, "reason": "what is missing", "requirements": [{"id": "R1", "ok": false, "evidence": "what the repository shows", "missing": "what is missing"}], "tasks": [{"id": "T1.1", "ok": false, "evidence": "...", "missing": "..."}], "checks": [], "unverifiable": []}',
+    'For a task with Data-Flow, include dataFlow and a trace of the consumed input and observable output. Each check may include taskId.',
     'Use specDefect: true or impossible: true only for the cases defined above.',
   ].join('\n');
 }

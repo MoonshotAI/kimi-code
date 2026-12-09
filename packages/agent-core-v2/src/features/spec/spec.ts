@@ -1,5 +1,10 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+import { SPEC_LEDGER_FILE } from './specLedger';
+import type { SpecVerificationItem } from './run/specVerifier';
+
+export { SPEC_LEDGER_FILE };
+
 export const SPEC_DIR_NAME = 'specs';
 
 export const SPEC_REQUIREMENTS_FILE = 'requirements.md';
@@ -18,6 +23,7 @@ export const SPEC_VERIFICATION_FILE = 'verification.md';
 export const SPEC_ACCEPTANCE_REPORT_FILE = 'acceptance-report.md';
 
 export const SPEC_GENERATED_FILES = [
+  SPEC_LEDGER_FILE,
   SPEC_REVIEW_FILE,
   SPEC_VERIFICATION_FILE,
   SPEC_ACCEPTANCE_REPORT_FILE,
@@ -49,6 +55,7 @@ export interface SpecPreflightInput {
   readonly summary?: string;
   readonly reviewerAgentId?: string;
   readonly report: string;
+  readonly referenceAudit?: string;
 }
 
 export interface SpecApprovalPreparation {
@@ -64,6 +71,8 @@ export interface SpecVerificationInput {
   readonly reason: string;
   readonly missing: readonly string[];
   readonly report: string;
+  readonly items?: readonly SpecVerificationItem[];
+  readonly evidenceByTask?: Readonly<Record<string, unknown>>;
 }
 
 export interface IAgentSpecService {

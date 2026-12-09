@@ -14,6 +14,7 @@ export type SpecBlockedKind =
   | 'contract_tamper'
   | 'spec_defect'
   | 'impossible'
+  | 'install_pending'
   | 'other';
 
 export interface SpecPreflightRecord {

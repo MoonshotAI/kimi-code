@@ -10,12 +10,18 @@ export interface SpecVerificationItem {
   readonly ok: boolean;
   readonly evidence: string;
   readonly missing?: string;
+  readonly dataFlow?: string;
+  readonly trace?: unknown;
+  readonly command?: string;
+  readonly exitCode?: number;
+  readonly fileLine?: string;
 }
 
 export interface SpecVerificationCheck {
   readonly command: string;
   readonly exitCode: number;
   readonly summary: string;
+  readonly taskId?: string;
 }
 
 export interface SpecVerificationResult {

@@ -63,26 +63,28 @@ function specService({ status = completeSpec(), readText }: SpecStubOptions = {}
   readonly recordRevision: ReturnType<typeof mock>;
 } {
   const exit = mock();
-  const recordRevision = mock(async () => {});
+  const recordRevision = mock(() => Promise.resolve());
   const service: IAgentSpecService = {
     _serviceBrand: undefined,
-    enter: mock(async () => {}),
+    enter: mock(() => Promise.resolve()),
     cancel: mock(),
     exit,
-    clear: mock(async () => {}),
+    clear: mock(() => Promise.resolve()),
     recordRevision,
-    recordPreflight: mock(async () => {}),
-    recordVerification: mock(async () => {}),
-    status: mock(async () => status),
-    prepareApproval: mock(async () => ({
-      id: 'spec-1',
-      revisionKey: 'spec/spec-1/v1.md',
-      revisionSha256: 'sha',
-    })),
+    recordPreflight: mock(() => Promise.resolve()),
+    recordVerification: mock(() => Promise.resolve()),
+    status: mock(() => Promise.resolve(status)),
+    prepareApproval: mock(() =>
+      Promise.resolve({
+        id: 'spec-1',
+        revisionKey: 'spec/spec-1/v1.md',
+        revisionSha256: 'sha',
+      }),
+    ),
     approve: mock(),
-    resume: mock(async () => {}),
-    discard: mock(async () => {}),
-    assertContractIntact: mock(async () => true),
+    resume: mock(() => Promise.resolve()),
+    discard: mock(() => Promise.resolve()),
+    assertContractIntact: mock(() => Promise.resolve(true)),
     activeSpecDir: () => (status === null ? null : status.dir),
   };
   void readText;
@@ -100,7 +102,7 @@ function toolFor(options: {
   readonly recordRevision: ReturnType<typeof mock>;
   readonly readText: ReturnType<typeof mock>;
 } {
-  const readText = options.spec?.readText ?? mock(async (path: string) => `# ${path}`);
+  const readText = options.spec?.readText ?? mock((path: string) => Promise.resolve(`# ${path}`));
   const { service, exit, recordRevision } = specService({ ...options.spec, readText });
   const tool = new ExitSpecModeTool(
     service,
@@ -108,7 +110,7 @@ function toolFor(options: {
     recordingTelemetry(options.records),
     options.draftReview ?? {
       _serviceBrand: undefined,
-      review: async () => ({ ok: true, summary: 'ready', findings: [], checked: [] }),
+      review: () => Promise.resolve({ ok: true, summary: 'ready', findings: [], checked: [] }),
     },
   );
   return { tool, exit, recordRevision, readText };
@@ -252,19 +254,20 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
       records,
       draftReview: {
         _serviceBrand: undefined,
-        review: async () => ({
-          ok: false,
-          summary: 'not ready',
-          findings: [
-            {
-              severity: 'blocking' as const,
-              area: 'tasks' as const,
-              finding: 'T1 has no evidence',
-              requiredFix: 'add evidence',
-            },
-          ],
-          checked: [],
-        }),
+        review: () =>
+          Promise.resolve({
+            ok: false,
+            summary: 'not ready',
+            findings: [
+              {
+                severity: 'blocking' as const,
+                area: 'tasks' as const,
+                finding: 'T1 has no evidence',
+                requiredFix: 'add evidence',
+              },
+            ],
+            checked: [],
+          }),
       },
     });
 
@@ -276,14 +279,31 @@ describe('ExitSpecModeTool telemetry and read cost', () => {
     expect(exit).not.toHaveBeenCalled();
   });
 
+  it('forwards the resolve signal to the preflight reviewer', async () => {
+    const controller = new AbortController();
+    let seen: AbortSignal | undefined;
+    const { tool } = toolFor({
+      records,
+      draftReview: {
+        _serviceBrand: undefined,
+        review: (request) => {
+          seen = request.signal;
+          return Promise.resolve({ ok: true, summary: 'ready', findings: [], checked: [] });
+        },
+      },
+    });
+
+    await tool.resolveExecution({}, { signal: controller.signal });
+
+    expect(seen).toBe(controller.signal);
+  });
+
   it('fails closed when the preflight reviewer is unavailable', async () => {
     const { tool, exit } = toolFor({
       records,
       draftReview: {
         _serviceBrand: undefined,
-        review: async () => {
-          throw new Error('reviewer down');
-        },
+        review: () => Promise.reject(new Error('reviewer down')),
       },
     });
 

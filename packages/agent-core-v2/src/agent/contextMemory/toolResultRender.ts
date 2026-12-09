@@ -78,7 +78,8 @@ function textPart(text: string): ContentPart {
 }
 
 function isEmptyOutputText(output: string): boolean {
-  return output.trim().length === 0 || output.trim() === TOOL_OUTPUT_EMPTY_TEXT;
+  const trimmed = output.trim();
+  return trimmed.length === 0 || trimmed === TOOL_OUTPUT_EMPTY_TEXT;
 }
 
 function isEmptyEquivalentContentArray(output: readonly ContentPart[]): boolean {

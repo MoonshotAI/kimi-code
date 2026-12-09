@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream';
+
 import { afterEach, describe, expect, it } from 'bun:test';
 
 import type { IHostTimerHandle, IHostTimers } from '#/os/interface/hostTimers';
@@ -154,6 +156,63 @@ function pipeThatFailsOnMethod(pipe: BytePipe, failingMethod: string): BytePipe 
       originalWrite(chunk);
     },
   };
+}
+
+function createRawServerPipe(
+  onFrame: (frame: ScriptedFrame, send: (chunk: string | Uint8Array) => void) => void,
+): { pipe: BytePipe; send: (chunk: string | Uint8Array) => void; end: () => void } {
+  const clientToServer = new PassThrough();
+  const serverToClient = new PassThrough();
+  const decoder = new LineFrameDecoder();
+  const send = (chunk: string | Uint8Array): void => {
+    serverToClient.write(chunk);
+  };
+  clientToServer.on('data', (chunk: Buffer) => {
+    for (const frame of decoder.push(chunk)) {
+      onFrame(frame as ScriptedFrame, send);
+    }
+  });
+  return {
+    pipe: {
+      write: (chunk) => {
+        clientToServer.write(chunk);
+      },
+      end: () => {
+        clientToServer.end();
+      },
+      onData: (listener) => {
+        serverToClient.on('data', listener);
+      },
+      onEnd: (listener) => {
+        serverToClient.on('end', listener);
+      },
+      onError: (listener) => {
+        serverToClient.on('error', listener);
+      },
+    },
+    send,
+    end: () => {
+      serverToClient.end();
+    },
+  };
+}
+
+function replyInitialize(frame: ScriptedFrame, send: (chunk: string | Uint8Array) => void): void {
+  if (frame.method !== INITIALIZE_METHOD) return;
+  send(`${JSON.stringify({ id: frame.id, result: testInitializeResult() })}\n`);
+}
+
+function duplicateMetadataReplies(
+  frame: ScriptedFrame,
+  send: (chunk: string | Uint8Array) => void,
+): void {
+  if (frame.method === INITIALIZE_METHOD) {
+    replyInitialize(frame, send);
+    return;
+  }
+  if (frame.method !== FS_GET_METADATA_METHOD) return;
+  send(`${JSON.stringify({ id: frame.id, result: { isDirectory: true } })}\n`);
+  send(`${JSON.stringify({ id: frame.id, result: { isDirectory: false } })}\n`);
 }
 
 describe('handshake', () => {
@@ -458,6 +517,69 @@ describe('notification dispatch', () => {
     await settleDispatch();
     expect(connection.closed).toBe(false);
     await expect(connection.call(FS_GET_METADATA_METHOD, { path: '/' })).resolves.toMatchObject({ isDirectory: true });
+    connection.close();
+  });
+});
+
+describe('NDJSON adversarial frames', () => {
+  it('closes the connection on a malformed JSON line and rejects the in-flight call', async () => {
+    const server = createRawServerPipe((frame, send) => {
+      replyInitialize(frame, send);
+    });
+    const connection = await RemoteExecConnection.connect(server.pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+    });
+    const call = connection.call(FS_GET_METADATA_METHOD, { path: '/' });
+    server.send('{"id":2,\n');
+    const failure = await call.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ConnectionClosedError);
+    expect(connection.closeReason?.kind).toBe('protocol_error');
+  });
+
+  it('closes the connection on invalid UTF-8 and rejects the in-flight call', async () => {
+    const server = createRawServerPipe((frame, send) => {
+      replyInitialize(frame, send);
+    });
+    const connection = await RemoteExecConnection.connect(server.pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+    });
+    const call = connection.call(FS_GET_METADATA_METHOD, { path: '/' });
+    server.send(Uint8Array.from([0xff, 0xfe, 0x0a]));
+    const failure = await call.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ConnectionClosedError);
+    expect(connection.closeReason?.kind).toBe('protocol_error');
+  });
+
+  it('rejects pending calls when the pipe ends mid-frame', async () => {
+    const server = createRawServerPipe((frame, send) => {
+      replyInitialize(frame, send);
+    });
+    const connection = await RemoteExecConnection.connect(server.pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+    });
+    const call = connection.call(FS_GET_METADATA_METHOD, { path: '/' });
+    server.send('{"id":2,"result":');
+    server.end();
+    const failure = await call.catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(ConnectionClosedError);
+    expect(connection.closeReason?.kind).toBe('eof');
+  });
+
+  it('delivers a duplicated response id once and keeps the connection usable', async () => {
+    const server = createRawServerPipe(duplicateMetadataReplies);
+    const connection = await RemoteExecConnection.connect(server.pipe, {
+      clientName: 'test',
+      clientVersion: '0.0.0',
+    });
+    const first = await connection.call(FS_GET_METADATA_METHOD, { path: '/' });
+    expect(first).toEqual({ isDirectory: true });
+    await Bun.sleep(20);
+    expect(connection.closed).toBe(false);
+    const second = await connection.call(FS_GET_METADATA_METHOD, { path: '/' });
+    expect(second).toEqual({ isDirectory: true });
     connection.close();
   });
 });

@@ -13,6 +13,7 @@ const specBlockedKindSchema = z.enum([
   'contract_tamper',
   'spec_defect',
   'impossible',
+  'install_pending',
   'other',
 ]);
 
@@ -101,6 +102,8 @@ const runVerifiedSchema = z.object({
   missing: z.array(z.string()).readonly(),
   reportKey: z.string().optional(),
   reportSha256: z.string().optional(),
+  items: z.array(z.unknown()).readonly().optional(),
+  evidenceByTask: z.record(z.string(), z.unknown()).optional(),
 });
 
 export class SpecRunVerified extends AgentEvent2<z.infer<typeof runVerifiedSchema>> {
@@ -118,6 +121,8 @@ export interface SpecRunVerified {
   readonly missing: readonly string[];
   readonly reportKey?: string;
   readonly reportSha256?: string;
+  readonly items?: readonly unknown[];
+  readonly evidenceByTask?: Readonly<Record<string, unknown>>;
 }
 
 const runVerificationErroredSchema = z.object({

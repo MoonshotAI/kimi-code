@@ -17,7 +17,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import {
-  IAgentSpecRunService,
+  type IAgentSpecRunService,
   type SpecBlockedKind,
   type SpecSubmitResult,
 } from './specRun';
@@ -57,8 +57,16 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
     @IAgentContextMemoryService context: IAgentContextMemoryService,
   ) {
     super();
-    this._register(eventBus.subscribe(SpecRunStarted, () => this.ensureContinuation()));
-    this._register(eventBus.subscribe(SpecRunResumed, () => this.ensureContinuation()));
+    this._register(
+      eventBus.subscribe(SpecRunStarted, () => {
+        this.ensureContinuation();
+      }),
+    );
+    this._register(
+      eventBus.subscribe(SpecRunResumed, () => {
+        this.ensureContinuation();
+      }),
+    );
     this._register(
       eventBus.subscribe(TurnEnded, (event) => {
         if (event.agentId !== this.scope.agentId) return;
@@ -87,7 +95,10 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
               reason: 'fork',
             }),
           )
-          .then(() => this.spec.exit())
+          .then(() => {
+            this.spec.exit();
+            return true;
+          })
           .catch(() => {});
       }),
     );
@@ -112,7 +123,10 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
     if (state.phase === 'verifying') {
       void this.dispatcher
         .dispatch(new SpecRunRecovered({ agentId: this.scope.agentId, id: state.specId }))
-        .then(() => this.ensureContinuation());
+        .then(() => {
+          this.ensureContinuation();
+          return true;
+        });
       return;
     }
     this.ensureContinuation();
@@ -275,6 +289,7 @@ export class AgentSpecRunService extends Service implements IAgentSpecRunService
         reason: result.reason,
         missing: result.unverifiable,
         report: result.report,
+        items: result.items,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

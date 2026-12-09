@@ -85,9 +85,7 @@ export class SessionIndexProjector {
   }
 
   sharedScanForRead(): Promise<AuthoritativeScan> {
-    const slot = this.scanSlot;
-    if (slot !== undefined && !slot.settled) return slot.promise;
-    return this.startScan();
+    return this.sharedScan();
   }
 
   private startScan(): Promise<AuthoritativeScan> {
@@ -96,10 +94,14 @@ export class SessionIndexProjector {
       reusableUntil: Date.now() + SHARED_SCAN_REUSE_MS,
       settled: false,
     };
-    const markSettled = (): void => {
+    const markResolved = (): void => {
       slot.settled = true;
     };
-    void slot.promise.then(markSettled, markSettled);
+    const markRejected = (): void => {
+      slot.settled = true;
+      if (this.scanSlot === slot) this.scanSlot = undefined;
+    };
+    void slot.promise.then(markResolved, markRejected);
     this.scanSlot = slot;
     return slot.promise;
   }

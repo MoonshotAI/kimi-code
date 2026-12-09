@@ -157,7 +157,11 @@ export class SessionManager implements ISessionManager {
         );
       }
       return this.runControllerOperation(entry, async (controller) => {
-        const targetLease = await this.workspaces.acquire({ root: options.workDir });
+        const targetLease = await this.workspaces.acquire(
+          options.workspaceId === undefined
+            ? { root: options.workDir }
+            : { workspaceId: options.workspaceId, root: options.workDir },
+        );
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
             throw new Error2(

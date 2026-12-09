@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (44 sections · 3 overlay(s))
+# Index (46 sections · 3 overlay(s))
 #   advisor                  (unresolved)
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
@@ -16,6 +16,7 @@
 #   database                 src/persistence/configSection.ts
 #   defaultPermissionMode    src/agent/permissionMode/configSection.ts
 #   defaultPlanMode          src/features/plan/configSection.ts
+#   draft_review             src/features/draftReview/configSection.ts
 #   environments             src/remote/declaration/configSection.ts
 #   experimental             src/app/flag/flag.ts
 #   extraAgentDirs           src/project/projectAgentProfileLoader/configSection.ts
@@ -43,6 +44,7 @@
 #   secondaryModel           src/session/subagent/configSection.ts
 #   services                 src/app/auth/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
+#   spec.run                 src/features/spec/configSection.ts
 #   subagent                 src/session/subagent/configSection.ts
 #   subagentBackend          src/session/subagent/backend/configSection.ts
 #   superagent               src/features/superAgent/configSection.ts
@@ -164,6 +166,15 @@ manual_tick = false
 # ##########################################################################
 
 default_plan_mode = false
+
+# ##########################################################################
+# draft_review
+#   owner: src/features/draftReview/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[draft_review]
+timeout_ms = 1200000
 
 # ##########################################################################
 # environments
@@ -578,6 +589,18 @@ mode = "off"
 [skills]
 # hidden_from_model: string[]
 # sub_skills: string[]
+
+# ##########################################################################
+# spec.run
+#   owner: src/features/spec/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[spec.run]
+max_turns = 0
+max_verification_rounds = 12
+verifier_timeout_ms = 1800000
+max_consecutive_verifier_errors = 3
 
 # ##########################################################################
 # subagent

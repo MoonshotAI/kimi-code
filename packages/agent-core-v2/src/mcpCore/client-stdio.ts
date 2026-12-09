@@ -145,6 +145,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     this.client.onclose = () => {
       if (this.closed) return;
       if (!this.ready) return;
+      if (this.transport.isIntentionalClose()) return;
       const stderr = this.stderrBuffer.snapshot();
       const evidence: SessionEvidence = {
         kind: 'hard',
@@ -177,6 +178,7 @@ class EnvironmentStdioTransport implements Transport {
   private started = false;
   private closed = false;
   private finished = false;
+  private intentionalClose = false;
   private termination: Promise<void> = Promise.resolve();
   private exitErrorPromise: Promise<Error | undefined> | undefined;
   private stdoutEnded = false;
@@ -189,6 +191,10 @@ class EnvironmentStdioTransport implements Transport {
     private readonly options: StdioMcpClientOptions,
     private readonly stderr: BoundedTail,
   ) {}
+
+  isIntentionalClose(): boolean {
+    return this.intentionalClose;
+  }
 
   async start(): Promise<void> {
     if (this.started) throw new Error('Environment stdio transport is already started');
@@ -304,6 +310,7 @@ class EnvironmentStdioTransport implements Transport {
 
   async close(): Promise<void> {
     if (this.closed) return this.termination;
+    if (!this.finished) this.intentionalClose = true;
     this.closed = true;
     this.clearDrainTimer();
     const process = this.process;

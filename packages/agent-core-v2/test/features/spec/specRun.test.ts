@@ -9,7 +9,6 @@ import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { IAgentSpecService, SpecData } from '#/features/spec/spec';
-import { specKey } from '#/features/spec/specOps';
 import { AgentSpecRunService } from '#/features/spec/run/specRunService';
 import { specRunKey } from '#/features/spec/run/specRunOps';
 import type { ISpecVerifierService, SpecVerificationResult } from '#/features/spec/run/specVerifier';
@@ -17,6 +16,13 @@ import { buildSpecVerificationPrompt } from '#/features/spec/run/specVerificatio
 import { idsFromMarkdown, missingIds } from '#/features/spec/run/specVerifierService';
 import { specRevisionSha256 } from '#/features/spec/specRevision';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
+
+function contentText(
+  content: readonly { readonly text?: string }[] | undefined,
+): string {
+  if (content === undefined) return '';
+  return content.map((part) => part.text ?? '').join('');
+}
 
 const SPEC_ID = 'spec-1';
 const TASKS = `# tasks
@@ -87,8 +93,9 @@ function makeRun(options: {
     contributeState: () => {},
   } as unknown as IAgentStateService;
   const dispatcher = {
-    dispatch: async (event: unknown) => {
+    dispatch: (event: unknown) => {
       events.push(event);
+      return Promise.resolve();
     },
     hooks: {
       onDidRestore: {
@@ -105,18 +112,19 @@ function makeRun(options: {
   } as unknown as IEventBus;
   const specService = {
     _serviceBrand: undefined,
-    status: async () => options.status ?? spec,
-    assertContractIntact: async () => options.contractIntact ?? true,
-    recordVerification: async (input: unknown) => {
+    status: () => Promise.resolve(options.status ?? spec),
+    assertContractIntact: () => Promise.resolve(options.contractIntact ?? true),
+    recordVerification: (input: unknown) => {
       verification.push(input);
+      return Promise.resolve();
     },
     exit,
   } as unknown as IAgentSpecService;
   const verifier = {
     _serviceBrand: undefined,
-    verify: async () => {
-      if (options.verifierThrows === true) throw new Error('verifier down');
-      return options.result ?? passed();
+    verify: () => {
+      if (options.verifierThrows === true) return Promise.reject(new Error('verifier down'));
+      return Promise.resolve(options.result ?? passed());
     },
   } as ISpecVerifierService;
   const loop = {
@@ -219,7 +227,7 @@ describe('AgentSpecRunService continuation', () => {
 
     expect(submitted).toHaveLength(1);
     const message = submitted[0] as { content?: { type: string; text?: string }[] };
-    const text = message.content?.map((part) => part.text ?? '').join('') ?? '';
+    const text = contentText(message.content);
     expect(text).toContain('/ws/specs/spec-1');
     expect(text).toContain('SpecSubmitForReview');
   });

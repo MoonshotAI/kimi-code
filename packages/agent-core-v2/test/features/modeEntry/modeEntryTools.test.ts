@@ -30,11 +30,13 @@ function mutex(): {
 } {
   const holder = {
     active: null as ExclusiveReviewMode | null,
-    switchTo: mock(async (target: ExclusiveReviewMode) => {
+    switchTo: mock((target: ExclusiveReviewMode) => {
       holder.active = target;
+      return Promise.resolve();
     }),
-    leave: mock(async () => {
+    leave: mock(() => {
       holder.active = null;
+      return Promise.resolve();
     }),
   };
   const service: IAgentModeMutexService = {
@@ -60,23 +62,25 @@ function mutex(): {
 function specService(status: SpecData | null): IAgentSpecService {
   return {
     _serviceBrand: undefined,
-    enter: mock(async () => {}),
+    enter: mock(() => Promise.resolve()),
     cancel: mock(),
     exit: mock(),
-    clear: mock(async () => {}),
-    recordRevision: mock(async () => {}),
-    recordPreflight: mock(async () => {}),
-    recordVerification: mock(async () => {}),
-    status: mock(async () => status),
-    prepareApproval: mock(async () => ({
-      id: 'spec-1',
-      revisionKey: 'spec/spec-1/v1.md',
-      revisionSha256: 'sha',
-    })),
+    clear: mock(() => Promise.resolve()),
+    recordRevision: mock(() => Promise.resolve()),
+    recordPreflight: mock(() => Promise.resolve()),
+    recordVerification: mock(() => Promise.resolve()),
+    status: mock(() => Promise.resolve(status)),
+    prepareApproval: mock(() =>
+      Promise.resolve({
+        id: 'spec-1',
+        revisionKey: 'spec/spec-1/v1.md',
+        revisionSha256: 'sha',
+      }),
+    ),
     approve: mock(),
-    resume: mock(async () => {}),
-    discard: mock(async () => {}),
-    assertContractIntact: mock(async () => true),
+    resume: mock(() => Promise.resolve()),
+    discard: mock(() => Promise.resolve()),
+    assertContractIntact: mock(() => Promise.resolve(true)),
     activeSpecDir: () => null,
   };
 }

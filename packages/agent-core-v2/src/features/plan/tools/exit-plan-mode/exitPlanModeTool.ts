@@ -9,6 +9,7 @@ import {
   type ExecutableToolContext,
   type ExecutableToolResult,
   type ToolExecution,
+  type ToolResolveContext,
 } from '#/tool/toolContract';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -82,10 +83,13 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
     @IDraftReviewService private readonly draftReview: IDraftReviewService,
   ) {}
 
-  async resolveExecution(args: ExitPlanModeInput): Promise<ToolExecution> {
+  async resolveExecution(
+    args: ExitPlanModeInput,
+    context?: ToolResolveContext,
+  ): Promise<ToolExecution> {
     return {
       description: 'Presenting plan and exiting plan mode',
-      display: await this.resolvePlanReviewDisplay(args),
+      display: await this.resolvePlanReviewDisplay(args, context),
       approvalRule: this.name,
       execute: (ctx) => this.execution(args, ctx),
     };
@@ -93,6 +97,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
 
   private async resolvePlanReviewDisplay(
     args: ExitPlanModeInput,
+    context?: ToolResolveContext,
   ): Promise<ToolInputDisplay | undefined> {
     let data: PlanData;
     try {
@@ -113,6 +118,7 @@ export class ExitPlanModeTool implements IExitPlanModeTool {
         kind: 'plan',
         draft: data.content,
         draftSha256,
+        signal: context?.signal,
       });
     } catch (error) {
       this.preflightError = error instanceof Error ? error.message : String(error);

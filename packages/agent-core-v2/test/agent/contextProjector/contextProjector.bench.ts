@@ -204,15 +204,18 @@ const EXCHANGE_HEAVY = makeExchangeHistory(1000, 4);
 const MERGE_HEAVY = makeMergeHistory(2000, 500);
 
 const OPTIONS = { warmupTime: 500, time: 3000 };
+const onlyCurrent = process.env['KIMI_BENCH_ONLY'] === 'current';
 
 describe(`typical mid-session history (${TYPICAL.length} messages)`, () => {
-  bench(
-    'legacy (two-pass)',
-    () => {
-      projectLegacy(TYPICAL);
-    },
-    OPTIONS,
-  );
+  if (!onlyCurrent) {
+    bench(
+      'legacy (two-pass)',
+      () => {
+        projectLegacy(TYPICAL);
+      },
+      OPTIONS,
+    );
+  }
   bench(
     'current (single-pass)',
     () => {
@@ -223,13 +226,15 @@ describe(`typical mid-session history (${TYPICAL.length} messages)`, () => {
 });
 
 describe(`tool-exchange heavy history (${EXCHANGE_HEAVY.length} messages)`, () => {
-  bench(
-    'legacy (two-pass)',
-    () => {
-      projectLegacy(EXCHANGE_HEAVY);
-    },
-    OPTIONS,
-  );
+  if (!onlyCurrent) {
+    bench(
+      'legacy (two-pass)',
+      () => {
+        projectLegacy(EXCHANGE_HEAVY);
+      },
+      OPTIONS,
+    );
+  }
   bench(
     'current (single-pass)',
     () => {
@@ -240,13 +245,15 @@ describe(`tool-exchange heavy history (${EXCHANGE_HEAVY.length} messages)`, () =
 });
 
 describe(`adjacent user-prompt merging (${MERGE_HEAVY.length} messages x 500 chars)`, () => {
-  bench(
-    'legacy (O(k²) re-merge)',
-    () => {
-      projectLegacy(MERGE_HEAVY);
-    },
-    OPTIONS,
-  );
+  if (!onlyCurrent) {
+    bench(
+      'legacy (O(k²) re-merge)',
+      () => {
+        projectLegacy(MERGE_HEAVY);
+      },
+      OPTIONS,
+    );
+  }
   bench(
     'current (O(k) accumulation)',
     () => {

@@ -8,17 +8,20 @@ import {
   anthropicEndpoint,
   bedrockEndpoint,
   geminiEndpoint,
+  googleAIPlanEndpoint,
   kimiEndpoint,
   openAIEndpoint,
   vertexEndpoint,
 } from '@moonshot-ai/core/llm/builtin/provider/endpoints';
 import {
   anthropicRequester,
+  googleAIPlanRequester,
   googleGenAIRequester,
   googleVertexRequester,
   openAIRequester,
   openAIResponsesRequester,
 } from '@moonshot-ai/core/llm/builtin/provider/index';
+import { googleAIPlanProtocol } from '@moonshot-ai/core/llm/builtin/protocol/google-ai-plan/index';
 import { bedrockAnthropicRequester } from '@moonshot-ai/core/llm/builtin/provider/bedrock/anthropic';
 import { bedrockModelCapability } from '@moonshot-ai/core/llm/builtin/provider/bedrock/routing';
 import { kimiRequesters } from '@moonshot-ai/core/llm/builtin/provider/kimi/index';
@@ -48,6 +51,7 @@ export const coreProviderRequesters = {
   anthropic: anthropicRequester,
   googleGenAI: googleGenAIRequester,
   googleVertex: googleVertexRequester,
+  googleAIPlan: googleAIPlanRequester,
 };
 
 const providerDefinitions = new Map<string, Map<Protocol, ProviderDefinition>>();
@@ -168,6 +172,14 @@ registerProviderDefinition({
   id: 'google-genai',
   baseProtocol: 'google-genai',
   endpoints: [vertexEndpoint, geminiEndpoint],
+});
+
+registerProviderDefinition({
+  id: 'google-ai-plan',
+  baseProtocol: 'google-genai',
+  requester: googleAIPlanRequester,
+  endpoint: googleAIPlanEndpoint,
+  capability: googleAIPlanProtocol.capability,
 });
 
 registerProviderDefinition({

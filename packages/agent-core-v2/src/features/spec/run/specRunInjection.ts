@@ -24,9 +24,9 @@ export class SpecRunInjection extends Service {
     this._register(
       injector.register(RUN_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
         const run = this.states.get(specRunKey);
-        if (run.phase !== 'implementing' && run.phase !== 'verifying') return undefined;
+        if (run.phase !== 'implementing' && run.phase !== 'verifying') return;
         const data = await this.spec.status();
-        if (data === null) return undefined;
+        if (data === null) return;
         const variant = runReminderVariant(injectedAt, this.context.get());
         const body = variant === 'full' ? RUN_FULL_REMINDER : RUN_SPARSE_REMINDER;
         return `${body}\n\nSpec directory: ${data.dir}`;

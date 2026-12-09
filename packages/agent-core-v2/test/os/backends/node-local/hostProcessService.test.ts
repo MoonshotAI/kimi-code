@@ -127,14 +127,16 @@ describe('HostProcessService', () => {
 
   it('terminates a process that outlives its timeout', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)'], { timeout: 200 });
+    const proc = await svc.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      timeout: 200,
+    });
     const code = await proc.wait();
     expect(code).not.toBe(0);
   });
 
   it('spawns a process and captures stdout + exit code', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'process.stdout.write("ok")']);
+    const proc = await svc.spawn(process.execPath, ['-e', 'process.stdout.write("ok")']);
     const out = await collect(proc.stdout);
     expect(out).toBe('ok');
     expect(await proc.wait()).toBe(0);
@@ -143,9 +145,13 @@ describe('HostProcessService', () => {
 
   it('passes env overrides to the child', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'process.stdout.write(process.env.FOO ?? "")'], {
-      env: { FOO: 'bar' },
-    });
+    const proc = await svc.spawn(
+      process.execPath,
+      ['-e', 'process.stdout.write(process.env.FOO ?? "")'],
+      {
+        env: { FOO: 'bar' },
+      },
+    );
     const out = await collect(proc.stdout);
     expect(out).toBe('bar');
     expect(await proc.wait()).toBe(0);
@@ -169,7 +175,7 @@ describe('HostProcessService', () => {
 
   it('terminates a running process with kill()', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)']);
+    const proc = await svc.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
     expect(proc.pid).toBeGreaterThan(0);
     await proc.kill('SIGTERM');
     const code = await proc.wait();
@@ -178,7 +184,7 @@ describe('HostProcessService', () => {
 
   it('reports the process group as alive only while the process runs', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)']);
+    const proc = await svc.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)']);
     try {
       expect(proc.isProcessGroupAlive?.()).toBe(true);
       await proc.kill('SIGKILL');
@@ -192,7 +198,7 @@ describe('HostProcessService', () => {
 
   it.skipIf(process.platform === 'win32')('still reaches the processes its group left behind after it exits', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', [
+    const proc = await svc.spawn(process.execPath, [
       '-e',
       "require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' }).unref()",
     ]);
@@ -214,7 +220,9 @@ describe('HostProcessService', () => {
 
   it('terminates a process that outlives its timeout', async () => {
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', ['-e', 'setTimeout(() => {}, 30000)'], { timeout: 200 });
+    const proc = await svc.spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      timeout: 200,
+    });
     const code = await proc.wait();
     expect(code).not.toBe(0);
   });
@@ -222,7 +230,7 @@ describe('HostProcessService', () => {
   it('keeps streaming stdout after backpressure pauses the source', async () => {
     const total = 4 * 1024 * 1024;
     const svc = ix.get(IHostProcessService);
-    const proc = await svc.spawn('node', [
+    const proc = await svc.spawn(process.execPath, [
       '-e',
       `process.stdout.write(Buffer.alloc(${total}, 65))`,
     ]);
@@ -370,7 +378,7 @@ describe.skipIf(process.platform !== 'win32')('HostProcessService on Windows', (
     const { HostProcessService: WindowsHostProcessService } =
       await import('#/os/backends/host/hostProcessService');
     const timers = createFakeTimers();
-    const proc = await new WindowsHostProcessService(timers).spawn('node', [
+    const proc = await new WindowsHostProcessService(timers).spawn(process.execPath, [
       '-e',
       'setTimeout(() => {}, 30000)',
     ]);

@@ -19,6 +19,7 @@ import {
   ToolSideEffects,
   type ExecutableToolResult,
   type ToolExecution,
+  type ToolResolveContext,
 } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
@@ -49,10 +50,13 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
     @IDraftReviewService private readonly draftReview: IDraftReviewService,
   ) {}
 
-  async resolveExecution(args: ExitSpecModeInput): Promise<ToolExecution> {
+  async resolveExecution(
+    args: ExitSpecModeInput,
+    context?: ToolResolveContext,
+  ): Promise<ToolExecution> {
     return {
       description: 'Presenting spec and exiting spec mode',
-      display: await this.resolveSpecReviewDisplay(args),
+      display: await this.resolveSpecReviewDisplay(args, context),
       approvalRule: this.name,
       execute: (_ctx) => this.execution(args),
     };
@@ -60,6 +64,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
 
   private async resolveSpecReviewDisplay(
     args: ExitSpecModeInput,
+    context?: ToolResolveContext,
   ): Promise<ToolInputDisplay | undefined> {
     this.acceptanceIssues = [];
     this.preflight = undefined;
@@ -87,6 +92,7 @@ export class ExitSpecModeTool implements IExitSpecModeTool {
           kind: 'spec',
           draft: specRevisionBytes(data.files).toString('utf8'),
           draftSha256,
+          signal: context?.signal,
         });
         await this.spec.recordPreflight({
           id: data.id,

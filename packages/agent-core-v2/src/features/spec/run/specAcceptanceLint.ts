@@ -1,6 +1,12 @@
+import { parseSpecTaskGraph } from './specTaskGraph';
+
 export interface SpecAcceptanceIssue {
   readonly taskId: string;
   readonly message: string;
+}
+
+export interface SpecAcceptanceOptions {
+  readonly ledgerV1?: boolean;
 }
 
 const TASK_HEADING = /^###\s+(T[0-9][\w.-]*)\b/;
@@ -30,6 +36,7 @@ interface TaskSection {
 export function validateSpecAcceptance(
   tasksMarkdown: string,
   requirementsMarkdown?: string,
+  options: SpecAcceptanceOptions = {},
 ): readonly SpecAcceptanceIssue[] {
   const issues: SpecAcceptanceIssue[] = [];
   const sections = taskSections(tasksMarkdown);
@@ -88,7 +95,16 @@ export function validateSpecAcceptance(
     }
   }
 
+  const graph = parseSpecTaskGraph(tasksMarkdown, { ledgerV1: options.ledgerV1 });
+  for (const message of graph.errors) {
+    issues.push({ taskId: taskIdFromMessage(message), message });
+  }
+
   return issues;
+}
+
+function taskIdFromMessage(message: string): string {
+  return /^(T[0-9][\w.-]*):/.exec(message)?.[1] ?? '(tasks)';
 }
 
 function taskSections(markdown: string): readonly TaskSection[] {

@@ -1,12 +1,25 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
+import { isUserCancellation } from '#/_base/utils/abort';
 import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IConfigService } from '#/app/config/config';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
-
 import {
-  IDraftReviewService,
+  SubagentCancelled,
+  SubagentCompleted,
+  SubagentFailed,
+  SubagentSpawned,
+  SubagentStarted,
+} from '#/session/subagent/mirrorAgentRun';
+import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import type { TokenUsage } from '#human/llm/usage';
+
+import { resolveDraftReviewTimeoutMs } from './configSection';
+import {
+  DRAFT_REVIEW_AGENT_HELPER,
+  type IDraftReviewService,
   type DraftReviewArea,
   type DraftReviewFinding,
   type DraftReviewRequest,
@@ -15,7 +28,6 @@ import {
 } from './draftReview';
 import { buildDraftReviewPrompt } from './draftReviewPrompt';
 
-const REVIEW_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_USER_REQUEST_CHARS = 4000;
 
 const SEVERITIES = new Set<DraftReviewSeverity>(['blocking', 'suggestion']);
@@ -38,6 +50,8 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
     @IAgentScopeContext private readonly scope: IAgentScopeContext,
     @IAgentContextMemoryService private readonly context: IAgentContextMemoryService,
     @ILogService private readonly log: ILogService,
+    @IConfigService private readonly config: IConfigService,
+    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
   ) {
     super();
   }
@@ -64,30 +78,78 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
     if (handle === undefined) {
       throw new Error(`Draft reviewer agent "${spawned.agentId}" was not created`);
     }
+    void this.dispatcher.dispatch(
+      new SubagentSpawned({
+        subagentId: spawned.agentId,
+        subagentName: 'draft-reviewer',
+        parentToolCallId: `draft-review:${spawned.agentId}`,
+        parentAgentId: callerAgentId,
+        callerAgentId,
+        description: `Review the ${request.kind} draft`,
+        runInBackground: false,
+        model: plan.model,
+        thinkingEffort: plan.thinking,
+      }),
+    );
     const controller = new AbortController();
+    const timeoutMs = resolveDraftReviewTimeoutMs(this.config);
     const timer = setTimeout(() => {
-      controller.abort(new Error('draft review timed out'));
-    }, REVIEW_TIMEOUT_MS);
+      controller.abort(
+        new Error(`draft review timed out after ${Math.round(timeoutMs / 60_000)} minutes`),
+      );
+    }, timeoutMs);
+    const onExternalAbort = (): void => {
+      controller.abort(request.signal?.reason);
+    };
     if (request.signal !== undefined) {
       if (request.signal.aborted) controller.abort(request.signal.reason);
-      else request.signal.addEventListener('abort', () => controller.abort(request.signal?.reason), { once: true });
+      else request.signal.addEventListener('abort', onExternalAbort, { once: true });
     }
+    let terminal = false;
+    const startTurn = (): void => {
+      void this.dispatcher.dispatch(new SubagentStarted({ subagentId: spawned.agentId }));
+    };
+    const complete = (summary: string, usage: TokenUsage | undefined): void => {
+      if (terminal) return;
+      terminal = true;
+      void this.dispatcher.dispatch(
+        new SubagentCompleted({ subagentId: spawned.agentId, resultSummary: summary, usage }),
+      );
+    };
+    const fail = (error: unknown): void => {
+      if (terminal) return;
+      terminal = true;
+      const reason: unknown = controller.signal.aborted ? controller.signal.reason : error;
+      if (isUserCancellation(reason)) {
+        void this.dispatcher.dispatch(new SubagentCancelled({ subagentId: spawned.agentId }));
+        return;
+      }
+      void this.dispatcher.dispatch(
+        new SubagentFailed({
+          subagentId: spawned.agentId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+    };
     try {
       this.log.debug('draft.review.start', {
         kind: request.kind,
         agentId: spawned.agentId,
         draftSha256: request.draftSha256,
       });
+      startTurn();
       const run = await this.subagents.run(
         handle.accessor.get(IAgentScopeContext).agentContext,
-        { kind: 'prompt', prompt: spawned.promptText },
+        { kind: 'prompt', prompt: spawned.promptText, helper: DRAFT_REVIEW_AGENT_HELPER },
         { signal: controller.signal },
       );
       const completion = await run.completion;
+      let usage = completion.usage;
       let verdict: DraftReviewVerdict;
       try {
         verdict = parseDraftVerdict(completion.summary);
       } catch (error) {
+        startTurn();
         const repair = await this.subagents.run(
           handle.accessor.get(IAgentScopeContext).agentContext,
           {
@@ -97,10 +159,12 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
               'Previous answer:',
               completion.summary.slice(0, 4000),
             ].join('\n'),
+            helper: DRAFT_REVIEW_AGENT_HELPER,
           },
           { signal: controller.signal },
         );
         const repaired = await repair.completion;
+        usage = repaired.usage;
         try {
           verdict = parseDraftVerdict(repaired.summary);
         } catch {
@@ -112,9 +176,24 @@ export class DraftReviewService extends Disposable implements IDraftReviewServic
         ok: verdict.ok,
         findings: verdict.findings.length,
       });
+      complete(verdict.summary, usage);
       return verdict;
+    } catch (error) {
+      fail(error);
+      throw error;
     } finally {
       clearTimeout(timer);
+      request.signal?.removeEventListener('abort', onExternalAbort);
+      try {
+        if (this.lifecycle.removeById !== undefined) {
+          await this.lifecycle.removeById(spawned.agentId);
+        } else {
+          const target = this.lifecycle.get?.(spawned.agentId);
+          if (target !== undefined) await this.lifecycle.remove?.(target);
+        }
+      } catch (error) {
+        this.log.warn('draftReview.cleanupFailed', { agentId: spawned.agentId, error });
+      }
     }
   }
 

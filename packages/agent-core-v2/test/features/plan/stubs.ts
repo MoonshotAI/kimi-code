@@ -25,7 +25,7 @@ function posixEnvironmentPath(): EnvironmentPath {
 export function draftReviewStub(): IDraftReviewService {
   return {
     _serviceBrand: undefined,
-    review: async () => ({ ok: true, summary: 'ready', findings: [], checked: [] }),
+    review: () => Promise.resolve({ ok: true, summary: 'ready', findings: [], checked: [] }),
   };
 }
 
@@ -77,13 +77,14 @@ export function createMapFs(
       if (content === undefined) return Promise.reject(missingFileError(path));
       return Promise.resolve(content);
     },
-    readBytes: async (path, n) => {
+    readBytes: (path, n) => {
       const content = files.get(path);
-      if (content === undefined) throw missingFileError(path);
+      if (content === undefined) return Promise.reject(missingFileError(path));
       const bytes = Buffer.from(content);
-      return n === undefined ? bytes : bytes.subarray(0, n);
+      return Promise.resolve(n === undefined ? bytes : bytes.subarray(0, n));
     },
     readLines: async function* (path) {
+      await Promise.resolve();
       const content = files.get(path);
       if (content === undefined) throw missingFileError(path);
       const lines = content.split('\n');

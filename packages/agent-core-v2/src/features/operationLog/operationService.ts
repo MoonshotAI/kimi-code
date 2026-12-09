@@ -326,23 +326,28 @@ export class AgentOperationService extends Service implements IAgentOperationSer
       failed = true;
       executionError = error;
     }
-    const after = await backend.captureView();
-    if (!operationViewsEqual(before, after)) {
-      await store.capture(
-        after,
-        {
-          at: this.clock.now(),
-          description: context.execution.description ?? context.toolCall.name,
-          origin: {
-            sessionId: this.session.sessionId,
-            agentId: this.agent.agentId,
-            turnId: context.turnId,
-            toolCallId: context.toolCall.id,
-            toolName: context.toolCall.name,
+    try {
+      const after = await backend.captureView();
+      if (!operationViewsEqual(before, after)) {
+        await store.capture(
+          after,
+          {
+            at: this.clock.now(),
+            description: context.execution.description ?? context.toolCall.name,
+            origin: {
+              sessionId: this.session.sessionId,
+              agentId: this.agent.agentId,
+              turnId: context.turnId,
+              toolCallId: context.toolCall.id,
+              toolName: context.toolCall.name,
+            },
           },
-        },
-        before,
-      );
+          before,
+        );
+      }
+    } catch (captureError) {
+      if (failed) throw executionError;
+      throw captureError;
     }
     if (failed) throw executionError;
   }

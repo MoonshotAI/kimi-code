@@ -119,10 +119,14 @@ export const RepoMutations = {
 
 export type RepoMutation = (typeof RepoMutations)[keyof typeof RepoMutations];
 
+export interface ToolResolveContext {
+  readonly signal: AbortSignal;
+}
+
 export interface ExecutableTool<Input = unknown> extends Tool {
   readonly sideEffect?: ToolSideEffect;
   readonly repoMutation?: RepoMutation;
-  resolveExecution(input: Input): ToolExecution | Promise<ToolExecution>;
+  resolveExecution(input: Input, context?: ToolResolveContext): ToolExecution | Promise<ToolExecution>;
 }
 
 export type ToolSource = 'builtin' | 'user' | 'mcp';

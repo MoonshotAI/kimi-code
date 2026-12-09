@@ -1,5 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+export const DRAFT_REVIEW_AGENT_HELPER = 'draft_review';
+
 export type DraftReviewKind = 'spec' | 'plan';
 export type DraftReviewSeverity = 'blocking' | 'suggestion';
 export type DraftReviewArea =

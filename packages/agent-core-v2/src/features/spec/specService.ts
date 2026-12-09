@@ -32,6 +32,8 @@ import type { ToolFileAccess } from '#/tool/toolContract';
 
 import { SpecErrors } from './errors';
 import { ExitSpecModeReview } from './exitSpecModeReview';
+import { installResultIssue } from './specInstallResult';
+import { mergeReferenceAudit } from './specAudit';
 import { SpecModeInjection } from './injection/specModeInjection';
 import {
   IAgentSpecService,
@@ -51,6 +53,12 @@ import {
   type SpecVerificationInput,
 } from './spec';
 import { resolveSpecRunConfig } from './configSection';
+import {
+  specExitNeedsApproval,
+  specFormatFromRequirements,
+  validateSpecFormat,
+} from './specFormat';
+import { parseScopeMatrix } from './specScopeMatrix';
 import { validateSpecAcceptance } from './run/specAcceptanceLint';
 import {
   SpecPreflightReviewed,
@@ -69,6 +77,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   private readonly review: ExitSpecModeReview;
   private readonly writeDenied: string;
   private pendingApproval: SpecApprovalPreparation | undefined;
+  private ledgerV1 = false;
 
   constructor(
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
@@ -142,6 +151,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
       throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'Already in spec mode');
     }
     const dir = this.specDirPathFor(id);
+    this.ledgerV1 = false;
 
     await this.hostFs.mkdir(dir, { recursive: true });
     await this.dispatcher.dispatch(new SpecModeEnter({ agentId: this.agentCtx.agentId, id }));
@@ -168,9 +178,22 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     if (!status.complete) {
       throw new Error2(SpecErrors.codes.SPEC_INCOMPLETE, 'The spec is incomplete');
     }
+    const requirements = status.files[SPEC_REQUIREMENTS_FILE] ?? '';
+    const formatError = validateSpecFormat(requirements);
+    if (formatError !== undefined) {
+      throw new Error2(SpecErrors.codes.SPEC_INCOMPLETE, formatError);
+    }
+    this.ledgerV1 = specFormatFromRequirements(requirements) === 'ledger-v1';
+    if (this.ledgerV1) {
+      const matrix = parseScopeMatrix(requirements);
+      if (matrix.error !== undefined) {
+        throw new Error2(SpecErrors.codes.SPEC_INCOMPLETE, matrix.error);
+      }
+    }
     const issues = validateSpecAcceptance(
       status.files[SPEC_TASKS_FILE] ?? '',
-      status.files[SPEC_REQUIREMENTS_FILE] ?? '',
+      requirements,
+      { ledgerV1: this.ledgerV1 },
     );
     if (issues.length > 0) {
       throw new Error2(
@@ -240,6 +263,9 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     if (run.blockedKind === 'spec_defect') {
       throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, 'The spec has a defect; discard it and create a new spec');
     }
+    if (run.blockedKind === 'install_pending') {
+      await this.assertInstallResult();
+    }
     const config = resolveSpecRunConfig(this.configService);
     if (run.blockedKind === 'budget') {
       if (config.maxTurns > 0 && run.turns >= config.maxTurns) {
@@ -277,6 +303,23 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     return specRevisionSha256(files) === run.revisionSha256;
   }
 
+  private async assertInstallResult(): Promise<void> {
+    const path = join(this.workspaceCtx.workDir, '.install', 'install-result.json');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await this.hostFs.readText(path));
+    } catch {
+      throw new Error2(
+        SpecErrors.codes.SPEC_MODE_INVALID,
+        'Install result is missing; run scripts/install-local.mjs --install first',
+      );
+    }
+    const issue = installResultIssue(parsed);
+    if (issue !== undefined) {
+      throw new Error2(SpecErrors.codes.SPEC_MODE_INVALID, `Install result is invalid: ${issue}`);
+    }
+  }
+
   private cancelRun(reason: string): void {
     const run = this.agentState.get(specRunKey);
     if (run.phase !== 'implementing' && run.phase !== 'verifying') return;
@@ -286,6 +329,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
       .catch(onUnexpectedError);
   }
   cancel(id?: string): void {
+    this.ledgerV1 = false;
     this.cancelRun('cancel');
     void this.dispatcher
       .dispatch(new SpecModeCancel({ agentId: this.agentCtx.agentId, id }))
@@ -294,6 +338,7 @@ export class AgentSpecService extends Service implements IAgentSpecService {
   }
 
   exit(id?: string): void {
+    this.ledgerV1 = false;
     this.cancelRun('exit');
     void this.dispatcher
       .dispatch(new SpecModeExit({ agentId: this.agentCtx.agentId, id }))
@@ -335,7 +380,11 @@ export class AgentSpecService extends Service implements IAgentSpecService {
 
   async recordPreflight(input: SpecPreflightInput): Promise<void> {
     const dir = this.specDirPathFor(input.id);
-    await this.hostFs.writeText(join(dir, SPEC_REVIEW_FILE), input.report);
+    const report =
+      input.referenceAudit === undefined
+        ? input.report
+        : mergeReferenceAudit(input.report, input.referenceAudit);
+    await this.hostFs.writeText(join(dir, SPEC_REVIEW_FILE), report);
     await this.dispatcher.dispatch(
       new SpecPreflightReviewed({
         agentId: this.agentCtx.agentId,
@@ -355,6 +404,14 @@ export class AgentSpecService extends Service implements IAgentSpecService {
     const reportKey = `spec/${input.id}/verify/v${String(input.round)}.md`;
     await this.hostFs.writeText(join(dir, SPEC_VERIFICATION_FILE), input.report);
     await this.blobs.put(this.agentCtx.scope(), reportKey, bytes);
+    if (input.items !== undefined || input.evidenceByTask !== undefined) {
+      const jsonKey = `spec/${input.id}/verify/v${String(input.round)}.json`;
+      const payload = JSON.stringify({
+        items: input.items ?? [],
+        evidenceByTask: input.evidenceByTask ?? {},
+      });
+      await this.blobs.put(this.agentCtx.scope(), jsonKey, Buffer.from(payload, 'utf8'));
+    }
     await this.dispatcher.dispatch(
       new SpecRunVerified({
         agentId: this.agentCtx.agentId,
@@ -365,6 +422,8 @@ export class AgentSpecService extends Service implements IAgentSpecService {
         missing: input.missing,
         reportKey,
         reportSha256: createHash('sha256').update(bytes).digest('hex'),
+        items: input.items,
+        evidenceByTask: input.evidenceByTask,
       }),
     );
   }
@@ -419,9 +478,22 @@ export class AgentSpecService extends Service implements IAgentSpecService {
 
     const toolName = event.toolCall.name;
     if (toolName === 'ExitSpecMode') {
-      if (this.modeService.mode !== 'auto') {
-        event.waitUntil(() => this.review.requestApproval(event));
-      }
+      const format = this.ledgerV1 ? 'ledger-v1' : 'legacy';
+      if (!specExitNeedsApproval(format, this.modeService.mode)) return;
+      event.waitUntil(async () => {
+        const decision = await this.review.requestApproval(event);
+        if (decision !== undefined) return decision;
+        if (this.ledgerV1) {
+          return {
+            veto: denyToolExecution(
+              this.toolApproval.formatDenyMessage(
+                'Spec approval is required for ledger-v1, even in auto mode.',
+              ),
+            ),
+          };
+        }
+        return;
+      });
       return;
     }
 

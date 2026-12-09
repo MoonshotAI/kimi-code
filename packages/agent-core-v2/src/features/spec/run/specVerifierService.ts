@@ -10,7 +10,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 
 import {
-  ISpecVerifierService,
+  type ISpecVerifierService,
   type SpecVerificationCheck,
   type SpecVerificationItem,
   type SpecVerificationRequest,
@@ -18,6 +18,7 @@ import {
   type SpecVerificationStatus,
 } from './specVerifier';
 import { buildSpecVerificationPrompt } from './specVerificationPrompt';
+import { attachTaskDataFlow } from './specVerifierDataFlow';
 
 interface RawVerdict {
   readonly ok: boolean;
@@ -71,13 +72,18 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
     handle.accessor.get(IAgentPermissionModeService).setMode('auto');
     const controller = new AbortController();
     const timeoutMs = resolveSpecRunConfig(this.config).verifierTimeoutMs;
-    const timer = setTimeout(() => controller.abort(new Error('spec verification timed out')), timeoutMs);
+    const timer = setTimeout(() => {
+      controller.abort(new Error('spec verification timed out'));
+    }, timeoutMs);
     const signal = request.signal;
+    const onExternalAbort = (): void => {
+      controller.abort(signal?.reason);
+    };
     if (signal !== undefined) {
       if (signal.aborted) controller.abort(signal.reason);
-      else signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true });
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
     }
-    const before = await this.git.status(this.workspace.workDir).catch(() => undefined);
+    const before = await this.git.status(this.workspace.workDir).catch(() => null);
     try {
       this.log.debug('spec.verify.start', {
         specId: request.spec.id,
@@ -90,8 +96,8 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
         { signal: controller.signal },
       );
       const completion = await run.completion;
-      const after = await this.git.status(this.workspace.workDir).catch(() => undefined);
-      if (before !== undefined && after !== undefined && !sameTrackedWorkspace(before, after)) {
+      const after = await this.git.status(this.workspace.workDir).catch(() => null);
+      if (before !== null && after !== null && !sameTrackedWorkspace(before, after)) {
         throw new Error('verifier modified tracked workspace files');
       }
       let verdict: RawVerdict;
@@ -118,6 +124,10 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
         }
       }
       verdict = withCoverage(verdict, request.spec);
+      verdict = {
+        ...verdict,
+        tasks: attachTaskDataFlow(verdict.tasks, request.spec.files['tasks.md'] ?? ''),
+      };
       const result = toResult(verdict, request);
       this.log.debug('spec.verify.result', {
         specId: request.spec.id,
@@ -127,6 +137,17 @@ export class SpecVerifierService extends Disposable implements ISpecVerifierServ
       return result;
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
+      try {
+        if (this.lifecycle.removeById !== undefined) {
+          await this.lifecycle.removeById(spawned.agentId);
+        } else {
+          const target = this.lifecycle.get?.(spawned.agentId);
+          if (target !== undefined) await this.lifecycle.remove?.(target);
+        }
+      } catch (error) {
+        void error;
+      }
     }
   }
 }
@@ -137,8 +158,8 @@ function sameTrackedWorkspace(before: FsGitStatusResponse, after: FsGitStatusRes
 
 function trackedSignature(status: FsGitStatusResponse): string {
   return Object.entries(status.entries)
-    .filter(([, value]) => value !== 'ignored' && value !== 'untracked')
-    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(([, value]) => value !== 'ignored')
+    .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([path, value]) => `${path}:${value}`)
     .join('\n');
 }
@@ -307,6 +328,13 @@ function normalizeItems(value: unknown, kind: 'requirement' | 'task'): readonly 
       ok: record['ok'],
       evidence: record['evidence'],
       missing: typeof record['missing'] === 'string' ? record['missing'] : undefined,
+      dataFlow: typeof record['dataFlow'] === 'string' ? record['dataFlow'] : undefined,
+      trace: record['trace'],
+      command: typeof record['command'] === 'string' ? record['command'] : undefined,
+      exitCode: typeof record['exitCode'] === 'number' && Number.isInteger(record['exitCode'])
+        ? record['exitCode']
+        : undefined,
+      fileLine: typeof record['fileLine'] === 'string' ? record['fileLine'] : undefined,
     });
   }
   return items;
@@ -326,7 +354,12 @@ function normalizeChecks(value: unknown): readonly SpecVerificationCheck[] | und
     ) {
       return undefined;
     }
-    checks.push({ command: record['command'], exitCode: record['exitCode'], summary: record['summary'] });
+    checks.push({
+      command: record['command'],
+      exitCode: record['exitCode'],
+      summary: record['summary'],
+      taskId: typeof record['taskId'] === 'string' ? record['taskId'] : undefined,
+    });
   }
   return checks;
 }

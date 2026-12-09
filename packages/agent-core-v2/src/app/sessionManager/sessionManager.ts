@@ -23,6 +23,7 @@ export interface CreateManagedSessionOptions extends CreateSessionOptions {
 export interface MoveManagedSessionOptions {
   readonly sessionId: string;
   readonly workDir: string;
+  readonly workspaceId?: string;
 }
 
 export interface UnguardedSessionLifecycle {

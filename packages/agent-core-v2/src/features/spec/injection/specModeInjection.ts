@@ -31,10 +31,10 @@ export class SpecModeInjection extends Service {
     this._register(
       injector.register(SPEC_MODE_INJECTION_VARIANT, async ({ lastInjectedAt: injectedAt }) => {
         const run = this.states.get(specRunKey);
-        if (run.phase === 'implementing' || run.phase === 'verifying') return undefined;
+        if (run.phase === 'implementing' || run.phase === 'verifying') return;
         const data = await this.spec.status();
         if (data === null) {
-          if (!this.states.get(specWasActiveKey)) return undefined;
+          if (!this.states.get(specWasActiveKey)) return;
           this.states.set(specWasActiveKey, false);
           return SPEC_MODE_EXIT_REMINDER;
         }
@@ -50,7 +50,7 @@ export class SpecModeInjection extends Service {
         const variant = specModeReminderVariant(injectedAt, this.context.get());
         if (variant === 'full') return withSpecDirFooter(SPEC_MODE_FULL_REMINDER, specDir);
         if (variant === 'sparse') return withSpecDirFooter(SPEC_MODE_SPARSE_REMINDER, specDir);
-        return undefined;
+        return;
       }),
     );
   }

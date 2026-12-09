@@ -72,6 +72,12 @@ export function routeFor(model: Model, presets: ProviderRequesterPresets): Adapt
         providerId: 'antigravity',
       };
     case 'google-genai':
+      if (definition?.requester !== undefined) {
+        return {
+          requester: definition.requester,
+          providerId: model.providerType ?? 'google_genai',
+        };
+      }
       return model.providerOptions?.vertexai === true
         ? {
             requester: presets.googleVertex,

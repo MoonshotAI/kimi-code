@@ -458,6 +458,7 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: () => nextPluginHooks(blockReload, gates),
+            enabledManagedHooks: () => Promise.resolve([]),
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
           reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
@@ -481,6 +482,7 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IAgentTaskService, {});
           reg.define(IHostProcessService, HostProcessService);
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
@@ -1032,6 +1034,7 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IAgentTaskService, {});
           reg.define(IHostProcessService, HostProcessService);
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
@@ -1601,6 +1604,7 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(ISessionMetadata, stubSessionMetadata());
           reg.defineInstance(ISessionAgentProfileCatalog, stubProfileCatalog());
           reg.defineInstance(IModelService, stubModelService());
+          reg.definePartialInstance(IManagedPolicyService, {});
           reg.definePartialInstance(IAgentLifecycleService, {
             handleOf: () => mainHandle,
           });
@@ -1615,6 +1619,7 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.definePartialInstance(IPluginService, {
             enabledHooks: () => Promise.resolve([]),
+            enabledManagedHooks: () => Promise.resolve([]),
             onDidReload: Event.None as IPluginService['onDidReload'],
           });
           reg.defineInstance(IBootstrapService, stubBootstrap());

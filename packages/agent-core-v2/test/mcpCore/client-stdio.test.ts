@@ -566,11 +566,32 @@ describe('StdioMcpClient', () => {
     expect(closes).toEqual([]);
   }, 15000);
 
+  it('does not fire session evidence when tracked resources are disposed without closing the client', async () => {
+    const { client, tracked } = createTrackingClient({
+      transport: 'stdio',
+      ...mockStdioServer(),
+    });
+    const closes: number[] = [];
+    client.onSessionEvidence(() => closes.push(Date.now()));
+    await client.connect();
+    expect(tracked).toHaveLength(2);
+    for (const entry of tracked.toReversed()) {
+      await entry.dispose();
+    }
+    await new Promise((r) => setTimeout(r, 200));
+    expect(closes).toEqual([]);
+    await client.close();
+  }, 15000);
+
   function createTrackingClient(config: McpServerStdioConfig): {
     client: StdioMcpClient;
-    tracked: Array<{ sessionId?: string; disposed: boolean }>;
+    tracked: Array<{ sessionId?: string; disposed: boolean; dispose: () => Promise<void> | void }>;
   } {
-    const tracked: Array<{ sessionId?: string; disposed: boolean }> = [];
+    const tracked: Array<{
+      sessionId?: string;
+      disposed: boolean;
+      dispose: () => Promise<void> | void;
+    }> = [];
     const environment = Object.assign(
       new FakeEnvironment(
         { environmentId: 'local', generation: 'test' },
@@ -585,16 +606,24 @@ describe('StdioMcpClient', () => {
       resource: T,
       sessionId?: string,
     ): T => {
-      const entry = { sessionId, disposed: false };
+      const entry: {
+        sessionId?: string;
+        disposed: boolean;
+        dispose: () => Promise<void> | void;
+      } = {
+        sessionId,
+        disposed: false,
+        dispose: () => {
+          if (entry.disposed) return undefined;
+          entry.disposed = true;
+          return resource.dispose();
+        },
+      };
       tracked.push(entry);
       return new Proxy(resource, {
         get: (target, property) => {
           if (property === 'dispose') {
-            return () => {
-              if (entry.disposed) return undefined;
-              entry.disposed = true;
-              return target.dispose();
-            };
+            return entry.dispose;
           }
           return Reflect.get(target, property, target);
         },

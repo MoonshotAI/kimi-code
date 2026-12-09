@@ -8,9 +8,9 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 
-import type { ISpecSubmitForReviewTool } from './spec-submit-for-review';
 import {
   SpecSubmitForReviewInputSchema,
+  type ISpecSubmitForReviewTool,
   type SpecSubmitForReviewInput,
 } from './spec-submit-for-review';
 import DESCRIPTION from './spec-submit-for-review.md?raw';
@@ -18,7 +18,7 @@ import DESCRIPTION from './spec-submit-for-review.md?raw';
 export class SpecSubmitForReviewTool implements ISpecSubmitForReviewTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'SpecSubmitForReview' as const;
-  readonly sideEffect = ToolSideEffects.read;
+  readonly sideEffect = ToolSideEffects.write;
   readonly repoMutation = RepoMutations.none;
   readonly description: string = DESCRIPTION;
   readonly parameters: Record<string, unknown> = toInputJsonSchema(
