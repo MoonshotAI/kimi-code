@@ -382,7 +382,10 @@ describe('quota auto-resume Lab gate', () => {
       expect(document.querySelector('[data-testid="quota-auto-continue-setting"]')).toBeNull();
 
       const agentPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find((el) => el.style.display !== 'none')!;
-      expect(agentPanel.querySelector('.sec-title')?.textContent?.trim()).toBe('Agent defaults');
+      const sectionTitles = [...agentPanel.querySelectorAll('.sec-title')].map((el) => el.textContent?.trim());
+      expect(sectionTitles).toContain('Composer');
+      expect(sectionTitles).not.toContain('Auto-continue when credits reset');
+      expect(agentPanel.querySelector('button[role="switch"][aria-label="Auto-continue when credits reset"]')).toBeNull();
       expect(rig.getUsage).toHaveBeenCalledTimes(1);
 
       await rig.openSettingsTab('Lab');
