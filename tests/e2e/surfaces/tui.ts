@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
@@ -59,6 +59,7 @@ import {
   type ToolStatus,
   type WindowSize,
 } from '../support/verbs';
+import { CastRecorder, recordMode, REPLAY_TYPES, type Recording } from '../support/replay';
 import { productEnv } from './environment';
 import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
@@ -1499,12 +1500,16 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private queued: QueuedMessage[] = [];
   private steered: string[] = [];
   private prompted = false;
+  private readonly cast: CastRecorder | undefined;
+  private readonly castFile: string;
 
   constructor(
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs }: {
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs, cast, castFile }: {
+      readonly cast: CastRecorder | undefined;
+      readonly castFile: string;
       readonly workspace: string;
       readonly lastPrompt: string | undefined;
       readonly size: WindowSize;
@@ -1518,6 +1523,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     },
   ) {
     this.pty = pty;
+    this.cast = cast;
+    this.castFile = castFile;
     this.models = account === undefined ? models : [...models, account.modelName, account.modelDisplayName];
     this.clipboard = clipboard;
     this.account = account;
@@ -1532,6 +1539,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
     const arrive = lagged(terminalLagMs);
     pty.onData((text) => {
+      cast?.output(text);
       arrive(() => {
         this.received += text.length;
         this.output = (this.output + text).slice(-OUTPUT_TAIL);
@@ -1543,6 +1551,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
     pty.onExit(({ exitCode }) => {
       this.closed = true;
+      cast?.exit(exitCode);
       arrive(() => {
         this.ptyExit = exitCode;
         this.terminal.write(this.unshown);
@@ -2107,6 +2116,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
+    this.cast?.resize(to.columns, to.rows);
     this.size = size;
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
@@ -3258,6 +3268,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     return { kind: 'text', text: rows.slice(0, rows.findLastIndex((row) => row !== '') + 1).join('\n') };
   }
 
+  mark(label: string): Promise<void> {
+    this.cast?.mark(label);
+    return Promise.resolve();
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const { cast } = this;
+    if (cast === undefined) return [];
+    await cast.save(this.castFile);
+    return [{ name: basename(this.castFile), path: this.castFile, contentType: REPLAY_TYPES.cast, startedAt: cast.startedAt }];
+  }
+
   async diagnostics(): Promise<readonly Diagnostic[]> {
     const screen = await this.read();
     return [
@@ -3693,7 +3715,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private write(input: string): void {
     this.inputs.push(input.slice(-200));
     if (this.inputs.length > RECENT_INPUTS) this.inputs.shift();
-    this.pty.write(this.encode(input));
+    const encoded = this.encode(input);
+    this.cast?.input(encoded);
+    this.pty.write(encoded);
   }
 
   private exitCode(): number | undefined {
@@ -3791,6 +3815,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     cwd: home.workspace,
     env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()) },
   };
+  const cast = recordMode() === 'off' ? undefined : new CastRecorder({ cols: options.cols, rows: options.rows, type: TERMINAL_NAME });
   let exitMarker: string | undefined;
   let pty: IPty;
   if (process.platform === 'win32') {
@@ -3802,13 +3827,13 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(given);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, `tui-${launch}.cast`) });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();
-    throw new StartupFailure(error, diagnostics);
+    throw new StartupFailure(error, diagnostics, undefined, await driver.recordings());
   }
   return driver;
 }

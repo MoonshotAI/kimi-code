@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
+import { recordMode } from '../support/replay';
 import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
@@ -176,7 +177,7 @@ class WebDriver extends PageDriver {
     const diagnostics = await this.diagnostics();
     const state = this.describe();
     await this.kill();
-    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'));
+    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'), await this.recordings());
   }
 
   async close(): Promise<void> {
@@ -350,6 +351,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       timeout: TIMEOUTS.server,
       locale: 'en-US',
       viewport: VIEWPORTS[size],
+      ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
     driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan });
     await driver.ready(overLan ? onLanHost(address) : address);

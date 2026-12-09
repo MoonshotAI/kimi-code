@@ -49,6 +49,7 @@ import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
 import { attachMetric } from './metrics';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
+import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
 import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, GIT_TITLE, MCP_TITLES, STEP_TITLES } from './steps';
 import {
@@ -227,7 +228,6 @@ const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']
 const DRIVER_ARGS: ReadonlySet<string> = new Set(['-c', '--continue', '-C', '-S', '--session', '-r', '--resume', '-p', '--prompt', '--output-format']);
 
 const SELF_TEST_KINDS = ['positive', 'negative'] as const;
-const TRACE = 'trace';
 const SIGNED_IN_TOKEN = 'e2e-signed-in-token';
 const LEFTOVER_AFTER_KILL_MS = 1_000;
 const NO_AUTO_TITLES: KimiConfig = { extra: { auto_session_title: false } };
@@ -629,6 +629,9 @@ class ScenarioSession {
   private readonly conversations: Conversation[] = [this.conversation];
   private workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly earlierDiagnostics: Diagnostic[] = [];
+  private readonly mode = recordMode();
+  private readonly recordings: Recording[] = [];
+  private kept: readonly RecordingStart[] = [];
   private readonly performed = new Set<Verb>();
   private readonly rebuilds: Rebuild[] = [];
   private kind: CaseKind = 'self-test';
@@ -820,8 +823,17 @@ class ScenarioSession {
       if (closingFailure !== undefined) throw closingFailure;
       clean = passed;
     } finally {
-      await this.attachRecordData(testInfo);
-      const left = this.driver === undefined ? [] : await this.killProduct(this.driver);
+      let left: string[] = [];
+      try {
+        const { driver } = this;
+        if (driver !== undefined) {
+          left = await this.killProduct(driver);
+          this.recordings.push(...(await driver.recordings()));
+        }
+        await this.attachRecordings(testInfo, clean);
+      } finally {
+        await this.attachRecordData(testInfo);
+      }
       if (left.length > 0) testInfo.annotations.push({ type: 'leftover processes', description: left.join('\n\n') });
       await model?.close();
       await this.kimi?.close();
@@ -846,6 +858,7 @@ class ScenarioSession {
     await base.step(
       title,
       async () => {
+        await this.driver?.mark(title);
         const before = this.requestCount();
         try {
           (PRECHECKS[verb] as ((...values: readonly unknown[]) => void) | undefined)?.(...args);
@@ -931,13 +944,14 @@ class ScenarioSession {
     } catch (error) {
       if (error instanceof StartupFailure) {
         for (const diagnostic of error.diagnostics) this.earlierDiagnostics.push(this.earlier(diagnostic));
+        this.recordings.push(...error.recordings);
       }
       throw error;
     }
   }
 
   private earlier(diagnostic: Diagnostic): Diagnostic {
-    return diagnostic.name === TRACE ? diagnostic : { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
+    return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
   private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel'> {
@@ -992,6 +1006,7 @@ class ScenarioSession {
     const problems = await this.shutdownProblems(driver, quit);
     for (const diagnostic of await driver.diagnostics()) this.earlierDiagnostics.push(this.earlier(diagnostic));
     problems.push(...(await this.killProduct(driver)));
+    this.recordings.push(...(await driver.recordings()));
     this.driver = undefined;
     if (problems.length > 0) throw new Error(`The product did not shut down cleanly before ${verb}():\n\n${problems.join('\n\n')}`);
     this.launches += 1;
@@ -1161,6 +1176,21 @@ class ScenarioSession {
     return directoryChanges(baseline, now).map(({ path, kind }) => ({ path, kind, declared: this.declared.has(path) }));
   }
 
+  private async attachRecordings(testInfo: TestInfo, clean: boolean): Promise<void> {
+    if (!keepsRecordings(this.mode, clean)) return;
+    const kept: RecordingStart[] = [];
+    for (const recording of this.recordings) {
+      await testInfo.attach(recording.name, { path: recording.path, contentType: recording.contentType });
+      kept.push({ name: recording.name, startedAt: recording.startedAt });
+    }
+    this.kept = kept;
+    const { home } = this;
+    if (!clean || home === undefined) return;
+    for (const record of await productRecords(home)) {
+      if (record.name.startsWith(PRODUCT_LOG) && 'path' in record) await testInfo.attach(record.name, { path: record.path, contentType: 'text/plain' });
+    }
+  }
+
   private async attachRecordData(testInfo: TestInfo): Promise<void> {
     let disk: DiskChange[] | null;
     try {
@@ -1191,6 +1221,7 @@ class ScenarioSession {
       },
       disk,
       closing: this.closing,
+      recordings: this.kept,
     };
     await testInfo.attach(RECORD_DATA, { body: JSON.stringify(data), contentType: 'application/json' });
   }
