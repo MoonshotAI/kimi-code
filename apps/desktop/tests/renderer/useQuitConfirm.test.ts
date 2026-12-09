@@ -181,7 +181,10 @@ describe('createQuitConfirmHandler', () => {
       expect(confirm).not.toHaveBeenCalled();
       expect(confirmWithCheckbox).toHaveBeenCalledWith({
         title: 'app.updateRestartTitle',
-        message: 'app.updateRestartMessageSessions\n• Fix login bug\n• Write tests',
+        blocks: [
+          { type: 'text', text: 'app.updateRestartMessageSessions' },
+          { type: 'list', items: ['Fix login bug', 'Write tests'] },
+        ],
         confirmLabel: 'app.updateRestartConfirm',
         cancelLabel: 'app.quitConfirmCancel',
         variant: 'primary',
@@ -212,8 +215,11 @@ describe('createQuitConfirmHandler', () => {
       await handler.prompt(8, ['busy', 'remote-control'], update(['A', 'B', 'C', 'D', 'E']));
       expect(confirmWithCheckbox).toHaveBeenCalledWith(
         expect.objectContaining({
-          message:
-            'app.updateRestartMessageSessions\n• A\n• B\n• C\napp.updateRestartMoreSessions:2\n\napp.updateRestartMessageRemoteControl',
+          blocks: [
+            { type: 'text', text: 'app.updateRestartMessageSessions' },
+            { type: 'list', items: ['A', 'B', 'C'], more: 'app.updateRestartMoreSessions:2' },
+            { type: 'text', text: 'app.updateRestartMessageRemoteControl' },
+          ],
         }),
       );
     });
