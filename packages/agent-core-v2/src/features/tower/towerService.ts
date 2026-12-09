@@ -75,9 +75,11 @@ import {
 import { isTowerFeatureAssembled } from './towerFeature';
 import {
   collectTowerReconcileGaps,
+  isTowerAgentStoppedByUser,
   TOWER_RECONCILE_ALERT_LIMIT,
   TOWER_RECONCILE_SENDER,
   TOWER_RECONCILE_TICK_MS,
+  towerDeathWakeGap,
 } from './reconcileWatch';
 import { TowerInboxSent, TowerModeEnter, TowerModeExit, towerKey, towerOwnerKey } from './towerOps';
 import { newTowerStore, runningTowerAgentIds } from './sandbox/ops/support';
@@ -141,11 +143,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('tower', async (_ctx, next) => {
+      this.dispatcher.afterRestore('tower', async () => {
         await this.reconcileForeignTower();
         this.restoreTowerTools();
+        if (this.isActive) {
+          await this.modeMutex.current?.beforeTowerEnter();
+        }
         this.reconcileTowerProjection();
-        await next();
       }),
     );
     if (featureManager !== undefined) {
@@ -693,10 +697,24 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       sessionId: this.sessionCtx.sessionId,
       pid: process.pid,
     });
-    await store.markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId).then(
-      () => undefined,
-      () => undefined,
-    );
+    const entry = await store
+      .markAgentDied(info.agentId, info.status, info.stopReason, this.sessionCtx.sessionId)
+      .then(
+        (recorded) => recorded,
+        () => undefined,
+      );
+    if (entry === undefined || isTowerAgentStoppedByUser(entry)) return;
+    if (this.wakeDisposed || !this.isActive) return;
+    const missionId = entry.missionId ?? entry.reviewMissionId;
+    const gap = towerDeathWakeGap(entry, missionId);
+    if (gap === undefined) return;
+    this.enqueueInboxWake({
+      key: `reconcile:${gap.key}`,
+      from: TOWER_RECONCILE_SENDER,
+      subject: gap.subject,
+      ...(gap.missionId === '' ? {} : { missionId: gap.missionId }),
+    });
+    this.scheduleInboxWake();
   }
 
   private async clearTowerAgentDeath(agentId: string): Promise<void> {

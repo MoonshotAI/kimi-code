@@ -13,11 +13,8 @@ const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__)\/|\.(?:test|spec|e2e)\.[
 const EXCLUDED_PREFIXES = [
   'scripts/checks/',
   'packages/testkit/',
-  'apps/desktop/e2e/fixtures/',
   'packages/agent-core-v2/test/harness/',
 ];
-const DESKTOP_APP_FIXTURE_IMPORT = /import\s*\{([^}]*)\}\s*from\s*['"][^'"]*fixtures\/app['"]/g;
-const DESKTOP_STUB_DSL_IMPORT = /from\s*['"][^'"]*fixtures\/model['"]/g;
 const KIMI_SERVICE_PROTOCOL = /chat_title|\/coding\/v1\/(?:tools|feedback)\b|upload_url|upload_complete|(?<!\/api\/v1)\/(?:client|resource)_configs\b|KIMI_CODE_BASE_URL['"]?\s*[:,=]\s*`https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\$\{/g;
 const REMOTE_CONTROL_RELAY_PROTOCOL = /register_(?:ack|nak)|\/v1\/remote\/(?:create|http)\b|\bbody_base64\b|set-cookie['"]?\s*:\s*['"`]rc_session=/gi;
 const MCP_SERVER_CONSTRUCTION = /\bnew (?:McpServer|StdioServerTransport|StreamableHTTPServerTransport|SSEServerTransport)\(/g;
@@ -61,15 +58,6 @@ export const MODEL_CATALOG_CLIENT_PROTOCOL_TESTS = new Map([
 const isListed = (listed, file) => [...listed.keys()].some((prefix) => file.startsWith(prefix));
 
 export const LEGACY_DOUBLES = [
-  {
-    id: 'desktop-stub-model',
-    instead: 'write the journey in tests/e2e (see tests/e2e/AGENTS.md); apps/desktop/e2e only changes to migrate or delete journeys',
-    applies: (file) => file.startsWith('apps/desktop/'),
-    count: (text) => {
-      const stubTests = stubTestNames(text).reduce((total, name) => total + occurrences(text, new RegExp(`^\\s*${name}(?:\\.(?:only|skip|fixme|fail))?\\(`, 'gm')), 0);
-      return stubTests + occurrences(text, DESKTOP_STUB_DSL_IMPORT);
-    },
-  },
   {
     id: 'inline-openai-stream',
     instead: 'script the reply with the testkit fake model (@moonshot-ai/testkit/model) instead of writing OpenAI stream chunks by hand',
@@ -157,17 +145,6 @@ export function formatReport(changes) {
       `  What to do: run \`node ${CHECK_FILE} --update\` and commit the baseline.`,
     ],
   });
-}
-
-export function stubTestNames(text) {
-  const names = [];
-  for (const [, specifiers] of text.matchAll(DESKTOP_APP_FIXTURE_IMPORT)) {
-    for (const specifier of specifiers.split(',')) {
-      const [imported, local] = specifier.trim().replace(/^type\s+/, '').split(/\s+as\s+/);
-      if (imported === 'test') names.push(local ?? imported);
-    }
-  }
-  return names;
 }
 
 function occurrences(text, pattern) {

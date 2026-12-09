@@ -10,7 +10,6 @@ import { Event, type Event as KimiEvent } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { userCancellationReason } from '#/_base/utils/abort';
-import { createHooks } from '#/hooks';
 import { call, finishWith, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
@@ -339,7 +338,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         if (serviceId === IWireService) {
           return {
             _serviceBrand: undefined,
-            hooks: createHooks(['onDidRestore']),
             dispatch: () => {},
             replay: async () => {},
             flush: async () => {},
@@ -352,7 +350,7 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
         if (serviceId === IEventDispatcher) {
           return {
             _serviceBrand: undefined,
-            hooks: createHooks(['onDidRestore']),
+            afterRestore: () => noopDisposable(),
             dispatch: (event: Event2) => {
               publishedEvents.push(event);
               return Promise.resolve();

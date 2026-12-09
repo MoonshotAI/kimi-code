@@ -17,10 +17,10 @@ export class DebugFeature extends Feature {
     super();
     this.contributeService(LifecycleScope.App, IDebugCascadeService, DebugCascadeService);
     this.contributeService(LifecycleScope.App, IDebugLedgerService, DebugLedgerService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeService(LifecycleScope.App, IDebugGraphService, DebugGraphService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
   }
 }

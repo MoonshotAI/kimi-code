@@ -20,7 +20,7 @@ export class BrowserControlOwnershipState {
   private blocked = new Map<string, BlockedController>();
   private revisions = new Map<string, number>();
   private takeoverRevisions = new Map<string, number>();
-  private turns = new Map<string, string>();
+  private turns = new Map<string, number>();
   private clocks = new Map<string, { startedAt: number; pausedAt: number | null }>();
   private agentClosing = new Map<string, number>();
 
@@ -38,7 +38,6 @@ export class BrowserControlOwnershipState {
     const active = new Map<string, BrowserControlPresentation>();
     for (const control of controls) {
       this.sessions.set(control.browserId, control.sessionId);
-      if (control.controller === undefined) this.observeTurn(control.sessionId, control.turnId);
       if (control.status !== 'idle' && (control.controller !== undefined || control.turnId !== null)) {
         active.set(control.sessionId, control);
       }
@@ -136,16 +135,16 @@ export class BrowserControlOwnershipState {
 
   isAgentClosing(browserId: string): boolean { return this.agentClosing.has(browserId); }
 
-  observeTurn(sessionId: string, turnId: string | null): void {
-    if (turnId === null) return;
+  observeTurn(sessionId: string, turnId: number): boolean {
     const previous = this.turns.get(sessionId);
     this.turns.set(sessionId, turnId);
-    if (previous !== undefined && previous !== turnId) {
-      const key = this.key(sessionId);
-      if (this.blocked.delete(key)) trySendDesktopEvent('browser_control_changed', { action: 'handback', trigger: 'new_turn', session_id: sessionId });
-      this.revisions.set(key, this.revision(sessionId) + 1);
-      this.clocks.delete(key);
-    }
+    if (previous === undefined || previous === turnId) return false;
+    const key = this.key(sessionId);
+    const handedBack = this.blocked.delete(key);
+    if (handedBack) trySendDesktopEvent('browser_control_changed', { action: 'handback', trigger: 'new_turn', session_id: sessionId });
+    this.revisions.set(key, this.revision(sessionId) + 1);
+    this.clocks.delete(key);
+    return handedBack;
   }
 
   assertAllowed(sessionId: string | undefined, revision?: number, run?: BrowserSubagentRun, allowRelease = false): void {

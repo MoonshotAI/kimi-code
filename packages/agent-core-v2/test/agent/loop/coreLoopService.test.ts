@@ -1925,6 +1925,7 @@ testkitTest(
   async ({ agent, model }) => {
     const loop = agent.get(IAgentLoopService);
     expect(loop.loop.state.gated).toBe(true);
+    const preStartGate = loop.loop.acquireGate();
     const aborted: string[] = [];
     agent.get(IEventBus).subscribe(PromptAborted, (event) => aborted.push(event.promptId));
 
@@ -1960,6 +1961,7 @@ testkitTest(
     });
     expect(aborted).toEqual(['p_parked', 'n_parked']);
 
+    preStartGate?.dispose();
     await agent.restorePersisted();
     model.script(say('live answer'));
     loop.submit({

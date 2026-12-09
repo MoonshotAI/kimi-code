@@ -60,9 +60,10 @@ import {
   type WindowSize,
 } from '../support/verbs';
 import { productEnv } from './environment';
-import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED } from './tui-evidence';
+import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
+import { lagged } from './terminal-lag';
 import { loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
@@ -147,11 +148,7 @@ const KEYS = {
 
 const USER_MARK = '❯';
 const WORKTREE_COMMAND = '/worktree';
-const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
-const WORKTREE_FORM_TITLE = 'New worktree';
-const WORKTREE_FORM_HINT = 'Enter create · Esc cancel';
 const WORKTREE_FORM_HELP = 'Leave Name empty for a generated name. Base takes a branch, tag, or commit.';
-const WORKTREE_SESSION_FIELD = /│\s*Session\s/;
 const WORKTREE_SESSION_HINT = '←→ choose · Tab next field';
 const WORKTREE_START_NEW = '[ Start new ]';
 const WORKTREE_ENTERED = /(?:Entered worktree|Now working in worktree) \S/;
@@ -713,32 +710,6 @@ function goalStartChoices(screen: Screen): { readonly labels: readonly string[];
   });
   if (items.length === 0) return undefined;
   return { labels: items.map((item) => item.label), cursor: items.find((item) => item.cursor)?.label };
-}
-
-interface WorktreeRow {
-  readonly name: string;
-  readonly selected: boolean;
-}
-
-function worktreePanelLines(screen: Screen): { readonly lines: readonly string[]; readonly hint: number } | undefined {
-  const lines = screen.viewport.map((line) => line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd());
-  const hint = lines.findLastIndex((line) => line.includes(WORKTREE_PANEL_HINT));
-  return hint < 0 ? undefined : { lines, hint };
-}
-
-function worktreeRows(screen: Screen): readonly WorktreeRow[] | undefined {
-  const panel = worktreePanelLines(screen);
-  if (panel === undefined) return undefined;
-  return panel.lines.slice(panel.hint + 1).flatMap((line) => {
-    const row = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/.exec(line);
-    return row === null ? [] : [{ name: row[2]!, selected: row[1] === USER_MARK }];
-  });
-}
-
-function worktreePanelNotice(screen: Screen): string | undefined {
-  const panel = worktreePanelLines(screen);
-  const notice = panel?.lines[panel.hint + 1]?.trim();
-  return notice === undefined || notice === '' ? undefined : notice;
 }
 
 function worktreeFormError(screen: Screen): string | undefined {
@@ -1499,6 +1470,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private notes = '';
   private readonly lastPrompt: string | undefined;
   private readonly workspace: string;
+  private closed = false;
   private released = false;
   private left = false;
   private size: WindowSize;
@@ -1530,7 +1502,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser }: {
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs }: {
       readonly workspace: string;
       readonly lastPrompt: string | undefined;
       readonly size: WindowSize;
@@ -1540,6 +1512,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       readonly clipboard: string | undefined;
       readonly account: KimiAccount | undefined;
       readonly browser: StandInBrowser | undefined;
+      readonly terminalLagMs: number | undefined;
     },
   ) {
     this.pty = pty;
@@ -1555,22 +1528,28 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.workspace = workspace;
     this.lastPrompt = lastPrompt;
     this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
+    const arrive = lagged(terminalLagMs);
     pty.onData((text) => {
-      this.received += text.length;
-      this.output = (this.output + text).slice(-OUTPUT_TAIL);
-      this.countFullRedraws(text);
-      this.countFrames(text);
-      if (this.kitty) this.followKeyboard(text);
-      this.show(text);
+      arrive(() => {
+        this.received += text.length;
+        this.output = (this.output + text).slice(-OUTPUT_TAIL);
+        this.countFullRedraws(text);
+        this.countFrames(text);
+        if (this.kitty) this.followKeyboard(text);
+        this.show(text);
+      });
     });
     pty.onExit(({ exitCode }) => {
-      this.ptyExit = exitCode;
-      this.terminal.write(this.unshown);
-      this.unshown = '';
-      this.released = true;
+      this.closed = true;
+      arrive(() => {
+        this.ptyExit = exitCode;
+        this.terminal.write(this.unshown);
+        this.unshown = '';
+        this.released = true;
+      });
     });
     this.terminal.onReply((reply) => {
-      if (this.exitCode() === undefined && !this.released) pty.write(reply);
+      if (this.exitCode() === undefined && !this.closed) pty.write(reply);
     });
   }
 
@@ -1794,8 +1773,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('newWorktreeSession()', before);
     await this.openWorktreePanel('newWorktreeSession()', before);
     this.write(KEYS.newWorktree);
-    const form = await this.wait(`the ${WORKTREE_FORM_TITLE} form`, (screen) => (screen.viewport.some((line) => line.includes(`─ ${WORKTREE_FORM_TITLE} `)) ? screen : undefined));
-    if (form.viewport.some((line) => WORKTREE_SESSION_FIELD.test(line))) {
+    const form = await this.wait(`the ${WORKTREE_FORM_TITLE} form`, (screen) => worktreeForm(screen.viewport));
+    if (form.sessionField) {
       this.write(KEYS.complete);
       this.write(KEYS.complete);
       const focused = await this.wait('the Session field of the form to take the arrow keys', (screen) => (screen.viewport.some((line) => line.includes(WORKTREE_SESSION_HINT)) ? screen : undefined));
@@ -1835,14 +1814,14 @@ class TuiDriver implements SurfaceDriver<'tui'> {
         if (from < 0 || moves >= rows.length) throw this.failure(`deleteWorktree() could not move the selection to ${target.name}.`, await this.read());
         this.write(rows.findIndex((row) => row.name === target.name) > from ? KEYS.down : KEYS.up);
         rows = await this.wait('the worktree selection to move', (screen) => {
-          const next = worktreeRows(screen);
+          const next = worktreePanel(screen.viewport)?.rows;
           return next !== undefined && next.findIndex((row) => row.selected) !== from ? next : undefined;
         });
       }
       this.write(KEYS.deleteWorktree);
       const asked = await this.wait(`the ${JSON.stringify(`Delete worktree ${target.name}?`)} confirmation, or a notice refusing it`, (screen) => {
         if (screen.viewport.some((line) => line.includes(`Delete worktree ${target.name}?`))) return { kind: 'asked' as const, screen };
-        const notice = worktreePanelNotice(screen);
+        const notice = worktreePanel(screen.viewport)?.notice;
         return notice === undefined || notice.startsWith(`Checking ${target.name}`) ? undefined : { kind: 'refused' as const, notice, screen };
       });
       if (asked.kind === 'refused') throw this.failure(`deleteWorktree() was refused by the worktree panel: ${asked.notice}`, asked.screen);
@@ -1860,11 +1839,11 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       await this.wait(`${label} to be selected`, (screen) => (screen.viewport.some((line) => line.trim() === `${USER_MARK} ${label}`) ? true : undefined));
       this.write(KEYS.enter);
       const outcome = await this.wait(choice === 'keep' ? `the worktree panel to list ${target.name} again` : `the panel to report Deleted ${target.name}.`, (screen) => {
-        const listed = worktreeRows(screen);
-        if (listed === undefined) return undefined;
-        if (choice === 'keep') return listed.some((row) => row.name === target.name) ? { kind: 'done' as const } : undefined;
+        const panel = worktreePanel(screen.viewport);
+        if (panel === undefined) return undefined;
+        if (choice === 'keep') return panel.rows.some((row) => row.name === target.name) ? { kind: 'done' as const } : undefined;
         if (screen.viewport.some((line) => line.includes(`Deleted ${target.name}.`))) return { kind: 'done' as const };
-        const notice = worktreePanelNotice(screen);
+        const notice = panel.notice;
         return notice === undefined || notice.startsWith(`Deleting ${target.name}`) ? undefined : { kind: 'failed' as const, notice, screen };
       });
       if (outcome.kind === 'failed') throw this.failure(`deleteWorktree() saw the deletion fail: ${outcome.notice}`, outcome.screen);
@@ -1877,8 +1856,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.write(paste(WORKTREE_COMMAND));
     this.write(KEYS.enter);
     const opened = await this.wait('the worktree panel to list the checkouts, or the CLI to refuse /worktree', (screen) => {
-      const rows = worktreeRows(screen);
-      if (rows !== undefined) return { kind: 'opened' as const, rows };
+      const panel = worktreePanel(screen.viewport);
+      if (panel !== undefined) return { kind: 'opened' as const, rows: panel.rows };
       const refusal = lastCommandFailure(screen, before);
       return refusal === undefined ? undefined : { kind: 'refused' as const, refusal, screen };
     });
@@ -1887,13 +1866,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async closeWorktreePanel(): Promise<void> {
-    for (let presses = 0; presses < 3; presses += 1) {
-      const screen = await this.read();
-      if (screen.input === 'editor' && worktreeRows(screen) === undefined) return;
+    let { layer } = await this.wait('the worktree panel, a dialog over it, or the message input', (screen) => {
+      const shown = worktreeLayer(screen.viewport);
+      return shown !== undefined || screen.input === 'editor' ? { layer: shown } : undefined;
+    });
+    while (layer !== undefined) {
+      const back = layer === 'panel' ? undefined : 'panel';
       this.write(KEYS.escape);
-      await this.wait('the worktree panel or its dialog to step back', (current) => (current.text === screen.text ? undefined : true));
+      await this.wait(back === undefined ? 'Esc to close the worktree panel and bring back the message input' : `Esc on the worktree ${layer} to bring back the panel`, (screen) =>
+        worktreeLayer(screen.viewport) === back && (back !== undefined || screen.input === 'editor') ? true : undefined,
+      );
+      layer = back;
     }
-    await this.wait('the worktree panel to close and the message input to return', (current) => (worktreeRows(current) === undefined && current.input === 'editor' ? true : undefined));
   }
 
   async openSession(title: string): Promise<void> {
@@ -3228,12 +3212,16 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async kill(): Promise<void> {
     if (this.released) return;
-    killProcessTree(this.pty.pid);
+    if (!this.closed) killProcessTree(this.pty.pid);
     try {
       await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
     } catch {
       this.notes = `${this.notes}The pseudo-terminal did not close after it was killed.\n`;
     }
+  }
+
+  processId(): number | undefined {
+    return this.closed ? undefined : this.pty.pid;
   }
 
   networkViolations(): Promise<readonly string[]> {
@@ -3333,7 +3321,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
-    if (process.platform === 'win32' && idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
+    if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
     const before = rowsOf(shown);
     const frames = this.frames;
     const received = this.received;
@@ -3614,7 +3602,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const [, kind, first = '', second = ''] = match;
       const value = first === '' ? undefined : Number(first);
       if (kind === '?') {
-        if (this.exitCode() === undefined && !this.released) this.pty.write(`\x1b[?${this.keyboardFlags}u`);
+        if (this.exitCode() === undefined && !this.closed) this.pty.write(`\x1b[?${this.keyboardFlags}u`);
       } else if (kind === '>') {
         this.keyboardStack.push(this.keyboardFlags);
         this.keyboardFlags = value ?? 0;
@@ -3747,7 +3735,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -3790,7 +3778,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(given);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {

@@ -124,10 +124,7 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     this.restored = new AgentTaskService(scopeContext.agentId);
     this.states.contributeState(taskKey);
     this._register(loop.beforeStart('taskHistory', () => this.reconcile()));
-    this._register(dispatcher.hooks.onDidRestore.register('task.history', async (_ctx, next) => {
-      await this.reconcile();
-      await next();
-    }));
+    this._register(dispatcher.afterRestore('task.history', () => this.reconcile()));
     if (scopeContext.agentId !== MAIN_AGENT_ID) {
       this._register(
         reminder.register('subagent_background_task', ({ lastInjectedAt }) => {

@@ -210,6 +210,6 @@ registerScopedService(
   LifecycleScope.App,
   ISessionPresence,
   SessionPresenceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'sessionPresence',
 );

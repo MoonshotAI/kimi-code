@@ -1,10 +1,12 @@
+import { userCancellationReason } from '#/_base/utils/abort';
+
 import type { TowerMission, TowerRosterEntry, TowerState } from './protocol/types';
 
 export const TOWER_RECONCILE_TICK_MS = 60_000;
 export const TOWER_RECONCILE_SENDER = 'tower-reconcile';
 export const TOWER_RECONCILE_ALERT_LIMIT = 200;
 
-export type TowerReconcileReason = 'ended-without-complete' | 'ended-without-review';
+export type TowerReconcileReason = 'ended-without-complete' | 'ended-without-review' | 'died';
 
 export interface TowerReconcileLoopView {
   readonly idle: boolean;
@@ -23,6 +25,25 @@ function matchesReviewerTarget(agent: TowerRosterEntry, mission: TowerMission): 
     agent.reviewMissionId === mission.id ||
     (agent.reviewMissionId === undefined && agent.reviewTarget === mission.branch)
   );
+}
+
+export function isTowerAgentStoppedByUser(agent: Pick<TowerRosterEntry, 'deathReason'>): boolean {
+  return agent.deathReason?.trim() === userCancellationReason().message;
+}
+
+export function towerDeathWakeGap(
+  agent: TowerRosterEntry,
+  missionId: string | undefined,
+): TowerReconcileGap | undefined {
+  if (agent.diedAt === undefined) return undefined;
+  const status = agent.deathStatus ?? 'unknown';
+  const label = missionId === undefined ? agent.name.slice(0, 16) : `${agent.name.slice(0, 16)} ${missionId}`;
+  return {
+    key: `${agent.agentId}:${missionId ?? ''}:died:${agent.diedAt}`,
+    agentId: agent.agentId,
+    missionId: missionId ?? '',
+    subject: `${label} died (${status}) — inspect tower.worker.transcript({agent_id:"${agent.agentId}"}) before resuming or replacing`,
+  };
 }
 
 export function collectTowerReconcileGaps(input: {
@@ -46,7 +67,9 @@ export function collectTowerReconcileGaps(input: {
   );
   const gaps: TowerReconcileGap[] = [];
   for (const agent of state.roster.agents) {
-    if (agent.diedAt !== undefined || runningAgentIds.has(agent.agentId)) continue;
+    if (runningAgentIds.has(agent.agentId)) continue;
+    const died = agent.diedAt !== undefined;
+    if (died && isTowerAgentStoppedByUser(agent)) continue;
     let mission: TowerMission | undefined;
     let reason: TowerReconcileReason;
     if (agent.kind === 'worker') {
@@ -60,6 +83,12 @@ export function collectTowerReconcileGaps(input: {
       reason = 'ended-without-review';
     }
     if (mission === undefined) continue;
+    if (died) {
+      const gap = towerDeathWakeGap(agent, mission.id);
+      if (gap === undefined || alerted.has(gap.key)) continue;
+      gaps.push(gap);
+      continue;
+    }
     const view = loopView(agent.agentId);
     if (view === undefined || !view.idle) continue;
     const signature = `${agent.agentId}:${mission.id}:${reason}:${view.fingerprint}`;

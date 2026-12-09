@@ -51,11 +51,6 @@
       "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."
     },
     {
-      "run": "node scripts/checks/legacy-e2e.mjs",
-      "in": "package.json#scripts.lint",
-      "why": "The old Desktop and TUI E2E directories no longer run on pull requests or main; this check freezes their test cases per file so a new case lands in tests/e2e, where it runs, instead of looking like coverage that nothing executes."
-    },
-    {
       "run": "node scripts/checks/instructions.mjs",
       "in": "package.json#scripts.lint",
       "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on a dead reference and keeps the root file within its byte budget."
@@ -69,6 +64,11 @@
       "run": "node scripts/checks/e2e-cache-catalog.mjs",
       "in": "package.json#scripts.lint",
       "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, when a scenario declares a different cache break than its entry promises, or when its sources registry misses a request resolver, recovery, history rebuild, wire record type, config section or slash command found in product code, or lists one that is gone."
+    },
+    {
+      "run": "node scripts/checks/e2e-feature-map.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "tests/e2e/feature-map lists what the product lets users do, which scenarios cover each feature and which journeys matter most, and the nightly E2E coverage report counts against it; this check fails when a slash command, settings tab, built-in tool or skill, config section, KAP operation, ACP method or experimental flag in the code has no feature, when a feature names an entry point the code no longer has or a test that does not exist, or when a scenario is not indexed. CLI commands and options are checked by apps/kimi-code/test/cli/feature-map.test.ts, which reads them from the Commander program."
     },
     {
       "run": "node scripts/checks/e2e-readme.mjs",
@@ -129,14 +129,5 @@
       "why": "lint-staged commits whatever its commands change. Some oxlint fixes change behavior (for example `unicorn/no-unnecessary-await` removes an `await`, which changes when the code after it runs), so the hook would rewrite code without telling anyone."
     }
   ],
-  "fanIn": [
-    {
-      "workflow": ".github/workflows/desktop-e2e.yml",
-      "job": "result",
-      "needs": ["plan", "journeys"],
-      "checksResults": true,
-      "coversJobsExcept": ["alert"],
-      "why": "It reports every Desktop E2E shard under one check name. A job it does not wait for, or whose result it does not read, could fail while the check stays green. The alert job runs after it on main to keep the tracking issue, so it stays outside it."
-    }
-  ]
+  "fanIn": []
 }

@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe('useKimiWebClient worktree session', () => {
-  it('shows the prompt the server holds until the session update reports a ready worktree', { timeout: 30_000 }, async () => {
+  it('shows the prompt the server holds until the session update reports a ready worktree', async () => {
     vi.stubGlobal('WebSocket', class { close(): void {} });
     vi.stubGlobal('localStorage', memoryStorage());
     vi.resetModules();

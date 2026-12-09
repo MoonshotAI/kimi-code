@@ -94,6 +94,6 @@ registerScopedService(
   LifecycleScope.Session,
   ISessionRequestAttributionService,
   SessionRequestAttributionService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'requestAttribution',
 );
