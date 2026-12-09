@@ -13,6 +13,7 @@ export function stubPermissionModeService(
     get mode() {
       return mode();
     },
+    applyStartupDefault: () => {},
     setMode: () => {},
     setModeAndBroadcast: () => {},
     onDidChangeMode: Event.None as Event<PermissionModeChangedContext>,
