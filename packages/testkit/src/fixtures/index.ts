@@ -9,7 +9,7 @@ export {
   type ProviderConfig,
   type TomlValue,
 } from '#/fixtures/config';
-export { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
 export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
 export {
   bashPathOf,
@@ -92,6 +92,18 @@ export {
   type ProcessExit,
   type StartTestProcessOptions,
 } from '#/fixtures/process';
+export {
+  childProcessTree,
+  describeProcess,
+  listProcesses,
+  processesLeftBehind,
+  processTree,
+  stopLeftoverProcesses,
+  stopProcesses,
+  trackProcesses,
+  type LeftoverOptions,
+  type ProcessEntry,
+} from '#/fixtures/process-tree';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
