@@ -69,7 +69,11 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import { createPromptPrediction } from './promptPrediction';
-import { createQuotaAutoResume, QuotaAutoResumeTerminalError } from './quotaAutoResume';
+import {
+  createQuotaAutoResume,
+  QuotaAutoResumeTerminalError,
+  supportsQuotaAutoResumeLock,
+} from './quotaAutoResume';
 import { sessionTasksToAppTasks, subagentDisplayName } from '@moonshot-ai/app-core/client';
 import {
   conversationTurnError,
@@ -1079,7 +1083,7 @@ function markQuotaResumePinAdmission(sessionId: string, failedTurnId: string, ch
 }
 
 function pinQuotaResumeIdentityAtTurnStart(sessionId: string, turnId: string): void {
-  if (!quotaAutoResumeEnabled.value) return;
+  if (!quotaAutoResumeActive()) return;
   const hostId = chatHostId(sessionId);
   if (hostId !== undefined && !modelsStore().hasHostCatalog(hostId)) {
     pinQuotaResumeIdentity(sessionId, turnId);
@@ -1404,7 +1408,7 @@ async function submitQuotaAutoResume(
   options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
 ): Promise<boolean> {
   const stillSubmittable = (): boolean =>
-    options?.isCancelled?.() !== true && quotaAutoResumeEnabled.value && !sessionBusyForAutoResume(sessionId);
+    options?.isCancelled?.() !== true && quotaAutoResumeActive() && !sessionBusyForAutoResume(sessionId);
   let finalChecksPassed = false;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     if (!(await whenSessionProfileSettled(sessionId)) || !stillSubmittable()) return false;
@@ -1511,8 +1515,11 @@ function settleQuotaResumePinAdmission(sessionId: string, failedTurnId: string, 
 }
 
 const { quotaAutoResumeEnabled } = useQuotaAutoResume();
+function quotaAutoResumeActive(): boolean {
+  return quotaAutoResumeEnabled.value && supportsQuotaAutoResumeLock();
+}
 const quotaAutoResumeController = createQuotaAutoResume({
-  enabled: () => quotaAutoResumeEnabled.value,
+  enabled: quotaAutoResumeActive,
   captureIdentity: captureQuotaResumeIdentityKey,
   validateRestoredIdentity: restoreQuotaResumeIdentityPin,
   onAdmissionSettled: settleQuotaResumePinAdmission,
@@ -1539,7 +1546,7 @@ function restoreQuotaAutoResumeIfReady(): void {
 }
 
 function subscribeRunningSessionsForQuotaAutoResume(options?: { pinRunning?: boolean }): void {
-  if (!quotaAutoResumeEnabled.value) return;
+  if (!quotaAutoResumeActive()) return;
   for (const session of rawState.sessions) {
     if (session.archived) continue;
     const active = session.mainTurnActive === true || mainAgentRunning(session.id);
@@ -1548,14 +1555,14 @@ function subscribeRunningSessionsForQuotaAutoResume(options?: { pinRunning?: boo
     const entry = mainConversations.prefetch(session.id, MAIN_AGENT_ID);
     if (options?.pinRunning === true && !entry.loaded) {
       void mainConversations.whenLoaded(entry).then(() => {
-        if (quotaAutoResumeEnabled.value) pinRunningQuotaResumeTurns(session.id);
+        if (quotaAutoResumeActive()) pinRunningQuotaResumeTurns(session.id);
       });
     }
   }
 }
 
 watch(quotaAutoResumeEnabled, (on) => {
-  if (on) {
+  if (on && supportsQuotaAutoResumeLock()) {
     subscribeRunningSessionsForQuotaAutoResume({ pinRunning: true });
     restoreQuotaAutoResumeIfReady();
     return;
@@ -1660,7 +1667,7 @@ const mainConversations = createConversationPool({
   connection: conversationConnection,
   maxParked: 3,
   retain: (entry) =>
-    hasPendingLocalWork(entry.sessionId) || (quotaAutoResumeEnabled.value && mainTurnRunning(entry.sessionId)),
+    hasPendingLocalWork(entry.sessionId) || (quotaAutoResumeActive() && mainTurnRunning(entry.sessionId)),
   listener: {
     onPage: onMainPage,
     onTurnStarted: onMainTurnStarted,

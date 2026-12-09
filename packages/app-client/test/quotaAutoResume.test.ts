@@ -93,7 +93,7 @@ function controllerRig(overrides: {
   submit?: (
     sessionId: string,
     input: { turnId: string; resetAt: string | null; promptId: string },
-    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean> },
+    options?: { isCancelled?: () => boolean; recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
   ) => Promise<boolean>;
   onGiveUp?: (sessionId: string, error: unknown) => void;
 } = {}) {
@@ -166,11 +166,25 @@ describe('stablePromptId', () => {
   });
 });
 
+function stubWebLocks(): void {
+  let tail: Promise<unknown> = Promise.resolve();
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: <T,>(_name: string, _opts: { mode: string }, fn: () => Promise<T>): Promise<T> => {
+        const run = tail.then(fn, fn);
+        tail = run.catch(() => undefined);
+        return run;
+      },
+    },
+  });
+}
+
 describe('createQuotaAutoResume', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_MS);
     stubStorage();
+    stubWebLocks();
   });
 
   afterEach(() => {
@@ -739,7 +753,8 @@ describe('createQuotaAutoResume', () => {
     const rig = controllerRig({
       usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } }), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
       confirmResumed: async () => true,
-      submit: async () => {
+      submit: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
       },
     });
@@ -760,7 +775,8 @@ describe('createQuotaAutoResume', () => {
     const rig = controllerRig({
       usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
       confirmResumed: async () => false,
-      submit: async () => {
+      submit: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         if (conflict) {
           conflict = false;
           throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
@@ -788,7 +804,8 @@ describe('createQuotaAutoResume', () => {
     const rig = controllerRig({
       usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } }), quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
       confirmResumed: async () => true,
-      submit: async () => {
+      submit: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         throw new Error('network response lost');
       },
     });
@@ -821,7 +838,8 @@ describe('createQuotaAutoResume', () => {
         confirmCalls += 1;
         throw new Error('history lookup offline');
       },
-      submitResume: async () => {
+      submitResume: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         enabled = false;
         controller.clearAll();
         throw new Error('submit response lost');
@@ -898,7 +916,8 @@ describe('createQuotaAutoResume', () => {
         if (confirmCalls === 1) throw new Error('still offline');
         return true;
       },
-      submit: async () => {
+      submit: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         throw new Error('network response lost');
       },
     });
@@ -925,7 +944,8 @@ describe('createQuotaAutoResume', () => {
     const rig = controllerRig({
       usages: [quotaOk({ limit5h: { usedRatio: 1, resetAt } })],
       confirmResumed: async () => false,
-      submit: async () => {
+      submit: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         throw new DaemonApiError({ code: 40927, msg: 'prompt_id already used', requestId: 'r1' });
       },
     });
@@ -1574,6 +1594,7 @@ describe('useKimiWebClient quota auto-resume wiring', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_MS);
+    stubWebLocks();
   });
 
   afterEach(() => {
@@ -2402,6 +2423,7 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(BASE_MS);
+    stubWebLocks();
   });
 
   afterEach(() => {
@@ -2629,12 +2651,21 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     });
 
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
 
-    expect(turnLookups).toBe(3);
+    expect(turnLookups).toBe(2);
     expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(6);
     expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.abortPrompt).not.toHaveBeenCalled();
+    const pendingBeforeRetry = globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending);
+    expect(pendingBeforeRetry).not.toBeNull();
+    expect(JSON.parse(pendingBeforeRetry!).dispatchedAt).toBeUndefined();
     await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(turnLookups).toBe(4);
+    expect(h.remoteGetUserInfo).toHaveBeenCalledTimes(8);
     expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(h.abortPrompt).not.toHaveBeenCalled();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).toBeNull();
     expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
   });
@@ -5705,6 +5736,75 @@ describe('useKimiWebClient quota auto-resume edge cases', () => {
     expect(shared.has(STORAGE_KEYS.quotaAutoResumePending)).toBe(false);
     expect(shared.has(STORAGE_KEYS.quotaAutoResumeConsumed)).toBe(false);
   });
+
+  it('disables auto-resume when Web Locks are unavailable on an insecure origin', async () => {
+    vi.stubGlobal('navigator', {});
+    const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+    const h = await bootClient({
+      enabled: true,
+      managedAuth: true,
+      usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+    });
+    h.startLiveTurn('s1', 't-no-locks');
+    h.failLiveTurn('s1', 't-no-locks');
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+    await flushAsync();
+
+    expect(h.getUsage).not.toHaveBeenCalled();
+    expect(h.submitPrompt).not.toHaveBeenCalled();
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+  });
+
+  it.each([
+    { stage: 'recheckReady', failOnLookup: 2 },
+    { stage: 'first remote snapshot', failOnLookup: 3 },
+    { stage: 'second remote snapshot', failOnLookup: 4 },
+  ])(
+    'retries normally without marking dispatchedAt when $stage throws transiently before submit',
+    async ({ failOnLookup }) => {
+      const resetAt = new Date(BASE_MS + 60 * 60 * 1000).toISOString();
+      const h = await bootClient({
+        enabled: true,
+        managedAuth: true,
+        usage: quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      });
+      h.startLiveTurn('s1', 't-precheck-transient');
+      h.failLiveTurn('s1', 't-precheck-transient');
+      await flushAsync();
+
+      const baseGetAgentTurns = h.getAgentTurns.getMockImplementation()!;
+      let lookups = 0;
+      let failedOnce = false;
+      h.getAgentTurns.mockImplementation(async (sid: string) => {
+        lookups += 1;
+        if (!failedOnce && lookups === failOnLookup) {
+          failedOnce = true;
+          throw new Error(`transient failure at ${failOnLookup}`);
+        }
+        return baseGetAgentTurns(sid);
+      });
+      h.abortPrompt.mockRejectedValue(
+        new DaemonApiError({ code: 40402, msg: 'PROMPT_NOT_FOUND', requestId: 'req-missing' }),
+      );
+
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000 + 15_000);
+      await flushAsync();
+      expect(failedOnce).toBe(true);
+      expect(h.submitPrompt).not.toHaveBeenCalled();
+      expect(h.abortPrompt).not.toHaveBeenCalled();
+      const pendingRaw = globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending);
+      expect(pendingRaw).not.toBeNull();
+      expect(JSON.parse(pendingRaw!).dispatchedAt).toBeUndefined();
+
+      await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+      await flushAsync();
+      expect(h.abortPrompt).not.toHaveBeenCalled();
+      expect(h.submitPrompt).toHaveBeenCalledTimes(1);
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+      expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumePending)).toBeNull();
+    },
+  );
 });
 
 describe('createQuotaAutoResume cross-window shared pending record', () => {
@@ -6472,7 +6572,8 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
           quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
         ],
         confirmResumed: async () => true,
-        submit: async () => {
+        submit: async (_sid, _input, options) => {
+          options?.onBeforeSubmit?.();
           if (mode === 'disable') {
             rig.setEnabled(false);
             rig.controller.clearAll();
@@ -6856,7 +6957,8 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
       checkSessionReady: async () => true,
       confirmSessionResumed: async () => false,
-      submitResume: async () => {
+      submitResume: async (_sid, _input, options) => {
+        options?.onBeforeSubmit?.();
         enabled = false;
         controller.clearAll();
         throw new Error('submit response lost after queueing');
@@ -7040,7 +7142,20 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
         getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
         checkSessionReady: async () => true,
         confirmSessionResumed: async () => false,
-        submitResume: async () => {
+        submitResume: async (_sid, _input, options) => {
+          if (!rejectMarker) {
+            options?.onBeforeSubmit?.();
+          } else {
+            rejectDispatchMarker = false;
+            options?.onBeforeSubmit?.();
+            const raw = backing.get(STORAGE_KEYS.quotaAutoResumePending);
+            if (raw !== undefined) {
+              const stripped = JSON.parse(raw) as Record<string, unknown>;
+              delete stripped.dispatchedAt;
+              backing.set(STORAGE_KEYS.quotaAutoResumePending, JSON.stringify(stripped));
+            }
+            rejectDispatchMarker = true;
+          }
           enabled = false;
           controller.clearAll();
           throw new Error('submit response lost');
@@ -8968,4 +9083,98 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
       vi.clearAllTimers();
     },
   );
+
+  it('disables arming and restore when Web Locks are unavailable and no custom lock is injected', async () => {
+    vi.stubGlobal('navigator', {});
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const submitResume = vi.fn(async () => true);
+    const getUsage = vi.fn(async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    const cleanupResume = vi.fn(async () => false);
+    const makeUnlockedTab = () =>
+      createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage,
+        checkSessionReady: async () => true,
+        submitResume,
+        cleanupResume,
+        random: () => 0,
+      });
+
+    const tabA = makeUnlockedTab();
+    const tabB = makeUnlockedTab();
+    expect(tabA.handleTurnFailed('sA', 'tA', QUOTA_403)).toBe(false);
+    expect(tabB.handleTurnFailed('sB', 'tB', QUOTA_403)).toBe(false);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(getUsage).not.toHaveBeenCalled();
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(storedPending()).toBeNull();
+
+    safeSetJson(STORAGE_KEYS.quotaAutoResumePending, {
+      sessionId: 'sA',
+      failedTurnId: 'tA',
+      resetAt,
+      updatedAt: BASE_MS,
+      failedAt: BASE_MS,
+      promptId: stablePromptId('kimi-quota-auto-resume:sA:tA'),
+    });
+    tabA.restore();
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).not.toHaveBeenCalled();
+    expect(cleanupResume).not.toHaveBeenCalled();
+    expect(tabA.hasPending()).toBe(false);
+  });
+
+  it('retries pre-submit exceptions normally without entering ambiguous dispatch cleanup', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    const confirmSessionResumed = vi.fn(async () => false);
+    const cleanupResume = vi.fn(async () => {
+      throw new Error('PROMPT_NOT_FOUND');
+    });
+    let attempts = 0;
+    const submitResume = vi.fn(
+      async (
+        _sid: string,
+        _input: { promptId: string },
+        options?: { recheckReady?: () => Promise<boolean>; onBeforeSubmit?: () => void },
+      ) => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error('transient snapshot error before onBeforeSubmit');
+        }
+        options?.onBeforeSubmit?.();
+        return true;
+      },
+    );
+    const controller = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      confirmSessionResumed,
+      cleanupResume,
+      submitResume,
+      random: () => 0,
+    });
+
+    expect(controller.handleTurnFailed('s1', 't1', QUOTA_403)).toBe(true);
+    await flushAsync();
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitResume).toHaveBeenCalledTimes(1);
+    expect(confirmSessionResumed).not.toHaveBeenCalled();
+    expect(cleanupResume).not.toHaveBeenCalled();
+    expect(storedPending()?.dispatchedAt).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]);
+    await flushAsync();
+    expect(cleanupResume).not.toHaveBeenCalled();
+    expect(submitResume).toHaveBeenCalledTimes(2);
+    expect(controller.hasPending()).toBe(false);
+    expect(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed)).not.toBeNull();
+  });
 });

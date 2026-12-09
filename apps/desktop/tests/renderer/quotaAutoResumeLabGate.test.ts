@@ -97,6 +97,16 @@ describe('quota auto-resume Lab gate', () => {
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }));
+    let lockTail: Promise<unknown> = Promise.resolve();
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: <T,>(_name: string, _opts: { mode: string }, fn: () => Promise<T>): Promise<T> => {
+          const run = lockTail.then(fn, fn);
+          lockTail = run.catch(() => undefined);
+          return run;
+        },
+      },
+    });
     host = document.createElement('div');
     document.body.append(host);
   });
