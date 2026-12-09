@@ -642,7 +642,7 @@ export {
   resolveMaxImageEdgePx,
   resolveReadImageByteBudget,
 } from '#/agent/media/image-compress';
-export { providerImagePolicy, type ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+export type { ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 export {
   buildImageConversionGuidance,
   buildUnsupportedImageNotice,

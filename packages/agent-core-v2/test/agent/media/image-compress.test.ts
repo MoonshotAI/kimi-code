@@ -789,6 +789,7 @@ describe('provider-aware image format policy', () => {
       expect(isModelAcceptedImageMime(mime)).toBe(false);
       expect(isModelAcceptedImageMime(mime, 'anthropic')).toBe(false);
       expect(isModelAcceptedImageMime(mime, 'openai')).toBe(false);
+      expect(isModelAcceptedImageMime(mime, 'unregistered-provider')).toBe(false);
     }
     for (const mime of ['image/avif', 'image/tiff', 'image/x-icon', 'image/svg+xml']) {
       expect(isModelAcceptedImageMime(mime, 'kimi')).toBe(false);
