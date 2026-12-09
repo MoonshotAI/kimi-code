@@ -237,6 +237,7 @@ const imageFailed = ref(false);
 watch(imageSrc, () => {
   imageFailed.value = false;
 });
+const imageVisible = computed(() => imageSrc.value !== null && !imageFailed.value);
 
 const PDF_VIEWER_PARAMS = '#toolbar=0&navpanes=0';
 
@@ -302,11 +303,6 @@ const unsupportedFileLabel = computed(() => {
   const kind = officeDocumentKind(openTargetPath.value);
   if (kind !== null) return t('filePreview.unsupportedDocument', { kind: t(`filePreview.documentKinds.${kind}`) });
   return unsupportedFileIsImage.value ? t('filePreview.unsupportedImage') : t('filePreview.unsupportedFile');
-});
-
-const unsupportedFileMeta = computed(() => {
-  const size = formatSize(props.file?.size ?? 0);
-  return canOpenInDefaultApp.value ? `${size} · ${t('filePreview.openInDefaultAppHint')}` : size;
 });
 
 async function openInDefaultApp(): Promise<void> {
@@ -622,7 +618,7 @@ function menuDownload(): void {
         </div>
 
         <!-- Body: Image (base64) -->
-        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" data-panel-content>
+        <div v-else-if="contentKind === 'image'" class="fp-body fp-image-wrap" :class="{ 'fp-image-backdrop': imageVisible }" data-panel-content>
           <template v-if="imageSrc && !imageFailed">
             <img
               :src="imageSrc"
@@ -636,10 +632,7 @@ function menuDownload(): void {
             <span class="fp-binary-icon">
               <Icon name="image-off" size="lg" />
             </span>
-            <span class="fp-binary-text">
-              <span class="fp-binary-label">{{ t('filePreview.unsupportedImage') }}</span>
-              <span class="fp-binary-meta">{{ formatSize(file.size) }}</span>
-            </span>
+            <span class="fp-binary-label">{{ t('filePreview.unsupportedImage') }}</span>
           </div>
         </div>
 
@@ -656,7 +649,7 @@ function menuDownload(): void {
             </span>
             <span class="fp-binary-text">
               <span class="fp-binary-label">{{ unsupportedFileLabel }}</span>
-              <span class="fp-binary-meta">{{ unsupportedFileMeta }}</span>
+              <span v-if="canOpenInDefaultApp" class="fp-binary-meta">{{ t('filePreview.openInDefaultAppHint') }}</span>
             </span>
             <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
               <Icon name="external-link" size="sm" />
@@ -829,6 +822,9 @@ function menuDownload(): void {
   align-items: center;
   justify-content: center;
   padding: 24px;
+}
+
+.fp-image-backdrop {
   background: var(--panel2);
 }
 
@@ -853,14 +849,13 @@ function menuDownload(): void {
 
 .fp-binary-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: 12px;
   padding: 20px 24px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: 6px;
-  background: var(--color-surface);
   color: var(--color-text-faint);
   font-size: var(--text-base);
+  text-align: center;
   margin: 32px auto;
   max-width: 480px;
 }
@@ -873,6 +868,7 @@ function menuDownload(): void {
 .fp-binary-text {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--space-05);
   min-width: 0;
 }
@@ -897,7 +893,6 @@ function menuDownload(): void {
 
 .fp-empty,
 .fp-loading { font-family: var(--font-ui); }
-.fp-binary-card { border: var(--p-hairline) solid var(--color-line); border-radius: var(--radius-md); }
 .fp-binary-label,
 .fp-binary-meta { font-family: var(--font-ui); }
 .fp-image { border-radius: var(--radius-md); }
