@@ -55,6 +55,7 @@ import {
   type Diagnostic,
   type Frame,
   type KimiAccount,
+  type SignInEnding,
   type PermissionMode,
   type PlanModeState,
   type ReopenState,
@@ -836,8 +837,11 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.turn = undefined;
   }
 
-  async signIn(): Promise<void> {
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     if (this.kimi === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
+    if (ending === 'cancelled') {
+      throw new Error(`signIn('cancelled') is not supported over ACP: the editor's sign-in runs ${TERMINAL_SIGN_IN} in a terminal of its own, and no scenario cancels it there. Leave ACP out with except.`);
+    }
     if (!this.turnOver() || this.permissions.length > 0) {
       throw new Error(`signIn() needs an idle product, but a turn is running or an approval is pending.\n${this.describe()}`);
     }
@@ -846,7 +850,8 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     }
     const method = this.terminalAuth;
     if (method === undefined) throw new Error(`signIn() found no terminal sign-in among the auth methods kimi acp offered in initialize.\n${this.describe()}`);
-    await this.signInInTerminal(this.kimi, method);
+    await this.signInInTerminal(this.kimi, method, ending);
+    if (ending !== 'signed-in') return;
     if (this.sessionId !== '') {
       this.signedOut = false;
       return;
@@ -859,7 +864,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     this.openedConfig = session.configOptions ?? [];
   }
 
-  private async signInInTerminal({ account, browser, env }: TerminalSignIn, method: TerminalAuthMethod): Promise<void> {
+  private async signInInTerminal({ account, browser, env }: TerminalSignIn, method: TerminalAuthMethod, ending: SignInEnding): Promise<void> {
     const issued = account.signIns().length;
     const terminal = TestProcess.start({
       label: TERMINAL_SIGN_IN,
@@ -883,6 +888,14 @@ class AcpDriver implements SurfaceDriver<'acp'> {
       }
       await loadSignInPage(login.verificationUrl);
       const exit = await this.wait(`${TERMINAL_SIGN_IN} to finish`, () => terminal.exit());
+      if (ending !== 'signed-in') {
+        const failed = exit.code === null ? exit.signal !== null : exit.code !== 0;
+        const state = account.signIns()[issued]?.state;
+        if (!failed || !terminal.stderrTail().includes('Login cancelled') || state !== 'denied') {
+          throw new Error(`signIn() expected the sign-in to be ${ending}, but ${TERMINAL_SIGN_IN} exited with code ${String(exit.code)} and signal ${String(exit.signal)}, the account recorded ${String(state)}, and stderr was:\n${terminal.stderrTail()}`);
+        }
+        return;
+      }
       if (exit.code !== 0) {
         throw new Error(`signIn() saw ${TERMINAL_SIGN_IN} report that the sign-in did not finish (exit code ${String(exit.code)}):\n${terminal.stderrTail()}`);
       }

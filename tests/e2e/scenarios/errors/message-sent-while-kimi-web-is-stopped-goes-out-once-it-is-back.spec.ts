@@ -26,21 +26,21 @@ scenario(
 
     await product.stopServer();
     await product.sendWithoutServer(OFFLINE);
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '服务停止期间发送不会请求模型').toHaveLength(1);
 
     await product.startServer();
     await product.submit(OFFLINE);
     await product.waitIdle();
     await product.expectReply('The rollback script looks fine too.');
     const resent = model.requests('main')[1];
-    expect(sentByUser(resent?.texts('user'))).toEqual([FIRST, OFFLINE]);
-    expect(resent?.texts('assistant')).toEqual(['The deploy script looks fine.']);
+    expect(sentByUser(resent?.texts('user')), '服务恢复后原消息与重新提交的消息各有一份').toEqual([FIRST, OFFLINE]);
+    expect(resent?.texts('assistant'), '服务恢复后模型仍收到此前的回复').toEqual(['The deploy script looks fine.']);
 
     await product.restart();
     await product.expectTranscript(OFFLINE);
     await product.send(LAST);
     await product.waitIdle();
     await product.expectReply('The deploy script runs first.');
-    expect(sentByUser(model.requests('main')[2]?.texts('user'))).toEqual([FIRST, OFFLINE, LAST]);
+    expect(sentByUser(model.requests('main')[2]?.texts('user')), '重启后离线时的消息在历史中只出现一次').toEqual([FIRST, OFFLINE, LAST]);
   },
 );

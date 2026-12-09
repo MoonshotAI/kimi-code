@@ -31,8 +31,8 @@ scenario(
     await product.expectReply('The emitter writes files.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(2);
-    expect(requests[1]?.texts('assistant')).toContain('The parser reads tokens.');
-    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('Describe the emitter.');
+    expect(requests, '配置报错后仍可对话，重启未额外请求模型').toHaveLength(2);
+    expect(requests[1]?.texts('assistant'), '配置报错并重启后模型仍收到之前的回复').toContain('The parser reads tokens.');
+    expect(requests[1]?.userTextsSinceReply.at(-1), '配置报错后新问题仍原样发给模型').toBe('Describe the emitter.');
   },
 );

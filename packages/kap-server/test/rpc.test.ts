@@ -12,6 +12,7 @@ import {
   IEventService,
   IInstantiationService,
   IPluginService,
+  ISessionContext,
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
@@ -371,7 +372,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
     expect(body.data.turn).toBeUndefined();
   });
 
-  it('exposes environment binding through REST and debug dispatcher contracts', async () => {
+  it('exposes environment binding through debug dispatcher contracts', async () => {
     const id = await createSession(home as string);
     await createMainAgent(id);
 
@@ -380,12 +381,6 @@ describe('server-v2 /api/v1/debug RPC', () => {
       rpc('agent', IAgentEnvironmentBindingService, 'current', { sid: id, aid: 'main' }),
     );
     expect(dispatched.body.data.environmentId).toBe('local');
-
-    const current = await call<{ workspace_id: string; environment_id: string }>(
-      'GET',
-      `/api/v1/sessions/${id}/environment`,
-    );
-    expect(current.body.data).toMatchObject({ environment_id: 'local' });
 
     const provider = await server!.core.accessor.get(IEnvironmentService).addProvider({
       id: 'debug-remote-provider',
@@ -398,13 +393,12 @@ describe('server-v2 /api/v1/debug RPC', () => {
       },
     });
     try {
-      const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
-        metadata: { cwd: home },
-        environment_id: 'remote',
-        environment_cwd: home,
+      const handle = await server!.core.accessor.get(ISessionManager).create({
+        workDir: home as string,
+        environmentId: 'remote',
+        environmentCwd: home,
       });
-      expect(created.body.code).toBe(0);
-      const remoteId = created.body.data.id;
+      const remoteId = handle.accessor.get(ISessionContext).sessionId;
       const snapshot = await call<AgentEnvironmentBindingSnapshot>(
         'GET',
         `/api/v1/debug/session/${remoteId}/agent/main/environment-binding`,

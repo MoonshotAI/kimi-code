@@ -45,13 +45,13 @@ scenario(
     await product.expectReply(answer);
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(5);
-    expect(requests[0]?.view.system).toContain(instructions.trim());
-    expect(requests[1]?.texts('tool').join('\n')).toContain('release: friday');
-    expect(requests[2]?.texts('tool').join('\n')).toContain('Replaced 1 occurrence in status.txt');
-    expect(requests[3]?.texts('tool').join('\n')).toMatch(/(^|\n)1(\n|$)/);
-    expect(requests[4]?.firstUserText).toBe(ask);
-    expect(requests[4]?.userTextsSinceReply).toEqual([followUp]);
-    expect(requests[4]?.texts('assistant').join('\n')).toContain(done);
+    expect(requests, '读改检查与追问按顺序完成，无额外请求').toHaveLength(5);
+    expect(requests[0]?.view.system, '信任文件夹后项目说明进入系统提示词').toContain(instructions.trim());
+    expect(requests[1]?.texts('tool').join('\n'), '模型收到 notes.txt 中的发布日期').toContain('release: friday');
+    expect(requests[2]?.texts('tool').join('\n'), '批准后模型收到 status.txt 的编辑结果').toContain('Replaced 1 occurrence in status.txt');
+    expect(requests[3]?.texts('tool').join('\n'), '模型收到检查脚本输出的一行计数').toMatch(/(^|\n)1(\n|$)/);
+    expect(requests[4]?.firstUserText, '追问时模型仍保留最初的读改要求').toBe(ask);
+    expect(requests[4]?.userTextsSinceReply, '追问作为原回答之后的新用户消息发出').toEqual([followUp]);
+    expect(requests[4]?.texts('assistant').join('\n'), '追问时模型仍收到上一轮完成的回复').toContain(done);
   },
 );

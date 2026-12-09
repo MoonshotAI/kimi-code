@@ -15,7 +15,7 @@ scenario(
     await product.send('Finish up.');
     await product.waitIdle();
     await product.expectReply('All done here.');
-    expect(model.requests('main')[0]?.firstUserText).toBe('Finish up.');
+    expect(model.requests('main')[0]?.firstUserText, '前提：退出前模型已收到用户的结束请求').toBe('Finish up.');
 
     await product.exit();
     await product.expectTerminalRestored();
