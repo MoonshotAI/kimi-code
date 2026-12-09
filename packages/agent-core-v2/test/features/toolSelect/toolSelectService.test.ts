@@ -468,7 +468,6 @@ function registerSharedServices(
   reg.defineInstance(IWireService, stubWire());
   reg.defineInstance(IEventDispatcher, {
     _serviceBrand: undefined,
-    hooks: { onDidRestore: new OrderedHookSlot() },
     dispatch: async (event: Event2) => {
       eventBus.publish(event);
       if (!(event instanceof ToolSelectInitialized) && !(event instanceof ToolSelectToolsChanged)) return;

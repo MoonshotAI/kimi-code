@@ -2,15 +2,29 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export const RESULTS_FILE = 'NIGHTLY_RESULTS_FILE';
+export const RESULTS_SUITE = 'NIGHTLY_RESULTS_SUITE';
+export const SUITES = ['unit', 'perf'];
 
 function headline(error) {
   if (error === undefined) return '';
   return [error.name, error.message].filter(part => typeof part === 'string' && part !== '').join(': ');
 }
 
-export function nightlyResults({ modules, unhandledErrors, reason, shard, platform = process.platform }) {
+export function runEnvironment(env = process.env) {
+  const image = [env.ImageOS, env.ImageVersion].filter(part => part !== undefined && part !== '').join(' ');
+  return { node: process.version, arch: process.arch, image: image === '' ? null : image };
+}
+
+function fileCounts(project, file, tests) {
+  const count = states => tests.filter(test => states.includes(test.result().state)).length;
+  return { project, file, passed: count(['passed']), failed: count(['failed']), skipped: count(['skipped', 'pending']) };
+}
+
+export function nightlyResults({ modules, unhandledErrors, reason, shard, suite = 'unit', platform = process.platform, environment = runEnvironment() }) {
+  if (!SUITES.includes(suite)) throw new Error(`${RESULTS_SUITE} must be one of ${SUITES.join(', ')}, not ${suite}`);
   const errors = [];
   const failures = [];
+  const files = [];
   for (const module of modules.toSorted((a, b) => (a.moduleId < b.moduleId ? -1 : 1))) {
     const project = module.project.name;
     const file = module.relativeModuleId;
@@ -21,16 +35,20 @@ export function nightlyResults({ modules, unhandledErrors, reason, shard, platfo
     for (const test of module.children.allTests('failed')) {
       failures.push({ project, file, title: `${file} > ${test.fullName}`, status: 'failed', note: headline(test.result().errors?.[0]) });
     }
+    files.push(fileCounts(project, file, [...module.children.allTests()]));
   }
   for (const error of unhandledErrors) errors.push(`用例以外的未处理错误：${headline(error)}`);
   if (reason === 'interrupted') errors.push('运行被中断，有些用例可能没跑');
   return {
-    suite: 'unit',
+    schema: 2,
+    suite,
     platform,
     shard: shard === undefined || shard.count <= 1 ? null : { current: shard.index, total: shard.count },
     status: errors.length + failures.length === 0 ? 'passed' : 'failed',
+    environment,
     errors,
     failures,
+    files,
   };
 }
 
@@ -43,6 +61,7 @@ export default class NightlyResultsReporter {
     const file = process.env[RESULTS_FILE];
     if (file === undefined || file === '') return;
     mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(nightlyResults({ modules, unhandledErrors, reason, shard: this.shard }), null, 2)}\n`);
+    const suite = process.env[RESULTS_SUITE] || undefined;
+    writeFileSync(file, `${JSON.stringify(nightlyResults({ modules, unhandledErrors, reason, shard: this.shard, suite }))}\n`);
   }
 }

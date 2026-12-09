@@ -1,12 +1,16 @@
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
-import { promisify } from 'node:util';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
+import { parseArgs, promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
-const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const bundlePath = resolve(appRoot, 'dist', 'main.mjs');
+const { values } = parseArgs({ options: { entry: { type: 'string' } } });
+const bundlePath = resolve(values.entry ?? resolve(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'main.mjs'));
+const appRoot = resolve(dirname(bundlePath), '..');
+const loadRecorderPath = fileURLToPath(new URL('record-module-loads.mjs', import.meta.url));
+const CLIPBOARD_LOADED_WHEN_A_DISPLAY_IS_PRESENT = /\/node_modules\/@mariozechner\/clipboard(-[^/]+)?\//;
 const webIndexPath = resolve(appRoot, 'web-dist', 'index.html');
 const packageJson = JSON.parse(await readFile(resolve(appRoot, 'package.json'), 'utf-8'));
 const expectedVersion = packageJson.version;
@@ -47,6 +51,36 @@ async function runBundle(args) {
   }
 }
 
+async function filesLoadedBy(args) {
+  const directory = await mkdtemp(join(tmpdir(), 'kimi-smoke-'));
+  const recordPath = join(directory, 'loads.json');
+  try {
+    await execFileAsync(process.execPath, ['--import', pathToFileURL(loadRecorderPath).href, bundlePath, ...args], {
+      cwd: appRoot,
+      env: { ...process.env, KIMI_CODE_SMOKE_LOADS_FILE: recordPath },
+    });
+    const { loaded, natives } = JSON.parse(await readFile(recordPath, 'utf-8'));
+    return [...loaded.filter((url) => url.startsWith('file:')).map((url) => fileURLToPath(url)), ...natives];
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function assertVersionLoadsOnlyTheBundle() {
+  const outside = (await filesLoadedBy(['--version'])).filter(
+    (file) => resolve(file) !== bundlePath && !CLIPBOARD_LOADED_WHEN_A_DISPLAY_IS_PRESENT.test(file.replaceAll('\\', '/')),
+  );
+  if (outside.length === 0) return;
+  fail(
+    [
+      `"kimi --version" loaded ${outside.length} file(s) from outside the bundle:`,
+      ...outside.map((file) => `- ${file}`),
+      'Every start of the CLI pays for these, and an installed CLI has no node_modules to find them in.',
+      'Bundle the module, or load it only in the command that needs it.',
+    ].join('\n'),
+  );
+}
+
 function assertIncludes(output, expected, command) {
   if (!output.includes(expected)) {
     fail(`Bundle smoke output for "${command}" did not include "${expected}".\n${output}`);
@@ -58,6 +92,7 @@ await ensureRuntimeAssetsExist();
 
 const versionOutput = await runBundle(['--version']);
 assertIncludes(versionOutput, expectedVersion, '--version');
+await assertVersionLoadsOnlyTheBundle();
 
 const helpOutput = await runBundle(['--help']);
 assertIncludes(helpOutput, 'Usage: kimi', '--help');

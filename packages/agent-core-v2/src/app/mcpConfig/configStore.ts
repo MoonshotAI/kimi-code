@@ -220,6 +220,6 @@ registerScopedService(
   LifecycleScope.App,
   IMcpConfigStore,
   McpConfigStore,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'mcpConfig',
 );

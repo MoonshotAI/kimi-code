@@ -167,9 +167,8 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       (message) => this.tokenCounting.estimateMessage(message),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('full-compaction', async (_ctx, next) => {
+      this.dispatcher.afterRestore('full-compaction', () => {
         this.normalizeAfterReplay();
-        await next();
       }),
     );
     this._register(

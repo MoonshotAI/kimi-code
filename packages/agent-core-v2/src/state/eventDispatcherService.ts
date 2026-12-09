@@ -19,7 +19,6 @@ import {
   type Event2Class,
 } from '#/app/event/event2';
 import { IEventBus } from '#/app/event/eventBus';
-import { OrderedHookSlot } from '#/hooks';
 import { IWireService } from '#/wire/wire';
 import { WireError, WireErrors } from '#/wire/errors';
 import { ContextAppendMessage } from '#/agent/contextMemory/contextEvents';
@@ -240,10 +239,6 @@ class ReplayBatch {
 export class EventDispatcherService extends Service implements IEventDispatcher {
   declare readonly _serviceBrand: undefined;
 
-  readonly hooks: IEventDispatcher['hooks'] = {
-    onDidRestore: new OrderedHookSlot(),
-  };
-
   private eventClasses: ReadonlyMap<string, Event2Class<any, any>>;
   private readonly stateAttachments = new Map<ReplayableStateKey<any>, Attachment>();
   private readonly stateTargets = new Map<string, Attachment[]>();
@@ -280,7 +275,8 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
   private disposed = false;
   private queue: QueuedEvent[] = [];
   private drainDepth = 0;
-  private didRunRestoreHooks = false;
+  private readonly afterRestoreTasks = new Map<string, () => void | Promise<void>>();
+  private afterRestoreStarted = false;
 
   constructor(
     @IWireService private readonly wire: IWireService,
@@ -822,6 +818,45 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
     }
   }
 
+  afterRestore(id: string, task: () => void | Promise<void>): IDisposable {
+    if (this.disposed) {
+      throw new Error(`After-restore task '${id}' registered on a disposed event dispatcher`);
+    }
+    if (this.restorePhase === 'failed') {
+      throw new BugIndicatingError(
+        `After-restore task '${id}' registered while the event dispatcher is in phase 'failed'`,
+      );
+    }
+    if (this.afterRestoreStarted) {
+      throw new BugIndicatingError(`afterRestore("${id}") must be registered before restore`);
+    }
+    if (this.afterRestoreTasks.has(id)) {
+      throw new BugIndicatingError(`duplicate afterRestore registration "${id}"`);
+    }
+    this.afterRestoreTasks.set(id, task);
+    return toDisposable(() => {
+      if (!this.afterRestoreStarted) this.afterRestoreTasks.delete(id);
+    });
+  }
+
+  private invokeAfterRestoreTask(task: () => void | Promise<void>): Promise<void> {
+    try {
+      return Promise.resolve(task());
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  private async runAfterRestoreBarrier(): Promise<void> {
+    this.afterRestoreStarted = true;
+    const tasks = [...this.afterRestoreTasks.values()];
+    this.afterRestoreTasks.clear();
+    const settled = await Promise.allSettled(tasks.map((task) => this.invokeAfterRestoreTask(task)));
+    for (const result of settled) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+  }
+
   override dispose(): void {
     this.disposed = true;
     this.space()?._detachHost(this.spaceHost);
@@ -851,9 +886,8 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
       this.resetReplayState(!rerun);
       this.replayRecords();
       this.restorePhase = 'ready';
-      if (!this.didRunRestoreHooks) {
-        await this.hooks.onDidRestore.run({});
-        this.didRunRestoreHooks = true;
+      if (!this.afterRestoreStarted) {
+        await this.runAfterRestoreBarrier();
       }
       replayed = true;
       this.notifyDidReplay(this.participantAttachments.values(), { ok: true });

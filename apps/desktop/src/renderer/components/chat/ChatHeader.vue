@@ -25,13 +25,11 @@ const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
-  sessionInfoDisabled?: boolean;
   debugContextEnabled?: boolean;
   debugContextActive?: boolean;
   debugContextCount?: number;
 }>(), {
   sessionInfoEnabled: true,
-  sessionInfoDisabled: false,
   debugContextEnabled: false,
   debugContextActive: false,
   debugContextCount: 0,
@@ -51,10 +49,9 @@ const panelRoot = computed(() => workspacesStore().activePanelRoot);
 const sessionTitle = computed(() => sessionViews.activeSessionTitle);
 const archived = client.activeSessionArchived;
 const pinned = computed(() => sessionViews.activeSessionPinned);
-const sessionInfoTooltip = computed(() => {
-  if (props.sessionInfoDisabled) return t('header.sessionInfoWideTable');
-  return props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo');
-});
+const sessionInfoTooltip = computed(() =>
+  props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
+);
 const debugContextLabel = computed(() =>
   props.debugContextActive && props.debugContextCount > 0
     ? t('header.debugContextMenuCount', { count: props.debugContextCount })
@@ -473,7 +470,6 @@ const isDev = import.meta.env.DEV;
       :label="sessionInfoTooltip"
       :tooltip="sessionInfoTooltip"
       :aria-pressed="sessionInfoEnabled"
-      :disabled="sessionInfoDisabled"
       @click="emit('toggleSessionInfo')"
     >
       <Icon name="session-info" size="sm" />

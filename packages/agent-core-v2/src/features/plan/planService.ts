@@ -77,9 +77,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this.review = new ExitPlanModeReview(this, this.toolApproval, telemetry);
 
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('plan', async (_ctx, next) => {
+      this.dispatcher.afterRestore('plan', () => {
         this.restoreTelemetryMode();
-        await next();
       }),
     );
     this._register(

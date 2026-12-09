@@ -55,11 +55,12 @@ async function resultsDir(): Promise<string> {
 describe('nightly results of the random operation sequences', () => {
   it('writes one results file per protocol file that the nightly notification reads', async () => {
     const dir = await resultsDir();
-    const artifact = join(dir, 'e2e-results-engine-random');
+    const source = 'e2e-results-engine-random';
+    const artifact = join(dir, source);
     writeNightlyOutcome(PASSED, { resultsDir: artifact });
     writeNightlyOutcome(FAILED, { resultsDir: artifact });
 
-    expect(readResults(dir)).toEqual([nightlyResults(PASSED), nightlyResults(FAILED)]);
+    expect(readResults(dir)).toEqual([{ ...nightlyResults(PASSED), source }, { ...nightlyResults(FAILED), source }]);
   });
 
   it('lists a failed sequence on the card under the platform and protocol it ran on', () => {

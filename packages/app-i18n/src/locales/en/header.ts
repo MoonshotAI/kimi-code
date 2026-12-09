@@ -29,7 +29,6 @@ export default {
   sessionInfo: 'Session info',
   showSessionInfo: 'Show session info',
   hideSessionInfo: 'Hide session info',
-  sessionInfoWideTable: 'Restore the default table width to show session info',
   sessionInfoLoadFailed: 'Couldn’t load folder info',
   sessionInfoNonGit: 'Not a Git repository',
   sessionInfoPrimary: 'Primary',
