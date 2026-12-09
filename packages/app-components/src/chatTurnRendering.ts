@@ -1,7 +1,7 @@
 import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
-import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
+import { isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { skillActivationsBubbleText } from '@moonshot-ai/app-composer/features/mention';
 
@@ -173,11 +173,6 @@ export function toolNoteCue(tool: ToolCall): ContextCue | undefined {
   return tool.note === undefined ? undefined : { id: `${tool.id}:note`, kind: 'note', name: tool.name, text: tool.note };
 }
 
-export function rendersToolCard(block: Extract<TurnBlock, { kind: 'tool' }>): boolean {
-  if (block.tool.name === BROWSER_TOOL_NAME) return true;
-  return !(block.tool.status === 'ok' && block.tool.media);
-}
-
 export function rendersProgressRow(block: Extract<TurnBlock, { kind: 'tool' }>, notifyUserEnabled = true): boolean {
   return notifyUserEnabled && block.tool.status !== 'error' && isNotifyUserTool(block.tool.name);
 }
@@ -234,7 +229,6 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
     }
     if (
       block.kind === 'tool' &&
-      rendersToolCard(block) &&
       !block.tool.mcpAuth &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
       normalizeToolName(block.tool.name) !== 'task'
@@ -299,10 +293,6 @@ function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): Assis
   if (splitAt === -1) {
     for (let i = 0; i < rendered.length; i++) {
       const block = rendered[i];
-      if (block?.kind === 'tool' && !rendersToolCard(block)) {
-        splitAt = i;
-        break;
-      }
       if (block?.kind === 'notification') {
         splitAt = i;
         break;
