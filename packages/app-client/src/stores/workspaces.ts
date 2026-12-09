@@ -663,6 +663,8 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
       const mostRecent = sessionsInWs[0];
       if (mostRecent && mostRecent.id !== sessionsStore().activeSessionId) {
         void workspacesHooks?.selectSession(mostRecent.id, { skipTrack: true });
+      } else if (mostRecent) {
+        workspacesHooks?.writeSessionUrl(mostRecent.id, 'push');
       }
     } else {
       clearActiveSessionId();

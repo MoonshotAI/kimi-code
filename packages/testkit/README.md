@@ -25,6 +25,7 @@ This is a private workspace package. When adopting it in another package, add `"
 | How the product reads models.dev or a custom model registry | [The fake model catalog](#the-fake-model-catalog) |
 | What a KAP client sees during tool use, approval, cancellation or restart | [编写 KAP 场景测试](docs/kap-scenarios.md) |
 | Code that reads configuration, uses a workspace or produces snapshots | [夹具、隔离与快照](docs/fixtures.md) |
+| How the product handles file output from an MCP tool | [挂一个假的 MCP 服务](docs/fixtures.md#挂一个假的-mcp-服务) |
 | A Playwright test that drives Kimi Code Desktop against a scripted provider | [在桌面端接入假模型](docs/model.md#在桌面端接入假模型) |
 
 To try the tool-call example or run both suites, use these commands from the repository root.

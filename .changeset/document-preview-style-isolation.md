@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Keep document styles contained within experimental DOCX previews.
+Keep document styles contained within DOCX previews.

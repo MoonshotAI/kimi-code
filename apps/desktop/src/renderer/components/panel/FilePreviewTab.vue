@@ -19,7 +19,6 @@ const emit = defineEmits<{ fileChange: [file: FileData | null] }>();
 const client = useKimiWebClient();
 const { t } = useI18n();
 const cwd = computed(() => workspacesStore().activePanelRoots.root);
-const documentPreviewEnabled = computed(() => client.experimentalFlags.value['document_preview'] === true);
 const filePreview = useFilePreview({
   client: {
     ...client,
@@ -30,7 +29,6 @@ const filePreview = useFilePreview({
       : client.readHostFileContent(isAbsoluteLocalPath(path) ? path : resolveLocalPath(cwd.value, path)),
   },
   t: (key, params) => params === undefined ? t(key) : t(key, params),
-  documentPreviewEnabled,
 });
 const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd });
 const tracker = staleness.createTracker('preview', () => {

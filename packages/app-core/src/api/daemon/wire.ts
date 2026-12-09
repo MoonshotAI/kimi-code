@@ -1026,3 +1026,69 @@ export type WireEvent =
   | WireCapabilityChangedEvent
   | WireHostChangedEvent
   | WireEventUnknown;
+
+export interface WireMarketBinding {
+  security_code: string;
+  market_timezone: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  adapter_id: string;
+  data_source_name: string;
+  actual_source: string;
+}
+
+export interface WireMarketIdentity {
+  schema_version: 1;
+  card_id: string;
+  workspace_id: string;
+  title: string;
+  created_at: string;
+  creation_key: string;
+  binding: WireMarketBinding;
+  source_session_id?: string;
+}
+
+export interface WireMarketQuote {
+  security_code: string;
+  trade_date: string;
+  close: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  actual_source: string;
+  finalized: true;
+}
+
+export interface WireMarketCardRun {
+  run_id: string;
+  idempotency_key: string;
+  requested_date: string;
+  started_at: string;
+  finished_at?: string;
+  state: 'running' | 'success' | 'empty' | 'invalid' | 'error' | 'interrupted';
+  query_parameters: Readonly<Record<string, unknown>>;
+  plugin_tool_call_id?: string;
+  provider_request_id?: string;
+  error?: string;
+}
+
+export interface WireMarketSuccess {
+  run_id: string;
+  quote: WireMarketQuote;
+  refreshed_at: string;
+}
+
+export interface WireMarketCard {
+  card_id: string;
+  workspace_id: string;
+  identity?: WireMarketIdentity;
+  last_attempt?: WireMarketCardRun;
+  last_success?: WireMarketSuccess;
+  integrity_error?: string;
+}
+
+export interface WireMarketRunAccepted {
+  run_id: string;
+  card: WireMarketCard;
+}

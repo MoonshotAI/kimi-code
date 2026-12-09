@@ -889,9 +889,9 @@ describe('remote-control registration identity', () => {
 });
 
 describe.each([
-  { profile: 'desktop', otherProfile: 'cli', platform: 'kimi_code_desktop', productName: 'kimi-code-desktop' },
-  { profile: 'cli', otherProfile: 'desktop', platform: 'kimi_code_cli', productName: 'kimi-code-cli' },
-] as const)('document preview through a $profile Remote Control host', ({ profile, otherProfile, platform, productName }) => {
+  { profile: 'desktop', platform: 'kimi_code_desktop', productName: 'kimi-code-desktop' },
+  { profile: 'cli', platform: 'kimi_code_cli', productName: 'kimi-code-cli' },
+] as const)('document preview through a $profile Remote Control host', ({ profile, platform, productName }) => {
   it('publishes the host profile and serves authorized workspace files with and without a session', async () => {
     const home = await mkdtemp(join(tmpdir(), 'kimi-preview-rc-'));
     const relay = await startRemoteControlRelay();
@@ -912,7 +912,7 @@ describe.each([
       ]);
       await Promise.all([
         writeFile(file, contents),
-        writeFile(join(home, 'config.toml'), `[experimental.${profile}]\ndocument_preview = true\n[experimental.${otherProfile}]\ndocument_preview = false\n`),
+        writeFile(join(home, 'config.toml'), `[experimental.${profile}]\ndocument_preview = false\n`),
         writeFile(join(webAssetsDir, 'index.html'), '<head><script type="module" src="/assets/app.js"></script></head>'),
         writeFile(join(webAssetsDir, 'assets', 'app.js'), entryScript),
         writeFile(join(webAssetsDir, wasmPath, 'module.wasm'), wasmModule),
@@ -948,10 +948,9 @@ describe.each([
         return { headers: response.slice(0, boundary), body: response.slice(boundary + 4) };
       };
       const meta = await forwardGet('/api/v1/meta');
-      expect(JSON.parse(meta.body)).toMatchObject({
-        code: 0,
-        data: { experimental_beta: { profile }, experimental_flags: { document_preview: true } },
-      });
+      const metadata = JSON.parse(meta.body);
+      expect(metadata).toMatchObject({ code: 0, data: { experimental_beta: { profile } } });
+      expect(metadata.data.experimental_flags).not.toHaveProperty('document_preview');
       const relayPath = new URL(enabledBody.data.url!).pathname;
       expect((await forwardGet('/')).body).toContain(`src="${relayPath}assets/app.js"`);
       expect((await forwardGet('/assets/app.js')).body).toBe(entryScript);

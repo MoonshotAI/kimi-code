@@ -28,12 +28,12 @@ export interface FilePreviewPanelTree {
 
 const TREE_OPEN_KEY = 'kimi-web.file-tree-open';
 
-const props = defineProps<{
+defineProps<{
   preview: FilePreviewPanelPreview;
   tree: FilePreviewPanelTree;
 }>();
 
-const treeOpen = ref((safeGetString(TREE_OPEN_KEY) ?? (props.preview.documentPreviewEnabled ? '1' : '0')) === '1');
+const treeOpen = ref((safeGetString(TREE_OPEN_KEY) ?? '1') === '1');
 
 watch(treeOpen, (open) => {
   safeSetString(TREE_OPEN_KEY, open ? '1' : '0');

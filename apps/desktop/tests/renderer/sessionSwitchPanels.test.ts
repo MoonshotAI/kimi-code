@@ -57,7 +57,7 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
     props: ['preview', 'tree'],
     setup(props: { preview: FilePreviewPanelPreview; tree: FilePreviewPanelTree }) {
       const page = ref(1);
-      return () => h('div', { class: 'test-file-preview', 'data-path': props.preview.file?.path, 'data-active': props.preview.active, 'data-line': props.preview.line }, [
+      return () => h('div', { class: 'test-file-preview', 'data-path': props.preview.file?.path, 'data-active': props.preview.active, 'data-line': props.preview.line, 'data-document-mime': props.preview.documentBlob?.type }, [
         h('div', { class: 'file-content' }, props.preview.file?.content ?? ''),
         h('div', { class: 'refresh-error' }, props.preview.refreshError ?? ''),
         h('button', { class: 'reopen-file', onClick: () => props.tree.onSelectFile(props.tree.selectedPath!) }, 'reopen'),
@@ -142,7 +142,7 @@ function createMockClient() {
   return {
     turns,
     status,
-    experimentalFlags: ref({ document_preview: true }),
+    experimentalFlags: ref<Record<string, boolean>>({}),
     getFileDownloadUrl: vi.fn(() => '/download'),
     getFsHome: vi.fn(async () => ({ home: '/home/example', recentRoots: [] })),
     createWorkspaceFileMediaSource: vi.fn(async (path: string) => ({ url: `https://example.test/media/${path}`, mime: 'video/mp4', size: 100, release: vi.fn(async () => {}) })),
@@ -154,6 +154,8 @@ function createMockClient() {
     openWorkspaceFile: vi.fn(async () => true),
     revealWorkspaceFile: vi.fn(async () => true),
     activeSessionId,
+    mainView: ref('chat'),
+    openDashboard: vi.fn(),
     activeWorkspaceId: ref<string | null>('ws-1'),
     activeAppTasks: ref([]),
     pendingApprovals: ref([]),
@@ -294,6 +296,108 @@ function mountShell(options: { withPanelTabs?: boolean; fetchContent?: (turnId: 
 }
 
 describe('session switch panel transitions', () => {
+  it('opens the current project dashboard from the right panel launcher while keeping the conversation visible', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const card = { workspaceId: 'ws-1', cardId: 'project-one-card' };
+    const listMarketCards = vi.fn(async () => [card]);
+    const getMarketCard = vi.fn(async () => card);
+    initClientApi(createFakeKimiWebApi({ listMarketCards, getMarketCard }));
+    workspacesStore().workspaces = [
+      { id: 'ws-1', root: '/repo', name: 'Project One', kind: 'managed', additionalDirs: [], sessionCount: 1 },
+      { id: 'ws-2', root: '/other', name: 'Project Two', kind: 'managed', additionalDirs: [], sessionCount: 1 },
+    ];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.showPanel();
+    await nextTick();
+
+    const entry = [...host.querySelectorAll<HTMLButtonElement>('.pl [role="button"]')].find(button => button.textContent?.trim() === 'Dashboard');
+    expect(entry).toBeDefined();
+    entry!.click();
+
+    await vi.waitFor(() => expect(host.querySelector('[data-workspace-id="ws-1"][data-card-id="project-one-card"]')).not.toBeNull());
+    expect(panel.activeTab.value?.type).toBe('dashboard');
+    expect(host.querySelector('.chat')).not.toBeNull();
+    expect(listMarketCards).toHaveBeenCalledExactlyOnceWith('ws-1', { signal: expect.any(AbortSignal) });
+    expect(host.querySelector('[data-workspace-id="ws-2"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.card-body')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.detail-content')).not.toBeNull());
+    expect(getMarketCard).toHaveBeenCalledExactlyOnceWith('ws-1', 'project-one-card', { signal: expect.any(AbortSignal) });
+    expect(client.mainView.value).toBe('chat');
+    expect(client.openDashboard).not.toHaveBeenCalled();
+    expect(activeSessionId.value).toBe('session-a');
+  });
+
+  it('retargets the same right-panel tab to an exact card and can reopen it after returning to the project list', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const cards = ['one', 'two'].map(cardId => ({ workspaceId: 'ws-1', cardId }));
+    const getMarketCard = vi.fn(async (_workspaceId: string, cardId: string) => cards.find(card => card.cardId === cardId)!);
+    initClientApi(createFakeKimiWebApi({ listMarketCards: async () => cards, getMarketCard }));
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'Project One', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    const tab = panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'one' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('one'));
+    panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'two' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('two'));
+    expect(panel.activeTabId.value).toBe(tab.id);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    host.querySelector<HTMLButtonElement>('.detail-content > button')!.click();
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'ws-1' });
+    expect(host.querySelector('.detail')).toBeNull();
+    panel.openTab('dashboard', { workspaceId: 'ws-1', cardId: 'two' });
+    await vi.waitFor(() => expect(host.querySelector('.detail .facts header strong')?.textContent).toBe('two'));
+    expect(panel.activeTabId.value).toBe(tab.id);
+    expect(activeSessionId.value).toBe('session-a');
+    expect(host.querySelector('.chat')).not.toBeNull();
+  });
+
+  it.each([undefined, false])('loads document previews with retired host flag %s', async (enabled) => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
+    const { panel, host } = mountShell({ withPanelTabs: true });
+
+    panel.openFilePreview({ path: '/repo/report.pdf' });
+
+    await vi.waitFor(() => expect(host.querySelector('[data-path="report.pdf"]')?.getAttribute('data-document-mime')).toBe('application/pdf'));
+    expect(client.readWorkspaceFileBlob).toHaveBeenCalledOnce();
+    expect(client.readFileContent).not.toHaveBeenCalled();
+  });
+
+  it('deactivates media previews on the global dashboard and retains their tab and reading position', async () => {
+    workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
+    workspacesStore().storedActiveWorkspaceId = 'ws-1';
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openFilePreview({ path: '/repo/first.mp4' });
+    await vi.waitFor(() => expect(host.querySelector('[data-path="first.mp4"]')).not.toBeNull());
+    const preview = host.querySelector<HTMLElement>('[data-path="first.mp4"]')!;
+    const tabId = panel.activeTabId.value;
+    preview.querySelector<HTMLButtonElement>('.next-page')!.click();
+    expect(preview.dataset.active).toBe('true');
+
+    client.mainView.value = 'dashboard';
+    await nextTick();
+
+    expect(preview.dataset.active).toBe('false');
+    expect(panel.activeTabId.value).toBe(tabId);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    const source = await client.createWorkspaceFileMediaSource.mock.results[0]!.value;
+    expect(source.release).not.toHaveBeenCalled();
+
+    client.mainView.value = 'chat';
+    await nextTick();
+
+    expect(host.querySelector('[data-path="first.mp4"]')).toBe(preview);
+    expect(preview.dataset.active).toBe('true');
+    expect(preview.querySelector('.next-page')?.textContent).toBe('2');
+    expect(client.createWorkspaceFileMediaSource).toHaveBeenCalledOnce();
+  });
+
   it('keeps each opened file and its reading position when switching tabs and releases the closed preview', async () => {
     workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
     workspacesStore().storedActiveWorkspaceId = 'ws-1';
@@ -331,11 +435,11 @@ describe('session switch panel transitions', () => {
     expect(firstSource.release).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])('only keeps new file-tree tabs when document preview is enabled: %s', async (enabled) => {
+  it.each([undefined, false, true])('keeps new file-tree tabs with retired document preview flag %s', async (enabled) => {
     workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
     workspacesStore().storedActiveWorkspaceId = 'ws-1';
     const client = mocks.client as ReturnType<typeof createMockClient>;
-    client.experimentalFlags.value.document_preview = enabled;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
     client.readFileContent.mockImplementation(async (path: string) => ({ path, content: path, encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: path.length }));
     const { panel, host } = mountShell({ withPanelTabs: true });
     panel.openFilePreview({ path: 'notes.txt' });
@@ -344,15 +448,15 @@ describe('session switch panel transitions', () => {
 
     host.querySelector<HTMLButtonElement>('.next-file')!.click();
     await vi.waitFor(() => expect(host.querySelector('[data-path="second.mp4"]')).not.toBeNull());
-    expect(panel.panelTabs.value.map(tab => tab.title)).toEqual(enabled ? ['notes.txt', 'second.mp4'] : ['second.mp4']);
-    expect(panel.activeTabId.value === tabId).toBe(!enabled);
+    expect(panel.panelTabs.value.map(tab => tab.title)).toEqual(['notes.txt', 'second.mp4']);
+    expect(panel.activeTabId.value).not.toBe(tabId);
   });
 
-  it.each([true, false])('rereads externally changed files when reopening the same path with document preview %s', async (enabled) => {
+  it.each([undefined, false, true])('rereads externally changed files with retired document preview flag %s', async (enabled) => {
     workspacesStore().workspaces = [{ id: 'ws-1', root: '/repo', name: 'repo', kind: 'managed', additionalDirs: [], sessionCount: 1 }];
     workspacesStore().storedActiveWorkspaceId = 'ws-1';
     const client = mocks.client as ReturnType<typeof createMockClient>;
-    client.experimentalFlags.value.document_preview = enabled;
+    client.experimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
     const file = { path: 'notes.txt', content: 'before external edit', encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: 20 };
     client.readFileContent.mockResolvedValue(file);
     const { panel, host } = mountShell({ withPanelTabs: true });

@@ -1,10 +1,13 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import { computed, createSSRApp, h, ref } from 'vue';
 
+import { renderToString } from 'vue/server-renderer';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import MobileTopBar from '../../../../packages/app-components/src/mobile/MobileTopBar.vue';
 import type { AppSession } from '@moonshot-ai/app-core/api';
-import { sessionsStore } from '@moonshot-ai/app-client/stores';
+import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import {
-  resetKimiClientDeps,
+  getClientApi, resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi,
 } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
@@ -26,8 +29,10 @@ function stubWindow(initialPath: string) {
   const win = {
     location: {
       get pathname() {
-        return current;
+        return new URL(current, 'https://example.test').pathname;
       },
+      get search() { return new URL(current, 'https://example.test').search; },
+      origin: 'https://example.test',
     },
     history: {
       pushState: (_state: unknown, _title: string, url: string) => {
@@ -194,6 +199,104 @@ function createState({ initialPath = '/', sessions = [], activeSessionId }: Setu
 
 describe('mainView ↔ URL binding (session admin page)', () => {
   beforeEach(() => {
+  });
+
+  it('restores a remote dashboard on boot and keeps rc query parameters on navigation', async () => {
+    const initialPath = '/devices/device-a/workspaces/other/dashboard?rc=1&from=test';
+    const { rawState, win, ws } = createState({ initialPath, sessions: [pooledSession('old')] });
+    await ws.load();
+    expect(rawState.mainView).toBe('dashboard');
+    expect(rawState.activeSessionId).toBeUndefined();
+    ws.openDashboard('other', 'card');
+    expect(win.path()).toBe('/devices/device-a/dashboard/workspaces/other/cards/card?rc=1&from=test');
+    win.land(initialPath);
+    ws.onSessionRoutePopState();
+    expect(rawState.mainView).toBe('dashboard');
+    expect(win.entries).toHaveLength(2);
+  });
+
+  it('ignores a late session selection and a late popstate lookup after opening a dashboard', async () => {
+    const { rawState, win, ws } = createState();
+    const session = pooledSession('late');
+    let finish!: (value: AppSession) => void;
+    const pending = new Promise<AppSession>(resolve => { finish = resolve; });
+    vi.spyOn(getClientApi(), 'getSession').mockReturnValue(pending);
+    const selected = ws.selectSession('late');
+    win.land('/sessions/late');
+    ws.onSessionRoutePopState();
+    ws.openDashboard();
+    finish(session);
+    await selected;
+    expect(rawState.mainView).toBe('dashboard');
+    expect(rawState.activeSessionId).toBeUndefined();
+    expect(win.path()).toBe('/dashboard');
+  });
+
+  it('opens the overview without any projects and restores it as a deep link', async () => {
+    const { rawState, win, ws } = createState();
+    workspacesStore().applyWorkspaceList([], Date.now());
+    ws.openDashboard();
+    expect(win.path()).toBe('/dashboard');
+    expect(rawState.mainView).toBe('dashboard');
+    expect(rawState).toHaveProperty('dashboardTarget', { kind: 'overview' });
+    const deepLink = createState({ initialPath: '/dashboard' });
+    await deepLink.ws.load();
+    expect(deepLink.rawState.mainView).toBe('dashboard');
+    expect(deepLink.rawState).toHaveProperty('dashboardTarget', { kind: 'overview' });
+  });
+
+  it('preserves the same-origin relay prefix through detail, overview and chat navigation', async () => {
+    const prefix = '/relay/devices/a';
+    setKimiClientDeps({ t: key => key, routeBase: () => new URL(`https://example.test${prefix}/`) });
+    const { win, ws } = createState({ initialPath: `${prefix}/sessions/s1?rc=1`, sessions: [pooledSession('s1')] });
+    ws.openDashboard('other', 'card');
+    expect(win.path()).toBe(`${prefix}/dashboard/workspaces/other/cards/card?rc=1`);
+    ws.openDashboard();
+    expect(win.path()).toBe(`${prefix}/dashboard?rc=1`);
+    await ws.selectSession('s1');
+    expect(win.path()).toBe(`${prefix}/sessions/s1?rc=1`);
+  });
+
+  it.each([
+    ['https://example.test/relay/devices/a', 'dashboard'],
+    ['https://other.test/relay/devices/a', 'chat'],
+    ['https://example.test/relay/devices/ab', 'chat'],
+  ])('matches only the configured same-origin relay path %s', (url, view) => {
+    setKimiClientDeps({ t: key => key, routeBase: () => new URL(url) });
+    const { rawState, ws } = createState({ initialPath: '/relay/devices/a/workspaces/explicit/dashboard' });
+    ws.onSessionRoutePopState();
+    expect(rawState.mainView).toBe(view);
+  });
+
+  it.each(['same', 'another'])('restores the mobile workspace label when history selects %s from a dashboard', async (id) => {
+    const { rawState, win, ws } = createState({ sessions: [pooledSession('same', 'A'), pooledSession('another', 'C')], activeSessionId: 'same' });
+    const store = workspacesStore();
+    store.applyWorkspaceList(['A', 'B', 'C'].map(key => ({ id: key, root: '/repo/' + key, name: 'Project ' + key, kind: 'managed', sessionCount: 0, additionalDirs: [] })), Date.now());
+    store.selectWorkspace('A');
+    ws.openDashboard('B', 'quote');
+    expect(store.visibleWorkspace?.id).toBe('A');
+    ws.openDashboard();
+    expect(store.visibleWorkspace?.id).toBe('A');
+    win.land('/sessions/' + id);
+    ws.onSessionRoutePopState();
+    expect(rawState.mainView).toBe('chat');
+    expect(rawState.activeSessionId).toBe(id);
+    const label = id === 'same' ? 'Project A' : 'Project C';
+    expect(store.visibleWorkspace?.name).toBe(label);
+    const top = createSSRApp({ render: () => h(MobileTopBar, { workspace: store.visibleWorkspace, sessionTitle: 'title-' + id }) });
+    top.use(createKimiI18n({ locale: 'en' }));
+    const html = await renderToString(top);
+    expect(html).toContain(label);
+    expect(html).toContain('title-' + id);
+    expect(html).not.toContain('Project B');
+  });
+
+  it('opens a dashboard for its explicit workspace and preserves the selected session', () => {
+    const { rawState, ws } = createState({ sessions: [pooledSession('old')], activeSessionId: 'old' });
+    ws.openDashboard('other', 'card');
+    expect(rawState.mainView).toBe('dashboard');
+    expect(rawState.activeSessionId).toBe('old');
+    expect(window.location.pathname).toBe('/dashboard/workspaces/other/cards/card');
   });
 
   it('openSessionAdmin flips the main view and pushes /admin/sessions; idempotent', () => {

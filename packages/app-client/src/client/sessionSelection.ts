@@ -182,6 +182,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
   }
 
   return {
+    invalidateNavigation: () => { navigationAttempt++; },
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,

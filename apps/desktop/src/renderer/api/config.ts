@@ -34,7 +34,7 @@ function defaultServerOrigin(): string {
   return 'http://127.0.0.1:58627';
 }
 
-function resolveServerOrigin(): string {
+export function resolveServerOrigin(): string {
   const injected = injectedServerOrigin();
   if (injected) {
     return normalizeServerOrigin(injected);

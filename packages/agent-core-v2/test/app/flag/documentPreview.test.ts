@@ -9,7 +9,6 @@ import {
   IConfigService,
   IFlagService,
   logSeed,
-  MASTER_ENV,
   resolveLoggingConfig,
 } from '#/index';
 
@@ -46,66 +45,29 @@ async function startFlags(surface: ExperimentalSurface, env: NodeJS.ProcessEnv =
 }
 
 describe.each([
-  { surface: 'desktop', profile: 'desktop', otherProfile: 'cli' },
-  { surface: 'web', profile: 'cli', otherProfile: 'desktop' },
-] as const)('document preview flag on $surface', ({ surface, profile, otherProfile }) => {
-  it('registers the experimental flag disabled and keeps it off with the profile beta switch', async () => {
-    const { flags, config } = await startFlags(surface);
+  { surface: 'desktop', profile: 'desktop' },
+  { surface: 'web', profile: 'cli' },
+] as const)('document previews on $surface', ({ surface, profile }) => {
+  it('does not expose document preview as an experimental setting', async () => {
+    const { flags } = await startFlags(surface);
 
-    expect(flags.registry.get(FLAG_ID)?.stages).toEqual({
-      desktop: 'experimental',
-      web: 'experimental',
-    });
-    expect(flags.explainAll()).toContainEqual(
-      expect.objectContaining({
-        id: FLAG_ID,
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-        env: FLAG_ENV,
-      }),
-    );
-    expect(flags.snapshot()[FLAG_ID]).toBe(false);
-
-    await config.set(EXPERIMENTAL_SECTION, { [profile]: { beta: true } });
-
-    expect(flags.betaState().enabled).toBe(true);
-    expect(flags.snapshot()[FLAG_ID]).toBe(false);
+    expect(flags.registry.get(FLAG_ID)).toBeUndefined();
+    expect(flags.explainAll().map((flag) => flag.id)).not.toContain(FLAG_ID);
+    expect(flags.snapshot()).not.toHaveProperty(FLAG_ID);
   });
 
-  it('applies only the host profile setting and updates immediately', async () => {
-    const { flags, config } = await startFlags(surface);
+  it.each([true, false])('accepts a saved document preview setting of %s without registering a flag', async (enabled) => {
+    const { flags, config } = await startFlags(surface, { [FLAG_ENV]: enabled ? '1' : '0' });
 
-    await config.set(EXPERIMENTAL_SECTION, { [otherProfile]: { [FLAG_ID]: true } });
-    expect(flags.snapshot()[FLAG_ID]).toBe(false);
+    await config.set(EXPERIMENTAL_SECTION, { [profile]: { [FLAG_ID]: enabled } });
 
-    await config.set(EXPERIMENTAL_SECTION, { [profile]: { [FLAG_ID]: true } });
-    expect(flags.explain(FLAG_ID)).toMatchObject({ enabled: true, active: true, source: 'config' });
-    expect(flags.snapshot()[FLAG_ID]).toBe(true);
+    expect(config.get(EXPERIMENTAL_SECTION)).toMatchObject({ [profile]: { [FLAG_ID]: enabled } });
+    expect(flags.registry.get(FLAG_ID)).toBeUndefined();
+    expect(flags.explainAll().map((flag) => flag.id)).not.toContain(FLAG_ID);
+    expect(flags.snapshot()).not.toHaveProperty(FLAG_ID);
 
     await expect(
       config.set(EXPERIMENTAL_SECTION, { [profile]: { [FLAG_ID]: 'true' } }),
     ).rejects.toThrow(/document_preview/);
-    expect(flags.snapshot()[FLAG_ID]).toBe(true);
-
-    await config.set(EXPERIMENTAL_SECTION, { [profile]: { [FLAG_ID]: false } });
-    expect(flags.snapshot()[FLAG_ID]).toBe(false);
-  });
-
-  it('ignores the beta master environment switch', async () => {
-    const { flags } = await startFlags(surface, { [MASTER_ENV]: '1' });
-
-    expect(flags.betaState().enabled).toBe(true);
-    expect(flags.snapshot()[FLAG_ID]).toBe(false);
-  });
-
-  it('honors the feature environment switch over its profile setting', async () => {
-    const { flags, config } = await startFlags(surface, { [FLAG_ENV]: '1' });
-
-    await config.set(EXPERIMENTAL_SECTION, { [profile]: { [FLAG_ID]: false } });
-    expect(flags.explain(FLAG_ID)).toMatchObject({ enabled: true, active: true, source: 'env' });
-    expect(flags.snapshot()[FLAG_ID]).toBe(true);
   });
 });

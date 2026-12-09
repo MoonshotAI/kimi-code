@@ -5,6 +5,7 @@ import type { FilePreviewRequest, TurnFileChange } from '@moonshot-ai/app-core/c
 export type PanelTabType =
   | 'file'
   | 'files'
+  | 'dashboard'
   | 'diff'
   | 'turn-diff'
   | 'compaction'
@@ -28,9 +29,22 @@ export interface PanelTabDef {
   expandable?: boolean;
 }
 
-export type PanelLauncherType = 'diff' | 'browser' | 'term' | 'files' | 'btw' | 'inspector';
+export type PanelLauncherType = 'diff' | 'browser' | 'term' | 'files' | 'dashboard' | 'btw' | 'inspector';
 
-export const panelLauncherOrder: readonly PanelLauncherType[] = ['diff', 'browser', 'term', 'files', 'btw', 'inspector'];
+export const panelLauncherOrder: readonly PanelLauncherType[] = ['diff', 'browser', 'term', 'files', 'dashboard', 'btw', 'inspector'];
+
+export interface DashboardTabPayload {
+  workspaceId: string;
+  cardId?: string;
+}
+
+export function parseDashboardTabPayload(value: unknown): DashboardTabPayload | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const fields = value as Record<string, unknown>;
+  const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 512 && id.trim() === id && !/[\u0000-\u001f\u007f]/.test(id);
+  if (!validId(fields.workspaceId) || (fields.cardId !== undefined && !validId(fields.cardId))) return undefined;
+  return { workspaceId: fields.workspaceId, ...(fields.cardId !== undefined ? { cardId: fields.cardId } : {}) };
+}
 
 export interface DiffTabPayload {
   root?: string;
@@ -114,6 +128,14 @@ export const panelRegistry: Record<PanelTabType, PanelTabDef> = {
     title: (_payload, t) => t('panel.tabs.files'),
     icon: 'folder-closed',
     i18nKey: 'panel.tabs.files',
+    restorable: true,
+  },
+  dashboard: {
+    type: 'dashboard',
+    policy: 'singleton',
+    title: (_payload, t) => t('panel.tabs.dashboard'),
+    icon: 'folder-tree',
+    i18nKey: 'panel.tabs.dashboard',
     restorable: true,
   },
   agent: {

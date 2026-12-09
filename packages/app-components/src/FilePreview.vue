@@ -57,7 +57,6 @@ export interface FilePreviewProps {
   downloadUrl?: string | null;
   mediaUrl?: string | null;
   documentBlob?: Blob | null;
-  documentPreviewEnabled?: boolean;
   active?: boolean;
   refreshError?: string | null;
   downloadFile?: () => Promise<Blob | null>;
@@ -89,8 +88,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 
 const rootRef = ref<HTMLElement | null>(null);
 const documentKind = computed(() => getDocumentPreviewKind(props.file?.path ?? props.displayPath ?? '', props.file?.mime));
-const documentPreview = computed(() => props.documentPreviewEnabled === true
-  && documentKind.value !== undefined
+const documentPreview = computed(() => documentKind.value !== undefined
   && !((props.documentBlob === null || props.documentBlob === undefined) && props.file?.mime === 'text/markdown'));
 
 type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
@@ -234,7 +232,7 @@ function setImageFit(v: string): void {
 }
 
 watch(
-  () => [props.file?.path, props.line, props.file?.truncated, props.documentPreviewEnabled] as const,
+  () => [props.file?.path, props.line, props.file?.truncated] as const,
   () => { csvMode.value = props.line !== undefined || props.file?.truncated === true ? 'source' : 'preview'; },
   { immediate: true },
 );

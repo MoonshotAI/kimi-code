@@ -1,3 +1,4 @@
+import { parseDashboardTabPayload } from '@moonshot-ai/app-client/panel';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
 import type { Ref } from 'vue';
@@ -25,7 +26,6 @@ import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {
-  experimentalFlags?: Ref<Record<string, boolean>>;
   activeSessionId: Ref<string | null>;
   activeWorkspaceId: Ref<string | null>;
   status: Ref<{ cwd: string }>;
@@ -83,7 +83,6 @@ export function filePreviewPanelProps(tab: PanelTab, ctx: FilePanelAdapterCtx) {
       downloadUrl: filePreview.previewDownloadUrl.value,
       mediaUrl: filePreview.previewMediaUrl.value,
       documentBlob: filePreview.previewBlob.value,
-      documentPreviewEnabled: client.experimentalFlags?.value['document_preview'] === true,
       refreshError: filePreview.previewRefreshError.value,
       downloadFile: filePreview.downloadPreviewFile,
       displayPath: filePreview.previewAbsolutePath.value ?? undefined,
@@ -110,8 +109,7 @@ export function filePreviewPanelProps(tab: PanelTab, ctx: FilePanelAdapterCtx) {
         filesStore().selectFileTreeRoot(workspaceId, roots, nextRoot, panelRoot),
       onSelectFile: (path: string) => {
         const target = { path: resolveLocalPath(root, path) };
-        if (client.experimentalFlags?.value['document_preview'] === true) ctx.openFile(target);
-        else panel.openFilePreview(target, { replaceTabId: tab.id });
+        ctx.openFile(target);
       },
     },
   };
@@ -125,6 +123,17 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
   };
 
   switch (tab.type) {
+    case 'dashboard': {
+      const workspaceId = client.activeWorkspaceId.value;
+      const payload = parseDashboardTabPayload(tab.payload);
+      return {
+        project: { workspaceId, ...(payload?.workspaceId === workspaceId && payload.cardId ? { cardId: payload.cardId } : {}) },
+        onSelectCard: (cardId?: string) => {
+          if (!workspaceId || client.activeWorkspaceId.value !== workspaceId || !workspacesStore().visibleWorkspaceIds.has(workspaceId)) return;
+          panel.updateTabPayload(tab.id, { workspaceId, ...(cardId ? { cardId } : {}) });
+        },
+      };
+    }
     case 'files':
       return { openFile: ctx.openFile };
     case 'diff': {

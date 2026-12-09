@@ -46,6 +46,7 @@ const PER_GROUP = 3;
 
 let app: App | null = null;
 let host: HTMLDivElement;
+const mainView = ref('chat');
 
 function session(groupIndex: number, index: number): Session {
   return {
@@ -117,6 +118,7 @@ let renders: ReturnType<typeof countGroupRenders>;
 
 beforeEach(() => {
   localStorage.clear();
+  mainView.value = 'chat';
   host = document.createElement('div');
   document.body.append(host);
   const workspaceGroups = Array.from({ length: GROUPS }, (_, i) => group(i));
@@ -136,6 +138,7 @@ beforeEach(() => {
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
   });
   fakes.client = {
+    mainView,
     flatSessions: ref([]),
     flatSessionsHasMore: ref(false),
     flatSessionsLoadingMore: ref(false),
@@ -165,6 +168,19 @@ afterEach(() => {
 describe('SessionListPanel re-render scope', () => {
   it('renders every workspace group', () => {
     expect(host.querySelectorAll('[data-ws-id]')).toHaveLength(GROUPS);
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
+  });
+
+  it('shows the dashboard as the main view without highlighting the background chat or project', async () => {
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
+    mainView.value = 'dashboard';
+    await nextTick();
+    expect(rowOf('s-0-0')?.classList.contains('on')).toBe(false);
+    expect(headerOf('ws-0').classList.contains('on')).toBe(false);
+    expect(fakes.sessions.activeSessionId).toBe('s-0-0');
+    expect(fakes.workspaces.activeWorkspaceId).toBe('ws-0');
+    mainView.value = 'chat';
+    await nextTick();
     expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
   });
 

@@ -128,7 +128,7 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>, previewChat = 
     onboarded: ref(true),
     dangerousBypassAuth: ref(false),
     turns: ref(previewChat ? PREVIEW_TURNS : [{ id: 'turn-1' }]),
-    experimentalFlags: ref({ document_preview: previewChat }),
+    experimentalFlags: ref({}),
     pendingApprovals: ref([]),
     tasks: ref([]),
     todos: ref([]),

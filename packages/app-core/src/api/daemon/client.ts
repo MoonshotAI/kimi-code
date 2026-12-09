@@ -1,4 +1,3 @@
-
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { buildRestUrl, buildWsUrl } from '../config';
@@ -107,6 +106,8 @@ import type {
   WorktreeInspection,
   WorktreeList,
   WorktreeLookup,
+  AppCreateMarketCardInput,
+  AppMarketArtifactKind,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
@@ -142,6 +143,9 @@ function fromWireManagedError(data: {
 
 const VALIDATION_FAILED_CODE = 40001;
 import {
+  toAppMarketCard,
+  toAppMarketCardRun,
+  toAppMarketRunAccepted,
   toAppAgentState,
   toAppCapabilityStatus,
   toAppCatalogProvider,
@@ -246,6 +250,9 @@ import type {
   WirePullRequestBatchResult,
   WireRemoveWorktreeResponse,
   WireWorkspaceGitBranches,
+  WireMarketCard,
+  WireMarketCardRun,
+  WireMarketRunAccepted,
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
@@ -445,8 +452,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { status: 'ok', uptimeSec: data.uptime_sec ?? 0 };
   }
 
-  async getMeta(): Promise<ServerMeta> {
-    const data = await this.http.get<WireMeta>('/meta');
+  async getMeta(options?: ReadRequestOptions): Promise<ServerMeta> {
+    const data = await this.http.get<WireMeta>('/meta', undefined, options);
     return {
       protocolVersion: data.kimi_agent_protocol_version ?? '',
       serverVersion: data.server_version,
@@ -1747,11 +1754,59 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.opts.includeHosts === true ? 'include' : undefined;
   }
 
-  async listWorkspaces(): Promise<AppWorkspace[]> {
+  private async marketCardsPath(workspaceId: string, options?: ReadRequestOptions): Promise<string> {
+    if (!workspaceId.trim()) throw new Error('A workspace ID is required');
+    const meta = await this.getMeta(options);
+    options?.signal?.throwIfAborted();
+    if (meta.capabilities.market_cards !== true) throw new Error('This host does not support market cards');
+    return `/workspaces/${encodeURIComponent(workspaceId)}/market-cards`;
+  }
+
+  async listMarketCards(workspaceId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    const data = await this.http.get<{ items: WireMarketCard[] }>(path, undefined, options);
+    return data.items.map(toAppMarketCard);
+  }
+
+  async getMarketCard(workspaceId: string, cardId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    return toAppMarketCard(await this.http.get<WireMarketCard>(`${path}/${encodeURIComponent(cardId)}`, undefined, options));
+  }
+
+  async createMarketCard(workspaceId: string, input: AppCreateMarketCardInput) {
+    const path = await this.marketCardsPath(workspaceId);
+    return toAppMarketRunAccepted(await this.http.post<WireMarketRunAccepted>(path, {
+      security_code: input.securityCode, requested_date: input.requestedDate, adjustment: input.adjustment,
+      title: input.title, idempotency_key: input.idempotencyKey,
+    }));
+  }
+
+  async refreshMarketCard(workspaceId: string, cardId: string, input: { idempotencyKey: string }, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    return toAppMarketRunAccepted(await this.http.post<WireMarketRunAccepted>(`${path}/${encodeURIComponent(cardId)}:refresh`, {
+      idempotency_key: input.idempotencyKey,
+    }, options));
+  }
+
+  async getMarketCardRun(workspaceId: string, cardId: string, runId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    const run = `${path}/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(runId)}`;
+    return toAppMarketCardRun(await this.http.get<WireMarketCardRun>(run, undefined, options));
+  }
+
+  async readMarketCardArtifact(workspaceId: string, cardId: string, runId: string, kind: AppMarketArtifactKind, options?: FileDownloadOptions) {
+    if (options?.prefixBytes !== undefined) throw new Error('Market artifacts require a complete download');
+    const path = await this.marketCardsPath(workspaceId, options);
+    return this.http.getBlob(`${path}/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}`, undefined, options);
+  }
+
+  async listWorkspaces(options?: ReadRequestOptions & { strict?: boolean }): Promise<AppWorkspace[]> {
     try {
-      const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() });
+      const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() }, options);
       return (data.items ?? []).map(toAppWorkspace);
-    } catch {
+    } catch (error) {
+      options?.signal?.throwIfAborted();
+      if (options?.strict) throw error;
       return [];
     }
   }

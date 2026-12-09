@@ -2,7 +2,7 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { isSessionAdminLocation, logError, logInfo, logWarn, readDashboardTargetFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
@@ -18,7 +18,7 @@ import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
-import { routeLocation } from './sessionRoute';
+import { routeLocation, showDashboard } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
 import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
 
@@ -247,11 +247,14 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       bootStage.value = 'session';
+      const dashboard = typeof window === 'undefined' ? undefined : readDashboardTargetFromLocation(routeLocation());
+      if (dashboard !== undefined) showDashboard(rawState, dashboard);
+      const permitsSessionSelection = () => rawState.mainView !== 'dashboard';
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
         persisted !== null && workspacesStore().mergedWorkspaces.some((w) => w.id === persisted);
-      if (!persistedStillExists && mostRecent) {
+      if (permitsSessionSelection() && !persistedStillExists && mostRecent) {
         workspacesStore().selectWorkspace(workspacesStore().workspaceIdForSession(mostRecent));
       }
 
@@ -270,7 +273,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         allowMostRecent = outcome === 'not-found';
         if (outcome === 'ok' && !sessionsStore().activeSessionId) {
           await hydrateTarget(urlSessionId);
-          if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(urlSessionId)) {
+          if (permitsSessionSelection() && !sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(urlSessionId)) {
             await trace('session', 'select', () => deps.sessionSelection.selectSession(urlSessionId, { urlMode: 'replace', skipTrack: true }));
             options.signal.throwIfAborted();
           }
@@ -278,9 +281,9 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       const nextSession = sessionsStore().sessions[0];
-      if (firstLoad && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
+      if (firstLoad && permitsSessionSelection() && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
-        if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
+        if (permitsSessionSelection() && !sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
             urlMode: sessionAdminDeepLink ? 'none' : 'replace',
             skipTrack: true,

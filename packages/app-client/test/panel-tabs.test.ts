@@ -74,6 +74,20 @@ describe('usePanelTabs open policies', () => {
     expect(first.title).toBe('panel.tabs.files');
   });
 
+  it('reopens a single dashboard tab and preserves its translated title', async () => {
+    const locale = ref('en');
+    const panel = usePanelTabs({ client: createClient() as never, sideWidth: ref(280), t: key => `${locale.value}:${key}`, locale });
+    const first = panel.openTab('dashboard');
+    panel.openTab('files');
+    const reopened = panel.openTab('dashboard');
+    expect(reopened.id).toBe(first.id);
+    expect(panel.panelTabs.value.filter(tab => tab.type === 'dashboard')).toHaveLength(1);
+    expect(panel.activeTab.value?.title).toBe('en:panel.tabs.dashboard');
+    locale.value = 'zh';
+    await nextTick();
+    expect(panel.activeTab.value?.title).toBe('zh:panel.tabs.dashboard');
+  });
+
   it('always: browser tabs keep independent page identities and live titles', () => {
     const panel = createPanel(createClient());
     const first = panel.openTab('browser', { browserId: 'browser-1' });
@@ -721,6 +735,7 @@ describe('usePanelTabs session snapshots', () => {
     panel.openTab('file', { path: '/a.ts' });
     panel.openTab('diff', {});
     panel.openFilesPanel();
+    panel.openTab('dashboard');
     const agentTab = panel.panelTabs.value.find((tab) => tab.type === 'agent')!;
     panel.activateTab(agentTab.id);
 
@@ -734,7 +749,7 @@ describe('usePanelTabs session snapshots', () => {
     client.activeSessionId.value = 'session-1';
     await nextTick();
 
-    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['compaction', 'agent', 'btw', 'file', 'diff', 'files']);
+    expect(panel.panelTabs.value.map((tab) => tab.type)).toEqual(['compaction', 'agent', 'btw', 'file', 'diff', 'files', 'dashboard']);
     expect(panel.activeTab.value?.type).toBe('agent');
     expect(panel.panelVisible.value).toBe(true);
     expect(client.auxiliaryConversations.activate).toHaveBeenLastCalledWith('session-1', 'agent-1');
@@ -1750,6 +1765,36 @@ describe('panel tab persistence', () => {
       setItem: (key: string, value: string) => { values.set(key, value); },
       removeItem: (key: string) => { values.delete(key); } };
   }
+
+  it('retargets one dashboard tab and restores its selected card after session switches and page reloads', async () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const client = createClient();
+    client.activeWorkspaceId.value = 'project-a';
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    const first = panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'one' });
+    const second = panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'two' });
+    expect(second.id).toBe(first.id);
+    expect(panel.panelTabs.value).toHaveLength(1);
+    panel.updateTabPayload(first.id, { workspaceId: 'project-a' });
+    panel.openTab('dashboard', { workspaceId: 'project-a', cardId: 'two' });
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    client.activeSessionId.value = 'session-2';
+    client.activeWorkspaceId.value = 'project-b';
+    await nextTick();
+    expect(panel.panelTabs.value).toEqual([]);
+    client.activeSessionId.value = 'session-1';
+    client.activeWorkspaceId.value = 'project-a';
+    await nextTick();
+    expect(panel.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    scope.stop();
+    const restoredScope = effectScope();
+    const restored = restoredScope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    expect(restored.activeTab.value?.type).toBe('dashboard');
+    expect(restored.activeTab.value?.payload).toEqual({ workspaceId: 'project-a', cardId: 'two' });
+    expect(restored.panelVisible.value).toBe(true);
+    restoredScope.stop();
+  });
 
   it('restores mixed browser and terminal ordering alongside native browser persistence', async () => {
     const storage = memoryStorage();

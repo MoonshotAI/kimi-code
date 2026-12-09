@@ -172,3 +172,30 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | `GET /api/v1/sessions/{session_id}/file-history/changes` & `/content` | `baseline` | Inspect per-turn file diffs and snapshots |
 | `POST /api/v1/files` & `GET` / `DELETE /api/v1/files/{file_id}` | `file_upload` | Upload, download, or delete prompt attachments |
 | `POST /api/v1/shutdown` | `baseline` | Gracefully stop a loopback server |
+
+### Workspace market cards
+
+A host advertising `capabilities.market_cards` supports the following authenticated routes under
+`/api/v1/workspaces/{workspace_id}/market-cards`. Resolve the workspace on its owning host.
+Creating or refreshing a card requires effective workspace trust. Saved records and committed
+artifacts remain readable after execution trust or datasource access is revoked.
+
+| Method | Path relative to the collection | Result |
+| --- | --- | --- |
+| GET | collection | `{items: [card, …]}` |
+| POST | collection | `{run_id, card}` |
+| GET | `/{card_id}` | Card |
+| POST | `/{card_id}:refresh` | `{run_id, card}` |
+| GET | `/{card_id}/runs/{run_id}` | Run |
+| GET | `/{card_id}/runs/{run_id}/artifacts/{kind}` | Complete binary attachment |
+
+Create accepts `security_code`, `requested_date` (YYYY-MM-DD), `adjustment` (unadjusted,
+forward or backward), `idempotency_key` and optional `title`. Refresh accepts only
+`idempotency_key`. A conversation-created identity can report `source_session_id`.
+Run `query_parameters` retains the original source metadata keys and casing.
+Accepted runs continue after the HTTP request ends. Read `last_attempt` for progress and
+`last_success` for the most recent validated quote. An unreadable card reports
+`integrity_error`. Fixed artifact kinds are `raw`, `table` (CSV) and `response` (text).
+JSON routes return KAP envelopes. A binary download failure returns an HTTP error with a
+JSON error envelope. Missing workspace, missing market item, trust denial and conflicting
+admission use codes 40410, 40424, 40303 and 40944 respectively.

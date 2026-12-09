@@ -22,6 +22,7 @@ import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerInteractionsRoutes } from './interactions';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
+import { registerMarketCardRoutes } from './marketCards';
 import { registerMetaRoute } from './meta';
 import { registerMcpRoutes } from './mcp';
 import { registerModelCatalogRoutes } from './modelCatalog';
@@ -222,6 +223,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
         { ...opts.remoteControl, telemetry: core.accessor.get(ITelemetryService) },
       );
+      registerMarketCardRoutes(apiV1 as unknown as Parameters<typeof registerMarketCardRoutes>[0], core);
       registerWorkspacesRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspacesRoutes>[0],
         core,

@@ -12,6 +12,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   return {
     ...actual,
     useKimiWebClient: () => ({
+      mainView: ref('chat'),
       activeSessionId: ref('session-1'),
       activeWorkspaceId: ref('workspace-1'),
       status: ref({ cwd: '/workspace' }),

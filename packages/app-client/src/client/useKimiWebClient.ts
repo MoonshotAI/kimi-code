@@ -100,8 +100,7 @@ import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ExtendedState, ManagedMembership } from './types';
 import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
 import { createWorkspaceBoot } from './boot';
-import { createSessionRoute } from './sessionRoute';
-import { createSessionSelection } from './sessionSelection';
+import { createSessionNavigation } from './sessionNavigation';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
@@ -452,6 +451,7 @@ const rawState: ExtendedState = reactive({
     sessionListStore().doneSessionsSeeded = next;
   },
   mainView: 'chat',
+  dashboardTarget: null,
 });
 
 function setSessions(next: AppSession[]): void {
@@ -3095,7 +3095,7 @@ const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; t
   return turn === undefined || opener === undefined ? null : { turnId: turn.turn_id, text: opener.text };
 };
 
-const sessionSelection = createSessionSelection({
+const { sessionSelection, sessionRoute } = createSessionNavigation(rawState, {
   modelProvider,
   hasLoadedMessages,
   whenMainConversationLoaded,
@@ -3104,19 +3104,6 @@ const sessionSelection = createSessionSelection({
   },
   markSessionStatusSettled,
   appendSession,
-  setActiveSessionId,
-  writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
-  setMainView: (view) => {
-    rawState.mainView = view;
-  },
-  setSessionLoading: (loading) => {
-    rawState.sessionLoading = loading;
-  },
-});
-
-const sessionRoute = createSessionRoute(rawState, {
-  selectSession: sessionSelection.selectSession,
-  fetchSessionIntoList: sessionSelection.fetchSessionIntoList,
   setActiveSessionId,
 });
 
@@ -3667,6 +3654,8 @@ export function useKimiWebClient() {
     recentSessionsForWorkspace,
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
+    dashboardTarget: computed(() => rawState.dashboardTarget),
+    openDashboard: sessionRoute.openDashboard,
     mainView: computed(() => rawState.mainView),
     pendingBySession,
     unreadBySession,

@@ -58,6 +58,21 @@ afterEach(() => {
 });
 
 describe('desktop mobile switcher workspace label', () => {
+  it('opens the global dashboard with no selected project and dismisses the switcher', () => {
+    const openDashboard = vi.fn();
+    const dismiss = vi.fn();
+    app = createApp({ render: () => h(MobileSwitcherSheet, {
+      modelValue: true, groups: [], activeWorkspaceId: null, activeId: 'previous', flatSessions: [], pinnedSessions: [],
+      onOpenDashboard: openDashboard, 'onUpdate:modelValue': dismiss,
+    }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Dashboard');
+    button!.click();
+    expect(openDashboard).toHaveBeenCalledWith();
+    expect(dismiss).toHaveBeenCalledWith(false);
+  });
+
   it('prefers the workspace name and updates after rename', async () => {
     const rows = reactive([session({ workspaceName: 'Before', cwdLabel: 'code-app-2' })]);
     mountRows(rows);

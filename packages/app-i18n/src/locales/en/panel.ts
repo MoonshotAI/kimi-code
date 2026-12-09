@@ -5,6 +5,7 @@ export default {
   closeToRight: 'Close Tabs to the Right',
   closeAll: 'Close All Tabs',
   tabs: {
+    dashboard: 'Dashboard',
     diff: 'Changes',
     file: 'File',
     files: 'Files',

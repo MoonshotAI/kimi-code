@@ -120,7 +120,6 @@ function previewText(): string {
 function mount(options: {
   file: FileData;
   documentBlob?: Blob;
-  documentPreviewEnabled?: boolean;
   mediaUrl?: string;
   active?: boolean;
   line?: number;
@@ -157,7 +156,6 @@ describe('unified document preview', () => {
   it('keeps an inline Markdown preview even when its label has a document extension', () => {
     mount({
       file: { path: 'plan.docx', content: '# Proposed plan', encoding: 'utf-8', mime: 'text/markdown', isBinary: false, size: 15 },
-      documentPreviewEnabled: true,
     });
 
     expect(previewText()).toContain('# Proposed plan');
@@ -169,7 +167,7 @@ describe('unified document preview', () => {
     runtime.localWorkspace = false;
     const openNative = vi.fn(async () => true);
     const downloadFile = vi.fn(async () => new Blob(['remote document']));
-    mount({ file: documentFile('/remote/report.pdf'), documentBlob: new Blob(['pdf']), documentPreviewEnabled: true, openNative, downloadFile });
+    mount({ file: documentFile('/remote/report.pdf'), documentBlob: new Blob(['pdf']), openNative, downloadFile });
     await vi.waitFor(() => expect(previewText()).toContain('Rendered report.pdf'));
 
     expect(previewText()).not.toContain('Open in default app');
@@ -180,7 +178,7 @@ describe('unified document preview', () => {
   it('renders an Office document inside the file panel and keeps the native open action', async () => {
     const openNative = vi.fn(async () => true);
     const blob = new Blob(['doc']);
-    mount({ file: documentFile('report.docx'), documentBlob: blob, documentPreviewEnabled: true, openNative });
+    mount({ file: documentFile('report.docx'), documentBlob: blob, openNative });
 
     await vi.waitFor(() => expect(previewText()).toContain('Rendered report.docx'));
     expect(runtime.mounts[0]!.file).toBe(blob);
@@ -191,15 +189,18 @@ describe('unified document preview', () => {
     await vi.waitFor(() => expect(openNative).toHaveBeenCalledWith('report.docx'));
   });
 
-  it('preserves the existing PDF path while the experimental flag is off', () => {
-    mount({ file: { ...documentFile('report.pdf'), mime: 'application/pdf', content: 'JVBERg==' } });
-    expect(host.querySelector('iframe')?.src).toContain('data:application/pdf;base64,JVBERg==');
-    expect(runtime.mounts).toHaveLength(0);
+  it('previews PDFs with the unified viewer by default', async () => {
+    const blob = new Blob(['pdf'], { type: 'application/pdf' });
+    mount({ file: { ...documentFile('report.pdf'), mime: 'application/pdf' }, documentBlob: blob });
+    await vi.waitFor(() => expect(previewText()).toContain('Rendered report.pdf'));
+
+    expect(runtime.mounts[0]).toMatchObject({ file: blob, pluginName: 'pdf' });
+    expect(host.querySelector('iframe')).toBeNull();
   });
 
-  it('uses the image plugin and its unified toolbar when the flag is enabled', async () => {
+  it('uses the image plugin and its unified toolbar by default', async () => {
     const blob = new Blob(['image'], { type: 'image/png' });
-    mount({ file: { ...documentFile('photo.png'), mime: 'image/png' }, documentBlob: blob, documentPreviewEnabled: true });
+    mount({ file: { ...documentFile('photo.png'), mime: 'image/png' }, documentBlob: blob });
     await vi.waitFor(() => expect(host.querySelector('img')).not.toBeNull());
 
     expect(runtime.mounts[0]).toMatchObject({ file: blob, pluginName: 'image', toolbar: { zoom: true, rotate: true } });
@@ -207,14 +208,18 @@ describe('unified document preview', () => {
     expect(host.querySelector('[data-quote-display-lines]')).toBeNull();
   });
 
-  it('preserves the existing image and binary media paths while the flag is off', async () => {
-    const props = mount({ file: { ...documentFile('photo.png'), mime: 'image/png', content: 'aW1hZ2U=' } });
-    expect(host.querySelector('img')?.src).toBe('data:image/png;base64,aW1hZ2U=');
-    expect(within(host).getByRole('tab', { name: 'Actual' })).toBeTruthy();
+  it('switches from an image preview to audio playback and releases the image viewer', async () => {
+    const props = mount({ file: { ...documentFile('photo.png'), mime: 'image/png' }, documentBlob: new Blob(['image']) });
+    await vi.waitFor(() => expect(host.querySelector('img')).not.toBeNull());
+    const imageViewer = runtime.mounts[0]!;
+
     props.file = documentFile('recording.mp3');
-    await nextTick();
-    expect(previewText()).toContain("Can't preview this file");
-    expect(runtime.mounts).toHaveLength(0);
+    props.mediaUrl = '/api/v1/media-stream/example';
+    await vi.waitFor(() => expect(host.querySelector('audio')).not.toBeNull());
+
+    expect(imageViewer.destroy).toHaveBeenCalledOnce();
+    expect(host.querySelector('img')).toBeNull();
+    expect(runtime.mounts[1]).toMatchObject({ file: props.mediaUrl, pluginName: 'audio' });
   });
 
   it.each([
@@ -222,7 +227,7 @@ describe('unified document preview', () => {
     ['movie.mp4', 'video'],
   ] as const)('plays %s through its media URL and keeps position when its tab becomes inactive', async (path, tag) => {
     const mediaUrl = '/api/v1/media-stream/example';
-    const props = mount({ file: documentFile(path), mediaUrl, documentPreviewEnabled: true, active: true });
+    const props = mount({ file: documentFile(path), mediaUrl, active: true });
     await vi.waitFor(() => expect(host.querySelector(tag)).not.toBeNull());
     const media = host.querySelector<HTMLMediaElement>(tag)!;
     expect(runtime.mounts[0]).toMatchObject({ file: mediaUrl, pluginName: tag });
@@ -251,7 +256,7 @@ describe('unified document preview', () => {
   });
 
   it('prevents playback from an inactive preview without rebuilding the player', async () => {
-    mount({ file: documentFile('recording.mp3'), mediaUrl: '/api/v1/media-stream/example', documentPreviewEnabled: true, active: false });
+    mount({ file: documentFile('recording.mp3'), mediaUrl: '/api/v1/media-stream/example', active: false });
     await vi.waitFor(() => expect(host.querySelector('audio')).not.toBeNull());
     const media = host.querySelector('audio')!;
     vi.mocked(media.pause).mockClear();
@@ -262,7 +267,7 @@ describe('unified document preview', () => {
 
   it('recognizes metadata already loaded before the media plugin finishes mounting', async () => {
     runtime.metadataReady = true;
-    mount({ file: documentFile('movie.mp4'), mediaUrl: '/api/v1/media-stream/example', documentPreviewEnabled: true });
+    mount({ file: documentFile('movie.mp4'), mediaUrl: '/api/v1/media-stream/example' });
     await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull());
     expect(within(host).queryByRole('status', { name: 'Loading…' })).toBeNull();
   });
@@ -273,7 +278,7 @@ describe('unified document preview', () => {
     ['photo.png', 'img', 'Unable to preview this image'],
   ] as const)('localizes %s failures and retains only the authorized original download', async (path, tag, message) => {
     const downloadFile = vi.fn(async () => new Blob(['original']));
-    mount({ file: documentFile(path), mediaUrl: '/api/v1/media-stream/example', documentPreviewEnabled: true, downloadFile });
+    mount({ file: documentFile(path), mediaUrl: '/api/v1/media-stream/example', downloadFile });
     await vi.waitFor(() => expect(host.querySelector(tag)).not.toBeNull());
     host.querySelector(tag)!.dispatchEvent(new Event('error'));
     await nextTick();
@@ -284,21 +289,21 @@ describe('unified document preview', () => {
     expect(host.querySelector('a[href="https://example.test/unauthenticated-download"]')).toBeNull();
   });
 
-  it('switches renderers and destroys the document instance when the flag changes', async () => {
-    const props = mount({ file: documentFile('report.xlsx'), documentBlob: new Blob(['sheet']), documentPreviewEnabled: true });
+  it('destroys the document instance when switching to a plain text file', async () => {
+    const props = mount({ file: documentFile('report.xlsx'), documentBlob: new Blob(['sheet']) });
     await vi.waitFor(() => expect(previewText()).toContain('Rendered report.xlsx'));
     const instance = runtime.mounts[0]!;
 
-    props.documentPreviewEnabled = false;
+    props.file = { path: 'report.txt', content: 'Plain text report', encoding: 'utf-8', isBinary: false, size: 17, mime: 'text/plain' };
     await nextTick();
 
     expect(instance.destroy).toHaveBeenCalledOnce();
-    expect(previewText()).toContain("Can't preview this file");
+    expect(previewText()).toContain('Plain text report');
   });
 
   it('cleans up each preview and ignores callbacks from the previous file', async () => {
     runtime.deferredLoads = true;
-    const props = mount({ file: documentFile('old.docx'), documentBlob: new Blob(['old']), documentPreviewEnabled: true });
+    const props = mount({ file: documentFile('old.docx'), documentBlob: new Blob(['old']) });
     await vi.waitFor(() => expect(previewText()).toContain('Rendered old.docx'));
     const previous = runtime.mounts[0]!;
 
@@ -344,7 +349,6 @@ describe('unified document preview', () => {
     const props = mount({
       file: documentFile('reports/first.docx'),
       documentBlob: new Blob(['preview']),
-      documentPreviewEnabled: true,
       downloadFile,
     });
     const button = within(host).getByRole('button', { name: 'Download' }) as HTMLButtonElement;
@@ -370,7 +374,6 @@ describe('unified document preview', () => {
     mount({
       file: documentFile('report.docx'),
       documentBlob: new Blob(['preview']),
-      documentPreviewEnabled: true,
       downloadFile: () => download.promise,
     });
     const button = within(host).getByRole('button', { name: 'Download' }) as HTMLButtonElement;
@@ -386,7 +389,7 @@ describe('unified document preview', () => {
   });
 
   it('keeps viewer controls outside the file selection and quote boundary', async () => {
-    mount({ file: documentFile('slides.pptx'), documentBlob: new Blob(['slides']), documentPreviewEnabled: true });
+    mount({ file: documentFile('slides.pptx'), documentBlob: new Blob(['slides']) });
     await vi.waitFor(() => expect(previewText()).toContain('Rendered slides.pptx'));
 
     const body = host.querySelector('.fp-body[data-panel-content]');
@@ -396,7 +399,7 @@ describe('unified document preview', () => {
   });
 
   it('opens a complete CSV in the table preview and can switch to the physical source lines', async () => {
-    mount({ file: csvFile(), documentBlob: new Blob([csvContent]), documentPreviewEnabled: true });
+    mount({ file: csvFile(), documentBlob: new Blob([csvContent]) });
     const panel = within(host);
     await vi.waitFor(() => expect(previewText()).toContain('Rendered records.csv'));
     expect(panel.getByRole('tab', { name: 'Preview' }).getAttribute('aria-selected')).toBe('true');
@@ -416,7 +419,6 @@ describe('unified document preview', () => {
   ])('shows truncated CSV source and a download action with a $total total size', async ({ size, notice }) => {
     mount({
       file: { ...csvFile(), truncated: true, size },
-      documentPreviewEnabled: true,
       downloadFile: async () => new Blob([csvContent]),
     });
     await nextTick();
@@ -432,7 +434,6 @@ describe('unified document preview', () => {
     mount({
       file: csvFile(),
       documentBlob: new Blob([csvContent]),
-      documentPreviewEnabled: true,
       line: 3,
     });
     await nextTick();
@@ -444,7 +445,7 @@ describe('unified document preview', () => {
   });
 
   it('shows a refresh failure without replacing the previous preview', async () => {
-    const props = mount({ file: documentFile('report.docx'), documentBlob: new Blob(['doc']), documentPreviewEnabled: true });
+    const props = mount({ file: documentFile('report.docx'), documentBlob: new Blob(['doc']) });
     await vi.waitFor(() => expect(previewText()).toContain('Rendered report.docx'));
     props.refreshError = 'The remote file is unavailable';
     await nextTick();
@@ -454,7 +455,7 @@ describe('unified document preview', () => {
   });
 
   it('surfaces a parser failure without requiring a native bridge', async () => {
-    mount({ file: documentFile('report.docx'), documentBlob: new Blob(['invalid']), documentPreviewEnabled: true });
+    mount({ file: documentFile('report.docx'), documentBlob: new Blob(['invalid']) });
     await vi.waitFor(() => expect(runtime.mounts).toHaveLength(1));
     runtime.mounts[0]!.fail(new Error('Invalid document'));
     await nextTick();

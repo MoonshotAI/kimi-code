@@ -1,16 +1,37 @@
 import {
+  dashboardUrl,
+  readDashboardTargetFromLocation,
   isSessionAdminLocation,
   readSessionIdFromLocation,
   SESSION_ADMIN_PATH,
   sessionUrl,
   stripRcDevicePrefix,
   withRcQuery,
+  type DashboardTarget,
   type SessionUrlMode,
 } from '@moonshot-ai/app-core/lib';
+import { routeBase } from './deps';
 import type { ExtendedState } from './types';
 
+function routePrefix(): string {
+  const { pathname, origin } = window.location;
+  const base = routeBase();
+  const prefix = base?.pathname.replace(/\/$/, '');
+  if (base && base.origin === origin && prefix && (pathname === prefix || pathname.startsWith(prefix + '/'))) {
+    return prefix;
+  }
+  const stripped = stripRcDevicePrefix(pathname);
+  if (stripped === pathname) return '';
+  return pathname.endsWith(stripped) ? pathname.slice(0, -stripped.length) : pathname;
+}
+
 export function routeLocation(): Pick<Location, 'pathname'> {
-  return { pathname: stripRcDevicePrefix(window.location.pathname) };
+  return { pathname: window.location.pathname.slice(routePrefix().length) || '/' };
+}
+
+export function showDashboard(rawState: ExtendedState, target: DashboardTarget | null): void {
+  rawState.dashboardTarget = target;
+  rawState.mainView = 'dashboard';
 }
 
 export interface SessionRouteDeps {
@@ -19,15 +40,31 @@ export interface SessionRouteDeps {
     opts?: { urlMode?: SessionUrlMode; skipTrack?: boolean },
   ) => Promise<void>;
   fetchSessionIntoList: (sessionId: string) => Promise<'ok' | 'not-found' | 'error'>;
+  invalidateNavigation: () => void;
   setActiveSessionId: (id: string | undefined) => void;
 }
 
 export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDeps) {
+  let routeGeneration = 0;
+  function invalidateNavigation(): void {
+    routeGeneration++;
+    deps.invalidateNavigation();
+  }
+
+  function openDashboard(...args: [] | [workspaceId: string, cardId: string]): void {
+    invalidateNavigation();
+    const target: DashboardTarget = args.length === 0
+      ? { kind: 'overview' }
+      : { kind: 'detail', workspaceId: args[0], cardId: args[1] };
+    showDashboard(rawState, target);
+    writeUrl(dashboardUrl(target), 'push');
+  }
+
   function writeUrl(target: string, mode: SessionUrlMode): void {
     if (mode === 'none') return;
     if (typeof window === 'undefined' || !window.history) return;
     if (routeLocation().pathname === target) return;
-    const carried = withRcQuery(target, window.location.search);
+    const carried = withRcQuery(routePrefix() + target, window.location.search);
     try {
       if (mode === 'push') window.history.pushState(null, '', carried);
       else window.history.replaceState(null, '', carried);
@@ -42,6 +79,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   function openSessionAdmin(): void {
     if (rawState.mainView === 'sessionAdmin') return;
+    invalidateNavigation();
     rawState.mainView = 'sessionAdmin';
     writeUrl(SESSION_ADMIN_PATH, 'push');
   }
@@ -53,23 +91,33 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   }
 
   function onSessionRoutePopState(): void {
+    invalidateNavigation();
+    const generation = routeGeneration;
+    const dashboard = readDashboardTargetFromLocation(routeLocation());
+    if (dashboard !== undefined) {
+      showDashboard(rawState, dashboard);
+      return;
+    }
     if (isSessionAdminLocation(routeLocation())) {
       rawState.mainView = 'sessionAdmin';
       return;
     }
+    const returningFromDashboard = rawState.mainView === 'dashboard';
     rawState.mainView = 'chat';
     const id = readSessionIdFromLocation(routeLocation());
     if (id === undefined) {
       deps.setActiveSessionId(undefined);
       return;
     }
-    if (id === rawState.activeSessionId) return;
+    if (id === rawState.activeSessionId && !returningFromDashboard) return;
     if (rawState.sessions.some((s) => s.id === id)) {
       void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
       return;
     }
     void (async () => {
-      if ((await deps.fetchSessionIntoList(id)) === 'ok') {
+      const outcome = await deps.fetchSessionIntoList(id);
+      if (generation !== routeGeneration || readSessionIdFromLocation(routeLocation()) !== id) return;
+      if (outcome === 'ok') {
         await deps.selectSession(id, { urlMode: 'none', skipTrack: true });
         return;
       }
@@ -92,6 +140,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   return {
     writeSessionUrl,
+    openDashboard,
     openSessionAdmin,
     closeSessionAdmin,
     onSessionRoutePopState,

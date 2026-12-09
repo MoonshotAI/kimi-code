@@ -306,6 +306,7 @@ watch(
 );
 
 async function onAddTab(type: PanelLauncherType): Promise<void> {
+  if (type === 'dashboard' && !client.activeWorkspaceId.value) return;
   const launcherHadFocus =
     document.activeElement instanceof HTMLElement &&
     document.activeElement.closest('.pl') !== null;
@@ -322,6 +323,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
   let landed: Promise<unknown> | void = undefined;
   if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
+  else if (type === 'dashboard') props.panel.openTab('dashboard');
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
   else landed = props.onOpenBtw();
@@ -338,7 +340,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     window.removeEventListener('blur', onUserAction);
     document.removeEventListener('visibilitychange', onUserAction);
   };
-  if (type !== 'diff' && type !== 'files' && type !== 'inspector') {
+  if (type !== 'diff' && type !== 'files' && type !== 'dashboard' && type !== 'inspector') {
     document.addEventListener('pointerdown', onUserAction, true);
     document.addEventListener('keydown', onUserAction, true);
     window.addEventListener('blur', onUserAction);
@@ -464,6 +466,7 @@ watch(
         :can-expand="!isMobile && props.panel.panelCanExpand.value"
         :can-open-diff="Boolean(client.activeSessionId.value)"
         :can-open-files="Boolean(client.activeWorkspaceId.value)"
+        :can-open-dashboard="Boolean(client.activeWorkspaceId.value)"
         :can-open-term="canOpenTerm"
         :can-open-browser="canOpenBrowser"
         :can-fork-browser="Boolean(client.activeSessionId.value)"
@@ -488,7 +491,7 @@ watch(
           :key="tab.id"
           :tab="tab"
           :panel="panel"
-          :active="contentVisible && tab.id === panel.activeTabId.value"
+          :active="client.mainView.value !== 'dashboard' && contentVisible && tab.id === panel.activeTabId.value"
           :open-file="adapterCtx.openFile"
           @file-change="previewFiles[tab.id] = $event"
         />
@@ -546,6 +549,7 @@ watch(
           v-if="!activeBinding && panel.panelTabs.value.length === 0"
           :can-open-diff="Boolean(client.activeSessionId.value)"
           :can-open-files="Boolean(client.activeWorkspaceId.value)"
+          :can-open-dashboard="Boolean(client.activeWorkspaceId.value)"
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value)"

@@ -158,6 +158,14 @@ export function transformOpenApiDocument(
     properties: { file: binarySchema },
     required: ['file'],
   });
+  const artifact = getOperation(paths, '/api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind}', 'get');
+  if (artifact) {
+    setResponse(artifact, '200', {
+      description: 'Complete market run artifact',
+      headers: { 'content-disposition': headerString() },
+      content: { 'text/csv': { schema: binarySchema }, 'text/plain': { schema: binarySchema } },
+    });
+  }
   patchFileDownload(paths);
   patchKapSpec(paths);
   patchSessionExport(paths);

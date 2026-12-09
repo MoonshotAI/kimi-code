@@ -120,15 +120,13 @@ describe('useFilePreview tilde paths', () => {
   });
 });
 
-describe('useFilePreview streamed media', () => {
-  it('streams raster images through a blob object URL instead of fs:read', async () => {
-    const createObjectURL = vi.fn(() => 'blob:mock-image');
-    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+describe('useFilePreview image and PDF Blobs', () => {
+  it('loads raster images as bounded Blobs without reading encoded file content', async () => {
     const blob = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
     const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
     const preview = useFilePreview({ client, t });
     await preview.openFilePreview({ path: 'poster/page-1.png' });
-    expect(client.readWorkspaceFileBlob).toHaveBeenCalledWith('poster/page-1.png');
+    expect(client.readWorkspaceFileBlob).toHaveBeenCalledWith('poster/page-1.png', { maxBytes: 10_485_760, signal: expect.any(AbortSignal) });
     expect(client.readFileContent).not.toHaveBeenCalled();
     expect(preview.previewFile.value).toMatchObject({
       path: 'poster/page-1.png',
@@ -136,50 +134,50 @@ describe('useFilePreview streamed media', () => {
       isBinary: true,
       size: blob.size,
     });
-    expect(preview.previewMediaUrl.value).toBe('blob:mock-image');
+    expect(preview.previewBlob.value).toBe(blob);
+    expect(preview.previewMediaUrl.value).toBeNull();
     expect(preview.previewError.value).toBeNull();
   });
 
-  it('streams PDFs through a blob object URL', async () => {
-    const createObjectURL = vi.fn(() => 'blob:mock-pdf');
-    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
+  it('loads PDFs as Blobs without a preview byte limit', async () => {
     const blob = new Blob(['%PDF-1.7'], { type: 'application/pdf' });
     const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
     const preview = useFilePreview({ client, t });
     await preview.openFilePreview({ path: 'docs/report.pdf' });
+    expect(client.readWorkspaceFileBlob).toHaveBeenCalledWith('docs/report.pdf', { signal: expect.any(AbortSignal) });
     expect(client.readFileContent).not.toHaveBeenCalled();
     expect(preview.previewFile.value?.mime).toBe('application/pdf');
-    expect(preview.previewMediaUrl.value).toBe('blob:mock-pdf');
+    expect(preview.previewBlob.value).toBe(blob);
+    expect(preview.previewMediaUrl.value).toBeNull();
   });
 
-  it('revokes the previous object URL when the preview resets', async () => {
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:mock'), revokeObjectURL });
+  it('clears the previous Blob when the preview closes', async () => {
     const blob = new Blob([new Uint8Array([1])], { type: 'image/png' });
     const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
     const preview = useFilePreview({ client, t });
     await preview.openFilePreview({ path: 'a.png' });
+    expect(preview.previewBlob.value).toBe(blob);
     preview.closeFilePreview();
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock');
+    expect(preview.previewBlob.value).toBeNull();
+    expect(preview.previewFile.value).toBeNull();
+    expect(preview.previewTarget.value).toBeNull();
     expect(preview.previewMediaUrl.value).toBeNull();
   });
 
-  it('never materializes an object URL when the scope dies mid-stream', async () => {
-    const createObjectURL = vi.fn(() => 'blob:late');
-    vi.stubGlobal('URL', { createObjectURL, revokeObjectURL: vi.fn() });
-    let resolveBlob!: (blob: Blob) => void;
-    const client = makeClient({
-      readWorkspaceFileBlob: vi.fn().mockImplementation(
-        () => new Promise<Blob>((resolve) => { resolveBlob = resolve; }),
-      ),
-    });
+  it('aborts an image read and ignores its late Blob when its scope is disposed', async () => {
+    const pendingBlob = Promise.withResolvers<Blob>();
+    const readWorkspaceFileBlob = vi.fn<FilePreviewClient['readWorkspaceFileBlob']>().mockReturnValue(pendingBlob.promise);
+    const client = makeClient({ readWorkspaceFileBlob });
     const scope = effectScope();
     const preview = scope.run(() => useFilePreview({ client, t }))!;
     const pending = preview.openFilePreview({ path: 'a.png' });
     scope.stop();
-    resolveBlob(new Blob([new Uint8Array([1])], { type: 'image/png' }));
+    expect(readWorkspaceFileBlob.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    pendingBlob.resolve(new Blob([new Uint8Array([1])], { type: 'image/png' }));
     await pending;
-    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(preview.previewBlob.value).toBeNull();
+    expect(preview.previewFile.value).toBeNull();
+    expect(preview.previewTarget.value).toBeNull();
     expect(preview.previewMediaUrl.value).toBeNull();
   });
 });
@@ -187,25 +185,24 @@ describe('useFilePreview streamed media', () => {
 describe('useFilePreview unified document previews', () => {
   const byteLimit = 10 * 1024 * 1024;
 
-  it('uses the legacy Office reader when the flag is off', async () => {
-    const readFileContent = vi.fn().mockResolvedValue({
-      path: 'draft.docx', content: 'UEs=', encoding: 'base64', mime: 'application/octet-stream', isBinary: true, size: 2,
-    });
-    const client = makeClient({ readFileContent });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(false) });
+  it('loads XLSX files through the unified preview by default', async () => {
+    const blob = new Blob(['spreadsheet'], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
+    const preview = useFilePreview({ client, t });
 
-    await preview.openFilePreview({ path: 'draft.docx' });
+    await preview.openFilePreview({ path: 'forecast.xlsx' });
 
-    expect(preview.previewFile.value?.content).toBe('UEs=');
-    expect(preview.previewBlob.value).toBeNull();
-    expect(client.readWorkspaceFileBlob).not.toHaveBeenCalled();
+    expect(client.readWorkspaceFileBlob).toHaveBeenCalledWith('forecast.xlsx', { maxBytes: byteLimit, signal: expect.any(AbortSignal) });
+    expect(preview.previewFile.value).toMatchObject({ path: 'forecast.xlsx', content: '', mime: blob.type, isBinary: true, size: blob.size });
+    expect(preview.previewBlob.value).toBe(blob);
+    expect(client.readFileContent).not.toHaveBeenCalled();
   });
 
   it('reads an absolute PDF outside the workspace from its host with no byte limit', async () => {
     const blob = new Blob([new Uint8Array(byteLimit + 1)], { type: 'application/pdf' });
     const readHostFileBlob = vi.fn().mockResolvedValue(blob);
     const client = makeClient({ readHostFileBlob });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: '/shared/guide.PDF' });
 
@@ -227,7 +224,7 @@ describe('useFilePreview unified document previews', () => {
     const client = makeClient(host
       ? { readHostFileContent: readContent, readHostFileBlob: readBlob }
       : { readFileContent: readContent, readWorkspaceFileBlob: readBlob });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path });
 
@@ -238,7 +235,7 @@ describe('useFilePreview unified document previews', () => {
 
   it.each(['draft.csv', 'proposal.docx'])('previews inline content for %s as Markdown without reading the file', async (path) => {
     const client = makeClient({});
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
     const content = '# Draft\n\nReview the outline.';
 
     await preview.openFilePreview({ path, content });
@@ -257,7 +254,7 @@ describe('useFilePreview unified document previews', () => {
       new FileTooLargeError({ size: byteLimit + 1, limit: byteLimit }),
     );
     const client = makeClient({ readWorkspaceFileBlob });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'forecast.XLSX' });
     expect(readWorkspaceFileBlob).toHaveBeenCalledWith('forecast.XLSX', { maxBytes: byteLimit, signal: expect.any(AbortSignal) });
@@ -275,7 +272,7 @@ describe('useFilePreview unified document previews', () => {
     const source = '\uFEFFname,note\r\n测试,"a\nb"\r\n';
     const blob = textBlob(source, 'text/csv');
     const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'table.csv', line: 3 });
 
@@ -290,7 +287,7 @@ describe('useFilePreview unified document previews', () => {
       .mockRejectedValueOnce(new FileTooLargeError({ size: byteLimit + 1, limit: byteLimit }))
       .mockResolvedValueOnce(textBlob(prefix));
     const client = makeClient({ readWorkspaceFileBlob });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'table.csv' });
 
@@ -309,7 +306,7 @@ describe('useFilePreview unified document previews', () => {
       .mockResolvedValueOnce(original);
     const readHostFileBlob = vi.fn().mockRejectedValueOnce(new Error('Preview unavailable')).mockResolvedValueOnce(original);
     const client = makeClient({ readHostFileBlob, readWorkspaceFileBlob });
-    const preview = useFilePreview({ client, t, root: ref('/ws/b'), documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t, root: ref('/ws/b') });
 
     await preview.openFilePreview({ path: 'table.csv' });
     expect(preview.previewFile.value?.truncated).toBe(true);
@@ -328,7 +325,7 @@ describe('useFilePreview unified document previews', () => {
     const readWorkspaceFileBlob = vi.fn<FilePreviewClient['readWorkspaceFileBlob']>()
       .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     const client = makeClient({ readWorkspaceFileBlob });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     const loadingFirst = preview.openFilePreview({ path: 'first.docx' });
     const loadingSecond = preview.openFilePreview({ path: 'second.xlsx' });
@@ -352,7 +349,7 @@ describe('useFilePreview unified document previews', () => {
     const client = makeClient({
       readWorkspaceFileBlob: vi.fn().mockResolvedValueOnce(blob).mockReturnValueOnce(failed.promise),
     });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'report.docx' });
     const loaded = preview.previewLoadedSeq.value;
@@ -369,29 +366,34 @@ describe('useFilePreview unified document previews', () => {
     expect(preview.previewRefreshing.value).toBe(false);
   });
 
-  it('reloads the same PDF when the flag changes and revokes the legacy URL', async () => {
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:legacy'), revokeObjectURL });
-    const blob = textBlob('%PDF-1.7', 'application/pdf');
-    const documentPreviewEnabled = ref(false);
-    const readWorkspaceFileBlob = vi.fn<FilePreviewClient['readWorkspaceFileBlob']>().mockResolvedValue(blob);
+  it('refreshes the same PDF while preserving its current Blob until the replacement loads', async () => {
+    const blob = textBlob('%PDF-1.7 original', 'application/pdf');
+    const updated = textBlob('%PDF-1.7 updated', 'application/pdf');
+    const pendingBlob = Promise.withResolvers<Blob>();
+    const readWorkspaceFileBlob = vi.fn<FilePreviewClient['readWorkspaceFileBlob']>()
+      .mockResolvedValueOnce(blob).mockReturnValueOnce(pendingBlob.promise);
     const client = makeClient({ readWorkspaceFileBlob });
     const scope = effectScope();
-    const preview = scope.run(() => useFilePreview({ client, t, documentPreviewEnabled }))!;
+    const preview = scope.run(() => useFilePreview({ client, t }))!;
     try {
       await preview.openFilePreview({ path: 'report.pdf' });
-      expect(preview.previewMediaUrl.value).toBe('blob:legacy');
-      documentPreviewEnabled.value = true;
-      await vi.waitFor(() => expect(preview.previewBlob.value).toBe(blob));
+      expect(preview.previewBlob.value).toBe(blob);
+      preview.refreshFilePreview();
+      expect(preview.previewRefreshing.value).toBe(true);
+      expect(preview.previewBlob.value).toBe(blob);
+      expect(readWorkspaceFileBlob).toHaveBeenNthCalledWith(2, 'report.pdf', { signal: expect.any(AbortSignal) });
+
+      pendingBlob.resolve(updated);
+      await vi.waitFor(() => expect(preview.previewRefreshing.value).toBe(false));
+      expect(preview.previewBlob.value).toBe(updated);
       expect(preview.previewTarget.value?.path).toBe('report.pdf');
       expect(preview.previewMediaUrl.value).toBeNull();
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:legacy');
-      documentPreviewEnabled.value = false;
-      await vi.waitFor(() => expect(preview.previewMediaUrl.value).toBe('blob:legacy'));
-      expect(preview.previewBlob.value).toBeNull();
+      expect(preview.previewRefreshError.value).toBeNull();
     } finally {
       scope.stop();
     }
+    expect(preview.previewBlob.value).toBeNull();
+    expect(preview.previewFile.value).toBeNull();
   });
 });
 
@@ -412,7 +414,7 @@ describe('useFilePreview unified media previews', () => {
     const client = makeClient(host
       ? { createHostFileMediaSource: createMedia }
       : { createWorkspaceFileMediaSource: createMedia });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path });
 
@@ -432,7 +434,7 @@ describe('useFilePreview unified media previews', () => {
     const media = { ...source(), mime: 'audio/mpeg' };
     const client = makeClient({ createWorkspaceFileMediaSource: vi.fn().mockResolvedValue(media) });
     const scope = effectScope();
-    const preview = scope.run(() => useFilePreview({ client, t, root: ref('/ws/b'), documentPreviewEnabled: ref(true) }))!;
+    const preview = scope.run(() => useFilePreview({ client, t, root: ref('/ws/b') }))!;
 
     await preview.openFilePreview({ path: 'audio/sample.mp3' });
 
@@ -447,7 +449,7 @@ describe('useFilePreview unified media previews', () => {
     const media = source();
     const pending = Promise.withResolvers<ReturnType<typeof source>>();
     const client = makeClient({ createWorkspaceFileMediaSource: vi.fn().mockReturnValue(pending.promise) });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
     const opening = preview.openFilePreview({ path: 'demo.mp4' });
 
     preview.closeFilePreview();
@@ -466,7 +468,7 @@ describe('useFilePreview unified media previews', () => {
       createWorkspaceFileMediaSource: vi.fn().mockResolvedValueOnce(first)
         .mockRejectedValueOnce(new Error('File unavailable')).mockResolvedValueOnce(second),
     });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'demo.mp4' });
     await preview.openFilePreview({ path: 'demo.mp4' }, { preserveCurrent: true });
@@ -483,10 +485,10 @@ describe('useFilePreview unified media previews', () => {
     preview.closeFilePreview();
   });
 
-  it('keeps the legacy binary reader when the experiment is disabled', async () => {
-    const file = { path: 'demo.mp4', content: 'AA==', encoding: 'base64', mime: 'video/mp4', isBinary: true, size: 1 };
+  it('retains the binary file fallback for an unsupported preview format', async () => {
+    const file = { path: 'data.bin', content: 'AA==', encoding: 'base64', mime: 'application/octet-stream', isBinary: true, size: 1 };
     const client = makeClient({ readFileContent: vi.fn().mockResolvedValue(file) });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(false) });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: file.path });
 
@@ -495,19 +497,34 @@ describe('useFilePreview unified media previews', () => {
     expect(preview.previewMediaUrl.value).toBeNull();
   });
 
-  it('bounds unified image reads and reports oversized images without a partial preview', async () => {
+  it('bounds unified image reads and keeps full download and external open available after an oversized image is rejected', async () => {
     const size = 10 * 1024 * 1024;
     const blob = new Blob(['image'], { type: 'image/png' });
-    const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValueOnce(blob)
-      .mockRejectedValueOnce(new FileTooLargeError({ size: size + 1, limit: size })) });
-    const preview = useFilePreview({ client, t, documentPreviewEnabled: ref(true) });
+    const original = new Blob([new Uint8Array(size + 1)], { type: 'image/png' });
+    const readWorkspaceFileBlob = vi.fn()
+      .mockResolvedValueOnce(blob)
+      .mockRejectedValueOnce(new FileTooLargeError({ size: original.size, limit: size }))
+      .mockResolvedValueOnce(original);
+    const openWorkspaceFile = vi.fn(async () => true);
+    const client = makeClient({ readWorkspaceFileBlob, openWorkspaceFile });
+    const preview = useFilePreview({ client, t });
 
     await preview.openFilePreview({ path: 'sample.png' });
     expect(client.readWorkspaceFileBlob).toHaveBeenCalledWith('sample.png', { maxBytes: size, signal: expect.any(AbortSignal) });
     expect(preview.previewBlob.value).toBe(blob);
     await preview.openFilePreview({ path: 'large.png' });
     expect(preview.previewBlob.value).toBeNull();
+    expect(preview.previewFile.value).toBeNull();
     expect(preview.previewError.value).toBe('filePreview.errors.tooLarge');
+    expect(readWorkspaceFileBlob).toHaveBeenNthCalledWith(2, 'large.png', { maxBytes: size, signal: expect.any(AbortSignal) });
+
+    await expect(preview.downloadPreviewFile()).resolves.toBe(original);
+    expect(readWorkspaceFileBlob).toHaveBeenCalledTimes(3);
+    expect(readWorkspaceFileBlob).toHaveBeenLastCalledWith('large.png');
+    expect(preview.previewExternalActions.value).toBe(true);
+    expect(preview.previewAbsolutePath.value).toBe('/ws/a/large.png');
+    preview.openPreviewInEditor();
+    expect(openWorkspaceFile).toHaveBeenCalledExactlyOnceWith('large.png', undefined);
   });
 });
 
@@ -576,18 +593,17 @@ describe('useFilePreview oversized text files', () => {
     expect(preview.previewError.value).toBe('filePreview.errors.tooLarge');
   });
 
-  it('revokes the object URL when the owning effect scope is disposed', async () => {
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:scoped'), revokeObjectURL });
-    const { effectScope } = await import('vue');
+  it('clears loaded preview data when the owning effect scope is disposed', async () => {
     const blob = new Blob([new Uint8Array([1])], { type: 'image/png' });
     const client = makeClient({ readWorkspaceFileBlob: vi.fn().mockResolvedValue(blob) });
     const scope = effectScope();
     const preview = scope.run(() => useFilePreview({ client, t }))!;
     await preview.openFilePreview({ path: 'a.png' });
-    expect(preview.previewMediaUrl.value).toBe('blob:scoped');
+    expect(preview.previewBlob.value).toBe(blob);
     scope.stop();
-    expect(revokeObjectURL).toHaveBeenCalledWith('blob:scoped');
+    expect(preview.previewBlob.value).toBeNull();
+    expect(preview.previewFile.value).toBeNull();
+    expect(preview.previewTarget.value).toBeNull();
     expect(preview.previewMediaUrl.value).toBeNull();
   });
 });
@@ -638,8 +654,7 @@ describe('useFilePreview additional workspace roots', () => {
     expect(preview.previewAbsolutePath.value).toBe('/ws/b/e.txt');
   });
 
-  it('uses the selected root for streamed media', async () => {
-    vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:extra'), revokeObjectURL: vi.fn() });
+  it('uses the selected root for image Blobs', async () => {
     const blob = new Blob([new Uint8Array([1])], { type: 'image/png' });
     const readWorkspaceFileBlob = vi.fn().mockResolvedValue(blob);
     const readFileContent = vi.fn();
@@ -648,11 +663,12 @@ describe('useFilePreview additional workspace roots', () => {
 
     await preview.openFilePreview({ path: '/ws/b/image.png' });
 
-    expect(readWorkspaceFileBlob).toHaveBeenCalledWith('/ws/b/image.png');
+    expect(readWorkspaceFileBlob).toHaveBeenCalledWith('/ws/b/image.png', { maxBytes: 10_485_760, signal: expect.any(AbortSignal) });
     expect(readFileContent).not.toHaveBeenCalled();
     expect(preview.previewNormalizedPath.value).toBe('image.png');
     expect(preview.previewExternalActions.value).toBe(true);
-    expect(preview.previewMediaUrl.value).toBe('blob:extra');
+    expect(preview.previewBlob.value).toBe(blob);
+    expect(preview.previewMediaUrl.value).toBeNull();
   });
 
   it('builds native absolute preview paths for Windows roots', async () => {

@@ -19,8 +19,7 @@ const props = defineProps<{ openFile?: (target: FilePreviewRequest) => void }>()
 const { t } = useI18n();
 
 const client = useKimiWebClient();
-const documentPreviewEnabled = computed(() => client.experimentalFlags.value['document_preview'] === true);
-const tabbedPreview = computed(() => documentPreviewEnabled.value && props.openFile !== undefined);
+const tabbedPreview = computed(() => props.openFile !== undefined);
 const sessionId = computed(() => client.activeSessionId.value || null);
 const workspace = computed(() => {
   const id = client.activeWorkspaceId.value;
@@ -96,7 +95,7 @@ const {
   refreshFilePreview,
   openPreviewInEditor,
   revealPreviewFile,
-} = useFilePreview({ client: previewClient, t, root: treeRoot, documentPreviewEnabled });
+} = useFilePreview({ client: previewClient, t, root: treeRoot });
 
 const staleness = useFileStaleness({ turns: client.turns, sessionId, cwd });
 const previewTracker = staleness.createTracker('files-panel-preview', () => {
@@ -216,7 +215,6 @@ function onOpenFile(target: FilePreviewRequest): void {
         :download-url="previewDownloadUrl"
         :media-url="previewMediaUrl"
         :document-blob="previewBlob"
-        :document-preview-enabled="documentPreviewEnabled"
         :refresh-error="previewRefreshError"
         :download-file="downloadPreviewFile"
         :display-path="previewAbsolutePath ?? undefined"

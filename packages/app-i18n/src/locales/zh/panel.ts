@@ -5,6 +5,7 @@ export default {
   closeToRight: '关闭右侧标签页',
   closeAll: '关闭所有标签页',
   tabs: {
+    dashboard: '看板',
     diff: '改动',
     file: '文件',
     files: '文件',

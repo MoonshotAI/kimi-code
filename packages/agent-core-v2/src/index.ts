@@ -93,6 +93,8 @@ export * from '#/agent/tools/os/read/read';
 import '#/agent/tools/os/read/readTool';
 export * from '#/agent/tools/os/write/write';
 import '#/agent/tools/os/write/writeTool';
+import '#/agent/tools/market-card/createMarketCardTool';
+import '#/agent/tools/market-card/refreshMarketCardTool';
 export * from '#/app/task/task';
 import '#/app/task/taskService';
 export { TaskService } from '#/app/task/taskService';
@@ -161,7 +163,6 @@ export type { LlmSampling as SamplingOptions } from '@moonshot-ai/core/llm/reque
 export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
-export * from '#/app/filePreview/flag';
 export * from '#/app/sessionIndex/flag';
 export * from '#/app/sessionIndex/sessionIndex';
 export * from '#/app/sessionIndex/sessionIndexService';
@@ -545,6 +546,9 @@ import '#/session/workspaceContext/agentWorkspaceContextService';
 export * from '#/app/projectLocalConfig/projectLocalConfig';
 export * from '#/app/project/project';
 export * from '#/app/project/projectService';
+export * from '#/app/marketCards/marketCardService';
+export * from '#/app/marketCards/marketCard';
+import '#/app/marketCards/kimiMarketDataSource';
 export * from '#/app/project/projectAlias';
 export * from '#/app/project/projectEvents';
 export * from '#/app/project/projectPersistence';

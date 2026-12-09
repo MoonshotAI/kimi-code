@@ -1,5 +1,12 @@
 
 import type {
+  AppMarketBinding,
+  AppMarketIdentity,
+  AppMarketQuote,
+  AppMarketCardRun,
+  AppMarketSuccess,
+  AppMarketCard,
+  AppMarketRunAccepted,
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
   AppCatalogProvider,
@@ -53,6 +60,13 @@ import type {
 } from '../types';
 
 import type {
+  WireMarketBinding,
+  WireMarketIdentity,
+  WireMarketQuote,
+  WireMarketCardRun,
+  WireMarketSuccess,
+  WireMarketCard,
+  WireMarketRunAccepted,
   WireApprovalResponse,
   WireCapabilityInstallProgress,
   WireCapabilityStatus,
@@ -1036,4 +1050,84 @@ export function toAppConfig(wire: WireConfig): AppConfig {
 
 export function wireEventSessionId(wire: WireEvent): string {
   return 'session' in wire ? (wire.session as WireSession).id : '__global__';
+}
+
+export function toAppMarketBinding(value: WireMarketBinding): AppMarketBinding {
+  return {
+    securityCode: value.security_code,
+    marketTimezone: value.market_timezone,
+    currency: value.currency,
+    unit: value.unit,
+    adjustment: value.adjustment,
+    adapterId: value.adapter_id,
+    dataSourceName: value.data_source_name,
+    actualSource: value.actual_source,
+  };
+}
+
+export function toAppMarketIdentity(value: WireMarketIdentity): AppMarketIdentity {
+  return {
+    schemaVersion: value.schema_version,
+    cardId: value.card_id,
+    workspaceId: value.workspace_id,
+    title: value.title,
+    createdAt: value.created_at,
+    creationKey: value.creation_key,
+    binding: toAppMarketBinding(value.binding),
+    sourceSessionId: value.source_session_id,
+  };
+}
+
+export function toAppMarketQuote(value: WireMarketQuote): AppMarketQuote {
+  return {
+    securityCode: value.security_code,
+    tradeDate: value.trade_date,
+    close: value.close,
+    currency: value.currency,
+    unit: value.unit,
+    adjustment: value.adjustment,
+    actualSource: value.actual_source,
+    finalized: value.finalized,
+  };
+}
+
+export function toAppMarketCardRun(value: WireMarketCardRun): AppMarketCardRun {
+  return {
+    runId: value.run_id,
+    idempotencyKey: value.idempotency_key,
+    requestedDate: value.requested_date,
+    startedAt: value.started_at,
+    finishedAt: value.finished_at,
+    state: value.state,
+    queryParameters: value.query_parameters,
+    pluginToolCallId: value.plugin_tool_call_id,
+    providerRequestId: value.provider_request_id,
+    error: value.error,
+  };
+}
+
+export function toAppMarketSuccess(value: WireMarketSuccess): AppMarketSuccess {
+  return {
+    runId: value.run_id,
+    quote: toAppMarketQuote(value.quote),
+    refreshedAt: value.refreshed_at,
+  };
+}
+
+export function toAppMarketCard(value: WireMarketCard): AppMarketCard {
+  return {
+    cardId: value.card_id,
+    workspaceId: value.workspace_id,
+    identity: value.identity && toAppMarketIdentity(value.identity),
+    lastAttempt: value.last_attempt && toAppMarketCardRun(value.last_attempt),
+    lastSuccess: value.last_success && toAppMarketSuccess(value.last_success),
+    integrityError: value.integrity_error,
+  };
+}
+
+export function toAppMarketRunAccepted(value: WireMarketRunAccepted): AppMarketRunAccepted {
+  return {
+    runId: value.run_id,
+    card: toAppMarketCard(value.card),
+  };
 }

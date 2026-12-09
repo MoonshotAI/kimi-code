@@ -530,7 +530,7 @@ notify_user = true
 wait_for = true
 ```
 
-`document_preview = true` 可启用文件面板中的实验性 DOCX、XLSX、PPTX、PDF 和 CSV 预览。`kimi web` 和 `kimi rc` 使用 `[experimental.cli]`；桌面端及其 Remote Control 网页端使用 `[experimental.desktop]`。此开关默认关闭，设置为 `false` 可恢复原来的预览方式。文件大小限制和使用方法见 [预览文档](../guides/web.md#预览文档)。
+桌面端、Web 界面和 Remote Control 现已默认启用 [文档预览](../guides/web.md#预览文档)、文件标签页和最大化文件面板中的聊天功能。如果之前配置过，可删除 `[experimental.cli]` 或 `[experimental.desktop]` 下的 `document_preview`，并移除环境变量 `KIMI_CODE_EXPERIMENTAL_DOCUMENT_PREVIEW`。这些设置不再控制预览，设为 `false` 也不会关闭功能。
 
 ## `services`
 

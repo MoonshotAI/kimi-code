@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 
 import type { FakeMcpCatalog, FakeMcpTool, McpCall } from '#/fixtures/mcp-catalog';
 
-export type { FakeMcpCatalog, FakeMcpReply, FakeMcpText, FakeMcpTool, McpCall } from '#/fixtures/mcp-catalog';
+export type { FakeMcpCatalog, FakeMcpOutputFile, FakeMcpReply, FakeMcpText, FakeMcpTool, McpCall } from '#/fixtures/mcp-catalog';
 
 export const FAKE_MCP_SERVER = join(import.meta.dirname, 'mcp-server-process.ts');
 

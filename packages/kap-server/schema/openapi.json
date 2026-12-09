@@ -1257,6 +1257,70 @@
         ],
         "type": "object"
       },
+      "ErrorMarketCardConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40944
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorMarketItemNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40424
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorMcpOauthFailed": {
         "additionalProperties": false,
         "properties": {
@@ -1961,6 +2025,38 @@
         ],
         "type": "object"
       },
+      "ErrorToolExecutionFailed": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              60001
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorTowerModeInvalid": {
         "additionalProperties": false,
         "properties": {
@@ -2274,6 +2370,38 @@
           "code": {
             "enum": [
               40941
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorWorkspaceUntrusted": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40303
             ],
             "type": "number"
           },
@@ -3973,6 +4101,230 @@
           "msg",
           "data",
           "request_id"
+        ],
+        "type": "object"
+      },
+      "GetWorkspacesMarketCardsResponseOkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "card_id": {
+            "type": "string"
+          },
+          "identity": {
+            "additionalProperties": false,
+            "properties": {
+              "binding": {
+                "additionalProperties": false,
+                "properties": {
+                  "actual_source": {
+                    "type": "string"
+                  },
+                  "adapter_id": {
+                    "type": "string"
+                  },
+                  "adjustment": {
+                    "enum": [
+                      "unadjusted",
+                      "forward",
+                      "backward"
+                    ],
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "data_source_name": {
+                    "type": "string"
+                  },
+                  "market_timezone": {
+                    "type": "string"
+                  },
+                  "security_code": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "security_code",
+                  "market_timezone",
+                  "currency",
+                  "unit",
+                  "adjustment",
+                  "adapter_id",
+                  "data_source_name",
+                  "actual_source"
+                ],
+                "type": "object"
+              },
+              "card_id": {
+                "type": "string"
+              },
+              "created_at": {
+                "type": "string"
+              },
+              "creation_key": {
+                "type": "string"
+              },
+              "schema_version": {
+                "enum": [
+                  1
+                ],
+                "type": "number"
+              },
+              "source_session_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "workspace_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "schema_version",
+              "card_id",
+              "workspace_id",
+              "title",
+              "created_at",
+              "creation_key",
+              "binding"
+            ],
+            "type": "object"
+          },
+          "integrity_error": {
+            "type": "string"
+          },
+          "last_attempt": {
+            "$ref": "#/components/schemas/GetWorkspacesMarketCardsRunsResponseOk"
+          },
+          "last_success": {
+            "additionalProperties": false,
+            "properties": {
+              "quote": {
+                "additionalProperties": false,
+                "properties": {
+                  "actual_source": {
+                    "type": "string"
+                  },
+                  "adjustment": {
+                    "enum": [
+                      "unadjusted",
+                      "forward",
+                      "backward"
+                    ],
+                    "type": "string"
+                  },
+                  "close": {
+                    "type": "string"
+                  },
+                  "currency": {
+                    "type": "string"
+                  },
+                  "finalized": {
+                    "enum": [
+                      true
+                    ],
+                    "type": "boolean"
+                  },
+                  "security_code": {
+                    "type": "string"
+                  },
+                  "trade_date": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "security_code",
+                  "trade_date",
+                  "close",
+                  "currency",
+                  "unit",
+                  "adjustment",
+                  "actual_source",
+                  "finalized"
+                ],
+                "type": "object"
+              },
+              "refreshed_at": {
+                "type": "string"
+              },
+              "run_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "run_id",
+              "quote",
+              "refreshed_at"
+            ],
+            "type": "object"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_id",
+          "workspace_id"
+        ],
+        "type": "object"
+      },
+      "GetWorkspacesMarketCardsRunsResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "finished_at": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "plugin_tool_call_id": {
+            "type": "string"
+          },
+          "provider_request_id": {
+            "type": "string"
+          },
+          "query_parameters": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "requested_date": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "success",
+              "empty",
+              "invalid",
+              "error",
+              "interrupted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "idempotency_key",
+          "requested_date",
+          "started_at",
+          "state",
+          "query_parameters"
         ],
         "type": "object"
       },
@@ -6229,6 +6581,72 @@
           "request_id"
         ],
         "type": "object"
+      },
+      "PostWorkspacesMarketCardsResponse": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "enum": [
+                  0
+                ],
+                "type": "number"
+              },
+              "data": {
+                "additionalProperties": false,
+                "properties": {
+                  "card": {
+                    "$ref": "#/components/schemas/GetWorkspacesMarketCardsResponseOkItem"
+                  },
+                  "run_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "run_id",
+                  "card"
+                ],
+                "type": "object"
+              },
+              "details": {},
+              "msg": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "msg",
+              "data",
+              "request_id"
+            ],
+            "type": "object"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorkspaceUntrusted"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorMarketItemNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorMarketCardConflict"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorInternalError"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorToolExecutionFailed"
+          }
+        ]
       },
       "PostWorkspacesResponse": {
         "additionalProperties": false,
@@ -10599,6 +11017,12 @@
                               ],
                               "type": "boolean"
                             },
+                            "market_cards": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            },
                             "mcp": {
                               "enum": [
                                 true
@@ -10632,6 +11056,7 @@
                           },
                           "required": [
                             "websocket",
+                            "market_cards",
                             "file_upload",
                             "fs_query",
                             "mcp",
@@ -22601,6 +23026,540 @@
         },
         "tags": [
           "worktrees"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/market-cards": {
+      "get": {
+        "operationId": "listMarketCards",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetWorkspacesMarketCardsResponseOkItem"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceUntrusted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketItemNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketCardConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorToolExecutionFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
+        ]
+      },
+      "post": {
+        "operationId": "createMarketCard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "adjustment": {
+                    "enum": [
+                      "unadjusted",
+                      "forward",
+                      "backward"
+                    ],
+                    "type": "string"
+                  },
+                  "idempotency_key": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "requested_date": {
+                    "format": "date",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$",
+                    "type": "string"
+                  },
+                  "security_code": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "title": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "security_code",
+                  "requested_date",
+                  "adjustment",
+                  "idempotency_key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostWorkspacesMarketCardsResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/market-cards/{card_id}": {
+      "get": {
+        "operationId": "getMarketCard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetWorkspacesMarketCardsResponseOkItem"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceUntrusted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketItemNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketCardConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorToolExecutionFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}": {
+      "get": {
+        "operationId": "getMarketCardRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetWorkspacesMarketCardsRunsResponseOk"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceUntrusted"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketItemNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketCardConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorToolExecutionFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind}": {
+      "get": {
+        "operationId": "readMarketCardArtifact",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "raw",
+                "table",
+                "response"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Complete market run artifact",
+            "headers": {
+              "content-disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMarketItemNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInternalError"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh": {
+      "post": {
+        "operationId": "refreshMarketCard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "idempotency_key": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "idempotency_key"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostWorkspacesMarketCardsResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "market-cards"
         ]
       }
     },

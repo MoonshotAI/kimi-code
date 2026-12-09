@@ -1,5 +1,5 @@
 
-import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import { computed, getCurrentScope, onScopeDispose, ref, shallowRef, type Ref } from 'vue';
 import { FileTooLargeError, isDaemonApiError, isFileTooLargeError, type FileDownloadOptions, type FileMediaSource } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { expandWorkspacePathTilde, isAbsoluteLocalPath, logWarn, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
@@ -40,24 +40,6 @@ function fsTooLargeTotalSize(err: unknown): number | undefined {
   return Number.isSafeInteger(size) ? size : undefined;
 }
 
-const MEDIA_PREVIEW_MIME: Readonly<Record<string, string>> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.bmp': 'image/bmp',
-  '.ico': 'image/x-icon',
-  '.avif': 'image/avif',
-  '.pdf': 'application/pdf',
-};
-
-function mediaMimeForPath(path: string): string | undefined {
-  const match = /\.[^./\\]+$/.exec(path);
-  if (match === null) return undefined;
-  return MEDIA_PREVIEW_MIME[match[0].toLowerCase()];
-}
-
 function looksBinary(sample: Uint8Array): boolean {
   return sample.includes(0);
 }
@@ -81,10 +63,9 @@ export interface UseFilePreviewOptions {
   client: FilePreviewClient;
   t: Translator;
   root?: Ref<string | undefined>;
-  documentPreviewEnabled?: Ref<boolean>;
 }
 
-export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseFilePreviewOptions) {
+export function useFilePreview({ client, t, root }: UseFilePreviewOptions) {
 
   const previewTarget = ref<FilePreviewRequest | null>(null);
   const previewFile = ref<FileData | null>(null);
@@ -101,26 +82,18 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
   let activePreviewRead: AbortController | undefined;
 
   const previewMediaUrl = ref<string | null>(null);
-  let previewObjectUrl: string | null = null;
   let previewMediaSource: FileMediaSource | null = null;
 
   function releaseMediaSource(source: FileMediaSource): void {
     void source.release().catch(() => logWarn('[kimi-code] Failed to release a media preview grant'));
   }
 
-  function setMediaBlob(blob: Blob | null): void {
+  function resetMediaSource(): void {
     if (previewMediaSource !== null) {
       releaseMediaSource(previewMediaSource);
       previewMediaSource = null;
     }
-    if (previewObjectUrl !== null) {
-      URL.revokeObjectURL(previewObjectUrl);
-      previewObjectUrl = null;
-    }
-    if (blob !== null && typeof URL.createObjectURL === 'function') {
-      previewObjectUrl = URL.createObjectURL(blob);
-    }
-    previewMediaUrl.value = previewObjectUrl;
+    previewMediaUrl.value = null;
   }
 
   if (getCurrentScope() !== undefined) {
@@ -198,15 +171,14 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
 
   async function openFilePreview(
     target: FilePreviewRequest,
-    opts?: { preserveCurrent?: boolean; preserveRoot?: boolean },
+    opts?: { preserveCurrent?: boolean },
   ): Promise<void> {
     const requestSeq = ++previewRequestSeq;
     activePreviewRead?.abort();
     activePreviewRead = new AbortController();
     const signal = activePreviewRead.signal;
-    const useDocumentViewer = documentPreviewEnabled?.value === true;
     const preserve = opts?.preserveCurrent === true && previewFile.value !== null && previewTarget.value?.path === target.path;
-    if (!preserve && opts?.preserveRoot !== true) previewRoot.value = root?.value ?? client.status.value.cwd;
+    if (!preserve) previewRoot.value = root?.value ?? client.status.value.cwd;
     previewRefreshError.value = null;
     if (preserve) {
       previewRefreshing.value = true;
@@ -216,7 +188,7 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
       previewError.value = null;
       previewLoading.value = true;
       previewRefreshing.value = false;
-      setMediaBlob(null);
+      resetMediaSource();
     }
     previewTarget.value = target;
     if (!preserve) previewNormalizedPath.value = null;
@@ -262,7 +234,7 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
         target = { ...target, path: relPath };
       } else {
         try {
-          const kind = useDocumentViewer ? getDocumentPreviewKind(target.path) : undefined;
+          const kind = getDocumentPreviewKind(target.path);
           if (kind !== undefined) {
             await openDocumentPreview(target.path, { kind, host: true, requestSeq, preserve, signal });
             return;
@@ -270,7 +242,7 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
           const result = await client.readHostFileContent(target.path);
           if (requestSeq !== previewRequestSeq) return;
           previewNormalizedPath.value = null;
-          const mimeKind = useDocumentViewer ? getDocumentPreviewKind(target.path, result.mime) : undefined;
+          const mimeKind = getDocumentPreviewKind(target.path, result.mime);
           if (mimeKind !== undefined) {
             await openDocumentPreview(target.path, { kind: mimeKind, mime: result.mime, host: true, requestSeq, preserve, signal });
             return;
@@ -307,22 +279,16 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
     previewNormalizedPath.value = normalized.path;
 
     try {
-      const kind = useDocumentViewer ? getDocumentPreviewKind(normalized.path) : undefined;
+      const kind = getDocumentPreviewKind(normalized.path);
       if (kind !== undefined) {
         await openDocumentPreview(normalized.path, { kind, requestSeq, preserve, signal });
-        return;
-      }
-
-      const mediaMime = mediaMimeForPath(normalized.path);
-      if (mediaMime !== undefined) {
-        await openStreamedMediaPreview(normalized.path, mediaMime, requestSeq, preserve);
         return;
       }
 
       const result = await client.readFileContent(toClientPath(normalized.path));
       if (requestSeq !== previewRequestSeq) return;
       if (result) {
-        const mimeKind = useDocumentViewer ? getDocumentPreviewKind(normalized.path, result.mime) : undefined;
+        const mimeKind = getDocumentPreviewKind(normalized.path, result.mime);
         if (mimeKind !== undefined) {
           await openDocumentPreview(normalized.path, { kind: mimeKind, mime: result.mime, requestSeq, preserve, signal });
           return;
@@ -384,7 +350,7 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
           setLoadFailure(t('filePreview.errors.loadFailed'), preserve);
           return;
         }
-        setMediaBlob(null);
+        resetMediaSource();
         previewMediaSource = source;
         previewMediaUrl.value = source.url;
         setLoadedFile({
@@ -439,34 +405,6 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
           : err instanceof Error ? err.message : t('filePreview.errors.loadFailed'),
         preserve,
       );
-    }
-  }
-
-  async function openStreamedMediaPreview(
-    path: string,
-    mime: string,
-    requestSeq: number,
-    preserve: boolean,
-  ): Promise<void> {
-    try {
-      const blob = await client.readWorkspaceFileBlob(toClientPath(path));
-      if (requestSeq !== previewRequestSeq) return;
-      if (blob) {
-        setMediaBlob(blob);
-        setLoadedFile({
-          path,
-          content: '',
-          encoding: 'base64',
-          mime,
-          isBinary: true,
-          size: blob.size,
-        });
-      } else {
-        setLoadFailure(t('filePreview.errors.loadFailed'), preserve);
-      }
-    } catch (err) {
-      if (requestSeq !== previewRequestSeq) return;
-      setLoadFailure(isNotFoundError(err) ? workspaceNotFoundMessage(path) : t('filePreview.errors.loadFailed'), preserve);
     }
   }
 
@@ -535,7 +473,7 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
     previewRefreshError.value = null;
     previewLoading.value = false;
     previewRefreshing.value = false;
-    setMediaBlob(null);
+    resetMediaSource();
   }
 
   function closeFilePreview(): void {
@@ -567,13 +505,6 @@ export function useFilePreview({ client, t, root, documentPreviewEnabled }: UseF
     const path = previewFile.value?.path ?? previewTarget.value?.path;
     if (!path) return;
     void client.revealWorkspaceFile(toClientPath(path));
-  }
-
-  if (documentPreviewEnabled !== undefined) {
-    watch(documentPreviewEnabled, () => {
-      const target = previewTarget.value;
-      if (target !== null) void openFilePreview(target, { preserveRoot: true });
-    }, { flush: 'sync' });
   }
 
   return {

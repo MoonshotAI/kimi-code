@@ -22,6 +22,7 @@ import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
+import MarketCardArtifacts from './MarketCardArtifacts.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '@moonshot-ai/app-markdown';
@@ -1700,6 +1701,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         </template></BlockList>
         <BrowserSources
           v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
+          :turns="stableAssistantRun(ti)"
+        />
+        <MarketCardArtifacts
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
+          data-block-key="market-cards"
           :turns="stableAssistantRun(ti)"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the

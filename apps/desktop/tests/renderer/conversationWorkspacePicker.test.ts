@@ -392,9 +392,9 @@ describe('desktop ConversationPane worktree create flow', () => {
 });
 
 describe('desktop ConversationPane expanded file preview conversation', () => {
-  it('keeps the same draft input through expansion, collapse, file switches, and restoration', async () => {
+  it.each([undefined, false, true])('keeps the same draft through preview expansion and file switches with retired flag %s', async (enabled) => {
     showLocalProject();
-    mockExperimentalFlags.value = { document_preview: true };
+    mockExperimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
     const panel = createPreviewPanel();
     const { el } = mountPane(DesktopConversationPane, { panel: panel.api });
     await nextTick();
@@ -448,7 +448,6 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
 
   it('sends the preview draft through the existing submit event only after the trust gate permits it', async () => {
     showLocalProject();
-    mockExperimentalFlags.value = { document_preview: true };
     const panel = createPreviewPanel();
     panel.expanded.value = true;
     const { onSubmit } = mountPane(DesktopConversationPane, { panel: panel.api });
@@ -474,16 +473,11 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '总结当前文档', attachments: [] });
   });
 
-  it.each<{ name: string; flags: Record<string, boolean>; mobile: boolean }>([
-    { name: 'the experiment is absent', flags: {}, mobile: false },
-    { name: 'the experiment is disabled', flags: { document_preview: false }, mobile: false },
-    { name: 'the pane is mobile', flags: { document_preview: true }, mobile: true },
-  ])('keeps the normal composer when $name', async ({ flags, mobile }) => {
+  it('keeps the normal composer when the pane is mobile', async () => {
     showLocalProject();
-    mockExperimentalFlags.value = flags;
     const panel = createPreviewPanel();
     panel.expanded.value = true;
-    const { el } = mountPane(DesktopConversationPane, { panel: panel.api, mobile });
+    const { el } = mountPane(DesktopConversationPane, { panel: panel.api, mobile: true });
     await nextTick();
     expect(el.querySelector('textarea[aria-label="Test prompt"]')).not.toBeNull();
     expect(panel.target.querySelector('textarea')).toBeNull();
@@ -495,7 +489,7 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
     { path: '/work/clip.mp4', mime: 'video/mp4', flags: {} },
     { path: '/work/recording.mp3', mime: 'audio/mpeg', flags: { document_preview: false } },
     { path: '/work/recording', mime: 'audio/wav', flags: {} },
-  ])('keeps the existing composer in expanded $path with the preview experiment off', async ({ path, mime, flags }) => {
+  ])('keeps the same composer in the expanded $path conversation without an opt-in', async ({ path, mime, flags }) => {
     showLocalProject();
     mockExperimentalFlags.value = flags;
     mockActiveSessionId.value = 'session-example';
@@ -512,15 +506,16 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
 
     expect(panel.target.querySelector('textarea')).toBe(input);
     expect(el.contains(input)).toBe(false);
-    expect(document.querySelector('.preview-chat-overlay')).toBeNull();
+    expect(panel.target.querySelector('.preview-chat-overlay')).not.toBeNull();
     expect(input.value).toBe('继续处理媒体文件');
+    panel.target.querySelector<HTMLButtonElement>('button[aria-label="告诉 Kimi 要做什么"]')!.click();
+    await nextTick();
+    expect(panel.target.querySelector('[data-preview-chat-open="true"] textarea')).toBe(input);
     panel.target.querySelector<HTMLButtonElement>('button[aria-label="Send test prompt"]')!.click();
     await nextTick();
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '继续处理媒体文件', attachments: [] });
 
     mockExperimentalFlags.value = { document_preview: true };
-    await nextTick();
-    panel.target.querySelector<HTMLButtonElement>('button[aria-label="告诉 Kimi 要做什么"]')!.click();
     await nextTick();
     expect(panel.target.querySelector('[data-preview-chat-open="true"] textarea')).toBe(input);
     expect(document.querySelectorAll('textarea[aria-label="Test prompt"]')).toHaveLength(1);
@@ -528,7 +523,7 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
     mockExperimentalFlags.value = { document_preview: false };
     await nextTick();
     expect(panel.target.querySelector('textarea')).toBe(input);
-    expect(panel.target.querySelector('[data-preview-chat-open]')).toBeNull();
+    expect(panel.target.querySelector('[data-preview-chat-open="true"] textarea')).toBe(input);
     panel.expanded.value = false;
     await nextTick();
     expect(el.querySelector('textarea')).toBe(input);
@@ -537,7 +532,6 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
 
   it('shows all loaded conversation history without replacing the chat or composer', async () => {
     showLocalProject();
-    mockExperimentalFlags.value = { document_preview: true };
     mockActiveSessionId.value = 'session-example';
     mockTurns.value = [
       { id: 'earlier-user', role: 'user', no: 1, text: '先看摘要' },
@@ -581,7 +575,6 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
 
   it('loads older messages through the existing session client and keeps subsequent replies visible in the preview', async () => {
     showLocalProject();
-    mockExperimentalFlags.value = { document_preview: true };
     mockActiveSessionId.value = 'session-example';
     mockHasMoreMessages.value = true;
     mockTurns.value = [
@@ -624,7 +617,6 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
 
   it('automatically reveals a pending approval in the preview and keeps the draft after it is resolved', async () => {
     showLocalProject();
-    mockExperimentalFlags.value = { document_preview: true };
     mockActiveSessionId.value = 'session-example';
     mockTurns.value = [{ id: 'current-user', role: 'user', no: 1, text: '更新文档' }];
     const panel = createPreviewPanel();

@@ -1744,3 +1744,54 @@ it('issues remote-host media grants on the outer authenticated server', async ()
     vi.unstubAllGlobals();
   }
 });
+
+it('negotiates market cards on the target daemon and maps scoped JSON and binary responses', async () => {
+  const meta = () => envelope({ capabilities: { market_cards: true } });
+  const card = { workspace_id: 'ws/a', card_id: 'card', integrity_error: 'invalid' };
+  const run = { run_id: 'run', idempotency_key: 'key', requested_date: '2026-12-07', started_at: 'now',
+    state: 'success', query_parameters: { sourceParam: true } };
+  const request = vi.fn()
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(envelope({ items: [card] }))
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(envelope(card))
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(envelope({ run_id: 'run', card }))
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(envelope({ run_id: 'run', card }))
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(envelope(run))
+    .mockResolvedValueOnce(meta()).mockResolvedValueOnce(new Response('csv'))
+    .mockResolvedValueOnce(envelope({ capabilities: {} }))
+    .mockResolvedValueOnce(envelope({ status: 'ok', uptime_sec: 1 }));
+  vi.stubGlobal('fetch', request);
+  const api = createApi();
+  const options = { signal: new AbortController().signal };
+  expect(await api.listMarketCards('ws/a', options)).toMatchObject([{ workspaceId: 'ws/a', integrityError: 'invalid' }]);
+  expect(await api.getMarketCard('ws/a', 'card')).toMatchObject({ cardId: 'card' });
+  const created = await api.createMarketCard('ws/a', { securityCode: 'EX', requestedDate: '2026-12-07',
+    adjustment: 'unadjusted', idempotencyKey: 'key' });
+  expect(created.runId).toBe('run');
+  expect(JSON.parse(request.mock.calls[5]![1].body)).toEqual({ security_code: 'EX', requested_date: '2026-12-07', adjustment: 'unadjusted', idempotency_key: 'key' });
+  await api.refreshMarketCard('ws/a', 'card', { idempotencyKey: 'refresh' });
+  expect(JSON.parse(request.mock.calls[7]![1].body)).toEqual({ idempotency_key: 'refresh' });
+  expect(await api.getMarketCardRun('ws/a', 'card', 'run', options)).toMatchObject({ queryParameters: { sourceParam: true } });
+  expect(await (await api.readMarketCardArtifact('ws/a', 'card', 'run', 'raw', options)).text()).toBe('csv');
+  expect(String(request.mock.calls[11]![0])).toContain('/workspaces/ws%2Fa/market-cards/card/runs/run/artifacts/raw');
+  await expect(api.listMarketCards('old')).rejects.toThrow('does not support market cards');
+  expect(await api.getHealth()).toEqual({ status: 'ok', uptimeSec: 1 });
+  expect(request).toHaveBeenCalledTimes(14);
+});
+
+it('forwards market workspace discovery cancellation to the inventory HTTP request', async () => {
+  const entered = Promise.withResolvers<AbortSignal>();
+  const request = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    const signal = init.signal!;
+    entered.resolve(signal);
+    signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+  }));
+  vi.stubGlobal('fetch', request);
+  const api = createApi();
+  const controller = new AbortController();
+  const pending = api.listWorkspaces({ strict: true, signal: controller.signal });
+  const received = await entered.promise;
+  const reason = new Error('Cancel market inventory');
+  controller.abort(reason);
+  expect(received.aborted).toBe(true);
+  await expect(pending).rejects.toBe(reason);
+});

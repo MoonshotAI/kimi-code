@@ -1273,6 +1273,83 @@ export interface FileDownloadOptions extends MediaBlobOptions {
   maxBytes?: number;
 }
 
+
+export interface AppMarketBinding {
+  securityCode: string;
+  marketTimezone: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  adapterId: string;
+  dataSourceName: string;
+  actualSource: string;
+}
+
+export interface AppMarketIdentity {
+  schemaVersion: 1;
+  cardId: string;
+  workspaceId: string;
+  title: string;
+  createdAt: string;
+  creationKey: string;
+  binding: AppMarketBinding;
+  sourceSessionId?: string;
+}
+
+export interface AppMarketQuote {
+  securityCode: string;
+  tradeDate: string;
+  close: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  actualSource: string;
+  finalized: true;
+}
+
+export interface AppMarketCardRun {
+  runId: string;
+  idempotencyKey: string;
+  requestedDate: string;
+  startedAt: string;
+  finishedAt?: string;
+  state: 'running' | 'success' | 'empty' | 'invalid' | 'error' | 'interrupted';
+  queryParameters: Readonly<Record<string, unknown>>;
+  pluginToolCallId?: string;
+  providerRequestId?: string;
+  error?: string;
+}
+
+export interface AppMarketSuccess {
+  runId: string;
+  quote: AppMarketQuote;
+  refreshedAt: string;
+}
+
+export interface AppMarketCard {
+  cardId: string;
+  workspaceId: string;
+  identity?: AppMarketIdentity;
+  lastAttempt?: AppMarketCardRun;
+  lastSuccess?: AppMarketSuccess;
+  integrityError?: string;
+}
+
+export interface AppMarketRunAccepted {
+  runId: string;
+  card: AppMarketCard;
+}
+
+export interface AppCreateMarketCardInput {
+  securityCode: string;
+  requestedDate: string;
+  adjustment: AppMarketBinding['adjustment'];
+  title?: string;
+  idempotencyKey: string;
+}
+
+export type AppMarketArtifactKind = 'raw' | 'table' | 'response';
+
 export interface ReadRequestOptions {
   background?: boolean;
   signal?: AbortSignal;
@@ -1478,6 +1555,12 @@ export interface KimiWebApi {
   openInApp(sessionId: string, appId: string, path: string, line?: number): Promise<void>;
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
+  listMarketCards(workspaceId: string, options?: ReadRequestOptions): Promise<AppMarketCard[]>;
+  getMarketCard(workspaceId: string, cardId: string, options?: ReadRequestOptions): Promise<AppMarketCard>;
+  createMarketCard(workspaceId: string, input: AppCreateMarketCardInput): Promise<AppMarketRunAccepted>;
+  refreshMarketCard(workspaceId: string, cardId: string, input: { idempotencyKey: string }, options?: ReadRequestOptions): Promise<AppMarketRunAccepted>;
+  getMarketCardRun(workspaceId: string, cardId: string, runId: string, options?: ReadRequestOptions): Promise<AppMarketCardRun>;
+  readMarketCardArtifact(workspaceId: string, cardId: string, runId: string, kind: AppMarketArtifactKind, options?: FileDownloadOptions): Promise<Blob>;
   listWorkspaces(): Promise<AppWorkspace[]>;
   addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
   updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;

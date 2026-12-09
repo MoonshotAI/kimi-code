@@ -106,7 +106,6 @@ beforeEach(() => {
   selectedRoots = reactive({});
   fakes.client = {
     activeSessionId: ref(null),
-    experimentalFlags: ref({ document_preview: false }),
     activeWorkspaceId: ref('w1'),
     status: ref({ cwd: '/repo' }),
     turns: ref([]),
@@ -184,7 +183,6 @@ async function mountPanel(openFile?: (target: { path: string }) => void): Promis
 
 describe('FilesPanel draft preview scope', () => {
   it('opens a new file tab from a draft workspace while keeping the file tree as its entry point', async () => {
-    (fakes.client.experimentalFlags as Ref<Record<string, boolean>>).value.document_preview = true;
     const openFile = vi.fn();
     await mountPanel(openFile);
     host.querySelector<HTMLElement>('.tree-sidebar')!.click();

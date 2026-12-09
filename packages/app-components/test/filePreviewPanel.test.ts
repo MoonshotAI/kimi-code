@@ -102,6 +102,19 @@ afterEach(() => {
 });
 
 describe('FilePreviewPanel workspace roots', () => {
+  it('opens the file tree by default', () => {
+    mountPanel();
+
+    expect(host.querySelector<HTMLElement>('[data-tree-open]')!.getAttribute('data-tree-open')).toBe('true');
+  });
+
+  it('preserves a saved closed file tree', () => {
+    window.localStorage.setItem('kimi-web.file-tree-open', '0');
+    mountPanel();
+
+    expect(host.querySelector<HTMLElement>('[data-tree-open]')!.getAttribute('data-tree-open')).toBe('false');
+  });
+
   it('shows the root selector for multiple roots and switches only the tree', async () => {
     const { tree, preview } = mountPanel();
     const selector = host.querySelector<HTMLButtonElement>('.root-select')!;
@@ -129,8 +142,16 @@ describe('FilePreviewPanel workspace roots', () => {
     expect(host.querySelector<HTMLElement>('.tree-sidebar')!.getAttribute('data-root')).toBeNull();
   });
 
-  it('keeps the tree unavailable without a session', () => {
+  it('keeps the workspace file tree available without a session', () => {
     mountPanel({ sessionId: null });
+
+    expect(host.querySelector<HTMLElement>('[data-tree-available]')!.getAttribute('data-tree-available')).toBe('true');
+    expect(host.querySelector<HTMLElement>('[data-tree-open]')!.getAttribute('data-tree-open')).toBe('true');
+    expect(host.querySelector('.tree-sidebar')).not.toBeNull();
+  });
+
+  it('keeps the tree unavailable without a session or workspace root', () => {
+    mountPanel({ available: false, sessionId: null, roots: [], root: '', cwd: '' });
 
     expect(host.querySelector<HTMLElement>('[data-tree-available]')!.getAttribute('data-tree-available')).toBe('false');
     expect(host.querySelector<HTMLElement>('[data-tree-open]')!.getAttribute('data-tree-open')).toBe('false');

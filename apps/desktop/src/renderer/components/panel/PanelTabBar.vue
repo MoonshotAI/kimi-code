@@ -23,6 +23,7 @@ const props = defineProps<{
   canExpand: boolean;
   canOpenDiff: boolean;
   canOpenFiles: boolean;
+  canOpenDashboard: boolean;
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   canForkBrowser: boolean;
@@ -437,6 +438,7 @@ const addItems = computed(() =>
     {
       diff: props.canOpenDiff,
       files: props.canOpenFiles,
+      dashboard: props.canOpenDashboard,
       browser: props.canOpenBrowser,
       term: props.canOpenTerm,
       btw: props.canOpenBtw,

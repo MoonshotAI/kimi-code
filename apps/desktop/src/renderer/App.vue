@@ -18,6 +18,8 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchE
 import { useTerminalActivity } from './composables/useTerminalActivity';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
+import { OpenMarketCardKey } from '@moonshot-ai/app-client/contracts';
+import WorkspaceDashboardView from './components/WorkspaceDashboardView.vue';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
@@ -212,6 +214,14 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
+const showChatPanels = computed(() => client.mainView.value !== 'dashboard');
+provide(OpenMarketCardKey, (workspaceId, cardId) => {
+  if (!workspaces.visibleWorkspaceIds.has(workspaceId) || client.activeWorkspaceId.value !== workspaceId) {
+    client.notify({ severity: 'warning', title: t('workspace.market.unavailable') });
+    return;
+  }
+  panel.openTab('dashboard', { workspaceId, cardId });
+});
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
@@ -386,6 +396,7 @@ onMounted(() => {
         return;
       }
       if (menuId === 'close-panel-tab') {
+        if (!showChatPanels.value) return runShortcutAction('closeSessionView', 'menu');
         if (anyOverlayOpen.value) return;
         if (panel.panelVisible.value && panel.activeTabId.value) {
           if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
@@ -395,7 +406,7 @@ onMounted(() => {
         return;
       }
       if (menuId === 'browser-reload' || menuId === 'browser-new-tab' || menuId === 'browser-focus-address') {
-        if (anyOverlayOpen.value) return;
+        if (!showChatPanels.value || anyOverlayOpen.value) return;
         const action = menuId === 'browser-reload' ? 'reload' : menuId === 'browser-new-tab' ? 'new-tab' : 'focus-address';
         void (async () => {
           const handled = await panelTabsRef.value?.browserShortcut(action);
@@ -565,6 +576,7 @@ const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', Se
 };
 
 function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
+  if (!showChatPanels.value && ['archiveSession', 'toggleRightPanel', 'toggleSideChat', 'openInDefaultApp', 'newTerminalTab', 'toggleTerminal', 'nextPanelTab', 'previousPanelTab', 'openDiffTab', 'toggleFilesPanel', 'captureScreenshot'].includes(id)) return;
   track('action_invoked', { action: id, source });
   switch (id) {
     case 'openSettings':
@@ -596,6 +608,13 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       handleCreateSession();
       break;
     case 'closeSessionView':
+      if (!showChatPanels.value) {
+        const target = client.dashboardTarget.value;
+        if (target?.kind === 'detail') client.openDashboard();
+        else if (client.activeSessionId.value) void client.selectSession(client.activeSessionId.value);
+        else handleCreateSession();
+        break;
+      }
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
         if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
@@ -694,7 +713,14 @@ function selectAllFromMenu(): void {
     return;
   }
   if (anyOverlayOpen.value) {
-    selectContentsOf(document.body);
+    const evidence = document.querySelector('.market-card-evidence-dialog');
+    const region = evidence?.querySelector('[data-panel-content]') ?? evidence ?? document.body;
+    if (region instanceof HTMLElement) selectContentsOf(region);
+    return;
+  }
+  if (!showChatPanels.value) {
+    const region = document.querySelector('.dashboard-main');
+    if (region instanceof HTMLElement) selectContentsOf(region);
     return;
   }
   conversationPaneRef.value?.selectAllRegion(active);
@@ -1065,6 +1091,7 @@ const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.valu
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(client.activeSessionId.value),
   files: Boolean(client.activeWorkspaceId.value),
+  dashboard: Boolean(client.activeWorkspaceId.value),
   browser: canOpenBrowserTab.value,
   term: canOpenTermTab.value,
   btw: Boolean(client.activeSessionId.value),
@@ -1551,7 +1578,7 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+const browserOccluded = computed(() => !showChatPanels.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 
 async function confirmLogout(): Promise<void> {
@@ -2489,8 +2516,8 @@ function openPr(url: string): void {
         'custom-titlebar': hasCustomTitleBar,
         vibrancy: isMacosDesktop && vibrancy,
         fullscreen: isFullscreen,
-        'panel-expanded': panel.panelExpanded.value,
-        'right-panel-open': panel.panelVisible.value,
+        'panel-expanded': showChatPanels && panel.panelExpanded.value,
+        'right-panel-open': showChatPanels && panel.panelVisible.value,
         'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
@@ -2509,6 +2536,7 @@ function openPr(url: string): void {
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
+        @open-dashboard="client.openDashboard"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
         @edit-workspace="openWorkspaceEditor($event)"
@@ -2535,9 +2563,10 @@ function openPr(url: string): void {
     <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
     <MobileTopBar
       v-else
-      :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
-      :status="activeDisplayStatus"
+      :workspace="showChatPanels ? visibleWorkspace : null"
+      :label="showChatPanels ? '' : t('workspace.market.dashboard')"
+      :session-title="showChatPanels ? sessionViews.activeSessionTitle : ''"
+      :status="showChatPanels ? activeDisplayStatus : 'idle'"
       @open-switcher="showMobileSwitcher = true"
       @open-settings="runShortcutAction('openSettings', 'button')"
     />
@@ -2583,6 +2612,7 @@ function openPr(url: string): void {
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
+    <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"
       :batch-running="sessionAdminBatchRunning"
@@ -2592,6 +2622,8 @@ function openPr(url: string): void {
 
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs || panel.panelTabs.value.some(tab => tab.type === 'file')"
+      v-show="showChatPanels"
+      :inert="!showChatPanels"
       ref="panelTabsRef"
       :panel="panel"
       :sidebar-collapsed="sidebarCollapsed"
@@ -2609,7 +2641,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile"
+      v-if="!isMobile && showChatPanels"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2672,13 +2704,14 @@ function openPr(url: string): void {
          first open — unmounting would lose xterm scrollback. -->
     <section
       v-if="terminalEverOpened"
+      v-show="showChatPanels"
       ref="terminalPanelEl"
       class="terminal-panel"
       :class="{ open: terminalOpen, 'no-anim': terminalDragging || terminalSwitching }"
       role="region"
       :aria-label="t('terminal.panelAria')"
       :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
+      :inert="!showChatPanels || !terminalOpen"
     >
       <TerminalResizeHandle
         v-if="terminalOpen"
@@ -2694,7 +2727,7 @@ function openPr(url: string): void {
       <TerminalPanel :cwd="terminalCwd" @quote-action="handleQuoteAction" @move-to-panel="moveTerminalToPanel" />
     </section>
 
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+    <TerminalDropZone v-if="showChatPanels && terminalStore.available && !isMobile" />
 
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
@@ -2837,8 +2870,9 @@ function openPr(url: string): void {
       :pinned-sessions="pinnedSessions"
       :flat-has-more="flatSessionsHasMore"
       :flat-loading-more="flatSessionsLoadingMore"
-      :active-workspace-id="activeWorkspaceId"
-      :active-id="activeSessionId"
+      @open-dashboard="client.openDashboard"
+      :active-workspace-id="showChatPanels ? activeWorkspaceId : null"
+      :active-id="showChatPanels ? activeSessionId : ''"
       :attention-by-session="attentionBySession"
       :attention-by-workspace="attentionByWorkspace"
       @select="handleSelectSession($event)"
@@ -3074,6 +3108,9 @@ function openPr(url: string): void {
   from { opacity: 0; }
 }
 
+.app:not(.mobile) > .dashboard-main { grid-column: 3; grid-row: 1; }
+.app.mobile > .dashboard-main { grid-column: 1; grid-row: 2; }
+.app.sidebar-collapsed:not(.mobile) > .dashboard-main { padding-top: var(--panel-head-h, 48px); }
 .app.mobile {
   grid-template-columns: 1fr;
   grid-template-rows: auto 1fr;

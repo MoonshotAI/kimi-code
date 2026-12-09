@@ -163,6 +163,7 @@ export function usePanelTabs({ client, fileRoot, sideWidth, t, locale, onTabRemo
     'agent',
     'diff',
     'files',
+    'dashboard',
     'turn-diff',
     'compaction',
     'btw',

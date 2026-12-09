@@ -2,4 +2,4 @@
 'kimi-code-app': minor
 ---
 
-Add experimental file tabs with Office, PDF, CSV, image, audio, and video previews; enable `document_preview = true` under `[experimental.desktop]`.
+Enable file tabs and Office, PDF, CSV, image, audio, and video previews by default, removing the experimental opt-out and inline previews for images over 10 MiB.

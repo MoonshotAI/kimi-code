@@ -327,6 +327,7 @@ GET /api/v1/meta response 200.data.capabilities.feedback: enum true optional
 GET /api/v1/meta response 200.data.capabilities.file_upload: enum true
 GET /api/v1/meta response 200.data.capabilities.fs_query: enum true
 GET /api/v1/meta response 200.data.capabilities.interactions_list: enum true
+GET /api/v1/meta response 200.data.capabilities.market_cards: enum true
 GET /api/v1/meta response 200.data.capabilities.mcp: enum true
 GET /api/v1/meta response 200.data.capabilities.session_continue: enum true
 GET /api/v1/meta response 200.data.capabilities.session_wait: enum true
@@ -1485,6 +1486,70 @@ GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>.request_
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=0>: object closed
 GET /api/v1/workspaces/{workspace_id}/git/branches response 200<code=40410>: shape 3fb7704d
 GET /api/v1/workspaces/{workspace_id}/git/branches: operation
+GET /api/v1/workspaces/{workspace_id}/market-cards param path:workspace_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data.items: array
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data.items[]: shape bb1ddf91
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data: object closed
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40303>: shape b4c812f4
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40424>: shape e27efb54
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40944>: shape e6113284
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/market-cards response 200<code=60001>: shape 50d21f23
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} param path:card_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} param path:workspace_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>.data: shape bb1ddf91
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=40303>: shape b4c812f4
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=40424>: shape e27efb54
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=40944>: shape e6113284
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id} response 200<code=60001>: shape 50d21f23
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} param path:card_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} param path:run_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} param path:workspace_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>.data: shape 15719d42
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=40303>: shape b4c812f4
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=40424>: shape e27efb54
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=40944>: shape e6113284
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id} response 200<code=60001>: shape 50d21f23
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} param path:card_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} param path:kind: enum "raw"|"response"|"table"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} param path:run_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} param path:workspace_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 200: string format binary
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 400: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 404: oneOf
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 404<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 404<code=40424>: shape e27efb54
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind} response 500: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artifacts/{kind}: operation
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}: operation
+GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}: operation
+GET /api/v1/workspaces/{workspace_id}/market-cards: operation
 GET /api/v1/workspaces/{workspace_id}/skills param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 GET /api/v1/workspaces/{workspace_id}/skills response 200: oneOf
 GET /api/v1/workspaces/{workspace_id}/skills response 200<code=0>.code: enum 0
@@ -3896,6 +3961,51 @@ POST /api/v1/workspaces response 200<code=40006>.msg: string
 POST /api/v1/workspaces response 200<code=40006>.request_id: string
 POST /api/v1/workspaces response 200<code=40006>: object closed
 POST /api/v1/workspaces response 200<code=40409>: shape 197643f0
+POST /api/v1/workspaces/{workspace_id}/market-cards param path:workspace_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/market-cards request.adjustment: enum "backward"|"forward"|"unadjusted"
+POST /api/v1/workspaces/{workspace_id}/market-cards request.idempotency_key: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/market-cards request.requested_date: string format date pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+POST /api/v1/workspaces/{workspace_id}/market-cards request.security_code: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/market-cards request.title: string minLength=1 optional
+POST /api/v1/workspaces/{workspace_id}/market-cards request: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200: oneOf
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.code: enum 0
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data.card: shape bb1ddf91
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data.run_id: string
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.data: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.details: any optional
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.msg: string
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=0>: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40001>: shape a642160a
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40303>: shape b4c812f4
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40410>: shape 3fb7704d
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40424>: shape e27efb54
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=40944>: shape e6113284
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=50001>: shape c8fef53e
+POST /api/v1/workspaces/{workspace_id}/market-cards response 200<code=60001>: shape 50d21f23
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh param path:card_id: string format uuid pattern="^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh param path:workspace_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh request.idempotency_key: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh request: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200: oneOf
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.code: enum 0
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.data.card: shape bb1ddf91
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.data.run_id: string
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.data: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.details: any optional
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.msg: string
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=0>: object closed
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=40001>: shape a642160a
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=40303>: shape b4c812f4
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=40410>: shape 3fb7704d
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=40424>: shape e27efb54
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=40944>: shape e6113284
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=50001>: shape c8fef53e
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh response 200<code=60001>: shape 50d21f23
+POST /api/v1/workspaces/{workspace_id}/market-cards/{card_id}:refresh: operation
+POST /api/v1/workspaces/{workspace_id}/market-cards: operation
 POST /api/v1/workspaces/{workspace_id}/primary param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 POST /api/v1/workspaces/{workspace_id}/primary request.path: string minLength=1
 POST /api/v1/workspaces/{workspace_id}/primary request: object
@@ -5116,6 +5226,17 @@ shape 0efcbe14.plugin.id: string
 shape 0efcbe14.plugin.name: string
 shape 0efcbe14.plugin: object closed optional
 shape 0efcbe14.source: enum "caller"|"global"|"plugin"
+shape 15719d42.error: string optional
+shape 15719d42.finished_at: string optional
+shape 15719d42.idempotency_key: string
+shape 15719d42.plugin_tool_call_id: string optional
+shape 15719d42.provider_request_id: string optional
+shape 15719d42.query_parameters: object
+shape 15719d42.query_parameters{*}: any optional
+shape 15719d42.requested_date: string
+shape 15719d42.run_id: string
+shape 15719d42.started_at: string
+shape 15719d42.state: enum "empty"|"error"|"interrupted"|"invalid"|"running"|"success"
 shape 197643f0.code: enum 40409
 shape 197643f0.data: enum null nullable
 shape 197643f0.details: any optional
@@ -5257,6 +5378,11 @@ shape 4c937256.data: enum null nullable
 shape 4c937256.details: any optional
 shape 4c937256.msg: string
 shape 4c937256.request_id: string
+shape 50d21f23.code: enum 60001
+shape 50d21f23.data: enum null nullable
+shape 50d21f23.details: any optional
+shape 50d21f23.msg: string
+shape 50d21f23.request_id: string
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1
@@ -5327,6 +5453,14 @@ shape 83adad86.data: enum null nullable
 shape 83adad86.details: any optional
 shape 83adad86.msg: string
 shape 83adad86.request_id: string
+shape 84ada6f1.binding: shape 905cf971
+shape 84ada6f1.card_id: string
+shape 84ada6f1.created_at: string
+shape 84ada6f1.creation_key: string
+shape 84ada6f1.schema_version: enum 1
+shape 84ada6f1.source_session_id: string optional
+shape 84ada6f1.title: string
+shape 84ada6f1.workspace_id: string
 shape 84d07548.installed_sha: string optional
 shape 84d07548.owner: string
 shape 84d07548.ref.kind: enum "branch"|"sha"|"tag"
@@ -5358,6 +5492,14 @@ shape 8f0b0f10.included_local_changes: boolean optional
 shape 8f0b0f10.missing: boolean optional
 shape 8f0b0f10.path: string minLength=1 optional
 shape 8f0b0f10.setup: shape 40b360cd
+shape 905cf971.actual_source: string
+shape 905cf971.adapter_id: string
+shape 905cf971.adjustment: enum "backward"|"forward"|"unadjusted"
+shape 905cf971.currency: string
+shape 905cf971.data_source_name: string
+shape 905cf971.market_timezone: string
+shape 905cf971.security_code: string
+shape 905cf971.unit: string
 shape 90bfd007.code: enum 40929
 shape 90bfd007.data: enum null nullable
 shape 90bfd007.details: any optional
@@ -5379,6 +5521,14 @@ shape 9526339b.data: object closed
 shape 9526339b.details: any optional
 shape 9526339b.msg: string
 shape 9526339b.request_id: string
+shape 96015dd6.actual_source: string
+shape 96015dd6.adjustment: enum "backward"|"forward"|"unadjusted"
+shape 96015dd6.close: string
+shape 96015dd6.currency: string
+shape 96015dd6.finalized: enum true
+shape 96015dd6.security_code: string
+shape 96015dd6.trade_date: string
+shape 96015dd6.unit: string
 shape 9bd41b04.code: enum 40936
 shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
@@ -5423,6 +5573,9 @@ shape a34da180.data: shape 432b4abe
 shape a34da180.details: any optional
 shape a34da180.msg: string
 shape a34da180.request_id: string
+shape a5616858.quote: shape 96015dd6
+shape a5616858.refreshed_at: string
+shape a5616858.run_id: string
 shape a642160a.code: enum 40001
 shape a642160a.data: enum null nullable
 shape a642160a.details: any optional
@@ -5492,6 +5645,11 @@ shape b2ce4116.data: enum null nullable
 shape b2ce4116.details: any optional
 shape b2ce4116.msg: string
 shape b2ce4116.request_id: string
+shape b4c812f4.code: enum 40303
+shape b4c812f4.data: enum null nullable
+shape b4c812f4.details: any optional
+shape b4c812f4.msg: string
+shape b4c812f4.request_id: string
 shape b64f394d.code: enum 40420
 shape b64f394d.data: enum null nullable
 shape b64f394d.details: any optional
@@ -5509,6 +5667,12 @@ shape b8eb6785.task_id: string optional
 shape baf5c2fe.commit: string minLength=1 optional
 shape baf5c2fe.ref: string minLength=1
 shape baf5c2fe.remote: boolean
+shape bb1ddf91.card_id: string
+shape bb1ddf91.identity: shape 84ada6f1 optional
+shape bb1ddf91.integrity_error: string optional
+shape bb1ddf91.last_attempt: shape 15719d42 optional
+shape bb1ddf91.last_success: shape a5616858 optional
+shape bb1ddf91.workspace_id: string
 shape bbbe4912.activity: enum "background"|"idle"|"turn"
 shape bbbe4912.archived: boolean optional
 shape bbbe4912.archived_at: any optional
@@ -5605,12 +5769,22 @@ shape d86bb85a.match_positions[]: integer minimum=0 maximum=9007199254740991
 shape d86bb85a.name: string
 shape d86bb85a.path: string
 shape d86bb85a.score: number minimum=0 maximum=1
+shape e27efb54.code: enum 40424
+shape e27efb54.data: enum null nullable
+shape e27efb54.details: any optional
+shape e27efb54.msg: string
+shape e27efb54.request_id: string
 shape e56d743c.finish_reason: string optional
 shape e56d743c.timing: shape 8b962d1c optional
 shape e56d743c.usage: shape d08e456a optional
 shape e5d0e0f3.data: string minLength=1
 shape e5d0e0f3.kind: enum "base64"
 shape e5d0e0f3.media_type: string minLength=1
+shape e6113284.code: enum 40944
+shape e6113284.data: enum null nullable
+shape e6113284.details: any optional
+shape e6113284.msg: string
+shape e6113284.request_id: string
 shape e66636c8.name: string minLength=1 optional
 shape e66636c8.source: oneOf
 shape e66636c8.source<#0>: shape 2128f315

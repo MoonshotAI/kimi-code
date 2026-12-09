@@ -49,6 +49,22 @@ test('writes manual permissions to the test config', async ({ testHome }) => {
 | `reply: { text: { cwd: true } }`、`{ text: { clientName: true } }` | 服务进程的工作目录、客户端在 initialize 时报的名字 |
 | `reply: { text, structuredContent, meta, isError: true }` | 按字段组成结果；不写 `text` 就没有 `content` 文字块 |
 
+`reply.files` 可声明工具调用完成时写入的文件，stdio、streamable HTTP 和 SSE 共用。下面的例子从 `params.file_path` 读取绝对路径，再把 `_output` 插入扩展名前。例如请求 `/tmp/example/quote.csv` 时，文件名为 `quote_output.csv`。
+
+```ts
+const reply = {
+  text: 'written',
+  files: [{
+    pathArgument: ['params', 'file_path'],
+    allowedRoot: testHome.workspace,
+    content: '\uFEFFdate,close\r\n2026-12-07,12.34\r\n',
+    suffix: '_output',
+  }],
+};
+```
+
+`allowedRoot` 和目标的父目录必须事先创建，父目录解析符号链接后仍须位于 `allowedRoot` 内。夹具独占创建目标，已有文件和符号链接会报错。内容按 `encoding` 写入，默认 `utf8`，也可用 `base64`。文件按声明顺序写入，全部完成后才返回配置的回复。遇到路径或写入错误时返回 MCP `isError: true`，之前已写入的文件保留。
+
 工具上的 `delayMs` 让这次调用晚一点回复，目录上的 `hangListTools: true` 让 `tools/list` 永远不回，用来测客户端的超时。
 
 **stdio 服务**：`fakeMcpServer(name, options)` 返回 `mcp.json` 里的一项服务配置，产品按它启动一个真实的 stdio 进程。进程的生命周期也由选项决定：`startDelayMs` 晚一点再握手，`ignoreSigterm` 不理会 SIGTERM，`exitBeforeConnect: { code, stderr }` 写完 stderr 就退出，`exitAfterConnect: { whenFile, code, stderr }` 握手后等测试创建 `whenFile` 这个文件再退出（用信号而不是固定延时，握手再慢也不会提前退出），工具上的 `exitAfterReply` 回复之后退出。各种退出都可以加 `leaveChildLog`：退出前先在同一进程组里起一个子进程（最多活 60 秒），把它的 pid 写进这个文件，用 `readMcpLeftChildren(leaveChildLog)` 读回，用来断言客户端会不会把服务留下的后代进程一起结束。`closeStdoutAfterConnect: { whenFile }` 等 `whenFile` 出现后关掉自己的 stdout，进程继续活着、也不理会 stdin 关闭，模拟断了输出却不退出的服务。给了 `startLog`，进程启动时写一行 `{ server, cwd, pid }`，用 `readMcpStarts(startLog)` 读回，可以断言哪些服务在哪个目录启动过、进程还在不在。要从 spawn 的参数认出是哪台服务，用 `fakeMcpServerName(args)`。服务配置里的 `deferred: true` 让产品把这台服务的工具放到渐进加载后面。[MCP 夹具](../src/fixtures/mcp.ts)
