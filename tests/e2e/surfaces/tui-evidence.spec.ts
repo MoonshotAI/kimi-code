@@ -96,6 +96,10 @@ test('does not read a worktree panel caught halfway through moving the selection
   expect(worktreePanel(panelScreen([SOURCE_ROW, '  ❯ feature-x   kimi/feature-x']))).toBeUndefined();
 });
 
+test('reads a worktree panel with no checkout to list as having no rows', () => {
+  expect(worktreePanel(panelScreen(['  No worktrees yet.', '', '  ❯ + Create new worktree  from HEAD']))).toEqual({ rows: [], notice: undefined });
+});
+
 test('reads the notice under the hint of the worktree panel', () => {
   expect(worktreePanel(panelScreen([SOURCE_ROW, WORKTREE_ROW], 'Checking feature-x…'))?.notice).toBe('Checking feature-x…');
 });

@@ -6,6 +6,7 @@ const SELECT_POINTER = '❯';
 const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const WORKTREE_PANEL_ROW = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/;
 const WORKTREE_PANEL_RULE = /^─+$/;
+const WORKTREE_PANEL_EMPTY = 'No worktrees yet.';
 const WORKTREE_DELETE_TITLE = /^Delete worktree .+\?$/;
 const WORKTREE_SESSION_FIELD = /│\s*Session\s/;
 const DIALOG_BOTTOM = /^╰─+╯$/;
@@ -122,11 +123,13 @@ export function worktreePanel(viewport: readonly string[]): WorktreePanel | unde
   if (hint < 0) return undefined;
   const bottom = lines.findIndex((line, index) => index > hint && WORKTREE_PANEL_RULE.test(line.trim()));
   if (bottom < 0) return undefined;
-  const rows = lines.slice(hint + 1, bottom).flatMap((line) => {
+  const body = lines.slice(hint + 1, bottom);
+  const rows = body.flatMap((line) => {
     const row = WORKTREE_PANEL_ROW.exec(line);
     return row === null ? [] : [{ name: row[2]!, selected: row[1] === SELECT_POINTER }];
   });
-  if (rows.filter((row) => row.selected).length !== 1) return undefined;
+  const empty = rows.length === 0 && body.some((line) => line.trim() === WORKTREE_PANEL_EMPTY);
+  if (!empty && rows.filter((row) => row.selected).length !== 1) return undefined;
   const notice = lines[hint + 1]?.trim();
   return { rows, notice: notice === '' ? undefined : notice };
 }

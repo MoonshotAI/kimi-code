@@ -3212,7 +3212,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async kill(): Promise<void> {
     if (this.released) return;
-    killProcessTree(this.pty.pid);
+    if (!this.closed) killProcessTree(this.pty.pid);
     try {
       await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
     } catch {
@@ -3221,7 +3221,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   processId(): number | undefined {
-    return this.released ? undefined : this.pty.pid;
+    return this.closed ? undefined : this.pty.pid;
   }
 
   networkViolations(): Promise<readonly string[]> {
