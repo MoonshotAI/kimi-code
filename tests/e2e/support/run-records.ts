@@ -95,13 +95,15 @@ export default class RunRecords {
   private readonly problems: string[] = [];
   private written = 0;
 
+  constructor(private readonly options: { readonly directory?: string } = {}) {}
+
   printsToStdio(): boolean {
     return false;
   }
 
   onBegin(config: ReportedConfig): void {
     this.testsRoot = config.configFile === undefined ? config.rootDir : dirname(config.configFile);
-    const configured = process.env['E2E_RECORDS_DIR'];
+    const configured = this.options.directory ?? process.env['E2E_RECORDS_DIR'];
     this.directory = configured === undefined || configured === '' ? join(this.testsRoot, 'run-records') : configured;
     this.run = environmentRun(config.shard);
     this.projects = new Map(config.projects.map((project) => [project.name, project]));
@@ -145,7 +147,7 @@ export default class RunRecords {
       fileOf: (attachment) => this.frameOf(attachment),
     });
     const invalid = recordProblems(record);
-    for (const problem of invalid) this.problems.push(`${project} ${id}: ${problem}`);
+    for (const problem of [...record.problems, ...invalid]) this.problems.push(`${project} ${id}: ${problem}`);
     const name = `${createHash('sha256').update(`${project}\u0000${id}`).digest('hex').slice(0, 16)}-${test.repeatEachIndex}-${result.retry}${this.run.rerun ? '-rerun' : ''}`;
     const target = join(this.directory, 'records', project);
     mkdirSync(target, { recursive: true });
