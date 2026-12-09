@@ -18,7 +18,7 @@ scenario(
     await product.stop();
     await workspace.write('gate', 'open\n');
     await product.waitIdle();
-    expect(model.requests('main')).toHaveLength(0);
+    expect(model.requests('main'), 'hook 运行时停止，原提示没有请求模型').toHaveLength(0);
 
     await product.send('List the log files instead.');
     await model.hold('list-stream').reached();
@@ -37,9 +37,9 @@ scenario(
     await product.expectReply('Still here after restart.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
-    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe('Only show file names.');
-    expect(JSON.stringify(requests)).not.toContain('Delete every log file.');
+    expect(requests, '停止后插话并重启，主通道共发三个请求').toHaveLength(3);
+    expect(requests[1]?.userTextsSinceReply.at(-1), '停止后的新回合仍把插话作为最新提示交给模型').toBe('Only show file names.');
+    expect(JSON.stringify(requests), 'hook 中被停止的提示不进入任何模型请求').not.toContain('Delete every log file.');
     await workspace.expectFile('app.log', 'ready\n');
   },
 );

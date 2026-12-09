@@ -76,6 +76,11 @@
       "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
     },
     {
+      "run": "node scripts/checks/e2e-expect-messages.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every expect(), expect.soft() and expect.poll() written in an E2E scenario carries a Chinese description: Playwright shows it as the title of the step in the report and the run record, and as the first line of the error, so a reader learns what broke without opening the code; this check fails on an assertion in tests/e2e/scenarios without one, or whose description is not a Chinese string literal."
+    },
+    {
       "run": "node scripts/checks/test-preset.mjs",
       "in": "package.json#scripts.lint",
       "why": "Every Vitest project must load useIsolatedTestProcess() from @moonshot-ai/testkit/vitest/preset, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason, or whose setup files import the full @moonshot-ai/testkit/vitest entry, which would load the KAP harness and the fake model into every test file."

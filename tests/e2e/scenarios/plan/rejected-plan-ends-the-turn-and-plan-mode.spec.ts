@@ -19,7 +19,7 @@ scenario(
     await product.expectPlanReview('Delete the history folder');
     await product.rejectPlanAndExit();
     await product.waitIdle();
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main'), '拒绝并退出计划后不再请求模型续跑').toHaveLength(2);
 
     await product.send('Just add greeting.txt instead.');
     await product.expectApproval({ name: 'Write', target: 'greeting.txt' });
@@ -30,8 +30,8 @@ scenario(
     await product.setPlanMode('on');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(4);
-    expect(requests[2]?.texts('tool').at(-1)).toContain('Plan rejected by user. Plan mode deactivated.');
-    expect(requests[2]?.remindersSinceReply.join('\n')).not.toContain(PLAN_ON);
+    expect(requests, '退出计划后新消息与写入结果各请求一次').toHaveLength(4);
+    expect(requests[2]?.texts('tool').at(-1), '模型获知计划已被拒绝且计划模式已关闭').toContain('Plan rejected by user. Plan mode deactivated.');
+    expect(requests[2]?.remindersSinceReply.join('\n'), '退出计划后新请求不再提醒处于计划模式').not.toContain(PLAN_ON);
   },
 );

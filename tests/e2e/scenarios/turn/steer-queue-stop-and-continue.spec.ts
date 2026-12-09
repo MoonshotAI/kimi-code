@@ -24,13 +24,13 @@ scenario(
     await model.hold('drafting').reached();
     await product.steer(correction);
     const steered = await model.hold('profiled').reached();
-    expect(steered.userTextsSinceReply.at(-1)).toBe(correction);
+    expect(steered.userTextsSinceReply.at(-1), '纠正内容进入正在生成回复的回合').toBe(correction);
     await product.queue(queued);
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main'), '当前回合未结束时，排队消息尚未另发请求').toHaveLength(2);
     model.hold('profiled').release();
 
     const announcing = await model.hold('announcing').reached();
-    expect(announcing.userTextsSinceReply).toEqual([queued]);
+    expect(announcing.userTextsSinceReply, '排队消息在当前回合结束后单独交给模型').toEqual([queued]);
     await product.expectReply(partial);
     await product.stop();
     await product.waitIdle();
@@ -43,10 +43,10 @@ scenario(
     await product.expectReply(risks);
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished', 'aborted', 'finished']);
-    expect(requests[3]?.firstUserText).toBe(task);
-    expect(requests[3]?.userTextsSinceReply.at(-1)).toBe(next);
-    expect(requests[3]?.texts('assistant').join('\n')).toContain(notes);
+    expect(requests.map((request) => request.state), '插话和停止取消对应请求，其余请求正常完成').toEqual(['aborted', 'finished', 'aborted', 'finished']);
+    expect(requests[3]?.firstUserText, '停止后接着提问，模型仍收到最初的任务').toBe(task);
+    expect(requests[3]?.userTextsSinceReply.at(-1), '停止后的新问题成为模型收到的最新提示').toBe(next);
+    expect(requests[3]?.texts('assistant').join('\n'), '停止后接着提问，模型仍收到插话后的完整回复').toContain(notes);
     for (const text of [task, correction, queued, next, notes]) await product.expectTranscript(text);
   },
 );

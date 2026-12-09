@@ -145,6 +145,11 @@ concurrency:
   group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos') && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Run records and the case catalog name the commit under test. On a pull
+# request that is its head, not the merge commit GitHub builds for the run.
+env:
+  E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   gate:
     name: Decide whether E2E runs
@@ -211,6 +216,15 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: List every E2E case, where it runs and what it guards
+        continue-on-error: true
+        run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: e2e-catalog
+          path: ${{ runner.temp }}/e2e-catalog/
+          if-no-files-found: ignore
+          retention-days: 7
       - run: pnpm run build
       - uses: actions/upload-artifact@v7
         with:
@@ -260,6 +274,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -278,7 +293,22 @@ jobs:
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -309,6 +339,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -326,7 +357,22 @@ jobs:
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-acp
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-acp
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -368,6 +414,7 @@ jobs:
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
         env:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -384,6 +431,22 @@ jobs:
         if: ${{ failure() && steps.suite.outcome == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
         timeout-minutes: 15
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
+        env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-desktop-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-desktop-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -420,6 +483,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -437,7 +501,22 @@ jobs:
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-web-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-web-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -527,6 +606,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -544,7 +624,22 @@ jobs:
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -598,6 +693,7 @@ jobs:
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -615,7 +711,22 @@ jobs:
         timeout-minutes: 15
         run: node scripts/e2e-rerun-failures.mjs --results "${{ runner.temp }}/e2e-results.json"
         env:
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           TESTKIT_CLI_BUILD: dist
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
@@ -909,6 +1020,7 @@ jobs:
           PROJECTS: ${{ matrix.projects }}
           TESTKIT_CLI_BUILD: ${{ matrix.build == 'e2e-cli' && 'dist' || '' }}
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
+          E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
           E2E_ARTIFACT: ${{ matrix.artifact }}
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
@@ -921,6 +1033,20 @@ jobs:
         with:
           name: e2e-${{ matrix.artifact }}-failure
           path: tests/e2e/test-results/
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-records-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/records/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-frames-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}

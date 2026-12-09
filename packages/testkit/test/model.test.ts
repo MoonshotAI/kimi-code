@@ -93,6 +93,27 @@ describe('replies', () => {
     model.verify();
   });
 
+  it('records when the reply to a request starts and when the request settles, on the same clock', async () => {
+    const model = fakeModel();
+    model.script(say('done'), held('wait', say('late')));
+    await collect(clientOf(model));
+    const finished = model.request(0);
+    expect(finished.replyStartedAt).toBeGreaterThanOrEqual(finished.receivedAt);
+    expect(finished.settledAt).toBeGreaterThanOrEqual(finished.replyStartedAt ?? Number.POSITIVE_INFINITY);
+    const controller = new AbortController();
+    const reading = collect(clientOf(model), undefined, { signal: controller.signal });
+    await model.hold('wait').reached();
+    const waiting = model.request(1);
+    expect(waiting.replyStartedAt).toBeGreaterThanOrEqual(waiting.receivedAt);
+    expect(waiting.settledAt).toBeUndefined();
+    const aborted = performance.now();
+    controller.abort();
+    await expect(reading).rejects.toThrow();
+    await expect.poll(() => model.request(1).state).toBe('aborted');
+    expect(model.request(1).settledAt).toBeGreaterThanOrEqual(aborted);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));

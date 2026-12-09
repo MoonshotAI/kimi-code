@@ -21,16 +21,16 @@ scenario(
 
     await product.restart();
     await product.expectError(refusal);
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '重启后保留失败回合，不自动重新请求模型').toHaveLength(1);
 
     await product.continue();
     await product.waitIdle();
     await product.expectReply('The deployment is healthy.');
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['failed', 'finished']);
-    expect(requests[1]?.userTextsSinceReply).toEqual([prompt]);
-    expect(requests[1]?.remindersSinceReply.at(-1)).toBe(CONTINUE_REMINDER);
-    expect(requests[1]?.texts('user').filter((text) => text.includes(prompt))).toHaveLength(1);
+    expect(requests.map((request) => request.state), '重启后继续能让失败的工作完成').toEqual(['failed', 'finished']);
+    expect(requests[1]?.userTextsSinceReply, '重启后继续时仍使用原问题').toEqual([prompt]);
+    expect(requests[1]?.remindersSinceReply.at(-1), '重启后继续时提醒模型接着未完工作').toBe(CONTINUE_REMINDER);
+    expect(requests[1]?.texts('user').filter((text) => text.includes(prompt)), '重启后继续不会把原问题重复加入历史').toHaveLength(1);
     await product.expectTranscript(prompt);
   },
 );
