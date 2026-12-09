@@ -75,6 +75,8 @@ import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { ISessionSubagentService } from '#/session/subagent/subagent';
 import { SessionSubagentService } from '#/session/subagent/subagentService';
 import '#/agent/mcp/mcpService';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
+import { stubImageLimits } from '../../agent/media/stubs';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import '#/state/eventDispatcherService';
 import { IAgentTaskService } from '#/agent/task/task';
@@ -243,6 +245,7 @@ describe('AgentLifecycleService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.stub(IManagedPolicyService, stubManagedPolicyService());
+    ix.stub(IImageLimitsService, stubImageLimits());
     ix.set(ISessionStateService, new SessionStateService());
     ix.set(IAgentStateService, new AgentStateService());
     ix.stub(IAgentEnvironmentOverlay, {
