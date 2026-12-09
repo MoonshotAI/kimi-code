@@ -20,11 +20,13 @@ const invalidField = ref<RuntimeEnvironmentKey | null>(null);
 const generalError = ref('');
 const homeInput = ref<InstanceType<typeof Input> | null>(null);
 
-const fields: Array<{ key: RuntimeEnvironmentKey; labelKey: string; inputMode: 'text' | 'url' }> = [
-  { key: 'KIMI_CODE_HOME', labelKey: 'settings.runtimeEnvironmentHome', inputMode: 'text' },
+const fields: Array<{ key: RuntimeEnvironmentKey; labelKey: string; inputMode: 'text' | 'url'; optional?: boolean }> = [
+  { key: 'KIMI_CODE_HOME', labelKey: 'settings.runtimeEnvironmentHome', inputMode: 'text', optional: true },
   { key: 'KIMI_CODE_OAUTH_HOST', labelKey: 'settings.runtimeEnvironmentOauthHost', inputMode: 'url' },
   { key: 'KIMI_CODE_BASE_URL', labelKey: 'settings.runtimeEnvironmentBaseUrl', inputMode: 'url' },
   { key: 'KIMI_CODE_REMOTE_CONTROL_RELAY_URL', labelKey: 'settings.runtimeEnvironmentRelayUrl', inputMode: 'url' },
+  { key: 'AGENTRUNS_OAUTH_HOST', labelKey: 'settings.runtimeEnvironmentAgentRunsOauthHost', inputMode: 'url', optional: true },
+  { key: 'AGENTRUNS_OAUTH_CLIENT_ID', labelKey: 'settings.runtimeEnvironmentAgentRunsClientId', inputMode: 'text', optional: true },
 ];
 
 watch(draft, () => {
@@ -91,7 +93,7 @@ async function onReset(): Promise<void> {
       <div class="runtime-environment-fields">
         <div v-for="field in fields" :key="field.key" class="runtime-environment-field">
           <label :for="`runtime-environment-${field.key}`">
-            {{ t(field.labelKey) }}<span v-if="field.key !== 'KIMI_CODE_HOME'" class="runtime-environment-required" aria-hidden="true">*</span>
+            {{ t(field.labelKey) }}<span v-if="!field.optional" class="runtime-environment-required" aria-hidden="true">*</span>
           </label>
           <Input
             :id="`runtime-environment-${field.key}`"
@@ -104,7 +106,7 @@ async function onReset(): Promise<void> {
             autocorrect="off"
             autocapitalize="off"
             spellcheck="false"
-            :required="field.key !== 'KIMI_CODE_HOME'"
+            :required="!field.optional"
             :disabled="busy"
             :error="invalidField === field.key"
             :aria-invalid="invalidField === field.key"
@@ -116,7 +118,15 @@ async function onReset(): Promise<void> {
             class="runtime-environment-error"
             role="alert"
           >
-            {{ t(field.key === 'KIMI_CODE_HOME' ? 'settings.runtimeEnvironmentInvalidHome' : 'settings.runtimeEnvironmentInvalidUrl') }}
+            {{
+              t(
+                field.key === 'KIMI_CODE_HOME'
+                  ? 'settings.runtimeEnvironmentInvalidHome'
+                  : field.inputMode === 'url'
+                    ? 'settings.runtimeEnvironmentInvalidUrl'
+                    : 'settings.runtimeEnvironmentSaveFailed',
+              )
+            }}
           </span>
         </div>
       </div>

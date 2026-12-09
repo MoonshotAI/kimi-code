@@ -11,6 +11,7 @@ import { okEnvelope } from '../envelope';
 import type { MetaFeature } from '../protocol/rest-meta';
 import type { ConversationService } from '../services/conversation/conversationService';
 import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
+import { registerAgentRunsSsoRoutes } from './agentrunsSso';
 import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
@@ -156,6 +157,10 @@ export async function registerApiV1Routes(
         core,
         opts.remoteControl.service,
         opts.remoteControl.devices,
+        opts.remoteControl.homeDir,
+      );
+      registerAgentRunsSsoRoutes(
+        apiV1 as unknown as Parameters<typeof registerAgentRunsSsoRoutes>[0],
         opts.remoteControl.homeDir,
       );
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);

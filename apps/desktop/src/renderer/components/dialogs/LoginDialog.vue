@@ -21,32 +21,52 @@ const open = ref(true);
 
 const emit = defineEmits<{
   success: [];
+  agentRunsSuccess: [];
   close: [];
 }>();
 
 const props = defineProps<{
   onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
+  onPollOAuthLogin: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
   onCancelOAuthLogin: () => Promise<void>;
   onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
+  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
+  onCancelAgentRunsLogin?: () => Promise<void>;
+  kimiSignedIn?: boolean;
+  agentRunsSignedIn?: boolean;
   title?: string;
   remoteHost?: boolean;
 }>();
 
+const activeProvider = ref<'kimi' | 'agentruns'>('kimi');
+
 const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow } = useOAuthLoginFlow({
-  onStartOAuthLogin: props.onStartOAuthLogin,
-  onPollOAuthLogin: props.onPollOAuthLogin,
-  onCancelOAuthLogin: props.onCancelOAuthLogin,
+  onStartOAuthLogin: (region) =>
+    activeProvider.value === 'agentruns' && props.onStartAgentRunsLogin
+      ? props.onStartAgentRunsLogin()
+      : props.onStartOAuthLogin(region),
+  onPollOAuthLogin: () =>
+    activeProvider.value === 'agentruns' && props.onPollAgentRunsLogin
+      ? props.onPollAgentRunsLogin()
+      : props.onPollOAuthLogin(),
+  onCancelOAuthLogin: () =>
+    activeProvider.value === 'agentruns' && props.onCancelAgentRunsLogin
+      ? props.onCancelAgentRunsLogin()
+      : props.onCancelOAuthLogin(),
   onSuccess: () => {
-    emit('success');
+    if (activeProvider.value === 'agentruns') {
+      emit('agentRunsSuccess');
+    } else {
+      emit('success');
+    }
     emit('close');
   },
-  autoOpen: desktopLoginBridge ? createDesktopOAuthAutoOpen(withDesktopLoginSource) : createWebOAuthAutoOpen(),
+  autoOpen: desktopLoginBridge
+    ? createDesktopOAuthAutoOpen((url) =>
+        activeProvider.value === 'agentruns' ? url : withDesktopLoginSource(url),
+      )
+    : createWebOAuthAutoOpen(),
   authWake: desktopLoginBridge ? createDesktopAuthWake() : createWebAuthWake(),
 });
 
@@ -68,7 +88,7 @@ const loginCards = computed(() =>
 
 const verificationUriComplete = computed(() =>
   flow.value
-    ? desktopLoginBridge
+    ? desktopLoginBridge && activeProvider.value !== 'agentruns'
       ? withDesktopLoginSource(flow.value.verificationUriComplete)
       : flow.value.verificationUriComplete
     : '',
@@ -81,8 +101,15 @@ onMounted(() => {
 });
 
 function startLogin(region?: OAuthRegion): void {
+  activeProvider.value = 'kimi';
   phase.value = 'flow';
   void startFlow(region);
+}
+
+function startAgentRunsLogin(): void {
+  activeProvider.value = 'agentruns';
+  phase.value = 'flow';
+  void startFlow();
 }
 
 async function copyLink(): Promise<void> {
@@ -114,17 +141,27 @@ function formatSeconds(s: number): string {
   <Dialog v-model:open="open" :size="phase === 'choice' ? 'md' : 'sm'" :title="title ?? t('login.title')" :close-on-overlay="false" @close="close">
 
     <div v-if="phase === 'choice'" class="nb-cards">
+      <template v-if="remoteHost || !props.kimiSignedIn">
+        <ActionCard
+          v-for="card in loginCards"
+          :key="card.region ?? 'oauth'"
+          :disabled="card.disabled"
+          @select="startLogin(card.region)"
+        >
+          <template #leading><BrandLogo :size="40" /></template>
+          <i18n-t :keypath="card.titleKey" tag="span">
+            <template v-if="card.domain" #domain><span class="nb-domain">{{ card.domain }}</span></template>
+          </i18n-t>
+          <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
+        </ActionCard>
+      </template>
       <ActionCard
-        v-for="card in loginCards"
-        :key="card.region ?? 'oauth'"
-        :disabled="card.disabled"
-        @select="startLogin(card.region)"
+        v-if="!remoteHost && props.onStartAgentRunsLogin && !props.agentRunsSignedIn"
+        key="agentruns-sso"
+        @select="startAgentRunsLogin()"
       >
-        <template #leading><BrandLogo :size="40" /></template>
-        <i18n-t :keypath="card.titleKey" tag="span">
-          <template v-if="card.domain" #domain><span class="nb-domain">{{ card.domain }}</span></template>
-        </i18n-t>
-        <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
+        <template #leading><Icon name="user" size="lg" /></template>
+        <span>{{ t('login.agentRunsTitle') }}</span>
       </ActionCard>
     </div>
 

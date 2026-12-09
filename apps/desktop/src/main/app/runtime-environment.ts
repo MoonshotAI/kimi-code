@@ -51,6 +51,12 @@ function normalizeHome(value: string): string {
   return resolve(expanded);
 }
 
+const OPTIONAL_RUNTIME_KEYS = new Set<RuntimeEnvironmentKey>([
+  'KIMI_CODE_HOME',
+  'AGENTRUNS_OAUTH_HOST',
+  'AGENTRUNS_OAUTH_CLIENT_ID',
+]);
+
 function normalizeRuntimeEnvironmentOverrides(value: unknown, requireEndpoints: boolean): RuntimeEnvironmentOverrides {
   const input = asRuntimeEnvironmentOverrides(value);
   if (input === null) throw new Error('Invalid runtime environment configuration');
@@ -58,10 +64,16 @@ function normalizeRuntimeEnvironmentOverrides(value: unknown, requireEndpoints: 
   for (const key of RUNTIME_ENVIRONMENT_KEYS) {
     const raw = input[key]?.trim();
     if (raw === undefined || raw === '') {
-      if (requireEndpoints && key !== 'KIMI_CODE_HOME') throw new RuntimeEnvironmentFieldError(key);
+      if (requireEndpoints && !OPTIONAL_RUNTIME_KEYS.has(key)) throw new RuntimeEnvironmentFieldError(key);
       continue;
     }
-    overrides[key] = key === 'KIMI_CODE_HOME' ? normalizeHome(raw) : normalizeEndpoint(raw, key);
+    if (key === 'KIMI_CODE_HOME') {
+      overrides[key] = normalizeHome(raw);
+    } else if (key === 'AGENTRUNS_OAUTH_CLIENT_ID') {
+      overrides[key] = raw;
+    } else {
+      overrides[key] = normalizeEndpoint(raw, key);
+    }
   }
   return overrides;
 }

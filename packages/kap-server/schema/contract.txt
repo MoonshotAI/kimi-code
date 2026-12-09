@@ -51,6 +51,15 @@ DELETE /api/v1/remote-control/devices/{id} response 200<code=0>: shape 9526339b
 DELETE /api/v1/remote-control/devices/{id} response 200<code=40001>: shape a642160a
 DELETE /api/v1/remote-control/devices/{id} response 200<code=50001>: shape c8fef53e
 DELETE /api/v1/remote-control/devices/{id}: operation
+DELETE /api/v1/sso/agentruns/login response 200.code: enum 0
+DELETE /api/v1/sso/agentruns/login response 200.data.cancelled: boolean
+DELETE /api/v1/sso/agentruns/login response 200.data.status: enum "authenticated"|"cancelled"|"denied"|"error"|"expired"|"pending"
+DELETE /api/v1/sso/agentruns/login response 200.data: object closed
+DELETE /api/v1/sso/agentruns/login response 200.details: any optional
+DELETE /api/v1/sso/agentruns/login response 200.msg: string
+DELETE /api/v1/sso/agentruns/login response 200.request_id: string
+DELETE /api/v1/sso/agentruns/login response 200: object closed
+DELETE /api/v1/sso/agentruns/login: operation
 DELETE /api/v1/workspaces/{workspace_id} param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 DELETE /api/v1/workspaces/{workspace_id} response 200: oneOf
 DELETE /api/v1/workspaces/{workspace_id} response 200<code=0>.code: enum 0
@@ -1403,6 +1412,76 @@ GET /api/v1/sessions/{session_id}/warnings response 200<code=40930>: shape 9d703
 GET /api/v1/sessions/{session_id}/warnings: operation
 GET /api/v1/sessions/{session_id}: operation
 GET /api/v1/sessions: operation
+GET /api/v1/sso/agentruns/login response 200.code: enum 0
+GET /api/v1/sso/agentruns/login response 200.data: anyOf
+GET /api/v1/sso/agentruns/login response 200.data<#0>.error_message: string optional
+GET /api/v1/sso/agentruns/login response 200.data<#0>.expires_at: string
+GET /api/v1/sso/agentruns/login response 200.data<#0>.expires_in: number
+GET /api/v1/sso/agentruns/login response 200.data<#0>.flow_id: string
+GET /api/v1/sso/agentruns/login response 200.data<#0>.interval: number
+GET /api/v1/sso/agentruns/login response 200.data<#0>.resolved_at: string optional
+GET /api/v1/sso/agentruns/login response 200.data<#0>.status: enum "authenticated"|"cancelled"|"denied"|"error"|"expired"|"pending"
+GET /api/v1/sso/agentruns/login response 200.data<#0>.user_code: string
+GET /api/v1/sso/agentruns/login response 200.data<#0>.verification_uri: string
+GET /api/v1/sso/agentruns/login response 200.data<#0>.verification_uri_complete: string
+GET /api/v1/sso/agentruns/login response 200.data<#0>: object closed
+GET /api/v1/sso/agentruns/login response 200.data<#1>: enum null nullable
+GET /api/v1/sso/agentruns/login response 200.details: any optional
+GET /api/v1/sso/agentruns/login response 200.msg: string
+GET /api/v1/sso/agentruns/login response 200.request_id: string
+GET /api/v1/sso/agentruns/login response 200: object closed
+GET /api/v1/sso/agentruns/login: operation
+GET /api/v1/sso/agentruns/status response 200.code: enum 0
+GET /api/v1/sso/agentruns/status response 200.data.client_id: string
+GET /api/v1/sso/agentruns/status response 200.data.oauth_host: string
+GET /api/v1/sso/agentruns/status response 200.data.signed_in: boolean
+GET /api/v1/sso/agentruns/status response 200.data.user_info.displayName: string minLength=1
+GET /api/v1/sso/agentruns/status response 200.data.user_info.email: string optional
+GET /api/v1/sso/agentruns/status response 200.data.user_info.isPlatformAdmin: boolean
+GET /api/v1/sso/agentruns/status response 200.data.user_info.name: string minLength=1
+GET /api/v1/sso/agentruns/status response 200.data.user_info.preferredUsername: string minLength=1
+GET /api/v1/sso/agentruns/status response 200.data.user_info.roles: array
+GET /api/v1/sso/agentruns/status response 200.data.user_info.roles[]: string
+GET /api/v1/sso/agentruns/status response 200.data.user_info.sub: string minLength=1
+GET /api/v1/sso/agentruns/status response 200.data.user_info.tenantCode: string
+GET /api/v1/sso/agentruns/status response 200.data.user_info.tenantId: string
+GET /api/v1/sso/agentruns/status response 200.data.user_info.tenantName: string
+GET /api/v1/sso/agentruns/status response 200.data.user_info.username: string minLength=1
+GET /api/v1/sso/agentruns/status response 200.data.user_info: object nullable closed
+GET /api/v1/sso/agentruns/status response 200.data: object closed
+GET /api/v1/sso/agentruns/status response 200.details: any optional
+GET /api/v1/sso/agentruns/status response 200.msg: string
+GET /api/v1/sso/agentruns/status response 200.request_id: string
+GET /api/v1/sso/agentruns/status response 200: object closed
+GET /api/v1/sso/agentruns/status: operation
+GET /api/v1/sso/agentruns/userinfo response 200.code: enum 0
+GET /api/v1/sso/agentruns/userinfo response 200.data: oneOf
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.kind: enum "ok"
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.displayName: string minLength=1
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.email: string optional
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.isPlatformAdmin: boolean
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.name: string minLength=1
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.preferredUsername: string minLength=1
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.roles: array
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.roles[]: string
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.sub: string minLength=1
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.tenantCode: string
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.tenantId: string
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.tenantName: string
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo.username: string minLength=1
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>.userInfo: object closed
+GET /api/v1/sso/agentruns/userinfo response 200.data<#0>: object closed
+GET /api/v1/sso/agentruns/userinfo response 200.data<#1>.kind: enum "unauthenticated"
+GET /api/v1/sso/agentruns/userinfo response 200.data<#1>.reason: string optional
+GET /api/v1/sso/agentruns/userinfo response 200.data<#1>: object closed
+GET /api/v1/sso/agentruns/userinfo response 200.data<#2>.kind: enum "error"
+GET /api/v1/sso/agentruns/userinfo response 200.data<#2>.message: string
+GET /api/v1/sso/agentruns/userinfo response 200.data<#2>: object closed
+GET /api/v1/sso/agentruns/userinfo response 200.details: any optional
+GET /api/v1/sso/agentruns/userinfo response 200.msg: string
+GET /api/v1/sso/agentruns/userinfo response 200.request_id: string
+GET /api/v1/sso/agentruns/userinfo response 200: object closed
+GET /api/v1/sso/agentruns/userinfo: operation
 GET /api/v1/tools param query:session_id: string minLength=1 optional
 GET /api/v1/tools response 200.code: enum 0
 GET /api/v1/tools response 200.data.tools: array
@@ -3761,6 +3840,33 @@ POST /api/v1/shutdown response 200.msg: string
 POST /api/v1/shutdown response 200.request_id: string
 POST /api/v1/shutdown response 200: object closed
 POST /api/v1/shutdown: operation
+POST /api/v1/sso/agentruns/login response 200: oneOf
+POST /api/v1/sso/agentruns/login response 200<code=0>.code: enum 0
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.error_message: string optional
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.expires_at: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.expires_in: number
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.flow_id: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.interval: number
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.resolved_at: string optional
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.status: enum "authenticated"|"cancelled"|"denied"|"error"|"expired"|"pending"
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.user_code: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.verification_uri: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.data.verification_uri_complete: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.data: object closed
+POST /api/v1/sso/agentruns/login response 200<code=0>.details: any optional
+POST /api/v1/sso/agentruns/login response 200<code=0>.msg: string
+POST /api/v1/sso/agentruns/login response 200<code=0>.request_id: string
+POST /api/v1/sso/agentruns/login response 200<code=0>: object closed
+POST /api/v1/sso/agentruns/login response 200<code=50001>: shape c8fef53e
+POST /api/v1/sso/agentruns/login: operation
+POST /api/v1/sso/agentruns/logout response 200.code: enum 0
+POST /api/v1/sso/agentruns/logout response 200.data.logged_out: enum true
+POST /api/v1/sso/agentruns/logout response 200.data: object closed
+POST /api/v1/sso/agentruns/logout response 200.details: any optional
+POST /api/v1/sso/agentruns/logout response 200.msg: string
+POST /api/v1/sso/agentruns/logout response 200.request_id: string
+POST /api/v1/sso/agentruns/logout response 200: object closed
+POST /api/v1/sso/agentruns/logout: operation
 POST /api/v1/ui-preferences{action} param path:action: string minLength=1
 POST /api/v1/ui-preferences{action} request.client_id: string minLength=1 maxLength=128 optional
 POST /api/v1/ui-preferences{action} request.values: object

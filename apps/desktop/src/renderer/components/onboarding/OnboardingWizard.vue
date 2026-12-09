@@ -13,18 +13,17 @@ const { t, locale } = useI18n();
 
 const props = defineProps<{
   signedIn: boolean;
+  agentRunsSignedIn?: boolean;
   onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
+  onPollOAuthLogin: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
   onCancelOAuthLogin: () => Promise<void>;
   onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
+  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
+  onCancelAgentRunsLogin?: () => Promise<void>;
 }>();
 
-const emit = defineEmits<{ complete: []; loginSuccess: []; addProvider: [] }>();
+const emit = defineEmits<{ complete: []; loginSuccess: []; agentRunsLoginSuccess: []; addProvider: [] }>();
 
 const STEPS = ['preferences', 'login'] as const;
 type WizardStep = (typeof STEPS)[number];
@@ -114,6 +113,12 @@ function onLoginSuccess(): void {
   reportOutcome('completed');
   emit('loginSuccess');
 }
+
+function onAgentRunsLoginSuccess(): void {
+  reportStepExit();
+  reportOutcome('completed');
+  emit('agentRunsLoginSuccess');
+}
 </script>
 
 <template>
@@ -181,11 +186,16 @@ function onLoginSuccess(): void {
         <div class="wiz-step-fill">
           <OnboardingLoginStep
             :signed-in="props.signedIn"
+            :agent-runs-signed-in="props.agentRunsSignedIn"
             :on-start-o-auth-login="props.onStartOAuthLogin"
             :on-poll-o-auth-login="props.onPollOAuthLogin"
             :on-cancel-o-auth-login="props.onCancelOAuthLogin"
             :on-get-o-auth-region="props.onGetOAuthRegion"
+            :on-start-agent-runs-login="props.onStartAgentRunsLogin"
+            :on-poll-agent-runs-login="props.onPollAgentRunsLogin"
+            :on-cancel-agent-runs-login="props.onCancelAgentRunsLogin"
             @success="onLoginSuccess"
+            @agent-runs-success="onAgentRunsLoginSuccess"
             @add-provider="onAddProvider"
           />
         </div>

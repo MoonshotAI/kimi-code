@@ -372,6 +372,8 @@ export default {
   runtimeEnvironmentOauthHost: 'OAuth Host',
   runtimeEnvironmentBaseUrl: 'API Base URL',
   runtimeEnvironmentRelayUrl: 'Remote Control Relay URL',
+  runtimeEnvironmentAgentRunsOauthHost: 'AgentRuns OAuth Host',
+  runtimeEnvironmentAgentRunsClientId: 'AgentRuns Client ID',
   runtimeEnvironmentSave: '保存并重启',
   runtimeEnvironmentReset: '一键重置',
   runtimeEnvironmentInvalidHome: '输入以根目录或盘符开头的路径',

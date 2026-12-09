@@ -71,6 +71,11 @@ import type {
   ManagedWorkspacesResult,
   ManagedWorkspaceSwitchResult,
   ManagedWorkspaceTarget,
+  AgentRunsSsoStatus,
+  AgentRunsSsoUserInfoResult,
+  AgentRunsUserInfo,
+  OAuthLoginPollResult,
+  OAuthLoginPollStatus,
   OAuthLoginStartResult,
   OAuthRegion,
   PromptSubmission,
@@ -2120,6 +2125,77 @@ export class DaemonKimiWebApi implements KimiWebApi {
       '/oauth/logout',
       options?.reason === 'revoked' ? { reason: 'revoked' } : {},
     );
+    return { loggedOut: data.logged_out };
+  }
+
+  async startAgentRunsSsoLogin(): Promise<OAuthLoginStartResult> {
+    const data = await this.http.post<{
+      flow_id: string;
+      status: OAuthLoginPollStatus;
+      verification_uri: string;
+      verification_uri_complete: string;
+      user_code: string;
+      expires_in: number;
+      interval: number;
+      expires_at: string;
+    }>('/sso/agentruns/login', {});
+    if (data.status === 'authenticated') {
+      return { flowId: data.flow_id, provider: 'agentruns-sso', status: 'authenticated' };
+    }
+    return {
+      flowId: data.flow_id,
+      provider: 'agentruns-sso',
+      status: 'pending',
+      verificationUri: data.verification_uri,
+      verificationUriComplete: data.verification_uri_complete,
+      userCode: data.user_code,
+      expiresIn: data.expires_in,
+      interval: data.interval,
+      expiresAt: data.expires_at,
+    };
+  }
+
+  async pollAgentRunsSsoLogin(): Promise<OAuthLoginPollResult | null> {
+    const data = await this.http.get<{
+      flow_id: string;
+      status: OAuthLoginPollStatus;
+      resolved_at?: string;
+      error_message?: string;
+    } | null>('/sso/agentruns/login');
+    if (!data) return null;
+    return {
+      flowId: data.flow_id,
+      status: data.status,
+      resolvedAt: data.resolved_at,
+      errorMessage: data.error_message,
+    };
+  }
+
+  async cancelAgentRunsSsoLogin(): Promise<{ cancelled: boolean; status: string }> {
+    return this.http.delete<{ cancelled: boolean; status: string }>('/sso/agentruns/login');
+  }
+
+  async getAgentRunsSsoStatus(): Promise<AgentRunsSsoStatus> {
+    const data = await this.http.get<{
+      signed_in: boolean;
+      oauth_host: string;
+      client_id: string;
+      user_info: AgentRunsUserInfo | null;
+    }>('/sso/agentruns/status');
+    return {
+      signedIn: data.signed_in,
+      oauthHost: data.oauth_host,
+      clientId: data.client_id,
+      userInfo: data.user_info,
+    };
+  }
+
+  async getAgentRunsSsoUserInfo(): Promise<AgentRunsSsoUserInfoResult> {
+    return this.http.get<AgentRunsSsoUserInfoResult>('/sso/agentruns/userinfo');
+  }
+
+  async logoutAgentRunsSso(): Promise<{ loggedOut: boolean }> {
+    const data = await this.http.post<{ logged_out: boolean }>('/sso/agentruns/logout', {});
     return { loggedOut: data.logged_out };
   }
 

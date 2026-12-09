@@ -1534,6 +1534,12 @@ export interface KimiWebApi {
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
+  startAgentRunsSsoLogin(): Promise<OAuthLoginStartResult>;
+  pollAgentRunsSsoLogin(): Promise<OAuthLoginPollResult | null>;
+  cancelAgentRunsSsoLogin(): Promise<{ cancelled: boolean; status: string }>;
+  getAgentRunsSsoStatus(): Promise<AgentRunsSsoStatus>;
+  getAgentRunsSsoUserInfo(): Promise<AgentRunsSsoUserInfoResult>;
+  logoutAgentRunsSso(): Promise<{ loggedOut: boolean }>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
   patchUiPreferences(
@@ -1558,6 +1564,41 @@ export interface KimiWebApi {
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';
+
+export type OAuthLoginPollStatus = 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled' | 'error';
+
+export interface OAuthLoginPollResult {
+  flowId: string;
+  status: OAuthLoginPollStatus;
+  resolvedAt?: string;
+  errorMessage?: string;
+}
+
+export interface AgentRunsUserInfo {
+  readonly sub: string;
+  readonly preferredUsername: string;
+  readonly username: string;
+  readonly name: string;
+  readonly displayName: string;
+  readonly email?: string;
+  readonly isPlatformAdmin: boolean;
+  readonly tenantId: string;
+  readonly tenantCode: string;
+  readonly tenantName: string;
+  readonly roles: readonly string[];
+}
+
+export interface AgentRunsSsoStatus {
+  readonly signedIn: boolean;
+  readonly oauthHost: string;
+  readonly clientId: string;
+  readonly userInfo: AgentRunsUserInfo | null;
+}
+
+export type AgentRunsSsoUserInfoResult =
+  | { readonly kind: 'ok'; readonly userInfo: AgentRunsUserInfo }
+  | { readonly kind: 'unauthenticated'; readonly reason?: string }
+  | { readonly kind: 'error'; readonly message: string };
 
 export type OAuthLoginStartResult =
   | {

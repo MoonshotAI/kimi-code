@@ -4,7 +4,7 @@ import { getCurrentScope, onScopeDispose, ref } from 'vue';
 import { track } from '../contracts';
 import type { OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
 import type { OAuthAuthWakeDriver } from '../lib/oauthAuthWake';
-import type { OAuthRegion } from '@moonshot-ai/app-core/api';
+import type { OAuthLoginPollResult, OAuthRegion } from '@moonshot-ai/app-core/api';
 
 export type { OAuthRegion };
 
@@ -31,12 +31,7 @@ export interface OAuthLoginStartError {
 
 export interface OAuthLoginFlowCallbacks {
   onStartOAuthLogin: (region?: OAuthRegion) => Promise<OAuthLoginStartResult | OAuthLoginStartError | null>;
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
+  onPollOAuthLogin: () => Promise<OAuthLoginPollResult | null>;
   onCancelOAuthLogin: () => Promise<void>;
 }
 
@@ -159,6 +154,19 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
           method: 'oauth',
           duration_ms: Date.now() - flowStartedAt,
           error_class: result.status === 'cancelled' ? 'cancelled' : 'expired',
+        });
+      } else if (result.status === 'error') {
+        stopTimers();
+        dropAuthWake();
+        errorMessage.value = result.errorMessage ?? null;
+        step.value = 'error';
+        options.autoOpen?.settle(false);
+        track('oauth_login_step', {
+          stage: 'error',
+          ok: false,
+          method: 'oauth',
+          duration_ms: Date.now() - flowStartedAt,
+          error_class: 'flow_error',
         });
       } else {
         scheduleNextPoll(intervalSec);

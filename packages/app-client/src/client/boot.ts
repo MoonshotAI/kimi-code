@@ -5,6 +5,7 @@ import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
+import { agentRunsSsoStore } from '../stores/agentrunsSso';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
@@ -189,6 +190,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       void deps.modelProvider.loadProviders();
       void modelSwitchConfirmStore().refresh({ signal: run.signal });
       void effortSwitchStore().refresh({ signal: run.signal });
+      void agentRunsSsoStore().refreshStatus();
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),

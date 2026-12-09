@@ -21,27 +21,46 @@ const isMobile = useIsMobile();
 
 const props = defineProps<{
   signedIn: boolean;
+  agentRunsSignedIn?: boolean;
   onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
+  onPollOAuthLogin: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
   onCancelOAuthLogin: () => Promise<void>;
   onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
+  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
+  onCancelAgentRunsLogin?: () => Promise<void>;
 }>();
 
-const emit = defineEmits<{ success: []; addProvider: [] }>();
+const emit = defineEmits<{ success: []; agentRunsSuccess: []; addProvider: [] }>();
 
 const phase = ref<'choice' | 'flow'>('choice');
+const activeProvider = ref<'kimi' | 'agentruns'>('kimi');
 
 const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow } = useOAuthLoginFlow({
-  onStartOAuthLogin: props.onStartOAuthLogin,
-  onPollOAuthLogin: props.onPollOAuthLogin,
-  onCancelOAuthLogin: props.onCancelOAuthLogin,
-  onSuccess: () => emit('success'),
-  autoOpen: desktopLoginBridge ? createDesktopOAuthAutoOpen(withDesktopLoginSource) : createWebOAuthAutoOpen(),
+  onStartOAuthLogin: (region) =>
+    activeProvider.value === 'agentruns' && props.onStartAgentRunsLogin
+      ? props.onStartAgentRunsLogin()
+      : props.onStartOAuthLogin(region),
+  onPollOAuthLogin: () =>
+    activeProvider.value === 'agentruns' && props.onPollAgentRunsLogin
+      ? props.onPollAgentRunsLogin()
+      : props.onPollOAuthLogin(),
+  onCancelOAuthLogin: () =>
+    activeProvider.value === 'agentruns' && props.onCancelAgentRunsLogin
+      ? props.onCancelAgentRunsLogin()
+      : props.onCancelOAuthLogin(),
+  onSuccess: () => {
+    if (activeProvider.value === 'agentruns') {
+      emit('agentRunsSuccess');
+    } else {
+      emit('success');
+    }
+  },
+  autoOpen: desktopLoginBridge
+    ? createDesktopOAuthAutoOpen((url) =>
+        activeProvider.value === 'agentruns' ? url : withDesktopLoginSource(url),
+      )
+    : createWebOAuthAutoOpen(),
   authWake: desktopLoginBridge ? createDesktopAuthWake() : createWebAuthWake(),
 });
 
@@ -67,15 +86,22 @@ onMounted(() => {
 
 const verificationUriComplete = computed(() =>
   flow.value
-    ? desktopLoginBridge
+    ? desktopLoginBridge && activeProvider.value !== 'agentruns'
       ? withDesktopLoginSource(flow.value.verificationUriComplete)
       : flow.value.verificationUriComplete
     : '',
 );
 
 function startLogin(region?: OAuthRegion): void {
+  activeProvider.value = 'kimi';
   phase.value = 'flow';
   void startFlow(region);
+}
+
+function startAgentRunsLogin(): void {
+  activeProvider.value = 'agentruns';
+  phase.value = 'flow';
+  void startFlow();
 }
 
 function backToChoice(): void {
@@ -122,6 +148,15 @@ function formatSeconds(s: number): string {
       <template #leading><BrandLogo :size="40" /></template>
       {{ t(card.titleKey) }}
       <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
+    </ActionCard>
+    <ActionCard
+      v-if="props.onStartAgentRunsLogin && !props.agentRunsSignedIn"
+      key="agentruns-sso"
+      @select="startAgentRunsLogin()"
+    >
+      <template #leading><span class="ls-card-icon"><Icon name="user" size="lg" /></span></template>
+      {{ t('login.agentRunsTitle') }}
+      <template #hint>{{ t('login.agentRunsHint') }}</template>
     </ActionCard>
     <!-- Third-party entry: lands on Settings → Providers (the parent completes
          onboarding first, same as skipping the login step). Parked on mobile

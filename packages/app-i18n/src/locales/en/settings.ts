@@ -372,6 +372,8 @@ export default {
   runtimeEnvironmentOauthHost: 'OAuth host',
   runtimeEnvironmentBaseUrl: 'API base URL',
   runtimeEnvironmentRelayUrl: 'Remote Control relay URL',
+  runtimeEnvironmentAgentRunsOauthHost: 'AgentRuns OAuth host',
+  runtimeEnvironmentAgentRunsClientId: 'AgentRuns client ID',
   runtimeEnvironmentSave: 'Save & restart',
   runtimeEnvironmentReset: 'Reset',
   runtimeEnvironmentInvalidHome: 'Enter a valid absolute path',

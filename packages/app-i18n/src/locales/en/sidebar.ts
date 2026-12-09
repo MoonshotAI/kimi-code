@@ -1,5 +1,8 @@
 export default {
   sessionsHeader: 'sessions',
+  agentRunsAccount: 'AgentRuns account',
+  agentRunsSignIn: 'Sign in with AgentRuns',
+  agentRunsSignOut: 'Sign out of AgentRuns',
   workspaces: 'Projects',
   viewSwitcher: 'List options',
   viewGroup: 'View',
