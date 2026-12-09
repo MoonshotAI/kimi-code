@@ -56,7 +56,7 @@ const emit = defineEmits<{
 const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
-const { showDebugContext } = useDebugContextOverlay();
+const { debugModeEnabled } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live && !props.parked);
 const visibleItems = computed(() => props.items.filter(block => block.kind !== 'text' || block.text));
@@ -218,7 +218,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
           </template>
           <ContextCueRow v-else-if="blk.kind === 'context'" :cue="blk.cue" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
-          <template v-if="showDebugContext && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
+          <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
     </div>

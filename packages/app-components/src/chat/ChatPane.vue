@@ -51,6 +51,7 @@ import {
   DebugContextEnsureDetailKey,
   useActivityRunFolding,
   useConfirmDialog,
+  useDebugContextOverlay,
   useInlineDebugContext,
   useIsMobile,
   useTurnFolding,
@@ -193,6 +194,7 @@ const {
   historyTruncated: () => props.hasMoreMessages,
 });
 provide(DebugContextEnsureDetailKey, ensureItemDetailById);
+const { debugModeEnabled } = useDebugContextOverlay();
 
 const worktreeAnchorTurnId = computed<string | null>(() => {
   if (props.worktree === null || props.hasMoreMessages) return null;
@@ -1733,7 +1735,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           </template>
           <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
-          <template v-if="showDebugContext && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
+          <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
           v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"

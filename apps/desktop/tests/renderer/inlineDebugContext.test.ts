@@ -756,4 +756,48 @@ describe('ChatPane inline debug context', () => {
     expect(pane.textContent).not.toContain('old-skill');
     expect(getSessionContextItem.mock.calls[0]?.[1]).toBe('message-3-part-0');
   });
+
+  it('keeps per-step request metrics while hidden context is toggled off, until debug mode is turned off', async () => {
+    const pane = mountPane(() =>
+      h(ChatPane, {
+        sessionId: 's_metrics',
+        turns: [
+          { id: 'u1', role: 'user', no: 1, text: 'Hello world', promptIds: ['p_1'] },
+          {
+            id: 'a1',
+            role: 'assistant',
+            no: 2,
+            text: 'Listed files.',
+            blocks: [
+              {
+                kind: 'text',
+                text: 'Listed files.',
+                final: true,
+                debug: [
+                  {
+                    finish_reason: 'stop',
+                    usage: { input_other: 1200, output: 300, input_cache_read: 800, input_cache_creation: 0 },
+                    timing: { first_token_ms: 420, stream_ms: 3000 },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        windowHistory: false,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(pane.querySelector('[data-debug-prelude]')).not.toBeNull();
+      expect(pane.querySelector('.request-debug')?.textContent ?? '').toContain('TTFT 420ms');
+    });
+
+    useDebugContextOverlay().setDebugContextVisible(false);
+    await vi.waitFor(() => expect(pane.querySelector('[data-debug-prelude]')).toBeNull());
+    expect(pane.querySelectorAll('.debug-cue-row').length).toBe(0);
+    expect(pane.querySelector('.request-debug')?.textContent ?? '').toContain('TTFT 420ms');
+
+    setDebugModeEnabled(false);
+    await vi.waitFor(() => expect(pane.querySelector('.request-debug')).toBeNull());
+  });
 });
