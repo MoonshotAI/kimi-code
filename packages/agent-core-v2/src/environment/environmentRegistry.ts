@@ -12,14 +12,14 @@ export class EnvironmentError extends Error {
 }
 
 export interface EnvironmentResource {
-  dispose(): void | Promise<void>;
+  dispose(...args: never[]): void | Promise<void>;
   forceKillSync?(): void;
   wait?(): Promise<unknown>;
 }
 
 interface TrackedResource {
   readonly sessionId: string | undefined;
-  readonly dispose: () => void | Promise<void>;
+  readonly dispose: (...args: unknown[]) => void | Promise<void>;
 }
 
 interface Entry {
@@ -146,18 +146,18 @@ export class EnvironmentRegistry {
       environment: entry.environment,
       track: <T extends EnvironmentResource>(resource: T, sessionId?: string): T => {
         if (!active || entry.closed) throw new EnvironmentError('environment.unavailable', `environment ${binding.environmentId} is unavailable`);
-        const originalDispose = resource.dispose.bind(resource);
+        const originalDispose = resource.dispose.bind(resource) as (...args: unknown[]) => void | Promise<void>;
         const forceKillSync = resource.forceKillSync?.bind(resource);
         const exited = forceKillSync === undefined ? undefined : resource.wait?.();
         let disposed = false;
         const record: TrackedResource = {
           sessionId,
-          dispose: () => {
+          dispose: (...args: unknown[]) => {
             if (disposed) return;
             disposed = true;
             entry.resources.delete(record);
             if (exited === undefined) this.forgetKillable(record);
-            return originalDispose();
+            return originalDispose(...args);
           },
         };
         entry.resources.add(record);

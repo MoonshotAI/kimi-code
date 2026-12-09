@@ -1,3 +1,5 @@
+import { statSync, watch, type FSWatcher } from 'node:fs';
+import { stat, truncate } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 import type { ToolOutputFile } from '@moonshot-ai/core/tool/types';
 
@@ -42,6 +44,10 @@ import {
 } from './bash';
 
 const MS_PER_SECOND = 1000;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const OUTPUT_BUDGET_POLL_MS = 10;
+const OUTPUT_LIMIT_FORCE_KILL_GRACE_MS = 250;
+const FILE_DRAIN_POLL_MS = 20;
 
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
@@ -253,18 +259,37 @@ export class BashTool implements IBashTool {
       lease.environment.process?.supportsOutputFile === true;
     let outputTarget: ToolOutputFile | undefined;
     let unsubscribeOutput: (() => void) | undefined;
+    let budgetMonitor: OutputFileBudgetMonitor | undefined;
+    let outputLimitForceHandle: ReturnType<typeof setTimeout> | undefined;
     let spawnedProc: IHostProcess | undefined;
     let outputLimitTripped = false;
     let outputBytes = 0;
     let stopReason: string | undefined;
+    const killForOutputLimit = (target: IHostProcess): void => {
+      void target.kill('SIGTERM').catch(() => {});
+      if (outputLimitForceHandle !== undefined) return;
+      outputLimitForceHandle = setTimeout(() => {
+        outputLimitForceHandle = undefined;
+        if (target.exitCode === null) {
+          void target.kill('SIGKILL').catch(() => {});
+        }
+      }, OUTPUT_LIMIT_FORCE_KILL_GRACE_MS);
+      outputLimitForceHandle.unref?.();
+    };
+    const tripOutputLimit = (): void => {
+      if (outputLimitTripped) return;
+      outputLimitTripped = true;
+      stopReason = outputLimitReason();
+      unsubscribeOutput?.();
+      unsubscribeOutput = undefined;
+      if (spawnedProc !== undefined) killForOutputLimit(spawnedProc);
+    };
     const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
       outputBytes += Buffer.byteLength(text);
-      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
-        outputLimitTripped = true;
-        stopReason = outputLimitReason();
-        void spawnedProc?.kill('SIGTERM').catch(() => {});
+      if (!outputLimitTripped && outputBytes > MAX_OUTPUT_BYTES) {
+        tripOutputLimit();
       }
-      builder.write(text);
+      if (!outputLimitTripped) builder.write(text);
     };
     let proc: IHostProcess;
     try {
@@ -274,6 +299,7 @@ export class BashTool implements IBashTool {
           if (chunk.length === 0) return;
           onProcessOutput('stdout', chunk);
         });
+        budgetMonitor = monitorOutputFileBudget(outputTarget.path, MAX_OUTPUT_BYTES, tripOutputLimit);
       }
       proc = lease.track(
         await this.spawn(lease.environment.process!, view, args.cwd, command, outputTarget?.path),
@@ -283,9 +309,15 @@ export class BashTool implements IBashTool {
       if (proc.outputFile === undefined) {
         unsubscribeOutput?.();
         unsubscribeOutput = undefined;
+        budgetMonitor?.dispose();
+        budgetMonitor = undefined;
+      } else if (outputLimitTripped) {
+        killForOutputLimit(proc);
       }
     } catch (error) {
       unsubscribeOutput?.();
+      budgetMonitor?.dispose();
+      if (outputLimitForceHandle !== undefined) clearTimeout(outputLimitForceHandle);
       lease.dispose();
       return {
         isError: true,
@@ -415,17 +447,43 @@ export class BashTool implements IBashTool {
               await flush?.();
             },
             isTimedOut: () => timedOut,
+            isOutputLimitTripped: () => outputLimitTripped,
+            checkOutputBudget: () => {
+              budgetMonitor?.checkNow();
+              return outputLimitTripped;
+            },
           },
         );
-        status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
+        status = timedOut
+          ? 'timed_out'
+          : outputLimitTripped
+            ? 'failed'
+            : outcome.exitCode === 0
+              ? 'completed'
+              : 'failed';
       } catch (error) {
-        status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
+        status = timedOut
+          ? 'timed_out'
+          : outputLimitTripped
+            ? 'failed'
+            : signal.aborted
+              ? 'killed'
+              : 'failed';
         if (!signal.aborted && stopReason === undefined && !(error instanceof ProcessExitError)) {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
         unsubscribeOutput?.();
         unsubscribeOutput = undefined;
+        budgetMonitor?.dispose();
+        budgetMonitor = undefined;
+        if (outputLimitForceHandle !== undefined) {
+          clearTimeout(outputLimitForceHandle);
+          outputLimitForceHandle = undefined;
+        }
+        if (outputLimitTripped && outputTarget !== undefined) {
+          await truncateOutputFile(outputTarget.path, MAX_OUTPUT_BYTES);
+        }
         lease.dispose();
       }
       setFields(status, proc.exitCode);
@@ -646,6 +704,109 @@ type ProcessOutputKind = 'stdout' | 'stderr';
 
 const STREAM_DRAIN_GRACE_MS = 250;
 
+interface OutputFileBudgetMonitor {
+  checkNow(): void;
+  dispose(): void;
+}
+
+function monitorOutputFileBudget(
+  outputFile: string,
+  maxBytes: number,
+  onExceeded: () => void,
+): OutputFileBudgetMonitor {
+  let active = true;
+  let watcher: FSWatcher | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+
+  const dispose = (): void => {
+    if (!active) return;
+    active = false;
+    const currentWatcher = watcher;
+    watcher = undefined;
+    try {
+      currentWatcher?.close();
+    } catch {
+    }
+    if (timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+
+  const checkNow = (): void => {
+    if (!active) return;
+    try {
+      if (statSync(outputFile).size > maxBytes) {
+        dispose();
+        onExceeded();
+      }
+    } catch {
+    }
+  };
+
+  try {
+    watcher = watch(outputFile, checkNow);
+    watcher.on('error', () => {
+      const currentWatcher = watcher;
+      watcher = undefined;
+      try {
+        currentWatcher?.close();
+      } catch {
+      }
+    });
+    watcher.unref?.();
+  } catch {
+  }
+
+  timer = setInterval(checkNow, OUTPUT_BUDGET_POLL_MS);
+  timer.unref?.();
+  checkNow();
+
+  return { checkNow, dispose };
+}
+
+async function truncateOutputFile(path: string, maxBytes: number): Promise<void> {
+  try {
+    const info = await stat(path);
+    if (info.size > maxBytes) await truncate(path, maxBytes);
+  } catch {
+  }
+}
+
+async function waitForDelayOrAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (delayMs <= 0 || signal.aborted) return;
+  await new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, delayMs);
+    timer.unref?.();
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
+async function waitForOutputFileDrain(
+  proc: IHostProcess,
+  flushOutput: () => Promise<void>,
+  signal: AbortSignal,
+  shouldStop: () => boolean,
+): Promise<void> {
+  await flushOutput().catch(() => {});
+  if (signal.aborted || shouldStop() || proc.isProcessGroupAlive?.() !== true) {
+    return;
+  }
+  const deadline = Date.now() + STREAM_DRAIN_GRACE_MS;
+  while (!signal.aborted && !shouldStop()) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    await waitForDelayOrAbort(Math.min(FILE_DRAIN_POLL_MS, remainingMs), signal);
+    await flushOutput().catch(() => {});
+    if (!proc.isProcessGroupAlive()) break;
+  }
+}
+
 async function executeProcess(
   proc: IHostProcess,
   signal: AbortSignal,
@@ -654,6 +815,8 @@ async function executeProcess(
   options: {
     readonly flushOutput: () => Promise<void>;
     readonly isTimedOut: () => boolean;
+    readonly isOutputLimitTripped: () => boolean;
+    readonly checkOutputBudget: () => boolean;
   },
 ): Promise<{ readonly exitCode: number | null }> {
   const requestStop = (): void => {
@@ -665,13 +828,24 @@ async function executeProcess(
   if (proc.outputFile !== undefined) {
     try {
       const exitCode = await proc.wait();
-      await options.flushOutput().catch(() => {});
+      const shouldStopDrain = (): boolean => options.isTimedOut() || options.checkOutputBudget();
+      if (!signal.aborted && !shouldStopDrain()) {
+        await waitForOutputFileDrain(proc, options.flushOutput, signal, shouldStopDrain);
+      } else if (!options.isOutputLimitTripped()) {
+        await options.flushOutput().catch(() => {});
+      }
+      options.checkOutputBudget();
       signal.removeEventListener('abort', requestStop);
       if (signal.aborted) throw signal.reason;
       if (exitCode !== 0) throw new ProcessExitError(exitCode);
       return { exitCode };
     } catch (error) {
-      await options.flushOutput().catch(() => {});
+      if (!(error instanceof ProcessExitError)) {
+        options.checkOutputBudget();
+        if (!options.isOutputLimitTripped()) {
+          await options.flushOutput().catch(() => {});
+        }
+      }
       signal.removeEventListener('abort', requestStop);
       throw error;
     } finally {

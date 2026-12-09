@@ -364,4 +364,18 @@ describe('EnvironmentRegistry', () => {
     expect(survivor).toHaveBeenCalledOnce();
     lease.dispose();
   });
+
+  it('forwards disposal options through the lease tracking proxy and disposes once', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const dispose = vi.fn((_options?: { readonly keepOpenOutputStreams?: boolean }) => {});
+    const tracked = lease.track({ dispose });
+
+    tracked.dispose({ keepOpenOutputStreams: true });
+    tracked.dispose({ keepOpenOutputStreams: false });
+
+    expect(dispose).toHaveBeenCalledTimes(1);
+    expect(dispose).toHaveBeenCalledWith({ keepOpenOutputStreams: true });
+    lease.dispose();
+  });
 });

@@ -320,4 +320,48 @@ describe('As an output consumer, I want explicit persistence failures and safe f
     await output.flush();
     expect(events).toHaveLength(countAfterClose);
   });
+
+  it('preserves multibyte UTF-8 boundaries across 64KiB chunks during final drain on close', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'utf8-final-drain.log');
+    const output = new FileBody(path).open();
+    const events: Array<{ readonly offset: number; readonly text: string }> = [];
+    const unsubscribe = output.onAppend?.((text, offset) => {
+      events.push({ offset, text });
+    });
+
+    await output.prepareFile?.();
+    const payload = '你'.repeat(30_000);
+    await appendFile(path, payload);
+    await output.close();
+    unsubscribe?.();
+
+    expect(events.length).toBeGreaterThanOrEqual(2);
+    const combined = events.map((event) => event.text).join('');
+    expect(combined).toBe(payload);
+    expect(combined).not.toContain('\uFFFD');
+    let expectedOffset = 0;
+    for (const event of events) {
+      expect(event.offset).toBe(expectedOffset);
+      expectedOffset += Buffer.byteLength(event.text, 'utf8');
+    }
+    expect(expectedOffset).toBe(Buffer.byteLength(payload, 'utf8'));
+
+    const truncatedPath = join(directory, 'utf8-final-truncated.log');
+    const truncatedOutput = new FileBody(truncatedPath).open();
+    const truncatedEvents: Array<{ readonly offset: number; readonly text: string }> = [];
+    const unsubscribeTruncated = truncatedOutput.onAppend?.((text, offset) => {
+      truncatedEvents.push({ offset, text });
+    });
+
+    await truncatedOutput.prepareFile?.();
+    const trailingIncomplete = Buffer.from('你', 'utf8').subarray(0, 2);
+    await appendFile(truncatedPath, Buffer.concat([Buffer.from(payload, 'utf8'), trailingIncomplete]));
+    await truncatedOutput.close();
+    unsubscribeTruncated?.();
+
+    expect(truncatedEvents.length).toBeGreaterThanOrEqual(2);
+    expect(truncatedEvents[0]!.text).not.toContain('\uFFFD');
+    expect(truncatedEvents.map((event) => event.text).join('')).toBe(`${payload}\uFFFD`);
+  });
 });

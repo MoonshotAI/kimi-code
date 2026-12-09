@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,10 +9,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IConfigService } from '#/app/config/config';
+import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 import {
@@ -21,12 +23,12 @@ import {
   type ToolExecutionResponse,
   type ToolResult,
 } from '#/tool/executor';
-import { stubAgentEnvironment } from '../../../../environment/stubs';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
 import { createAgentTaskPersistence, createTaskChannel } from '../../../../agent/task/stubs';
 import { executeTool } from '../../../../tools/fixtures/execute-tool';
 
 const tempDirs: string[] = [];
+const registries: EnvironmentRegistry[] = [];
 
 async function makeTempDir(prefix: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
@@ -45,6 +47,11 @@ async function writeScript(dir: string, name: string, source: string): Promise<s
 }
 
 afterEach(async () => {
+  await Promise.all(
+    registries.splice(0).map(async (registry) => {
+      await registry.dispose();
+    }),
+  );
   await Promise.all(
     tempDirs.splice(0).map(async (dir) => {
       await rm(dir, { recursive: true, force: true });
@@ -82,7 +89,19 @@ function createHarness(
     ),
     { host, process: processService },
   );
-  const environment = stubAgentEnvironment(backend, { workDir });
+  const registry = new EnvironmentRegistry();
+  registries.push(registry);
+  registry.register(backend);
+  const binding = { environmentId: LOCAL_ENVIRONMENT_ID } as const;
+  const environment: IAgentEnvironmentService = {
+    _serviceBrand: undefined,
+    onDidChange: () => ({ dispose: () => {} }),
+    isAvailable: () => true,
+    inspect: () => registry.inspect(binding),
+    acquire: (required) => registry.acquire(binding, required),
+    acquireWhenReady: (required) => registry.acquireWhenReady(binding, required),
+    workspaceRoots: () => ({ workDir, additionalDirs: [] }),
+  };
   const ctx = makeSessionContext({
     sessionId: 'sess-sigpipe',
     workspaceId: 'ws-sigpipe',
@@ -254,35 +273,136 @@ const timer = setInterval(() => {
     unobserve();
   });
 
-  it('enforces the 16MiB output limit on local run_in_background direct-fd tasks', async () => {
+  it('enforces the 16MiB output limit independently of tail delivery for fast burst and continuous producers', async () => {
     const workDir = await makeTempDir('kimi-bash-bg-limit-work-');
     const sessionDir = await makeTempDir('kimi-bash-bg-limit-session-');
-    const { runBash } = createHarness(workDir, sessionDir);
+    const { persistence, runBash } = createHarness(workDir, sessionDir);
 
-    const scriptPath = await writeScript(
+    const burstScriptPath = await writeScript(
       workDir,
-      'bg-limit.cjs',
+      'bg-limit-burst.cjs',
       `const chunk = 'a'.repeat(1024 * 1024);
-for (let i = 0; i < 18; i += 1) process.stdout.write(chunk);
-setInterval(() => {}, 1000);
+for (let i = 0; i < 128; i += 1) process.stdout.write(chunk);
 `,
     );
 
-    const handler = runBash('call_bg_limit', {
-      command: `${shellQuote(process.execPath)} ${shellQuote(scriptPath)}`,
+    const burstHandler = runBash('call_bg_limit_burst', {
+      command: `${shellQuote(process.execPath)} ${shellQuote(burstScriptPath)}`,
       run_in_background: true,
-      description: 'noisy background job',
+      description: 'fast burst background job',
     });
-    const response = await handler;
-    expect(isToolDetachAck(response)).toBe(true);
+    const burstAck = await burstHandler;
+    expect(isToolDetachAck(burstAck)).toBe(true);
 
-    const finalResult = await handler.wait();
-    expect(finalResult.outcome.type).toBe('failed');
-    const text = finalResult.content
+    const burstResult = await burstHandler.wait();
+    expect(burstResult.outcome.type).toBe('failed');
+    const burstText = burstResult.content
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('\n');
-    expect(text).toContain('Output limit exceeded');
+    expect(burstText).toContain('Output limit exceeded');
+    const burstStats = await stat(persistence.taskOutputFile(burstHandler.taskId));
+    expect(burstStats.size).toBeLessThanOrEqual(16 * 1024 * 1024);
+
+    const continuousScriptPath = await writeScript(
+      workDir,
+      'bg-limit-continuous.cjs',
+      `const chunk = 'b'.repeat(1024 * 1024);
+for (let i = 0; i < 18; i += 1) process.stdout.write(chunk);
+setInterval(() => {
+  process.stdout.write(chunk);
+}, 20);
+`,
+    );
+
+    const continuousHandler = runBash('call_bg_limit_continuous', {
+      command: `${shellQuote(process.execPath)} ${shellQuote(continuousScriptPath)}`,
+      run_in_background: true,
+      description: 'continuous noisy background job',
+    });
+    const continuousAck = await continuousHandler;
+    expect(isToolDetachAck(continuousAck)).toBe(true);
+
+    const continuousResult = await continuousHandler.wait();
+    expect(continuousResult.outcome.type).toBe('failed');
+    const continuousText = continuousResult.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+    expect(continuousText).toContain('Output limit exceeded');
+    const continuousStats = await stat(persistence.taskOutputFile(continuousHandler.taskId));
+    expect(continuousStats.size).toBeLessThanOrEqual(16 * 1024 * 1024);
+  });
+
+  it('captures post-exit grandchild output within the bounded drain window for direct-file background tasks without hanging on daemons', async () => {
+    const workDir = await makeTempDir('kimi-bash-bg-drain-work-');
+    const sessionDir = await makeTempDir('kimi-bash-bg-drain-session-');
+    const { runBash } = createHarness(workDir, sessionDir);
+
+    const lateHandler = runBash('call_bg_late_grandchild', {
+      command: '(sleep 0.08; echo late-grandchild-output) & echo shell-done',
+      run_in_background: true,
+      description: 'short grandchild after shell exit',
+    });
+    const observedChunks: string[] = [];
+    const unobserve = lateHandler.observe((event) => {
+      if (event.type === 'output') observedChunks.push(event.text);
+    });
+    const lateAck = await lateHandler;
+    expect(isToolDetachAck(lateAck)).toBe(true);
+
+    const lateResult = await lateHandler.wait();
+    unobserve();
+    expect(lateResult.outcome.type).toBe('success');
+    const lateText = lateResult.content
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n');
+    expect(lateText).toContain('shell-done');
+    expect(lateText).toContain('late-grandchild-output');
+    expect(observedChunks.join('')).toContain('late-grandchild-output');
+
+    const daemonPidFile = join(workDir, 'daemon.pid');
+    const daemonScriptPath = await writeScript(
+      workDir,
+      'daemon-grandchild.cjs',
+      `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(daemonPidFile)}, String(process.pid));
+setInterval(() => {}, 1000);
+`,
+    );
+    let daemonPid: number | undefined;
+    try {
+      const daemonHandler = runBash('call_bg_daemon_grandchild', {
+        command: `${shellQuote(process.execPath)} ${shellQuote(daemonScriptPath)} & echo daemon-shell-done`,
+        run_in_background: true,
+        description: 'long daemon grandchild after shell exit',
+      });
+      const daemonAck = await daemonHandler;
+      expect(isToolDetachAck(daemonAck)).toBe(true);
+
+      const daemonResult = await daemonHandler.wait();
+      expect(daemonResult.outcome.type).toBe('success');
+      const daemonText = daemonResult.content
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text)
+        .join('\n');
+      expect(daemonText).toContain('daemon-shell-done');
+
+      await vi.waitFor(async () => {
+        const raw = await readFile(daemonPidFile, 'utf8').catch(() => '');
+        expect(Number(raw.trim())).toBeGreaterThan(0);
+      });
+      daemonPid = Number((await readFile(daemonPidFile, 'utf8')).trim());
+      expect(() => process.kill(daemonPid!, 0)).not.toThrow();
+    } finally {
+      if (daemonPid !== undefined) {
+        try {
+          process.kill(daemonPid, 'SIGKILL');
+        } catch {
+        }
+      }
+    }
   });
 
   it('preserves foreground sync output, >50k spill output_path, autoBackgroundOnTimeout, and manual detach', async () => {

@@ -1,4 +1,4 @@
-import { closeSync, openSync, readSync, statSync, watch, type FSWatcher } from 'node:fs';
+import { closeSync, constants, openSync, readSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { appendFile, chmod, mkdir, open as openFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -164,6 +164,12 @@ export class FileBody implements OutputStoreBody {
   async prepareFile(): Promise<string> {
     if (this.failure !== undefined) throw new Error(this.failure);
     await this.ensureDirectory();
+    const handle = await openFile(
+      this.path,
+      constants.O_CREAT | constants.O_WRONLY | constants.O_APPEND,
+      0o600,
+    );
+    await handle.close();
     this.filePrepared = true;
     this.syncWatching();
     return this.path;
@@ -375,7 +381,8 @@ export class FileBody implements OutputStoreBody {
         const { bytesRead } = await file.read(buffer, 0, toRead, this.emittedOffset);
         if (bytesRead <= 0) break;
         const raw = buffer.subarray(0, bytesRead);
-        const validLength = final ? bytesRead : completeUtf8Length(raw);
+        const atEof = this.emittedOffset + bytesRead >= size;
+        const validLength = final && atEof ? bytesRead : completeUtf8Length(raw);
         if (validLength === 0) break;
         const chunkOffset = this.emittedOffset;
         this.emittedOffset += validLength;
