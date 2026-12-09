@@ -413,6 +413,7 @@
         "@fontsource-variable/jetbrains-mono": "^5.3.0",
         "@fontsource-variable/noto-sans-sc": "^5.3.1",
         "@fontsource-variable/schibsted-grotesk": "^5.3.0",
+        "@moonshot-ai/app-i18n": "workspace:^",
         "@moonshot-ai/kimi-code-product": "workspace:^",
         "@noble/hashes": "^2.0.0",
         "diff": "9.0.0",
@@ -421,7 +422,6 @@
         "pinyin-pro": "^3.28.2",
       },
       "devDependencies": {
-        "@moonshot-ai/app-i18n": "workspace:^",
         "shiki": "^4.3.0",
         "typescript": "6.0.2",
         "vitest": "4.1.4",
@@ -437,12 +437,12 @@
       "name": "@moonshot-ai/app-i18n",
       "version": "0.0.0",
       "dependencies": {
+        "@moonshot-ai/i18n-shared": "workspace:^",
         "vue-i18n": "^11.4.5",
       },
       "devDependencies": {
         "typescript": "6.0.2",
         "vue": "^3.5.35",
-        "vue-i18n": "^11.4.5",
         "vue-tsc": "~3.2.0",
       },
       "peerDependencies": {

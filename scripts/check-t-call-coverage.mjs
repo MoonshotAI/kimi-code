@@ -36,6 +36,17 @@ const SOURCES = [
     localeFile: 'apps/kimi-code/src/i18n/locales/en.ts',
     sourceDirs: ['apps/kimi-code/src'],
   },
+  {
+    name: 'app-i18n consumers',
+    localeFile: 'packages/app-i18n/src/locales/en.ts',
+    sourceDirs: [
+      'apps/desktop/src/renderer',
+      'packages/app-components/src',
+      'packages/app-ui/src',
+      'packages/app-markdown/src',
+      'packages/app-composer/src',
+    ],
+  },
   // The developer-facing tools each own a locale tree that this check did not
   // walk, so a `t('key')` there could name a key neither tree defines and
   // nothing reported it. They are scanned against their own `en` tree.
@@ -63,9 +74,8 @@ function* walkFiles(dir) {
       yield* walkFiles(fullPath);
     } else if (entry.isFile()) {
       const ext = extname(entry.name);
-      // `.vue` is still accepted even though no `.vue` file remains in the
-      // repository (all web trees are React today): a tree reintroduced with
-      // SFCs would otherwise report "0 unique keys" instead of failing.
+      // `.vue` is accepted because the shared UI packages (app-ui,
+      // app-components, app-markdown) are Vue SFCs; `.tsx` covers React trees.
       if (
         (ext === '.ts' || ext === '.vue' || ext === '.tsx') &&
         !entry.name.endsWith('.test.ts') &&
@@ -182,7 +192,10 @@ async function checkErrorCodeTranslation() {
 
 // ── Scan source for t() calls ────────────────────────────────────────────────
 
-const T_CALL_RE = /(?<![a-zA-Z0-9_$.])t\(['"]([a-zA-Z0-9_.]+)['"]/g;
+// Concatenated prefixes such as `t('feedback.categories.' + item)` are not
+// complete keys; the negative lookahead skips them instead of reporting the
+// prefix as missing.
+const T_CALL_RE = /(?<![a-zA-Z0-9_$.])t\(['"]([a-zA-Z0-9_.]+)['"](?!\s*\+)/g;
 
 function scanFile(filePath) {
   const content = readFileSync(filePath, 'utf8');

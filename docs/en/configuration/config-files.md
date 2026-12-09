@@ -154,6 +154,7 @@ Each entry in the `providers` table defines an API provider, keyed by a unique n
 | `oauth` | `table` | No | OAuth credential reference (`storage`, `key`, and an optional `oauth_host`); injected automatically by the login flow, so you normally never write this by hand |
 | `env` | `table<string, string>` | No | Fallback source for provider credentials; see the `env` sub-table |
 | `custom_headers` | `table<string, string>` | No | Custom HTTP headers attached to each request |
+| `tool_message_conversion` | `string` | No | Wire format for tool results: `extract_text` flattens the tool result to plain text, `keep_parts` keeps structured content blocks. The protocol picks the default (`openai_responses` sends structured blocks, `openai` sends plain text); set this when the upstream only accepts one of the two shapes |
 | `source` | `table` | No | Bookkeeping for providers imported from a custom registry (registry URL and so on), written by the CLI; not meant to be edited by hand |
 
 **`env` sub-table**: You can write provider-conventional key names (such as `KIMI_API_KEY`) inside `[providers.<name>.env]` as a fallback source for `api_key` / `base_url`. This sub-table is **read only from the config file** and does not modify the shell environment:

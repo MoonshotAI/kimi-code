@@ -84,7 +84,7 @@ Kimi Code CLI 支持同时接入多家模型供应商服务，模型在供应商
 | API 协议 | 六种类型之一：`kimi`、`openai`、`openai_responses`、`anthropic`、`google-genai`、`vertexai`，取值见[支持的供应商类型](#支持的供应商类型) |
 | API 密钥 | 添加时必填，写入 `api_key`。编辑已有供应商时该字段预填已存密钥，清空它表示删除已存凭据（落盘为 `api_key = ""`） |
 | 基础 URL | 写入 `base_url`，不能为空；协议切到 `anthropic` 时会自动去掉结尾的 `/v1` |
-| 模型 | 至少一行。每行包含模型 ID（即 `[models."<id>/<model>"]` 的别名）、上下文长度（正整数，写入 `max_context_size`）、显示名称（可选，写入 `display_name`），以及七个可选字段：`max_input_tokens`、`max_output_tokens`、`capabilities`、`support_efforts`、`default_effort`、`off_effort`、`adaptive_thinking`。可选字段只有你设置时才写入：留空表示省略该键而不是写空值；编辑一行时，表单没有呈现的字段原样保留 |
+| 模型 | 至少一行。每行包含模型 ID（即 `[models."<id>/<model>"]` 的别名）、上下文长度（正整数，写入 `max_context_size`）、显示名称（可选，写入 `display_name`），以及九个可选字段：`max_input_tokens`、`max_output_tokens`、`capabilities`、`support_efforts`、`default_effort`、`off_effort`、`adaptive_thinking`、逐模型协议 `protocol` 与逐模型端点 `base_url`（留空表示沿用供应商端点）。可选字段只有你设置时才写入：留空表示省略该键而不是写空值；编辑一行时，表单没有呈现的字段原样保留 |
 
 表单的键位与交互：
 
