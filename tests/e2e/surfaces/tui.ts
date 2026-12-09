@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
-  killProcessTree,
   kimiCliCommand,
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
@@ -65,7 +64,7 @@ import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TU
 import { offlineStubs } from './offline';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
-import { loadNodePty } from './terminal-process';
+import { killTerminal, loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
 const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
@@ -3237,7 +3236,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async kill(): Promise<void> {
     if (this.released) return;
-    if (!this.closed) killProcessTree(this.pty.pid);
+    if (!this.closed) killTerminal(this.pty);
     try {
       await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
     } catch {
