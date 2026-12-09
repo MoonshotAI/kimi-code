@@ -417,6 +417,30 @@ describe('fake Kimi services: device sign-in', () => {
     expect(() => services.verify()).toThrow(/the sign-in with code TESTKIT-1 was approved, but the product never collected its token/);
   });
 
+  it('approves a sign-in the product cancelled without expecting its token, and reports the product polling for it afterwards', async () => {
+    const services = track(createKimiServices());
+    const cancelled = await authorizeDevice(services);
+
+    services.approveCancelledSignIn(cancelled.user_code);
+
+    expect(services.signIns().map((signIn) => signIn.state)).toEqual(['approved']);
+    expect(() => services.verify()).not.toThrow();
+    const late = await pollToken(services, cancelled.device_code);
+    expect(late.status).toBe(400);
+    expect(await late.json()).toEqual({ error: 'access_denied', error_description: 'the product cancelled this sign-in' });
+    expect(services.signIns().map((signIn) => signIn.state)).toEqual(['approved']);
+    expect(() => services.verify()).toThrow(/polled for device code "testkit-device-1", whose sign-in the product had cancelled/);
+  });
+
+  it('refuses to approve a cancelled sign-in it never handed out or that is no longer pending', async () => {
+    const services = track(createKimiServices());
+    const device = await authorizeDevice(services);
+    await services.fetch(device.verification_uri_complete);
+
+    expect(() => services.approveCancelledSignIn('NOPE')).toThrow('approveCancelledSignIn() got user code "NOPE", which no device authorization handed out');
+    expect(() => services.approveCancelledSignIn(device.user_code)).toThrow('approveCancelledSignIn() needs a pending sign-in, but the sign-in with code TESTKIT-1 is approved');
+  });
+
   it('forgets device codes on reset without handing the same code out again', async () => {
     const services = track(createKimiServices());
     const earlier = await authorizeDevice(services);
