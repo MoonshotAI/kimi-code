@@ -56,6 +56,6 @@ scenario(
     await product.waitIdle();
     await product.expectReply('legacy.txt is already gone.');
     await product.expectTurnChanges(FIRST_CHANGES);
-    expect(model.requests('main')).toHaveLength(7);
+    expect(model.requests('main'), '撤销并重发后只增加一次模型请求').toHaveLength(7);
   },
 );

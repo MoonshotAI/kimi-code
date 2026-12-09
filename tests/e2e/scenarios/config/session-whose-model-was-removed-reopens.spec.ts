@@ -22,6 +22,6 @@ scenario(
     await product.restart();
     await product.expectTranscript('Describe the parser.');
     await product.expectTranscript(reply);
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '模型被移除后恢复历史不会自动请求模型').toHaveLength(1);
   },
 );

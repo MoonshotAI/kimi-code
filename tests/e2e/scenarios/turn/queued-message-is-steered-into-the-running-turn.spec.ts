@@ -15,14 +15,14 @@ scenario(
     await product.expectTool({ name: 'Bash', target: command, status: 'running', output: 'ready' });
     await product.queue(queued);
     await product.steerQueued();
-    expect(model.requests('main')).toHaveLength(1);
+    expect(model.requests('main'), '命令未结束时，改成插话没有另发模型请求').toHaveLength(1);
     await workspace.write('gate.txt', '');
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['finished', 'finished']);
-    expect(requests[1]?.texts('tool').join('\n')).toMatch(/(^|\n)built(\n|$)/);
-    expect(requests[1]?.userTextsSinceReply).toEqual([queued]);
+    expect(requests.map((request) => request.state), '插话并入命令回合，两个模型请求都正常完成').toEqual(['finished', 'finished']);
+    expect(requests[1]?.texts('tool').join('\n'), '插话后的请求带着命令实际输出的 built').toMatch(/(^|\n)built(\n|$)/);
+    expect(requests[1]?.userTextsSinceReply, '排队消息改成插话后只交给模型一次').toEqual([queued]);
     await product.expectReply('Built it with the release profile.');
     await product.expectTranscript(queued);
   },

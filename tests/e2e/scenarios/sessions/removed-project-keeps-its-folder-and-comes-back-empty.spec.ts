@@ -22,7 +22,7 @@ scenario(
     await product.expectSessions([]);
     await product.send('Fresh question');
     await product.expectReply('Fresh reply.');
-    expect(model.requests('main')[1]?.texts('assistant')).toEqual([]);
+    expect(model.requests('main')[1]?.texts('assistant'), '现状：重新添加项目后不带旧会话的回复').toEqual([]);
 
     await product.waitIdle();
     await product.restart();

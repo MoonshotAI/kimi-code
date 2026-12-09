@@ -24,11 +24,11 @@ scenario(
     await product.expectTool({ name: 'Edit', target: 'b.txt', status: 'done' });
     await product.expectReply('Read a.txt and updated b.txt.');
     await workspace.expectFile('b.txt', 'new\n');
-    expect(model.requests('main')).toHaveLength(3);
+    expect(model.requests('main'), '重启后读改卡片恢复，不重新请求模型').toHaveLength(3);
 
     await product.send('Are both files still as you left them?');
     await product.waitIdle();
     await product.expectReply('Both files are as I left them.');
-    expect(model.requests('main')).toHaveLength(4);
+    expect(model.requests('main'), '重启后的追问只增加一次模型请求').toHaveLength(4);
   },
 );

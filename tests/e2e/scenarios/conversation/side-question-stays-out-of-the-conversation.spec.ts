@@ -24,10 +24,10 @@ scenario(
     await product.expectAbsent(sideReply);
 
     const [side] = model.requests('subagent');
-    expect(side?.userTextsSinceReply).toEqual([sideQuestion]);
-    expect(side?.texts('user').some((text) => text.includes(question))).toBe(true);
-    expect(side?.texts('assistant')).toContain(answer);
-    expect(side?.remindersSinceReply.some((reminder) => reminder.startsWith(SIDE_CHANNEL))).toBe(true);
+    expect(side?.userTextsSinceReply, '旁路问题单独交给子 agent').toEqual([sideQuestion]);
+    expect(side?.texts('user').some((text) => text.includes(question)), '旁路请求带着主对话之前的问题').toBe(true);
+    expect(side?.texts('assistant'), '旁路请求带着主对话之前的回答').toContain(answer);
+    expect(side?.remindersSinceReply.some((reminder) => reminder.startsWith(SIDE_CHANNEL)), '旁路请求提醒模型这是旁路对话').toBe(true);
 
     await product.send('What tag should it get?');
     await product.waitIdle();
@@ -41,10 +41,10 @@ scenario(
     await product.expectReply('Yes, tag main.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(3);
+    expect(requests, '旁路问答没有额外触发主通道请求').toHaveLength(3);
     for (const request of requests.slice(1)) {
-      expect(request.texts('user').some((text) => text.includes(sideQuestion))).toBe(false);
-      expect(request.texts('assistant')).not.toContain(sideReply);
+      expect(request.texts('user').some((text) => text.includes(sideQuestion)), '后续主请求不混入旁路问题，重启后也一样').toBe(false);
+      expect(request.texts('assistant'), '后续主请求不混入旁路回答，重启后也一样').not.toContain(sideReply);
     }
   },
 );

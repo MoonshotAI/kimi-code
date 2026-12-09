@@ -15,7 +15,8 @@ self-test/<动作>.spec.ts          驱动自测：每个动作的正例和反�
 surfaces/                          各个面的驱动
 surfaces/acp-*.spec.ts             ACP 驱动里纯函数的单测：不启动产品，只挂在 acp 这个 project 上
 surfaces/tui-*.spec.ts             TUI 驱动里纯函数的单测：不启动产品，只挂在 tui 这个 project 上
-support/                           scenario()、selfTest()、VERBS、收尾检查、步骤标题、CI 运行页摘要
+support/                           scenario()、selfTest()、VERBS、收尾检查、步骤标题、CI 运行页摘要、运行记录
+support/*.spec.ts                  support 里纯函数的单测：不启动产品，只挂在 acp 这个 project 上
 playwright.config.ts               一个面一个 project，另有四个跑法：tui-kitty、tui-regular、acp-bare、web-insecure
 ```
 
@@ -52,7 +53,7 @@ scenario('reads one file and edits another after approval', { workspace: { 'a.tx
   model.script(read('a.txt'), say('Done.'));
   await product.send('Read a.txt.');
   await product.waitIdle();
-  expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('hello');
+  expect(model.requests('main')[1]?.texts('tool').join('\n'), '模型读到了 a.txt 的内容').toContain('hello');
   await product.expectReply('Done.');
 });
 ```
@@ -60,6 +61,7 @@ scenario('reads one file and edits another after approval', { workspace: { 'a.tx
 | 规矩 | 由什么守 |
 |---|---|
 | 场景只用 `support/scenario.ts` 导出的 `scenario` 和 `expect`，以及 `@moonshot-ai/testkit/model` 的剧本步骤 | `scripts/checks/e2e-boundary.mjs` |
+| 场景里直接写的 `expect`、`expect.soft` 都带第二个参数，`expect.poll` 在选项里写 `message`：一句中文字符串，说清查的是用户能看到的什么结果，例如 `'重启后没有重发：主通道只有一个请求'`，不写成「检查 requests 的长度是 1」；只是前提的写成 `'前提：…'`。它是报告和运行记录里这一步的标题，也是失败时报错的第一行，没有它读者只看到 `Expect "toHaveLength"` | `scripts/checks/e2e-expect-messages.mjs` |
 | 一个文件只写一个用户行为，标题用英文描述这个行为 | 评审 |
 | 新场景文件登记在 `feature-map/scenarios.json`，写上它走过的功能编号（功能在 `feature-map/features/` 下）；改名、删除时一起改 | `scripts/checks/e2e-feature-map.mjs` |
 | 三样都要查。<br>模型：请求里的关键内容要显式断言，例如读到的文件内容出现在下一次请求里。<br>界面：至少一个通过的 `expectTool` 或 `expectReply`。<br>磁盘：预期的改动用 `workspace.expectFile` 或 `workspace.expectMissing` 声明 | 界面：收尾检查。<br>磁盘：收尾时对比工作区快照，没声明的改动、声明之后又变了的文件，都算失败。<br>模型：消息结构、没用完的剧本、没放开的等待点由 `model.verify()` 在收尾时查，关键内容靠评审 |
@@ -231,15 +233,18 @@ scenario('reads one file and edits another after approval', { workspace: { 'a.tx
 - 画面只当证据，不拿来做断言。取画面失败不会让用例变红，那一帧会写成「取不到这一刻的画面」和原因。
 - 帧的附件名以 `.png` 或 `.txt` 结尾。Playwright 拿附件名里最后一个点之后的部分当文件扩展名，名字里的「b.txt」会让截图存成打不开的文件。
 - 本地跑完用 `pnpm --filter @moonshot-ai/e2e exec playwright show-report` 打开报告。Desktop 和 Web 的帧在用例的「Screenshots」里，TUI 和 ACP 的帧在「Attachments」里。
-- CI 上每个面的报告不管红绿都上传成 artifact `e2e-<面>-report`，保留 7 天；失败时另传 `e2e-<面>-failure`（`test-results/`）。分片的面在名字后面加片号，例如 `e2e-desktop-report-2`；Windows 和 macOS 的作业在面前面加平台，例如 `e2e-windows-web-report-1`、`e2e-macos-tui-report`。报告解压后双击 `index.html` 就能看步骤和画面。Desktop 和 Web 失败时的 trace 在附件 `desktop-trace`、`web-trace` 里，报告不会把它们显示成「View Trace」，下载后用 `pnpm --filter @moonshot-ai/e2e exec playwright show-trace <zip>` 打开。
+- CI 上每个面的报告不管红绿都上传成 artifact `e2e-<面>-report`，保留 7 天；失败时另传 `e2e-<面>-failure`（`test-results/`）。分片的面在名字后面加片号，例如 `e2e-desktop-report-2`；Windows 和 macOS 的作业在面前面加平台，例如 `e2e-windows-web-report-1`、`e2e-macos-tui-report`。报告解压后双击 `index.html` 就能看步骤和画面。Desktop 和 Web 失败时的 trace 是名为 `trace` 的附件（重启过的用例每次启动一份），用 `pnpm --filter @moonshot-ai/e2e exec playwright show-report <解压的目录>` 打开报告，点用例里的「View Trace」；双击打开的 `index.html` 看不了 trace。
 - 运行页的摘要由 `support/run-summary.ts` 在设置了 `GITHUB_STEP_SUMMARY` 时写出：整体结果，不属于任何用例的错误（例如加载场景文件时出错），每个面的场景结果表和自测的通过数。摘要里写的 artifact 名字和 `.github/workflows/e2e.yml` 里的要一致：默认按面的名字拼，Linux 的三个 TUI 作业各有各的 artifact，由工作流用 `E2E_ARTIFACT` 告诉摘要。设置了 `E2E_RESULTS_FILE` 时，它还写一个 JSON 结果文件（`schema: 2`）：平台、分片号、`--repeat-each` 的遍数，运行环境（Node 版本、CPU 架构、GitHub runner 的镜像和版本），不属于任何用例的错误，没通过的用例（`failures`），以及这次跑的每条用例（`cases`：project、文件、标题、第几遍、结果、用时，没通过的带说明，交了指标的带指标）。用例都带上 Playwright 的 project 名（`projectName`），夜跑的复跑按它选用例，复跑的结果写回同一个文件。同一条用例跑了几遍时，摘要和 `failures` 里合成一条，写明重复几遍、红几遍；每晚定时运行时，各作业把它传成 artifact `e2e-results-*`（保留 7 天），飞书通知从这里读用例。只有一片的运行（例如 Windows 上的 `--shard=1/1`）按不分片记，摘要和结果文件里都不写片号。
+- 每条用例的每次尝试（跳过的除外）都留一份运行记录，由 `support/run-records.ts` 这个 reporter 写进 `E2E_RECORDS_DIR`（本地不设时是 `tests/e2e/run-records/`，已 gitignore）：`records/<project>/<哈希>-<第几遍>-<重试序号>[-rerun].json` 和同名的 `.md`，帧按内容哈希存进 `frames/`。记录里有用例（ID 是相对 `scenarios/` 的文件路径加 ` › ` 加标题，中文意图、来源和改动须知取自目录 README 的用例表）、这次运行和尝试、每一步（标题、动作名和参数、开始和结束时刻、场景里的位置、这一步里到达的假模型请求、这一步之后的帧、报错）、假模型收到的每个请求（通道、到达、开始回复和结束的时刻、结局、最后一条用户文字、剧本的回复）、场景选项、收尾时工作区的变化、收尾检查发现的问题、失败的那一步和期望与实际、附件的哈希和字节数、指标。主列表里的步骤是动作、`clock`/`configure`/MCP/工作区这些带中文标题的步骤、场景里直接写的断言，以及「收尾检查」；驱动内部的步骤不进主列表。步骤以外的数据由场景收尾挂成附件 `e2e-record-data`，reporter 合进记录。时刻都是相对这次尝试开始的毫秒数，假模型和步骤用同一个时钟。记录对不上（例如结束了的请求没有结束时刻）时 reporter 把问题报成不属于任何用例的错误（运行页摘要和结果文件的 `errors` 里都有），让这次运行失败；它排在 reporter 列表的第一个，后面的 reporter 才看得到失败。字段的契约是 `support/run-record.ts` 里的 `RunRecord` 类型（`schema: 1`），只加不删；改名或删字段要升 `schema`，因为测试看板和失败分析按字段读记录。
+- CI 上每个 E2E 作业不管红绿都把运行记录上传成 `e2e-records-<作业>`、帧上传成 `e2e-frames-<作业>`，作业名的拼法和 `e2e-<作业>-report` 一样（例如 `e2e-records-desktop-2`、`e2e-records-windows-web-1`），保留 7 天；PR、push、定时和手动运行都传。夜跑复跑失败用例时也经过这个 reporter，记录名末尾带 `-rerun`。
+- 用例目录：`node scripts/e2e-catalog.mjs --out <文件>` 用 `playwright test --list` 列出每条用例，合上目录 README 的用例表、功能地图的功能和关键旅程，写出每条用例的 ID、文件和行号、标题、中文意图、在哪些 project 上跑、在哪些 project 和平台上不跑及原因。不跑的面、跑法和平台是 `scenario()` 登记时写进的 annotation（`not run on surface`、`not run on variant`、`not run on platform`），场景定义的位置写在 `defined at` 里。CI 的构建作业每次生成一份，上传成 `e2e-catalog`。
 - 报告会作为公开仓库的 artifact 上传，场景里的提示词、文件内容和剧本只能用假数据。
 
 ## 红了怎么办
 
 - **先分清是产品坏了还是驱动坏了。** 自测也红，多半是驱动或产品的界面变了；只有场景红，先看场景断言的那条产品行为。
 - **不许靠重试、加等待、跳过让它变绿。** flaky 用例照根 `AGENTS.md` 的规则处理：先找根因。实在找不到根因可以删，PR 里写明删掉的用例原来覆盖什么、现在由谁覆盖。
-- **看失败附件。** 先看报告里这个用例的步骤：红在哪一步，最后一帧「失败时的画面」是什么样。每个失败的用例还附上假模型的请求摘要、缓存账本（附件 `prompt-cache`：每个请求的通道、缓存键、基线、断点和复用量，以及账本报出的问题）、网络守卫的记录、产品日志（`product-log-*`，包括子目录里的）和每个会话的记录（`product-session-<会话 ID 前 8 位>/…`：`wire.jsonl` 里有回合怎么结束的 `turn.ended`，会话日志里有每次调模型的 `llm request` / `llm response`，还有 `state.json`）；TUI 另有完整的屏幕内容、最近的输入和退出码；ACP 另有按顺序记下的 JSON-RPC 消息（最近 4000 条）、不是 JSON-RPC 的 stdout 行和 stderr 末尾；Desktop 和 Web 另有 Playwright trace（用 `pnpm --filter @moonshot-ai/e2e exec playwright show-trace <trace.zip>` 打开）、页面内容的末尾、应用或服务端的输出和页面里的未捕获错误。产品没能启动（包括 `restart()` 之后没能重新启动）时，驱动在关掉进程之前收集同样的诊断，附件名前加上第几次启动，例如 `launch-1-desktop-trace`、`launch-2-tui-screen`；Web 在打开页面之前就失败时，附上 `kimi web` 终端里的内容（`launch-1-web-server`）。隔离目录在失败时保留，路径记在用例的 `test home` 标注里。
+- **看失败附件。** 先看报告里这个用例的步骤：红在哪一步，最后一帧「失败时的画面」是什么样。每个失败的用例还附上假模型收到的完整请求（附件 `model-requests`：每个请求的通道、状态、系统提示词、消息和剧本给的回复）、缓存账本（附件 `prompt-cache`：每个请求的通道、缓存键、基线、断点和复用量，以及账本报出的问题）、网络守卫的记录、产品日志（`product-log-*`，包括子目录里的）和每个会话的记录（`product-session-<会话 ID 前 8 位>/…`：`wire.jsonl` 里有回合怎么结束的 `turn.ended`，会话日志里有每次调模型的 `llm request` / `llm response`，还有 `state.json`）；TUI 另有完整的屏幕内容、最近的输入和退出码；ACP 另有按顺序记下的 JSON-RPC 消息（最近 4000 条）、不是 JSON-RPC 的 stdout 行和 stderr 末尾；Desktop 和 Web 另有 Playwright trace（用 `pnpm --filter @moonshot-ai/e2e exec playwright show-trace <trace.zip>` 打开）、页面内容的末尾、应用或服务端的输出和页面里的未捕获错误。产品没能启动（包括 `restart()` 之后没能重新启动）时，驱动在关掉进程之前收集同样的诊断，附件名前加上第几次启动，例如 `launch-1-desktop-page`、`launch-2-tui-screen`；trace 不加，照样叫 `trace`，报告才认得出；Web 在打开页面之前就失败时，附上 `kimi web` 终端里的内容（`launch-1-web-server`）。隔离目录在失败时保留，路径记在用例的 `test home` 标注里。
 
 ## Desktop 安静模式测不到的行为
 
