@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { Error2, ErrorCodes, IEnvironmentService, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
+import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
@@ -325,21 +325,20 @@ describe('server-v2 /api/v1 fs routes', () => {
       },
     });
     try {
-      const created = await fetch(`${base}/api/v1/sessions`, {
-        method: 'POST',
-        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
-        body: JSON.stringify({ metadata: { cwd: work as string }, environment_id: 'remote-session', environment_cwd: remote }),
-      } as never);
-      const session = (await created.json()) as Envelope<{ id: string }>;
-      expect(session.code).toBe(0);
-      const body = await postFs<{ content: string }>(session.data.id, 'read', { path: 'selected.txt' });
+      const handle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+        workDir: work as string,
+        environmentId: 'remote-session',
+        environmentCwd: remote,
+      });
+      const sessionId = handle.accessor.get(ISessionContext).sessionId;
+      const body = await postFs<{ content: string }>(sessionId, 'read', { path: 'selected.txt' });
       expect(body.code).toBe(0);
       expect(body.data.content).toBe('remote');
-      const download = await fetch(`${base}/api/v1/sessions/${session.data.id}/fs/selected.txt:download`, {
+      const download = await fetch(`${base}/api/v1/sessions/${sessionId}/fs/selected.txt:download`, {
         headers: authHeaders(server as RunningServer),
       } as never);
       expect(await download.text()).toBe('remote');
-      const opened = await postFs<null>(session.data.id, 'reveal', { path: 'selected.txt' });
+      const opened = await postFs<null>(sessionId, 'reveal', { path: 'selected.txt' });
       expect(opened.code).not.toBe(0);
     } finally {
       await provider.dispose();
@@ -842,7 +841,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       const pinned = (await (await fetch(`${base}/api/v1/sessions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ workspace_id: workspaceId, environment_id: 'local', environment_cwd: worktree }),
+        body: JSON.stringify({ workspace_id: workspaceId, workspace_root: worktree }),
       } as never)).json()) as Envelope<{ id: string }>;
       expect(pinned.code).toBe(0);
       const id = pinned.data.id;
@@ -900,23 +899,35 @@ describe('server-v2 /api/v1 fs routes', () => {
       const workspaceId = first.data.workspace_id;
       expect((await post(`/workspaces/${workspaceId}`, { additional_dirs: [shared] }, 'PATCH')).code).toBe(0);
       expect((await post(`/workspaces/${workspaceId}/trust`, {})).code).toBe(0);
-      const rulesOf = async (body: Record<string, unknown>) => {
-        const created = await post<{ id: string }>('/sessions', { workspace_id: workspaceId, ...body });
-        expect(created.code).toBe(0);
-        const rules = getLiveSessionById((server as RunningServer).core.accessor, created.data.id)!
+      const rulesOf = async (id: string) => {
+        const rules = getLiveSessionById((server as RunningServer).core.accessor, id)!
           .accessor.get(IProjectPermissionRulesService);
         await rules.ready;
         return rules;
       };
+      const createInWorkspace = async (body: Record<string, unknown>) => {
+        const created = await post<{ id: string }>('/sessions', { workspace_id: workspaceId, ...body });
+        expect(created.code).toBe(0);
+        return created.data.id;
+      };
+      const createPinned = async (pinnedDir: string) => {
+        const handle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+          workspaceId,
+          workDir: main,
+          environmentId: 'local',
+          environmentCwd: pinnedDir,
+        });
+        return handle.accessor.get(ISessionContext).sessionId;
+      };
 
-      expect((await rulesOf({})).rules.map((rule) => rule.pattern)).toEqual(['Bash(main)']);
+      expect((await rulesOf(await createInWorkspace({}))).rules.map((rule) => rule.pattern)).toEqual(['Bash(main)']);
       expect(
-        (await rulesOf({ environment_id: 'local', environment_cwd: worktree })).rules.map((rule) => rule.pattern),
+        (await rulesOf(await createInWorkspace({ workspace_root: worktree }))).rules.map((rule) => rule.pattern),
       ).toEqual(['Bash(worktree)']);
       expect(
-        (await rulesOf({ environment_id: 'local', environment_cwd: other })).rules.map((rule) => rule.pattern),
+        (await rulesOf(await createPinned(other))).rules.map((rule) => rule.pattern),
       ).toEqual(['Bash(other)']);
-      const sharedRules = await rulesOf({ environment_id: 'local', environment_cwd: shared });
+      const sharedRules = await rulesOf(await createPinned(shared));
       expect(sharedRules.rules.map((rule) => rule.pattern)).toEqual(['Bash(other)']);
 
       await sharedRules.appendRules([{ decision: 'allow', scope: 'project', pattern: 'Read' }]);
@@ -927,7 +938,7 @@ describe('server-v2 /api/v1 fs routes', () => {
       const worktreeProject = await post<{ id: string }>('/workspaces', { root: worktree });
       expect((await post(`/workspaces/${worktreeProject.data.id}/trust`, {})).code).toBe(0);
       expect(
-        (await rulesOf({ workspace_id: worktreeProject.data.id, environment_id: 'local', environment_cwd: main })).rules
+        (await rulesOf(await createInWorkspace({ workspace_id: worktreeProject.data.id, workspace_root: main }))).rules
           .map((rule) => rule.pattern),
       ).toEqual(['Bash(main)']);
     } finally {

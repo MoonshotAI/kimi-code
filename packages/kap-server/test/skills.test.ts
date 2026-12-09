@@ -266,7 +266,7 @@ describe('server-v2 /api/v1 skills', () => {
         await config.set(EXTRA_SKILL_DIRS_SECTION, ['team-skills']);
         const managed = await registerWorkspace(main);
         const managedMain = await createAt({ workspace_id: managed });
-        const managedWorktree = await createAt({ workspace_id: managed, environment_id: 'local', environment_cwd: worktree });
+        const managedWorktree = await createAt({ workspace_id: managed, workspace_root: worktree });
         const implicitMain = await createAt({ cwd: main });
         const implicitWorktree = await createAt({ cwd: worktree });
         for (const id of [managedMain, implicitMain]) expect(await extraSkills(id)).toEqual(['e2e-team-main']);
