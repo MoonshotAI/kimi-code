@@ -261,7 +261,14 @@ describe('GoogleAIPlanOAuthManager', () => {
   it('throws a clear error when no Google AI Plan clientId is configured', async () => {
     const storage = new MemoryStorage();
     const manager = new GoogleAIPlanOAuthManager({ storage, clientId: '', clientSecret: '' });
-    await expect(manager.startLoginFlow()).rejects.toThrow('GOOGLE_AI_PLAN_CLIENT_ID');
+    let captured: unknown;
+    try {
+      await manager.startLoginFlow();
+    } catch (error) {
+      captured = error;
+    }
+    expect(captured).toBeInstanceOf(Error);
+    expect((captured as Error).message).toContain('GOOGLE_AI_PLAN_CLIENT_ID');
   });
 });
 
