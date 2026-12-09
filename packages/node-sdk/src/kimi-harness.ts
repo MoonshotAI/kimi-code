@@ -116,8 +116,9 @@ export class KimiHarness {
     | undefined;
 
   /**
-   * Ingestion-side [image] limits owned by this harness's core; undefined for
-   * daemon-client hosts, where the env var / built-in defaults apply.
+   * The engine's live [image] limits, for compression done on the client side
+   * (such as pasted images); undefined when the harness was built without them,
+   * in which case callers fall back to the built-in defaults.
    */
   readonly imageLimits: ImageLimitsReader | undefined;
 

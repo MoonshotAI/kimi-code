@@ -762,8 +762,7 @@
     "apps/kimi-code/src/tui/controllers/subagent-event-handler.ts": 1,
     "apps/kimi-code/src/tui/utils/background-agent-status.ts": 1,
     "packages/agent-core-v2/src/mcpCore/oauth/callback-server.ts": 1,
-    "packages/agent-core-v2/test/agent/environmentBinding/environmentBindingService.test.ts": 2,
-    "packages/node-sdk/src/image.ts": 1
+    "packages/agent-core-v2/test/agent/environmentBinding/environmentBindingService.test.ts": 2
   },
   "typescript/only-throw-error": {
     "apps/desktop/src/main/browser/browser-input.ts": 1,

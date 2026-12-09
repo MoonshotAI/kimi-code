@@ -523,9 +523,13 @@ export interface ImageCompressionCaptionInput {
   readonly originalPath?: string | null;
 }
 
+const IMAGE_COMPRESSION_CAPTION_LEAD = 'Image compressed to fit model limits:';
+
+export const IMAGE_COMPRESSION_CAPTION_OPENING = `<system>${IMAGE_COMPRESSION_CAPTION_LEAD}`;
+
 export function buildImageCompressionCaption(input: ImageCompressionCaptionInput): string {
   const sentences = [
-    `Image compressed to fit model limits: original ${describeImageVariant(input.original)} -> ` +
+    `${IMAGE_COMPRESSION_CAPTION_LEAD} original ${describeImageVariant(input.original)} -> ` +
       `sent ${describeImageVariant(input.final)}.`,
     'Fine detail may be lost.',
   ];
@@ -564,9 +568,7 @@ export function buildCompressedImageCaption(
   });
 }
 
-export const IMAGE_COMPRESSION_CAPTION_OPENING = '<system>Image compressed to fit model limits:';
-
-const CAPTION_PATTERN = /<system>(Image compressed to fit model limits:[\s\S]*?)<\/system>/g;
+const CAPTION_PATTERN = new RegExp(String.raw`<system>(${IMAGE_COMPRESSION_CAPTION_LEAD}[\s\S]*?)</system>`, 'g');
 
 export interface ImageCompressionCaptionExtraction {
   readonly captions: readonly string[];
