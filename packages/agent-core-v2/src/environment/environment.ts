@@ -59,9 +59,13 @@ export interface Environment {
   dispose(): void | Promise<void>;
 }
 
+export interface EnvironmentTrackOptions {
+  readonly retainsSession?: boolean;
+}
+
 export interface EnvironmentLease {
   readonly environment: Environment;
-  track<T extends { dispose(): void | Promise<void> }>(resource: T, sessionId?: string): T;
+  track<T extends { dispose(): void | Promise<void> }>(resource: T, sessionId?: string, options?: EnvironmentTrackOptions): T;
   dispose(): void;
 }
 

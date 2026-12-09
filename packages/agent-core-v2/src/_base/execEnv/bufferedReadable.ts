@@ -3,6 +3,7 @@ import { Readable } from 'node:stream';
 export class BufferedReadable extends Readable {
   private readonly _source: Readable;
   private _ended: boolean = false;
+  private _keepSource: boolean = false;
 
   constructor(source: Readable) {
     super({ highWaterMark: 128 * 1024 });
@@ -24,8 +25,15 @@ export class BufferedReadable extends Readable {
     this._source.off('end', this._onEnd);
     this._source.off('close', this._onClose);
     this._source.off('error', this._onError);
-    this._source.destroy();
+    if (!this._keepSource) this._source.destroy();
     callback(error);
+  }
+
+  releaseSource(): Readable | undefined {
+    if (this.destroyed) return undefined;
+    this._keepSource = true;
+    this.destroy();
+    return this._source;
   }
 
   private readonly _onData = (chunk: string | Uint8Array): void => {

@@ -26,7 +26,15 @@ export interface IHostProcess {
   kill(signal?: NodeJS.Signals): Promise<void>;
   forceKillSync?(): void;
   isProcessGroupAlive?(): boolean;
+  adoptProcessGroup?(killGraceMs: number): IHostProcessGroup | undefined;
   dispose(): void | Promise<void>;
+}
+
+export interface IHostProcessGroup {
+  readonly pgid: number;
+  wait(): Promise<void>;
+  forceKillSync(): void;
+  dispose(): void;
 }
 
 export interface IHostProcessService {
