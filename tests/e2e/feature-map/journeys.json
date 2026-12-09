@@ -33,7 +33,7 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "从旧版本升级后第一次启动（包括从 kimi-cli 迁移 ~/.kimi）没有 E2E，迁移只有 packages/migration-legacy 的单测"
+          "gap": "从 kimi-cli 迁移 `~/.kimi` 后第一次启动没有 E2E，迁移只有 packages/migration-legacy 的单测；带着旧版本数据第一次启动、打开旧会话接着聊见 J3 的 old-session"
         },
         {
           "dimension": "restart",
@@ -48,7 +48,10 @@
         },
         {
           "dimension": "cancel-undo-compact",
-          "gap": "登录中途取消、在验证页被拒后重试都没有场景；被拒后重试只在驱动自测 `tests/e2e/self-test/sign-in.spec.ts` 里走过"
+          "scenarios": [
+            "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts",
+            "account/cancelled-sign-in-never-completes-later.spec.ts"
+          ]
         },
         {
           "dimension": "two-clients",
@@ -56,7 +59,9 @@
         },
         {
           "dimension": "windows-text",
-          "gap": "用 Windows 记事本保存的 `config.toml`（带 BOM、CRLF 换行）第一次启动时能不能读，没有 E2E；配置写回时保留 CRLF 只在 `packages/agent-core-v2/test/app/config/writeback.test.ts` 里测"
+          "scenarios": [
+            "config/config-saved-by-windows-notepad-is-read.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
@@ -103,7 +108,7 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里接着读改文件没有 E2E；旧版本写下的会话只在 KAP 层回放（`tests/scenarios/support/released-corpus.ts` 的已发布版本语料），E2E 没有旧版本数据"
+          "gap": "在旧版本写下的会话里接着读改文件没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
         },
         {
           "dimension": "restart",
@@ -171,7 +176,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "旧版本写下的会话只在 KAP 层回放（tests/scenarios/support/released-corpus.ts 的已发布版本语料），E2E 没有旧版本数据"
+          "scenarios": [
+            "sessions/session-an-older-release-wrote-carries-on.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
@@ -292,7 +299,7 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里插话、排队、停止没有 E2E；旧版本写下的会话只在 KAP 层回放（`tests/scenarios/support/released-corpus.ts` 的已发布版本语料），E2E 没有旧版本数据"
+          "gap": "在旧版本写下的会话里插话、排队、停止没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
         },
         {
           "dimension": "restart",
@@ -328,7 +335,7 @@
         },
         {
           "dimension": "bad-config",
-          "gap": "停止时等命令退出的 `background.kill_grace_period_ms` 写错时没有场景；坏配置的通用提示由 `config/invalid-config-sections-are-shown` 覆盖（例子是 `permission` 和 `loop_control`）"
+          "gap": "停止时等命令退出的 `[background]`/`[task]` 的 `kill_grace_period_ms` 写错时，整节被忽略并提示、回到默认 5 秒，由 `packages/agent-core-v2/test/app/config/config.test.ts` 和 `packages/agent-core-v2/test/agent/task/taskManager.test.ts` 守；E2E 看不到停止时等了多久，不写场景。坏配置的通用提示由 `config/invalid-config-sections-are-shown` 覆盖"
         }
       ],
       "note": "ACP 的编辑器在一个回合里只能发一个 session/prompt，插话和排队只在 TUI、Desktop、Web 上走；ACP 这一格看停止（turn/stop-mid-turn）"
@@ -378,7 +385,7 @@
           ]
         }
       ],
-      "note": "新会话的草稿里先选思考强度、再发第一条（#5170、#5191 漏到用户手里的情形）还没有场景"
+      "note": "新会话的草稿里先选思考强度、再发第一条（#5170、#5191）不写 E2E：两次逃逸要靠会话初始状态帧恰好在写会话设置的途中到达、托管账号的模型名换成目录 ID、服务端建会话时回空模型名，本机 E2E 不走后门造不出这些时序，写出来的场景撤掉修复也不红。由 app-client 的 `agentStateFrames.test.ts`、`modelThinking.test.ts`、`startSessionAndActivateSkill.test.ts` 守"
     },
     {
       "id": "J7",

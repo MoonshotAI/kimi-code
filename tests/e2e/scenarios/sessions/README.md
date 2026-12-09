@@ -17,6 +17,7 @@
 | `search-after-a-restart-opens-the-matching-session` | 重启之后用搜索找到更早的一个会话并打开，接着聊时请求里只有它自己的历史，三个会话都还在 | #6069 | 契约：搜索打开的就是结果里那个会话，不串到别的会话。现状：TUI 按标题模糊匹配，Desktop、Web 还匹配最后一条提示和项目名，所以搜索词取标题里独有的词。ACP 不跑：`session/list` 没有搜索 |
 | `removed-project-keeps-its-folder-and-comes-back-empty` | 从侧栏移除项目不动它的文件夹；再加回来时没有旧会话，和确认框里说的一致 | #5623 | 契约：文件夹不动（数据安全）。「加回来时没有旧会话」是现状，和确认框文案绑在一起，产品改了确认框的承诺就同步改。只在 Web 跑：Desktop 用系统的文件夹选择框 |
 | `removed-project-stays-away-after-a-desktop-restart` | Desktop 上从侧栏移除项目不动它的文件夹；重启之后项目不会被 Desktop 自己加回来 | #6069 | 契约：文件夹不动（数据安全），移除后不自己回来。只在 Desktop 跑：Desktop 启动时带着工作区、自己记着项目，加回来要走系统的文件夹选择框，所以重启后没有会话可接着聊（`noRequestAfterRebuild`） |
+| `session-an-older-release-wrote-carries-on` | 用户升级后打开上一个发布版本写下的会话：界面回放出它最后的回答，接着聊的请求带着旧版本留下的历史 | #6004 在 KAP 层回放旧版本会话，这里补用户界面一侧；旅程 J3（`feature-map/journeys.json`） | 契约：打开本身不发请求；接着聊的请求里有旧版本最后的回答和这次的消息。现状：只在 TUI 上跑。语料是 `kimi -p` 写的会话，没有标题和最后一条提示，TUI 的会话面板用会话 ID 当标题；Desktop、Web 的会话列表只列有提示的会话，ACP 给它空标题，写在 `except` 里。旧版本之后工具描述变了，产品会在请求里附一条提醒，所以只查这次的消息在不在。造景：场景选项 `releasedSession` 装入 testkit 里最新的旧版本语料，会话目录按测试工作区的路径改名 |
 
 ## 不在这里
 

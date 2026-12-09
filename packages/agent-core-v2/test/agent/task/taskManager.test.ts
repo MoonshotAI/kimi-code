@@ -541,6 +541,26 @@ describe('AgentTaskService', () => {
     }
   });
 
+  it('waits the default five seconds after SIGTERM before SIGKILL when no valid kill grace is configured', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = sigtermIgnoringProcess();
+    const ctx = await processContext(pending.proc, {});
+    try {
+      const handler = startBashTask(ctx, { command: 'sleep', description: 'demo', run_in_background: true, timeout: 1 });
+      await handler;
+      const terminal = handler.wait();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(pending.killSpy).toHaveBeenCalledWith('SIGTERM');
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(pending.killSpy).not.toHaveBeenCalledWith('SIGKILL');
+      await vi.advanceTimersByTimeAsync(1);
+      await terminal;
+      expect(pending.killSpy).toHaveBeenCalledWith('SIGKILL');
+    } finally {
+      await ctx.dispose();
+    }
+  });
+
   it('reports timed_out when a timed-out process exits to SIGTERM within the grace window', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const pending = pendingProcess(143);

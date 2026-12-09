@@ -10,6 +10,11 @@ import {
   createTestHome,
   gate,
   directoryChanges,
+  installCorpus,
+  latestRichCorpus,
+  RICH_CONTINUE_ANSWER,
+  RICH_CONTINUE_PROMPT,
+  RICH_FINAL_ANSWER,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
@@ -26,6 +31,7 @@ import {
   type FakeMcpTool,
   type Gate,
   type KimiConfig,
+  type KimiConfigFileFormat,
   type McpRemoteServerEntry,
   type ProcessEntry,
   runGit,
@@ -117,11 +123,13 @@ export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
+  readonly releasedSession?: true;
   readonly outsideFiles?: Readonly<Record<string, string>>;
   readonly git?: ScenarioGit;
   readonly clock?: string;
   readonly provider?: ScenarioProvider;
   readonly config?: KimiConfig;
+  readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
@@ -150,6 +158,13 @@ export interface Workspace {
   worktrees(): Promise<readonly WorktreeCheckout[]>;
 }
 
+export interface ReleasedSession {
+  readonly id: string;
+  readonly lastAnswer: string;
+  readonly continuePrompt: string;
+  readonly continueAnswer: string;
+}
+
 export interface ScenarioContext<S extends Surface> {
   readonly site: BrowserSite;
   readonly outsideFile: (path: string) => string;
@@ -158,6 +173,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
+  readonly releasedSession: ReleasedSession;
   readonly clock: (time: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
@@ -172,6 +188,7 @@ interface RunningContext {
   readonly kimi: KimiServices;
   readonly workspace: Workspace;
   readonly mcp: (name: string) => McpServerHandle;
+  readonly releasedSession: ReleasedSession;
   readonly clock: (time: string) => Promise<void>;
   readonly configure: (edit: (config: KimiConfig) => KimiConfig) => Promise<void>;
 }
@@ -607,6 +624,7 @@ class ScenarioSession {
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
+  private configuredModel: string | undefined;
   private exceptPlatforms: readonly string[] = [];
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -632,6 +650,7 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    const released = options.releasedSession === true ? await installReleasedSession(home) : undefined;
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true });
@@ -641,7 +660,8 @@ class ScenarioSession {
     this.kimiOnly = options.kimiAccount === 'only';
     const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
     let config = mergeKimiConfig(defaults, options.config ?? {});
-    await writeKimiConfig(home.dataDir, config);
+    this.configuredModel = configuredModelOf(config);
+    await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
     const startupStep = this.workspaceTrust === undefined ? '启动产品，等到可以输入' : '启动产品，处理工作区信任提示';
@@ -670,6 +690,10 @@ class ScenarioSession {
       },
       workspace: this.workspace(home.workspace),
       mcp: (name) => this.mcpServer(name),
+      get releasedSession(): ReleasedSession {
+        if (released === undefined) throw new Error('releasedSession is the session the last released version wrote; give the scenario the releasedSession option to install it.');
+        return released;
+      },
       clock: (time) =>
         base.step(CLOCK_TITLE(time), async () => {
           if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
@@ -678,7 +702,8 @@ class ScenarioSession {
       configure: (edit) =>
         base.step(CONFIG_TITLE, async () => {
           config = edit(config);
-          await writeKimiConfig(home.dataDir, config);
+          this.configuredModel = configuredModelOf(config);
+          await writeKimiConfig(home.dataDir, config, options.configFile);
         }),
     };
   }
@@ -869,7 +894,7 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -878,6 +903,7 @@ class ScenarioSession {
         : { kimiAccount: { baseUrl: kimi.baseUrl, oauthHost: kimi.origin, modelName: kimi.modelName, modelDisplayName: kimi.modelDisplayName, nickname: kimi.nickname, only: this.kimiOnly, signIns: () => kimi.signIns() } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
+      ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
     };
   }
 
@@ -1314,4 +1340,14 @@ export function selfTestCoverage(): void {
       'user actions without a self-test',
     ).toEqual([]);
   });
+}
+
+function configuredModelOf(config: KimiConfig): string | undefined {
+  return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
+}
+
+async function installReleasedSession(home: TestHome): Promise<ReleasedSession> {
+  const corpus = await latestRichCorpus();
+  await installCorpus(corpus, home);
+  return { id: corpus.manifest.sessionId, lastAnswer: RICH_FINAL_ANSWER, continuePrompt: RICH_CONTINUE_PROMPT, continueAnswer: RICH_CONTINUE_ANSWER };
 }
