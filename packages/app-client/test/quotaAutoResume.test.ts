@@ -8581,4 +8581,193 @@ describe('createQuotaAutoResume cross-window shared pending record', () => {
     expect(storedPending()).toBeNull();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('does not reclaim a cancelled reservation when an in-flight usage refresh resolves in another tab', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let resolveUsageB!: (result: ManagedQuotaResult) => void;
+    const submitB = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: () =>
+        new Promise<ManagedQuotaResult>((resolve) => {
+          resolveUsageB = resolve;
+        }),
+      checkSessionReady: async () => true,
+      submitResume: submitB,
+      random: () => 0,
+    });
+
+    tabA.handleTurnFailed('s1', 't1', QUOTA_403);
+    tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+    expect(tabB.hasPending()).toBe(true);
+
+    tabA.cancelSession('s1');
+    expect(storedPending()).toBeNull();
+
+    resolveUsageB(quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+    await flushAsync();
+    expect(tabB.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(submitB).not.toHaveBeenCalled();
+    expect(storedPending()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not reclaim a cancelled reservation when an in-flight usage refresh throws in another tab', async () => {
+    const resetAt = new Date(BASE_MS + 60_000).toISOString();
+    let rejectUsageB!: (err: Error) => void;
+    let callsB = 0;
+    const submitB = vi.fn(async () => true);
+    const tabA = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+      checkSessionReady: async () => true,
+      submitResume: async () => true,
+      random: () => 0,
+    });
+    const tabB = createQuotaAutoResume({
+      enabled: () => true,
+      isManagedKimiSession: () => true,
+      getUsage: () => {
+        callsB += 1;
+        if (callsB === 1) {
+          return new Promise<ManagedQuotaResult>((_resolve, reject) => {
+            rejectUsageB = reject;
+          });
+        }
+        return Promise.resolve(quotaOk({ limit5h: { usedRatio: 1, resetAt } }));
+      },
+      checkSessionReady: async () => true,
+      submitResume: submitB,
+      random: () => 0,
+    });
+
+    tabA.handleTurnFailed('s1', 't1', QUOTA_403);
+    tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+    await flushAsync();
+    expect(storedPending()).toMatchObject({ sessionId: 's1', failedTurnId: 't1', resetAt });
+
+    tabA.clearAll();
+    expect(storedPending()).toBeNull();
+
+    rejectUsageB(new Error('network blip'));
+    await flushAsync();
+    expect(tabB.hasPending()).toBe(false);
+    expect(storedPending()).toBeNull();
+
+    await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_FALLBACK_DELAYS_MS[0] + 60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+    await flushAsync();
+    expect(callsB).toBe(1);
+    expect(submitB).not.toHaveBeenCalled();
+    expect(storedPending()).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([false, true] as const)(
+    'keeps an in-flight unsettled cleanup bound to prompt A when cancelled after another tab dispatches prompt B (launched=%s)',
+    async (launchedA) => {
+      const resetAt = new Date(BASE_MS + 60_000).toISOString();
+      const promptA = stablePromptId('kimi-quota-auto-resume:s1:t1');
+      let lockChain: Promise<unknown> = Promise.resolve();
+      const withLock = <T>(fn: () => Promise<T>): Promise<T> => {
+        const next = lockChain.then(fn, fn);
+        lockChain = next.catch(() => {});
+        return next;
+      };
+      const submitResume = vi.fn(
+        async (_sid: string, _input: { promptId: string }, options?: { onBeforeSubmit?: () => void }) => {
+          options?.onBeforeSubmit?.();
+          throw new Error('submit response lost');
+        },
+      );
+      const cleanupB = vi.fn(async () => false);
+      const tabB = createQuotaAutoResume({
+        enabled: () => true,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        confirmSessionResumed: async () => false,
+        submitResume,
+        cleanupResume: cleanupB,
+        withLock,
+        random: () => 0,
+      });
+      tabB.handleTurnFailed('s1', 't1', QUOTA_403);
+      await vi.advanceTimersByTimeAsync(60_000 + QUOTA_AUTO_RESUME_MIN_JITTER_MS);
+      await flushAsync();
+      expect(storedPending()).toMatchObject({ promptId: promptA, dispatchedAt: expect.any(String) });
+
+      let releaseCleanupA!: () => void;
+      let startedA!: () => void;
+      const cleanupAPending = new Promise<void>((resolve) => {
+        startedA = resolve;
+      });
+      const cleanupA = vi.fn(async (_sid: string, input: { promptId: string }) => {
+        if (input.promptId === promptA) {
+          startedA();
+          await new Promise<void>((resolve) => {
+            releaseCleanupA = resolve;
+          });
+          return launchedA;
+        }
+        return false;
+      });
+      const tabA = createQuotaAutoResume({
+        enabled: () => false,
+        isManagedKimiSession: () => true,
+        getUsage: async () => quotaOk({ limit5h: { usedRatio: 1, resetAt } }),
+        checkSessionReady: async () => true,
+        submitResume: async () => true,
+        cleanupResume: cleanupA,
+        withLock,
+        random: () => 0,
+      });
+      tabA.restore();
+      await cleanupAPending;
+      expect(cleanupA).toHaveBeenCalledTimes(1);
+      expect(cleanupA).toHaveBeenCalledWith('s1', { turnId: 't1', resetAt, promptId: promptA }, { mayBeInFlight: true });
+
+      await vi.advanceTimersByTimeAsync(QUOTA_AUTO_RESUME_RETRY_DELAYS_MS[0]!);
+      await flushAsync();
+      expect(submitResume).toHaveBeenCalledTimes(2);
+      const promptB = submitResume.mock.calls[1]![1].promptId;
+      expect(promptB).not.toBe(promptA);
+      expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+      tabA.cancelSession('s1');
+      tabA.clearAll();
+      expect(storedPending()).toMatchObject({ promptId: promptB, dispatchedAt: expect.any(String) });
+
+      releaseCleanupA();
+      await flushAsync();
+      expect(cleanupA).toHaveBeenCalledTimes(2);
+      expect(cleanupA).toHaveBeenNthCalledWith(
+        2,
+        's1',
+        { turnId: 't1', resetAt, promptId: promptB },
+        { mayBeInFlight: true },
+      );
+      expect(storedPending()).toBeNull();
+      expect(JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.quotaAutoResumeConsumed) ?? '[]')).toHaveLength(
+        launchedA ? 1 : 0,
+      );
+      tabB.clearAll();
+      vi.clearAllTimers();
+    },
+  );
 });
