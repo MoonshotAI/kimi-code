@@ -1,8 +1,5 @@
 import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
-import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
-import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
-import { isUserPromptSubmitHookPart } from './hookParts';
 import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
 import type { ContextMessage, PromptOrigin } from './types';
 
@@ -93,7 +90,7 @@ export function buildContextCompactionShape(
     estimate.message,
   );
   const elisionMessage = selection.elided
-    ? createCompactionElisionMessage(selection.omittedTokens)
+    ? createCompactionElisionMessage(selection.omittedTokens, selection.head.length > 0)
     : undefined;
   const keptMessages = elisionMessage === undefined
     ? [...selection.head, ...selection.tail]
@@ -145,15 +142,23 @@ export function createCompactionSummaryMessage(text: string): ContextMessage {
   };
 }
 
-export function createCompactionElisionMessage(omittedTokens: number): ContextMessage {
+export function createCompactionElisionMessage(
+  omittedTokens: number,
+  hasHead = true,
+): ContextMessage {
   return {
     role: 'user',
-    content: [{ type: 'text', text: buildCompactionElisionText(omittedTokens) }],
+    content: [{ type: 'text', text: buildCompactionElisionText(omittedTokens, hasHead) }],
     origin: { kind: 'injection', variant: COMPACTION_ELISION_VARIANT },
   };
 }
 
-export function buildCompactionElisionText(omittedTokens: number): string {
+export function buildCompactionElisionText(omittedTokens: number, hasHead = true): string {
+  if (!hasHead) {
+    return wrapSystemReminder(
+      `Some of this conversation's earlier user messages were omitted here during compaction: roughly ${String(omittedTokens)} tokens of older user input were dropped, and any user messages below this note are the most recent ones kept verbatim. The omitted content is covered by the compaction summary at the end of the conversation.`,
+    );
+  }
   return wrapSystemReminder(
     `Some of this conversation's user messages were omitted here during compaction: the messages above this note are the oldest user input, the messages below are the most recent, and roughly ${String(omittedTokens)} tokens in between were dropped. The omitted content is covered by the compaction summary at the end of the conversation.`,
   );
@@ -233,44 +238,24 @@ export function selectCompactionUserMessages<T extends MessageLike>(
   const tail: T[] = [];
   let tailRemaining = tailBudget;
   let headEndExclusive = messages.length;
-  let tailBoundaryDroppedPrefix: T | null = null;
   for (let i = messages.length - 1; i >= 0 && tailRemaining > 0; i--) {
     const message = messages[i]!;
     const tokens = estimateMessage(message);
-    if (tokens <= tailRemaining) {
-      tail.push(message);
-      tailRemaining -= tokens;
-      headEndExclusive = i;
-      continue;
-    }
-    const fullText = extractText(message.content);
-    const keptSuffix = truncateTextToTokensFromEnd(fullText, tailRemaining);
-    tail.push(replaceMessageText(message, keptSuffix));
+    if (tokens > tailRemaining) break;
+    tail.push(message);
+    tailRemaining -= tokens;
     headEndExclusive = i;
-    const droppedPrefix = fullText.slice(0, fullText.length - keptSuffix.length);
-    if (droppedPrefix.length > 0) {
-      tailBoundaryDroppedPrefix = replaceMessageText(message, droppedPrefix);
-    }
-    break;
   }
   tail.reverse();
 
-  const headCandidates = messages.slice(0, headEndExclusive);
-  if (tailBoundaryDroppedPrefix !== null) {
-    headCandidates.push(tailBoundaryDroppedPrefix);
-  }
   const head: T[] = [];
   let headRemaining = headBudget;
-  for (const message of headCandidates) {
+  for (const message of messages.slice(0, headEndExclusive)) {
     if (headRemaining <= 0) break;
     const tokens = estimateMessage(message);
-    if (tokens <= headRemaining) {
-      head.push(message);
-      headRemaining -= tokens;
-      continue;
-    }
-    head.push(truncateUserMessage(message, headRemaining));
-    break;
+    if (tokens > headRemaining) break;
+    head.push(message);
+    headRemaining -= tokens;
   }
 
   let keptTokens = 0;
@@ -281,74 +266,4 @@ export function selectCompactionUserMessages<T extends MessageLike>(
 
 function usesLegacyTailShape(input: ContextCompactionShapeInput): boolean {
   return input.legacyTail === true;
-}
-
-function extractText(content: readonly ContentPart[]): string {
-  let text = '';
-  for (const part of content) {
-    if (part.type === 'text') {
-      text += part.text;
-    }
-  }
-  return text;
-}
-
-function truncateTextToTokens(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let end = 0;
-  for (const char of text) {
-    if (char.codePointAt(0)! <= 127) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    end += char.length;
-  }
-  return text.slice(0, end);
-}
-
-function truncateTextToTokensFromEnd(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let start = text.length;
-  for (let i = text.length - 1; i >= 0; i--) {
-    let isAscii = false;
-    const code = text.charCodeAt(i);
-    if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
-      const high = text.charCodeAt(i - 1);
-      if (high >= 0xd800 && high <= 0xdbff) {
-        i--;
-      }
-    } else {
-      isAscii = code <= 127;
-    }
-    if (isAscii) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    start = i;
-  }
-  return text.slice(start);
-}
-
-function replaceMessageText<T extends MessageLike>(message: T, text: string): T {
-  return {
-    ...message,
-    content: [
-      ...message.content.filter(
-        (part) => isUserPromptSubmitHookPart(part) || isSkillActivationPart(part),
-      ),
-      { type: 'text', text },
-    ],
-  } as unknown as T;
-}
-
-function truncateUserMessage<T extends MessageLike>(message: T, maxTokens: number): T {
-  return replaceMessageText(message, truncateTextToTokens(extractText(message.content), maxTokens));
 }

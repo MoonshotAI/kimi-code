@@ -774,25 +774,6 @@ describe('Agent context', () => {
       expect(zeroed.tail).toHaveLength(messages.length);
 
       expect(selectCompactionUserMessages(messages).elided).toBe(true);
-
-      const hooked: ContextMessage = {
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: '<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>',
-            meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
-          },
-          { type: 'text', text: 'x'.repeat(4000) },
-        ],
-      };
-      const truncated = selectCompactionUserMessages([hooked], 10, 10).head;
-      expect(truncated[0]?.content[0]).toMatchObject({
-        type: 'text',
-        text: '<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>',
-        meta: { contentType: 'text/xml', source: 'user prompt submit hook' },
-      });
-      expect(truncated[0]?.content).toHaveLength(2);
     });
 
     it('falls back to a zero tokensAfter', () => {
@@ -917,12 +898,52 @@ describe('Agent context', () => {
     });
   });
 
-  it('preserves surrogate pairs when truncating from the end', () => {
-    const suffix = (maxTokens: number) =>
-      selectCompactionUserMessages([userMessage('x😀')], maxTokens, 0, () => 100).tail[0]?.content[0];
+  describe('compaction user message selection', () => {
+    it('omits an oversized first user message whole instead of truncating its prefix', () => {
+      const first = userMessage(`first ${'x'.repeat(12_000)}`);
+      const recent = userMessage('recent');
+      const selection = selectCompactionUserMessages(
+        [first, recent],
+        100,
+        20,
+        (message) => estimateTokensForMessages([message]),
+      );
 
-    expect(suffix(1)).toMatchObject({ type: 'text', text: '😀' });
-    expect(suffix(2)).toMatchObject({ type: 'text', text: 'x😀' });
+      expect(selection.elided).toBe(true);
+      expect(selection.head).toEqual([]);
+      expect(selection.tail).toEqual([recent]);
+      expect(selection.tail[0]).toBe(recent);
+    });
+
+    it('omits a tail boundary user message whole when it exceeds the remaining tail budget', () => {
+      const first = userMessage('first');
+      const middle = userMessage(`middle ${'y'.repeat(300)}`);
+      const recent = userMessage('recent');
+      const selection = selectCompactionUserMessages([first, middle, recent], 50, 20);
+
+      expect(selection.elided).toBe(true);
+      expect(selection.head).toEqual([first]);
+      expect(selection.head[0]).toBe(first);
+      expect(selection.tail).toEqual([recent]);
+      expect(selection.tail[0]).toBe(recent);
+    });
+
+    it('describes omitted older user messages without referencing messages above when no head is kept', () => {
+      const history = [userMessage(`first ${'x'.repeat(100_000)}`), userMessage('recent')];
+      const shape = buildContextCompactionShape(history, {
+        summary: 'summary',
+        compactedCount: history.length,
+        tokensBefore: 4_000,
+      });
+
+      expect(shape.keptHeadUserMessageCount).toBe(0);
+      const elision = shape.messages.find(
+        (message) => message.origin?.kind === 'injection' && message.origin.variant === 'compaction_elision',
+      );
+      expect(elision).toBeDefined();
+      expect(textOf(elision!)).not.toContain('above this note');
+      expect(textOf(elision!)).toContain('covered by the compaction summary');
+    });
   });
 
   describe('legacy compaction layout', () => {

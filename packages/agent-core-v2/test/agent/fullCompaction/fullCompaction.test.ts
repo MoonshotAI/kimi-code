@@ -354,6 +354,54 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('keeps retained user messages verbatim and omits oversized ones whole during compaction', async () => {
+    const firstPrompt = `First user prompt start ${'a'.repeat(40_000)} first-user-prompt-end-sentinel`;
+    const middlePrompt = `Middle user prompt start ${'b'.repeat(80_000)} middle-user-prompt-end-sentinel`;
+    const recentPrompt = 'Recent user prompt verbatim.';
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, firstPrompt, 'first reply', 12_000);
+    ctx.appendExchange(2, middlePrompt, 'middle reply', 32_000);
+    ctx.appendExchange(3, recentPrompt, 'recent reply', 33_000);
+
+    const compacted = ctx.once('full_compaction.complete');
+    const completed = ctx.once('compaction.completed');
+    model().lane('compaction').script(say('Summary covering the first and middle prompts.'));
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+    await completed;
+
+    model().script(say('Answer after compaction.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Continue after compaction.' }] });
+    await ctx.untilTurnEnd();
+
+    const [compactionRequest, followUpRequest] = model().requests();
+    expect(sentTexts(compactionRequest)).toEqual(
+      expect.arrayContaining([firstPrompt, middlePrompt, recentPrompt]),
+    );
+
+    const followUpTexts = sentTexts(followUpRequest);
+    expect(followUpTexts).not.toContain(firstPrompt);
+    expect(followUpTexts).not.toContain(middlePrompt);
+    expect(
+      followUpTexts.some(
+        (text) =>
+          (text.startsWith('First user prompt start') && text !== firstPrompt) ||
+          (text.includes('middle-user-prompt-end-sentinel') && text !== middlePrompt),
+      ),
+    ).toBe(false);
+    expect(followUpTexts).toContain(recentPrompt);
+    expect(followUpTexts).toContain('Continue after compaction.');
+    expect(
+      followUpTexts.some((text) => text.includes('Summary covering the first and middle prompts.')),
+    ).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+
   it('holds the loop quiescence lease for the full manual compaction', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
