@@ -1,10 +1,13 @@
 import {
+  dashboardUrl,
+  readDashboardTargetFromLocation,
   isSessionAdminLocation,
   readSessionIdFromLocation,
   SESSION_ADMIN_PATH,
   sessionUrl,
   stripRcDevicePrefix,
   withRcQuery,
+  type DashboardTarget,
   type SessionUrlMode,
 } from '@moonshot-ai/app-core/lib';
 import { v4 as randomUUID } from 'uuid';
@@ -14,7 +17,7 @@ import { hostsStore } from '../stores/hosts';
 import { promptStore } from '../stores/prompt';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
-import { t } from './deps';
+import { routeBase, t } from './deps';
 import type { ExtendedState } from './types';
 
 type DraftEntry = 'newChat' | 'workspace';
@@ -41,14 +44,31 @@ function landedDraftState(): DraftHistoryState {
   };
 }
 
+function routePrefix(): string {
+  const { pathname, origin } = window.location;
+  const base = routeBase();
+  const prefix = base?.pathname.replace(/\/$/, '');
+  if (base && base.origin === origin && prefix && (pathname === prefix || pathname.startsWith(prefix + '/'))) {
+    return prefix;
+  }
+  const stripped = stripRcDevicePrefix(pathname);
+  if (stripped === pathname) return '';
+  return pathname.endsWith(stripped) ? pathname.slice(0, -stripped.length) : pathname;
+}
+
 export function routeLocation(): Pick<Location, 'pathname'> {
-  return { pathname: stripRcDevicePrefix(window.location.pathname) };
+  return { pathname: window.location.pathname.slice(routePrefix().length) || '/' };
+}
+
+export function showDashboard(rawState: ExtendedState, target: DashboardTarget | null): void {
+  rawState.dashboardTarget = target;
+  rawState.mainView = 'dashboard';
 }
 
 function onDraftPath(): boolean {
   if (typeof window === 'undefined') return false;
   const location = routeLocation();
-  return !isSessionAdminLocation(location) && readSessionIdFromLocation(location) === undefined;
+  return !isSessionAdminLocation(location) && readDashboardTargetFromLocation(location) === undefined && readSessionIdFromLocation(location) === undefined;
 }
 
 export interface SessionRouteDeps {
@@ -73,7 +93,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   function sessionRouter(): Router {
     if (router) return router;
     const r = createRouter({
-      history: createWebHistory('/'),
+      history: createWebHistory(routePrefix() || '/'),
       routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
     });
     r.options.history.listen((_to, _from, info) => {
@@ -97,6 +117,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       if (!deps.isCurrentNavigation(step) || outcome === 'ok') return true;
       warnLoadFailure(outcome);
       if (outcome === 'not-found') return replaceWith(rawState.sessions[0]?.id);
+      if (rawState.mainView === 'dashboard') {
+        return { ...replaceWith(undefined), path: routeLocation().pathname, state: undefined };
+      }
       return rawState.mainView === 'sessionAdmin'
         ? { ...replaceWith(undefined), path: SESSION_ADMIN_PATH, state: undefined }
         : replaceWith(rawState.activeSessionId);
@@ -136,16 +159,22 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
+    const dashboard = readDashboardTargetFromLocation(location);
+    if (dashboard !== undefined) {
+      showDashboard(rawState, dashboard);
+      return;
+    }
     if (isSessionAdminLocation(location)) {
       rawState.mainView = 'sessionAdmin';
       return;
     }
+    const returningFromDashboard = rawState.mainView === 'dashboard';
     rawState.mainView = 'chat';
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
       restoreDraft();
       showDraft();
-    } else if (id !== rawState.activeSessionId) {
+    } else if (id !== rawState.activeSessionId || returningFromDashboard) {
       void deps.selectSession(id, { urlMode: 'none', skipTrack: true });
     }
   }
@@ -215,6 +244,14 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
+  function openDashboard(...args: [] | [workspaceId: string, cardId: string]): void {
+    const target: DashboardTarget = args.length === 0
+      ? { kind: 'overview' }
+      : { kind: 'detail', workspaceId: args[0], cardId: args[1] };
+    showDashboard(rawState, target);
+    writeUrl(dashboardUrl(target), 'push');
+  }
+
   function openSessionAdmin(): void {
     rawState.mainView = 'sessionAdmin';
     writeUrl(SESSION_ADMIN_PATH, 'push');
@@ -238,6 +275,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   return {
     writeSessionUrl,
+    openDashboard,
     openDraft,
     leaveToDraft,
     leaveSession,

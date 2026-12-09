@@ -10,6 +10,9 @@ const preset = kimiRendererViteConfig({
 });
 
 export default defineConfig({
+  define: {
+    __KIMI_DOCUMENT_PREVIEW_ASSET_PATH__: JSON.stringify('document-preview/pdfjs-test/'),
+  },
   plugins: preset.plugins,
   assetsInclude: preset.assetsInclude,
   test: {

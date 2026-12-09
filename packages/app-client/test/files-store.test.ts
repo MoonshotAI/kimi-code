@@ -16,7 +16,10 @@ import { workspacesStore } from '../src/stores/workspaces';
 const {
   loadGitStatus,
   probeWorkspacePath,
+  readHostFileBlob,
   readWorkspaceFileBlob,
+  createHostFileMediaSource,
+  createWorkspaceFileMediaSource,
   getFileDownloadUrl,
   resolveImageUrl,
   openWorkspaceFile,
@@ -38,6 +41,8 @@ const apiMock = {
   readHostFileContent: vi.fn(),
   downloadSessionFile: vi.fn(),
   downloadHostFile: vi.fn(),
+  createHostFileMediaSource: vi.fn(),
+  createSessionFileMediaSource: vi.fn(),
   getFileDownloadUrl: vi.fn(),
   openFile: vi.fn(),
   revealFile: vi.fn(),
@@ -330,6 +335,34 @@ describe('filesStore readWorkspaceFileBlob', () => {
       prefixBytes: 4096,
       allowExternalSymlinks: true,
     });
+  });
+
+  it('passes the cap and cancellation signal to the active session download', async () => {
+    sessionsStore().setActiveSessionId('s1');
+    const signal = new AbortController().signal;
+    const failure = new Error('download failed');
+    apiMock.downloadSessionFile.mockRejectedValue(failure);
+
+    await expect(readWorkspaceFileBlob('report.docx', { maxBytes: 4096, signal })).rejects.toBe(failure);
+    expect(apiMock.downloadSessionFile).toHaveBeenCalledWith('s1', 'report.docx', expect.objectContaining({
+      maxBytes: 4096, signal, allowExternalSymlinks: true,
+    }));
+  });
+
+  it('downloads absolute files from the selected workspace device without a session', async () => {
+    const blob = new Blob(['%PDF-1.7'], { type: 'application/pdf' });
+    const remote = { downloadHostFile: vi.fn().mockResolvedValue(blob) };
+    initClientApi(createFakeKimiWebApi({
+      ...apiMock,
+      deviceApi: (hostId?: string) => (hostId === 'devbox' ? remote : apiMock),
+    } as never));
+    workspacesStore().workspaces = [{ id: 'ws1', root: '/repo', name: 'repo', sessionCount: 0, hostId: 'devbox' }];
+    workspacesStore().storedActiveWorkspaceId = 'ws1';
+
+    expect(await readHostFileBlob('/shared/guide.pdf')).toBe(blob);
+    expect(remote.downloadHostFile).toHaveBeenCalledWith('/shared/guide.pdf', undefined);
+    expect(apiMock.downloadSessionFile).not.toHaveBeenCalled();
+    expect(apiMock.downloadHostFile).not.toHaveBeenCalled();
   });
 
   it('streams a draft workspace file through the host download endpoint', async () => {
@@ -852,5 +885,28 @@ describe('filesStore searchFiles', () => {
       expect(remote.suggestFilesAtRoots).toHaveBeenCalledExactlyOnceWith(['/home/me/repo-fix'], ...request);
       expect(apiMock.suggestFilesAtRoots).not.toHaveBeenCalled();
     });
+  });
+});
+
+
+describe('workspace media sources', () => {
+  it('routes retained media sources to the session host', async () => {
+    sessionsStore().setActiveSessionId('s1');
+    const source = { url: 'https://example.test/media', mime: 'audio/wav', size: 8, release: vi.fn() };
+    apiMock.createSessionFileMediaSource.mockResolvedValue(source);
+    expect(await createWorkspaceFileMediaSource('recording.wav')).toBe(source);
+    expect(apiMock.createSessionFileMediaSource).toHaveBeenCalledWith('s1', 'recording.wav', { allowExternalSymlinks: true });
+  });
+
+  it('creates absolute and draft media sources on the selected remote workspace device', async () => {
+    const source = { url: 'https://example.test/media', mime: 'video/mp4', size: 8, release: vi.fn() };
+    const remote = { createHostFileMediaSource: vi.fn().mockResolvedValue(source) };
+    initClientApi(createFakeKimiWebApi({ ...apiMock, deviceApi: (hostId?: string) => (hostId === 'devbox' ? remote : apiMock) } as never));
+    workspacesStore().workspaces = [{ id: 'ws1', root: '/repo', name: 'repo', sessionCount: 0, hostId: 'devbox' }];
+    workspacesStore().storedActiveWorkspaceId = 'ws1';
+    expect(await createWorkspaceFileMediaSource('clip.mp4')).toBe(source);
+    expect(await createHostFileMediaSource('/shared/clip.mp4')).toBe(source);
+    expect(remote.createHostFileMediaSource.mock.calls).toEqual([['/repo/clip.mp4'], ['/shared/clip.mp4']]);
+    expect(apiMock.createHostFileMediaSource).not.toHaveBeenCalled();
   });
 });

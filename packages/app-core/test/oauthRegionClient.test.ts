@@ -107,3 +107,25 @@ describe('DaemonKimiWebApi.getOAuthRegion timeout', () => {
     }
   });
 });
+
+
+describe('DaemonKimiWebApi AgentRuns SSO profiles', () => {
+  it('maps the same snake_case user profile from status and userinfo responses', async () => {
+    const profile = {
+      sub: 'user-1', preferred_username: 'alice', username: 'alice', name: 'Alice', display_name: 'Alice',
+      email: 'alice@example.com', is_platform_admin: false, tenant_id: 'tenant-1', tenant_code: 'team', tenant_name: 'Example Org', roles: ['member'],
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(envelope({ signed_in: true, oauth_host: 'https://sso.example.com', client_id: 'desktop', user_info: profile }))
+      .mockResolvedValueOnce(envelope({ kind: 'ok', user_info: profile }))
+      .mockResolvedValueOnce(envelope({ kind: 'unauthenticated', reason: 'revoked' })));
+    const api = makeApi();
+    const status = await api.getAgentRunsSsoStatus();
+    expect(status).toEqual({ signedIn: true, oauthHost: 'https://sso.example.com', clientId: 'desktop', userInfo: {
+      sub: 'user-1', preferredUsername: 'alice', username: 'alice', name: 'Alice', displayName: 'Alice',
+      email: 'alice@example.com', isPlatformAdmin: false, tenantId: 'tenant-1', tenantCode: 'team', tenantName: 'Example Org', roles: ['member'],
+    } });
+    expect(await api.getAgentRunsSsoUserInfo()).toEqual({ kind: 'ok', userInfo: status.userInfo });
+    expect(await api.getAgentRunsSsoUserInfo()).toEqual({ kind: 'unauthenticated', reason: 'revoked' });
+  });
+});

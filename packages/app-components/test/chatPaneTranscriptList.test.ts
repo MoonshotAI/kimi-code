@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, unref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const clipboard = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
@@ -69,13 +69,24 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let scroll: TranscriptScroll;
 
-function mount(windowed: boolean): void {
+function mount(windowed: boolean, options: { turns?: ChatTurn[] | Ref<ChatTurn[]>; filtered?: Ref<boolean> } = {}): void {
+  const historyState = new Map<string, unknown>();
   app = createApp({
     setup() {
       if (windowed) scroll = useTranscriptScroll({ sessionId: () => 's1' });
-      return () => h('div', { ref: (el: unknown) => windowed && scroll.bindScroller(el as HTMLElement | null) }, [
-        h('div', [h(ChatPane, { turns, sessionId: 's1', windowHistory: true, historyState: new Map() })]),
-      ]);
+      return () => {
+        const allTurns = unref(options.turns ?? turns);
+        return h('div', { ref: (el: unknown) => windowed && scroll.bindScroller(el as HTMLElement | null) }, [
+          h('div', [h(ChatPane, {
+            turns: options.filtered?.value ? allTurns.filter(turn => turn.no === 2) : allTurns,
+            historyTurnIds: options.filtered ? allTurns.map(turn => turn.id) : undefined,
+            sessionId: 's1',
+            windowHistory: true,
+            renderAllHistory: options.filtered !== undefined,
+            historyState,
+          })]),
+        ]);
+      };
     },
   });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -98,9 +109,80 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  vi.restoreAllMocks();
 });
 
 describe('ChatPane with the transcript list', () => {
+  it('restores expanded thinking and tool details after showing only the latest conversation turn', async () => {
+    const fullTurns = [
+      ...turns,
+      { id: 'u2', role: 'user', no: 2, text: 'Review the next document' },
+      { id: 'a2', role: 'assistant', no: 2, text: 'Reviewing the document' },
+    ] satisfies ChatTurn[];
+    const filtered = ref(false);
+    mount(true, { turns: fullTurns, filtered });
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('[data-row-key="a1"] .tf-head')!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('[data-row-key="a1"] .think-head')!.click();
+    host.querySelector<HTMLButtonElement>('[data-row-key="a1"] .tl-car')!.click();
+    await nextTick();
+    expect(host.querySelector('[data-row-key="a1"] .think-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-row-key="a1"] .tl-car')?.getAttribute('aria-expanded')).toBe('true');
+
+    filtered.value = true;
+    await nextTick();
+    expect(host.querySelector('[data-row-key="a1"]')).toBeNull();
+    expect([...host.querySelectorAll<HTMLElement>('[data-row-key]')].map(row => row.dataset.rowKey)).toEqual(['u2', 'a2']);
+
+    filtered.value = false;
+    await nextTick();
+    expect(host.querySelector('[data-row-key="a1"] .tf-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-row-key="a1"] .think-head')?.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[data-row-key="a1"] .tl-car')?.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('preserves long message expansion across filtering and clears it after actual deletion', async () => {
+    const getStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      const style = getStyle(el);
+      if (el.classList.contains('u-text')) style.lineHeight = '20px';
+      return style;
+    });
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.classList.contains('u-text') ? 240 : 0;
+    });
+    const fullTurns = ref<ChatTurn[]>([
+      { id: 'u1', role: 'user', no: 1, text: Array.from({ length: 12 }, (_, index) => `Instruction ${index + 1}`).join('\n') },
+      { id: 'u2', role: 'user', no: 2, text: 'Review the next document' },
+    ]);
+    const filtered = ref(false);
+    mount(true, { turns: fullTurns, filtered });
+    await nextTick();
+    const toggle = host.querySelector<HTMLButtonElement>('[data-row-key="u1"] .u-text-toggle')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    await nextTick();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    filtered.value = true;
+    await nextTick();
+    expect(host.querySelector('[data-row-key="u1"]')).toBeNull();
+    filtered.value = false;
+    await nextTick();
+    expect(host.querySelector('[data-row-key="u1"] .u-text-toggle')?.getAttribute('aria-expanded')).toBe('true');
+
+    filtered.value = true;
+    await nextTick();
+    const removed = fullTurns.value[0]!;
+    fullTurns.value = fullTurns.value.slice(1);
+    await nextTick();
+    fullTurns.value = [removed, ...fullTurns.value];
+    filtered.value = false;
+    await nextTick();
+    expect(host.querySelector('[data-row-key="u1"] .u-text-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('shows reply actions only after the streamed reply finishes', async () => {
     const active = ref(true);
     const reply = ref<ChatTurn>({

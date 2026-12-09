@@ -29,6 +29,7 @@ describe('panel registry', () => {
         'btw',
         'compaction',
         'context',
+        'dashboard',
         'diff',
         'file',
         'files',
@@ -49,6 +50,7 @@ describe('panel registry', () => {
       diff: { policy: 'singleton', restorable: true },
       file: { policy: 'keyed', restorable: true },
       files: { policy: 'singleton', restorable: true },
+      dashboard: { policy: 'singleton', restorable: true },
       agent: { policy: 'keyed', restorable: true },
       'turn-diff': { policy: 'singleton', restorable: true },
       compaction: { policy: 'keyed', restorable: true },
@@ -90,6 +92,7 @@ describe('panel registry', () => {
 
   it('titles singleton / generic tabs from their i18n keys', () => {
     expect(panelRegistry.diff.title(undefined, t)).toBe('panel.tabs.diff');
+    expect(panelRegistry.dashboard.title(undefined, t)).toBe('panel.tabs.dashboard');
     expect(panelRegistry.agent.title(undefined, t)).toBe('panel.tabs.agent');
     expect(panelRegistry['turn-diff'].title({ turnId: 't1', change: editChange }, t)).toBe(
       'panel.tabs.turnDiff',
@@ -119,8 +122,8 @@ describe('panel registry', () => {
     expect(panelRegistry.term.title(undefined, t)).toBe('panel.tabs.term');
   });
 
-  it('orders launcher entries as diff, browser, term, files, btw, inspector with registry metadata', () => {
-    expect([...panelLauncherOrder]).toEqual(['diff', 'browser', 'term', 'files', 'btw', 'inspector']);
+  it('orders launcher entries as diff, browser, term, files, dashboard, btw, inspector with registry metadata', () => {
+    expect([...panelLauncherOrder]).toEqual(['diff', 'browser', 'term', 'files', 'dashboard', 'btw', 'inspector']);
     for (const type of panelLauncherOrder) {
       expect(panelRegistry[type].icon, `${type} icon`).toBeTruthy();
       expect(panelRegistry[type].i18nKey, `${type} i18nKey`).toBeTruthy();

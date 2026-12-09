@@ -1,8 +1,8 @@
-
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { buildRestUrl, buildWsUrl } from '../config';
 import { noopTracer } from '../../contracts';
+import { logWarn } from '../../lib/log';
 import type { ClientIdentity, CredentialStore, Tracer } from '../../contracts';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import type {
@@ -57,6 +57,8 @@ import type {
   ListImportableSessionsOptions,
   ApprovalResponse,
   DeleteProviderResult,
+  FileDownloadOptions,
+  FileMediaSource,
   FsBrowseResult,
   FsEntry,
   InteractionOutcome,
@@ -75,6 +77,11 @@ import type {
   ManagedWorkspacesResult,
   ManagedWorkspaceSwitchResult,
   ManagedWorkspaceTarget,
+  AgentRunsSsoStatus,
+  AgentRunsSsoUserInfoResult,
+  AgentRunsUserInfo,
+  OAuthLoginPollResult,
+  OAuthLoginPollStatus,
   OAuthLoginStartResult,
   OAuthRegion,
   PromptSubmission,
@@ -108,6 +115,8 @@ import type {
   WorktreeInspection,
   WorktreeList,
   WorktreeLookup,
+  AppCreateMarketCardInput,
+  AppMarketArtifactKind,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
@@ -143,6 +152,9 @@ function fromWireManagedError(data: {
 
 const VALIDATION_FAILED_CODE = 40001;
 import {
+  toAppMarketCard,
+  toAppMarketCardRun,
+  toAppMarketRunAccepted,
   toAppAgentState,
   toAppCapabilityStatus,
   toAppCatalogProvider,
@@ -247,6 +259,9 @@ import type {
   WirePullRequestBatchResult,
   WireRemoveWorktreeResponse,
   WireWorkspaceGitBranches,
+  WireMarketCard,
+  WireMarketCardRun,
+  WireMarketRunAccepted,
 } from './wire';
 import { DaemonEventSocket } from './ws';
 import type { ConversationTurnsPage } from '../../conversation/types';
@@ -427,6 +442,36 @@ export interface DaemonKimiWebApiOptions {
   includeHosts?: boolean;
 }
 
+interface AgentRunsUserInfoWire {
+  sub: string;
+  preferred_username: string;
+  username: string;
+  name: string;
+  display_name: string;
+  email?: string;
+  is_platform_admin: boolean;
+  tenant_id: string;
+  tenant_code: string;
+  tenant_name: string;
+  roles: string[];
+}
+
+function fromAgentRunsUserInfoWire(info: AgentRunsUserInfoWire): AgentRunsUserInfo {
+  return {
+    sub: info.sub,
+    preferredUsername: info.preferred_username,
+    username: info.username,
+    name: info.name,
+    displayName: info.display_name,
+    ...(info.email !== undefined ? { email: info.email } : {}),
+    isPlatformAdmin: info.is_platform_admin,
+    tenantId: info.tenant_id,
+    tenantCode: info.tenant_code,
+    tenantName: info.tenant_name,
+    roles: info.roles,
+  };
+}
+
 export class DaemonKimiWebApi implements KimiWebApi {
   private readonly http: DaemonHttpClient;
   private readonly tracer: Tracer;
@@ -450,8 +495,8 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { status: 'ok', uptimeSec: data.uptime_sec ?? 0 };
   }
 
-  async getMeta(): Promise<ServerMeta> {
-    const data = await this.http.get<WireMeta>('/meta');
+  async getMeta(options?: ReadRequestOptions): Promise<ServerMeta> {
+    const data = await this.http.get<WireMeta>('/meta', undefined, options);
     return {
       protocolVersion: data.kimi_agent_protocol_version ?? '',
       serverVersion: data.server_version,
@@ -1709,17 +1754,62 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
+  async createSessionFileMediaSource(
+    sessionId: string,
+    path: string,
+    opts?: { allowExternalSymlinks?: boolean },
+  ): Promise<FileMediaSource> {
+    const downloadUrl = this.getFileDownloadUrl(sessionId, path, opts);
+    return this.createFileMediaSource(downloadUrl.slice(this.opts.origin.length));
+  }
+
+  private async createFileMediaSource(target: string): Promise<FileMediaSource> {
+    const proxyIndex = this.opts.origin.indexOf('/api/v1/hosts/');
+    const origin = proxyIndex < 0 ? this.opts.origin : this.opts.origin.slice(0, proxyIndex);
+    const issuer = proxyIndex < 0 ? this.http : new DaemonHttpClient({ ...this.opts, origin });
+    const scopedTarget = `${this.opts.origin.slice(origin.length)}${target}`;
+    const grant = await issuer.post<{ token: string; target: string; mime: string; size: number }>(
+      '/media-preview-grants', { target: scopedTarget }, { sensitive: true },
+    );
+    let released = false;
+    const renew = async (): Promise<void> => {
+      try {
+        await issuer.post('/media-preview-grants/renew', { token: grant.token }, { sensitive: true });
+      } catch (error) {
+        logWarn('Media preview lease could not be renewed', error);
+      } finally {
+        if (!released) timer = setTimeout(() => { void renew(); }, 10 * 60 * 1000);
+      }
+    };
+    let timer = setTimeout(() => { void renew(); }, 10 * 60 * 1000);
+    return {
+      url: buildRestUrl(origin, grant.target),
+      mime: grant.mime,
+      size: grant.size,
+      release: async () => {
+        if (released) return;
+        released = true;
+        clearTimeout(timer);
+        try {
+          await issuer.post('/media-preview-grants/revoke', { token: grant.token }, { sensitive: true });
+        } finally {
+          if (issuer !== this.http) issuer.dispose();
+        }
+      },
+    };
+  }
+
   async downloadSessionFile(
     sessionId: string,
     path: string,
-    opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean },
+    opts?: FileDownloadOptions & { allowExternalSymlinks?: boolean },
   ): Promise<Blob> {
     const encodedPath = path.split('/').map((part) => encodeURIComponent(part)).join('/');
     const query = opts?.allowExternalSymlinks === true ? '?allow_external_symlinks=true' : '';
     return this.http.getBlob(
       `/sessions/${encodeURIComponent(sessionId)}/fs/${encodedPath}:download${query}`,
       undefined,
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
+      opts,
     );
   }
 
@@ -1763,11 +1853,59 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.opts.includeHosts === true ? 'include' : undefined;
   }
 
-  async listWorkspaces(): Promise<AppWorkspace[]> {
+  private async marketCardsPath(workspaceId: string, options?: ReadRequestOptions): Promise<string> {
+    if (!workspaceId.trim()) throw new Error('A workspace ID is required');
+    const meta = await this.getMeta(options);
+    options?.signal?.throwIfAborted();
+    if (meta.capabilities.market_cards !== true) throw new Error('This host does not support market cards');
+    return `/workspaces/${encodeURIComponent(workspaceId)}/market-cards`;
+  }
+
+  async listMarketCards(workspaceId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    const data = await this.http.get<{ items: WireMarketCard[] }>(path, undefined, options);
+    return data.items.map(toAppMarketCard);
+  }
+
+  async getMarketCard(workspaceId: string, cardId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    return toAppMarketCard(await this.http.get<WireMarketCard>(`${path}/${encodeURIComponent(cardId)}`, undefined, options));
+  }
+
+  async createMarketCard(workspaceId: string, input: AppCreateMarketCardInput) {
+    const path = await this.marketCardsPath(workspaceId);
+    return toAppMarketRunAccepted(await this.http.post<WireMarketRunAccepted>(path, {
+      security_code: input.securityCode, requested_date: input.requestedDate, adjustment: input.adjustment,
+      title: input.title, idempotency_key: input.idempotencyKey,
+    }));
+  }
+
+  async refreshMarketCard(workspaceId: string, cardId: string, input: { idempotencyKey: string }, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    return toAppMarketRunAccepted(await this.http.post<WireMarketRunAccepted>(`${path}/${encodeURIComponent(cardId)}:refresh`, {
+      idempotency_key: input.idempotencyKey,
+    }, options));
+  }
+
+  async getMarketCardRun(workspaceId: string, cardId: string, runId: string, options?: ReadRequestOptions) {
+    const path = await this.marketCardsPath(workspaceId, options);
+    const run = `${path}/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(runId)}`;
+    return toAppMarketCardRun(await this.http.get<WireMarketCardRun>(run, undefined, options));
+  }
+
+  async readMarketCardArtifact(workspaceId: string, cardId: string, runId: string, kind: AppMarketArtifactKind, options?: FileDownloadOptions) {
+    if (options?.prefixBytes !== undefined) throw new Error('Market artifacts require a complete download');
+    const path = await this.marketCardsPath(workspaceId, options);
+    return this.http.getBlob(`${path}/${encodeURIComponent(cardId)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(kind)}`, undefined, options);
+  }
+
+  async listWorkspaces(options?: ReadRequestOptions & { strict?: boolean }): Promise<AppWorkspace[]> {
     try {
-      const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() });
+      const data = await this.http.get<WirePage<WireWorkspace>>('/workspaces', { hosts: this.hostsQuery() }, options);
       return (data.items ?? []).map(toAppWorkspace);
-    } catch {
+    } catch (error) {
+      options?.signal?.throwIfAborted();
+      if (options?.strict) throw error;
       return [];
     }
   }
@@ -2187,6 +2325,81 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { loggedOut: data.logged_out };
   }
 
+  async startAgentRunsSsoLogin(): Promise<OAuthLoginStartResult> {
+    const data = await this.http.post<{
+      flow_id: string;
+      status: OAuthLoginPollStatus;
+      verification_uri: string;
+      verification_uri_complete: string;
+      user_code: string;
+      expires_in: number;
+      interval: number;
+      expires_at: string;
+    }>('/sso/agentruns/login', {});
+    if (data.status === 'authenticated') {
+      return { flowId: data.flow_id, provider: 'agentruns-sso', status: 'authenticated' };
+    }
+    return {
+      flowId: data.flow_id,
+      provider: 'agentruns-sso',
+      status: 'pending',
+      verificationUri: data.verification_uri,
+      verificationUriComplete: data.verification_uri_complete,
+      userCode: data.user_code,
+      expiresIn: data.expires_in,
+      interval: data.interval,
+      expiresAt: data.expires_at,
+    };
+  }
+
+  async pollAgentRunsSsoLogin(): Promise<OAuthLoginPollResult | null> {
+    const data = await this.http.get<{
+      flow_id: string;
+      status: OAuthLoginPollStatus;
+      resolved_at?: string;
+      error_message?: string;
+    } | null>('/sso/agentruns/login');
+    if (!data) return null;
+    return {
+      flowId: data.flow_id,
+      status: data.status,
+      resolvedAt: data.resolved_at,
+      errorMessage: data.error_message,
+    };
+  }
+
+  async cancelAgentRunsSsoLogin(): Promise<{ cancelled: boolean; status: string }> {
+    return this.http.delete<{ cancelled: boolean; status: string }>('/sso/agentruns/login');
+  }
+
+  async getAgentRunsSsoStatus(): Promise<AgentRunsSsoStatus> {
+    const data = await this.http.get<{
+      signed_in: boolean;
+      oauth_host: string;
+      client_id: string;
+      user_info: AgentRunsUserInfoWire | null;
+    }>('/sso/agentruns/status');
+    return {
+      signedIn: data.signed_in,
+      oauthHost: data.oauth_host,
+      clientId: data.client_id,
+      userInfo: data.user_info ? fromAgentRunsUserInfoWire(data.user_info) : null,
+    };
+  }
+
+  async getAgentRunsSsoUserInfo(): Promise<AgentRunsSsoUserInfoResult> {
+    const data = await this.http.get<
+      | { kind: 'ok'; user_info: AgentRunsUserInfoWire }
+      | Exclude<AgentRunsSsoUserInfoResult, { kind: 'ok' }>
+    >('/sso/agentruns/userinfo');
+    return data.kind === 'ok' ? { kind: 'ok', userInfo: fromAgentRunsUserInfoWire(data.user_info) } : data;
+  }
+
+  async logoutAgentRunsSso(): Promise<{ loggedOut: boolean }> {
+    const data = await this.http.post<{ logged_out: boolean }>('/sso/agentruns/logout', {});
+    return { loggedOut: data.logged_out };
+  }
+
   async getUsage(): Promise<ManagedQuotaResult> {
     return this.http.get<ManagedQuotaResult>('/oauth/usage');
   }
@@ -2357,12 +2570,13 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { path, content, encoding: 'utf-8', mime, isBinary: false, size: blob.size };
   }
 
-  async downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob> {
-    return this.http.getBlob(
-      '/fs:content',
-      { path },
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
-    );
+  async createHostFileMediaSource(path: string): Promise<FileMediaSource> {
+    const query = new URLSearchParams({ path });
+    return this.createFileMediaSource(`/api/v1/fs:content?${query.toString()}`);
+  }
+
+  async downloadHostFile(path: string, opts?: FileDownloadOptions): Promise<Blob> {
+    return this.http.getBlob('/fs:content', { path }, opts);
   }
 
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection {

@@ -14,6 +14,7 @@ import ViewToggles from './ViewToggles.vue';
 import { Composer } from '@moonshot-ai/app-components';
 import { WorkspaceTrustDialog } from '@moonshot-ai/app-components';
 import ChatDock from './ChatDock.vue';
+import PreviewChatOverlay from './PreviewChatOverlay.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
@@ -44,6 +45,7 @@ import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
 import { turnHasOutput, turnTocTitle } from '@moonshot-ai/app-components';
 import type {
@@ -73,7 +75,7 @@ const props = defineProps<{
   rightPanelOpen?: boolean;
   conversationWidth?: number;
   layoutMoving?: boolean;
-  mainView?: 'chat' | 'sessionAdmin';
+  mainView?: import('@moonshot-ai/app-client/client').MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
 }>();
@@ -121,8 +123,18 @@ const screenshotProps = computed(() => ({
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const panelApi = inject(panelApiKey, undefined);
+const previewChatActive = computed(() =>
+  !props.mobile &&
+  panelApi?.isVisible() === true &&
+  panelApi.isExpanded() &&
+  (panelApi.activeTabType() === 'file' || panelApi.activeTabType() === 'files'),
+);
+const previewChatHost = computed(() => panelApi?.pfcHost() ?? null);
+const previewChatRef = ref<InstanceType<typeof PreviewChatOverlay> | null>(null);
 
 const turns = client.turns;
+const historyTurnIds = computed(() => turns.value.map(turn => turn.id));
 const approvals = client.pendingApprovals;
 const tasks = client.tasks;
 const todos = client.todos;
@@ -182,7 +194,7 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && props.mainView !== 'sessionAdmin' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
 const activeSessionId = computed(() => props.sessionId);
@@ -313,6 +325,7 @@ function loadComposerForEdit(
 ): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer) return false;
+  previewChatRef.value?.reveal();
   const ok = composer.loadForEdit(value, snapshot);
   if (ok === false) return false;
   if (snapshot !== undefined) return true;
@@ -327,6 +340,7 @@ function loadComposerForEdit(
 function insertComposerQuote(quote: string, comment?: string, source?: string): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer?.insertQuote) return false;
+  previewChatRef.value?.reveal();
   const ok = composer.insertQuote(quote, comment, source);
   return ok !== false;
 }
@@ -334,6 +348,7 @@ function insertComposerQuote(quote: string, comment?: string, source?: string): 
 function insertComposerPathMention(path: string, kind: 'file' | 'folder'): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer?.insertPathMention) return false;
+  previewChatRef.value?.reveal();
   const ok = composer.insertPathMention(path, kind);
   return ok !== false;
 }
@@ -341,6 +356,7 @@ function insertComposerPathMention(path: string, kind: 'file' | 'folder'): boole
 function insertScreenshotAnnotation(file: File, comment: string): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer?.insertScreenshotAnnotation) return false;
+  previewChatRef.value?.reveal();
   const ok = composer.insertScreenshotAnnotation(file, comment);
   return ok !== false;
 }
@@ -348,6 +364,7 @@ function insertScreenshotAnnotation(file: File, comment: string): boolean {
 function addComposerFiles(files: File[]): boolean {
   const composer = dockedComposerRef.value ?? emptyComposerRef.value;
   if (!composer?.addFiles) return false;
+  previewChatRef.value?.reveal();
   const ok = composer.addFiles(files);
   return ok !== false;
 }
@@ -587,6 +604,7 @@ type ComposerHandle = {
   openModelMenu?: (targetSid?: string) => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
   anyPopupOpen?: boolean;
+  needsAttention?: boolean;
   isEmpty?: () => boolean;
 };
 type RefArg = Element | (ComponentPublicInstance & Partial<ComposerHandle>) | null;
@@ -640,6 +658,9 @@ function bindChatDock(el: RefArg): void {
           : () => {},
       get anyPopupOpen(): boolean {
         return 'anyPopupOpen' in el && el.anyPopupOpen === true;
+      },
+      get needsAttention(): boolean {
+        return 'needsAttention' in el && el.needsAttention === true;
       },
       isEmpty:
         'isEmpty' in el && typeof el.isEmpty === 'function' ? el.isEmpty.bind(el) : undefined,
@@ -762,9 +783,15 @@ function onTranscriptSelectionChange(): void {
 
 async function selectAllRegion(target: EventTarget | null): Promise<void> {
   const attended = target instanceof Element && target !== document.body ? target : lastPointerTarget;
-  const panel = closestRegion(attended, '.global-preview');
+  const previewChat = closestRegion(attended, '[data-preview-chat-open="true"]');
+  const panel = previewChat ? null : closestRegion(attended, '.global-preview');
   if (panel) {
-    selectContentsOf(panel.querySelector('[data-panel-content]') ?? panel);
+    const content = [...panel.querySelectorAll('[data-panel-content]')].find(element => !element.closest('[aria-hidden="true"], [inert]'));
+    const body = panel.querySelector('.pt-body');
+    const unmarkedContent = body === null ? panel : [...body.children].find(element => !element.closest('[aria-hidden="true"], [inert]'));
+    const selectionTarget = content ?? unmarkedContent;
+    if (selectionTarget) selectContentsOf(selectionTarget);
+    else document.getSelection()?.removeAllRanges();
     return;
   }
   historySelection.value = true;
@@ -792,7 +819,7 @@ function onKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (isFindKeyEvent(event) && !anyOverlayOpen.value && turns.value.length > 0) {
+  if (isFindKeyEvent(event) && !previewChatActive.value && !anyOverlayOpen.value && turns.value.length > 0) {
     event.preventDefault();
     openTranscriptSearch();
     return;
@@ -826,8 +853,18 @@ onUnmounted(() => {
 });
 
 function focusComposer(): void {
-  (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
+  if (previewChatActive.value) {
+    previewChatRef.value?.reveal();
+    void nextTick(() => (dockedComposerRef.value ?? emptyComposerRef.value)?.focus());
+  } else {
+    (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
+  }
 }
+
+watch(previewChatActive, () => {
+  closeWsPick();
+  if (transcriptSearchOpen.value) closeTranscriptSearch();
+});
 
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
@@ -849,7 +886,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 </script>
 
 <template>
-  <section class="con" :class="{ mobile }">
+  <section class="con conversation-layout" :class="{ mobile }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoVisible"
@@ -860,7 +897,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
     />
     <div
       v-else-if="!mobile"
-      class="empty-drag"
+      class="conversation-top-drag"
       :class="{ 'macos-desktop': isMacosDesktop }"
     />
     <ViewToggles v-if="showEmptyToggles" class="empty-toggles" />
@@ -875,11 +912,25 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       @select="scrollToTurn"
     />
 
-    <div class="chat-layout">
+    <PreviewChatOverlay
+      ref="previewChatRef"
+      :active="previewChatActive"
+      :host="previewChatHost"
+      :attention="pendingQuestion !== undefined || pendingApproval !== undefined || dockedComposerRef?.needsAttention === true"
+      :working="working || starting"
+      :has-messages="turns.length > 0 || sessionLoading"
+      :label="t('panel.previewChatOpen')"
+      :title="t('panel.previewChatTitle')"
+      :collapse-label="t('panel.previewChatCollapse')"
+      :attention-label="t('panel.previewChatAttention')"
+      :composer-popup-open="composerPopupOpen()"
+      @expand="focusComposer"
+    >
+    <div class="chat-layout" :class="{ 'preview-chat-layout': previewChatActive, 'preview-chat-layout--empty': previewChatActive && turns.length === 0 && !sessionLoading }">
       <div class="chat-main">
       <div
         :ref="bindChatPane"
-        class="panes chat-scroll"
+        class="panes chat-scroll conversation-scroll"
         :class="{
           'is-transcript': !isEmptyDraft,
           'is-following': following,
@@ -891,24 +942,24 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         @touchstart.passive="onPanesTouchStart"
         @touchmove.passive="onPanesTouchMove"
       >
-        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
+        <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="previewChatActive && turns.length === 0 && !sessionLoading ? { paddingBottom: '0px' } : contentWrapStyle">
           <template v-if="turns.length === 0 && !sessionLoading">
-            <div class="empty-spacer" />
+            <div v-if="!previewChatActive" class="empty-spacer" />
             <WorkspaceHome
-              v-if="showWorkspaceHome"
+              v-if="showWorkspaceHome && !previewChatActive"
               :workspace-name="activeWorkspaceLabel"
               :workspace-root="panelRoots.root"
               :workspace-dirs="panelRoots.roots"
               :workspace-host-id="activeHostId"
             />
-            <div v-else class="empty-hint">
+            <div v-else-if="!previewChatActive" class="empty-hint">
               <KimiCodeWordmark v-if="!starting" class="empty-logo" />
               <span v-else class="empty-hint-title is-starting">
                 <Spinner size="sm" />
                 <span>{{ t('conversation.starting') }}</span>
               </span>
             </div>
-            <div v-if="!starting" class="ws-pill-row">
+            <div v-if="!starting && !previewChatActive" class="ws-pill-row">
               <div v-if="hasWorkspaces" class="ws-anchor">
                 <Tooltip :text="t('conversation.switchWorkspace')">
                   <button
@@ -1007,7 +1058,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
             <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
             <!-- The lower spacer hosts the recent sessions: the hero keeps its
                  fixed vertical middle whether or not the list exists. -->
-            <div class="empty-spacer empty-tail">
+            <div v-if="!previewChatActive" class="empty-spacer empty-tail">
               <WorkspaceRecentSessions
                 v-if="showWorkspaceHome && recentSessions.length > 0"
                 :sessions="recentSessions"
@@ -1023,6 +1074,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
               :fork-enabled="sessionId !== undefined"
               :fork-pending="forkPending"
               :turns="turns"
+              :history-turn-ids="historyTurnIds"
               :window-history="true"
               :history-state="historyState"
               :render-all-history="transcriptSearchOpen || historySelection"
@@ -1083,6 +1135,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :pending-approval="pendingApproval"
         :approval-busy="approvalBusy"
         :mobile="mobile"
+        :inline="previewChatActive"
         :session-submit-blocked-reason="trustSubmitBlockedReason"
         :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
         :before-submit="gateSubmit"
@@ -1116,7 +1169,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       </div>
       <Transition name="session-info-slide" :css="sessionInfoAnimated">
       <SessionInfoPanel
-        v-if="sessionInfoVisible"
+        v-if="sessionInfoVisible && !previewChatActive"
         :key="sessionInfoMode"
         :session-id="sessionInfoSessionId"
         :mode="sessionInfoMode"
@@ -1137,6 +1190,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       />
       </Transition>
     </div>
+    </PreviewChatOverlay>
 
     <WorkspaceTrustDialog
       :open="showTrustDialog"
@@ -1159,27 +1213,12 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 </template>
 
 <style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
+<style scoped src="./conversation-layout.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;
   --transcript-gutter: 36px;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  height: 100%;
-  position: relative;
   container-type: inline-size;
-}
-
-.empty-drag {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--panel-head-h, 48px);
-}
-.empty-drag.macos-desktop {
-  -webkit-app-region: drag;
 }
 
 .empty-toggles {
@@ -1192,9 +1231,6 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 .app.right-panel-open .empty-toggles { right: var(--space-4); }
 
 .panes {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
   overflow-anchor: none;
   scrollbar-gutter: stable;
 }
@@ -1230,6 +1266,29 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   height: 100%;
   min-height: 0;
   position: relative;
+}
+.preview-chat-layout {
+  --read-max: 760px;
+  height: min(520px, 60vh);
+  max-height: calc(100dvh - 180px);
+}
+.preview-chat-layout .content-wrap {
+  min-height: 0;
+}
+.preview-chat-layout--empty.preview-chat-layout {
+  height: auto;
+}
+.preview-chat-layout--empty .panes {
+  flex: 0 1 auto;
+}
+.preview-chat-layout .empty-composer:not(.expanded) :deep(.ph) {
+  min-height: 1lh;
+}
+.preview-chat-layout :deep(.chat) {
+  padding-top: var(--space-2);
+}
+.preview-chat-layout :deep(.chat-dock::before) {
+  display: none;
 }
 .chat-main {
   flex: 1;
@@ -1436,5 +1495,4 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
   user-select: none;
 }
 
-.con { background: var(--color-bg); }
 </style>

@@ -313,3 +313,32 @@ export type {
 
 export type { OAuthTokenTransactionOptions } from './oauth-token-transaction';
 export { OAuthTokenTransaction } from './oauth-token-transaction';
+
+export {
+  AGENTRUNS_SSO_STORAGE_KEY,
+  resolveAgentRunsSsoStorageKey,
+  AgentRunsSsoManager,
+  agentRunsUserInfoSchema,
+  DEFAULT_AGENTRUNS_OAUTH_CLIENT_ID,
+  DEFAULT_AGENTRUNS_OAUTH_HOST,
+  DEFAULT_AGENTRUNS_SSO_SCOPE,
+  fetchAgentRunsUserInfo,
+  parseAgentRunsUserInfo,
+  pollAgentRunsDeviceToken,
+  refreshAgentRunsToken,
+  requestAgentRunsDeviceAuthorization,
+  resolveAgentRunsSsoConfig,
+  revokeAgentRunsToken,
+} from './agentruns-sso';
+export type {
+  AgentRunsFetchOptions,
+  AgentRunsPollResult,
+  AgentRunsSsoConfig,
+  AgentRunsSsoEnv,
+  AgentRunsSsoFlowSnapshot,
+  AgentRunsSsoFlowStatus,
+  AgentRunsSsoManagerOptions,
+  AgentRunsSsoStatus,
+  AgentRunsSsoUserInfoResult,
+  AgentRunsUserInfo,
+} from './agentruns-sso';

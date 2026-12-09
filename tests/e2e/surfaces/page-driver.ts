@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, FilePreviewExpectation, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -203,6 +203,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   expectReply(text: string): Promise<void> {
     return this.window().expectReply(text);
+  }
+
+  openDashboard(expected?: 'empty' | 'populated'): Promise<void> {
+    return this.window().openDashboard(expected);
+  }
+
+  openFile(path: string): Promise<void> {
+    return this.window().openFile(path);
+  }
+
+  expectFilePreview(expectation: FilePreviewExpectation): Promise<void> {
+    return this.window().expectFilePreview(expectation);
   }
 
   expectError(text: string): Promise<void> {

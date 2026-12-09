@@ -55,5 +55,7 @@ export * from './useWorkspaceLoader';
 export * from './useDeviceFs';
 export * from './useWorkspaceActions';
 export * from './useWorktreeManageDialogs';
+export * from './useMarketCards';
+export * from './useMarketDashboard';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';

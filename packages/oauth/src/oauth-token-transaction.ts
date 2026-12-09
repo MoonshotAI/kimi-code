@@ -31,6 +31,40 @@ export class OAuthTokenTransaction<T extends object> {
 
   constructor(private readonly options: OAuthTokenTransactionOptions<T>) {}
 
+  async read(): Promise<T | undefined> {
+    return transactionLock.runExclusive(this.options.key, this.options.read);
+  }
+
+  async serializeRefresh<R>(refreshToken: string, operation: () => Promise<R>): Promise<R> {
+    return transactionLock.runExclusive(`refresh:${this.options.key}:${refreshToken}`, operation);
+  }
+
+  async compareAndSet(
+    expected: T | undefined,
+    next: T | undefined,
+    options: { readonly isCurrent?: () => boolean; readonly onCommit?: () => void } = {},
+  ): Promise<boolean> {
+    return transactionLock.runExclusive(this.options.key, async () => {
+      const current = await this.options.read();
+      if (options.isCurrent?.() === false || !isDeepStrictEqual(current, expected)) {
+        this.adopt(current);
+        return false;
+      }
+      if (next === undefined) await this.options.remove();
+      else await this.options.write(next);
+      if (options.isCurrent?.() === false) {
+        if (current === undefined) await this.options.remove();
+        else await this.options.write(current);
+        this.adopt(current);
+        return false;
+      }
+      this.adopt(next);
+      options.onCommit?.();
+      await this.options.afterCommit?.(next);
+      return true;
+    });
+  }
+
   createFetch(fetchFn: typeof fetch = globalThis.fetch): typeof fetch {
     return (async (input, init) => {
       const params = init?.body instanceof URLSearchParams ? init.body : undefined;
@@ -108,17 +142,7 @@ export class OAuthTokenTransaction<T extends object> {
   }
 
   async clearIfCurrent(expected: T): Promise<boolean> {
-    const operation = transactionLock.runExclusive(this.options.key, async () => {
-      const current = await this.options.read();
-      if (!isDeepStrictEqual(current, expected)) {
-        this.adopt(current);
-        return false;
-      }
-      await this.options.remove();
-      this.adopt(undefined);
-      await this.options.afterCommit?.(undefined);
-      return true;
-    });
+    const operation = this.compareAndSet(expected, undefined);
     this.options.track?.(operation);
     return operation;
   }

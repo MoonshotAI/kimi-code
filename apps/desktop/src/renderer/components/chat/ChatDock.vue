@@ -44,6 +44,7 @@ const props = defineProps<{
   pendingApproval?: { approvalId: string; block: ApprovalBlock; agentName?: string };
   approvalBusy?: boolean;
   mobile?: boolean;
+  inline?: boolean;
   statusNote?: string;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
@@ -81,11 +82,12 @@ const planArmed = client.planArmed;
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
+    !props.inline &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),
 );
-const panelExpanded = computed(() => panelApi?.isExpanded() === true);
+const panelExpanded = computed(() => !props.inline && panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
@@ -421,7 +423,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, needsAttention: composerHidden, isEmpty, clearAfterDispatch });
 </script>
 
 <template>

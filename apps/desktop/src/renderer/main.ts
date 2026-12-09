@@ -6,6 +6,7 @@ import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
 import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
 import i18n from './i18n';
+import { resolveServerOrigin } from './api/config';
 import { initClientApi, setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
 import { createKimiToast } from '@moonshot-ai/app-client/client';
 import { AppToasts } from '@moonshot-ai/app-components';
@@ -65,6 +66,7 @@ setSessionIntentConsumer(consumeSessionIntent);
 setPluginsShelfEventHandler(handlePluginsShelfEvent);
 
 setKimiClientDeps({
+  routeBase: () => new URL(resolveServerOrigin()),
   t: (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params)),
 });
 

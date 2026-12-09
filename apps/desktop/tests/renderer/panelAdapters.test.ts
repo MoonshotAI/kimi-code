@@ -1,12 +1,13 @@
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
+import type { FilePreviewPanelPreview } from '@moonshot-ai/app-components';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { configStore, filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import { createFakeKimiWebApi, appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
-import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
+import { filePreviewPanelProps, panelTabProps, type FilePanelAdapterCtx, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 interface TreeProps {
   roots: readonly string[];
@@ -56,6 +57,8 @@ function makeCtx() {
     previewError: ref(null),
     previewDownloadUrl: ref(null),
     previewMediaUrl: ref(null),
+    previewBlob: shallowRef<Blob | null>(null),
+    previewRefreshError: ref<string | null>(null),
     previewAbsolutePath: ref(null),
     previewTarget: ref(null),
     previewExternalActions: ref(false),
@@ -64,6 +67,7 @@ function makeCtx() {
     openPreviewInEditor: vi.fn(),
     revealPreviewFile: vi.fn(),
     refreshFilePreview: vi.fn(),
+    downloadPreviewFile: vi.fn<() => Promise<Blob | null>>(),
   };
   const client = storeBackedClient();
   const ctx = {
@@ -74,12 +78,16 @@ function makeCtx() {
     diffStale: ref(false),
     onOpenMedia: vi.fn(),
     openFile: vi.fn(),
-  } as unknown as PanelAdapterCtx;
-  return { tab, panel, ctx };
+  } as unknown as PanelAdapterCtx & FilePanelAdapterCtx;
+  return { tab, panel, filePreview, ctx };
 }
 
-function treeProps(tab: PanelTab, ctx: PanelAdapterCtx): TreeProps {
-  return (panelTabProps(tab, ctx) as { tree: TreeProps }).tree;
+function treeProps(tab: PanelTab, ctx: FilePanelAdapterCtx): TreeProps {
+  return (filePreviewPanelProps(tab, ctx) as { tree: TreeProps }).tree;
+}
+
+function previewProps(tab: PanelTab, ctx: FilePanelAdapterCtx): FilePreviewPanelPreview {
+  return (filePreviewPanelProps(tab, ctx) as { preview: FilePreviewPanelPreview }).preview;
 }
 
 beforeEach(() => {
@@ -103,6 +111,7 @@ beforeEach(() => {
 afterEach(() => {
   resetClientApi();
   resetKimiClientDeps();
+  configStore().resetConfig();
   workspacesStore().workspaces = [];
   workspacesStore().hiddenWorkspaceIds = [];
   workspacesStore().storedActiveWorkspaceId = null;
@@ -110,6 +119,39 @@ afterEach(() => {
   sessionsStore().setSessions([]);
   filesStore().fileTreeRootByWorkspace = {};
   setProductTracker(noopProductTracker);
+});
+
+describe('desktop document preview panel adapter', () => {
+  it.each([true, false, undefined])('preserves new file-tree tabs with retired host flag %s', async (enabled) => {
+    const { tab, ctx, panel } = makeCtx();
+    const defaultMeta = await createFakeKimiWebApi().getMeta();
+    const experimentalFlags: Record<string, boolean> = enabled === undefined ? {} : { document_preview: enabled };
+    initClientApi(createFakeKimiWebApi({
+      getMeta: async () => ({ ...defaultMeta, experimentalFlags }),
+    }));
+    await configStore().refreshServerMeta();
+
+    treeProps(tab, ctx).onSelectFile('next.txt');
+
+    const target = { path: '/a/next.txt' };
+    expect(ctx.openFile).toHaveBeenCalledExactlyOnceWith(target);
+    expect(panel.openFilePreview).not.toHaveBeenCalled();
+  });
+
+  it('passes the preview blob, refresh failure and original download action to the file panel', async () => {
+    const { tab, ctx, filePreview } = makeCtx();
+    const blob = new Blob(['preview contents']);
+    const original = new Blob(['complete original file']);
+    filePreview.previewBlob.value = blob;
+    filePreview.previewRefreshError.value = 'The host could not refresh this file';
+    filePreview.downloadPreviewFile.mockResolvedValueOnce(original);
+
+    const preview = previewProps(tab, ctx);
+
+    expect(preview.documentBlob).toBe(blob);
+    expect(preview.refreshError).toBe('The host could not refresh this file');
+    await expect(preview.downloadFile?.()).resolves.toBe(original);
+  });
 });
 
 describe('desktop file preview panel adapter workspace roots', () => {
@@ -135,7 +177,9 @@ describe('desktop file preview panel adapter workspace roots', () => {
     expect(treeProps(tab, ctx).root).toBe('/a');
 
     treeProps(tab, ctx).onSelectFile('/a/next.ts');
-    expect(panel.updateTabPayload).toHaveBeenCalledWith('file-1', { path: '/a/next.ts' });
+    expect(ctx.openFile).toHaveBeenCalledExactlyOnceWith({ path: '/a/next.ts' });
+    expect(panel.openFilePreview).not.toHaveBeenCalled();
+    expect(panel.updateTabPayload).not.toHaveBeenCalled();
   });
 
   it('roots a worktree session at its worktree directory instead of the project root', () => {
@@ -247,4 +291,43 @@ describe('diff panel adapter workspace roots', () => {
     expect(client.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
   });
+});
+
+
+it('binds the dashboard to the current project as conversations change', () => {
+  const { ctx } = makeCtx();
+  const dashboard: PanelTab = { id: 'dashboard-1', type: 'dashboard', title: 'Dashboard' };
+  expect(panelTabProps(dashboard, ctx)).toEqual({ project: { workspaceId: 'wm_1' }, onSelectCard: expect.any(Function) });
+  openSession('s2');
+  expect(panelTabProps(dashboard, ctx)).toEqual({ project: { workspaceId: 'wm_2' }, onSelectCard: expect.any(Function) });
+  ctx.client.activeWorkspaceId = ref(null);
+  expect(panelTabProps(dashboard, ctx)).toEqual({ project: { workspaceId: null }, onSelectCard: expect.any(Function) });
+});
+
+
+it('uses only a matching project card target and writes project selections back to the same tab', () => {
+  const { ctx, panel } = makeCtx();
+  const dashboard: PanelTab = { id: 'dashboard-1', type: 'dashboard', title: 'Dashboard', payload: { workspaceId: 'wm_1', cardId: 'card-one' } };
+  const bindings = panelTabProps(dashboard, ctx) as { project: { workspaceId: string; cardId?: string }; onSelectCard: (cardId?: string) => void };
+  expect(bindings.project).toEqual({ workspaceId: 'wm_1', cardId: 'card-one' });
+  bindings.onSelectCard('card-two');
+  expect(panel.updateTabPayload).toHaveBeenLastCalledWith('dashboard-1', { workspaceId: 'wm_1', cardId: 'card-two' });
+  bindings.onSelectCard();
+  expect(panel.updateTabPayload).toHaveBeenLastCalledWith('dashboard-1', { workspaceId: 'wm_1' });
+  panel.updateTabPayload.mockClear();
+  openSession('s2');
+  expect(panelTabProps(dashboard, ctx)?.project).toEqual({ workspaceId: 'wm_2' });
+  bindings.onSelectCard('old-card');
+  expect(panel.updateTabPayload).not.toHaveBeenCalled();
+});
+
+it.each([
+  { cardId: 'card-one' },
+  { workspaceId: 'wm_1', cardId: 42 },
+  { workspaceId: 'wm_1', cardId: '' },
+  { workspaceId: 'wm_2', cardId: 'card-one' },
+])('does not open an invalid or foreign dashboard target %j', payload => {
+  const { ctx } = makeCtx();
+  const dashboard: PanelTab = { id: 'dashboard-1', type: 'dashboard', title: 'Dashboard', payload };
+  expect(panelTabProps(dashboard, ctx)?.project).toEqual({ workspaceId: 'wm_1' });
 });

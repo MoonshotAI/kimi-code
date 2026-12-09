@@ -107,10 +107,20 @@ This group of variables redirects OAuth authentication and managed service endpo
 | `KIMI_OAUTH_HOST` | OAuth auth host; fallback for `KIMI_CODE_OAUTH_HOST` | Falls back to `https://auth.kimi.com` when unset |
 | `KIMI_CODE_BASE_URL` | Managed API base URL used after OAuth login | `https://api.kimi.com/coding/v1` |
 | `KIMI_CODE_REGION_MARKER` | Install-channel marker and logged-out local region inference | Enabled; set `off` to disable both and use the `mainland-cn` default |
+| `AGENTRUNS_OAUTH_HOST` | OAuth service URL for independent enterprise SSO | `http://127.0.0.1:5173`; custom builds can override the default |
+| `AGENTRUNS_OAUTH_CLIENT_ID` | OAuth client ID for enterprise SSO | `kimi-code-desktop` |
 
 ::: warning
 `KIMI_CODE_BASE_URL` (OAuth-managed service, targeting `kimi.com`) and `KIMI_BASE_URL` (direct API key connection, targeting `moonshot.ai`) are two distinct variables. Use each one in its appropriate context.
 :::
+
+Enterprise SSO (single sign-on) maintains its own login state alongside your Kimi account and does not configure a model provider. Before using it, deploy an authentication service that supports device authorization and point `AGENTRUNS_OAUTH_HOST` at it, for example `https://sso.example.com`. The default local address requires a locally running authentication service.
+
+The feature is off by default, including when the Beta master switch is on. Set `agentruns_sso = true` under `[experimental.desktop]` (desktop) or `[experimental.cli]` (`kimi web`) in `config.toml`, restart the host, then choose enterprise SSO in the sign-in dialog. Alternatively, set `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` in the host process environment. Desktop does not import experimental flags from the login shell, so prefer the configuration file. Kimi login, custom providers, and enterprise SSO can coexist; the enterprise SSO account menu has its own sign-out action.
+
+Enterprise SSO credentials are stored separately for each authentication service URL and client ID. Changing either requires signing in for the new configuration; credentials from the original service are not sent to the new one. Switching back can restore that configuration's account. Credentials saved by earlier previews without a service identity are no longer reused; sign in again.
+
+Development and Canary desktop builds accept the two `AGENTRUNS_*` variables in the test environment editor's JSON. Save and restart to apply them; the client ID is plain text. Stable builds do not offer this editor, so set the environment variables when starting the host.
 
 ## Define a model from environment variables (`KIMI_MODEL_*`)
 

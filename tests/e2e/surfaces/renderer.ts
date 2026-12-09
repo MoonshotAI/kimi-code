@@ -46,6 +46,7 @@ import {
   type ToolStatus,
   type CustomProvider,
   type FeedbackOptions,
+  type FilePreviewExpectation,
   type FileChange,
   type GitChanges,
   type GitFileStatus,
@@ -1547,6 +1548,66 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const times = (await this.replies().allTextContents()).reduce((sum, reply) => sum + flat(reply).split(flat(text)).length - 1, 0);
     if (times > 1) {
       throw new Error(`expectReply() found ${JSON.stringify(text)} ${times} times in the replies of this turn; it must appear exactly once.\n${await this.describe()}`);
+    }
+  }
+
+  async openDashboard(expected?: 'empty' | 'populated'): Promise<void> {
+    const entry = this.sidebar().getByRole('button', { name: 'Dashboard', exact: true });
+    await this.press('openDashboard()', 'the dashboard', entry);
+    const board = this.page.getByRole('main').filter({ has: this.page.getByRole('heading', { name: 'Dashboard', exact: true }) });
+    const empty = board.getByText('No market cards yet. Ask in chat to save a quote as a market card.', { exact: true });
+    const state = await this.wait('the dashboard to show its cards or empty state', async () => {
+      if (!(await board.isVisible())) return undefined;
+      if (await empty.isVisible()) return 'empty';
+      return (await board.getByRole('article').first().isVisible()) ? 'populated' : undefined;
+    });
+    if (expected && state !== expected) throw new Error(`openDashboard() expected a ${expected} dashboard, found ${state}.`);
+  }
+
+  async openFile(path: string): Promise<void> {
+    if (!(await this.idle())) {
+      throw new Error(`openFile() needs an idle product.\n${await this.describe()}`);
+    }
+    const link = this.replies().getByRole('button', { name: `Link: ${path}`, exact: true });
+    const settled = await this.settleConversation(`a file link named ${JSON.stringify(path)}`, async () => (await link.count()) > 0);
+    if (settled === 'over' || (await link.count()) !== 1) {
+      throw new Error(`openFile() needs exactly one file link named ${JSON.stringify(path)} in the latest reply.\n${await this.describe()}`);
+    }
+    await this.press('openFile()', `the file link ${JSON.stringify(path)}`, link);
+    const name = path.split(/[\\/]/).at(-1)!;
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const selected = panel.getByRole('tab', { name, exact: true, selected: true });
+    await this.wait(`the file tab ${JSON.stringify(name)} to become selected`, async () => (await selected.isVisible()) ? true : undefined);
+  }
+
+  async expectFilePreview({ path, cells, tabs }: FilePreviewExpectation): Promise<void> {
+    const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const name = path.split(/[\\/]/).at(-1)!;
+    if (!(await panel.isVisible()) || !(await panel.getByRole('tab', { name, exact: true, selected: true }).isVisible())) {
+      throw new Error(`expectFilePreview() found that ${JSON.stringify(path)} is not selected.\n${await this.describe()}`);
+    }
+    const preview = panel.locator('.file-preview:visible');
+    await this.wait(`the preview of ${JSON.stringify(path)} to finish loading`, async () => {
+      if ((await preview.count()) !== 1 || (await preview.getByRole('status').count()) > 0) return undefined;
+      const errors = await preview.getByRole('alert').allTextContents();
+      if (errors.length > 0) throw new Error(`expectFilePreview() could not load ${JSON.stringify(path)}: ${errors.join('\n')}`);
+      return (await preview.locator('[data-panel-content]:visible').count()) > 0 ? true : undefined;
+    });
+    const table = preview.locator('.document-preview-surface').getByRole('table');
+    if (!(await table.isVisible())) {
+      throw new Error(`expectFilePreview() found no document table for ${JSON.stringify(path)}.\n${await this.describe()}`);
+    }
+    const shown = await table.getByRole('cell').allTextContents();
+    for (const cell of cells) {
+      if (!shown.includes(cell)) {
+        throw new Error(`expectFilePreview() did not find the cell ${JSON.stringify(cell)} in ${JSON.stringify(path)}. Its cells are ${JSON.stringify(shown)}.`);
+      }
+    }
+    for (const tab of tabs ?? []) {
+      const matching = panel.getByRole('tab', { name: tab, exact: true });
+      if ((await matching.count()) !== 1 || !(await matching.isVisible())) {
+        throw new Error(`expectFilePreview() needs exactly one visible tab named ${JSON.stringify(tab)}.\n${await this.describe()}`);
+      }
     }
   }
 

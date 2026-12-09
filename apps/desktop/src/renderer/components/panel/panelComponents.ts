@@ -1,10 +1,9 @@
-import type { Component } from 'vue';
+import { defineAsyncComponent, type Component } from 'vue';
 import type { PanelTabType } from '@moonshot-ai/app-client/panel';
 import {
   AgentPanel,
   CompactionPanel,
   DiffView,
-  FilePreviewPanel,
   FilesPanel,
   InspectorPane,
   SideChatPanel,
@@ -13,8 +12,8 @@ import {
 import ContextPanel from '../../inspector/ContextPanel.vue';
 
 export const panelComponents: Partial<Record<PanelTabType, Component>> = {
-  file: FilePreviewPanel,
   files: FilesPanel,
+  dashboard: defineAsyncComponent<Component>(() => import('../WorkspaceDashboardView.vue')),
   diff: DiffView,
   'turn-diff': TurnDiffPanel,
   compaction: CompactionPanel,

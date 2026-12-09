@@ -82,7 +82,7 @@
     {"id": "80", "feature": "开启 Remote Control、复制分享地址／二维码、接管冲突实例和恢复开关", "surfaces": ["desktop"], "risk": "P1", "sources": ["settings-tab:remoteControl"], "tests": ["apps/desktop/tests/renderer/remoteControl.test.ts", "packages/kap-server/test/remoteControl.test.ts"]},
     {"id": "81", "feature": "查看、重命名、停用或删除远程设备，并切换到设备", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/remoteControl.test.ts", "packages/app-components/test/rcDeviceSwitcher.test.ts"]},
     {"id": "82", "feature": "浏览文件树、切换目录根、展开目录、复制路径和加入聊天", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/filesPanel.test.ts", "packages/app-client/test/files-store.test.ts"]},
-    {"id": "83", "feature": "预览文本、Markdown、媒体或二进制文件，定位行、刷新和下载", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-client/test/useFilePreview.test.ts", "packages/app-components/test/filePreviewMarkdownLinks.test.ts"]},
+    {"id": "83", "feature": "预览文本、Markdown、文档、媒体或二进制文件，复用标签、刷新和下载", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-client/test/useFilePreview.test.ts", "packages/app-components/test/filePreviewMarkdownLinks.test.ts", "packages/app-components/test/documentPreview.test.ts"]},
     {"id": "84", "feature": "打开图片／视频灯箱、切换媒体、缩放和播放", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["packages/app-components/test/mediaLightbox.test.ts", "packages/app-components/test/videoRailPreview.test.ts"]},
     {"id": "85", "feature": "查看每回合修改文件摘要、增删行和 diff，打开对应文件", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/turnDiffPanel.test.ts", "packages/app-client/test/turnFileHistory.test.ts"]},
     {"id": "86", "feature": "查看 Git 变更列表／树、工作区 diff，刷新外部修改", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/diffView.test.ts", "packages/app-client/test/workspaceStateGitStatus.test.ts"]},
@@ -129,6 +129,7 @@
     {"id": "127", "feature": "看到 WaitFor 等待后台任务及被插话中断的状态", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["packages/app-components/test/toolCardState.test.ts"], "flag": "wait_for"},
     {"id": "128", "feature": "回合结束时执行 Stop hook，收到拦截理由后只续跑一次", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/features/externalHooks/integration.test.ts"]},
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts"]},
-    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]}
+    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]},
+    {"id": "131", "feature": "从侧栏或会话面板查看工作区行情卡片并返回原会话", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/workspaceDashboardView.test.ts", "packages/app-client/test/useMarketDashboard.test.ts"]}
   ]
 }

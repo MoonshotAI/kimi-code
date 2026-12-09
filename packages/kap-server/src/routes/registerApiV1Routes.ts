@@ -11,6 +11,7 @@ import { okEnvelope } from '../envelope';
 import type { MetaFeature } from '../protocol/rest-meta';
 import type { ConversationService } from '../services/conversation/conversationService';
 import type { FeedbackProxyResolver } from '../services/feedback/feedbackService';
+import { AGENTRUNS_SSO_FLAG_ID, registerAgentRunsSsoRoutes } from './agentrunsSso';
 import { registerAuthRoute } from './auth';
 import { registerCapabilitiesRoutes } from './capabilities';
 import { registerClientConfigsRoutes } from './clientConfigs';
@@ -22,6 +23,7 @@ import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerInteractionsRoutes } from './interactions';
 import { registerDebugRoutes } from '../transport/registerDebugRoutes';
+import { registerMarketCardRoutes } from './marketCards';
 import { registerMetaRoute } from './meta';
 import { registerMcpRoutes } from './mcp';
 import { registerModelCatalogRoutes } from './modelCatalog';
@@ -158,6 +160,19 @@ export async function registerApiV1Routes(
         opts.remoteControl.devices,
         opts.remoteControl.homeDir,
       );
+      const ssoFlags = core.accessor.get(IFlagService);
+      const ssoManager = registerAgentRunsSsoRoutes(
+        apiV1 as unknown as Parameters<typeof registerAgentRunsSsoRoutes>[0],
+        opts.remoteControl.homeDir,
+        { enabled: () => ssoFlags.enabled(AGENTRUNS_SSO_FLAG_ID) },
+      );
+      const ssoFlagSubscription = ssoFlags.onDidChangeFlags(() => {
+        if (!ssoFlags.enabled(AGENTRUNS_SSO_FLAG_ID)) ssoManager.cancelLogin();
+      });
+      core.ledger.register(() => {
+        ssoFlagSubscription.dispose();
+        ssoManager.cancelLogin();
+      }, 'agentruns-sso');
       registerConfigRoutes(apiV1 as unknown as Parameters<typeof registerConfigRoutes>[0], core);
       registerClientConfigsRoutes(
         apiV1 as unknown as Parameters<typeof registerClientConfigsRoutes>[0],
@@ -222,6 +237,7 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerRemoteControlRoutes>[0],
         { ...opts.remoteControl, telemetry: core.accessor.get(ITelemetryService) },
       );
+      registerMarketCardRoutes(apiV1 as unknown as Parameters<typeof registerMarketCardRoutes>[0], core);
       registerWorkspacesRoutes(
         apiV1 as unknown as Parameters<typeof registerWorkspacesRoutes>[0],
         core,

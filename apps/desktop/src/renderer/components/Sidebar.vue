@@ -81,6 +81,7 @@ withDefaults(
 const emit = defineEmits<{
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
+  openDashboard: [];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   editWorkspace: [workspace: WorkspaceView];
@@ -103,8 +104,8 @@ const sessions = computed(() => sessionViews.sessionsForView);
 const pinnedSessions = computed(() => sessionViews.pinnedSessions);
 const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const activeWorkspaceId = computed(() => client.mainView.value === 'dashboard' ? null : workspaces.activeWorkspaceId);
+const activeId = computed(() => client.mainView.value === 'dashboard' ? '' : sessionStore.activeSessionId ?? '');
 const flatSessions = client.flatSessions;
 const doneSessions = client.doneSessions;
 const backend = client.backend;
@@ -420,6 +421,10 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
+        <button class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'dashboard' ? 'page' : undefined" @click="emit('openDashboard')">
+          <Icon name="folder-tree" />
+          <span>{{ t('workspace.market.dashboard') }}</span>
+        </button>
       </div>
 
       <!-- The 进行中 / 已完成 / 工作空间 tabs are the sidebar's top level when
@@ -520,6 +525,8 @@ function onLogoClick(): void {
 </template>
 
 <style scoped>
+.dashboard-entry[aria-current="page"] { background: var(--sb-hover); }
+
 .side {
   background: var(--color-sidebar-bg);
   display: flex;
@@ -676,15 +683,19 @@ function onLogoClick(): void {
   padding-top: var(--space-2);
 }
 
-.btn-new-chat {
+.btn-new-chat,
+.dashboard-entry {
   grid-column: 1 / -1;
   padding: 8px calc(var(--sb-pad-x) - var(--sb-inset));
   border: none;
   border-radius: var(--radius-sm);
 }
-.btn-new-chat:hover { background: var(--sb-hover); }
-.btn-new-chat svg { flex: none; }
-.btn-new-chat span {
+.btn-new-chat:hover,
+.dashboard-entry:hover { background: var(--sb-hover); }
+.btn-new-chat svg,
+.dashboard-entry svg { flex: none; }
+.btn-new-chat span,
+.dashboard-entry span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

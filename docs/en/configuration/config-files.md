@@ -531,6 +531,8 @@ notify_user = true
 wait_for = true
 ```
 
+[Document previews](../guides/web.md#previewing-documents), file tabs, and chat in the maximized file panel are now enabled by default in the desktop app, Web UI, and Remote Control. Remove the old `document_preview` entry from `[experimental.cli]` or `[experimental.desktop]` and unset `KIMI_CODE_EXPERIMENTAL_DOCUMENT_PREVIEW` if you previously configured them. These settings no longer control previews, including when set to `false`.
+
 ## `services`
 
 `services` configures two built-in services: web search (`moonshot_search`) and web fetch (`moonshot_fetch`). Only these two fixed keys are recognized; other keys are ignored. Both entries share the same fields:

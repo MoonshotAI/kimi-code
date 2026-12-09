@@ -98,7 +98,7 @@ describe('openInApp', () => {
     });
     expect(await openInApp('system', '/work/evil.exe', { platform: 'win32', shell, lstat: () => ({ isFile: () => true, isSymbolicLink: () => false }) })).toEqual({
       ok: false,
-      error: 'system open only supports image, HTML, Markdown, or Office document files',
+      error: 'system open only supports media, HTML, Markdown, PDF, CSV, or Office document files',
     });
     expect(await openInApp('system', '/work/link.png', { platform: 'darwin', shell, lstat: () => ({ isFile: () => true, isSymbolicLink: () => true }) })).toEqual({
       ok: false,
@@ -146,6 +146,20 @@ describe('openInApp', () => {
       expect(shell.openPath).toHaveBeenLastCalledWith(path);
     }
     expect(shell.openPath).toHaveBeenCalledTimes(7);
+  });
+
+  it.each([
+    { platform: 'darwin', path: '/work/docs/Project report.PDF', expected: '/work/docs/Project report.PDF' },
+    { platform: 'win32', path: 'C:/work/docs/Project data.CsV', expected: 'C:\\work\\docs\\Project data.CsV' },
+    { platform: 'darwin', path: '/work/media/Sample audio.MP3', expected: '/work/media/Sample audio.MP3' },
+    { platform: 'win32', path: 'C:/work/media/Sample video.mp4', expected: 'C:\\work\\media\\Sample video.mp4' },
+  ] as const)('opens $path with the system default app on $platform', async ({ platform, path, expected }) => {
+    const shell = { openPath: vi.fn().mockResolvedValue(''), showItemInFolder: vi.fn() };
+    const lstat = vi.fn(() => ({ isFile: () => true, isSymbolicLink: () => false }));
+
+    await expect(openInApp('system', path, { platform, shell, lstat })).resolves.toEqual({ ok: true });
+    expect(lstat).toHaveBeenCalledWith(expected);
+    expect(shell.openPath).toHaveBeenCalledExactlyOnceWith(expected);
   });
 
   it('rejects unknown app ids without spawning', async () => {

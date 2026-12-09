@@ -139,6 +139,10 @@ const PROVIDERS_IN_SETTINGS = {
   tui: 'The terminal UI adds a provider only from a catalog, its built-in list of known providers or an api.json registry; it has no form where the user types the address and the models of a provider.',
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
+const NO_DOCUMENT_PREVIEW = {
+  tui: 'The terminal UI has no built-in document preview or file tabs.',
+  acp: 'An ACP editor provides its own document preview outside the agent interface.',
+};
 
 export const VERBS = {
   send: { on: SURFACES, checksInterface: false },
@@ -151,6 +155,13 @@ export const VERBS = {
     checksInterface: false,
   },
   mention: { on: SURFACES, checksInterface: false },
+  openDashboard: {
+    on: ['desktop', 'web'],
+    absentBecause: { tui: 'The terminal UI has no dashboard.', acp: 'ACP clients have no dashboard action.' },
+    checksInterface: true,
+  },
+  openFile: { on: ['desktop', 'web'], absentBecause: NO_DOCUMENT_PREVIEW, checksInterface: false },
+  expectFilePreview: { on: ['desktop', 'web'], absentBecause: NO_DOCUMENT_PREVIEW, checksInterface: true },
   attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
   addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
@@ -538,10 +549,19 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
+export interface FilePreviewExpectation {
+  readonly path: string;
+  readonly cells: readonly string[];
+  readonly tabs?: readonly string[];
+}
+
 interface VerbSignatures {
   send(text: string): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
+  openDashboard(expected?: 'empty' | 'populated'): Promise<void>;
+  openFile(path: string): Promise<void>;
+  expectFilePreview(expectation: FilePreviewExpectation): Promise<void>;
   attach(path: string, text: string): Promise<void>;
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;

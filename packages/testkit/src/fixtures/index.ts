@@ -55,6 +55,7 @@ export {
   writeMcpConfig,
   type FakeMcpCatalog,
   type FakeMcpExit,
+  type FakeMcpOutputFile,
   type FakeMcpProcessTool,
   type FakeMcpReply,
   type FakeMcpServerOptions,

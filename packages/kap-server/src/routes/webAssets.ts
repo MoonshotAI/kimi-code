@@ -130,6 +130,8 @@ function mimeType(filePath: string): string {
       return 'image/x-icon';
     case '.woff2':
       return 'font/woff2';
+    case '.wasm':
+      return 'application/wasm';
     default:
       return 'application/octet-stream';
   }

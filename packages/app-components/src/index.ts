@@ -190,3 +190,5 @@ export { default as FontSettingsPreview } from './settings/FontSettingsPreview.v
 export { default as InspectorPane } from './panel/InspectorPane.vue';
 export * from './worktree/session';
 export * from './worktree/create';
+export { default as WorkspaceDashboard } from './market-cards/WorkspaceDashboard.vue';
+export { default as MarketCardDetail } from './market-cards/MarketCardDetail.vue';

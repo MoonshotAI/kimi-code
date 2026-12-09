@@ -5,6 +5,7 @@ export default {
   closeToRight: 'Close Tabs to the Right',
   closeAll: 'Close All Tabs',
   tabs: {
+    dashboard: 'Dashboard',
     diff: 'Changes',
     file: 'File',
     files: 'Files',
@@ -78,6 +79,10 @@ export default {
   closeTab: 'Close tab',
   expand: 'Expand panel',
   collapse: 'Restore panel',
+  previewChatOpen: 'Tell Kimi what to do',
+  previewChatTitle: 'Current conversation',
+  previewChatCollapse: 'Collapse conversation',
+  previewChatAttention: 'Needs your attention',
   hide: 'Close right panel',
   openPanel: 'Open right panel',
   launcherAria: 'Quick open',

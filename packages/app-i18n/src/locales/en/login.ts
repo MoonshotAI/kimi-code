@@ -6,6 +6,8 @@ export default {
   regionOverseasHint: 'Sign in with your {domain} account',
   oauthTitle: 'Sign in with Kimi',
   oauthHint: 'Finish authorizing in your browser to sign in',
+  agentRunsTitle: 'Sign in with AgentRuns',
+  agentRunsHint: 'Enterprise SSO via AgentRuns (independent from Kimi account)',
   starting: 'Starting sign-in flow…',
   openedHint: 'Finish authorizing in your browser ({time}).',
   blockedTitle: 'Could not open the login page',

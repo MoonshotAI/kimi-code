@@ -104,6 +104,18 @@ describe('handleRendererRequest', () => {
     expect(res.headers.get('document-policy')).toBeNull();
   });
 
+  it('serves WebAssembly for streaming compilation', async () => {
+    const root = await makeRoot();
+    const wasm = Uint8Array.of(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+    await writeFile(join(root, 'assets', 'module.wasm'), wasm);
+
+    const res = await handleRendererRequest(new Request('app://renderer/assets/module.wasm'), () => root);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/wasm');
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(wasm);
+  });
+
   it('returns 404 for missing file', async () => {
     const root = await makeRoot();
     const res = await handleRendererRequest(

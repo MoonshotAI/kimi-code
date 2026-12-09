@@ -1,0 +1,26 @@
+.conversation-layout {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  background: var(--color-bg);
+}
+
+.conversation-top-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--panel-head-h, 48px);
+}
+
+.conversation-top-drag.macos-desktop {
+  -webkit-app-region: drag;
+}
+
+.conversation-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}

@@ -6,6 +6,8 @@ export default {
   regionOverseasHint: '使用 {domain} 账号登录',
   oauthTitle: '登录 Kimi 账号',
   oauthHint: '在浏览器中完成授权即可登录',
+  agentRunsTitle: '使用 AgentRuns 账号登录',
+  agentRunsHint: '通过企业认证中心单点登录（与 Kimi 账号独立并存）',
   starting: '正在启动登录流程…',
   openedHint: '请在浏览器中完成授权（{time}）',
   blockedTitle: '未能自动打开登录页',

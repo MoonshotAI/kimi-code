@@ -42,7 +42,7 @@ async function mountTabBar() {
   });
   app = createApp({
     render: () => h(PanelTabBar, {
-      ...props, expanded: false, visible: true, canExpand: false, canOpenDiff: false, canOpenFiles: false, canOpenTerm: false,
+      ...props, expanded: false, visible: true, canExpand: false, canOpenDiff: false, canOpenFiles: false, canOpenDashboard: false, canOpenTerm: false,
       canOpenBrowser: true, canForkBrowser: false, browserStates: {}, canOpenBtw: false, onActivate: activated,
     }),
   });

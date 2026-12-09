@@ -4,6 +4,7 @@ import { computed, createApp, defineComponent, h, nextTick, ref, type App } from
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
+import { agentRunsSsoStore, configStore } from '@moonshot-ai/app-client/stores';
 import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 
@@ -137,6 +138,8 @@ async function openMenu(el: HTMLElement): Promise<HTMLElement> {
 }
 
 beforeEach(() => {
+  configStore().experimentalFlags = {};
+  agentRunsSsoStore().reset();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -160,6 +163,62 @@ beforeEach(() => {
   mockReloadManagedWorkspaces.mockClear();
   mockSwitchManagedWorkspace.mockReset();
   mockGetUsage.mockClear();
+});
+
+describe('UserMenu AgentRuns SSO experiment', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([false, true])('shows and refreshes AgentRuns only when the experiment is %s', async (enabled) => {
+    configStore().experimentalFlags = { agentruns_sso: enabled };
+    const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+
+    expect(menu.textContent?.includes('Sign in with AgentRuns')).toBe(enabled);
+    expect(refresh).toHaveBeenCalledTimes(enabled ? 1 : 0);
+  });
+
+  it('keeps a cached AgentRuns account hidden after its experiment is disabled', async () => {
+    mockManagedProviderStatus.value = null;
+    agentRunsSsoStore().signedIn = true;
+    const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+
+    expect(menu.textContent).not.toContain('AgentRuns');
+    expect(el.querySelector('.user-menu-trigger')?.textContent).not.toContain('AgentRuns');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('reports an AgentRuns logout failure and keeps the signed-in account visible', async () => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = null;
+    const sso = agentRunsSsoStore();
+    sso.signedIn = true;
+    vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
+    const logout = vi.spyOn(sso, 'logout').mockRejectedValue(new Error('SSO unavailable'));
+    const { el } = mountUserMenu('en');
+    const menu = await openMenu(el);
+    const signOut = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((item) => item.textContent?.includes('Sign out of AgentRuns'));
+    if (!signOut) throw new Error('Expected AgentRuns sign-out entry');
+
+    signOut.click();
+    await vi.waitFor(() => {
+      expect(mockToast).toHaveBeenCalledWith({
+        variant: 'danger',
+        position: 'bottom-right',
+        title: 'Operation failed',
+        message: 'SSO unavailable',
+      });
+    });
+
+    expect(logout).toHaveBeenCalledOnce();
+    expect(el.querySelector('.user-menu-trigger')?.textContent).toContain('AgentRuns account');
+    expect(sso.signedIn).toBe(true);
+  });
 });
 
 afterEach(() => {

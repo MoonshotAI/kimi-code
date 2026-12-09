@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DaemonKimiWebApi } from '../src/api/daemon/client';
 import { DaemonHttpClient } from '../src/api/daemon/http';
 import { DaemonEventSocket } from '../src/api/daemon/ws';
 import type { CredentialStore, Tracer } from '../src/contracts';
@@ -406,6 +407,61 @@ describe('DaemonHttpClient.getBlob maxBytes', () => {
 
     const blob = await client.getBlob('/fs:content', { path: '/small.txt' }, { maxBytes: 10 });
     expect(blob.size).toBe(3);
+  });
+
+  it.each(['application/octet-stream', 'application/json'])('cancels an oversized chunked %s response before the stream ends', async (type) => {
+    let cancelled = false;
+    let chunks = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunks += 1;
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+        if (chunks === 20) controller.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, { headers: { 'content-type': type } })));
+
+    await expect(makeClient({}).getBlob('/fs:content', { path: '/big.txt' }, { maxBytes: 5 })).rejects.toMatchObject({
+      name: 'FileTooLargeError', size: 6, limit: 5,
+    });
+    expect(cancelled).toBe(true);
+    expect(chunks).toBeLessThan(20);
+  });
+
+  it('returns a chunked file exactly at the cap', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0, 255]));
+        controller.enqueue(new Uint8Array([42]));
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(stream, {
+      headers: { 'content-type': 'application/octet-stream' },
+    })));
+
+    const blob = await makeClient({}).getBlob('/fs:content', { path: '/small.txt' }, { maxBytes: 3 });
+    expect(blob.type).toBe('application/octet-stream');
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([0, 255, 42]));
+  });
+});
+
+describe('DaemonKimiWebApi file downloads', () => {
+  it.each(['session', 'host'] as const)('applies a byte limit only to the bounded %s read', async (scope) => {
+    const fetchMock = vi.fn(async () => new Response('header\nrow', {
+      headers: { 'content-type': 'text/csv', 'content-length': '10' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new DaemonKimiWebApi({ origin: 'http://test.local', identity });
+    const download = (opts?: { maxBytes?: number }) => scope === 'session'
+      ? api.downloadSessionFile('session', 'file.csv', opts)
+      : api.downloadHostFile('/workspace/file.csv', opts);
+
+    await expect(download({ maxBytes: 6 })).rejects.toMatchObject({ name: 'FileTooLargeError', limit: 6 });
+    expect(await (await download()).text()).toBe('header\nrow');
   });
 });
 

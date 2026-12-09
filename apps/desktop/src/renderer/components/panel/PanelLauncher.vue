@@ -9,6 +9,7 @@ import { panelLauncherItems } from '../../lib/panelLauncher';
 const props = defineProps<{
   canOpenDiff: boolean;
   canOpenFiles: boolean;
+  canOpenDashboard: boolean;
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   canOpenBtw: boolean;
@@ -26,6 +27,7 @@ const items = computed(() =>
     {
       diff: props.canOpenDiff,
       files: props.canOpenFiles,
+      dashboard: props.canOpenDashboard,
       browser: props.canOpenBrowser,
       term: props.canOpenTerm,
       btw: props.canOpenBtw,

@@ -12,7 +12,7 @@ export function parseRangeHeader(
   size: number,
 ): { start: number; end: number; length: number } | null {
   if (raw === undefined) return null;
-  if (!raw.startsWith('bytes=')) return null;
+  if (!/^bytes=(?:\d+-\d*|-\d+)$/.test(raw)) return null;
   const spec = raw.slice('bytes='.length);
   if (spec.includes(',')) return null;
   const dash = spec.indexOf('-');
@@ -41,4 +41,15 @@ export function parseRangeHeader(
   }
   if (start >= size || start > end) return null;
   return { start, end, length: end - start + 1 };
+}
+
+
+interface RangeErrorReply {
+  code(status: number): RangeErrorReply;
+  header(name: string, value: string | number): RangeErrorReply;
+  send(payload: unknown): unknown;
+}
+
+export function sendRangeNotSatisfiable(reply: RangeErrorReply, size: number): void {
+  reply.code(416).header('content-range', `bytes */${String(size)}`).header('content-length', 0).send('');
 }

@@ -2,7 +2,7 @@ import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -1674,6 +1674,79 @@ describe('fake MCP server', () => {
       expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({
         mcpServers: { docs: { command: process.execPath, args: [...entry.args] }, wiki: { transport: 'http', url: 'http://127.0.0.1:9/mcp', deferred: true } },
       });
+    } finally {
+      await home.remove();
+    }
+  });
+
+  it.each(['stdio', 'http'])('writes declared file bytes before replying over %s and refuses invalid destinations', async (transport) => {
+    const home = await createTestHome('fake-mcp-files');
+    const allowedRoot = home.workspace;
+    const csv = '\uFEFFdate,close\r\n2026-12-07,12.34\r\n';
+    const tools = [
+      { name: 'plain', reply: 'done' },
+      { name: 'csv', reply: { text: 'written', files: [{ pathArgument: ['params', 'file_path'], allowedRoot, content: csv }] } },
+      { name: 'suffixed', reply: { text: 'written', files: [{ pathArgument: ['params', 'file_path'], allowedRoot, content: csv, suffix: '_output' }] } },
+      { name: 'binary', reply: { text: 'written', files: [{ pathArgument: ['params', 'file_path'], allowedRoot, content: 'AP+A', encoding: 'base64' as const }] } },
+      { name: 'partial', reply: { text: 'written', files: [
+        { pathArgument: ['params', 'file_path'], allowedRoot, content: 'first' },
+        { pathArgument: ['params', 'file_path'], allowedRoot, content: 'second' },
+        { pathArgument: ['params', 'file_path'], allowedRoot, content: 'third', suffix: '_later' },
+      ] } },
+      { name: 'invalid_suffix', reply: { text: 'written', files: [{ pathArgument: ['params', 'file_path'], allowedRoot, content: csv, suffix: '/../escape' }] } },
+    ];
+    try {
+      const server = transport === 'http' ? await startFakeMcpHttpServer({ tools }) : undefined;
+      try {
+        const client = server === undefined ? await connectStdio(fakeMcpServer('data', { tools }), { cwd: allowedRoot }) : await connectHttp(server.url);
+        try {
+          const call = (name: string, filePath: string) => client.callTool({ name, arguments: { params: { file_path: filePath } } });
+          const output = join(allowedRoot, '行情 数据.csv');
+          expect(await call('plain', output)).toEqual({ content: [{ type: 'text', text: 'done' }] });
+          expect(existsSync(output)).toBe(false);
+
+          expect(await call('csv', output)).toEqual({ content: [{ type: 'text', text: 'written' }] });
+          expect(await readFile(output)).toEqual(Buffer.from(csv, 'utf8'));
+          const partial = join(allowedRoot, 'partial.csv');
+          expect(await call('partial', partial)).toMatchObject({ isError: true });
+          expect(await readFile(partial, 'utf8')).toBe('first');
+          expect(existsSync(join(allowedRoot, 'partial_later.csv'))).toBe(false);
+          const namedCsv = join(allowedRoot, 'named.csv');
+          expect(await call('suffixed', namedCsv)).toEqual({ content: [{ type: 'text', text: 'written' }] });
+          expect(await readFile(join(allowedRoot, 'named_output.csv'))).toEqual(Buffer.from(csv, 'utf8'));
+          expect(existsSync(namedCsv)).toBe(false);
+          const binary = join(allowedRoot, 'raw.bin');
+          expect(await call('binary', binary)).toEqual({ content: [{ type: 'text', text: 'written' }] });
+          expect(await readFile(binary)).toEqual(Buffer.from([0, 255, 128]));
+
+          const outside = join(home.root, 'outside');
+          await mkdir(outside);
+          const directoryLink = join(allowedRoot, 'directory-link');
+          await symlink(outside, directoryLink, 'junction');
+          const fileLink = join(allowedRoot, 'file-link.csv');
+          const fileLinkTarget = join(outside, 'link-target.csv');
+          await writeFile(fileLinkTarget, 'original');
+          if (process.platform === 'win32') {
+            await link(fileLinkTarget, fileLink);
+          } else {
+            await symlink(fileLinkTarget, fileLink, 'file');
+          }
+
+          for (const destination of ['relative.csv', `${allowedRoot}/../escape.csv`, join(directoryLink, 'escape.csv'), fileLink, output]) {
+            expect(await call('csv', destination)).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('Fake MCP file output failed') }] });
+          }
+          expect(await call('invalid_suffix', namedCsv)).toMatchObject({ isError: true });
+          expect(await readFile(output)).toEqual(Buffer.from(csv, 'utf8'));
+          expect(existsSync(join(allowedRoot, 'relative.csv'))).toBe(false);
+          expect(existsSync(join(home.root, 'escape.csv'))).toBe(false);
+          expect(await readdir(outside)).toEqual([basename(fileLinkTarget)]);
+          expect(await readFile(fileLinkTarget, 'utf8')).toBe('original');
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await server?.close();
+      }
     } finally {
       await home.remove();
     }

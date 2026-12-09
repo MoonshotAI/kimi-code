@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { kimiRendererViteConfig } from '@moonshot-ai/vite-preset';
+import { documentPreviewAssetsPlugin } from './scripts/document-preview-assets';
 
 const root = fileURLToPath(new URL('./src/renderer', import.meta.url));
 const outDir = fileURLToPath(new URL('./desktop-dist', import.meta.url));
@@ -27,6 +28,7 @@ const preset = kimiRendererViteConfig({
 export default defineConfig({
   ...preset,
   root,
+  plugins: [...(preset.plugins ?? []), documentPreviewAssetsPlugin()],
   publicDir: fileURLToPath(new URL('./src/renderer/public', import.meta.url)),
   server: {
     host: '127.0.0.1',

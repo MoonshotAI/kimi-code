@@ -41,5 +41,6 @@ export function closestRegion(target: EventTarget | null, selector: string): Ele
 }
 
 export function selectContentsOf(el: Element): void {
-  el.ownerDocument.getSelection()?.selectAllChildren(el);
+  const content = el.shadowRoot?.querySelector('[data-panel-content]') ?? el;
+  el.ownerDocument.getSelection()?.selectAllChildren(content);
 }

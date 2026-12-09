@@ -34,6 +34,39 @@ export function sessionLink(sessionId: string): string {
   return `${SESSION_LINK_PREFIX}${encodeURIComponent(sessionId)}`;
 }
 
+const DASHBOARD_PATH = '/dashboard';
+
+export type DashboardTarget =
+  | { kind: 'overview' }
+  | { kind: 'detail'; workspaceId: string; cardId: string };
+
+export function dashboardUrl(target: DashboardTarget): string {
+  if (target.kind === 'overview') return DASHBOARD_PATH;
+  return `${DASHBOARD_PATH}/workspaces/${encodeURIComponent(target.workspaceId)}/cards/${encodeURIComponent(target.cardId)}`;
+}
+
+export function readDashboardTargetFromLocation(loc: Pick<Location, 'pathname'>): DashboardTarget | null | undefined {
+  const { pathname } = loc;
+  if (pathname === DASHBOARD_PATH) return { kind: 'overview' };
+  const modern = pathname.startsWith(`${DASHBOARD_PATH}/`);
+  const legacy = /^\/workspaces\/[^/]*\/dashboard(?:\/|$)/.test(pathname);
+  if (!modern && !legacy) return undefined;
+  const match = modern
+    ? /^\/dashboard\/workspaces\/([^/]+)\/cards\/([^/]+)$/.exec(pathname)
+    : /^\/workspaces\/([^/]+)\/dashboard(?:\/cards\/([^/]+))?$/.exec(pathname);
+  const workspace = match?.[1];
+  if (!workspace) return null;
+  const card = match?.[2];
+  try {
+    const workspaceId = decodeURIComponent(workspace);
+    return card === undefined
+      ? { kind: 'overview' }
+      : { kind: 'detail', workspaceId, cardId: decodeURIComponent(card) };
+  } catch {
+    return null;
+  }
+}
+
 export function parseSessionIdOrLink(input: string): string | undefined {
   const trimmed = input.trim();
   if (trimmed.length === 0 || /\s/.test(trimmed)) return undefined;

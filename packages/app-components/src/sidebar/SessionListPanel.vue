@@ -98,9 +98,10 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
 });
 const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => workspaces.activeWorkspaceId);
+const showActiveSelection = computed(() => client.mainView.value !== 'dashboard');
+const activeWorkspaceId = computed(() => showActiveSelection.value ? workspaces.activeWorkspaceId : null);
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
-const activeId = computed(() => sessionStore.activeSessionId ?? '');
+const activeId = computed(() => showActiveSelection.value ? sessionStore.activeSessionId ?? '' : '');
 const flatSessions = computed(() => {
   if (client.sidebarFlatSessions) return client.sidebarFlatSessions.value;
   const pinned = new Set(workspaces.pinnedWorkspaceIds);
@@ -423,7 +424,7 @@ function expandGroupIfCollapsed(wsId: string | null, sessionId?: string): void {
 }
 
 const openGroups = computed(() =>
-  visibleOpenGroups(groups.value, activeWorkspaceId.value, sidebarTabs.value),
+  visibleOpenGroups(groups.value, workspaces.activeWorkspaceId, sidebarTabs.value),
 );
 
 const displayedOpenGroups = computed(() => [...pinnedWorkspaceGroups.value, ...openGroups.value]);

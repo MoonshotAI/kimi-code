@@ -530,6 +530,8 @@ notify_user = true
 wait_for = true
 ```
 
+桌面端、Web 界面和 Remote Control 现已默认启用 [文档预览](../guides/web.md#预览文档)、文件标签页和最大化文件面板中的聊天功能。如果之前配置过，可删除 `[experimental.cli]` 或 `[experimental.desktop]` 下的 `document_preview`，并移除环境变量 `KIMI_CODE_EXPERIMENTAL_DOCUMENT_PREVIEW`。这些设置不再控制预览，设为 `false` 也不会关闭功能。
+
 ## `services`
 
 `services` 配置网页搜索（`moonshot_search`）和网页抓取（`moonshot_fetch`）两项内置服务。只识别这两个固定 key，其他 key 会被忽略。两项字段相同：

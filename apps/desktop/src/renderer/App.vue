@@ -18,6 +18,8 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchE
 import { useTerminalActivity } from './composables/useTerminalActivity';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
+import { OpenMarketCardKey } from '@moonshot-ai/app-client/contracts';
+import WorkspaceDashboardView from './components/WorkspaceDashboardView.vue';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
@@ -49,7 +51,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
+import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, agentRunsSsoStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
@@ -62,7 +64,6 @@ import type { ColorScheme, FontScale, PromptAttachment, ChatGateVerdict } from '
 import type { OpenMediaRequest, ToolMedia, TurnAttachment, WorkspaceView } from './types';
 import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
-import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from '@moonshot-ai/app-client/panel';
 import { panelLauncherItems } from './lib/panelLauncher';
@@ -218,6 +219,14 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
+const showChatPanels = computed(() => client.mainView.value !== 'dashboard');
+provide(OpenMarketCardKey, (workspaceId, cardId) => {
+  if (!workspaces.visibleWorkspaceIds.has(workspaceId) || client.activeWorkspaceId.value !== workspaceId) {
+    client.notify({ severity: 'warning', title: t('workspace.market.unavailable') });
+    return;
+  }
+  panel.openTab('dashboard', { workspaceId, cardId });
+});
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
 const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
@@ -228,6 +237,8 @@ const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore())
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
 const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
+const { signedIn: agentRunsSignedIn } = storeToRefs(agentRunsSsoStore());
+const agentRunsSsoEnabled = computed(() => client.experimentalFlags.value['agentruns_sso'] === true);
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
 const {
@@ -393,6 +404,7 @@ onMounted(() => {
         return;
       }
       if (menuId === 'close-panel-tab') {
+        if (!showChatPanels.value) return runShortcutAction('closeSessionView', 'menu');
         if (anyOverlayOpen.value) return;
         if (panel.panelVisible.value && panel.activeTabId.value) {
           if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
@@ -402,7 +414,7 @@ onMounted(() => {
         return;
       }
       if (menuId === 'browser-reload' || menuId === 'browser-new-tab' || menuId === 'browser-focus-address') {
-        if (anyOverlayOpen.value) return;
+        if (!showChatPanels.value || anyOverlayOpen.value) return;
         const action = menuId === 'browser-reload' ? 'reload' : menuId === 'browser-new-tab' ? 'new-tab' : 'focus-address';
         void (async () => {
           const handled = await panelTabsRef.value?.browserShortcut(action);
@@ -573,6 +585,7 @@ const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', Se
 };
 
 function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
+  if (!showChatPanels.value && ['archiveSession', 'toggleRightPanel', 'toggleSideChat', 'openInDefaultApp', 'newTerminalTab', 'toggleTerminal', 'nextPanelTab', 'previousPanelTab', 'openDiffTab', 'toggleFilesPanel', 'captureScreenshot'].includes(id)) return;
   track('action_invoked', { action: id, source });
   switch (id) {
     case 'openSettings':
@@ -604,6 +617,13 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       handleCreateSession();
       break;
     case 'closeSessionView':
+      if (!showChatPanels.value) {
+        const target = client.dashboardTarget.value;
+        if (target?.kind === 'detail') client.openDashboard();
+        else if (client.activeSessionId.value) void client.selectSession(client.activeSessionId.value);
+        else handleCreateSession();
+        break;
+      }
       if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
         if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
         else panel.closeTab(panel.activeTabId.value);
@@ -708,7 +728,14 @@ function selectAllFromMenu(): void {
     return;
   }
   if (anyOverlayOpen.value) {
-    selectContentsOf(document.body);
+    const evidence = document.querySelector('.market-card-evidence-dialog');
+    const region = evidence?.querySelector('[data-panel-content]') ?? evidence ?? document.body;
+    if (region instanceof HTMLElement) selectContentsOf(region);
+    return;
+  }
+  if (!showChatPanels.value) {
+    const region = document.querySelector('.dashboard-main');
+    if (region instanceof HTMLElement) selectContentsOf(region);
     return;
   }
   conversationPaneRef.value?.selectAllRegion(active);
@@ -768,11 +795,6 @@ function onHistoryMouseButton(e: MouseEvent): void {
   navigateHistory(e.button === 3 ? 'back' : 'forward');
 }
 
-const filePreview = useFilePreview({
-  client: { ...client, getFsHome: () => client.getFsHome(client.visibleWorkspace.value?.hostId) },
-  t: (key, params) => (params === undefined ? t(key) : t(key, params)),
-});
-
 const {
   SIDEBAR_WIDTH_KEY,
   SIDEBAR_DEFAULT,
@@ -789,6 +811,7 @@ const {
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
   client,
+  fileRoot: computed(() => workspaces.activePanelRoots.root),
   sideWidth: sidebarOccupiedWidth,
   browserPersistence: browserPersistenceBridge === null ? undefined : {
     load: () => browserPersistenceBridge.browserGetSessions(),
@@ -1096,6 +1119,7 @@ const canOpenBrowserTab = computed(() => canUseNativeBrowser() && !isMobile.valu
 const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   diff: Boolean(client.activeSessionId.value),
   files: Boolean(client.activeWorkspaceId.value),
+  dashboard: Boolean(client.activeWorkspaceId.value),
   browser: canOpenBrowserTab.value,
   term: canOpenTermTab.value,
   btw: Boolean(client.activeSessionId.value),
@@ -1257,7 +1281,7 @@ provide(panelApiKey, {
     if (active?.type !== 'file') return false;
     const payload = active.payload as FileTabPayload;
     if (typeof payload.content === 'string') return false;
-    const mime = filePreview.previewFile.value?.mime ?? '';
+    const mime = panelTabsRef.value?.activeFile?.mime ?? '';
     return isPurePreviewFile(payload.path, mime);
   },
   pfcHost: () => panelTabsRef.value?.pfcHostEl ?? null,
@@ -1626,7 +1650,7 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+const browserOccluded = computed(() => !showChatPanels.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 
 async function confirmLogout(): Promise<void> {
@@ -1747,6 +1771,23 @@ async function handleStartOAuthLogin(region?: OAuthRegion) {
   return client.startOAuthLogin(region);
 }
 
+async function handleStartAgentRunsLogin() {
+  return agentRunsSsoStore().startLogin();
+}
+
+async function handlePollAgentRunsLogin() {
+  return agentRunsSsoStore().pollLogin();
+}
+
+async function handleCancelAgentRunsLogin() {
+  await agentRunsSsoStore().cancelLogin();
+}
+
+async function handleAgentRunsLoginSuccess() {
+  if (!agentRunsSsoEnabled.value) return;
+  await agentRunsSsoStore().refreshStatus();
+}
+
 async function handlePollOAuthLogin() {
   return client.pollOAuthLogin();
 }
@@ -1774,6 +1815,13 @@ async function handleWizardLoginSuccess(): Promise<void> {
   await client.checkAuth();
   await client.load();
   refreshUpgradeRegion();
+}
+
+async function handleWizardAgentRunsLoginSuccess(): Promise<void> {
+  if (!agentRunsSsoEnabled.value) return;
+  completeOnboarding();
+  await agentRunsSsoStore().refreshStatus();
+  await client.load();
 }
 
 async function handleEditMessage(payload: {
@@ -2565,8 +2613,8 @@ function openPr(url: string): void {
         'custom-titlebar': hasCustomTitleBar,
         vibrancy: isMacosDesktop && vibrancy,
         fullscreen: isFullscreen,
-        'panel-expanded': panel.panelExpanded.value,
-        'right-panel-open': panel.panelVisible.value,
+        'panel-expanded': showChatPanels && panel.panelExpanded.value,
+        'right-panel-open': showChatPanels && panel.panelVisible.value,
         'layout-moving': layoutMotion.layoutMoving.value,
       }"
       :inert="showOnboarding"
@@ -2588,6 +2636,7 @@ function openPr(url: string): void {
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
+        @open-dashboard="client.openDashboard"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
         @edit-workspace="openWorkspaceEditor($event)"
@@ -2615,9 +2664,10 @@ function openPr(url: string): void {
     <!-- Mobile navigation: slim top bar (switcher + settings sheets). -->
     <MobileTopBar
       v-else
-      :workspace="visibleWorkspace"
-      :session-title="sessionViews.activeSessionTitle"
-      :status="activeDisplayStatus"
+      :workspace="showChatPanels ? visibleWorkspace : null"
+      :label="showChatPanels ? '' : t('workspace.market.dashboard')"
+      :session-title="showChatPanels ? sessionViews.activeSessionTitle : ''"
+      :status="showChatPanels ? activeDisplayStatus : 'idle'"
       @open-switcher="showMobileSwitcher = true"
       @open-settings="runShortcutAction('openSettings', 'button')"
     />
@@ -2665,6 +2715,7 @@ function openPr(url: string): void {
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
+    <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"
       :batch-running="sessionAdminBatchRunning"
@@ -2673,11 +2724,12 @@ function openPr(url: string): void {
     />
 
     <PanelTabs
-      v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
+      v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs || panel.panelTabs.value.some(tab => tab.type === 'file')"
+      v-show="showChatPanels"
+      :inert="!showChatPanels"
       ref="panelTabsRef"
       :panel="panel"
       :layout-moving="layoutMotion.layoutMoving.value"
-      :file-preview="filePreview"
       :open-file="openFileTarget"
       :on-open-media="onOpenMedia"
       :on-open-btw="openBtwFromPanel"
@@ -2692,7 +2744,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile"
+      v-if="!isMobile && showChatPanels"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -2761,13 +2813,14 @@ function openPr(url: string): void {
          first open — unmounting would lose xterm scrollback. -->
     <section
       v-if="terminalEverOpened"
+      v-show="showChatPanels"
       ref="terminalPanelEl"
       class="terminal-panel"
       :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
       :aria-hidden="!terminalOpen"
-      :inert="!terminalOpen"
+      :inert="!showChatPanels || !terminalOpen"
     >
       <TerminalResizeHandle
         v-if="terminalOpen"
@@ -2783,7 +2836,7 @@ function openPr(url: string): void {
       <TerminalPanel :cwd="terminalCwd" @quote-action="handleQuoteAction" @move-to-panel="moveTerminalToPanel" />
     </section>
 
-    <TerminalDropZone v-if="terminalStore.available && !isMobile" />
+    <TerminalDropZone v-if="showChatPanels && terminalStore.available && !isMobile" />
 
     <ModelSwitchConfirmDialog
       v-if="modelSwitchConfirmPending !== null"
@@ -2927,8 +2980,9 @@ function openPr(url: string): void {
       :pinned-sessions="pinnedSessions"
       :flat-has-more="flatSessionsHasMore"
       :flat-loading-more="flatSessionsLoadingMore"
-      :active-workspace-id="activeWorkspaceId"
-      :active-id="activeSessionId"
+      @open-dashboard="client.openDashboard"
+      :active-workspace-id="showChatPanels ? activeWorkspaceId : null"
+      :active-id="showChatPanels ? activeSessionId : ''"
       :attention-by-session="attentionBySession"
       :attention-by-workspace="attentionByWorkspace"
       @select="handleSelectSession($event)"
@@ -2987,12 +3041,17 @@ function openPr(url: string): void {
     <OnboardingWizard
       v-if="initialized && showOnboarding"
       :signed-in="signedIn"
+      :agent-runs-signed-in="agentRunsSsoEnabled && agentRunsSignedIn"
       :on-start-o-auth-login="handleStartOAuthLogin"
       :on-poll-o-auth-login="handlePollOAuthLogin"
       :on-cancel-o-auth-login="handleCancelOAuthLogin"
       :on-get-o-auth-region="handleGetOAuthRegion"
+      :on-start-agent-runs-login="agentRunsSsoEnabled ? handleStartAgentRunsLogin : undefined"
+      :on-poll-agent-runs-login="agentRunsSsoEnabled ? handlePollAgentRunsLogin : undefined"
+      :on-cancel-agent-runs-login="agentRunsSsoEnabled ? handleCancelAgentRunsLogin : undefined"
       @complete="completeOnboarding"
       @login-success="handleWizardLoginSuccess"
+      @agent-runs-login-success="handleWizardAgentRunsLoginSuccess"
       @add-provider="handleWizardAddProvider"
     />
     <!-- Login Dialog overlay. It is outside `.app` so `/login` can open it too. -->
@@ -3012,7 +3071,13 @@ function openPr(url: string): void {
       :on-poll-o-auth-login="hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin"
       :on-cancel-o-auth-login="hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin"
       :on-get-o-auth-region="hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion"
+      :on-start-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handleStartAgentRunsLogin"
+      :on-poll-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handlePollAgentRunsLogin"
+      :on-cancel-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handleCancelAgentRunsLogin"
+      :kimi-signed-in="hostLoginId !== null ? false : signedIn"
+      :agent-runs-signed-in="hostLoginId !== null ? false : agentRunsSsoEnabled && agentRunsSignedIn"
       @success="hostLoginId !== null ? finishHostLogin(hostLoginId) : handleLoginSuccess()"
+      @agent-runs-success="handleAgentRunsLoginSuccess()"
       @close="hostLoginId !== null ? hostsStore().closeLogin() : (showLogin = false)"
     />
     <!-- Floating preview for tool-card media (image/video). The component
@@ -3180,6 +3245,9 @@ function openPr(url: string): void {
   from { opacity: 0; }
 }
 
+.app:not(.mobile) > .dashboard-main { grid-column: 3; grid-row: 1; }
+.app.mobile > .dashboard-main { grid-column: 1; grid-row: 2; }
+.app.sidebar-collapsed:not(.mobile) > .dashboard-main { padding-top: var(--panel-head-h, 48px); }
 .app.mobile {
   grid-template-columns: 1fr;
   grid-template-rows: auto 1fr;

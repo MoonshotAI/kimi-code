@@ -220,3 +220,5 @@ export function registerModelPickerOpener(opener: (sessionId?: string) => Promis
 export async function openModelPicker(sessionId?: string): Promise<void> {
   await modelPickerOpener?.(sessionId);
 }
+
+export const OpenMarketCardKey: InjectionKey<(workspaceId: string, cardId: string) => void> = Symbol('openMarketCard');

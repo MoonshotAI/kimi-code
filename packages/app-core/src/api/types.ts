@@ -1,3 +1,5 @@
+import type { AgentRunsSsoStatus, AgentRunsSsoUserInfoResult } from '@moonshot-ai/kimi-code-oauth';
+export type { AgentRunsUserInfo, AgentRunsSsoStatus, AgentRunsSsoUserInfoResult } from '@moonshot-ai/kimi-code-oauth';
 
 import type { ToolMedia } from '../client/types';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
@@ -1308,6 +1310,94 @@ export interface MediaBlobOptions {
   cache?: RequestCache;
 }
 
+export interface FileMediaSource {
+  url: string;
+  mime: string;
+  size: number;
+  release(): Promise<void>;
+}
+
+export interface FileDownloadOptions extends MediaBlobOptions {
+  maxBytes?: number;
+}
+
+
+export interface AppMarketBinding {
+  securityCode: string;
+  marketTimezone: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  adapterId: string;
+  dataSourceName: string;
+  actualSource: string;
+}
+
+export interface AppMarketIdentity {
+  schemaVersion: 1;
+  cardId: string;
+  workspaceId: string;
+  title: string;
+  createdAt: string;
+  creationKey: string;
+  binding: AppMarketBinding;
+  sourceSessionId?: string;
+}
+
+export interface AppMarketQuote {
+  securityCode: string;
+  tradeDate: string;
+  close: string;
+  currency: string;
+  unit: string;
+  adjustment: 'unadjusted' | 'forward' | 'backward';
+  actualSource: string;
+  finalized: true;
+}
+
+export interface AppMarketCardRun {
+  runId: string;
+  idempotencyKey: string;
+  requestedDate: string;
+  startedAt: string;
+  finishedAt?: string;
+  state: 'running' | 'success' | 'empty' | 'invalid' | 'error' | 'interrupted';
+  queryParameters: Readonly<Record<string, unknown>>;
+  pluginToolCallId?: string;
+  providerRequestId?: string;
+  error?: string;
+}
+
+export interface AppMarketSuccess {
+  runId: string;
+  quote: AppMarketQuote;
+  refreshedAt: string;
+}
+
+export interface AppMarketCard {
+  cardId: string;
+  workspaceId: string;
+  identity?: AppMarketIdentity;
+  lastAttempt?: AppMarketCardRun;
+  lastSuccess?: AppMarketSuccess;
+  integrityError?: string;
+}
+
+export interface AppMarketRunAccepted {
+  runId: string;
+  card: AppMarketCard;
+}
+
+export interface AppCreateMarketCardInput {
+  securityCode: string;
+  requestedDate: string;
+  adjustment: AppMarketBinding['adjustment'];
+  title?: string;
+  idempotencyKey: string;
+}
+
+export type AppMarketArtifactKind = 'raw' | 'table' | 'response';
+
 export interface ReadRequestOptions {
   background?: boolean;
   signal?: AbortSignal;
@@ -1508,12 +1598,19 @@ export interface KimiWebApi {
   getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
   getFileDiff(sessionId: string, path: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<{ path: string; diff: string; truncated: boolean }>;
   getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
-  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
+  createSessionFileMediaSource(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): Promise<FileMediaSource>;
+  downloadSessionFile(sessionId: string, path: string, opts?: FileDownloadOptions & { allowExternalSymlinks?: boolean }): Promise<Blob>;
   openFile(sessionId: string, input: { path: string; line?: number }): Promise<{ opened: true }>;
   revealFile(sessionId: string, input: { path: string }): Promise<{ revealed: true }>;
   openInApp(sessionId: string, appId: string, path: string, line?: number): Promise<void>;
   connectEvents(handlers: KimiEventHandlers): KimiEventConnection;
 
+  listMarketCards(workspaceId: string, options?: ReadRequestOptions): Promise<AppMarketCard[]>;
+  getMarketCard(workspaceId: string, cardId: string, options?: ReadRequestOptions): Promise<AppMarketCard>;
+  createMarketCard(workspaceId: string, input: AppCreateMarketCardInput): Promise<AppMarketRunAccepted>;
+  refreshMarketCard(workspaceId: string, cardId: string, input: { idempotencyKey: string }, options?: ReadRequestOptions): Promise<AppMarketRunAccepted>;
+  getMarketCardRun(workspaceId: string, cardId: string, runId: string, options?: ReadRequestOptions): Promise<AppMarketCardRun>;
+  readMarketCardArtifact(workspaceId: string, cardId: string, runId: string, kind: AppMarketArtifactKind, options?: FileDownloadOptions): Promise<Blob>;
   listWorkspaces(): Promise<AppWorkspace[]>;
   addWorkspace(input: { root: string; name?: string; additionalDirs?: string[]; idempotencyKey: string; hostId?: string }): Promise<AppWorkspace>;
   updateWorkspace(id: string, input: { name?: string; additionalDirs?: string[] }): Promise<AppWorkspace>;
@@ -1560,7 +1657,8 @@ export interface KimiWebApi {
   getSessionMediaBlob(sessionId: string, fileId: string, options?: MediaBlobOptions): Promise<Blob>;
 
   readHostFileContent(path: string): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; mime: string; isBinary: boolean; size: number }>;
-  downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
+  createHostFileMediaSource(path: string): Promise<FileMediaSource>;
+  downloadHostFile(path: string, opts?: FileDownloadOptions): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
@@ -1582,6 +1680,12 @@ export interface KimiWebApi {
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
+  startAgentRunsSsoLogin(): Promise<OAuthLoginStartResult>;
+  pollAgentRunsSsoLogin(): Promise<OAuthLoginPollResult | null>;
+  cancelAgentRunsSsoLogin(): Promise<{ cancelled: boolean; status: string }>;
+  getAgentRunsSsoStatus(): Promise<AgentRunsSsoStatus>;
+  getAgentRunsSsoUserInfo(): Promise<AgentRunsSsoUserInfoResult>;
+  logoutAgentRunsSso(): Promise<{ loggedOut: boolean }>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
   patchUiPreferences(
@@ -1606,6 +1710,15 @@ export interface KimiWebApi {
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';
+
+export type OAuthLoginPollStatus = 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled' | 'error';
+
+export interface OAuthLoginPollResult {
+  flowId: string;
+  status: OAuthLoginPollStatus;
+  resolvedAt?: string;
+  errorMessage?: string;
+}
 
 export type OAuthLoginStartResult =
   | {

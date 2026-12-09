@@ -1,3 +1,4 @@
+import { parseDashboardTabPayload } from '@moonshot-ai/app-client/panel';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
 import type { Ref } from 'vue';
@@ -19,7 +20,7 @@ import type {
 } from '@moonshot-ai/app-client/panel';
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
 import type { OpenMediaRequest } from '../../types';
-import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
+import { pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { filesStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
@@ -52,86 +53,89 @@ export interface PanelAdapterClient {
 export interface PanelAdapterCtx {
   panel: ReturnType<typeof usePanelTabs>;
   client: PanelAdapterClient;
-  filePreview: ReturnType<typeof useFilePreview>;
-  previewStale: Ref<boolean>;
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
   openFile: (target: FilePreviewRequest) => void;
 }
 
-export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
+export interface FilePanelAdapterCtx extends Pick<PanelAdapterCtx, 'panel' | 'client' | 'openFile'> {
+  filePreview: ReturnType<typeof useFilePreview>;
+  previewStale: Ref<boolean>;
+}
+
+export function filePreviewPanelProps(tab: PanelTab, ctx: FilePanelAdapterCtx) {
   const { panel, client, filePreview } = ctx;
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
   };
+  const payload = tab.payload as FileTabPayload;
+  const sessionId = client.activeSessionId.value || null;
+  const workspaceId = client.activeWorkspaceId.value;
+  const { root: panelRoot, roots } = workspacesStore().activePanelRoots;
+  const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
+  return {
+    preview: {
+      file: filePreview.previewFile.value,
+      loading: filePreview.previewLoading.value,
+      error: filePreview.previewError.value,
+      line: payload.line,
+      downloadUrl: filePreview.previewDownloadUrl.value,
+      mediaUrl: filePreview.previewMediaUrl.value,
+      documentBlob: filePreview.previewBlob.value,
+      refreshError: filePreview.previewRefreshError.value,
+      downloadFile: filePreview.downloadPreviewFile,
+      displayPath: filePreview.previewAbsolutePath.value ?? undefined,
+      closable: true,
+      externalActions: filePreview.previewExternalActions.value,
+      assumed: filePreview.previewTarget.value?.assumed === true,
+      stale: ctx.previewStale.value,
+      refreshing: filePreview.previewRefreshing.value,
+      openFile: ctx.openFile,
+      onClose: closeThis,
+      onOpenExternal: () => filePreview.openPreviewInEditor(),
+      onReveal: () => filePreview.revealPreviewFile(),
+      onRefresh: () => filePreview.refreshFilePreview(),
+    },
+    tree: {
+      available: sessionId !== null || panelRoot !== '',
+      sessionId,
+      workspaceId: workspaceId !== null && workspacesStore().workspaces.some(workspace => workspace.id === workspaceId) ? workspaceId : undefined,
+      roots,
+      root,
+      cwd: panelRoot,
+      selectedPath: filePreview.previewAbsolutePath.value === null ? null : pathRelativeTo(filePreview.previewAbsolutePath.value, root),
+      onSelectRoot: (nextRoot: string) =>
+        filesStore().selectFileTreeRoot(workspaceId, roots, nextRoot, panelRoot),
+      onSelectFile: (path: string) => {
+        const target = { path: resolveLocalPath(root, path) };
+        ctx.openFile(target);
+      },
+    },
+  };
+}
 
-  const toTreePath = (p: string): string => {
-    const windows = isWindowsPath(p) || isWindowsPath(client.status.value.cwd);
-    const isAbsolute = p.startsWith('/') || p.startsWith('\\\\') || /^[a-zA-Z]:[\\/]/.test(p);
-    const fold = (s: string): string => (windows ? s.toLowerCase() : s);
-    const unified = fold(normalizeRelativePath(p));
-    if (!isAbsolute) return unified;
-    const base = fold(normalizeRelativePath(client.status.value.cwd));
-    if (base === '') return unified;
-    return pathRelativeTo(unified, base) ?? `/${unified}`;
+export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
+  const { panel, client } = ctx;
+  const closeThis = () => {
+    panel.closeTab(tab.id);
+    focusAfterTabClose();
   };
 
   switch (tab.type) {
-    case 'file': {
-      const payload = tab.payload as FileTabPayload;
-      const sessionId = client.activeSessionId.value;
+    case 'dashboard': {
       const workspaceId = client.activeWorkspaceId.value;
-      const { root: panelRoot, roots } = workspacesStore().activePanelRoots;
-      const root = filesStore().resolveFileTreeRoot(workspaceId, roots, panelRoot);
+      const payload = parseDashboardTabPayload(tab.payload);
       return {
-        preview: {
-          file: filePreview.previewFile.value,
-          loading: filePreview.previewLoading.value,
-          error: filePreview.previewError.value,
-          line: payload.line,
-          downloadUrl: filePreview.previewDownloadUrl.value,
-          mediaUrl: filePreview.previewMediaUrl.value,
-          displayPath: filePreview.previewAbsolutePath.value ?? undefined,
-          closable: true,
-          externalActions: filePreview.previewExternalActions.value,
-          assumed: filePreview.previewTarget.value?.assumed === true,
-          stale: ctx.previewStale.value,
-          refreshing: filePreview.previewRefreshing.value,
-          openFile: ctx.openFile,
-          onClose: closeThis,
-          onOpenExternal: () => filePreview.openPreviewInEditor(),
-          onReveal: () => filePreview.revealPreviewFile(),
-          onRefresh: () => filePreview.refreshFilePreview(),
-        },
-        tree: {
-          available: sessionId !== null,
-          sessionId,
-          roots,
-          root,
-          cwd: panelRoot,
-          selectedPath: filePreview.previewNormalizedPath.value,
-          onSelectRoot: (nextRoot: string) =>
-            filesStore().selectFileTreeRoot(workspaceId, roots, nextRoot, panelRoot),
-          onSelectFile: (path: string) => {
-            const existing = panel.panelTabs.value.find(
-              (candidate) =>
-                candidate.type === 'file' &&
-                candidate.id !== tab.id &&
-                (candidate.payload as FileTabPayload | undefined)?.path !== undefined &&
-                toTreePath((candidate.payload as FileTabPayload).path) === toTreePath(path),
-            );
-            if (existing !== undefined) {
-              panel.activateTab(existing.id);
-              return;
-            }
-            panel.updateTabPayload(tab.id, { path } satisfies FileTabPayload);
-          },
+        project: { workspaceId, ...(payload?.workspaceId === workspaceId && payload.cardId ? { cardId: payload.cardId } : {}) },
+        onSelectCard: (cardId?: string) => {
+          if (!workspaceId || client.activeWorkspaceId.value !== workspaceId || !workspacesStore().visibleWorkspaceIds.has(workspaceId)) return;
+          panel.updateTabPayload(tab.id, { workspaceId, ...(cardId ? { cardId } : {}) });
         },
       };
     }
     case 'files':
-      return {};
+      return { openFile: ctx.openFile };
     case 'diff': {
       const root = (tab.payload as DiffTabPayload | undefined)?.root;
       const sessionId = client.activeSessionId.value;
