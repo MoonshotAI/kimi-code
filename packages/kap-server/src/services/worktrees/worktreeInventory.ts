@@ -66,12 +66,56 @@ interface KnownWorktree {
   readonly repoRoot: string;
   readonly branch?: string;
   readonly origin: Worktree['origin'];
-  readonly workspace?: Project;
+  readonly fallbackWorkspace?: Project;
   readonly exists: boolean;
+}
+
+interface VisibleProjectsSnapshot {
+  readonly projectById: ReadonlyMap<string, Project>;
+  readonly projectsByRoot: ReadonlyMap<string, readonly Project[]>;
+  readonly fallbackByRoot: ReadonlyMap<string, Project>;
+  readonly stamp: string;
 }
 
 interface SessionsByDirectory {
   under(directory: string): WorktreeSessionRef[];
+  entriesUnder(directory: string): readonly IndexedSession[];
+}
+
+function resolveSessionProject(
+  entries: readonly IndexedSession[],
+  projectById: ReadonlyMap<string, Project>,
+): Project | undefined {
+  let archivedManaged: Project | undefined;
+  let activeImplicit: Project | undefined;
+  let archivedImplicit: Project | undefined;
+  for (const entry of entries) {
+    const project = projectById.get(entry.workspaceId);
+    if (project === undefined) continue;
+    if (project.kind === 'managed') {
+      if (!entry.archived) return project;
+      archivedManaged ??= project;
+    } else if (entry.archived) {
+      archivedImplicit ??= project;
+    } else {
+      activeImplicit ??= project;
+    }
+  }
+  return archivedManaged ?? activeImplicit ?? archivedImplicit;
+}
+
+function pickFallbackProject(
+  roots: readonly string[],
+  fallbackByRoot: ReadonlyMap<string, Project>,
+): Project | undefined {
+  let fallback: Project | undefined;
+  for (const root of roots) {
+    const project = fallbackByRoot.get(root);
+    if (project === undefined) continue;
+    if (project.kind === 'implicit') return project;
+    fallback ??= project;
+  }
+  return fallback;
 }
 
 interface RepoRef {
@@ -106,6 +150,7 @@ interface SnapshotRepo {
 
 interface KnownSnapshot {
   readonly value: readonly KnownWorktree[];
+  readonly projectById: ReadonlyMap<string, Project>;
   readonly repos: readonly SnapshotRepo[];
   readonly watchedRoots: ReadonlyMap<string, string>;
   readonly resolvedRepoKeys: ReadonlyMap<string, string | undefined>;
@@ -116,7 +161,7 @@ interface KnownSnapshot {
 }
 
 interface KnownFlight {
-  readonly roots: Promise<ReadonlyMap<string, Project>>;
+  readonly roots: Promise<VisibleProjectsSnapshot>;
   readonly snapshot: Promise<KnownSnapshot>;
   readonly value: Promise<KnownSnapshot>;
 }
@@ -135,6 +180,7 @@ interface SizeRecord {
 
 interface IndexedSession {
   readonly id: string;
+  readonly workspaceId: string;
   readonly title: string;
   readonly archived: boolean;
   readonly settingUp: boolean;
@@ -337,9 +383,17 @@ function trackProbeErrors(fs: IHostFileSystem, onFailure: () => void): IHostFile
   };
 }
 
-function projectRegistryStamp(roots: ReadonlyMap<string, Project>): string {
-  const entries = [...roots].map(([root, project]) => [project.id, project.name, root] as const);
-  return JSON.stringify(entries.toSorted((a, b) => a[0].localeCompare(b[0]) || a[2].localeCompare(b[2])));
+function projectRegistryStamp(
+  entries: readonly (readonly [string, Project])[],
+  fallbackByRoot: ReadonlyMap<string, Project>,
+): string {
+  const projects = entries
+    .map(([root, project]) => [project.id, project.name, project.kind, root] as const)
+    .toSorted((a, b) => a[0].localeCompare(b[0]) || a[3].localeCompare(b[3]));
+  const fallbacks = [...fallbackByRoot]
+    .map(([root, project]) => [root, project.id] as const)
+    .toSorted((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+  return JSON.stringify([projects, fallbacks]);
 }
 
 function workspaceFilterKey(filter?: WorktreeVisibilityFilter): string {
@@ -860,17 +914,33 @@ export class WorktreeInventory {
   private async projectRoots(
     filter?: WorktreeVisibilityFilter,
     projects?: readonly Project[],
-  ): Promise<ReadonlyMap<string, Project>> {
+  ): Promise<VisibleProjectsSnapshot> {
     const all = projects ?? (await this.core.accessor.get(IProjectService).list());
     const visibleIds = filter?.visibleWorkspaceIds;
     const visible = visibleIds === undefined ? all : all.filter((project) => visibleIds.has(project.id));
-    const projectByRoot = new Map<string, Project>();
+    const projectById = new Map<string, Project>();
+    const projectsByRoot = new Map<string, Project[]>();
+    const fallbackByRoot = new Map<string, Project>();
     const roots = await mapConcurrent(visible, REALPATH_CONCURRENCY, (project) => canonical(project.root));
+    const entries: (readonly [string, Project])[] = [];
     for (const [index, project] of visible.entries()) {
       const key = roots[index]!;
-      if (!projectByRoot.has(key)) projectByRoot.set(key, project);
+      projectById.set(project.id, project);
+      entries.push([key, project]);
+      const bucket = projectsByRoot.get(key);
+      if (bucket === undefined) projectsByRoot.set(key, [project]);
+      else bucket.push(project);
+      const existing = fallbackByRoot.get(key);
+      if (existing === undefined || (existing.kind !== 'implicit' && project.kind === 'implicit')) {
+        fallbackByRoot.set(key, project);
+      }
     }
-    return projectByRoot;
+    return {
+      projectById,
+      projectsByRoot,
+      fallbackByRoot,
+      stamp: projectRegistryStamp(entries, fallbackByRoot),
+    };
   }
 
   private async known(force = false, filter?: WorktreeVisibilityFilter): Promise<KnownSnapshot> {
@@ -879,7 +949,7 @@ export class WorktreeInventory {
     if (!force && cached !== undefined && cached.expiresAt > Date.now()) {
       const registryEpoch = this.registryEpoch;
       const registryChanged = await this.projectRoots(filter).then(
-        (roots) => projectRegistryStamp(roots) !== cached.registryStamp,
+        (roots) => roots.stamp !== cached.registryStamp,
       );
       if (!registryChanged) {
         const dependenciesChanged = await this.snapshotDependenciesChanged(cached);
@@ -920,7 +990,7 @@ export class WorktreeInventory {
         if (this.knownFlights.get(key)?.value === flight) {
           if (snapshot.incomplete) {
             this.knownCaches.delete(key);
-            const registeredRoots = new Set((await this.projectRoots(undefined, projects)).keys());
+            const registeredRoots = new Set((await this.projectRoots(undefined, projects)).projectsByRoot.keys());
             this.pruneRepoListings(snapshot.repos, registeredRoots, snapshot.resolvedRepoKeys);
           } else {
             const now = Date.now();
@@ -1000,7 +1070,7 @@ export class WorktreeInventory {
     return (
       this.registryEpoch === registryEpoch &&
       flightRoots !== undefined &&
-      projectRegistryStamp(currentRoots) === projectRegistryStamp(flightRoots)
+      currentRoots.stamp === flightRoots.stamp
     );
   }
 
@@ -1042,20 +1112,20 @@ export class WorktreeInventory {
     );
   }
 
-  private async scanKnown(projectByRoot: ReadonlyMap<string, Project>, scanSeq: number): Promise<KnownSnapshot> {
+  private async scanKnown(visibleProjects: VisibleProjectsSnapshot, scanSeq: number): Promise<KnownSnapshot> {
     for (let attempt = 0; ; attempt += 1) {
       const mayRescan = attempt + 1 < LISTING_MARKER_ATTEMPTS;
-      const snapshot = await this.scanKnownPass(projectByRoot, mayRescan, scanSeq);
+      const snapshot = await this.scanKnownPass(visibleProjects, mayRescan, scanSeq);
       if (snapshot !== undefined) return snapshot;
     }
   }
 
   private async scanKnownPass(
-    projectByRoot: ReadonlyMap<string, Project>,
+    visibleProjects: VisibleProjectsSnapshot,
     mayRescan: boolean,
     scanSeq: number,
   ): Promise<KnownSnapshot | undefined> {
-    const roots = [...projectByRoot.keys()];
+    const roots = [...visibleProjects.projectsByRoot.keys()];
     const resolved = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
     let incomplete = false;
     const uniqueRepos = new Map<string, RepoRef[]>();
@@ -1233,14 +1303,21 @@ export class WorktreeInventory {
       const root = roots[index]!;
       if (probeIncomplete || repointedWatchedRoots.has(root)) continue;
       if (ref === undefined || scannedRepoKeys.has(ref.key)) {
-        const project = projectByRoot.get(root);
-        if (project !== undefined) scannedWorkspaceIds.add(project.id);
+        for (const project of visibleProjects.projectsByRoot.get(root) ?? []) {
+          scannedWorkspaceIds.add(project.id);
+        }
       }
     }
 
-    const flat: { listing: WorktreeListing; worktree: KimiWorktree; sourceRoots: readonly string[] }[] = [];
+    const flat: {
+      listing: WorktreeListing;
+      repoKey: string;
+      worktree: KimiWorktree;
+      sourceRoots: readonly string[];
+    }[] = [];
     const scanned = new Set<string>();
     const snapshotRepos: SnapshotRepo[] = [];
+    const uniqueListings: { listing: WorktreeListing; sourceRoots: readonly string[] }[] = [];
     for (const entry of listings) {
       if (entry === undefined) continue;
       const sourceRoots = repoSourceRoots.get(entry.ref.key) ?? [];
@@ -1252,7 +1329,14 @@ export class WorktreeInventory {
       snapshotRepos.push(entry);
       if (scanned.has(entry.listing.repoRoot)) continue;
       scanned.add(entry.listing.repoRoot);
-      for (const worktree of entry.listing.worktrees) flat.push({ listing: entry.listing, worktree, sourceRoots });
+      uniqueListings.push({ listing: entry.listing, sourceRoots });
+    }
+    const repoKeys = await mapConcurrent(uniqueListings, REALPATH_CONCURRENCY, ({ listing }) =>
+      canonical(listing.repoRoot),
+    );
+    for (const [index, { listing, sourceRoots }] of uniqueListings.entries()) {
+      const repoKey = repoKeys[index]!;
+      for (const worktree of listing.worktrees) flat.push({ listing, repoKey, worktree, sourceRoots });
     }
     const keys = await mapConcurrent(flat, REALPATH_CONCURRENCY, ({ worktree }) => canonical(worktree.path));
     const present = await mapConcurrent(flat, REALPATH_CONCURRENCY, async ({ worktree }) => {
@@ -1261,20 +1345,20 @@ export class WorktreeInventory {
       return probeStat(join(worktree.path, '.git'), () => true);
     });
     const found = new Map<string, KnownWorktree>();
-    for (const [index, { listing, worktree, sourceRoots }] of flat.entries()) {
+    for (const [index, { listing, repoKey, worktree, sourceRoots }] of flat.entries()) {
       const key = keys[index]!;
       const exists = present[index];
       if (exists === undefined) incomplete = true;
-      const workspace =
-        projectByRoot.get(listing.repoRoot) ??
-        sourceRoots.map((root) => projectByRoot.get(root)).find((project) => project !== undefined);
+      const fallbackWorkspace =
+        visibleProjects.fallbackByRoot.get(repoKey) ??
+        pickFallbackProject(sourceRoots, visibleProjects.fallbackByRoot);
       found.set(key, {
         path: worktree.path,
         key,
         repoRoot: listing.repoRoot,
         branch: worktree.branch,
         origin: worktree.managed ? 'product' : 'external',
-        workspace,
+        fallbackWorkspace,
         exists: exists ?? !worktree.missing,
       });
     }
@@ -1294,10 +1378,11 @@ export class WorktreeInventory {
     }
     return {
       value: [...found.values()],
+      projectById: visibleProjects.projectById,
       repos: snapshotRepos,
       watchedRoots: new Map([...watchedAfter, ...unselectedWatched]),
       resolvedRepoKeys,
-      registryStamp: projectRegistryStamp(projectByRoot),
+      registryStamp: visibleProjects.stamp,
       incomplete,
       scanSeq,
       scannedWorkspaceIds,
@@ -1431,6 +1516,7 @@ export class WorktreeInventory {
       const key = canonicalByCwd.get(summary.cwd!)!;
       const entry: IndexedSession = {
         id: summary.id,
+        workspaceId: summary.workspaceId,
         title: summary.title ?? '',
         archived: summary.archived,
         settingUp: storedSessionWorktree(summary.custom)?.setup.status === 'running',
@@ -1463,6 +1549,7 @@ export class WorktreeInventory {
           archived: entry.archived,
           busy: entry.settingUp || sessionActive(this.core, entry.id),
         })),
+      entriesUnder: (directory) => snapshot.byDir.get(directory) ?? [],
     };
   }
 
@@ -1591,22 +1678,28 @@ export class WorktreeInventory {
       this.sessionsByDirectory(refreshSizes, filter),
     ]);
     const present = snapshot.value.filter((worktree) => worktree.exists);
+    const entries = present.map((worktree) => ({
+      worktree,
+      workspace:
+        resolveSessionProject(sessions.entriesUnder(worktree.key), snapshot.projectById) ??
+        worktree.fallbackWorkspace,
+    }));
     const legacyWarmRead = !sizeStatus && !refreshSizes;
     if (!sizeStatus) {
-      for (const worktree of present) {
-        this.measureLegacy(worktree.path, worktree.key, refreshSizes, worktree.workspace?.id, snapshot.scanSeq);
+      for (const { worktree, workspace } of entries) {
+        this.measureLegacy(worktree.path, worktree.key, refreshSizes, workspace?.id, snapshot.scanSeq);
       }
       if (refreshSizes) {
         await this.waitForSizes(present.map((worktree) => worktree.key));
       }
     } else {
-      for (const worktree of present) {
-        this.enqueueSize(worktree.path, worktree.key, refreshSizes, worktree.workspace?.id, snapshot.scanSeq);
+      for (const { worktree, workspace } of entries) {
+        this.enqueueSize(worktree.path, worktree.key, refreshSizes, workspace?.id, snapshot.scanSeq);
       }
       this.prioritizeSizes(present.map((worktree) => worktree.key));
     }
-    const items: Worktree[] = present
-      .map((worktree) => {
+    const items: Worktree[] = entries
+      .map(({ worktree, workspace }) => {
         const status = this.sizeStatusOf(worktree.key);
         const record = this.sizes.get(worktree.key);
         const warmedBytes = record?.status === 'ready' ? record.bytes : undefined;
@@ -1614,8 +1707,8 @@ export class WorktreeInventory {
           path: worktree.path,
           name: basename(worktree.path),
           repo_root: worktree.repoRoot,
-          workspace_id: worktree.workspace?.id,
-          workspace_name: worktree.workspace?.name,
+          workspace_id: workspace?.id,
+          workspace_name: workspace?.name,
           branch: worktree.branch,
           origin: worktree.origin,
           size_bytes: status === 'ready' ? record?.bytes : legacyWarmRead ? warmedBytes : undefined,
