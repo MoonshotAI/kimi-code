@@ -8327,4 +8327,199 @@ describe('server-v2 worktree inventory', () => {
     expect(counts.lstat).toBeLessThanOrEqual(900);
     expect(counts.readBytes).toBeLessThanOrEqual(400);
   });
+
+  it('keeps size jobs alive when a scoped client scans only the session-attributed workspace after a primary swap', async () => {
+    const repoA = await createRepo('reconcile-source-repo-a');
+    const repoB = await createRepo('reconcile-source-repo-b');
+    const wtA = join(fixture.scratch, 'reconcile-source-wt-a');
+    const wtB = join(fixture.scratch, 'reconcile-source-wt-b');
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'reconcile-source-a', wtA);
+    gitOutput(repoB, 'worktree', 'add', '-q', '-b', 'reconcile-source-b', wtB);
+
+    const workspaceA = await post<{ id: string }>('/workspaces', { root: repoA, name: 'reconcile-source-a' });
+    const workspaceB = await post<{ id: string }>('/workspaces', {
+      root: repoA,
+      additional_dirs: [repoB],
+      name: 'reconcile-source-b',
+    });
+    expect(workspaceA.code).toBe(0);
+    expect(workspaceB.code).toBe(0);
+
+    const manager = fixture.server.core.accessor.get(ISessionManager);
+    await manager.create({
+      workspaceId: workspaceB.data.id,
+      workDir: wtA,
+      clientKind: 'desktop',
+    });
+
+    const promoted = await post<unknown>(`/workspaces/${workspaceB.data.id}/primary`, { path: repoB });
+    expect(promoted.code).toBe(0);
+
+    const { worktrees } = scopedWorktrees([workspaceA.data.id, workspaceB.data.id]);
+    const clientAIds = new Set([workspaceA.data.id, workspaceB.data.id]);
+    const clientBIds = new Set([workspaceB.data.id]);
+    const realNow = Date.now.bind(Date);
+    let offset = 920_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const wtAStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let wtADuCalls = 0;
+    let holdWtA = true;
+    const releaseAll = (): void => {
+      holdWtA = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || resolve(options.cwd) !== resolve(wtA)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      wtADuCalls += 1;
+      if (!holdWtA) return realSpawn.call(this, command, args, options);
+      wtAStarted.resolve();
+      await new Promise<void>((resolveWaiter) => waiters.push(resolveWaiter));
+      return realSpawn.call(this, command, args, options);
+    });
+    try {
+      const initial = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientAIds }, true);
+      await wtAStarted.promise;
+      const attributed = initial.items.find((item) => item.path === slashPathOf(wtA));
+      expect(attributed?.workspace_id).toBe(workspaceB.data.id);
+      expect(attributed?.size_status).toBe('measuring');
+
+      offset = 923_000;
+      const scoped = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientBIds }, true);
+      expect(scoped.items.some((item) => item.path === slashPathOf(wtA))).toBe(false);
+      expect(scoped.items.some((item) => item.path === slashPathOf(wtB))).toBe(true);
+
+      releaseAll();
+      offset = 926_000;
+      await eventually(async () => {
+        const settled = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientAIds }, true);
+        expect(settled.items.find((item) => item.path === slashPathOf(wtA))?.size_status).toBe('ready');
+      });
+      expect(wtADuCalls).toBe(1);
+
+      const extraPaths: string[] = [];
+      for (let i = 0; i < WORKTREE_SIZE_CONCURRENCY + 1; i += 1) {
+        const path = join(fixture.scratch, `reconcile-source-a-extra-${i}`);
+        extraPaths.push(path);
+        gitOutput(repoA, 'worktree', 'add', '-q', '-b', `reconcile-source-a-extra-${i}`, path);
+      }
+      const extraSet = new Set([resolve(wtA), ...extraPaths.map((p) => resolve(p))]);
+      const extraStarted: string[] = [];
+      const extraWaveStarted = withResolvers();
+      holdWtA = true;
+      spawnSpy.mockImplementation(async function (this: HostProcessService, command, args, options) {
+        if (command !== 'du' || options?.cwd === undefined || !extraSet.has(resolve(options.cwd))) {
+          return realSpawn.call(this, command, args, options);
+        }
+        extraStarted.push(resolve(options.cwd));
+        if (!holdWtA) return realSpawn.call(this, command, args, options);
+        if (extraStarted.length === WORKTREE_SIZE_CONCURRENCY) extraWaveStarted.resolve();
+        await new Promise<void>((resolveWaiter) => waiters.push(resolveWaiter));
+        return realSpawn.call(this, command, args, options);
+      });
+
+      offset = 929_000;
+      await worktrees.inventory.list(true, { visibleWorkspaceIds: clientAIds }, true);
+      await extraWaveStarted.promise;
+
+      const deleted = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${workspaceA.data.id}`);
+      expect(deleted.code).toBe(0);
+      offset = 932_000;
+      await worktrees.inventory.list(false, { visibleWorkspaceIds: clientBIds }, true);
+
+      releaseAll();
+      offset = 935_000;
+      await eventually(async () => {
+        const live = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientBIds }, true);
+        expect(live.items.find((item) => item.path === slashPathOf(wtB))?.size_status).toBe('ready');
+      });
+      expect(extraStarted).toHaveLength(WORKTREE_SIZE_CONCURRENCY);
+    } finally {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps shared repository size jobs alive when one source workspace is unregistered while another remains registered', async () => {
+    const repoA = await createRepo('reconcile-multi-source-a');
+    const repoB = await createRepo('reconcile-multi-source-b');
+    const subA = join(repoA, 'nested-sub');
+    await mkdir(subA);
+    const wtA = join(fixture.scratch, 'reconcile-multi-source-wt-a');
+    gitOutput(repoA, 'worktree', 'add', '-q', '-b', 'reconcile-multi-source-a', wtA);
+
+    const wsA1 = await post<{ id: string }>('/workspaces', { root: repoA, name: 'reconcile-multi-a1' });
+    const wsA2 = await post<{ id: string }>('/workspaces', { root: subA, name: 'reconcile-multi-a2' });
+    const wsB = await post<{ id: string }>('/workspaces', { root: repoB, name: 'reconcile-multi-b' });
+    expect(wsA1.code).toBe(0);
+    expect(wsA2.code).toBe(0);
+    expect(wsB.code).toBe(0);
+
+    const { worktrees } = scopedWorktrees([wsA1.data.id]);
+    const clientA1Ids = new Set([wsA1.data.id]);
+    const clientA2Ids = new Set([wsA2.data.id]);
+    const clientBIds = new Set([wsB.data.id]);
+    const realNow = Date.now.bind(Date);
+    let offset = 940_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + offset);
+    const realSpawn = HostProcessService.prototype.spawn;
+    const wtAStarted = withResolvers();
+    const waiters: (() => void)[] = [];
+    let wtADuCalls = 0;
+    let holdWtA = true;
+    const releaseAll = (): void => {
+      holdWtA = false;
+      for (const wake of waiters.splice(0)) wake();
+    };
+    const spawnSpy = vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (
+      this: HostProcessService,
+      command,
+      args,
+      options,
+    ) {
+      if (command !== 'du' || options?.cwd === undefined || resolve(options.cwd) !== resolve(wtA)) {
+        return realSpawn.call(this, command, args, options);
+      }
+      wtADuCalls += 1;
+      if (!holdWtA) return realSpawn.call(this, command, args, options);
+      wtAStarted.resolve();
+      await new Promise<void>((resolveWaiter) => waiters.push(resolveWaiter));
+      return realSpawn.call(this, command, args, options);
+    });
+    try {
+      await worktrees.inventory.list(false, { visibleWorkspaceIds: clientA1Ids }, true);
+      await wtAStarted.promise;
+
+      offset = 941_000;
+      const secondClient = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientA2Ids }, true);
+      expect(secondClient.items.find((item) => item.path === slashPathOf(wtA))?.size_status).toBe('measuring');
+
+      const deletedA1 = await fixture.request<{ deleted: boolean }>('DELETE', `/workspaces/${wsA1.data.id}`);
+      expect(deletedA1.code).toBe(0);
+
+      offset = 944_000;
+      await worktrees.inventory.list(false, { visibleWorkspaceIds: clientBIds }, true);
+
+      releaseAll();
+      offset = 947_000;
+      await eventually(async () => {
+        const settled = await worktrees.inventory.list(false, { visibleWorkspaceIds: clientA2Ids }, true);
+        expect(settled.items.find((item) => item.path === slashPathOf(wtA))?.size_status).toBe('ready');
+      });
+      expect(wtADuCalls).toBe(1);
+    } finally {
+      releaseAll();
+      spawnSpy.mockRestore();
+      clock.mockRestore();
+    }
+  });
 });
