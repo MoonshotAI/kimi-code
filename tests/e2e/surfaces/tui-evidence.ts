@@ -4,13 +4,31 @@ const CUT_SHORT = '…';
 const FULLSCREEN_DEFAULT_NOTICE = 'Kimi Code now starts in fullscreen by default.';
 const SELECT_POINTER = '❯';
 const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
+const WORKTREE_PANEL_ROW = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/;
+const WORKTREE_PANEL_RULE = /^─+$/;
+const WORKTREE_DELETE_TITLE = /^Delete worktree .+\?$/;
+const WORKTREE_SESSION_FIELD = /│\s*Session\s/;
+const DIALOG_BOTTOM = /^╰─+╯$/;
 
 export const TURN_STOPPED = 'Interrupted by user';
+export const WORKTREE_FORM_TITLE = 'New worktree';
+export const WORKTREE_FORM_HINT = 'Enter create · Esc cancel';
 
 export interface WorktreeRow {
   readonly name: string;
   readonly selected: boolean;
 }
+
+export interface WorktreePanel {
+  readonly rows: readonly WorktreeRow[];
+  readonly notice: string | undefined;
+}
+
+export interface WorktreeForm {
+  readonly sessionField: boolean;
+}
+
+export type WorktreeLayer = 'panel' | 'form' | 'confirmation';
 
 export function squash(text: string): string {
   return text.replaceAll(/\s+/g, '');
@@ -98,23 +116,37 @@ function withoutFullscreenNotice(rows: readonly string[]): readonly string[] {
   return [...rows.slice(0, title), ...(end < 0 ? [] : rows.slice(end))];
 }
 
-function worktreePanelLines(viewport: readonly string[]): { readonly lines: readonly string[]; readonly hint: number } | undefined {
-  const lines = viewport.map((line) => line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd());
+export function worktreePanel(viewport: readonly string[]): WorktreePanel | undefined {
+  const lines = viewport.map(withoutDialogBorder);
   const hint = lines.findLastIndex((line) => line.includes(WORKTREE_PANEL_HINT));
-  return hint < 0 ? undefined : { lines, hint };
-}
-
-export function worktreeRows(viewport: readonly string[]): readonly WorktreeRow[] | undefined {
-  const panel = worktreePanelLines(viewport);
-  if (panel === undefined) return undefined;
-  return panel.lines.slice(panel.hint + 1).flatMap((line) => {
-    const row = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/.exec(line);
+  if (hint < 0) return undefined;
+  const bottom = lines.findIndex((line, index) => index > hint && WORKTREE_PANEL_RULE.test(line.trim()));
+  if (bottom < 0) return undefined;
+  const rows = lines.slice(hint + 1, bottom).flatMap((line) => {
+    const row = WORKTREE_PANEL_ROW.exec(line);
     return row === null ? [] : [{ name: row[2]!, selected: row[1] === SELECT_POINTER }];
   });
+  if (rows.filter((row) => row.selected).length !== 1) return undefined;
+  const notice = lines[hint + 1]?.trim();
+  return { rows, notice: notice === '' ? undefined : notice };
 }
 
-export function worktreePanelNotice(viewport: readonly string[]): string | undefined {
-  const panel = worktreePanelLines(viewport);
-  const notice = panel?.lines[panel.hint + 1]?.trim();
-  return notice === undefined || notice === '' ? undefined : notice;
+export function worktreeForm(viewport: readonly string[]): WorktreeForm | undefined {
+  const lines = viewport.map((line) => line.trim());
+  const title = lines.findLastIndex((line) => line.includes(`─ ${WORKTREE_FORM_TITLE} `));
+  if (title < 0) return undefined;
+  const bottom = lines.findIndex((line, index) => index > title && DIALOG_BOTTOM.test(line) && lines[index + 1]?.includes(WORKTREE_FORM_HINT) === true);
+  if (bottom < 0) return undefined;
+  return { sessionField: lines.slice(title + 1, bottom).some((line) => WORKTREE_SESSION_FIELD.test(line)) };
+}
+
+export function worktreeLayer(viewport: readonly string[]): WorktreeLayer | undefined {
+  const lines = viewport.map((line) => withoutDialogBorder(line).trim());
+  if (lines.some((line) => WORKTREE_DELETE_TITLE.test(line))) return 'confirmation';
+  if (viewport.some((line) => line.includes(`─ ${WORKTREE_FORM_TITLE} `))) return 'form';
+  return lines.some((line) => line.includes(WORKTREE_PANEL_HINT)) ? 'panel' : undefined;
+}
+
+function withoutDialogBorder(line: string): string {
+  return line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd();
 }
