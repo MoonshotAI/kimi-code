@@ -63,6 +63,7 @@ import { productEnv } from './environment';
 import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED } from './tui-evidence';
 import { offlineStubs } from './offline';
 import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
+import { lagged } from './terminal-lag';
 import { loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
@@ -1499,6 +1500,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private notes = '';
   private readonly lastPrompt: string | undefined;
   private readonly workspace: string;
+  private closed = false;
   private released = false;
   private left = false;
   private size: WindowSize;
@@ -1530,7 +1532,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser }: {
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs }: {
       readonly workspace: string;
       readonly lastPrompt: string | undefined;
       readonly size: WindowSize;
@@ -1540,6 +1542,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       readonly clipboard: string | undefined;
       readonly account: KimiAccount | undefined;
       readonly browser: StandInBrowser | undefined;
+      readonly terminalLagMs: number | undefined;
     },
   ) {
     this.pty = pty;
@@ -1555,22 +1558,28 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.workspace = workspace;
     this.lastPrompt = lastPrompt;
     this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
+    const arrive = lagged(terminalLagMs);
     pty.onData((text) => {
-      this.received += text.length;
-      this.output = (this.output + text).slice(-OUTPUT_TAIL);
-      this.countFullRedraws(text);
-      this.countFrames(text);
-      if (this.kitty) this.followKeyboard(text);
-      this.show(text);
+      arrive(() => {
+        this.received += text.length;
+        this.output = (this.output + text).slice(-OUTPUT_TAIL);
+        this.countFullRedraws(text);
+        this.countFrames(text);
+        if (this.kitty) this.followKeyboard(text);
+        this.show(text);
+      });
     });
     pty.onExit(({ exitCode }) => {
-      this.ptyExit = exitCode;
-      this.terminal.write(this.unshown);
-      this.unshown = '';
-      this.released = true;
+      this.closed = true;
+      arrive(() => {
+        this.ptyExit = exitCode;
+        this.terminal.write(this.unshown);
+        this.unshown = '';
+        this.released = true;
+      });
     });
     this.terminal.onReply((reply) => {
-      if (this.exitCode() === undefined && !this.released) pty.write(reply);
+      if (this.exitCode() === undefined && !this.closed) pty.write(reply);
     });
   }
 
@@ -3337,7 +3346,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   }
 
   private async pressAndSettle(key: string, label: string, shown: Screen, rowsOf: (screen: Screen) => string, idle: boolean): Promise<Screen | undefined> {
-    if (process.platform === 'win32' && idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
+    if (idle && composerText(shown) === '') return this.pressBeforeBarrier(key, label, shown, rowsOf);
     const before = rowsOf(shown);
     const frames = this.frames;
     const received = this.received;
@@ -3618,7 +3627,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
       const [, kind, first = '', second = ''] = match;
       const value = first === '' ? undefined : Number(first);
       if (kind === '?') {
-        if (this.exitCode() === undefined && !this.released) this.pty.write(`\x1b[?${this.keyboardFlags}u`);
+        if (this.exitCode() === undefined && !this.closed) this.pty.write(`\x1b[?${this.keyboardFlags}u`);
       } else if (kind === '>') {
         this.keyboardStack.push(this.keyboardFlags);
         this.keyboardFlags = value ?? 0;
@@ -3751,7 +3760,7 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
@@ -3794,7 +3803,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(given);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined);
   } catch (error) {

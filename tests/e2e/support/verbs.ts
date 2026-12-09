@@ -747,4 +747,5 @@ export interface SurfaceLaunch {
   readonly reopen?: Reopen;
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];
+  readonly terminalLagMs?: number;
 }

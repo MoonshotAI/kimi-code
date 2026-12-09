@@ -125,6 +125,7 @@ export interface ScenarioOptions {
   readonly kimiAccount?: true | 'only';
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
+  readonly terminalLagMs?: number;
   readonly except?: Readonly<Partial<Record<Surface, string>>>;
   readonly onlyOn?: readonly Surface[];
   readonly reason?: string;
@@ -597,6 +598,7 @@ class ScenarioSession {
   private readonly rebuilds: Rebuild[] = [];
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
+  private terminalLagMs: number | undefined;
   private exceptPlatforms: readonly string[] = [];
 
   constructor(surface: Surface, variant: Variant | undefined) {
@@ -608,6 +610,7 @@ class ScenarioSession {
     this.frames = frames;
     this.kind = kind;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
+    this.terminalLagMs = options.terminalLagMs;
     this.exceptPlatforms = Object.keys(options.exceptPlatforms ?? {});
     this.testInfo = testInfo;
     this.workspaceTrust = options.workspaceTrust;
@@ -849,7 +852,7 @@ class ScenarioSession {
     }
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'kimiAccount' | 'terminalLagMs'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -857,6 +860,7 @@ class ScenarioSession {
         ? {}
         : { kimiAccount: { baseUrl: kimi.baseUrl, oauthHost: kimi.origin, modelName: kimi.modelName, modelDisplayName: kimi.modelDisplayName, nickname: kimi.nickname, only: this.kimiOnly, signIns: () => kimi.signIns() } }),
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
+      ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
     };
   }
 
@@ -1167,6 +1171,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
     const owned = options.args.filter((arg) => DRIVER_ARGS.has(arg.split('=')[0] ?? arg));
     if (owned.length > 0) {
       throw new Error(`Scenario "${title}" passes ${owned.join(', ')}: the driver starts the product interactively and reopens it with --continue, so it owns these arguments.`);
+    }
+  }
+  if (options.terminalLagMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'tui') {
+      throw new Error(`Scenario "${title}" sets terminalLagMs, which only the terminal UI driver applies to what it reads; limit the scenario to TUI.`);
+    }
+    if (!Number.isInteger(options.terminalLagMs) || options.terminalLagMs <= 0) {
+      throw new Error(`Scenario "${title}" sets terminalLagMs to ${options.terminalLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
   if (options.workspaceTrust !== undefined) {
