@@ -5,8 +5,11 @@ import {
   type JsonType,
   type ToolArgsValidator,
 } from '#/tool/args';
+import { repairToolArgs, type ToolArgsRepairResult } from '#/tool/repair';
 
 import type { ExecutableTool } from './types';
+
+export { repairToolArgs, type ToolArgsRepairResult };
 
 interface CachedValidator {
   readonly schema: Record<string, unknown>;

@@ -7,6 +7,7 @@ import {
   parseToolCallArguments,
   validateToolArgs,
 } from '#/tool/args';
+import { repairToolArgs } from '#/tool/repair';
 import { setLog } from '#/utils/log';
 
 afterEach(() => {
@@ -144,5 +145,92 @@ describe('tool args validation', () => {
       );
     }
     expect(consoleWarn).not.toHaveBeenCalled();
+  });
+});
+
+describe('repairToolArgs', () => {
+  it('leaves already valid arguments untouched without copying', () => {
+    const schema = {
+      type: 'object',
+      properties: { count: { type: 'integer' }, items: { type: 'array', items: { type: 'string' } } },
+      required: ['count'],
+    };
+    const input = { count: 3, items: ['a', 'b'] };
+    const res = repairToolArgs(schema, input);
+    expect(res.repaired).toBe(false);
+    expect(res.value).toBe(input);
+  });
+
+  it('repairs lossless scalar literals, JSON-encoded arrays/objects, and item wrappers', () => {
+    const schema = {
+      type: 'object',
+      properties: {
+        count: { type: 'integer' },
+        ratio: { type: 'number' },
+        dryRun: { type: 'boolean' },
+        tags: { type: 'array', items: { type: 'string' } },
+        wrapped: { type: 'array', items: { type: 'integer' } },
+        nested: {
+          type: 'object',
+          properties: { flag: { type: 'boolean' } },
+          required: ['flag'],
+        },
+      },
+      required: ['count', 'ratio', 'dryRun', 'tags', 'wrapped', 'nested'],
+      additionalProperties: false,
+    };
+    const res = repairToolArgs(schema, {
+      count: '42',
+      ratio: '0.25',
+      dryRun: 'true',
+      tags: '["alpha","beta"]',
+      wrapped: { item: '7' },
+      nested: '{"flag":"false"}',
+    });
+    expect(res).toEqual({
+      repaired: true,
+      value: {
+        count: 42,
+        ratio: 0.25,
+        dryRun: true,
+        tags: ['alpha', 'beta'],
+        wrapped: [7],
+        nested: { flag: false },
+      },
+    });
+  });
+
+  it('rejects precision-losing numbers, prototype keys, and ambiguous union repairs', () => {
+    expect(repairToolArgs({ type: 'integer' }, '9007199254740993')).toEqual({
+      repaired: false,
+      value: '9007199254740993',
+    });
+    expect(repairToolArgs({ type: 'number' }, '0.1234567890123456789')).toEqual({
+      repaired: false,
+      value: '0.1234567890123456789',
+    });
+    expect(
+      repairToolArgs(
+        { type: 'object', additionalProperties: true },
+        '{"__proto__":{"polluted":true}}',
+      ),
+    ).toEqual({
+      repaired: false,
+      value: '{"__proto__":{"polluted":true}}',
+    });
+    expect(
+      repairToolArgs(
+        {
+          oneOf: [
+            { type: 'object', properties: { v: { type: 'integer' } }, required: ['v'] },
+            { type: 'object', properties: { v: { type: 'boolean' } }, required: ['v'] },
+          ],
+        },
+        { v: 'not-valid' },
+      ),
+    ).toEqual({
+      repaired: false,
+      value: { v: 'not-valid' },
+    });
   });
 });

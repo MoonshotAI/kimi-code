@@ -20,7 +20,12 @@ import { ToolAccesses, type ExecutableTool, type ToolSource } from '#/tool/toolC
 import type { ToolCall, ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ToolResult as CoreToolResult, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ToolResult } from '#/tool/toolContract';
-import { compileToolArgsValidator, validateToolArgs, type JsonType } from '#/tool/args-validator';
+import {
+  compileToolArgsValidator,
+  repairToolArgs,
+  validateToolArgs,
+  type JsonType,
+} from '#/tool/args-validator';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { BeforeToolExecuteEmitter } from './beforeToolExecuteEvent';
 import {
@@ -244,8 +249,14 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     }
     const unavailable = this.unavailableToolDescriber?.(toolName);
     if (unavailable !== undefined) return unavailable;
-    const validation = validateExecutableToolArgs(tool, parseToolCallArguments(call.arguments).data);
-    if (validation !== null) return `Invalid args for tool "${toolName}": ${validation}`;
+    const parsed = parseToolCallArguments(call.arguments).data;
+    const validation = validateExecutableToolArgs(tool, parsed);
+    if (validation !== null) {
+      const repaired = repairToolArgs(tool.parameters, parsed);
+      if (!repaired.repaired || validateExecutableToolArgs(tool, repaired.value) !== null) {
+        return `Invalid args for tool "${toolName}": ${validation}`;
+      }
+    }
     return undefined;
   }
 

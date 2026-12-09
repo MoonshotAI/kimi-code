@@ -1580,6 +1580,45 @@ describe('As a handler caller, I want subscriptions and settled executions to re
     expect(handler.fields()).toEqual({ progress: 1 });
     expect(handler.output()).toMatchObject({ totalBytes: 5, preview: 'saved' });
   });
+
+  it('repairs lossless stringified args before prepare and execute', async () => {
+    const seen: unknown[] = [];
+    const tool = defineTool('repaired-args', {
+      parameters: {
+        type: 'object',
+        properties: {
+          limit: { type: 'integer' },
+          ids: { type: 'array', items: { type: 'string' } },
+          dryRun: { type: 'boolean' },
+        },
+        required: ['limit', 'ids', 'dryRun'],
+        additionalProperties: false,
+      },
+      prepare: (context) => {
+        seen.push(context.args);
+        return { type: 'execute', prepared: context.args };
+      },
+      execute: (context) => {
+        seen.push(context.args);
+        return { content: textToolContent(JSON.stringify(context.args)) };
+      },
+    });
+
+    const result = await new ToolExecutor([tool]).execute(
+      toolCall('repair-1', 'repaired-args', {
+        limit: '10',
+        ids: '["a","b"]',
+        dryRun: 'false',
+      }),
+      undefined,
+    ).wait();
+
+    expect(result.outcome.type).toBe('success');
+    expect(seen).toEqual([
+      { limit: 10, ids: ['a', 'b'], dryRun: false },
+      { limit: 10, ids: ['a', 'b'], dryRun: false },
+    ]);
+  });
 });
 
 describe('tool output listeners', () => {

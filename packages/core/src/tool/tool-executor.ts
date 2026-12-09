@@ -38,7 +38,7 @@ import type {
   ToolTimeSpan,
   ToolView,
 } from './types';
-import { toolArgsError } from './validate';
+import { repairToolArgs, toolArgsError } from './validate';
 
 type AnyTool<TContext> = ExecutableTool<any, TContext, any, any>;
 type AnyHandler = ToolExecutionHandler<any, any>;
@@ -454,7 +454,12 @@ class CallControl<TContext> {
     this.enter('validate');
     const validation = toolArgsError(tool, this.args);
     if (validation !== null) {
-      throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
+      const repaired = repairToolArgs(tool.parameters, this.args);
+      if (repaired.repaired && toolArgsError(tool, repaired.value) === null) {
+        this.setArgs(repaired.value);
+      } else {
+        throw new ToolStop(rejected('validate', `Invalid args for tool "${tool.name}": ${validation}`));
+      }
     }
     this.enter('resolve');
     const preparation = await tool.prepare?.({
