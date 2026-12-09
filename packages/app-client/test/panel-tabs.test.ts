@@ -1911,6 +1911,79 @@ describe('panel tab persistence', () => {
     expect(panel.panelVisible.value).toBe(false);
     scope.stop();
   });
+
+  it('remembers per context whether session info sits beside the panel, across reloads', async () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const client = createClient();
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    panel.openFilesPanel();
+    panel.sessionInfoBesidePanel.value = true;
+    await nextTick();
+
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+    expect(panel.sessionInfoBesidePanel.value).toBe(false);
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    expect(panel.sessionInfoBesidePanel.value).toBe(true);
+
+    panel.closeAllTabs();
+    await nextTick();
+    expect(storage.values.get('kimi-web.panel-tabs.v1:session-1')).toContain('"sessionInfo":true');
+    scope.stop();
+
+    const restoredScope = effectScope();
+    const restored = restoredScope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage }))!;
+    expect(restored.sessionInfoBesidePanel.value).toBe(true);
+    restored.sessionInfoBesidePanel.value = false;
+    await nextTick();
+    expect(storage.values.has('kimi-web.panel-tabs.v1:session-1')).toBe(false);
+    restoredScope.stop();
+  });
+
+  it('marks panel changes made through its actions as animated and restored layouts as snapped', async () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const client = createClient();
+    const panel = scope.run(() => usePanelTabs({ client, sideWidth: ref(280), t, storage }))!;
+    panel.openDiffDetail();
+    expect(panel.panelMotion.value).toBe('animate');
+    await nextTick();
+
+    client.activeSessionId.value = 'session-2';
+    await nextTick();
+    expect(panel.panelVisible.value).toBe(false);
+    expect(panel.panelMotion.value).toBe('snap');
+    panel.showPanel();
+    expect(panel.panelMotion.value).toBe('animate');
+    panel.withoutMotion(() => panel.hidePanel());
+    expect(panel.panelMotion.value).toBe('snap');
+
+    client.activeSessionId.value = 'session-1';
+    await nextTick();
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.panelMotion.value).toBe('snap');
+    panel.hidePanel();
+    expect(panel.panelMotion.value).toBe('animate');
+    scope.stop();
+  });
+
+  it('snaps a panel layout that native browser persistence restores after mount', async () => {
+    const storage = memoryStorage();
+    const native = {
+      load: async () => [{ sessionId: 'session-1', tabs: [{ browserId: 'saved-browser' }], activeBrowserId: 'saved-browser', visible: true }],
+      save: async () => {},
+      onError: vi.fn(),
+    };
+    const scope = effectScope();
+    const panel = scope.run(() => usePanelTabs({ client: createClient(), sideWidth: ref(280), t, storage, browserPersistence: native }))!;
+    expect(panel.panelVisible.value).toBe(false);
+    await panel.browserPersistenceReady;
+    expect(panel.panelVisible.value).toBe(true);
+    expect(panel.panelMotion.value).toBe('snap');
+    scope.stop();
+  });
 });
 
 
