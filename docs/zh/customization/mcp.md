@@ -23,11 +23,7 @@
 
 - **局部覆盖**：项目级条目若未写 `command`、`url`、`transport` 等连接字段，只能设置 `enabled`、`deferred`、`enabledTools`、`disabledTools`，用于复用用户级同名 server 的连接配置并按项目调整；例如写入 `{ "enabled": false }` 可在当前项目禁用该 server。局部条目一旦带 `env`、`headers` 等凭证字段也会报错。
 - **连接共享**：被禁用或被高优先级同名条目覆盖的 server 不会启动进程或连接。同一项目下的多个会话共享底层 MCP 连接，最后一个使用该连接的会话退出时才关闭。
-- **编辑 `mcp.json` 或安装新 plugin**：只对之后新建的会话生效。
-
-- **编辑 `mcp.json` 或安装新 plugin**：只对之后新建的会话生效。
-- **删除 server**：不打断当前会话；工具在当前会话中保留但调用报错，`/mcp` 显示 `removed`，新会话不再注册。
-- **在 `/plugins` 中管理**：禁用或移除后当前会话调用立即报错；新增或启用后立即连接到当前会话。
+- **运行时增删改**：在 `/mcp-config`、`/plugins` 中操作或安装新 plugin，以及默认开启文件监听时直接编辑 `mcp.json`，都会在当前会话自动生效。新增或启用的 server 立即连接，并通过工具变更提醒披露（支持动态加载的模型可经 `select_tools` 加载调用）；禁用或删除的 server 立即断开并注销其工具，`/mcp` 分别显示 `disabled` 或 `removed`，残留调用在到达 server 前被拦截。当前会话已冻结的顶层工具列表保持不变；不支持动态加载的模型只收到文字提醒，直接调用基线外的新工具仍需新开会话。关闭文件监听（`[watch] enabled = false` 或 `KIMI_CODE_WATCH=false`）时，外部直接改 `mcp.json` 仍需 `/reload`。
 
 `mcp.json` 示例：
 
@@ -95,10 +91,13 @@ Agent 调用 MCP 授权工具并获准执行后，仍需在服务商网页确认
 | 首轮发现等待上限 | `startup_wait_ms` / `KIMI_MCP_STARTUP_WAIT_MS` | `2000` 毫秒，`0` 表示不等待 |
 | 连接超时 | `startup_timeout_ms` / `KIMI_MCP_STARTUP_TIMEOUT_MS` | `30000` 毫秒 |
 | 单次调用超时 | `tool_timeout_ms` / `KIMI_MCP_TOOL_TIMEOUT_MS` | 按 server 的 `toolTimeoutMs` 设置 |
+| stdio 单条消息大小上限 | `max_stdio_message_bytes` / `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` | `33554432` 字节（32 MiB） |
 | 重连首次等待 | `reconnect_initial_delay_ms` / `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` | `5000` 毫秒 |
 | 重连等待上限 | `reconnect_max_delay_ms` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` | `300000` 毫秒 |
 
 超时优先级为 server 字段 > 环境变量 > `config.toml` > 内置默认，详见 [配置文件](../configuration/config-files.md#mcp)。
+
+**stdio 消息大小上限**：stdio server 写入 stdout（向宿主返回响应的通道）的每条按换行分隔的消息默认上限为 32 MiB，防止宿主内存无限增长。超过上限的消息或无换行的持续输出会报错、关闭连接并终止该 server；若在启动阶段超限，server 直接标记为 `failed` 且不重试。若 server 确实需要返回更大的结果，可调大 `max_stdio_message_bytes` 后重连该 server，或让 server 改用资源链接或分页返回。
 
 **启动等待**：到达等待上限后，会话以当时已就绪的工具冻结本会话的工具基线并开始对话；未连上的 server 继续在后台启动，直到各自的 `startupTimeoutMs` 才判定超时。慢 server 连上后会通过提醒告知模型：支持动态加载的模型可在后续步骤按需加载调用；不支持动态加载的模型在当前会话的顶层列表中不会包含这些工具，如需在首个请求就使用，请调大 `[mcp] startup_wait_ms`。
 

@@ -11,6 +11,7 @@ export {
   type TomlValue,
 } from '#/fixtures/config';
 export { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs, type KimiCliBuild } from '#/fixtures/cli';
+export { installKimiCliSession, type KimiCliSession } from '#/fixtures/kimi-cli';
 export { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES, type TestEnvOptions } from '#/fixtures/env';
 export {
   bashPathOf,
@@ -75,6 +76,7 @@ export {
   type FakeMcpHttpServer,
   type FakeMcpHttpServerOptions,
 } from '#/fixtures/mcp-http';
+export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
 export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
@@ -112,11 +114,13 @@ export {
   corpusProblems,
   installCorpus,
   installedCorpusPath,
+  installNewerReleaseSession,
   installedCorpusText,
   latestRichCorpus,
   recipeOf,
   releasedCorpora,
   releasedCorpus,
+  NEWER_RELEASE_SESSION_PROBLEM,
   RELEASED_ANSWER,
   RELEASED_PACKAGE,
   RELEASED_PROMPT,
@@ -130,6 +134,7 @@ export {
   type CapturedPaths,
   type CorpusManifest,
   type CorpusRecipe,
+  type NewerReleaseSession,
   type ReleasedCorpus,
 } from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';

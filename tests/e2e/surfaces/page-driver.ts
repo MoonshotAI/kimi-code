@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, FilePreviewExpectation, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, FilePreviewExpectation, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -103,6 +103,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected abstract visitSignInPage(url: string): Promise<void>;
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
+
+  protected abstract titleInBrowser(url: string): Promise<string>;
+
+  protected abstract approveInBrowser(url: string): Promise<void>;
+
+  protected abstract closeInBrowser(url: string): Promise<void>;
+
+  private readonly answeredInBrowser = new Set<string>();
 
   async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     await this.window().signIn(ending);
@@ -206,6 +214,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   uninstallPlugin(name: string): Promise<void> {
     return this.window().uninstallPlugin(name);
+  }
+
+  authorizeMcp(server: string): Promise<void> {
+    return this.window().authorizeMcp(server);
+  }
+
+  closeAuthorizationPage(app: string): Promise<void> {
+    return this.window().closeAuthorizationPage(app);
+  }
+
+  connectPluginApp(plugin: string, app: string): Promise<void> {
+    return this.window().connectPluginApp(plugin, app);
   }
 
   stop(): Promise<void> {
@@ -388,6 +408,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openSession(title);
   }
 
+  openBrokenSession(title: string, problem: string): Promise<void> {
+    return this.window().openBrokenSession(title, problem);
+  }
+
   searchSession(query: string, title: string): Promise<void> {
     return this.window().searchSession(query, title);
   }
@@ -420,6 +444,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPlanMode(state);
   }
 
+  setSwarmMode(state: SwarmModeState): Promise<void> {
+    return this.window().setSwarmMode(state);
+  }
+
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    return this.window().expectSwarm(description, members);
+  }
+
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
   }
@@ -446,6 +478,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   sendWithoutModel(text: string): Promise<void> {
     return this.window().sendWithoutModel(text);
+  }
+
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.window().sendWithoutSignIn(text);
+  }
+
+  sendWithoutProject(text: string): Promise<void> {
+    return this.window().sendWithoutProject(text);
+  }
+
+  sendWhileInUse(text: string, holder: string): Promise<void> {
+    return this.window().sendWhileInUse(text, holder);
+  }
+
+  retrySend(): Promise<void> {
+    return this.window().retrySend();
   }
 
   idle(): Promise<boolean> {
@@ -565,6 +613,15 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return { kind: 'image', png: await this.page.screenshot({ scale: 'css', caret: 'initial', timeout: TIMEOUTS.wait }) };
   }
 
+  protected shownAddress(): string {
+    if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    return this.page.url();
+  }
+
+  protected showScreen(page: Page): void {
+    this.page = page;
+  }
+
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
     const account = this.signInAccount;
@@ -575,6 +632,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       account === undefined
         ? undefined
         : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+      {
+        opened: () => this.openedInBrowser().filter((url) => !this.answeredInBrowser.has(url)),
+        title: (url) => this.titleInBrowser(url),
+        approve: async (url) => {
+          await this.approveInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+        close: async (url) => {
+          await this.closeInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+      },
     );
   }
 

@@ -75,7 +75,7 @@ import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrig
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
@@ -115,7 +115,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useCliSessionImportNotice, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
 import { useDeviceFs } from '@moonshot-ai/app-client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
@@ -739,6 +739,9 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'captureScreenshot':
       void handleScreenshot();
       break;
+    case 'toggleDebugContext':
+      useDebugContextOverlay().toggleDebugContext();
+      break;
   }
 }
 
@@ -813,6 +816,7 @@ function onShortcutKeydown(e: KeyboardEvent): void {
     }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
     if (typeof bridge?.captureScreenshot !== 'function') return;
@@ -947,6 +951,9 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
     const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       panel.withoutMotion(() => showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined));
+      await nextTick();
+      await layoutMotion.whenLayoutSettled();
+      panelTabsRef.value?.syncActiveBrowserBounds();
     } else if (command.action === 'create_tab') {
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
@@ -1426,9 +1433,14 @@ function onOpenMedia(payload: OpenMediaRequest): void {
   mediaLightboxIndex.value = payload.imageIndex;
 }
 
-provide(OpenMarkdownImageKey, ({ src, alt, originImg }) =>
-  onOpenMedia({ media: { kind: 'image', url: src, name: alt }, originImg }),
-);
+provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
+  const cwd = client.status.value.cwd;
+  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
+  onOpenMedia({
+    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
+    originImg,
+  });
+});
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
 const TERMINAL_DEFAULT_HEIGHT = 260;

@@ -75,7 +75,7 @@ export function registerWorkspaceTaskRoutes(app: GetRouteHost & PostRouteHost, c
     const summary = await core.accessor.get(ISessionManager).status(ref.sessionId);
     if (!summary || !isVisibleToClient(summary.visibility, visibility)) throw new TaskResourceError(ErrorCode.SESSION_NOT_FOUND, 'Session not found');
     const ids = await core.accessor.get(IProjectAliases).resolveAliasIds(ref.workspaceId);
-    if (!ids.includes(summary.workspaceId)) throw wrongWorkspace();
+    if (!ids.includes(summary.projectId)) throw wrongWorkspace();
     return ids;
   }
   async function act<T>(ref: CronTaskRef, visibility: VisibilityClientKind | undefined, command: (cron: IAgentCronService) => Promise<T>) {

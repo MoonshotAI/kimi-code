@@ -157,6 +157,7 @@ export class LegacyExecutableToolAdapter<Input = unknown>
       onUpdate: (update) => this.update(context, update),
       taskId: context.taskId,
       write: (text) => context.write(text),
+      useOutputFile: () => context.useOutputFile(),
       set: (fields) => context.set(fields),
     };
     try {

@@ -13,9 +13,10 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
     panelTabOf: (id: string) => (id === 'pty-1' ? { id } : undefined),
   }),
 }));
-vi.mock('@moonshot-ai/app-ui', () => {
+vi.mock('@moonshot-ai/app-ui', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-ui')>();
   const passthrough = defineComponent({ setup: (_, { slots, attrs }) => () => h('span', attrs, slots.default?.()) });
-  return { Icon: passthrough, IconButton: passthrough, Kbd: passthrough, Menu: passthrough, MenuItem: passthrough, Spinner: passthrough, Tooltip: passthrough };
+  return { ...actual, Icon: passthrough, IconButton: passthrough, Kbd: passthrough, Menu: passthrough, MenuItem: passthrough, Spinner: passthrough, Tooltip: passthrough };
 });
 
 let app: App | null = null;

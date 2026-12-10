@@ -67,7 +67,7 @@
 |---|---|---|
 | 旧版本写的会话 | wire 日志、turn 编号、压缩后的 transcript（#3561、#3866、#3922）；新版本能否读、回滚后能否读 | `packages/agent-core-v2/docs/wire-manifest.d.ts`、`packages/agent-core-v2/docs/state-manifest.d.ts` |
 | `kimi migrate` 迁来的会话 | 从 `~/.kimi/` 迁到 `~/.kimi-code/` | `packages/migration-legacy/` |
-| 会话索引 | 内置 `node:sqlite` 单后端（`database/session-index-v<schemaVersion>.sqlite`，当前 `session-index-v4.sqlite`），可重建派生缓存；不可用时降级直读权威 session 文件，旧 `cache/session-index-v1.sqlite` 与 `cache/query-store/` 不读写 | `packages/agent-core-v2/src/persistence/backends/sqlite/sqliteQueryStore.ts`、`packages/agent-core-v2/src/app/sessionIndex/` |
+| 会话索引 | 内置 `node:sqlite` 单后端（`database/session-index-v<schemaVersion>.sqlite`，当前 `session-index-v5.sqlite`），可重建派生缓存；不可用时降级直读权威 session 文件，旧 `cache/session-index-v1.sqlite` 与 `cache/query-store/` 不读写 | `packages/agent-core-v2/src/persistence/backends/sqlite/sqliteQueryStore.ts`、`packages/agent-core-v2/src/app/sessionIndex/` |
 | 后台任务与 cron 持久化 | 非正常退出后的恢复（#3924） | |
 | 目录布局 | 任何读写 `~/.kimi-code/` 的代码 | `docs/en/configuration/data-locations.md` |
 

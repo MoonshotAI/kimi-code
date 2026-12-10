@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createAssistantMessage, createUserMessage } from '@moonshot-ai/core/llm/message';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { abortedToolOutcome } from '@moonshot-ai/core/loop/tool/outcome';
 import {
   createTurn,
@@ -312,10 +313,11 @@ describe('loop.wait', () => {
     turn.abort('force', { force: true });
     await expect(turn.done).resolves.toMatchObject({ type: 'aborted' });
     expect(turn.state.phase).toBe('finished');
+    const lateUsage = emptyUsage();
     resolveRequest({
       type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'late' }]),
-      usage: undefined,
+      message: createAssistantMessage([{ type: 'text', text: 'late' }], [], { usage: lateUsage }),
+      usage: lateUsage,
     });
     await Promise.resolve();
     await Promise.resolve();
@@ -395,13 +397,15 @@ describe('loop.wait', () => {
     await lateRequestStarted;
     lateTurn.abort('late-abort');
     expect(lateTurn.state.phase).toBe('aborting');
+    const lateToolsUsage = emptyUsage();
     resolveLateRequest({
       type: 'done',
       message: createAssistantMessage(
         [{ type: 'text', text: 'late tools' }],
         [{ type: 'function', id: 'late-call', name: 'noop', arguments: '{}' }],
+        { usage: lateToolsUsage },
       ),
-      usage: undefined,
+      usage: lateToolsUsage,
     });
     const firstSettlement = await Promise.race([
       stoppingStarted.then(() => 'stopping'),

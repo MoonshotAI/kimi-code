@@ -2789,6 +2789,50 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(res.body.code).toBe(40421);
   });
 
+  it('adds the model context the chat leaves out on the hidden debug-turns route only', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const id = created.body.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, id);
+    if (session === undefined) throw new Error('expected live session');
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const dispatcher = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventDispatcher);
+    await dispatcher.dispatch(new TurnPrompt({
+      agentId: MAIN_AGENT_ID,
+      input: [{ type: 'text', text: 'first prompt' }],
+      origin: { kind: 'user' },
+      turnId: 0,
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>plan mode</system-reminder>' }],
+        origin: { kind: 'injection', variant: 'plan_mode' },
+      },
+    }));
+    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+
+    const turns = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${id}/agents/main/turns`);
+    const debugTurns = await getJson<{ turns: { items: Record<string, unknown>[] }[] }>(
+      `/api/v1/sessions/${id}/agents/main/debug-turns`,
+    );
+
+    expect(turns.body.data.turns[0]?.items.map((item) => item.type)).toEqual(['user_message']);
+    expect(debugTurns.body.data.turns[0]?.items).toEqual([
+      expect.objectContaining({ type: 'user_message', text: 'first prompt' }),
+      expect.objectContaining({
+        type: 'model_context',
+        source: 'reminder',
+        name: 'plan_mode',
+        text: '<system-reminder>plan mode</system-reminder>',
+      }),
+    ]);
+  });
+
   it('returns 40901 when :undo reports a busy session', async () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -5199,6 +5243,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -5207,6 +5252,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.ended:user_message',
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);

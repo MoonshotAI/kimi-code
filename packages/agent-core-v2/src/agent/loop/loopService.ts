@@ -22,7 +22,6 @@ import { createStructureRecovery, createStructureResolver } from './projectionPo
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
@@ -85,7 +84,6 @@ import {
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
-import { withCompactionUsageBudget } from '#/agent/fullCompaction/compactionBudget';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
@@ -229,7 +227,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
@@ -537,7 +534,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       profile: { systemPrompt: config.systemPrompt },
       attributes: { modelAlias: resolved.modelAlias, providerType: model.providerType },
       policy: {
-        resolvers: [{ id: 'compaction-budget', resolve: async (request: LlmRequest) => withCompactionUsageBudget(request) }],
         retry: {
           maxAttemptsPerStep: this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxAttemptsPerStep,
           infiniteRetry: this.infiniteRetryEnabled,

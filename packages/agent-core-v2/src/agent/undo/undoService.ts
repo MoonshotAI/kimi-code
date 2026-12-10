@@ -26,7 +26,7 @@ import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { SessionMetaUpdated } from '#/session/sessionMetadata/sessionMetaEvents';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ForkLineError, IWireService } from '#/wire/wire';
 
@@ -66,7 +66,6 @@ export class AgentConversationUndoService
     @IEventService private readonly eventService: IEventService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IWireService private readonly wire: IWireService,
     @ILogService private readonly log: ILogService,
     @ISessionRunGate private readonly runGate: ISessionRunGate,
@@ -127,9 +126,8 @@ export class AgentConversationUndoService
         await this.dispatcher.restore();
       }
       await this.loop.resetLoop();
-      this.tokenCounting.recordTruncation(
-        this.agentCtx.agentContext,
-        this.context.history().length,
+      await this.dispatcher.dispatch(
+        new AgentStatusUpdated({ agentId: this.agentCtx.agentId }),
       );
       await this.reconcileParticipants();
       await this.flushAfterReconcile();

@@ -735,6 +735,7 @@ class TipStubEl {
 }
 
 describe('codeTooltip singleton (ensureCodeTooltip)', () => {
+  let tooltipDocument: Document;
   const docListeners = new Map<string, Array<(event: unknown) => void>>();
   const winListeners = new Map<string, Array<() => void>>();
   const timers = new Map<number, () => void>();
@@ -794,6 +795,7 @@ describe('codeTooltip singleton (ensureCodeTooltip)', () => {
         },
       },
     };
+    tooltipDocument = document;
     (globalThis as Record<string, unknown>).Element = TipStubEl;
     (globalThis as Record<string, unknown>).getComputedStyle = () => ({
       getPropertyValue: () => '',
@@ -825,6 +827,7 @@ describe('codeTooltip singleton (ensureCodeTooltip)', () => {
   });
 
   beforeEach(() => {
+    (globalThis as Record<string, unknown>).document = tooltipDocument;
     leave();
     timers.clear();
     state.timerMode = 'immediate';

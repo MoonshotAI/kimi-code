@@ -15,7 +15,6 @@ import CronTool from './CronTool.vue';
 import GlobTool from './GlobTool.vue';
 import GoalTool from './GoalTool.vue';
 import GrepTool from './GrepTool.vue';
-import MediaTool from './MediaTool.vue';
 import NotifyUserTool from './NotifyUserTool.vue';
 import PlanTool from './PlanTool.vue';
 import ReadTool from './ReadTool.vue';
@@ -33,7 +32,6 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
   if (tool.status === 'ok' && parseMarketCardArtifact(tool.name, tool.output ?? [])) return MarketCardTool as ToolRenderer;
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;
-  if (tool.media && tool.status === 'ok') return MediaTool;
   switch (normalizeToolName(tool.name)) {
     case 'bash':
       return BashTool;

@@ -103,12 +103,12 @@ class CronReadModelService extends Disposable implements ICronReadModel {
     const ids = await this.workspaceIds(ref.workspaceId, visibility);
     if (!ids.length) return undefined;
     const summary = await this.index.get(ref.sessionId);
-    if (summary && ids.includes(summary.workspaceId) && isVisibleToClient(summary.visibility, visibility)) return summary;
+    if (summary && ids.includes(summary.projectId) && isVisibleToClient(summary.visibility, visibility)) return summary;
     return undefined;
   }
 
   private async ledger(summary: SessionSummary): Promise<CronExecutionModel> {
-    const project = projectPersistenceScope(this.bootstrap.scope('sessions'), summary.workspaceId);
+    const project = projectPersistenceScope(this.bootstrap.scope('sessions'), summary.projectId);
     const scope = agentScopeOf(sessionScopeOf(project, summary.id), MAIN_AGENT_ID);
     try {
       const hash = createHash('sha256');
@@ -197,7 +197,7 @@ class CronReadModelService extends Disposable implements ICronReadModel {
     let before: string | undefined;
     if (workspaceIds.length) {
       do {
-        const page = await this.index.listRecent({ workspaceIds, includeArchived: true, limit: 100, before, visibility });
+        const page = await this.index.listRecent({ projectIds: workspaceIds, includeArchived: true, limit: 100, before, visibility });
         for (const summary of page.items) {
           try {
             items.push(...await this.views(summary, query.workspaceId));

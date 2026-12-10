@@ -22,7 +22,7 @@ import type {
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { panelComponents } from './panelComponents';
@@ -290,9 +290,17 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
 }
 
 watch(
-  () => isTraceEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
+  () => isDebugModeEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
   (id) => {
     if (id !== null && id !== undefined) props.panel.closeTab(id);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => isDebugModeEnabled() && props.panel.panelTabs.value.some((tab) => tab.type === 'inspector'),
+  (inspectorOpen) => {
+    setTraceEnabled(inspectorOpen);
   },
   { immediate: true },
 );
@@ -390,7 +398,7 @@ const inlinePfcHostEl = ref<HTMLElement | null>(null);
 const nativeChatActive = computed(() => props.panel.panelVisible.value && props.panel.panelExpanded.value && props.panel.activeTab.value?.type === 'browser');
 const nativeChatHost = useNativePreviewChat(nativeChatActive, shellEl);
 const pfcHostEl = computed(() => nativeChatHost.value ?? inlinePfcHostEl.value);
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl, activeFile });
+defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, activeFile });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
 watch(inlinePfcHostEl, (el) => {

@@ -1,6 +1,6 @@
 
 import type { AppTask, SessionPlan } from '../api/types';
-import type { ConversationRequestDebug } from '../conversation/types';
+import type { ConversationContinuation, ConversationRequestDebug, ModelContextSource, ModelContextTool } from '../conversation/types';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
@@ -98,6 +98,7 @@ export interface ToolCall {
   timing?: string;
   output?: string[];
   resultText?: string;
+  note?: string;
   media?: ToolMedia;
   defaultExpanded?: boolean;
   planPath?: string;
@@ -213,6 +214,15 @@ export interface TaskNotification {
   createdAt?: string;
 }
 
+export interface ContextCue {
+  readonly id: string;
+  readonly kind: ModelContextSource | 'command' | 'note';
+  readonly name?: string;
+  readonly path?: string;
+  readonly text: string;
+  readonly tools?: readonly ModelContextTool[];
+}
+
 export type TurnBlock = (
   | { kind: 'text'; text: string; final?: boolean }
   | {
@@ -223,6 +233,7 @@ export type TurnBlock = (
     }
   | { kind: 'tool'; tool: ToolCall }
   | { kind: 'notification'; notification: TaskNotification }
+  | { kind: 'context'; cue: ContextCue }
 ) & { streaming?: boolean; debug?: readonly ConversationRequestDebug[] };
 
 export interface TurnAttachment {
@@ -258,6 +269,7 @@ export interface ChatTurn {
   daemonTurnId?: number;
   forkTurnIndex?: number;
   daemonTurnState?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  daemonTurnContinuation?: ConversationContinuation;
   attachments?: TurnAttachment[];
   inlineAttachments?: TurnAttachment[];
   compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number; error?: TurnCompactionError };
@@ -269,6 +281,8 @@ export interface ChatTurn {
   pluginCommand?: { pluginId: string; commandName: string; args?: string };
   cron?: CronTurnData;
   goalContinuation?: boolean;
+  contextBefore?: readonly ContextCue[];
+  contextAfter?: readonly ContextCue[];
 }
 
 export interface TodoView {
@@ -359,4 +373,5 @@ export interface TurnFileChange {
   binary?: boolean;
   oversize?: boolean;
   status?: string;
+  daemonTurnId?: number;
 }

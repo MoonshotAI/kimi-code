@@ -1,6 +1,6 @@
 import { inject, type InjectionKey, type Ref } from 'vue';
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
-import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 
 export interface ComposerNativeMenu {
   available: boolean;
@@ -14,7 +14,7 @@ export interface ComposerNativeMenuHost {
   register(options: {
     id: string;
     items(): NativeMenuItem[];
-    modelMenu?(): QuickModelMenuPayload;
+    modelMenu?(): ModelSelectMenuPayload;
     footerStart?(): number;
     width: number;
     maxHeight?: number;
@@ -22,7 +22,7 @@ export interface ComposerNativeMenuHost {
     placement: 'top-start' | 'top-end';
     submitOnCtrlEnter?: boolean;
     onSelect(id: string): void;
-    onModelAction?(action: QuickModelMenuAction): void;
+    onModelAction?(action: ModelSelectMenuAction): void;
     onClose?(payload: { reason: string }): void;
     onDismiss?(): void;
   }): ComposerNativeMenu;

@@ -172,6 +172,8 @@
     {"id": "K172", "feature": "读取工作区中的指定定时计划", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}"], "tests": ["packages/kap-server/test/workspaceTasks.test.ts", "tests/scenarios/workspace-task-center.test.ts"]},
     {"id": "K173", "feature": "列出工作区中可见来源会话的定时计划", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/workspaces/{workspace_id}/scheduled-tasks"], "tests": ["packages/kap-server/test/workspaceTasks.test.ts", "tests/scenarios/workspace-task-center.test.ts"]},
     {"id": "K174", "feature": "取消指定计划的后续定时交接并保留已开始工作", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel"], "tests": ["packages/kap-server/test/workspaceTasks.test.ts", "tests/scenarios/workspace-task-center.test.ts"]},
-    {"id": "K175", "feature": "在原会话中额外运行一次指定计划", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run"], "tests": ["packages/kap-server/test/workspaceTasks.test.ts", "tests/scenarios/workspace-task-center.test.ts"]}
+    {"id": "K175", "feature": "在原会话中额外运行一次指定计划", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run"], "tests": ["packages/kap-server/test/workspaceTasks.test.ts", "tests/scenarios/workspace-task-center.test.ts"]},
+    {"id": "K176", "feature": "列出本机全部技能及其作用域和启用状态", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/skills"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K177", "feature": "按 SKILL.md 路径启用或停用全局、项目技能", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/skills:set-enabled"], "tests": ["packages/kap-server/test/skills.test.ts"]}
   ]
 }

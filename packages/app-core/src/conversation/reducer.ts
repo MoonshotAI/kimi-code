@@ -6,12 +6,14 @@ import type {
   ConversationTurnHeader,
   ConversationTurnsPage,
   ItemDeltaField,
+  ModelContextSnapshot,
   UserMessageItem,
 } from './types';
 
 export interface ConversationView {
   readonly turns: readonly ConversationTurn[];
   readonly hasMore: boolean;
+  readonly modelContext?: ModelContextSnapshot;
 }
 
 export const EMPTY_CONVERSATION: ConversationView = { turns: [], hasMore: false };
@@ -44,18 +46,24 @@ export function applyConversationFrame(view: ConversationView, frame: Conversati
       const turns = view.turns.filter((turn) => !removed.has(turn.turn_id));
       return turns.length === view.turns.length ? view : { ...view, turns };
     }
+    case 'model_context.snapshot':
+      return { ...view, modelContext: { system_prompt: frame.system_prompt, tools: frame.tools } };
   }
 }
 
 export function mergeLatestPage(view: ConversationView, page: ConversationTurnsPage): ConversationView {
   const first = page.turns[0];
   const anchor = first === undefined ? -1 : view.turns.findIndex((turn) => turn.turn_id === first.turn_id);
-  if (anchor < 0) return { turns: page.turns, hasMore: page.has_more };
-  return { turns: [...view.turns.slice(0, anchor), ...page.turns], hasMore: view.hasMore };
+  if (anchor < 0) return { ...view, turns: page.turns, hasMore: page.has_more };
+  return { ...view, turns: [...view.turns.slice(0, anchor), ...page.turns] };
 }
 
 export function prependOlderPage(view: ConversationView, page: ConversationTurnsPage): ConversationView {
-  return { turns: [...page.turns, ...view.turns], hasMore: page.has_more };
+  return { ...view, turns: [...page.turns, ...view.turns], hasMore: page.has_more };
+}
+
+export function openingItem(turn: ConversationTurn): ConversationItem | undefined {
+  return turn.items.find((item) => item.type !== 'model_context');
 }
 
 const UNDOABLE_ORIGINS: ReadonlySet<UserMessageItem['origin']['kind']> = new Set(['user', 'skill', 'plugin_command']);

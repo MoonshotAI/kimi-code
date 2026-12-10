@@ -1,7 +1,7 @@
 import type { Metric } from './metrics';
 import { CLOSING_TITLE, type DiskChange, type RecordData, type ReplySummary } from './record-data';
-import { logExcerpt, logTimeline, markerProblems, replayMarkers, type LogLine, type LogSpan } from './replay';
-import { VERB_NAMES } from './verbs';
+import { logExcerpt, logTimeline, markerProblems, replayMarkers, SECOND_TERMINAL_CAST, type LogLine, type LogSpan } from './replay';
+import { SECOND_TERMINAL_VERBS, VERB_NAMES } from './verbs';
 
 export const RECORD_SCHEMA = 1;
 
@@ -112,6 +112,7 @@ export interface RecordStep {
   readonly startMs: number;
   readonly endMs: number;
   readonly status: 'passed' | 'failed';
+  readonly interrupted?: true;
   readonly location: string | null;
   readonly params?: Readonly<Record<string, unknown>>;
   readonly requests?: readonly number[];
@@ -189,6 +190,7 @@ const PLAYING: ReadonlySet<string> = new Set(['streaming', 'held']);
 const CASES_HEADING = '## 用例';
 const LONGEST_MESSAGE = 4000;
 const ACTIONS: ReadonlySet<string> = new Set(VERB_NAMES);
+const SECOND_TERMINAL_ACTIONS: ReadonlySet<string> = new Set(SECOND_TERMINAL_VERBS.map((verb) => `secondTerminal.${verb}`));
 const SCENARIO_NAME = /^`([a-z0-9][a-z0-9-]*)`$/;
 
 export function plain(text: string): string {
@@ -316,15 +318,15 @@ function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: Medi
   };
 }
 
-function actionTitles(steps: readonly ReportedStep[]): string[] {
+function actionTitles(steps: readonly ReportedStep[], actions: ReadonlySet<string>): string[] {
   return steps.flatMap((step) => {
     const action = step.params?.['action'];
-    const own = step.category === 'test.step' && typeof action === 'string' && ACTIONS.has(action) ? [step.title] : [];
-    return [...own, ...actionTitles(step.steps)];
+    const own = step.category === 'test.step' && typeof action === 'string' && actions.has(action) ? [step.title] : [];
+    return [...own, ...actionTitles(step.steps, actions)];
   });
 }
 
-function replayProblems(replays: readonly ReplayText[], steps: readonly ReportedStep[]): string[] {
+function replayProblems(replays: readonly ReplayText[], steps: readonly ReportedStep[], actions: ReadonlySet<string>): string[] {
   if (replays.length === 0) return [];
   const markers: string[] = [];
   for (const replay of replays) {
@@ -334,13 +336,14 @@ function replayProblems(replays: readonly ReplayText[], steps: readonly Reported
       return [`the replay ${replay.name} could not be read: ${error instanceof Error ? error.message : String(error)}`];
     }
   }
-  return markerProblems(actionTitles(steps), markers);
+  return markerProblems(actionTitles(steps, actions), markers);
 }
 
 export function buildRecord(input: RecordInput): RunRecord {
   const start = input.startTime.getTime();
   let failureFrame: MediaFile | null = null;
-  const steps = mainSteps(input.steps).map((step, offset): RecordStep => {
+  const reported = mainSteps(input.steps);
+  const steps = reported.map((step, offset): RecordStep => {
     const frames = attachmentsUnder(step).filter((attachment) => FRAME.test(attachment.name));
     const frame = frames.find((attachment) => !FAILURE_FRAME.test(attachment.name));
     const shown = frame === undefined ? undefined : input.fileOf(frame);
@@ -348,18 +351,24 @@ export function buildRecord(input: RecordInput): RunRecord {
     const params = paramsOf(step);
     const requests = requestsOf(step, input.data);
     const startMs = Math.round(step.startTime.getTime() - start);
+    const interrupted = step.duration === -1 && FAILED.has(input.attempt.status);
+    const next = reported[offset + 1]?.startTime.getTime();
+    const endMs = interrupted
+      ? Math.max(startMs, next === undefined ? input.attempt.durationMs : Math.round(next - start))
+      : startMs + Math.round(step.duration);
     return {
       index: offset + 1,
       title: step.title,
       action: actionOf(step),
       startMs,
-      endMs: startMs + Math.round(step.duration),
-      status: error === undefined ? 'passed' : 'failed',
+      endMs,
+      status: error === undefined && !interrupted ? 'passed' : 'failed',
       location: step.location === undefined ? null : `${relativePath(step.location.file)}:${step.location.line}`,
       ...(params === undefined ? {} : { params }),
       ...(requests === undefined ? {} : { requests }),
       ...(shown === undefined ? {} : { frame: shown }),
       ...(error === undefined ? {} : { error }),
+      ...(interrupted ? { interrupted: true } : {}),
     };
   });
   for (const attachment of input.steps.flatMap(attachmentsUnder)) {
@@ -384,7 +393,8 @@ export function buildRecord(input: RecordInput): RunRecord {
     problems: [
       ...input.problems,
       ...(data === undefined && input.case.file.startsWith('scenarios/') ? ['the scenario attached no record data, so the model requests, setup and disk changes are missing'] : []),
-      ...replayProblems(input.replays, input.steps),
+      ...replayProblems(input.replays.filter((replay) => replay.name !== SECOND_TERMINAL_CAST), input.steps, ACTIONS),
+      ...replayProblems(input.replays.filter((replay) => replay.name === SECOND_TERMINAL_CAST), input.steps, SECOND_TERMINAL_ACTIONS),
     ],
   };
 }
@@ -441,7 +451,7 @@ export function renderMarkdown(record: RunRecord): string {
     '|---|---|---|---|---|---|',
     ...record.steps.map(
       (step) =>
-        `| ${step.index} | ${cell(step.title)} | ${step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
+        `| ${step.index} | ${cell(step.title)} | ${step.interrupted ? '中断' : step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${step.interrupted ? '—' : seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
     ),
   ];
   if (failure !== null) {

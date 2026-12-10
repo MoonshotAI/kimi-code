@@ -383,6 +383,30 @@ describe('AgentCacheProbeService', () => {
     });
   });
 
+  it('reports unknown cache usage when response usage is locally estimated', async () => {
+    const track2 = stubProbeDeps('main');
+    disposables.add(ix.createInstance(AgentCacheProbeService));
+
+    await svc.record(
+      agent,
+      'model-a',
+      { inputOther: 8, output: 2, inputCacheCreation: 0, source: 'estimated' },
+      { type: 'turn', turnId: 1 },
+    );
+
+    expect(track2).toHaveBeenCalledWith('prompt_cache_probe', {
+      source: 'fork',
+      turn_id: 1,
+      provider_type: 'kimi',
+      protocol: 'anthropic',
+      input_tokens: undefined,
+      input_cache_read: undefined,
+      input_cache_creation: undefined,
+      output_tokens: undefined,
+      cache_hit_rate: undefined,
+    });
+  });
+
   it('probes only once', async () => {
     const track2 = stubProbeDeps('main');
     disposables.add(ix.createInstance(AgentCacheProbeService));

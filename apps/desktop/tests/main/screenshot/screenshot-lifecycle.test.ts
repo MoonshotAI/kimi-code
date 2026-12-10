@@ -6,7 +6,7 @@ import { IPC } from '../../../src/main/ipc/ipc-channels';
 const windows: OverlayWindow[] = [];
 const ipc = Object.assign(new EventEmitter(), { handle: vi.fn() });
 const focus = vi.fn();
-const app = Object.assign(new EventEmitter(), { isPackaged: false, getPath: (): string => '/Applications/Kimi Code Preview.app/Contents/MacOS/Kimi Code Preview', focus, hide: vi.fn(), getName: (): string => 'Kimi Code Preview', relaunch: vi.fn(), quit: vi.fn(), exit: vi.fn() });
+const app = Object.assign(new EventEmitter(), { isPackaged: false, getPath: (): string => '/Applications/Kimi Code Preview.app/Contents/MacOS/Kimi Code Preview', focus, hide: vi.fn(), getName: (): string => 'Kimi Code Preview', getVersion: (): string => '1.0.0', relaunch: vi.fn(), quit: vi.fn(), exit: vi.fn() });
 const getMediaAccessStatus = vi.fn();
 const showMessageBox = vi.fn();
 const openExternal = vi.fn();
@@ -18,6 +18,8 @@ const createFromBuffer = vi.fn();
 const saveScreenshot = vi.fn(async () => 'saved');
 const getSources = vi.fn();
 const configureScreenshotOverlay = vi.fn();
+const shouldBlockQuit = vi.fn();
+const markQuitting = vi.fn();
 const captureNativeScreenshotFrames = vi.fn();
 const listScreenshotWindows = vi.fn();
 const globalShortcut = { isRegistered: vi.fn(), register: vi.fn(), unregister: vi.fn() };
@@ -80,7 +82,8 @@ class OverlayWindow extends EventEmitter {
 }
 
 vi.mock('../../../src/main/screenshot/screenshot-output', () => ({ initPinnedScreenshotIpc: vi.fn(), createPinnedScreenshot, copyScreenshot, saveScreenshot }));
-vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: () => mainWindow, focusedWindowWebContents: () => startupContents }));
+vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: () => mainWindow, focusedWindowWebContents: () => startupContents, markQuitting }));
+vi.mock('../../../src/main/app/quit-confirm', () => ({ shouldBlockQuit }));
 vi.mock('../../../src/main/window/main-window', () => ({ showMainWindow: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: { info: vi.fn(), warn: vi.fn() } }));
 vi.mock('../../../src/main/screenshot/screenshot-native', () => ({ configureScreenshotOverlay, captureNativeScreenshotFrames }));
@@ -110,6 +113,8 @@ beforeEach(async () => {
   app.relaunch.mockClear();
   app.quit.mockClear();
   app.exit.mockClear();
+  shouldBlockQuit.mockReset().mockResolvedValue(false);
+  markQuitting.mockClear();
   getMediaAccessStatus.mockReset().mockReturnValue('granted');
   showMessageBox.mockReset().mockImplementation((_parent, options) => Promise.resolve({ response: options.cancelId }));
   app.isPackaged = false;
@@ -665,9 +670,30 @@ describe('screen recording permissions', () => {
     await guideAction('reveal');
     expect(showItemInFolder).toHaveBeenCalledWith('/Applications/Kimi Code Preview.app');
     await guideAction('restart');
+    expect(shouldBlockQuit).toHaveBeenCalledOnce();
+    expect(markQuitting).toHaveBeenCalledOnce();
     expect(app.relaunch).toHaveBeenCalledOnce();
     expect(app.quit).toHaveBeenCalledOnce();
     await result;
+  });
+
+  it('keeps the runtime environment and does not relaunch when the restart quit confirmation is cancelled', async () => {
+    const runtimeEnvironment = await import('../../../src/main/app/runtime-environment');
+    vi.stubEnv('KIMI_CODE_HOME', '/original/kimi-home');
+    runtimeEnvironment.captureOriginalRuntimeEnvironment();
+    vi.stubEnv('KIMI_CODE_HOME', '/override/kimi-home');
+    shouldBlockQuit.mockResolvedValue(true);
+    getMediaAccessStatus.mockReturnValue('denied');
+    const result = capture.captureScreenshot();
+
+    await guideAction('restart');
+
+    expect(process.env['KIMI_CODE_HOME']).toBe('/override/kimi-home');
+    expect(app.relaunch).not.toHaveBeenCalled();
+    expect(app.quit).not.toHaveBeenCalled();
+    expect(markQuitting).not.toHaveBeenCalled();
+    expect(shouldBlockQuit).toHaveBeenCalledOnce();
+    await expect(result).resolves.toEqual({ status: 'cancelled' });
   });
 
   it.each(['empty', 'failure'])('retains %s capture diagnostics without falsely claiming permission denial', async (mode) => {

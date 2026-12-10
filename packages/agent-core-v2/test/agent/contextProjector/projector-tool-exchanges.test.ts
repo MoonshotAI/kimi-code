@@ -8,7 +8,6 @@ import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -117,7 +116,6 @@ describe('projector tool-exchange normalization', () => {
       recordingTelemetry(telemetryRecords),
       {} as IEventDispatcher,
       {} as ISessionUsageService,
-      {} as ISessionTokenCountingService,
       {} as IAgentScopeContext,
       new AgentStateService(),
       new SessionRequestAttributionService(),

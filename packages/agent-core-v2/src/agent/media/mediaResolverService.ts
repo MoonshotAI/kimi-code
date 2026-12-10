@@ -25,6 +25,10 @@ import {
   type MediaPlaceholderReason,
   type Message,
 } from '@moonshot-ai/core/llm/message';
+import {
+  sniffMediaMetadataFromBytes,
+  type MediaMetadata,
+} from '@moonshot-ai/core/llm/media-metadata';
 import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import { MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
 import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
@@ -485,11 +489,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     if (memoed?.type === 'image_url' && mediaAcceptsSource(support, memoed)) {
       return this.trackUploadedMedia(coords, memoed);
     }
-    const cachedLlmFileId = await this.readCachedUpload(coords.scope, coords.cacheKey);
-    if (cachedLlmFileId !== undefined) {
+    const cachedUpload = await this.readCachedUpload(coords.scope, coords.cacheKey);
+    if (cachedUpload !== undefined) {
       const part: ContentPart = {
         type: 'image_url',
-        imageUrl: { url: `ms://${cachedLlmFileId}`, id: cachedLlmFileId },
+        imageUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+        ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
       };
       if (mediaAcceptsSource(support, part)) {
         return this.trackUploadedMedia(coords, part);
@@ -540,8 +545,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       return degradedImage(label);
     }
 
+    const media = sniffMediaMetadataFromBytes(source.bytes, 'image');
     if (upload !== undefined) {
-      const uploaded = await this.uploadImagePart(model, request, source, mimeType, upload, support, signal);
+      const uploaded = await this.uploadImagePart(model, request, source, mimeType, media, upload, support, signal);
       if (uploaded !== undefined) return uploaded;
     }
     if (!support.sources.includes('inline')) return degradedImage(label);
@@ -549,6 +555,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const part: ContentPart = {
       type: 'image_url',
       imageUrl: { url: `data:${mimeType};base64,${source.bytes.toString('base64')}` },
+      ...(media === undefined ? {} : { media }),
     };
     if (source.bytes.length <= IMAGE_MEMO_MAX_BYTES) {
       this.memoizeImage(inlineKey, part, source.bytes.length, mimeType);
@@ -561,6 +568,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     request: LlmRequest,
     source: { readonly bytes: Buffer; readonly filename: string },
     mimeType: string,
+    media: MediaMetadata | undefined,
     upload: { readonly uploader: ImageUploader; readonly coords: UploadCoords },
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
@@ -586,9 +594,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (await this.isUploadInlineOnly(upload.coords)) return undefined;
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
-        await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId);
+        await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId, media);
       }
-      return this.trackUploadedMedia(upload.coords, uploaded);
+      return this.trackUploadedMedia(
+        upload.coords,
+        media === undefined ? uploaded : { ...uploaded, media },
+      );
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
@@ -696,11 +707,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     uploadCache: boolean,
   ): Promise<{ part: ContentPart; memoize: boolean }> {
     if (uploadCache) {
-      const cachedLlmFileId = await this.readCachedUpload(coords.scope, coords.cacheKey);
-      if (cachedLlmFileId !== undefined) {
+      const cachedUpload = await this.readCachedUpload(coords.scope, coords.cacheKey);
+      if (cachedUpload !== undefined) {
         const part: ContentPart = {
           type: 'video_url',
-          videoUrl: { url: `ms://${cachedLlmFileId}`, id: cachedLlmFileId },
+          videoUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+          ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
         };
         if (mediaAcceptsSource(support, part)) {
           return { part: this.trackUploadedMedia(coords, part), memoize: true };
@@ -721,6 +733,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       return { part: videoTag(label), memoize: true };
     }
     const mimeType = fileType.mimeType;
+    const media = sniffMediaMetadataFromBytes(bytes, 'video');
 
     const inlineSupported =
       inlineVideoSupportedForProtocol(model.protocol) && support.sources.includes('inline');
@@ -736,7 +749,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       : undefined;
     if (uploader === undefined) {
       return {
-        part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+        part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
         memoize: true,
       };
     }
@@ -754,13 +767,16 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           model: model.spec.name,
         });
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId);
-      return { part: this.trackUploadedMedia(coords, uploaded), memoize: true };
+      if (llmFileId !== undefined) {
+        await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId, media);
+      }
+      const part: ContentPart = media === undefined ? uploaded : { ...uploaded, media };
+      return { part: this.trackUploadedMedia(coords, part), memoize: true };
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
@@ -772,7 +788,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       });
       if (error instanceof MediaUploadFailedError || isVideoUploadUnsupportedError(error)) {
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(label),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
@@ -801,20 +817,30 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
   }
 
-  private async readCachedUpload(scope: string, cacheKey: string): Promise<string | undefined> {
+  private async readCachedUpload(
+    scope: string,
+    cacheKey: string,
+  ): Promise<{ readonly llmFileId: string; readonly media?: MediaMetadata } | undefined> {
     const data = await this.blobs.get(scope, blobKey(cacheKey)).catch(() => undefined);
     if (data === undefined) return undefined;
-    const llmFileId = textDecoder.decode(data);
-    return PROVIDER_ID_RE.test(llmFileId) ? llmFileId : undefined;
+    const text = textDecoder.decode(data);
+    const newline = text.indexOf('\n');
+    const llmFileId = newline < 0 ? text : text.slice(0, newline);
+    if (!PROVIDER_ID_RE.test(llmFileId)) return undefined;
+    if (newline < 0) return { llmFileId };
+    const media = parseCachedMediaMetadata(text.slice(newline + 1));
+    return media === undefined ? { llmFileId } : { llmFileId, media };
   }
 
   private async writeCachedUpload(
     scope: string,
     cacheKey: string,
     llmFileId: string,
+    media?: MediaMetadata,
   ): Promise<void> {
     if (!PROVIDER_ID_RE.test(llmFileId)) return;
-    await this.blobs.put(scope, blobKey(cacheKey), textEncoder.encode(llmFileId)).catch(
+    const payload = media === undefined ? llmFileId : `${llmFileId}\n${JSON.stringify(media)}`;
+    await this.blobs.put(scope, blobKey(cacheKey), textEncoder.encode(payload)).catch(
       () => undefined,
     );
   }
@@ -935,6 +961,28 @@ function msFileIdFromUrl(url: string): string | undefined {
   if (!url.startsWith('ms://')) return undefined;
   const id = url.slice('ms://'.length);
   return id.length > 0 ? id : undefined;
+}
+
+function parseCachedMediaMetadata(raw: string): MediaMetadata | undefined {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+    const record = value as Record<string, unknown>;
+    const media: {
+      width?: number;
+      height?: number;
+      durationSeconds?: number;
+      fps?: number;
+      byteLength?: number;
+    } = {};
+    for (const key of ['width', 'height', 'durationSeconds', 'fps', 'byteLength'] as const) {
+      const field = record[key];
+      if (typeof field === 'number' && Number.isFinite(field) && field > 0) media[key] = field;
+    }
+    return Object.keys(media).length === 0 ? undefined : media;
+  } catch {
+    return undefined;
+  }
 }
 
 function blobKey(cacheKey: string): string {

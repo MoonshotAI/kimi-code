@@ -1397,14 +1397,7 @@ export class KimiTUI {
         }
       }
       if (session !== undefined && shouldReplayHistory) {
-        await this.applyStartupModesToResumedSession(session);
-        if (startup.model !== undefined) {
-          try {
-            await session.setModel(startup.model);
-          } catch (error) {
-            this.showError(formatErrorMessage(error));
-          }
-        }
+        await this.applyStartupOverridesToResumedSession(session);
       }
     } catch (error) {
       if (!isOAuthLoginRequiredError(error)) throw error;
@@ -3821,14 +3814,28 @@ export class KimiTUI {
 
   private readonly rejectedStartupModes = { permission: false, plan: false };
 
-  private async applyStartupModesToResumedSession(session: Session): Promise<void> {
+  private async applyStartupOverridesToResumedSession(
+    session: Session,
+    report: (message: string) => void = (message) => this.showError(message),
+  ): Promise<void> {
+    await this.applyStartupModesToResumedSession(session, report);
+    const { model } = this.options.startup;
+    if (model === undefined) return;
+    try {
+      await session.setModel(model);
+    } catch (error) {
+      report(formatErrorMessage(error));
+    }
+  }
+
+  private async applyStartupModesToResumedSession(session: Session, report: (message: string) => void): Promise<void> {
     const { startup } = this.options;
     if (startup.auto || startup.yolo) {
       try {
         await session.setPermission(startup.auto ? 'auto' : 'yolo');
       } catch (error) {
         this.rejectedStartupModes.permission = true;
-        this.showError(formatErrorMessage(error));
+        report(formatErrorMessage(error));
       }
     }
     if (!startup.plan) return;
@@ -3839,7 +3846,7 @@ export class KimiTUI {
       }
     } catch (error) {
       this.rejectedStartupModes.plan = true;
-      this.showError(formatErrorMessage(error));
+      report(formatErrorMessage(error));
     }
   }
 
@@ -4093,7 +4100,11 @@ export class KimiTUI {
     }
   }
 
-  private resumeSession(targetSessionId: string, plan?: ResumePlan): Promise<boolean> {
+  private resumeSession(
+    targetSessionId: string,
+    plan?: ResumePlan,
+    beforeSwitch?: (session: Session) => Promise<void>,
+  ): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       await this.waitForSessionAssembly();
       if (targetSessionId === this.state.appState.sessionId) {
@@ -4125,12 +4136,14 @@ export class KimiTUI {
             await Promise.resolve(session.close?.()).catch(() => {});
             return false;
           }
+          await beforeSwitch?.(session);
           await this.switchToSession(session, switchedNotice(plan.location.cwd));
           if (plan.missing) {
             this.showStatus(missingWorkdirNotice(plan.location.cwd), 'warning');
           }
           return true;
         }
+        await beforeSwitch?.(session);
         await this.switchToSession(session, `Resumed session (${session.id}).`);
         if (plan?.kind === 'here' && plan.missing) {
           this.showStatus(missingWorkdirNotice(this.state.appState.workDir), 'warning');
@@ -5732,12 +5745,17 @@ export class KimiTUI {
       return;
     }
 
-    const switched = await this.resumeSession(session.id, plan);
+    const rejected: string[] = [];
+    const switched = await this.resumeSession(
+      session.id,
+      plan,
+      applyStartupModes
+        ? (resumed) => this.applyStartupOverridesToResumedSession(resumed, (message) => rejected.push(message))
+        : undefined,
+    );
+    for (const message of rejected) this.showError(message);
     if (!switched) return;
-    if (applyStartupModes) {
-      await this.applyStartupModesToResumedSession(this.requireSession());
-      this.applyStartupPermissionAndPlanToAppState();
-    }
+    if (applyStartupModes) this.applyStartupPermissionAndPlanToAppState();
     this.hideSessionPicker();
   }
 

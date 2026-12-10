@@ -67,6 +67,7 @@ export function rendererUrl(
   vibrancy = true,
   embedded = false,
   nativeTitleBar = false,
+  debug = process.env['KIMI_CODE_DEBUG'] === '1',
 ): string {
   const params = new URLSearchParams({
     kimi_desktop: '1',
@@ -77,6 +78,7 @@ export function rendererUrl(
   if (onboarded) params.set('kimi_onboarded', '1');
   params.set('kimi_vibrancy', vibrancy ? '1' : '0');
   if (nativeTitleBar) params.set('kimi_native_titlebar', '1');
+  if (debug) params.set('kimi_debug', '1');
   const hash = token === undefined ? '' : `#token=${encodeURIComponent(token)}`;
   return `${base}?${params.toString()}${hash}`;
 }

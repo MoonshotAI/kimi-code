@@ -409,7 +409,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -1190,6 +1190,15 @@ jobs:
           path: ${{ runner.temp }}/nightly-metrics
           run-id: ${{ inputs.notify_run_id || github.run_id }}
           github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
+      - name: Download the case catalog for this run
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-catalog
+          path: ${{ runner.temp }}/e2e-catalog
+          run-id: ${{ inputs.notify_run_id || github.run_id }}
+          github-token: ${{ inputs.notify_run_id != '' && github.token || '' }}
       - name: Score the night and post the jobs and cases that did not pass to Feishu
         if: ${{ !cancelled() }}
         env:
@@ -1202,7 +1211,7 @@ jobs:
           METRICS_DOWNLOAD: ${{ steps.metrics.outcome }}
         run: |
           args=(--results-dir "$RUNNER_TEMP/e2e-results" --metrics-dir "$RUNNER_TEMP/nightly-metrics" --history-dir "$RUNNER_TEMP/nightly-history")
-          args+=(--record-out "$RUNNER_TEMP/nightly-record/night.json" --scorecard-out "$RUNNER_TEMP/nightly-scorecard/scorecard.json")
+          args+=(--case-catalog "$RUNNER_TEMP/e2e-catalog/catalog.json" --record-out "$RUNNER_TEMP/nightly-record/night.json" --scorecard-out "$RUNNER_TEMP/nightly-scorecard/scorecard.json")
           if [[ "$RESULTS_DOWNLOAD" != success ]]; then args+=(--results-download-failed); fi
           if [[ "$METRICS_DOWNLOAD" != success ]]; then args+=(--metrics-download-failed); fi
           if [[ -n "$NOTIFY_RUN_ID" ]]; then args+=(--run-id "$NOTIFY_RUN_ID" --rehearsal); fi

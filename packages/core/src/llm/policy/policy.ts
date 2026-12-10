@@ -279,7 +279,10 @@ async function runAttempts(
         ...resolvedRequest,
         content: {
           ...resolvedRequest.content,
-          usedTokens: estimateUsedContextTokens(resolvedRequest.content.messages, resolvedRequest.profile),
+          usedTokens: estimateUsedContextTokens(
+            resolvedRequest.content.messages,
+            resolvedRequest.profile,
+          ),
         },
       };
     }

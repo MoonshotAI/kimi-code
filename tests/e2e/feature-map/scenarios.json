@@ -5,6 +5,7 @@
     {"file": "account/signs-out-and-back-in-and-keeps-the-conversation.spec.ts", "features": ["02", "K020", "K091", "K092", "T37", "T38"]},
     {"file": "agents/background-agent-conversations-open-from-the-dock-and-after-restart.spec.ts", "features": ["38", "47", "K032", "K046", "K152", "L18"]},
     {"file": "agents/background-agents-run-side-by-side-and-report-back.spec.ts", "features": ["32", "47", "125", "K104", "L06", "L18", "T57", "T67"]},
+    {"file": "agents/swarm-card-shows-each-member-while-it-runs.spec.ts", "features": ["50", "K152", "L19"]},
     {"file": "approval/approval-shows-the-change-before-it-runs.spec.ts", "features": ["32", "A14", "K104", "L03", "T57"]},
     {"file": "approval/approval-shows-what-will-run.spec.ts", "features": ["32", "A14", "K104", "L02", "L03", "L06", "T57"]},
     {"file": "approval/approve-for-session-skips-the-next-ask.spec.ts", "features": ["32", "A14", "K104", "L06", "T57"]},
@@ -173,6 +174,20 @@
     {"file": "account/cancelled-sign-in-never-completes-later.spec.ts", "features": ["02", "K062", "K091", "T38"]},
     {"file": "account/signed-in-session-is-named-after-its-first-turn.spec.ts", "features": ["57", "K112"]},
     {"file": "sessions/session-an-older-release-wrote-carries-on.spec.ts", "features": ["T16"]},
-    {"file": "config/config-saved-by-windows-notepad-is-read.spec.ts", "features": ["G19"]}
+    {"file": "config/config-saved-by-windows-notepad-is-read.spec.ts", "features": ["G19"]},
+    {"file": "sessions/editor-resumes-a-session-after-the-agent-restarts.spec.ts", "features": ["A03"]},
+    {"file": "startup/web-connects-with-a-typed-server-token.spec.ts", "features": ["05"]},
+    {"file": "sessions/session-reopened-from-the-command-line-carries-on.spec.ts", "features": ["C13"]},
+    {"file": "sessions/session-picked-with-a-model-flag-uses-that-model.spec.ts", "features": ["C13", "C17"]},
+    {"file": "sessions/session-a-newer-release-wrote-says-why-it-cannot-open.spec.ts", "features": ["56", "T16", "A02"]},
+    {"file": "startup/kimi-cli-session-carries-on-after-migration.spec.ts", "features": ["C10", "T16"]},
+    {"file": "account/first-message-waits-in-the-input-while-the-user-signs-in.spec.ts", "features": ["02", "19"]},
+    {"file": "startup/first-message-before-any-project-goes-out-once-the-project-exists.spec.ts", "features": ["19", "68"]},
+    {"file": "startup/failure-page-retries-the-local-server-once-the-cause-is-gone.spec.ts", "features": ["119"]},
+    {"file": "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts", "features": ["32"]},
+    {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
+    {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
+    {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
+    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]}
   ]
 }

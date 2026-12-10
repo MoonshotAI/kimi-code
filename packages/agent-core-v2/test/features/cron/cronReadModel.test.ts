@@ -302,7 +302,7 @@ test('reads a dormant source by its persisted workspace when it records a Window
   await session.accessor.get(ISessionMetadata).update({ cwd, environmentCwd: cwd, environmentId: 'windows-source-environment' });
   await host.sessions.close(sessionId);
   await host.append(sessionId, add());
-  expect(await host.index.get(sessionId)).toMatchObject({ workspaceId: host.project.id, cwd, environmentCwd: cwd });
+  expect(await host.index.get(sessionId)).toMatchObject({ projectId: host.project.id, cwd, environmentCwd: cwd });
   const resume = vi.spyOn(host.sessions, 'resume');
   expect((await host.reader.listTasks(host.query)).items).toMatchObject([{ workspaceId: host.project.id, sessionId, taskId: 'task', sourceLoaded: false }]);
   expect(await host.reader.getTask({ ...host.query, sessionId, taskId: 'task' })).toMatchObject({ runCondition: 'unloaded' });

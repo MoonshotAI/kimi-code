@@ -216,9 +216,6 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
   remove(): Promise<void> {
     throw new Error('not implemented');
   }
-  broadcastPermissionMode(): void {
-    throw new Error('not implemented');
-  }
   adopt(): AgentContext {
     throw new Error('not implemented');
   }

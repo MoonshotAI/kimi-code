@@ -1,19 +1,22 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until } from '@moonshot-ai/testkit/fixtures';
-import { _electron, type ElectronApplication, type Page } from '@playwright/test';
+import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
-import { browserLogOf, loadSignInPage, openedIn } from './system-browser';
+import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
 
 const MAIN_PAGE = 'app://renderer/';
+const SCREEN_PAGE = 'data:';
+const SERVER_FAILED = 'Failed to start the local server';
+const RETRY_CONNECTION = 'Retry connection';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
@@ -23,6 +26,7 @@ interface DesktopLaunch {
   readonly lastPrompt: string | undefined;
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly account: KimiAccount | undefined;
+  readonly serverFolderTaken: boolean;
 }
 
 class DesktopDriver extends PageDriver {
@@ -30,22 +34,27 @@ class DesktopDriver extends PageDriver {
   private readonly child: ReturnType<ElectronApplication['process']>;
   private readonly workspace: string;
   private readonly networkLog: string;
+  private readonly desktopLog: string;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly browserLog: string;
+  private readonly serverFolderTaken: boolean;
+  private failurePage: Page | undefined;
   private output = '';
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, { launch, lastPrompt, workspaceTrust, account }: DesktopLaunch) {
-    super(app.context(), root, 'desktop', launch, account);
-    this.browserLog = browserLogOf(root);
+  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken }: DesktopLaunch) {
+    super(app.context(), home.root, 'desktop', launch, account);
+    this.browserLog = browserLogOf(home.root);
+    this.desktopLog = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
+    this.serverFolderTaken = serverFolderTaken;
     this.app = app;
     this.child = app.process();
-    this.workspace = workspace;
+    this.workspace = home.workspace;
     this.networkLog = networkLog;
     const collect = (chunk: Buffer): void => {
       this.output = (this.output + chunk.toString()).slice(-OUTPUT_TAIL);
@@ -59,9 +68,95 @@ class DesktopDriver extends PageDriver {
 
   async ready(): Promise<void> {
     await this.startTrace();
+    if (this.serverFolderTaken) {
+      await this.awaitStartupOutcome();
+      return;
+    }
     const page = await this.wait('the main window to open', () =>
       this.app.windows().find((candidate) => candidate.url().startsWith(MAIN_PAGE) && !AUXILIARY_PAGES.test(candidate.url())),
     );
+    await this.enter(page);
+  }
+
+  async expectStartupFailure(reason: string): Promise<void> {
+    const page = this.failurePage;
+    if (page === undefined) {
+      throw new Error(`expectStartupFailure() expected the page that says "${SERVER_FAILED}", but the Desktop app started its local server and shows its main window.\n${this.describe()}`);
+    }
+    const text = await page.locator('body').innerText({ timeout: TIMEOUTS.wait });
+    const said = reason.replaceAll('/', sep);
+    if (!text.includes(said)) {
+      throw new Error(`expectStartupFailure() found the failure page, but it does not say ${JSON.stringify(said)}; it says:\n${text}`);
+    }
+    if (!(await page.getByRole('link', { name: RETRY_CONNECTION, exact: true }).isVisible())) {
+      throw new Error(`expectStartupFailure() found the failure page, but it offers no "${RETRY_CONNECTION}"; it says:\n${text}`);
+    }
+  }
+
+  async retryConnection(): Promise<void> {
+    const page = this.failurePage;
+    if (page === undefined) throw new Error(`retryConnection() needs the page that says "${SERVER_FAILED}", but the Desktop app shows its main window.\n${this.describe()}`);
+    const retry = page.getByRole('link', { name: RETRY_CONNECTION, exact: true });
+    if (!(await retry.isVisible())) throw new Error(`retryConnection() found no "${RETRY_CONNECTION}" on the failure page.\n${this.describe()}`);
+    let navigations = 0;
+    const count = (frame: Frame): void => {
+      if (frame === page.mainFrame()) navigations += 1;
+    };
+    page.on('framenavigated', count);
+    let outcome: 'started' | 'failed';
+    try {
+      await retry.click({ timeout: TIMEOUTS.wait });
+      outcome = await until(
+        'the Desktop app to load its main window or show the failure page again',
+        async () => {
+          if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
+          return navigations > 0 && (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+        },
+        { timeoutMs: TIMEOUTS.server },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError) && !(cause instanceof errors.TimeoutError)) throw cause;
+      throw new Error(`retryConnection() clicked "${RETRY_CONNECTION}", but the Desktop app neither started its local server nor showed the failure page again.\n${this.describe()}`, { cause });
+    } finally {
+      page.off('framenavigated', count);
+    }
+    if (outcome === 'failed') {
+      const text = await page.locator('body').innerText({ timeout: TIMEOUTS.wait });
+      throw new Error(`retryConnection() clicked "${RETRY_CONNECTION}", but the local server failed to start again; the page says:\n${text}`);
+    }
+    this.failurePage = undefined;
+    await this.enter(page);
+  }
+
+  private async awaitStartupOutcome(): Promise<void> {
+    const page = await this.wait('the main window to open', () =>
+      this.app.windows().find((candidate) => (candidate.url().startsWith(SCREEN_PAGE) || candidate.url().startsWith(MAIN_PAGE)) && !AUXILIARY_PAGES.test(candidate.url())),
+    );
+    this.showScreen(page);
+    const outcome = await until(
+      'the Desktop app to show the failure page or its main window',
+      async () => {
+        if (page.url().startsWith(MAIN_PAGE)) return 'started' as const;
+        return (await this.showsServerFailure(page)) ? ('failed' as const) : undefined;
+      },
+      { timeoutMs: TIMEOUTS.server },
+    );
+    if (outcome === 'failed') this.failurePage = page;
+    else await this.enter(page);
+  }
+
+  private showsServerFailure(page: Page): Promise<boolean> {
+    return page.getByRole('heading', { name: SERVER_FAILED, exact: true }).isVisible();
+  }
+
+  private async enter(page: Page): Promise<void> {
+    const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
+    if (expectedBash) {
+      const selection = await until('Desktop to log the selected Windows Bash', async () =>
+        (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
+      if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
+    }
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
@@ -88,6 +183,18 @@ class DesktopDriver extends PageDriver {
   }
 
   protected leaveSignInPage(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  protected titleInBrowser(url: string): Promise<string> {
+    return authorizationPageTitle(url);
+  }
+
+  protected approveInBrowser(url: string): Promise<void> {
+    return approveAuthorizationPage(url);
+  }
+
+  protected closeInBrowser(): Promise<void> {
     return Promise.resolve();
   }
 
@@ -153,7 +260,8 @@ class DesktopDriver extends PageDriver {
 
   async close(): Promise<void> {
     if (this.exit !== undefined) throw new Error(`The Desktop app exited before the scenario closed it.\n${this.describe()}`);
-    await this.leave();
+    if (this.failurePage === undefined) await this.leave();
+    else await this.saveTrace();
     await this.quit();
   }
 
@@ -280,7 +388,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -310,17 +418,9 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount }
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
   app.context().on('dialog', () => undefined);
-  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount });
+  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true });
   try {
     await driver.ready();
-    const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
-    if (expectedBash) {
-      const file = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
-      const selection = await until('Desktop to log the selected Windows Bash', async () =>
-        (await readFile(file, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
-      const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
-      if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
-    }
   } catch (error) {
     throw await driver.startupFailure(error);
   }

@@ -26,9 +26,7 @@ export default {
   documentFailed: 'Unable to preview this document. Download it or open it in another app.',
   mediaFailed: 'Unable to play this file. Its format or codec may not be supported. Download it or open it in another app.',
   imageFailed: 'Unable to preview this image. Download it or open it in another app.',
-  imageNoPreview: 'Image file · {mime} · {size} · preview unavailable',
-  binaryNoPreview: "Can't preview this file ({mime} · {size}). Open with another app",
-  unknownType: 'unknown type',
+  unsupportedFormat: "This file format can't be previewed yet",
   copyCode: 'Copy code',
   errors: {
     emptyPath: 'File path is empty',

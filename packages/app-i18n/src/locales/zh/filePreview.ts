@@ -26,9 +26,7 @@ export default {
   documentFailed: '无法预览此文档，可以下载或用其他应用打开。',
   mediaFailed: '无法播放此文件，当前环境可能不支持它的格式或编码。可以下载或用其他应用打开。',
   imageFailed: '无法预览此图片，可以下载或用其他应用打开。',
-  imageNoPreview: '图片文件 · {mime} · {size} · 暂不预览',
-  binaryNoPreview: '无法预览此文件（{mime} · {size}），可用其他应用打开',
-  unknownType: '未知类型',
+  unsupportedFormat: '暂不支持预览该格式文件',
   copyCode: '复制代码',
   errors: {
     emptyPath: '文件路径为空',

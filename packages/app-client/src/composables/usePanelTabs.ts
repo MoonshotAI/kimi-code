@@ -12,7 +12,7 @@ import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFile
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { resolveLocalPath, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
-import { turnResult } from '@moonshot-ai/app-core/conversation';
+import { openingItem, turnResult } from '@moonshot-ai/app-core/conversation';
 import type { ConversationEntry } from './useConversations';
 import type { SideChatOpenResult, SideChatTarget } from '../client/useSideChat';
 import type { TaskOutputState } from '../client/useTaskOutputStream';
@@ -735,7 +735,8 @@ export function usePanelTabs({ client, fileRoot, sideWidth, t, locale, onTabRemo
     fallbackPrompt: string | undefined,
   ): string | undefined {
     if (entry === undefined || !entry.loaded || entry.view.hasMore) return fallbackPrompt;
-    const opener = entry.view.turns.find((turn) => turn.kind === 'agent')?.items[0];
+    const first = entry.view.turns.find((turn) => turn.kind === 'agent');
+    const opener = first === undefined ? undefined : openingItem(first);
     if (opener?.type !== 'user_message' || opener.text.length === 0) return fallbackPrompt;
     return opener.text;
   }
