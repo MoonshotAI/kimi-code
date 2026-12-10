@@ -8,7 +8,7 @@ export function createSessionNavigation(
 ) {
   const sessionSelection = createSessionSelection({
     ...deps,
-    writeSessionUrl: (sessionId, mode) => sessionRoute.writeSessionUrl(sessionId, mode),
+    writeSessionUrl: (sessionId, mode, source) => sessionRoute.writeSessionUrl(sessionId, mode, source),
     setMainView: (view) => {
       rawState.mainView = view;
     },
@@ -17,6 +17,8 @@ export function createSessionNavigation(
     },
   });
   const sessionRoute = createSessionRoute(rawState, {
+    boundTaskSource: sessionSelection.boundTaskSource,
+    openTaskSession: sessionSelection.openTaskSession,
     beginNavigation: sessionSelection.beginNavigation,
     isCurrentNavigation: sessionSelection.isCurrentNavigation,
     selectSession: sessionSelection.selectSession,

@@ -192,3 +192,6 @@ export * from './worktree/session';
 export * from './worktree/create';
 export { default as WorkspaceDashboard } from './market-cards/WorkspaceDashboard.vue';
 export { default as MarketCardDetail } from './market-cards/MarketCardDetail.vue';
+export { default as WorkspaceTaskCenter } from './task-center/WorkspaceTaskCenter.vue';
+export { default as TaskRunDetail } from './task-center/TaskRunDetail.vue';
+export { default as MarketCardEvidence } from './market-cards/MarketCardEvidence.vue';

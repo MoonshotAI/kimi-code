@@ -1520,6 +1520,62 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'cron.execution_queued': {
+    tone: 'lifecycle',
+    label: 'cron·queued',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.executionId}</Mono>
+          <Dim>task {r.taskId} · {r.trigger}</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'cron.execution_handing_off': {
+    tone: 'lifecycle',
+    label: 'cron·handoff',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.executionId}</Mono>
+          <Dim>handoff started {new Date(r.handedOffAt).toLocaleString()}</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'cron.execution_observed': {
+    tone: 'lifecycle',
+    label: 'cron·observed',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.executionId}</Mono>
+          <Dim>{r.state}</Dim>
+        </span>
+      ),
+    }),
+  },
+
+  'cron.execution_finished': {
+    tone: 'lifecycle',
+    label: 'cron·ended',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.executionId}</Mono>
+          <Pill tone={r.state === 'finished' ? 'success' : r.state === 'failed' ? 'error' : 'warning'} variant="soft">
+            {r.state}
+          </Pill>
+          {r.failureKind !== undefined ? <Dim>{r.failureKind}</Dim> : null}
+          {r.error !== undefined ? <span className="truncate text-fg-3" title={r.error}>{truncate(r.error, 80)}</span> : null}
+        </span>
+      ),
+    }),
+  },
+
   'plan.revision': {
     tone: 'lifecycle',
     label: 'plan·rev',

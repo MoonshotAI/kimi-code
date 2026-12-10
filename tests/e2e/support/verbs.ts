@@ -157,6 +157,11 @@ export const VERBS = {
     checksInterface: false,
   },
   mention: { on: SURFACES, checksInterface: false },
+  openTaskCenter: {
+    on: ['desktop', 'web'],
+    absentBecause: { tui: 'The terminal UI has no task center.', acp: 'ACP clients have no task center.' },
+    checksInterface: true,
+  },
   openDashboard: {
     on: ['desktop', 'web'],
     absentBecause: { tui: 'The terminal UI has no dashboard.', acp: 'ACP clients have no dashboard action.' },
@@ -563,6 +568,7 @@ interface VerbSignatures {
   send(text: string): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
+  openTaskCenter(expected: 'empty' | { instruction: string; sourceSession: string }): Promise<void>;
   openDashboard(expected?: 'empty' | 'populated'): Promise<void>;
   openFile(path: string): Promise<void>;
   expectFilePreview(expectation: FilePreviewExpectation): Promise<void>;

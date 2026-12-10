@@ -479,6 +479,10 @@ export function projectContext(
       case 'cron.add':
       case 'cron.cursor':
       case 'cron.delete':
+      case 'cron.execution_queued':
+      case 'cron.execution_handing_off':
+      case 'cron.execution_observed':
+      case 'cron.execution_finished':
       case 'plan.revision':
       case 'plugin.session_start':
       case 'environment.set_binding':

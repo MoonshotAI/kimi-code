@@ -17,6 +17,8 @@ Kimi Code CLI and the Kimi Code desktop app include a built-in **Kimi Agent Prot
 
 ## Usage scenarios
 
+Consult the running host’s KAP guide to discover whether it supports viewing and managing scheduled tasks in existing sessions.
+
 Tell your agent what you want in plain language.
 
 You can install the `use-kimi-code` Skill:

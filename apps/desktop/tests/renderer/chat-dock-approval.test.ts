@@ -175,3 +175,39 @@ describe('ChatDock pending approvals', () => {
     expect(decisions[1]).toEqual(['approval-2', { decision: 'approved' }]);
   });
 });
+
+it('releases document shortcuts for the task view while approval and a work panel remain pending', async () => {
+  const inactive = ref(false);
+  const decisions = vi.fn();
+  const close = vi.fn();
+  app = createApp({ render: () => h('div', [
+    h('button', { id: 'task-action' }, 'Task action'),
+    h(ChatDock, {
+      inactive: inactive.value, dockPanel: 'todos', bashTasks: [], subagentTasks: [], bashRunning: 0,
+      subagentRunning: 0, todoDoneCount: 0, hasDockWork: true, todos: [],
+      pendingApproval: approval('pending'), onApproval: decisions, 'onClose-dock-panel': close,
+    }),
+  ]) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.mount(host);
+  inactive.value = true;
+  await nextTick();
+  for (const init of [{ key: '1' }, { key: '2' }, { key: '3' }, { key: '4' }, { key: 'Enter' },
+    { key: 'Enter', ctrlKey: true }, { key: 'Enter', metaKey: true }, { key: 'Escape' }]) {
+    expect(document.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }))).toBe(true);
+  }
+  const action = host.querySelector<HTMLButtonElement>('#task-action')!;
+  const received = vi.fn();
+  action.addEventListener('keydown', received);
+  action.focus();
+  expect(action.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))).toBe(true);
+  expect(received).toHaveBeenCalledOnce();
+  expect(decisions).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(host.querySelector('textarea')).toBeNull();
+  inactive.value = false;
+  await nextTick();
+  pressKey('2');
+  expect(decisions).toHaveBeenCalledExactlyOnceWith('pending', { decision: 'approved', scope: 'session' });
+});

@@ -115,6 +115,9 @@ import type {
   WorktreeInspection,
   WorktreeList,
   WorktreeLookup,
+  AppWorkspaceTaskQuery,
+  AppWorkspaceTaskRef,
+  AppWorkspaceTaskRunRef,
   AppCreateMarketCardInput,
   AppMarketArtifactKind,
 } from '../types';
@@ -152,6 +155,8 @@ function fromWireManagedError(data: {
 
 const VALIDATION_FAILED_CODE = 40001;
 import {
+  toAppWorkspaceTask,
+  toAppWorkspaceTaskRun,
   toAppMarketCard,
   toAppMarketCardRun,
   toAppMarketRunAccepted,
@@ -259,6 +264,9 @@ import type {
   WirePullRequestBatchResult,
   WireRemoveWorktreeResponse,
   WireWorkspaceGitBranches,
+  WireWorkspaceTask,
+  WireWorkspaceTaskRun,
+  WireWorkspaceTaskPage,
   WireMarketCard,
   WireMarketCardRun,
   WireMarketRunAccepted,
@@ -618,10 +626,11 @@ export class DaemonKimiWebApi implements KimiWebApi {
       archived: input?.archived === undefined ? undefined : String(input.archived),
       has_prompt: input?.hasPrompt,
       fields: 'id,archived',
+      query: input?.query,
       workspace_id: input?.workspaceIds,
       busy: input?.busy,
       activity: input?.activities,
-      hosts: this.hostsQuery(),
+      hosts: input?.localOnly ? undefined : this.hostsQuery(),
     };
     const data = await this.http.get<WireSessionIdsPage>('/sessions', query);
     return {
@@ -1853,6 +1862,49 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return this.opts.includeHosts === true ? 'include' : undefined;
   }
 
+  private async scheduledTasksPath(target: string | AppWorkspaceTaskRef, options?: ReadRequestOptions) {
+    const meta = await this.getMeta(options);
+    options?.signal?.throwIfAborted();
+    if (meta.capabilities.workspace_task_center !== true) throw new Error('This host does not support workspace scheduled tasks');
+    const workspaceId = typeof target === 'string' ? target : target.workspaceId;
+    const base = `/workspaces/${encodeURIComponent(workspaceId)}/scheduled-tasks`;
+    return typeof target === 'string' ? base
+      : `${base}/sessions/${encodeURIComponent(target.sessionId)}/tasks/${encodeURIComponent(target.taskId)}`;
+  }
+
+  async listWorkspaceTasks(workspaceId: string, query: AppWorkspaceTaskQuery, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(workspaceId, options);
+    const page = await this.http.get<WireWorkspaceTaskPage<WireWorkspaceTask>>(path, { ...query }, options);
+    return { items: page.items.map(toAppWorkspaceTask), nextCursor: page.next_cursor, incompleteSessionIds: page.incomplete_session_ids };
+  }
+
+  async getWorkspaceTask(ref: AppWorkspaceTaskRef, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(ref, options);
+    return toAppWorkspaceTask(await this.http.get<WireWorkspaceTask>(path, undefined, options));
+  }
+
+  async listWorkspaceTaskRuns(ref: AppWorkspaceTaskRef, query: AppWorkspaceTaskQuery, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(ref, options);
+    const page = await this.http.get<WireWorkspaceTaskPage<WireWorkspaceTaskRun>>(path + '/runs', { ...query }, options);
+    return { items: page.items.map(toAppWorkspaceTaskRun), nextCursor: page.next_cursor, incompleteSessionIds: page.incomplete_session_ids };
+  }
+
+  async getWorkspaceTaskRun(ref: AppWorkspaceTaskRunRef, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(ref, options);
+    return toAppWorkspaceTaskRun(await this.http.get<WireWorkspaceTaskRun>(`${path}/runs/${encodeURIComponent(ref.executionId)}`, undefined, options));
+  }
+
+  async runWorkspaceTask(ref: AppWorkspaceTaskRef, input: { idempotencyKey: string }, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(ref, options);
+    const accepted = await this.http.post<{ execution_id: string }>(path + ':run', { idempotency_key: input.idempotencyKey }, options);
+    return { executionId: accepted.execution_id };
+  }
+
+  async cancelWorkspaceTask(ref: AppWorkspaceTaskRef, options?: ReadRequestOptions) {
+    const path = await this.scheduledTasksPath(ref, options);
+    await this.http.post(path + ':cancel', {}, options);
+  }
+
   private async marketCardsPath(workspaceId: string, options?: ReadRequestOptions): Promise<string> {
     if (!workspaceId.trim()) throw new Error('A workspace ID is required');
     const meta = await this.getMeta(options);
@@ -2539,7 +2591,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     );
   }
 
-  async getSessionMediaBlob(sessionId: string, fileId: string, options?: MediaBlobOptions): Promise<Blob> {
+  async getSessionMediaBlob(sessionId: string, fileId: string, options?: FileDownloadOptions): Promise<Blob> {
     return this.http.getBlob(
       `/sessions/${encodeURIComponent(sessionId)}/media/${encodeURIComponent(fileId)}`,
       undefined,

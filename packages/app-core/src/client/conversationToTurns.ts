@@ -258,6 +258,7 @@ function projectTurns(
       thinking: g.thinkingParts.length > 0 ? g.thinkingParts.join('\n') : undefined,
       tools: g.tools.length > 0 ? g.tools : undefined,
       blocks: g.blocks.length > 0 ? mergeBlocks(g.blocks) : undefined,
+      conversationTurnIds: g.turns.map(turn => turn.turn_id),
       daemonTurnId: numbered[0]?.turn_number,
       forkTurnIndex: last?.turn_number,
       daemonTurnState: last === undefined ? undefined : turnResult(last),
@@ -309,10 +310,16 @@ function projectTurns(
         out.push({
           id: item.item_id,
           role: 'cron',
+          conversationTurnIds: [turn.turn_id],
           no: no++,
           text: item.text,
           createdAt: item.created_at,
-          cron: { jobId: origin.job_id, cron: origin.schedule, recurring: origin.recurring, coalescedCount: origin.coalesced_count, stale: origin.stale },
+          cron: {
+            jobId: origin.job_id, cron: origin.schedule, recurring: origin.recurring,
+            coalescedCount: origin.coalesced_count, stale: origin.stale,
+            ...(origin.execution_id === undefined ? {} : { executionId: origin.execution_id }),
+            ...(origin.trigger === undefined ? {} : { trigger: origin.trigger }),
+          },
         });
         return;
       case 'goal':

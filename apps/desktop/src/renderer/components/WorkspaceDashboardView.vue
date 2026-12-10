@@ -14,7 +14,7 @@ const client = useKimiWebClient();
 const workspaces = workspacesStore();
 const { t } = useKimiI18n();
 const projectMode = computed(() => props.project !== undefined);
-const active = computed(() => projectMode.value ? client.mainView.value !== 'dashboard' : client.mainView.value === 'dashboard');
+const active = computed(() => projectMode.value ? (client.mainView.value !== 'dashboard' && client.mainView.value !== 'taskCenter') : client.mainView.value === 'dashboard');
 const target = computed<DashboardTarget | null>(() => {
   if (!active.value) return null;
   if (!projectMode.value) return client.dashboardTarget.value;

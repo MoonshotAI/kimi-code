@@ -39,14 +39,14 @@ export class CronDeleteTool implements ICronDeleteTool {
       description: `Deleting cron ${args.id}`,
       approvalRule: this.name,
       execute: async () => {
-        const removed = this.cron.removeTasks([args.id]);
-        if (removed.length === 0) {
+        if (this.cron.getTask(args.id) === undefined) {
           return {
             isError: true,
             output: `No cron job with id ${args.id}.`,
           };
         }
 
+        await this.cron.cancelSchedule(args.id);
         this.cron.emitDeleted(args.id, this.scopeContext.agentId);
 
         return {

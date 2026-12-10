@@ -78,6 +78,8 @@ export type ConversationOrigin =
       readonly job_id: string;
       readonly schedule: string;
       readonly recurring: boolean;
+      readonly execution_id?: string;
+      readonly trigger?: 'scheduled' | 'manual';
       readonly coalesced_count: number;
       readonly stale: boolean;
     }

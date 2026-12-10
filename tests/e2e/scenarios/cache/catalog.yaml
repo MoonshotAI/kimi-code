@@ -652,6 +652,26 @@ sources:
     reason: Keeps the cron schedule; a job that fires sends a new message at the end of the history and changes nothing earlier requests sent.
 
   - kind: record
+    name: cron.execution_finished
+    affects: nothing
+    reason: Records the execution outcome and evidence after the turn.
+
+  - kind: record
+    name: cron.execution_handing_off
+    affects: nothing
+    reason: Reserves a scheduled execution before its prompt enters normal conversation history.
+
+  - kind: record
+    name: cron.execution_observed
+    affects: nothing
+    reason: Tracks execution progress and links to existing turn and tool results.
+
+  - kind: record
+    name: cron.execution_queued
+    affects: nothing
+    reason: Stores a delivery intent before the prompt enters conversation history.
+
+  - kind: record
     name: environment.set_binding
     affects: request
     entries: [E7]

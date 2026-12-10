@@ -3,6 +3,10 @@ import type {
   AppMarketBinding,
   AppMarketIdentity,
   AppMarketQuote,
+  AppWorkspaceTaskRun,
+  AppWorkspaceTaskSnapshot,
+  AppWorkspaceTaskResultRef,
+  AppWorkspaceTask,
   AppMarketCardRun,
   AppMarketSuccess,
   AppMarketCard,
@@ -63,6 +67,10 @@ import type {
   WireMarketBinding,
   WireMarketIdentity,
   WireMarketQuote,
+  WireWorkspaceTaskRun,
+  WireWorkspaceTaskSnapshot,
+  WireWorkspaceTaskResultRef,
+  WireWorkspaceTask,
   WireMarketCardRun,
   WireMarketSuccess,
   WireMarketCard,
@@ -1132,5 +1140,70 @@ export function toAppMarketRunAccepted(value: WireMarketRunAccepted): AppMarketR
   return {
     runId: value.run_id,
     card: toAppMarketCard(value.card),
+  };
+}
+
+function toAppTaskResult(ref: WireWorkspaceTaskResultRef): AppWorkspaceTaskResultRef {
+  switch (ref.kind) {
+    case 'session': return { kind: ref.kind, turnNumber: ref.turn_number };
+    case 'file': return { kind: ref.kind, artifactId: ref.artifact_id };
+    case 'background': return { kind: ref.kind, taskId: ref.task_id };
+    case 'market': return { kind: ref.kind, workspaceId: ref.workspace_id, cardId: ref.card_id, runId: ref.run_id };
+  }
+}
+
+export function toAppWorkspaceTaskRun(value: WireWorkspaceTaskRun): AppWorkspaceTaskRun {
+  return {
+    executionId: value.execution_id,
+    taskId: value.task_id,
+    ...(value.trigger === 'manual' ? { trigger: value.trigger } : {
+      trigger: value.trigger,
+      scheduledAt: value.scheduled_at,
+      occurrenceEnd: value.occurrence_end,
+      coalescedCount: value.coalesced_count,
+    }),
+    idempotencyKey: value.idempotency_key,
+    promptId: value.prompt_id,
+    requestedAt: value.requested_at,
+    handedOffAt: value.handed_off_at,
+    startedAt: value.started_at,
+    finishedAt: value.finished_at,
+    failureKind: value.failure_kind,
+    error: value.error,
+    state: value.state,
+    turnNumbers: value.turn_numbers,
+    toolCallIds: value.tool_call_ids,
+    resultRefs: value.result_refs.map(toAppTaskResult),
+  };
+}
+
+function toAppWorkspaceTaskSnapshot(value: WireWorkspaceTaskSnapshot): AppWorkspaceTaskSnapshot {
+  return {
+    id: value.id,
+    cron: value.cron,
+    prompt: value.prompt,
+    createdAt: value.created_at,
+    recurring: value.recurring,
+    lastFiredAt: value.last_fired_at,
+    tags: value.tags,
+  };
+}
+
+export function toAppWorkspaceTask(value: WireWorkspaceTask): AppWorkspaceTask {
+  return {
+    workspaceId: value.workspace_id,
+    sessionId: value.session_id,
+    taskId: value.task_id,
+    task: toAppWorkspaceTaskSnapshot(value.task),
+    planState: value.plan_state,
+    endedAt: value.ended_at,
+    nextFireAt: value.next_fire_at,
+    timeZone: value.time_zone,
+    runCondition: value.run_condition,
+    latestExecution: value.latest_execution && toAppWorkspaceTaskRun(value.latest_execution),
+    sourceLoaded: value.source_loaded,
+    hasUnresolvedExecution: value.has_unresolved_execution,
+    staleThresholdAt: value.stale_threshold_at,
+    historyIncomplete: value.history_incomplete,
   };
 }

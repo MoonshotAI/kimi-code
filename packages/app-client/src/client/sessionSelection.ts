@@ -1,5 +1,6 @@
 import { getClientApi } from './api';
-import type { AppSession, ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { AppSession, HostRoutingControls, ReadRequestOptions, TaskSessionSource } from '@moonshot-ai/app-core/api';
+import { taskSessionPages } from '../composables/useWorkspaceTasks';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
@@ -24,12 +25,13 @@ const SESSION_NOT_FOUND_CODE = 40401;
 export interface SessionSelectionDeps {
   modelProvider: UseModelProviderState;
   hasLoadedMessages: (sessionId: string) => boolean;
+  hasCachedConversation?: (sessionId: string) => boolean;
   whenMainConversationLoaded?: (sessionId: string) => Promise<void>;
   prefetchMainConversation?: (sessionId: string) => void;
   markSessionStatusSettled: (sessionId: string) => void;
   appendSession: (session: AppSession) => void;
   setActiveSessionId: (id: string | undefined) => void;
-  writeSessionUrl: (sessionId: string | undefined, mode: SessionUrlMode) => void;
+  writeSessionUrl: (sessionId: string | undefined, mode: SessionUrlMode, taskSource?: TaskSessionSource) => void;
   setMainView: (view: 'chat' | 'sessionAdmin') => void;
   setSessionLoading: (loading: boolean) => void;
 }
@@ -40,6 +42,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
   const { loadGitStatus } = useWorkspaceFiles();
   let navigationAttempt = 0;
   let selectionGeneration = 0;
+  let boundSource: { source: TaskSessionSource; blocked: boolean; release: () => void } | undefined;
 
   function refreshSessionSidecars(sessionId: string, opts?: { skipStatus?: boolean }): void {
     const options = sessionReadScope.options(sessionId);
@@ -95,6 +98,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       skipTrack?: boolean;
       skipStatusRefresh?: boolean;
       source?: SessionCreatedSource;
+      taskSource?: TaskSessionSource;
     },
   ): Promise<void> {
     const sessionSource = opts?.source ?? 'sidebar';
@@ -103,6 +107,10 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
       opts?.skipTrack === true || sessionsStore().activeSessionId === sessionId
         ? undefined
         : startSessionOpenTiming(sessionId);
+    if (boundSource?.source.sessionId === sessionId && boundSource.blocked) {
+      warningsStore().pushWarning({ severity: 'warning', title: t('workspace.taskCenter.sourceChanged') });
+      return;
+    }
     if (!sessionsStore().sessions.some((s) => s.id === sessionId)) {
       if ((await fetchSessionIntoList(sessionId)) !== 'ok') {
         return;
@@ -111,13 +119,17 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         return;
       }
     }
+    if (boundSource && boundSource.source.sessionId !== sessionId) {
+      boundSource.release();
+      boundSource = undefined;
+    }
     const messagesLoaded = deps.hasLoadedMessages(sessionId);
     const isResumedNavigation = sessionsStore().activeSessionId !== sessionId;
     const loadingForBaseline = !messagesLoaded;
     try {
       if (loadingForBaseline) deps.prefetchMainConversation?.(sessionId);
-      if ((opts?.urlMode ?? 'push') === 'push') deps.setMainView('chat');
-      deps.writeSessionUrl(sessionId, opts?.urlMode ?? 'push');
+      if ((opts?.urlMode ?? 'push') === 'push' || opts?.taskSource) deps.setMainView('chat');
+      deps.writeSessionUrl(sessionId, opts?.urlMode ?? 'push', opts?.taskSource);
       const generation = ++selectionGeneration;
       deps.setSessionLoading(loadingForBaseline);
       sessionReadScope.activate(sessionId);
@@ -165,7 +177,47 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     }
   }
 
-  async function openSessionLink(sessionId: string, source: SessionCreatedSource): Promise<void> {
+  async function openTaskSession(source: TaskSessionSource, compose: boolean, onConflict: () => void, mode: SessionUrlMode = 'push'): Promise<number | undefined> {
+    const attempt = ++navigationAttempt;
+    const { sessionId, workspaceId, expectedHostId } = source;
+    const hasConversation = () => deps.hasCachedConversation?.(sessionId) ?? deps.hasLoadedMessages(sessionId);
+    const compatible = () => {
+      const existing = sessionsStore().sessions.find(row => row.id === sessionId);
+      return existing ? (existing.hostId ?? null) === expectedHostId : !hasConversation();
+    };
+    try {
+      if (!compatible()) throw new Error('Conflicting cached session');
+      const router = getClientApi() as Partial<HostRoutingControls>;
+      if (!router.prepareTaskSource) throw new Error('Host routing unavailable');
+      const bind = await router.prepareTaskSource(source);
+      if (attempt !== navigationAttempt) return;
+      const input = { workspaceId, archived: compose ? false : 'all' as const, query: sessionId };
+      let summary: AppSession | undefined;
+      for await (const rows of taskSessionPages(expectedHostId ?? undefined, input, new AbortController().signal)) {
+        summary = rows.find(row => row.id === sessionId && (!compose || (!row.archived && !row.parentSessionId)));
+        if (summary) break;
+      }
+      if (attempt !== navigationAttempt) return;
+      if (!summary || !compatible()) throw new Error('Conflicting source session');
+      const release = bind(() => {
+        if (boundSource?.source === source) boundSource.blocked = true;
+        navigationAttempt++;
+        warningsStore().pushWarning({ severity: 'warning', title: t('workspace.taskCenter.sourceChanged') });
+        onConflict();
+      }, hasConversation());
+      boundSource = { source, release, blocked: false };
+      sessionsStore().upsertSessionSorted({ ...summary, hostId: expectedHostId ?? undefined, workspaceId });
+      const selected = selectSession(sessionId, { source: 'deep_link', taskSource: source, urlMode: mode });
+      const generation = navigationAttempt;
+      await selected;
+      return generation === navigationAttempt && sessionsStore().activeSessionId === sessionId ? generation : undefined;
+    } catch {
+      if (attempt === navigationAttempt) warningsStore().pushWarning({ severity: 'warning', title: t('workspace.taskCenter.sourceChanged') });
+      return;
+    }
+  }
+
+  async function openSessionLink(sessionId: string, source: SessionCreatedSource): Promise<number | undefined> {
     if (!sessionsStore().sessions.some((s) => s.id === sessionId)) {
       const attempt = ++navigationAttempt;
       const outcome = await fetchSessionIntoList(sessionId);
@@ -178,7 +230,10 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
         return;
       }
     }
-    await selectSession(sessionId, { source });
+    const selected = selectSession(sessionId, { source });
+    const generation = navigationAttempt;
+    await selected;
+    return generation === navigationAttempt ? generation : undefined;
   }
 
   function beginNavigation(): number {
@@ -190,11 +245,14 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
   }
 
   return {
+    boundTaskSource: (sessionId?: string) => boundSource && boundSource.source.sessionId === sessionId ? boundSource : undefined,
+    navigationGeneration: () => navigationAttempt,
     refreshSessionSidecars,
     fetchSessionIntoList,
     backfillPinnedSession,
     selectSession,
     openSessionLink,
+    openTaskSession,
     beginNavigation,
     isCurrentNavigation,
   };

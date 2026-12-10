@@ -3,7 +3,7 @@ name: use-kimi-code
 description: >-
   Interact with local Kimi Code: hand off sessions in either direction,
   organize session history across workspaces, run multi-turn Agent-to-Agent
-  discussions or collaborative sessions, or execute one-shot CLI tasks.
+  discussions, manage scheduled tasks in existing sessions on supported hosts, or execute one-shot CLI tasks.
 ---
 
 # Use Kimi Code
@@ -31,6 +31,8 @@ Common options (run `kimi --help` to check the exact flags of the installed CLI 
 ## 2. Multi-turn collaboration & session management (KAP)
 
 For richer session workflows -- such as bidirectional session handoff (`HandOff` to or from Kimi Code), spawning parallel sessions, organizing session history across workspaces, multi-turn Agent-to-Agent plan discussions, or supervising and steering an active session -- connect to the local Kimi Code server over the **Kimi Agent Protocol (KAP)**:
+
+For scheduled tasks in existing sessions, consult the running host’s KAP guide and check its advertised capabilities before using the management actions.
 
 1. **Resolve the local KAP server `ORIGIN` and `TOKEN`**:
    - **Attach to a running Desktop or `kimi web` instance first** (so new or updated sessions appear live in the user's open window without manual refresh):

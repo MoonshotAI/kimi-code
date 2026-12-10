@@ -28,6 +28,7 @@ const props = withDefaults(
     live?: boolean;
     streaming?: boolean;
     forceOpen?: boolean;
+    revealToolId?: string;
     resolveFilePath?: (path: string) => { path: string; assumed: boolean } | null;
     resolveImage?: (src: string) => Promise<string>;
   }>(),
@@ -69,6 +70,9 @@ const runStatus = computed<'running' | 'error' | 'done'>(() => {
 const historyState = inject(HistoryStateKey, undefined);
 const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
+watch(() => props.revealToolId, id => {
+  if (id && props.items.some(item => item.kind === 'tool' && item.tool.id === id)) open.value = true;
+}, { immediate: true, flush: 'sync' });
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
@@ -234,10 +238,10 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       </Tooltip>
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
-    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
+    <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :inert="effectiveOpen ? undefined : true">
       <div class="ar-body-inner">
         <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
-        <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
+        <BlockList :items="revealToolId && items.some(item => item.kind === 'tool' && item.tool.id === revealToolId) ? items : folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 4 : 0"><template #default="{ item }">
           <ThinkingBlock
             v-if="item.kind === 'thinking'"
             :text="item.thinking"

@@ -610,6 +610,7 @@ describe('SessionManager closeIfIdle', () => {
     readonly busy?: boolean;
     readonly pending?: 'none' | 'approval' | 'question';
     readonly cronTasks?: number;
+    readonly waitingResult?: boolean;
   }
 
   const managers: SessionManager[] = [];
@@ -628,7 +629,9 @@ describe('SessionManager closeIfIdle', () => {
     const agent = {
       accessor: {
         get: (token: unknown) => token === IAgentCronService
-          ? { list: () => Array.from({ length: state.cronTasks }) }
+          ? { list: () => Array.from({ length: state.cronTasks }), getExecutionState: () => ({
+            executions: new Map(state.waitingResult ? [['one-shot', { state: 'waiting_result' }]] : []),
+          }) }
           : undefined,
       },
     };
@@ -723,6 +726,7 @@ describe('SessionManager closeIfIdle', () => {
     ['a pending approval', { pending: 'approval' }],
     ['a pending question', { pending: 'question' }],
     ['pending cron tasks', { cronTasks: 1 }],
+    ['a fired one-shot with an outstanding result', { waitingResult: true }],
   ];
 
   it.each(eligibilityCases)('retains sessions with %s', async (_label, guards) => {

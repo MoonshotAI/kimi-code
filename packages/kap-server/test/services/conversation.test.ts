@@ -328,6 +328,8 @@ describe('conversation fold', () => {
       userMessage('cron-1', '<cron-fire jobId="job-1" cron="0 3 * * *" recurring="true" coalescedCount="2" stale="false">\n<prompt>\nnightly report\n</prompt>\n</cron-fire>', {
         kind: 'cron_job',
         jobId: 'job-1',
+        executionId: 'example-execution',
+        trigger: 'manual',
         cron: '0 3 * * *',
         recurring: true,
         coalescedCount: 2,
@@ -355,7 +357,7 @@ describe('conversation fold', () => {
       [{ kind: 'retry' }, [], ''],
       [{ kind: 'goal' }, [], ''],
       [{ kind: 'system' }, [], 'Report back to the parent agent'],
-      [{ kind: 'cron', job_id: 'job-1', schedule: '0 3 * * *', recurring: true, coalesced_count: 2, stale: false }, [], 'nightly report'],
+      [{ kind: 'cron', job_id: 'job-1', execution_id: 'example-execution', trigger: 'manual', schedule: '0 3 * * *', recurring: true, coalesced_count: 2, stale: false }, [], 'nightly report'],
       [{ kind: 'cron', job_id: 'job-3', schedule: '0 * * * *', recurring: true, coalesced_count: 1, stale: false }, [], 'Summarize:\n<prompt>\ninner\n</prompt>'],
       [{ kind: 'cron', job_id: 'job-2', schedule: '0 9 * * 1', recurring: true, coalesced_count: 1, stale: false }, [], 'weekly digest'],
       [{ kind: 'system' }, [], 'missed runs'],

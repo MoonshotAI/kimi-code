@@ -98,7 +98,7 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
 });
 const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const showActiveSelection = computed(() => client.mainView.value !== 'dashboard');
+const showActiveSelection = computed(() => client.mainView.value !== 'dashboard' && client.mainView.value !== 'taskCenter');
 const activeWorkspaceId = computed(() => showActiveSelection.value ? workspaces.activeWorkspaceId : null);
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => showActiveSelection.value ? sessionStore.activeSessionId ?? '' : '');

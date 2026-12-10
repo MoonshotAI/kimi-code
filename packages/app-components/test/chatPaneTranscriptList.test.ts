@@ -65,6 +65,7 @@ const turns = [
   },
 ] as unknown as ChatTurn[];
 
+const pane = ref<InstanceType<typeof ChatPane> | null>(null);
 let app: App | null = null;
 let host: HTMLDivElement;
 let scroll: TranscriptScroll;
@@ -78,6 +79,7 @@ function mount(windowed: boolean, options: { turns?: ChatTurn[] | Ref<ChatTurn[]
         const allTurns = unref(options.turns ?? turns);
         return h('div', { ref: (el: unknown) => windowed && scroll.bindScroller(el as HTMLElement | null) }, [
           h('div', [h(ChatPane, {
+            ref: pane,
             turns: options.filtered?.value ? allTurns.filter(turn => turn.no === 2) : allTurns,
             historyTurnIds: options.filtered ? allTurns.map(turn => turn.id) : undefined,
             sessionId: 's1',
@@ -181,6 +183,24 @@ describe('ChatPane with the transcript list', () => {
     filtered.value = false;
     await nextTick();
     expect(host.querySelector('[data-row-key="u1"] .u-text-toggle')?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('materializes an offscreen row and reveals only the requested tool from the execution', async () => {
+    const target = { ...turns[1]!, tools: ['first', 'second'].map(id => ({ ...turns[1]!.tools![0]!, id })) };
+    const history = Array.from({ length: 160 }, (_, index): ChatTurn => ({
+      id: 'u-' + index, no: index + 2, text: 'Follow-up ' + index, role: 'user',
+    }));
+    mount(true, { turns: [target, ...history] });
+    await nextTick();
+    await nextTick();
+    const mounted = host.querySelector('[data-row-key="a1"]');
+    if (mounted) await scroll.navigateToTurn(history.at(-1)!.id);
+    await nextTick();
+    expect(host.querySelector('[data-row-key="a1"]')).toBeNull();
+    const node = await pane.value!.revealRecord('a1', 'second');
+    expect(node?.getAttribute('data-scroll-anchor-id')).toBe('second');
+    expect(node?.closest('[data-row-key]')?.getAttribute('data-row-key')).toBe('a1');
+    expect(await pane.value!.revealRecord('a1', 'unknown')).toBeNull();
   });
 
   it('shows reply actions only after the streamed reply finishes', async () => {

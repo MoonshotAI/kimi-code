@@ -331,9 +331,10 @@ describe('HostRouter', () => {
     const pending = api.listWorkspaces();
     await entered.promise;
     localEvents.onEvent({ type: 'hostsChanged', hosts: [] }, { sessionId: '' });
+    local.api.listHosts.mockResolvedValue([]);
     snapshot.resolve([tagged]);
     expect(await pending).toEqual([]);
-    await expect(api.listMarketCards(shared.id)).rejects.toThrow('Unknown market card workspace');
+    await expect(api.listMarketCards(shared.id)).rejects.toThrow('Unknown workspace');
     events.close();
   });
 
@@ -861,7 +862,7 @@ it('discovers the market workspace owner on first access and rejects unknown or 
   Object.assign(remote.api, { listMarketCards: remoteList });
   await api.listMarketCards('remote-ws');
   expect(remoteList).toHaveBeenCalledExactlyOnceWith('remote-ws');
-  await expect(api.listMarketCards('missing')).rejects.toThrow('Unknown market card workspace');
+  await expect(api.listMarketCards('missing')).rejects.toThrow('Unknown workspace');
   const controller = new AbortController();
   const canceled = api.listMarketCards('local-ws', { signal: controller.signal });
   controller.abort();
@@ -898,13 +899,16 @@ it.each(['event-first', 'list-first'])('refuses ambiguous market mutations acros
   expect(remoteCreate).not.toHaveBeenCalled();
   const deleted = order === 'event-first' ? remoteEvents : localEvents;
   const remainingCreate = order === 'event-first' ? localCreate : remoteCreate;
+  (order === 'event-first' ? remote : local).api.listWorkspaces.mockResolvedValue([]);
   deleted.onEvent({ type: 'workspaceDeleted', workspaceId: shared.id, root: shared.root }, { sessionId: '' });
   await create();
   expect(remainingCreate).toHaveBeenCalledTimes(1);
   localCreate.mockClear();
   remoteCreate.mockClear();
+  local.api.listWorkspaces.mockResolvedValue([shared]);
   localEvents.onEvent({ type: 'workspaceCreated', workspace: shared }, { sessionId: '' });
   remoteEvents.onEvent({ type: 'workspaceUpdated', workspace: shared }, { sessionId: '' });
+  local.api.listHosts.mockResolvedValue([]);
   localEvents.onEvent({ type: 'hostsChanged', hosts: [] }, { sessionId: '' });
   await create();
   expect(localCreate).toHaveBeenCalledTimes(1);
@@ -957,4 +961,254 @@ it('cancels market workspace discovery before a slow inventory settles', async (
     await request;
   }
   expect(localList).not.toHaveBeenCalled();
+});
+
+it('requires complete discovery even with cached ownership and a superseding best-effort list', async () => {
+  const { api, local, remote } = await setup();
+  const run = vi.fn();
+  const wrongHost = vi.fn();
+  Object.assign(remote.api, { runWorkspaceTask: run });
+  Object.assign(local.api, { runWorkspaceTask: wrongHost });
+  const ref = { workspaceId: 'remote-ws', sessionId: 'session', taskId: 'task' };
+  const input = { idempotencyKey: 'example' };
+  await api.listWorkspaces();
+  await api.runWorkspaceTask(ref, input);
+  expect(run).toHaveBeenCalledExactlyOnceWith(ref, input);
+  const entered = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<AppWorkspace[]>();
+  remote.api.listWorkspaces.mockImplementationOnce(() => {
+    entered.resolve();
+    return delayed.promise;
+  }).mockRejectedValue(new Error('offline'));
+  const pending = api.runWorkspaceTask(ref, input);
+  await entered.promise;
+  expect(await api.listWorkspaces()).toContainEqual(expect.objectContaining({ id: 'local-ws' }));
+  delayed.resolve([workspace('remote-ws')]);
+  await expect(pending).rejects.toThrow('incomplete');
+  await expect(api.runWorkspaceTask(ref, input)).rejects.toThrow('incomplete');
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(wrongHost).not.toHaveBeenCalled();
+});
+
+it('refuses a cached local owner when a newly configured host is missing from the aggregate workspace list', async () => {
+  const { api, local, remote } = await setup([], []);
+  const localRun = vi.fn();
+  const remoteRun = vi.fn();
+  Object.assign(local.api, { runWorkspaceTask: localRun });
+  Object.assign(remote.api, { runWorkspaceTask: remoteRun });
+  await api.listWorkspaces();
+  local.api.listHosts.mockResolvedValue([host('new', 'disconnected')]);
+  remote.api.listWorkspaces.mockRejectedValue(new Error('offline'));
+  const run = () => api.runWorkspaceTask({ workspaceId: 'local-ws', sessionId: 'session', taskId: 'task' }, { idempotencyKey: 'key' });
+  await expect(run()).rejects.toThrow('incomplete');
+  expect(remote.api.listWorkspaces).toHaveBeenCalledTimes(1);
+  local.api.listHosts.mockRejectedValue(new Error('host configuration unavailable'));
+  await expect(run()).rejects.toThrow('host configuration unavailable');
+  expect(localRun).not.toHaveBeenCalled();
+  expect(remoteRun).not.toHaveBeenCalled();
+});
+
+it('uses the latest host configuration when an earlier host list returns during strict workspace discovery', async () => {
+  const { api, local, remote } = await setup([], []);
+  await api.listWorkspaces();
+  const entered = Promise.withResolvers<void>();
+  const stale = Promise.withResolvers<AppHost[]>();
+  local.api.listHosts.mockImplementationOnce(() => {
+    entered.resolve();
+    return stale.promise;
+  }).mockResolvedValue([host('new')]);
+  const older = api.listHosts();
+  await entered.promise;
+  const inventory = Promise.withResolvers<AppWorkspace[]>();
+  const scanning = Promise.withResolvers<void>();
+  remote.api.listWorkspaces.mockImplementationOnce(() => {
+    scanning.resolve();
+    return inventory.promise;
+  });
+  const localRun = vi.fn();
+  const remoteRun = vi.fn();
+  Object.assign(local.api, { runWorkspaceTask: localRun });
+  Object.assign(remote.api, { runWorkspaceTask: remoteRun });
+  const run = api.runWorkspaceTask({ workspaceId: 'local-ws', sessionId: 'session', taskId: 'task' }, { idempotencyKey: 'key' });
+  try {
+    await Promise.race([scanning.promise, run.then(() => { throw new Error('Dispatched before checking the new host'); })]);
+    stale.resolve([]);
+    expect(await older).toEqual([host('new')]);
+    inventory.resolve([workspace('local-ws')]);
+    await expect(run).rejects.toThrow(/ambiguous/i);
+    expect(localRun).not.toHaveBeenCalled();
+    expect(remoteRun).not.toHaveBeenCalled();
+  } finally {
+    stale.resolve([]);
+    inventory.resolve([]);
+    await Promise.allSettled([older, run]);
+  }
+});
+
+it('verifies the host configuration after a delayed event arrives during a strict host read', async () => {
+  const { api, local, remote } = await setup([], []);
+  await api.listWorkspaces();
+  const events = api.connectEvents({ onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() });
+  const localEvents = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+  const gate = Promise.withResolvers<AppHost[]>();
+  const records = [host('new', 'disconnected')];
+  local.api.listHosts.mockImplementationOnce(() => gate.promise).mockResolvedValue(records);
+  remote.api.listWorkspaces.mockRejectedValue(new Error('offline'));
+  const localRun = vi.fn();
+  const remoteRun = vi.fn();
+  Object.assign(local.api, { runWorkspaceTask: localRun });
+  Object.assign(remote.api, { runWorkspaceTask: remoteRun });
+  const pending = api.runWorkspaceTask({ workspaceId: 'local-ws', sessionId: 'session', taskId: 'task' }, { idempotencyKey: 'key' });
+  localEvents.onEvent({ type: 'hostsChanged', hosts: [] }, { sessionId: '' });
+  gate.resolve(records);
+  try {
+    await expect(pending).rejects.toThrow('incomplete');
+    expect(remote.api.listWorkspaces).toHaveBeenCalledTimes(1);
+    expect(localRun).not.toHaveBeenCalled();
+    expect(remoteRun).not.toHaveBeenCalled();
+  } finally {
+    events.close();
+  }
+});
+
+it.each(['moved', 'shared', 'partial'])('keeps selected task operations on the original host when ownership is %s', async change => {
+  const { api, remote, local } = await setup();
+  const workspaceId = 'remote-ws';
+  const ref = { workspaceId, sessionId: 'source', taskId: 'task' };
+  const options = { expectedHostId: 'dev', signal: new AbortController().signal };
+  const spy = vi.fn();
+  for (const daemon of [local, remote]) Object.assign(daemon.api, {
+    listWorkspaceTasks: spy, getWorkspaceTask: spy, listWorkspaceTaskRuns: spy, getWorkspaceTaskRun: spy,
+    runWorkspaceTask: spy, cancelWorkspaceTask: spy, getMarketCardRun: spy, readMarketCardArtifact: spy,
+  });
+  await api.listWorkspaceTasks(workspaceId, {}, options);
+  expect(spy).toHaveBeenCalledOnce();
+  spy.mockClear();
+  local.api.listWorkspaces.mockResolvedValue([workspace(workspaceId)]);
+  if (change === 'moved') remote.api.listWorkspaces.mockResolvedValue([]);
+  if (change === 'partial') remote.api.listWorkspaces.mockRejectedValue(new Error('Offline'));
+  const operations = [
+    () => api.listWorkspaceTasks(workspaceId, { before: 'next' }, options),
+    () => api.getWorkspaceTask(ref, options), () => api.listWorkspaceTaskRuns(ref, {}, options),
+    () => api.getWorkspaceTaskRun({ ...ref, executionId: 'run' }, options),
+    () => api.runWorkspaceTask(ref, { idempotencyKey: 'key' }, options), () => api.cancelWorkspaceTask(ref, options),
+    () => api.getMarketCardRun(workspaceId, 'card', 'run', options),
+    () => api.readMarketCardArtifact(workspaceId, 'card', 'run', 'table', options),
+  ];
+  for (const call of operations) await expect(call()).rejects.toThrow();
+  expect(spy).not.toHaveBeenCalled();
+  local.api.listWorkspaces.mockResolvedValue([]);
+  remote.api.listWorkspaces.mockResolvedValue([workspace(workspaceId)]);
+  await expect(api.cancelWorkspaceTask(ref, { ...options, expectedHostId: null })).rejects.toThrow();
+  expect(spy).not.toHaveBeenCalled();
+});
+
+it.each(['inventory', 'socket', 'removed'])('blocks a later host collision before reading, subscribing or sending from an open task conversation (%s)', async event => {
+  const { api, local, remote } = await setup();
+  const source = { sessionId: 'same', workspaceId: 'remote-ws', expectedHostId: 'dev' };
+  const ids = vi.fn().mockResolvedValue({ items: [], nextPageToken: null });
+  Object.assign(local.api, { listSessionIds: ids });
+  const conversation = vi.fn();
+  const notice = vi.fn();
+  const connection = api.connectEvents({ onEvent: vi.fn(), onConversation: conversation, onError: vi.fn(), onConnectionChange: vi.fn() });
+  const bind = await api.prepareTaskSource(source);
+  const release = bind(notice);
+  try {
+    connection.subscribeConversation('same', 'main');
+    expect(remote.stream.subscribeConversation).toHaveBeenCalledOnce();
+    await api.submitPrompt('same', { content: [{ type: 'text', text: 'original' }] });
+    expect(remote.api.submitPrompt).toHaveBeenCalledOnce();
+    const socket = (local.api.connectEvents.mock.calls as unknown as [KimiEventHandlers][])[0]![0];
+    if (event === 'inventory') {
+      ids.mockResolvedValue({ items: [{ id: 'same' }], nextPageToken: null });
+      await api.listSessionIds();
+    } else if (event === 'removed') {
+      local.api.listHosts.mockResolvedValue([]);
+      await api.listHosts();
+    } else socket.onEvent({ type: 'sessionMetaUpdated', sessionId: 'same', title: 'Other host' }, { sessionId: 'same' });
+    socket.onConversation?.('same', 'main', { type: 'turns', turns: [], has_more: false });
+    expect(notice).toHaveBeenCalledOnce();
+    expect(conversation).not.toHaveBeenCalled();
+    await expect(api.getSession('same')).rejects.toThrow();
+    await expect(api.submitPrompt('same', { content: [{ type: 'text', text: 'later' }] })).rejects.toThrow();
+    const turn = { kind: 'turn', session_id: 'same', turn_id: 'turn', reply_id: 'reply', rating: 'down' } as const;
+    const failures = await Promise.allSettled([
+      api.createFeedback(turn), api.updateFeedback(1, { kind: 'cancel' }, 'same'), api.uploadFeedbackSession(1, 'same'),
+      api.archiveSessions(['ordinary', 'same']), api.restoreSessions(['ordinary', 'same']),
+    ]);
+    expect(failures.map(result => result.status)).toEqual(Array(5).fill('rejected'));
+    for (const { api: device } of [local, remote]) {
+      for (const method of ['createFeedback', 'updateFeedback', 'uploadFeedbackSession', 'archiveSessions', 'restoreSessions'] as const) {
+        expect(device[method]).not.toHaveBeenCalled();
+      }
+    }
+    connection.subscribeConversation('same', 'main');
+    expect(local.api.getSession).not.toHaveBeenCalled();
+    expect(local.api.submitPrompt).not.toHaveBeenCalled();
+    expect(local.stream.subscribeConversation).not.toHaveBeenCalled();
+    expect(remote.stream.subscribeConversation).toHaveBeenCalledOnce();
+  } finally { release(); connection.close(); }
+});
+
+it('rejects a cached wrong owner and a second same-ID session without reading either transcript', async () => {
+  const { api, local, remote } = await setup();
+  const ids = vi.fn().mockResolvedValue({ items: [{ id: 'same' }], nextPageToken: null });
+  Object.assign(local.api, { listSessionIds: ids });
+  const source = { sessionId: 'same', workspaceId: 'remote-ws', expectedHostId: 'dev' };
+  await expect(api.prepareTaskSource(source)).rejects.toThrow();
+  await api.listSessionIds();
+  ids.mockResolvedValue({ items: [], nextPageToken: null });
+  const bind = await api.prepareTaskSource(source);
+  expect(() => bind(vi.fn())).toThrow();
+  expect(local.api.getSession).not.toHaveBeenCalled();
+  expect(remote.api.getSession).not.toHaveBeenCalled();
+  expect(local.api.findSession).not.toHaveBeenCalled();
+  const fresh = new HostRouter(local.api as unknown as DaemonKimiWebApi, () => remote.api as unknown as DaemonKimiWebApi).createApi();
+  const bindAfterReload = await fresh.prepareTaskSource(source);
+  const release = bindAfterReload(vi.fn());
+  try {
+    await fresh.getSession('same');
+    expect(remote.api.getSession).toHaveBeenCalledOnce();
+    expect(local.api.getSession).not.toHaveBeenCalled();
+  } finally { release(); }
+});
+
+it('checks all session destinations again after the final member of a batch resolves', async () => {
+  const { api, local, remote } = await setup();
+  Object.assign(local.api, { listSessionIds: vi.fn().mockResolvedValue({ items: [], nextPageToken: null }) });
+  const bind = await api.prepareTaskSource({ sessionId: 'selected', workspaceId: 'remote-ws', expectedHostId: 'dev' });
+  const release = bind(vi.fn());
+  const lookup = Promise.withResolvers<{ id: string }>();
+  local.api.findSession.mockReturnValue(lookup.promise);
+  try {
+    const writes = Promise.allSettled([api.archiveSessions(['selected', 'other']), api.restoreSessions(['selected', 'other'])]);
+    await vi.waitFor(() => expect(local.api.findSession).toHaveBeenCalledWith('other'));
+    local.api.listHosts.mockResolvedValue([]);
+    await api.listHosts();
+    lookup.resolve({ id: 'other' });
+    expect((await writes).map(result => result.status)).toEqual(['rejected', 'rejected']);
+    for (const { api: device } of [local, remote]) {
+      expect(device.archiveSessions).not.toHaveBeenCalled();
+      expect(device.restoreSessions).not.toHaveBeenCalled();
+    }
+  } finally { release(); }
+});
+
+it('retains the source of pending session writes across an immediate navigation away', async () => {
+  const { api, local, remote } = await setup();
+  Object.assign(local.api, { listSessionIds: vi.fn().mockResolvedValue({ items: [], nextPageToken: null }) });
+  const bind = await api.prepareTaskSource({ sessionId: 'selected', workspaceId: 'remote-ws', expectedHostId: 'dev' });
+  const release = bind(vi.fn());
+  const turn = { kind: 'turn', session_id: 'selected', turn_id: 'turn', reply_id: 'reply', rating: 'up' } as const;
+  const pending = Promise.allSettled([
+    api.createFeedback(turn), api.updateFeedback(1, { kind: 'cancel' }, 'selected'), api.uploadFeedbackSession(1, 'selected'),
+    api.archiveSessions(['selected']), api.restoreSessions(['selected']),
+  ]);
+  release();
+  expect((await pending).map(result => result.status)).toEqual(Array(5).fill('rejected'));
+  for (const { api: device } of [local, remote]) {
+    for (const method of ['createFeedback', 'updateFeedback', 'uploadFeedbackSession', 'archiveSessions', 'restoreSessions'] as const) {
+      expect(device[method]).not.toHaveBeenCalled();
+    }
+  }
 });

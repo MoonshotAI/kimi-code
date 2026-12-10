@@ -1101,3 +1101,62 @@ export interface WireMarketRunAccepted {
   run_id: string;
   card: WireMarketCard;
 }
+
+export type WireWorkspaceTaskResultRef =
+  | { kind: 'session'; turn_number: number }
+  | { kind: 'file'; artifact_id: string }
+  | { kind: 'background'; task_id: string }
+  | { kind: 'market'; workspace_id: string; card_id: string; run_id: string };
+
+export type WireWorkspaceTaskRun = {
+  execution_id: string;
+  task_id: string;
+  idempotency_key: string;
+  prompt_id: string;
+  requested_at: number;
+  handed_off_at?: number;
+  started_at?: number;
+  finished_at?: number;
+  failure_kind?: 'permission' | 'quota' | 'rate_limit' | 'other';
+  error?: string;
+  state: 'queued' | 'handing_off' | 'running' | 'waiting_approval' | 'waiting_result' | 'finished' | 'failed' | 'interrupted' | 'cancelled' | 'needs_review';
+  turn_numbers: number[];
+  tool_call_ids: string[];
+  result_refs: WireWorkspaceTaskResultRef[];
+} & (
+  | { trigger: 'manual' }
+  | { trigger: 'scheduled'; scheduled_at: number; occurrence_end: number; coalesced_count: number }
+);
+
+export interface WireWorkspaceTaskSnapshot {
+  id: string;
+  cron: string;
+  prompt: string;
+  created_at: number;
+  recurring?: boolean;
+  last_fired_at?: number;
+  tags?: Record<string, string>;
+}
+
+export interface WireWorkspaceTask {
+  workspace_id: string;
+  session_id: string;
+  task_id: string;
+  task: WireWorkspaceTaskSnapshot;
+  plan_state: 'active' | 'cancelled' | 'one_shot_fired' | 'expired' | 'legacy_ended';
+  ended_at?: number;
+  next_fire_at: number | null;
+  time_zone: string;
+  run_condition: 'unloaded' | 'busy' | 'idle' | 'disabled';
+  latest_execution?: WireWorkspaceTaskRun;
+  source_loaded: boolean;
+  has_unresolved_execution: boolean;
+  stale_threshold_at: number | null;
+  history_incomplete: boolean;
+}
+
+export interface WireWorkspaceTaskPage<T> {
+  items: T[];
+  next_cursor?: string;
+  incomplete_session_ids: string[];
+}

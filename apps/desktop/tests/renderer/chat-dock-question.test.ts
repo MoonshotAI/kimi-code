@@ -223,3 +223,31 @@ describe('ChatDock pending questions', () => {
     expect(activeKeydownListeners.size).toBe(1);
   });
 });
+
+it('preserves the pending question selection and step while the task view owns the keyboard', async () => {
+  const inactive = ref(false);
+  const answer = vi.fn();
+  app = createApp({ render: () => h(ChatDock, {
+    inactive: inactive.value, dockPanel: null, bashTasks: [], subagentTasks: [], bashRunning: 0, subagentRunning: 0,
+    todoDoneCount: 0, hasDockWork: false, pendingQuestion: question, onAnswer: answer,
+  }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.mount(host);
+  function key(name: string) {
+    return document.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  }
+  key('1');
+  await nextTick();
+  expect(host.querySelector('.qopt.selected')?.textContent).toContain('Vue');
+  inactive.value = true;
+  await nextTick();
+  for (const name of ['2', 'ArrowDown', 'ArrowUp', ' ', 'Enter', 'Escape']) expect(key(name)).toBe(true);
+  expect(dismissQuestion).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
+  inactive.value = false;
+  await nextTick();
+  expect(host.querySelector('.qopt.selected')?.textContent).toContain('Vue');
+  expect(key('Enter')).toBe(false);
+  await nextTick();
+  expect(host.textContent).toContain('How should we release it?');
+});

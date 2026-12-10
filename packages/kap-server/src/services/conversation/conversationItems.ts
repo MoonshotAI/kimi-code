@@ -353,6 +353,8 @@ export function userMessageOriginOf(origin: PromptOrigin | undefined): UserMessa
       return {
         kind: 'cron',
         job_id: origin.jobId,
+        ...(origin.executionId === undefined ? {} : { execution_id: origin.executionId }),
+        ...(origin.trigger === undefined ? {} : { trigger: origin.trigger }),
         schedule: origin.cron,
         recurring: origin.recurring,
         coalesced_count: origin.coalescedCount ?? 1,

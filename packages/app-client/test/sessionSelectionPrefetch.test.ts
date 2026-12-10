@@ -6,8 +6,10 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
-import { createConversationPool } from '../src/composables/useConversations';
+import type { ConversationTurnsPage } from '@moonshot-ai/app-core/conversation';
+import { createConversationPool, findTaskConversationTurn } from '../src/composables/useConversations';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
+import { warningsStore } from '../src/stores/warnings';
 import { sessionsStore } from '../src/stores/sessions';
 import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 
@@ -57,6 +59,88 @@ describe('session selection transcript prefetch', () => {
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
     vi.restoreAllMocks();
+  });
+
+  it.each(['cached-host', 'unowned-transcript', 'moved-workspace', 'archived-compose', 'valid'] as const)(
+    'checks task source identity before prefetch or focus (%s)', async situation => {
+      const source = { workspaceId: 'workspace', expectedHostId: 'dev', sessionId: 'b' };
+      const fresh = { ...session('b'), hostId: 'dev', archived: situation === 'archived-compose' };
+      sessionsStore().setSessions(situation === 'unowned-transcript' ? [] : [situation === 'cached-host' ? session('b') : fresh]);
+      const listSessions = vi.fn(async () => ({ items: situation === 'moved-workspace' ? [] : [fresh], nextPageToken: null }));
+      const prefetch = vi.fn();
+      const bind = vi.fn(() => vi.fn());
+      const genericGet = vi.fn();
+      const api = Object.assign(createFakeKimiWebApi({ listSessions, getSession: genericGet } as never), {
+        prepareTaskSource: async () => bind,
+      });
+      initClientApi(api);
+      const warning = vi.spyOn(warningsStore(), 'pushWarning');
+      const setMainView = vi.fn();
+      const selection = createSessionSelection({
+        modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+        appendSession: sessionsStore().appendSession, setActiveSessionId: sessionsStore().setActiveSessionId,
+        markSessionStatusSettled: vi.fn(), writeSessionUrl: vi.fn(), setMainView, setSessionLoading: vi.fn(),
+        hasLoadedMessages: () => situation === 'unowned-transcript', prefetchMainConversation: prefetch,
+      });
+      const generation = await selection.openTaskSession(source, situation === 'archived-compose', vi.fn());
+      const valid = situation === 'valid';
+      expect(generation).toBe(valid ? selection.navigationGeneration() : undefined);
+      expect(prefetch.mock.calls).toEqual(valid ? [['b']] : []);
+      expect(setMainView.mock.calls).toEqual(valid ? [['chat']] : []);
+      expect(sessionsStore().activeSessionId).toBe(valid ? 'b' : 'a');
+      expect(warning.mock.calls.map(([notice]) => typeof notice === 'string' ? notice : notice.title)).toEqual(valid ? [] : ['workspace.taskCenter.sourceChanged']);
+      expect(genericGet).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['prepare', 'list'] as const)('does not activate a task source after another navigation during %s', async stage => {
+    const source = { workspaceId: 'workspace', expectedHostId: 'dev', sessionId: 'b' };
+    const fresh = { ...session('b'), hostId: 'dev' };
+    sessionsStore().setSessions([session('a'), fresh]);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const bind = vi.fn(() => vi.fn());
+    const listSessions = vi.fn(async () => {
+      if (stage === 'list') {
+        entered.resolve();
+        await release.promise;
+      }
+      return { items: [fresh], nextPageToken: null };
+    });
+    initClientApi(Object.assign(createFakeKimiWebApi({ listSessions }), {
+      prepareTaskSource: async () => {
+        if (stage === 'prepare') {
+          entered.resolve();
+          await release.promise;
+        }
+        return bind;
+      },
+    }));
+    const prefetch = vi.fn();
+    const writeSessionUrl = vi.fn();
+    const selection = createSessionSelection({
+      modelProvider: { skillsBySession: ref({}), loadSkillsForSession: vi.fn() } as never,
+      appendSession: sessionsStore().appendSession,
+      setActiveSessionId: sessionsStore().setActiveSessionId,
+      markSessionStatusSettled: vi.fn(),
+      writeSessionUrl,
+      setMainView: vi.fn(),
+      setSessionLoading: vi.fn(),
+      hasLoadedMessages: () => false,
+      prefetchMainConversation: prefetch,
+    });
+
+    const opening = selection.openTaskSession(source, false, vi.fn());
+    await entered.promise;
+    const navigation = selection.beginNavigation();
+    release.resolve();
+
+    expect(await opening).toBeUndefined();
+    expect(selection.isCurrentNavigation(navigation)).toBe(true);
+    expect(sessionsStore().activeSessionId).toBe('a');
+    expect(bind).not.toHaveBeenCalled();
+    expect(prefetch).not.toHaveBeenCalled();
+    expect(writeSessionUrl).not.toHaveBeenCalled();
   });
 
   it('subscribes the conversation before the active session flips', async () => {
@@ -172,4 +256,24 @@ describe('session selection transcript prefetch', () => {
     expect(openEvents()).toEqual([]);
   });
 
+});
+
+it.each([true, false])('joins older history reads and checks the navigation generation before returning a task turn (current=%s)', async current => {
+  const page = Promise.withResolvers<ConversationTurnsPage>();
+  const getAgentTurns = vi.fn(() => page.promise);
+  const api = createFakeKimiWebApi({ getAgentTurns });
+  const pool = createConversationPool({ api: () => api, connection: () => null, maxParked: 1 });
+  const entry = pool.activate('s', 'main');
+  const turn = { turn_id: 't_latest', ordinal: 8, turn_number: 4, kind: 'agent', status: 'ended', started_at: '', steps: [], items: [] } as const;
+  pool.handleFrame('s', 'main', { type: 'turns', turns: [turn], has_more: true });
+  const previous = pool.loadOlder(entry);
+  let valid = true;
+  const result = findTaskConversationTurn(pool, entry, { turnNumber: 3 }, () => valid);
+  await Promise.resolve();
+  valid = current;
+  page.resolve({ turns: [{ ...turn, turn_id: 't_prior', ordinal: 6, turn_number: 3 }], has_more: false });
+  await previous;
+  expect(await result).toBe(current ? 't_prior' : undefined);
+  expect(getAgentTurns).toHaveBeenCalledTimes(1);
+  expect(await findTaskConversationTurn(pool, entry, { turnNumber: 999 }, () => true)).toBeUndefined();
 });

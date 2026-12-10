@@ -65,6 +65,7 @@ function isCurrentBackend(name: BackendName): boolean {
 
 withDefaults(
   defineProps<{
+    taskCenterEnabled?: boolean;
     colWidth?: number;
     collapsed?: boolean;
     dragging?: boolean;
@@ -82,6 +83,7 @@ const emit = defineEmits<{
   select: [selection: { sessionId: string; source: SessionCreatedSource }];
   create: [];
   openDashboard: [];
+  openTaskCenter: [];
   createInWorkspace: [workspaceId: string];
   addWorkspace: [];
   editWorkspace: [workspace: WorkspaceView];
@@ -104,8 +106,8 @@ const sessions = computed(() => sessionViews.sessionsForView);
 const pinnedSessions = computed(() => sessionViews.pinnedSessions);
 const pendingBySession = computed(() => sessionViews.pendingBySession);
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const activeWorkspaceId = computed(() => client.mainView.value === 'dashboard' ? null : workspaces.activeWorkspaceId);
-const activeId = computed(() => client.mainView.value === 'dashboard' ? '' : sessionStore.activeSessionId ?? '');
+const activeWorkspaceId = computed(() => ['dashboard', 'taskCenter'].includes(client.mainView.value) ? null : workspaces.activeWorkspaceId);
+const activeId = computed(() => ['dashboard', 'taskCenter'].includes(client.mainView.value) ? '' : sessionStore.activeSessionId ?? '');
 const flatSessions = client.flatSessions;
 const doneSessions = client.doneSessions;
 const backend = client.backend;
@@ -420,6 +422,9 @@ function onLogoClick(): void {
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
+        </button>
+        <button v-if="taskCenterEnabled" class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'taskCenter' ? 'page' : undefined" @click="emit('openTaskCenter')">
+          <Icon name="clock" /><span>{{ t('workspace.taskCenter.title') }}</span>
         </button>
         <button class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'dashboard' ? 'page' : undefined" @click="emit('openDashboard')">
           <Icon name="folder-tree" />

@@ -197,7 +197,11 @@ function stringifySketch(sketch: Sketch): string {
 function sketchFromJsonSchema(schema: unknown, root: JsonSchema, depth: number): Sketch {
   const resolved = resolveRef(schema, root);
   const s = asJsonSchema(resolved);
+  if (isRecord(resolved) && isRecord(resolved['not']) && Object.keys(resolved['not']).length === 0) return 'never';
   if (s !== undefined && depth < 4) {
+    if (Array.isArray(s.oneOf) && s.oneOf.every((member) => asJsonSchema(resolveRef(member, root))?.type === 'object')) {
+      return s.oneOf.map((member) => stringifySketch(sketchFromJsonSchema(member, root, depth + 1))).join(' | ');
+    }
     if (isRecord(s.properties) && Object.keys(s.properties).length > 0) {
       const required = new Set(Array.isArray(s.required) ? s.required : []);
       const dict: SketchDict = {};
@@ -209,6 +213,7 @@ function sketchFromJsonSchema(schema: unknown, root: JsonSchema, depth: number):
     if (s.type === 'array' && s.items !== undefined) {
       const inner = sketchFromJsonSchema(s.items, root, depth + 1);
       if (typeof inner !== 'string') return [inner];
+      if (Array.isArray(asJsonSchema(resolveRef(s.items, root))?.oneOf)) return stringifySketch([inner]);
     }
   }
   return describeType(resolved, tsQuote);
@@ -240,7 +245,7 @@ function buildPayloadSketch(
   ) {
     return {};
   }
-  return describeType(jsonSchema, tsQuote);
+  return sketchFromJsonSchema(jsonSchema, jsonSchema, 0);
 }
 
 function pascalCase(name: string): string {

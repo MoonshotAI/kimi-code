@@ -784,6 +784,9 @@
                               "minimum": 0,
                               "type": "integer"
                             },
+                            "execution_id": {
+                              "type": "string"
+                            },
                             "job_id": {
                               "type": "string"
                             },
@@ -799,6 +802,13 @@
                             },
                             "stale": {
                               "type": "boolean"
+                            },
+                            "trigger": {
+                              "enum": [
+                                "scheduled",
+                                "manual"
+                              ],
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -4929,6 +4939,9 @@
                                       "minimum": 0,
                                       "type": "integer"
                                     },
+                                    "execution_id": {
+                                      "type": "string"
+                                    },
                                     "job_id": {
                                       "type": "string"
                                     },
@@ -4944,6 +4957,13 @@
                                     },
                                     "stale": {
                                       "type": "boolean"
+                                    },
+                                    "trigger": {
+                                      "enum": [
+                                        "scheduled",
+                                        "manual"
+                                      ],
+                                      "type": "string"
                                     }
                                   },
                                   "required": [

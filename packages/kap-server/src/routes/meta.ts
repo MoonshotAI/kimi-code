@@ -74,9 +74,11 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
       tags: ['meta'],
     },
     async (req, reply) => {
+      const flags = await opts.getExperimentalFlags();
       const data: MetaResponse = {
         ...staticData,
-        experimental_flags: await opts.getExperimentalFlags(),
+        capabilities: { ...staticData.capabilities, workspace_task_center: flags['workspace_task_center'] === true },
+        experimental_flags: flags,
         experimental_beta: opts.getExperimentalBeta ? await opts.getExperimentalBeta() : undefined,
         experimental_features: opts.getExperimentalFeatures
           ? await opts.getExperimentalFeatures()

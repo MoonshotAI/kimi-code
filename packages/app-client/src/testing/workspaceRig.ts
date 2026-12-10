@@ -89,8 +89,10 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     connectEventsIfNeeded: deps.connectEventsIfNeeded,
     modelProvider: deps.modelProvider,
     bindSessionRoute: sessionRoute.bindSessionRoute,
+    restoreTaskConversation: source => sessionRoute.openTaskConversation(source, false, 'replace'),
     leaveToDraft: sessionRoute.leaveToDraft,
     unpinSessions: deps.unpinSessions,
+    setActiveSessionId: deps.setActiveSessionId,
     sessionSelection,
   });
   setWorkspacesHooks({
@@ -137,6 +139,8 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
     writeSessionUrl: sessionRoute.writeSessionUrl,
+    openTaskCenter: sessionRoute.openTaskCenter,
+    openTaskConversation: sessionRoute.openTaskConversation,
     openDashboard: sessionRoute.openDashboard,
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,

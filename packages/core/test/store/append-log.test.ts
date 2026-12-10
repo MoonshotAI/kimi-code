@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, appendFileSync, existsSync, mkdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { AppendLogCorruptedError, AppendLogStore, type AppendLogTruncation } from '#/store/append-log';
+import { AppendLogCorruptedError, AppendLogStore, type AppendLogReadOptions, type AppendLogTruncation } from '#/store/append-log';
 import { FileStorageService } from '#/store/backend/node';
 import { InMemoryStorageService } from '#/store/backend/memory';
 import type { Storage } from '#/store/storage';
@@ -59,9 +59,20 @@ describe('AppendLogStore', () => {
     return log;
   }
 
-  async function collect<R>(scope: string, key: string): Promise<readonly R[]> {
+  it('observes persisted records without flushing or adopting an external append', async () => {
+    record.append(SCOPE, KEY, { n: 1 });
+    expect(await collect(SCOPE, KEY)).toEqual([{ n: 1 }]);
+    await storage.append(SCOPE, KEY, enc.encode('{"n":2}\n'));
+    expect(record.externallyModified(SCOPE, KEY)).toBe(true);
+    const flush = vi.spyOn(record, 'flushLog');
+    expect(await collect(SCOPE, KEY, { persistedOnly: true })).toEqual([{ n: 1 }, { n: 2 }]);
+    expect(flush).not.toHaveBeenCalled();
+    expect(record.externallyModified(SCOPE, KEY)).toBe(true);
+  });
+
+  async function collect<R>(scope: string, key: string, options?: AppendLogReadOptions): Promise<readonly R[]> {
     const out: R[] = [];
-    for await (const r of record.read<R>(scope, key)) {
+    for await (const r of record.read<R>(scope, key, options)) {
       out.push(r);
     }
     return out;

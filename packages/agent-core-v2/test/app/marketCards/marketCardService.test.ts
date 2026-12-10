@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { mkdir, open as openFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { access, mkdir, open as openFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { createTestHome, deferred, kimiCliCommand, kimiCliEnv, repoPath, TestProcess } from '@moonshot-ai/testkit/fixtures';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import '#/index';
@@ -179,7 +179,9 @@ it('rejects creation retries while the former primary is offline and reuses the 
     expect(marketDataErrorMessage(rejected)).toMatch(/directory.*unavailable/i);
     expect(resolve).not.toHaveBeenCalled();
     expect(query).toHaveBeenCalledTimes(2);
-    expect(await readdir(join(next, '.kimi', 'market-cards'))).toEqual([healthy.card.cardId]);
+    const cardsDir = join(next, '.kimi', 'market-cards');
+    await vi.waitFor(async () => expect(access(join(cardsDir, `${healthy.card.cardId}.lock`))).rejects.toMatchObject({ code: 'ENOENT' }));
+    expect(await readdir(cardsDir)).toEqual([healthy.card.cardId]);
   } finally {
     resolve.mockRestore();
     await rename(offline, project.root);

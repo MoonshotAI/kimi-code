@@ -1,9 +1,80 @@
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
+import Fastify from 'fastify';
+import { z } from 'zod';
 import { ErrorCode } from '../src/protocol/error-codes';
 import { describe, expect, it } from 'vitest';
 
+import { errEnvelope, okEnvelope } from '../src/envelope';
+import { defineRoute, registerRouteGroup, type GetRouteHost, type PostRouteHost } from '../src/middleware/defineRoute';
 import { mapDebugError, mapError } from '../src/transport/errors';
 import { installErrorHandler } from '../src/error-handler';
+
+describe('route group error handling', () => {
+  it('validates requests before checking the current capability and calling GET or POST handlers', async () => {
+    const app = Fastify();
+    app.setValidatorCompiler(() => () => true);
+    let enabled = true;
+    const calls: string[] = [];
+    const routes = [
+      defineRoute({ method: 'GET', path: '/items/{id}', params: z.object({ id: z.coerce.number().int() }) }, (req, reply) => {
+        calls.push(`get:${req.params.id}`);
+        reply.send(okEnvelope(req.params.id, req.id));
+      }),
+      defineRoute({ method: 'POST', path: '/items', body: z.strictObject({ name: z.string().trim().min(1) }) }, (req, reply) => {
+        calls.push(`post:${req.body.name}`);
+        reply.send(okEnvelope(req.body.name, req.id));
+      }),
+    ];
+    registerRouteGroup(app as unknown as GetRouteHost & PostRouteHost, routes, {
+      beforeHandle: () => {
+        calls.push('capability');
+        if (!enabled) throw new Error('Capability disabled');
+      },
+      errorResponse: (error, requestId) => errEnvelope(ErrorCode.CAPABILITY_NOT_FOUND, String(error), requestId),
+    });
+    try {
+      expect((await app.inject({ method: 'GET', url: '/items/3' })).json()).toMatchObject({ code: 0, data: 3 });
+      expect(calls).toEqual(['capability', 'get:3']);
+      enabled = false;
+      expect((await app.inject({ method: 'POST', url: '/items', payload: {} })).json()).toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+      expect(calls).toEqual(['capability', 'get:3']);
+      expect((await app.inject({ method: 'POST', url: '/items', payload: { name: 'example' } })).json()).toMatchObject({ code: ErrorCode.CAPABILITY_NOT_FOUND });
+      expect(calls).toEqual(['capability', 'get:3', 'capability']);
+      enabled = true;
+      expect((await app.inject({ method: 'POST', url: '/items', payload: { name: ' example ' } })).json()).toMatchObject({ code: 0, data: 'example' });
+      expect(calls).toEqual(['capability', 'get:3', 'capability', 'capability', 'post:example']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('maps synchronous and asynchronous failures with each group policy and request ID', async () => {
+    const app = Fastify();
+    const failure = new Error('Domain failure');
+    const host = app as unknown as GetRouteHost & PostRouteHost;
+    registerRouteGroup(host, [defineRoute({ method: 'GET', path: '/market' }, () => { throw failure; })], {
+      errorResponse: (error, requestId) => {
+        expect(error).toBe(failure);
+        return errEnvelope(ErrorCode.MARKET_CARD_CONFLICT, 'Market conflict', requestId);
+      },
+    });
+    registerRouteGroup(host, [defineRoute({ method: 'POST', path: '/tasks' }, () => Promise.reject(failure))], {
+      errorResponse: (error, requestId) => {
+        expect(error).toBe(failure);
+        return errEnvelope(ErrorCode.SCHEDULED_TASK_CONFLICT, 'Task conflict', requestId);
+      },
+    });
+    try {
+      const market = (await app.inject({ method: 'GET', url: '/market' })).json<{ code: number; request_id: string }>();
+      const task = (await app.inject({ method: 'POST', url: '/tasks' })).json<{ code: number; request_id: string }>();
+      expect(market).toMatchObject({ code: ErrorCode.MARKET_CARD_CONFLICT, request_id: expect.any(String) });
+      expect(task).toMatchObject({ code: ErrorCode.SCHEDULED_TASK_CONFLICT, request_id: expect.any(String) });
+      expect(market.request_id).not.toBe(task.request_id);
+    } finally {
+      await app.close();
+    }
+  });
+});
 
 describe('ErrorCode', () => {
   it('has unique numeric values', () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App, type Ref } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
@@ -184,7 +184,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
   return { id, host: `${id}.example.test`, status: 'ready', ...extra };
 }
 
-function mountPane(component: unknown, options: { panel?: PanelApi; mobile?: boolean } = {}) {
+function mountPane(component: unknown, options: { panel?: PanelApi; mobile?: boolean; mainView?: Ref<'chat' | 'taskCenter'> } = {}) {
   const onSelectWorkspace = vi.fn();
   const onAddWorkspace = vi.fn();
   const onInterrupt = vi.fn();
@@ -198,6 +198,7 @@ function mountPane(component: unknown, options: { panel?: PanelApi; mobile?: boo
         status: { cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } },
         working: false,
         mobile: options.mobile,
+        mainView: options.mainView?.value,
         sessionId: mockActiveSessionId.value,
         onSelectWorkspace,
         onAddWorkspace,
@@ -213,6 +214,26 @@ function mountPane(component: unknown, options: { panel?: PanelApi; mobile?: boo
   app.mount(host);
   return { el: host, onSelectWorkspace, onAddWorkspace, onInterrupt, onSubmit };
 }
+
+it('switches pending approval shortcuts with the active main view', async () => {
+  showLocalProject();
+  mockActiveSessionId.value = 'session-example';
+  mockTurns.value = [{ id: 'example', role: 'user', no: 1, text: 'example' }];
+  mockPendingApprovals.value = [{ approvalId: 'pending', block: { kind: 'generic', summary: 'example' } }];
+  const mainView = ref<'chat' | 'taskCenter'>('chat');
+  const { el } = mountPane(DesktopConversationPane, { mainView });
+  await nextTick();
+  expect(el.querySelector('.dock-approval')).not.toBeNull();
+  mainView.value = 'taskCenter';
+  await nextTick();
+  const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+  expect(press()).toBe(true);
+  expect(mockRespondApproval).not.toHaveBeenCalled();
+  mainView.value = 'chat';
+  await nextTick();
+  expect(press()).toBe(false);
+  expect(mockRespondApproval).toHaveBeenCalledExactlyOnceWith('pending', { decision: 'approved', scope: 'session' });
+});
 
 const localWs: WorkspaceView = { id: 'ws-local', name: 'local-app', root: '/Users/me/local-app', shortPath: '~/local-app', additionalDirs: [], sessionCount: 1 };
 const remoteWs: WorkspaceView = { id: 'ws-remote', name: 'trainer', root: '/home/ubuntu/trainer', shortPath: '/home/ubuntu/trainer', hostId: 'host-gpu', additionalDirs: [], sessionCount: 1 };

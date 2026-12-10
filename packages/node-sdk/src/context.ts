@@ -1,7 +1,9 @@
 import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInputDisplay';
-import type { ContentPart, Message } from '@moonshot-ai/agent-core-v2';
+import type { ContentPart, CronJobOrigin, CronMissedOrigin, HookResultOrigin, Message, RetryOrigin } from '@moonshot-ai/agent-core-v2';
 
 import type { BackgroundTaskStatus } from '#/task';
+
+export type { CronJobOrigin, CronMissedOrigin, HookResultOrigin, RetryOrigin };
 
 export type SkillSource = 'project' | 'user' | 'extra' | 'builtin';
 
@@ -56,31 +58,6 @@ export interface BackgroundTaskOrigin {
   readonly taskId: string;
   readonly status: BackgroundTaskStatus;
   readonly notificationId: string;
-}
-
-export interface CronJobOrigin {
-  readonly kind: 'cron_job';
-  readonly jobId: string;
-  readonly cron: string;
-  readonly recurring: boolean;
-  readonly coalescedCount: number;
-  readonly stale: boolean;
-}
-
-export interface CronMissedOrigin {
-  readonly kind: 'cron_missed';
-  readonly count: number;
-}
-
-export interface HookResultOrigin {
-  readonly kind: 'hook_result';
-  readonly event: string;
-  readonly blocked?: boolean;
-}
-
-export interface RetryOrigin {
-  readonly kind: 'retry';
-  readonly trigger?: string;
 }
 
 export type PromptOrigin =

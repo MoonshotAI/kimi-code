@@ -7,13 +7,20 @@ import type {
   KimiEventHandlers,
   KimiWebApi,
   ReadRequestOptions,
+  TaskSessionSource,
   BatchSessionResponse,
 } from './types';
 import type { DaemonKimiWebApi } from './daemon/client';
 
 const WORKSPACE_INVENTORY_TIMEOUT_MS = 5_000;
 
-type Route = 'local' | 'session' | 'sessionSync' | 'localSession' | 'workspace' | 'marketWorkspace' | 'file' | 'custom';
+interface WorkspaceInventory {
+  items: AppWorkspace[];
+  complete: boolean;
+  epoch: number;
+}
+
+type Route = 'local' | 'session' | 'sessionSync' | 'localSession' | 'workspace' | 'strictWorkspace' | 'file' | 'custom';
 
 const ROUTES = {
   dispose: 'custom',
@@ -111,12 +118,18 @@ const ROUTES = {
   revealFile: 'localSession',
   openInApp: 'localSession',
   connectEvents: 'custom',
-  listMarketCards: 'marketWorkspace',
-  getMarketCard: 'marketWorkspace',
-  createMarketCard: 'marketWorkspace',
-  refreshMarketCard: 'marketWorkspace',
-  getMarketCardRun: 'marketWorkspace',
-  readMarketCardArtifact: 'marketWorkspace',
+  listWorkspaceTasks: 'strictWorkspace',
+  getWorkspaceTask: 'strictWorkspace',
+  listWorkspaceTaskRuns: 'strictWorkspace',
+  getWorkspaceTaskRun: 'strictWorkspace',
+  runWorkspaceTask: 'strictWorkspace',
+  cancelWorkspaceTask: 'strictWorkspace',
+  listMarketCards: 'strictWorkspace',
+  getMarketCard: 'strictWorkspace',
+  createMarketCard: 'strictWorkspace',
+  refreshMarketCard: 'strictWorkspace',
+  getMarketCardRun: 'strictWorkspace',
+  readMarketCardArtifact: 'strictWorkspace',
   listWorkspaces: 'custom',
   addWorkspace: 'custom',
   updateWorkspace: 'custom',
@@ -189,7 +202,7 @@ const ROUTES = {
 } as const satisfies Record<keyof KimiWebApi, Route>;
 
 const IMMEDIATE_CUSTOM: ReadonlySet<string> = new Set([
-  'dispose', 'connectEvents', 'createFeedback', 'updateFeedback', 'uploadFeedbackSession',
+  'dispose', 'connectEvents', 'createFeedback', 'updateFeedback', 'uploadFeedbackSession', 'archiveSessions', 'restoreSessions',
 ]);
 
 type AnyApi = Record<string, (...args: unknown[]) => unknown>;
@@ -206,6 +219,7 @@ interface HostTagged {
 
 export interface HostRoutingControls {
   deviceApi(hostId: string | undefined): KimiWebApi;
+  prepareTaskSource(source: TaskSessionSource): Promise<(conflict: () => void, hasCachedConversation?: boolean) => () => void>;
 }
 
 function isRoutedMethod(method: string): method is keyof typeof ROUTES {
@@ -225,24 +239,39 @@ function waitForDiscovery<T>(work: Promise<T>, signal?: AbortSignal): Promise<T>
 export class HostRouter implements HostRoutingControls {
   private readonly hosts = new Map<string, HostClient>();
   private readonly sessionHost = new Map<string, string | null>();
+  private taskSource?: { source: TaskSessionSource; conflict: () => void; blocked: boolean };
+  private readonly conflictingSessionIds = new Set<string>();
   private readonly onSessionHostChanged = new Set<(sessionId: string, hostId: string | null) => void>();
 
   private setSessionHost(sessionId: string, hostId: string | null): void {
     const previous = this.sessionHost.get(sessionId);
+    if (this.rejectTaskSourceHost(sessionId, hostId)) return;
+    if (previous !== undefined && previous !== hostId) this.conflictingSessionIds.add(sessionId);
     this.sessionHost.set(sessionId, hostId);
     if (previous !== hostId) {
       for (const listener of this.onSessionHostChanged) listener(sessionId, hostId);
     }
   }
+  private rejectTaskSourceHost(sessionId: string, hostId: string | null): boolean {
+    const binding = this.taskSource;
+    if (!binding || binding.source.sessionId !== sessionId) return false;
+    if (binding.source.expectedHostId !== hostId && !binding.blocked) {
+      binding.blocked = true;
+      binding.conflict();
+    }
+    return binding.blocked;
+  }
+
   private readonly lookups = new Map<string, Promise<AppSession>>();
   private readonly workspaceOwners = new Map<string, (string | undefined)[]>();
   private workspaceEpoch = 0;
-  private workspaceInventory: Promise<AppWorkspace[]> | undefined;
+  private workspaceInventory: Promise<WorkspaceInventory> | undefined;
   private readonly fileHost = new Map<string, string>();
   private readonly streamSyncs = new Set<() => void>();
   private readonly hostListeners = new Set<(hosts: AppHost[]) => void>();
   private reportedHosts: string | undefined;
   private ready: Promise<void> | undefined;
+  private hostDiscovery: Promise<void> | undefined;
 
   constructor(
     private readonly local: DaemonKimiWebApi,
@@ -252,6 +281,7 @@ export class HostRouter implements HostRoutingControls {
   createApi(): KimiWebApi & HostRoutingControls {
     return new Proxy({} as KimiWebApi & HostRoutingControls, {
       get: (_target, property) => {
+        if (property === 'prepareTaskSource') return this.prepareTaskSource.bind(this);
         if (property === 'deviceApi') return this.deviceApi.bind(this);
         if (typeof property !== 'string' || !isRoutedMethod(property)) return undefined;
         return (...args: unknown[]) => this.invoke(property, args);
@@ -279,8 +309,13 @@ export class HostRouter implements HostRoutingControls {
     return this.ready;
   }
 
-  private async refreshHosts(): Promise<void> {
-    this.applyHostRecords(await this.local.listHosts());
+  private refreshHosts(): Promise<void> {
+    const discovery: Promise<void> = this.local.listHosts().then(records => {
+      if (this.hostDiscovery !== discovery) return this.hostDiscovery;
+      this.applyHostRecords(records);
+    });
+    this.hostDiscovery = discovery;
+    return discovery;
   }
 
   private applyHostRecords(records: readonly AppHost[]): void {
@@ -295,7 +330,13 @@ export class HostRouter implements HostRoutingControls {
     if (removed.size > 0) {
       this.workspaceEpoch++;
       for (const [id, hostId] of this.sessionHost) {
-        if (hostId !== null && removed.has(hostId)) this.sessionHost.delete(id);
+        if (hostId !== null && removed.has(hostId)) {
+          this.sessionHost.delete(id);
+          if (this.taskSource?.source.sessionId === id && !this.taskSource.blocked) {
+            this.taskSource.blocked = true;
+            this.taskSource.conflict();
+          }
+        }
       }
       for (const [id, hostId] of this.fileHost) {
         if (removed.has(hostId)) this.fileHost.delete(id);
@@ -342,7 +383,22 @@ export class HostRouter implements HostRoutingControls {
 
   private dispatch(method: string, route: Exclude<Route, 'custom'>, args: unknown[]): unknown {
     const key = args[0] as string;
-    if (route === 'marketWorkspace') return this.dispatchMarket(method, key, args);
+    const options = args.at(-1) as ReadRequestOptions & { workspaceId?: string } | undefined;
+    if (method === 'getSessionMediaBlob' && options?.expectedHostId !== undefined && options.workspaceId) {
+      return this.dispatchStrictWorkspace(method, args, options.workspaceId);
+    }
+    if (route === 'strictWorkspace') {
+      const target = args[0] as string | { workspaceId: string };
+      return this.dispatchStrictWorkspace(method, args, typeof target === 'string' ? target : target.workspaceId);
+    }
+    if (this.taskSource?.source.sessionId === key && ['session', 'localSession', 'sessionSync'].includes(route)) {
+      if (this.taskSource.blocked) {
+        const error = new Error('The source conversation has conflicting hosts');
+        if (route === 'sessionSync') throw error;
+        return Promise.reject(error);
+      }
+      return this.dispatchSession(method, route === 'localSession' ? route : 'session', args, this.taskSource.source.expectedHostId ?? undefined);
+    }
     if (route === 'workspace') return this.dispatchWorkspace(method, key, args);
     if (route === 'session' || route === 'localSession') {
       const owner = this.sessionHost.get(key);
@@ -351,7 +407,7 @@ export class HostRouter implements HostRoutingControls {
     }
     if (route === 'sessionSync') {
       const owner = this.sessionHost.get(key);
-      if (owner === undefined) void this.ownerOf(key).catch(() => undefined);
+      if (owner === undefined) void this.sessionDestination(key).catch(() => undefined);
       const api = this.apiFor(owner ?? undefined);
       return api[method]!(...args);
     }
@@ -365,20 +421,62 @@ export class HostRouter implements HostRoutingControls {
     return api[method]!(...args);
   }
 
-  private async dispatchMarket(method: string, workspaceId: string, args: unknown[]): Promise<unknown> {
-    const { signal } = (args.at(-1) ?? {}) as ReadRequestOptions;
+  private async strictWorkspaceOwner(workspaceId: string, { signal, expectedHostId }: ReadRequestOptions): Promise<string | undefined> {
     signal?.throwIfAborted();
-    await waitForDiscovery(this.whenReady(), signal);
-    signal?.throwIfAborted();
-    if (!this.workspaceOwners.has(workspaceId)) {
-      await waitForDiscovery(this.route_listWorkspaces({ strict: true, signal }), signal);
+    await waitForDiscovery(this.ready ? this.refreshHosts() : this.whenReady(), signal);
+    for (;;) {
+      const topology = this.hostDiscovery ?? this.refreshHosts();
+      await waitForDiscovery(topology, signal);
+      signal?.throwIfAborted();
+      const inventory = await waitForDiscovery(this.discoverWorkspaces({ signal }), signal);
+      if (!inventory.complete) throw new Error('Workspace discovery is incomplete');
+      if (topology === this.hostDiscovery && inventory.epoch === this.workspaceEpoch) break;
     }
     signal?.throwIfAborted();
     const owners = this.workspaceOwners.get(workspaceId);
-    if (!owners) throw new Error('Unknown market card workspace');
-    if (owners.length !== 1) throw new Error('Ambiguous market card workspace');
-    const api = this.apiFor(owners[0]);
+    if (!owners) throw new Error('Unknown workspace');
+    if (owners.length !== 1) throw new Error('Ambiguous workspace');
+    if (expectedHostId !== undefined && expectedHostId !== (owners[0] ?? null)) {
+      throw new Error('Workspace host changed. Select the workspace again.');
+    }
+    return owners[0];
+  }
+
+  private async dispatchStrictWorkspace(method: string, args: unknown[], workspaceId: string): Promise<unknown> {
+    const options = (args.at(-1) ?? {}) as ReadRequestOptions;
+    const hostId = await this.strictWorkspaceOwner(workspaceId, options);
+    options.signal?.throwIfAborted();
+    const api = this.apiFor(hostId);
     return api[method]!(...args);
+  }
+
+  async prepareTaskSource(source: TaskSessionSource): Promise<(conflict: () => void, hasCachedConversation?: boolean) => () => void> {
+    const { sessionId, expectedHostId, workspaceId } = source;
+    const owner = await this.strictWorkspaceOwner(workspaceId, source);
+    const peers = [undefined, ...this.hosts.keys()].filter(hostId => hostId !== owner);
+    await Promise.all(peers.map(async hostId => {
+      const seen = new Set<string>();
+      let pageToken: string | undefined;
+      do {
+        const page = await this.deviceApi(hostId).listSessionIds({ query: sessionId, localOnly: true, archived: 'all', pageToken });
+        if (page.unavailableHosts?.length || (page.hasMore && !page.nextPageToken) || page.items.some(item => item.id === sessionId)) throw new Error('Cannot verify the source conversation');
+        pageToken = page.nextPageToken ?? undefined;
+        if (pageToken && seen.has(pageToken)) throw new Error('Session pagination did not advance');
+        if (pageToken) seen.add(pageToken);
+      } while (pageToken);
+    }));
+    await this.strictWorkspaceOwner(workspaceId, source);
+    if (peers.length !== this.hosts.size || peers.some(id => id !== undefined && !this.hosts.has(id))) throw new Error('Host discovery changed');
+    return (conflict, hasCachedConversation = false) => {
+      const current = this.sessionHost.get(sessionId);
+      if (this.conflictingSessionIds.has(sessionId) || ((current !== undefined || hasCachedConversation) && current !== expectedHostId)) {
+        throw new Error('The source conversation has conflicting hosts');
+      }
+      const binding = { source, conflict, blocked: false };
+      this.taskSource = binding;
+      this.setSessionHost(sessionId, expectedHostId);
+      return () => { if (this.taskSource === binding) this.taskSource = undefined; };
+    };
   }
 
   private async dispatchUnknownSession(method: string, route: 'session' | 'localSession', args: unknown[]): Promise<unknown> {
@@ -386,6 +484,8 @@ export class HostRouter implements HostRoutingControls {
     await this.whenReady();
     if (this.hosts.size === 0) return this.dispatchSession(method, route, args, undefined);
     const session = await this.lookUp(sessionId);
+    if (this.taskSource?.source.sessionId === sessionId &&
+      (this.taskSource.blocked || (session.hostId ?? null) !== this.taskSource.source.expectedHostId)) throw new Error('The source conversation has conflicting hosts');
     if (method === 'getSession') return session;
     return this.dispatchSession(method, route, args, session.hostId);
   }
@@ -406,12 +506,21 @@ export class HostRouter implements HostRoutingControls {
     return lookup;
   }
 
-  private async ownerOf(sessionId: string): Promise<string | undefined> {
-    const owner = this.sessionHost.get(sessionId);
-    if (owner !== undefined) return owner ?? undefined;
-    await this.whenReady();
-    if (this.hosts.size === 0) return undefined;
-    return this.lookUp(sessionId).then((session) => session.hostId);
+  private async sessionDestination(sessionId: string, sourceAtRequest = this.taskSource): Promise<() => KimiWebApi> {
+    const binding = sourceAtRequest?.source.sessionId === sessionId ? sourceAtRequest : undefined;
+    let owner = binding ? binding.source.expectedHostId : this.sessionHost.get(sessionId);
+    if (owner === undefined) {
+      await this.whenReady();
+      if (this.hosts.size) owner = (await this.lookUp(sessionId)).hostId ?? null;
+    }
+    return () => {
+      const current = this.taskSource;
+      if ((binding && binding !== current) || (current?.source.sessionId === sessionId &&
+        (current.blocked || current.source.expectedHostId !== (owner ?? null)))) {
+        throw new Error('The source conversation has conflicting hosts');
+      }
+      return this.deviceApi(owner ?? undefined);
+    };
   }
 
   private dispatchSession(method: string, route: 'session' | 'localSession', args: unknown[], hostId: string | undefined): unknown {
@@ -484,8 +593,30 @@ export class HostRouter implements HostRoutingControls {
     }
   }
 
+  private taskSourceHandlers(hostId: string | null, handlers: KimiEventHandlers): KimiEventHandlers {
+    const guard = <Args extends unknown[]>(callback?: (id: string, ...args: Args) => void) =>
+      (id: string, ...args: Args) => { if (!this.rejectTaskSourceHost(id, hostId)) callback?.(id, ...args); };
+    return {
+      ...handlers,
+      onEvent: (event, meta) => {
+        const id = event.type === 'sessionCreated' ? event.session.id : 'sessionId' in event ? event.sessionId : meta.sessionId;
+        if (!this.rejectTaskSourceHost(id, hostId)) handlers.onEvent(event, meta);
+      },
+      onConversation: guard(handlers.onConversation?.bind(handlers)),
+      onConversationFailed: guard(handlers.onConversationFailed?.bind(handlers)),
+      onTaskList: guard(handlers.onTaskList?.bind(handlers)),
+      onTask: guard(handlers.onTask?.bind(handlers)),
+      onAgentState: guard(handlers.onAgentState?.bind(handlers)),
+      onAgentUsage: guard(handlers.onAgentUsage?.bind(handlers)),
+      onAgentGoal: guard(handlers.onAgentGoal?.bind(handlers)),
+      onAgentTodos: guard(handlers.onAgentTodos?.bind(handlers)),
+      onTaskOutput: guard(handlers.onTaskOutput?.bind(handlers)),
+      onTaskOutputFailed: guard(handlers.onTaskOutputFailed?.bind(handlers)),
+    };
+  }
+
   private fanOut(handlers: KimiEventHandlers): KimiEventConnection {
-    const local = this.local.connectEvents({
+    const local = this.local.connectEvents(this.taskSourceHandlers(null, {
       ...handlers,
       onEvent: (event, meta) => {
         if (event.type === 'workspaceDeleted') this.forgetWorkspace(event.workspaceId, undefined);
@@ -494,7 +625,7 @@ export class HostRouter implements HostRoutingControls {
         }
         handlers.onEvent(event, meta);
       },
-    });
+    }));
     const remote = new Map<string, KimiEventConnection>();
     const subscriptions = new Map<string, Set<string>>();
     const taskWatches = new Map<string, { sessionId: string; agentId: string; taskId: string }>();
@@ -521,14 +652,14 @@ export class HostRouter implements HostRoutingControls {
       }
       for (const [id, host] of this.hosts) {
         if (host.record.status !== 'ready' || remote.has(id)) continue;
-        const connection = host.api.connectEvents(this.hostHandlers(id, handlers));
+        const connection = host.api.connectEvents(this.taskSourceHandlers(id, this.hostHandlers(id, handlers)));
         remote.set(id, connection);
         for (const [sessionId, agents] of subscriptions) {
-          if (this.sessionHost.get(sessionId) !== id) continue;
+          if (this.sessionHost.get(sessionId) !== id || (this.taskSource?.source.sessionId === sessionId && this.taskSource.blocked)) continue;
           for (const agentId of agents) connection.subscribeConversation(sessionId, agentId);
         }
         for (const watch of taskWatches.values()) {
-          if (this.sessionHost.get(watch.sessionId) === id) {
+          if (this.sessionHost.get(watch.sessionId) === id && !(this.taskSource?.source.sessionId === watch.sessionId && this.taskSource.blocked)) {
             connection.watchTaskOutput(watch.sessionId, watch.agentId, watch.taskId);
           }
         }
@@ -537,9 +668,16 @@ export class HostRouter implements HostRoutingControls {
     this.streamSyncs.add(sync);
     this.onSessionHostChanged.add(onOwnerChanged);
     sync();
-    const forSession = (sessionId: string): KimiEventConnection | undefined =>
-      connectionFor(this.sessionHost.get(sessionId));
-    const requireForSession = (sessionId: string): KimiEventConnection => forSession(sessionId) ?? local;
+    const forSession = (sessionId: string): KimiEventConnection | undefined => {
+      const binding = this.taskSource;
+      if (binding?.source.sessionId === sessionId) return binding.blocked ? undefined : connectionFor(binding.source.expectedHostId);
+      return connectionFor(this.sessionHost.get(sessionId));
+    };
+    const requireForSession = (sessionId: string): KimiEventConnection => {
+      const connection = forSession(sessionId);
+      if (!connection && this.taskSource?.source.sessionId === sessionId) throw new Error('Source conversation unavailable');
+      return connection ?? local;
+    };
     return {
       subscribeConversation: (sessionId, agentId) => {
         let agents = subscriptions.get(sessionId);
@@ -623,8 +761,10 @@ export class HostRouter implements HostRoutingControls {
     const connection = this.fanOut({
       ...handlers,
       onEvent: (event, meta) => {
-        if (event.type === 'hostsChanged') this.applyHostRecords(event.hosts);
-        else handlers.onEvent(event, meta);
+        if (event.type === 'hostsChanged') {
+          this.hostDiscovery = undefined;
+          this.applyHostRecords(event.hosts);
+        } else handlers.onEvent(event, meta);
       },
       onConnectionChange: (connected, hostId) => {
         if (connected) void this.refreshHosts().catch(() => undefined);
@@ -641,6 +781,12 @@ export class HostRouter implements HostRoutingControls {
   }
 
   protected async route_listWorkspaces(options?: ReadRequestOptions & { strict?: boolean }): Promise<AppWorkspace[]> {
+    const snapshot = await this.discoverWorkspaces(options);
+    if (options?.strict && !snapshot.complete) throw new Error('Workspace discovery is incomplete');
+    return snapshot.items;
+  }
+
+  private discoverWorkspaces(options?: ReadRequestOptions): Promise<WorkspaceInventory> {
     options?.signal?.throwIfAborted();
     const epoch = this.workspaceEpoch;
     const hosts = [...this.hosts];
@@ -649,7 +795,7 @@ export class HostRouter implements HostRoutingControls {
       AbortSignal.timeout(WORKSPACE_INVENTORY_TIMEOUT_MS),
       ...options?.signal ? [options.signal] : [],
     ]);
-    const inventory: Promise<AppWorkspace[]> = Promise.allSettled([
+    const inventory: Promise<WorkspaceInventory> = Promise.allSettled([
       this.local.listWorkspaces(readOptions),
       ...hosts.map(([, host]) => waitForDiscovery(
         host.api.listWorkspaces({ ...readOptions, signal: remoteSignal }), remoteSignal,
@@ -661,13 +807,12 @@ export class HostRouter implements HostRoutingControls {
           return await waitForDiscovery(this.workspaceInventory!, options?.signal);
         } catch {
           options?.signal?.throwIfAborted();
-          return this.route_listWorkspaces(options);
+          return this.discoverWorkspaces(options);
         }
       }
-      if (epoch !== this.workspaceEpoch) return this.route_listWorkspaces(options);
+      if (epoch !== this.workspaceEpoch) return this.discoverWorkspaces(options);
       if (local!.status === 'rejected') {
-        if (options?.strict) throw local!.reason;
-        return [];
+        return { items: [], complete: false, epoch: this.workspaceEpoch };
       }
       const workspaces = local!.value;
       const result = this.replaceWorkspaces(undefined, workspaces.filter((workspace) => workspace.hostId === undefined));
@@ -687,7 +832,8 @@ export class HostRouter implements HostRoutingControls {
           result.push(this.rememberWorkspace(workspace.hostId, workspace));
         }
       }
-      return result;
+      return { items: result, epoch: this.workspaceEpoch, complete: remote.every(response => response.status === 'fulfilled')
+        && workspaces.every(workspace => workspace.hostId === undefined || this.hosts.has(workspace.hostId)) };
     });
     this.workspaceInventory = inventory;
     return inventory;
@@ -730,18 +876,21 @@ export class HostRouter implements HostRoutingControls {
   }
 
   protected async route_createFeedback(input: Parameters<KimiWebApi['createFeedback']>[0]): ReturnType<KimiWebApi['createFeedback']> {
-    const api = input.kind === 'turn' ? this.deviceApi(await this.ownerOf(input.session_id)) : this.local;
-    return api.createFeedback(input);
+    if (input.kind !== 'turn') return this.local.createFeedback(input);
+    const destination = await this.sessionDestination(input.session_id);
+    return destination().createFeedback(input);
   }
 
   protected async route_updateFeedback(...[feedbackId, input, sessionId]: Parameters<KimiWebApi['updateFeedback']>): ReturnType<KimiWebApi['updateFeedback']> {
-    const api = sessionId === undefined ? this.local : this.deviceApi(await this.ownerOf(sessionId));
-    return api.updateFeedback(feedbackId, input);
+    if (sessionId === undefined) return this.local.updateFeedback(feedbackId, input);
+    const destination = await this.sessionDestination(sessionId);
+    return destination().updateFeedback(feedbackId, input);
   }
 
   protected async route_uploadFeedbackSession(...[feedbackId, sessionId, signal, globalFeedback]: Parameters<KimiWebApi['uploadFeedbackSession']>): ReturnType<KimiWebApi['uploadFeedbackSession']> {
     if (globalFeedback !== undefined) return this.local.uploadFeedbackSession(feedbackId, sessionId, signal, globalFeedback);
-    return this.deviceApi(await this.ownerOf(sessionId)).uploadFeedbackSession(feedbackId, sessionId, signal);
+    const destination = await this.sessionDestination(sessionId);
+    return destination().uploadFeedbackSession(feedbackId, sessionId, signal);
   }
 
   protected async route_uploadFile({ hostId, ...rest }: Parameters<KimiWebApi['uploadFile']>[0]): ReturnType<KimiWebApi['uploadFile']> {
@@ -775,7 +924,12 @@ export class HostRouter implements HostRoutingControls {
     return page;
   }
 
-  protected async route_listSessions(input?: Parameters<KimiWebApi['listSessions']>[0]): ReturnType<KimiWebApi['listSessions']> {
+  protected async route_listSessions(input?: Parameters<KimiWebApi['listSessions']>[0], options?: ReadRequestOptions): ReturnType<KimiWebApi['listSessions']> {
+    if (options?.expectedHostId !== undefined && input?.workspaceId !== undefined) {
+      const owner = await this.strictWorkspaceOwner(input.workspaceId, options);
+      const page = await this.deviceApi(owner).listSessions({ ...input, localOnly: true }, options);
+      return { ...page, items: page.items.map(item => ({ ...item, hostId: owner })) };
+    }
     const hostId = input?.workspaceId === undefined ? undefined : this.workspaceOwner(input.workspaceId);
     const page = await this.deviceApi(hostId).listSessions(input);
     return { ...page, items: this.rememberSessions(hostId, page.items) };
@@ -785,14 +939,16 @@ export class HostRouter implements HostRoutingControls {
     method: 'archiveSessions' | 'restoreSessions',
     ids: string[],
   ): Promise<BatchSessionResponse> {
-    const owners = await Promise.all(ids.map((id) => this.ownerOf(id)));
-    const grouped = new Map<string | undefined, string[]>();
+    const sourceAtRequest = this.taskSource;
+    await this.whenReady();
+    const owners = await Promise.all(ids.map((id) => this.sessionDestination(id, sourceAtRequest)));
+    const grouped = new Map<KimiWebApi, string[]>();
     ids.forEach((id, index) => {
-      const hostId = owners[index];
-      grouped.set(hostId, [...(grouped.get(hostId) ?? []), id]);
+      const destination = owners[index]!();
+      grouped.set(destination, [...(grouped.get(destination) ?? []), id]);
     });
     const responses = await Promise.all(
-      [...grouped].map(([hostId, group]) => this.deviceApi(hostId)[method](group)),
+      [...grouped].map(([destination, group]) => destination[method](group)),
     );
     return { ...responses[0]!, results: responses.flatMap((response) => response.results) };
   }

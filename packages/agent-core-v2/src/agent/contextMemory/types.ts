@@ -84,6 +84,8 @@ export interface TaskOrigin {
 
 export interface CronJobOrigin {
   readonly kind: 'cron_job';
+  readonly executionId?: string;
+  readonly trigger?: 'scheduled' | 'manual';
   readonly jobId: string;
   readonly cron: string;
   readonly recurring: boolean;

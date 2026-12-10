@@ -2,20 +2,25 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createTestHome, deferred, type TestHome } from '@moonshot-ai/testkit/fixtures';
-import { call, held, reply, say } from '@moonshot-ai/testkit/model';
+import { call, held, httpError, reply, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base, vi } from 'vitest';
 
 import { encodeWorkDirKey } from '#/_base/utils/workdir-slug';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { FileMarketCardStore } from '#/app/marketCards/fileMarketCardStore';
-import type { MarketSecurityBinding } from '#/app/marketCards/marketCard';
+import type { CreateMarketCardInput, MarketSecurityBinding } from '#/app/marketCards/marketCard';
 import { IMarketCardService, IMarketDataSource, type MarketDataSource } from '#/app/marketCards/marketCardService';
 import { IProjectService } from '#/app/project/project';
+import { CronExecutionFinished } from '#/features/cron/cronExecutionOps';
+import { IAgentCronService } from '#/features/cron/cronService';
+import { PermissionApprovalRequested, PermissionApprovalResolved } from '#/agent/toolApproval/toolApprovalService';
+import { IEventBus } from '#/app/event/eventBus';
+import { IWireService } from '#/wire/wire';
 import { IHostClock } from '#/os/interface/hostClock';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
-import { appServices, homeDirServices, MOCK_PROVIDER, sessionService, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { appServices, createTestAgent, homeDirServices, InMemoryWireRecordPersistence, MOCK_PROVIDER, sessionService, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
 const input = {
   security_code: 'EX',
@@ -87,6 +92,33 @@ const test = base.extend<TestkitAgentFixtures & { home: TestHome }>({
 const toolName = 'CreateMarketCard';
 const toolCallId = 'call_market_card';
 const prompt = { input: [{ type: 'text' as const, text: 'Save my market card.' }] };
+
+async function createPersistedCard(service: IMarketCardService, workspaceId: string, input: CreateMarketCardInput) {
+  const completed = deferred();
+  const withLock = FileMarketCardStore.prototype.withLock;
+  const persistence = vi.spyOn(FileMarketCardStore.prototype, 'withLock').mockImplementation(async function (this: FileMarketCardStore, scope, cardId, operation) {
+    let terminal = false;
+    try {
+      const result = await withLock.call(this, scope, cardId, async tx => {
+        const value = await operation(tx);
+        const attempt = tx.view.lastAttempt;
+        terminal = scope === workspaceId && attempt?.idempotencyKey === input.idempotencyKey && attempt.state !== 'running';
+        return value;
+      });
+      if (terminal) completed.resolve();
+      return result;
+    } catch (error) {
+      if (scope === workspaceId) completed.reject(error instanceof Error ? error : new Error('Market card persistence failed', { cause: error }));
+      throw error;
+    }
+  });
+  try {
+    const [saved] = await Promise.all([service.create(workspaceId, input), completed.promise]);
+    return saved;
+  } finally {
+    persistence.mockRestore();
+  }
+}
 
 test('does not save a card when its conversation is cancelled during security resolution', async ({ agent, model, home }) => {
   const service = agent.get(IMarketCardService);
@@ -263,15 +295,13 @@ for (const scenario of ['rejected', 'plan', 'injected workspace', 'unknown card'
   test(`does not publish a refresh artifact for ${scenario}`, async ({ agent, model }) => {
     const workspaceId = agent.get(ISessionContext).workspaceId;
     const service = agent.get(IMarketCardService);
-    const saved = await service.create(workspaceId, {
+    const saved = await createPersistedCard(service, workspaceId, {
       securityCode: input.security_code,
       requestedDate: input.requested_date,
       adjustment: input.adjustment,
       idempotencyKey: 'before-invalid-refresh',
     });
-    await vi.waitFor(async () => {
-      expect((await service.get(workspaceId, saved.card.cardId)).lastSuccess?.runId).toBe(saved.runId);
-    });
+    expect((await service.get(workspaceId, saved.card.cardId)).lastSuccess?.runId).toBe(saved.runId);
     await agent.rpc.setPermission({ mode: scenario === 'rejected' ? 'manual' : 'yolo' });
     if (scenario === 'plan') await agent.rpc.enterPlan({});
     const args = {
@@ -402,3 +432,187 @@ for (const { scenario, args, expected, plan, reject } of [
     await expect(stat(join(home.workspace, '.kimi', 'market-cards'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 }
+
+test.for(['empty', 'success'] as const)('tracks a manual refresh through approval to the exact %s run', async (outcome, { agent, model }) => {
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
+  const workspaceId = agent.get(ISessionContext).workspaceId;
+  const market = agent.get(IMarketCardService);
+  const saved = await market.create(workspaceId, {
+    securityCode: input.security_code, requestedDate: input.requested_date, adjustment: input.adjustment,
+    idempotencyKey: 'initial-close',
+  });
+  await vi.waitUntil(async () => (await market.get(workspaceId, saved.card.cardId)).lastSuccess?.runId === saved.runId);
+  const release = deferred();
+  const query = source.query;
+  const read = vi.spyOn(source, 'query').mockImplementationOnce(async (...args) => {
+    await release.promise;
+    if (outcome === 'success') return query(...args);
+    return { candidates: [], rawCsv: Buffer.alloc(0), responseText: 'EMPTY_DATA', queryParameters: {} };
+  });
+  try {
+    const cron = agent.get(IAgentCronService);
+    const task = cron.addTask({ cron: '0 0 * * *', prompt: 'Refresh the card.', recurring: true });
+    await agent.rpc.setPermission({ mode: 'manual' });
+    model.script(call('RefreshMarketCard', { card_id: saved.card.cardId }), say('Success.'));
+    const requested = deferred<PermissionApprovalRequested>();
+    const watcher = agent.get(IEventBus).subscribe(PermissionApprovalRequested, (event) => requested.resolve(event));
+    const run = await cron.requestRun(task.id, { idempotencyKey: 'refresh' });
+    const current = () => cron.getExecutionState().executions.get(run.executionId);
+    const approval = await agent.takeApprovalRequest();
+    await vi.waitFor(() => expect(current()?.state).toBe('waiting_approval'));
+    const request = await requested.promise;
+    watcher.dispose();
+    const resolution = {
+      id: request.id, sessionId: request.sessionId, agentId: request.agentId,
+      turnId: request.turnId, toolCallId: request.toolCallId, toolName: request.toolName,
+      action: request.action, toolInput: request.toolInput, display: request.display, decision: 'rejected' as const,
+    };
+    const bus = agent.get(IEventBus);
+    expect(() => bus.publish(new PermissionApprovalResolved({ ...resolution, agentId: 'other' }))).toThrow('has no active lifecycle context');
+    for (const other of [{ sessionId: 'other' }, { turnId: request.turnId + 1 }, { toolCallId: 'other' }, { id: 'other' }]) {
+      bus.publish(new PermissionApprovalResolved({ ...resolution, ...other }));
+    }
+    await cron.tick();
+    expect(current()?.state).toBe('waiting_approval');
+    approval.respond({ decision: 'approved', selectedLabel: 'approve' });
+    await agent.untilTurnEnd();
+    await vi.waitFor(() => expect(current()?.state).toBe('waiting_result'));
+    const accepted = (await market.get(workspaceId, saved.card.cardId)).lastAttempt!;
+    expect(accepted.runId).not.toBe(saved.runId);
+    expect(current()?.resultRefs).toContainEqual({ kind: 'market', workspaceId, cardId: saved.card.cardId, runId: accepted.runId });
+    const journal = agent.get(IWireService).readRestoreChains().journal;
+    release.resolve();
+    await vi.waitFor(() => expect(current()).toMatchObject(outcome === 'empty'
+      ? { state: 'failed', failureKind: 'other', error: 'EMPTY_DATA' }
+      : { state: 'finished' }), { timeout: 4000 });
+    expect((await market.get(workspaceId, saved.card.cardId)).lastSuccess?.runId).toBe(outcome === 'empty' ? saved.runId : accepted.runId);
+    expect(current()?.resultRefs.filter((ref) => ref.kind === 'market')).toHaveLength(1);
+    const restored = createTestAgent(
+      { persistence: new InMemoryWireRecordPersistence(outcome === 'empty' ? journal : journal.filter((record) =>
+        record.type !== 'cron.execution_observed' || record['state'] === 'waiting_approval')) },
+      sessionService(ISessionContext, agent.get(ISessionContext)),
+      appServices((reg) => reg.defineInstance(IMarketCardService, market)),
+    );
+    try {
+      vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '0');
+      await restored.restorePersisted();
+      const recovered = restored.get(IAgentCronService).getExecutionState().executions.get(run.executionId);
+      expect(recovered?.state).toBe(current()?.state);
+      expect(recovered?.resultRefs).toContainEqual({ kind: 'market', workspaceId, cardId: saved.card.cardId, runId: accepted.runId });
+    } finally {
+      await restored.dispose();
+    }
+  } finally {
+    release.resolve();
+    read.mockRestore();
+  }
+});
+
+test('records a rejected scheduled approval without trusting the subsequent model answer', async ({ agent, model }) => {
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
+  await agent.rpc.setPermission({ mode: 'manual' });
+  const cron = agent.get(IAgentCronService);
+  const task = cron.addTask({ cron: '0 0 * * *', prompt: 'Save the market card.' });
+  model.script(call('CreateMarketCard', input), say('Saved.'));
+  const run = await cron.requestRun(task.id, { idempotencyKey: 'create' });
+  await agent.untilApproval(false);
+  await agent.untilTurnEnd();
+  await vi.waitFor(() => expect(cron.getExecutionState().executions.get(run.executionId)).toMatchObject({
+    state: 'failed', failureKind: 'permission',
+  }));
+  const journal = agent.get(IWireService).readRestoreChains().journal.filter((record) =>
+    record.type !== 'cron.execution_finished' && (record.type !== 'cron.execution_observed' || record['state'] === 'waiting_approval'));
+  for (const invalid of ['none', 'request', 'tool']) {
+    const records = journal.map((record) => {
+      if (invalid === 'request' && record.type === 'interaction.resolved') return { ...record, id: 'different-request' };
+      if (invalid === 'tool' && record.type === 'permission.record_approval_result') return { ...record, toolCallId: 'different-tool' };
+      return record;
+    });
+    const restored = createTestAgent({ persistence: new InMemoryWireRecordPersistence(records) }, sessionService(ISessionContext, agent.get(ISessionContext)));
+    try {
+      await restored.restorePersisted();
+      expect(restored.get(IAgentCronService).getExecutionState().executions.get(run.executionId)).toMatchObject(
+        invalid === 'none' ? { state: 'failed', failureKind: 'permission' } : { state: 'needs_review' },
+      );
+    } finally {
+      await restored.dispose();
+    }
+  }
+  expect(await agent.get(IMarketCardService).list(agent.get(ISessionContext).workspaceId)).toHaveLength(0);
+});
+
+test('keeps two same-price refreshes bound to their actual manual and scheduled executions', async ({ agent, model, home }) => {
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
+  const clock = join(home.home, 'cron-clock');
+  const start = Date.UTC(2030, 0, 1, 0, 0, 15);
+  await writeFile(clock, String(start));
+  agent.kimiConfig = { ...agent.kimiConfig, cron: { clock: 'file:' + clock, manualTick: true, noJitter: true } };
+  await agent.rpc.setPermission({ mode: 'yolo' });
+  const workspaceId = agent.get(ISessionContext).workspaceId;
+  const market = agent.get(IMarketCardService);
+  const saved = await market.create(workspaceId, {
+    securityCode: input.security_code, requestedDate: input.requested_date, adjustment: input.adjustment, idempotencyKey: 'seed',
+  });
+  const cardId = saved.card.cardId;
+  await vi.waitUntil(async () => (await market.get(workspaceId, cardId)).lastSuccess?.runId === saved.runId);
+  const cron = agent.get(IAgentCronService);
+  const task = cron.addTask({ cron: '* * * * *', prompt: 'Refresh the saved card.', recurring: true });
+  const due = cron.getNextFireForTask(task.id)!;
+  model.script(call('RefreshMarketCard', { card_id: cardId }, { id: 'manual-refresh' }), say('Manual complete.'),
+    call('RefreshMarketCard', { card_id: cardId }, { id: 'scheduled-refresh' }), say('Scheduled complete.'));
+  const manualDone = deferred();
+  const firstTerminal = agent.dispatcher.onDidDispatch(CronExecutionFinished, () => manualDone.resolve());
+  const manual = await cron.requestRun(task.id, { idempotencyKey: 'manual' });
+  await manualDone.promise;
+  firstTerminal.dispose();
+  expect(cron.getExecutionState().executions.get(manual.executionId)).toMatchObject({ state: 'finished' });
+  const first = (await market.get(workspaceId, cardId)).lastSuccess!;
+  const scheduledDone = deferred();
+  const nextTerminal = agent.dispatcher.onDidDispatch(CronExecutionFinished, () => scheduledDone.resolve());
+  await writeFile(clock, String(due));
+  await cron.tick();
+  await scheduledDone.promise;
+  nextTerminal.dispose();
+  const second = (await market.get(workspaceId, cardId)).lastSuccess!;
+  expect(first.quote.close).toBe('128.40');
+  expect(second.quote).toEqual(first.quote);
+  expect(new Set([saved.runId, first.runId, second.runId]).size).toBe(3);
+  const runs = [...cron.getExecutionState().executions.values()];
+  expect(runs).toHaveLength(2);
+  expect(runs[0]).toMatchObject({ executionId: manual.executionId, trigger: 'manual', requestedAt: start });
+  expect(runs[1]).toMatchObject({ state: 'finished', trigger: 'scheduled', requestedAt: due, scheduledAt: due });
+  expect(runs[1]!.executionId).not.toBe(manual.executionId);
+  expect(due).toBeGreaterThan(start);
+  for (const [index, { runId, refreshedAt }] of [first, second].entries()) {
+    expect(runs[index]!.resultRefs.filter(ref => ref.kind === 'market')).toEqual([{ kind: 'market', workspaceId, cardId, runId }]);
+    expect(await market.getRun(workspaceId, cardId, runId)).toMatchObject({ runId, state: 'success', finishedAt: refreshedAt });
+    expect(Buffer.from((await market.readArtifact(workspaceId, cardId, runId, 'table')).bytes).toString()).toContain('128.40');
+  }
+});
+
+test.for(['permission', 'quota'] as const)('retains the previous market quote and CSV when a refresh task fails for %s', async (failure, { agent, model }) => {
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
+  const workspaceId = agent.get(ISessionContext).workspaceId;
+  const market = agent.get(IMarketCardService);
+  const saved = await createPersistedCard(market, workspaceId, {
+    securityCode: input.security_code, requestedDate: input.requested_date, adjustment: input.adjustment, idempotencyKey: 'seed',
+  });
+  const cardId = saved.card.cardId;
+  expect((await market.get(workspaceId, cardId)).lastSuccess?.runId).toBe(saved.runId);
+  const prior = (await market.get(workspaceId, cardId)).lastSuccess;
+  const original = await market.getRun(workspaceId, cardId, saved.runId);
+  const csv = await market.readArtifact(workspaceId, cardId, saved.runId, 'table');
+  expect(Buffer.from(csv.bytes).toString()).toContain('128.40');
+  await agent.rpc.setPermission({ mode: 'manual' });
+  const cron = agent.get(IAgentCronService);
+  const task = cron.addTask({ cron: '0 0 * * *', prompt: 'Refresh saved market card ' + cardId });
+  if (failure === 'permission') model.script(call('RefreshMarketCard', { card_id: cardId }), say('Done.'));
+  else model.script(httpError(429, { code: 'insufficient_quota', message: 'Example quota exhausted.' }));
+  const accepted = await cron.requestRun(task.id, { idempotencyKey: 'refresh' });
+  if (failure === 'permission') await agent.untilApproval(false);
+  await vi.waitFor(() => expect(cron.getExecutionState().executions.get(accepted.executionId)).toMatchObject({ state: 'failed', failureKind: failure }));
+  expect(model.requests('main')[0]?.texts('user')).toContainEqual(expect.stringContaining(cardId));
+  expect((await market.get(workspaceId, cardId)).lastSuccess).toEqual(prior);
+  expect(await market.getRun(workspaceId, cardId, saved.runId)).toEqual(original);
+  expect(await market.readArtifact(workspaceId, cardId, saved.runId, 'table')).toEqual(csv);
+});

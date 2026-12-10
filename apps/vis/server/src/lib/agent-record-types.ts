@@ -97,6 +97,7 @@ import type { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/env
 import type { SwarmModeEnter, SwarmModeExit } from '@moonshot-ai/agent-core-v2/features/swarm/swarmOps';
 import type { TowerModeEnter, TowerModeExit } from '@moonshot-ai/agent-core-v2/features/tower/towerOps';
 import type { ToolsUpdateStore } from '@moonshot-ai/agent-core-v2/features/todo/todoOps';
+import type { CronExecutionQueued, CronExecutionHandingOff, CronExecutionObserved, CronExecutionFinished } from '@moonshot-ai/agent-core-v2/features/cron/cronExecutionOps';
 
 interface TaskWaitDelivered {
   readonly agentId: string;
@@ -158,6 +159,10 @@ export type AgentRecord =
   | WireRecordOf<'cron.add', CronAddPayload>
   | WireRecordOf<'cron.cursor', CronCursorPayload>
   | WireRecordOf<'cron.delete', CronDeletePayload>
+  | WireRecordOf<'cron.execution_queued', ConstructorParameters<typeof CronExecutionQueued>[0]>
+  | WireRecordOf<'cron.execution_handing_off', ConstructorParameters<typeof CronExecutionHandingOff>[0]>
+  | WireRecordOf<'cron.execution_observed', ConstructorParameters<typeof CronExecutionObserved>[0]>
+  | WireRecordOf<'cron.execution_finished', ConstructorParameters<typeof CronExecutionFinished>[0]>
   | WireRecordOf<'file_history.checkpoint', FileHistoryCheckpointed>
   | WireRecordOf<'file_history.tracked', FileHistoryTracked>
   | WireRecordOf<'forked', Forked>

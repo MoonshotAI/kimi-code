@@ -16,6 +16,7 @@
 | `pasted-image-reaches-the-model` | TUI 里用 Ctrl+V 从剪贴板粘贴图片，模型声明能看图时图片进了请求；重启后再发一条，历史里的这张图还在 | #6012 | 契约：请求里的图片部分。造景：假模型声明 `image_in`；剪贴板是驱动放在 `PATH` 里的替身命令；Windows 上 TUI 只读原生剪贴板，不跑 |
 | `file-tool-cards-survive-restart` | 重启后读、改文件的卡片还在，并且仍指向原来的文件 | 修 bug #5510（ACP 回放时文件工具指向错了） | 契约 |
 | `previews-csv-files-without-experimental-settings` | 未配置实验开关时，从回复打开 CSV，带逗号、换行和引号的单元格正确展示；两份文件分别保留标签，再次打开复用原标签；预览不改原件 | #2，文档预览转正 | 契约。仅 Desktop 和 Web 提供内置预览。造景：CSV 数据和回复随意 |
+| `opens-workspace-task-center` | 对话创建定时任务后，从中心找到指令和来源，回到原会话保存指令 | #3，工作区任务中心 | Desktop 和 Web |
 | `opens-workspace-dashboard` | 对话后从侧栏打开本工作区空看板，工作区没有新增行情文件 | #2 | 仅 Desktop 和 Web |
 | `trusted-folder-read-edit-check-and-follow-up` | 关键旅程 J2 的金路径：信任一个新文件夹后，项目说明进了请求；读一个文件，看过改动再批准编辑，再批准跑项目里的检查脚本，读到的内容、编辑结果和命令输出都进了后面的请求，磁盘上的文件改对了；接着问一句，模型带着前面这些回答 | 随 #6154 加入；关键旅程 J2（逃逸复盘：#4994 TUI 跑完前台命令后加载指示一直不消失） | 契约：批准前文件不动，批准后的改动和命令输出进请求。ACP 排除：编辑器不问信任，由 `read-and-edit` 走同样的读改 |
 

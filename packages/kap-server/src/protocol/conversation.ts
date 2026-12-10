@@ -104,6 +104,8 @@ export const userMessageOriginSchema = z.discriminatedUnion('kind', [
     job_id: z.string(),
     schedule: z.string(),
     recurring: z.boolean(),
+    execution_id: z.string().optional(),
+    trigger: z.enum(['scheduled', 'manual']).optional(),
     coalesced_count: z.number().int().nonnegative(),
     stale: z.boolean(),
   }),

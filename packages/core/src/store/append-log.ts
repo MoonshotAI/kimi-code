@@ -33,6 +33,7 @@ export interface AppendLogTruncation {
 }
 
 export interface AppendLogReadOptions {
+  readonly persistedOnly?: boolean;
   readonly onTruncate?: (truncation: AppendLogTruncation) => void;
 }
 
@@ -196,6 +197,10 @@ export class AppendLogStore {
   }
 
   async *read<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R> {
+    if (options?.persistedOnly) {
+      yield* this.readPersisted<R>(scope, key, options);
+      return;
+    }
     await this.flushLog(scope, key);
     const state = this.state(scope, key);
     const lengthAtStart = this.diskLength(scope, key);
@@ -203,52 +208,7 @@ export class AppendLogStore {
     const cutoverEpochAtStart = state.cutoverEpoch;
     const readEpoch = ++state.readEpoch;
     try {
-      const onTruncate = options?.onTruncate;
-      const textDecoder = new TextDecoder();
-      let carry: Uint8Array[] = [];
-      let lineNumber = 0;
-      for await (const chunk of this.storage.readStream(scope, key)) {
-        let start = 0;
-        for (
-          let newlineIndex = chunk.indexOf(LF, start);
-          newlineIndex !== -1;
-          newlineIndex = chunk.indexOf(LF, start)
-        ) {
-          const tail = chunk.subarray(start, newlineIndex + 1);
-          let bytes = tail;
-          if (carry.length > 0) {
-            carry.push(tail);
-            bytes = concatBytes(carry);
-            carry = [];
-          }
-          const raw = textDecoder.decode(bytes, { stream: true }).slice(0, -1);
-          start = newlineIndex + 1;
-          lineNumber++;
-          let record: R | undefined;
-          try {
-            record = this.parseLine<R>(raw, scope, key, lineNumber, false);
-          } catch (error) {
-            if (onTruncate === undefined) throw error;
-            onTruncate({ lineNumber, reason: 'corrupted', cause: error });
-            return;
-          }
-          if (record !== undefined) yield record;
-        }
-        if (start < chunk.byteLength) carry.push(chunk.subarray(start));
-      }
-      if (carry.length > 0) {
-        const pending = textDecoder.decode(concatBytes(carry));
-        if (pending.length > 0) {
-          lineNumber++;
-          const record = this.parseLine<R>(pending, scope, key, lineNumber, true);
-          if (record !== undefined) {
-            yield record;
-          } else if (onTruncate !== undefined) {
-            const line = pending.endsWith('\r') ? pending.slice(0, -1) : pending;
-            if (line.length > 0) onTruncate({ lineNumber, reason: 'truncated' });
-          }
-        }
-      }
+      yield* this.readPersisted<R>(scope, key, options);
     } finally {
       const disk = this.diskLength(scope, key);
       if (
@@ -257,6 +217,55 @@ export class AppendLogStore {
         readEpoch === state.readEpoch
       ) {
         state.knownLength = (lengthAtStart ?? 0) + (state.appendedBytes - appendedAtStart);
+      }
+    }
+  }
+
+  private async *readPersisted<R>(scope: string, key: string, options?: AppendLogReadOptions): AsyncIterable<R> {
+    const onTruncate = options?.onTruncate;
+    const textDecoder = new TextDecoder();
+    let carry: Uint8Array[] = [];
+    let lineNumber = 0;
+    for await (const chunk of this.storage.readStream(scope, key)) {
+      let start = 0;
+      for (
+        let newlineIndex = chunk.indexOf(LF, start);
+        newlineIndex !== -1;
+        newlineIndex = chunk.indexOf(LF, start)
+      ) {
+        const tail = chunk.subarray(start, newlineIndex + 1);
+        let bytes = tail;
+        if (carry.length > 0) {
+          carry.push(tail);
+          bytes = concatBytes(carry);
+          carry = [];
+        }
+        const raw = textDecoder.decode(bytes, { stream: true }).slice(0, -1);
+        start = newlineIndex + 1;
+        lineNumber++;
+        let record: R | undefined;
+        try {
+          record = this.parseLine<R>(raw, scope, key, lineNumber, false);
+        } catch (error) {
+          if (onTruncate === undefined) throw error;
+          onTruncate({ lineNumber, reason: 'corrupted', cause: error });
+          return;
+        }
+        if (record !== undefined) yield record;
+      }
+      if (start < chunk.byteLength) carry.push(chunk.subarray(start));
+    }
+    if (carry.length > 0) {
+      const pending = textDecoder.decode(concatBytes(carry));
+      if (pending.length > 0) {
+        lineNumber++;
+        const record = this.parseLine<R>(pending, scope, key, lineNumber, true);
+        if (record !== undefined) {
+          yield record;
+        } else if (onTruncate !== undefined) {
+          const line = pending.endsWith('\r') ? pending.slice(0, -1) : pending;
+          if (line.length > 0) onTruncate({ lineNumber, reason: 'truncated' });
+        }
       }
     }
   }

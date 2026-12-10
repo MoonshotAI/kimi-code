@@ -56,6 +56,25 @@ export interface ConversationPool {
   whenLoaded(entry: ConversationEntry): Promise<void>;
 }
 
+export async function findTaskConversationTurn(
+  pool: ConversationPool,
+  entry: ConversationEntry,
+  target: { turnNumber?: number; toolId?: string },
+  current: () => boolean,
+): Promise<string | undefined> {
+  await pool.whenLoaded(entry);
+  while (current() && pool.getEntry(entry.sessionId, entry.agentId) === entry && !entry.loadError) {
+    const turn = entry.view.turns.find(candidate => target.toolId
+      ? candidate.items.some(item => item.type === 'tool_call' && item.item_id === target.toolId)
+      : target.turnNumber !== undefined && candidate.turn_number === target.turnNumber);
+    if (turn) return turn.turn_id;
+    if (!entry.view.hasMore || entry.loadOlderError) return;
+    const before = entry.view.turns[0]?.ordinal;
+    await pool.loadOlder(entry);
+    if (entry.view.turns[0]?.ordinal === before) return;
+  }
+}
+
 export function createConversationPool(deps: {
   api: () => KimiWebApi;
   connection: () => KimiEventConnection | null;
@@ -205,7 +224,16 @@ export function createConversationPool(deps: {
     else listener.onTurnEnded?.(entry, turn);
   }
 
-  async function loadOlder(entry: ConversationEntry): Promise<void> {
+  const olderPages = new WeakMap<ConversationEntry, Promise<void>>();
+  function loadOlder(entry: ConversationEntry): Promise<void> {
+    const pending = olderPages.get(entry);
+    if (pending) return pending;
+    const page = readOlder(entry).finally(() => olderPages.delete(entry));
+    olderPages.set(entry, page);
+    return page;
+  }
+
+  async function readOlder(entry: ConversationEntry): Promise<void> {
     if (entry.loadingOlder || !entry.view.hasMore) return;
     const beforeOrdinal = entry.view.turns[0]?.ordinal;
     const latestPages = entry.latestPages;

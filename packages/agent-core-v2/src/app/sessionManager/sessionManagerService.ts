@@ -375,7 +375,10 @@ export class SessionManager implements ISessionManager {
     const agents = handle.accessor.get(IAgentLifecycleService);
     const hasCron = agents
       .list()
-      .some((agent) => (agents.handleOf(agent.agentId)?.accessor.get(IAgentCronService).list().length ?? 0) > 0);
+      .some((agent) => {
+        const cron = agents.handleOf(agent.agentId)?.accessor.get(IAgentCronService);
+        return cron && (cron.list().length > 0 || [...cron.getExecutionState().executions.values()].some((entry) => entry.finishedAt === undefined && entry.state !== 'cancelled'));
+      });
     if (hasCron) return true;
     const activity = handle.accessor.get(ISessionActivityView).state();
     return activity.busy || activity.pendingInteraction !== 'none';

@@ -34,6 +34,36 @@ export function sessionLink(sessionId: string): string {
   return `${SESSION_LINK_PREFIX}${encodeURIComponent(sessionId)}`;
 }
 
+export type TaskCenterTarget = { workspaceId: string; expectedHostId?: string | null } & (
+  | { sessionId?: never; taskId?: never; executionId?: never }
+  | { sessionId: string; taskId: string; executionId?: string }
+);
+
+export function taskCenterUrl(target: TaskCenterTarget): string {
+  const host = target.expectedHostId === undefined ? '' : target.expectedHostId === null ? '/local' : '/hosts/' + encodeURIComponent(target.expectedHostId);
+  const base = '/workspaces/' + encodeURIComponent(target.workspaceId) + host + '/tasks';
+  if (!target.sessionId) return base;
+  const task = base + '/' + encodeURIComponent(target.sessionId) + '/' + encodeURIComponent(target.taskId);
+  return target.executionId ? task + '/' + encodeURIComponent(target.executionId) : task;
+}
+
+export function readTaskCenterTargetFromLocation(loc: Pick<Location, 'pathname'>): TaskCenterTarget | null | undefined {
+  const match = /^\/workspaces\/([^/]*)(?:(\/local)|\/hosts\/([^/]+))?\/tasks(?:\/(.*))?$/.exec(loc.pathname);
+  if (!match) return undefined;
+  try {
+    const workspaceId = decodeURIComponent(match[1]!);
+    if (!workspaceId) return null;
+    const source = match[2] ? { workspaceId, expectedHostId: null } : match[3] ? { workspaceId, expectedHostId: decodeURIComponent(match[3]) } : { workspaceId };
+    if (match[4] === undefined) return source;
+    const parts = match[4].split('/').map(decodeURIComponent);
+    const [sessionId, taskId, executionId] = parts;
+    if (!sessionId || !taskId || executionId === '' || parts.length > 3) return null;
+    return executionId ? { ...source, sessionId, taskId, executionId } : { ...source, sessionId, taskId };
+  } catch {
+    return null;
+  }
+}
+
 const DASHBOARD_PATH = '/dashboard';
 
 export type DashboardTarget =

@@ -151,6 +151,29 @@ export interface DeleteRouteHost {
   delete: RouteMethod<{ id: string; params: unknown }>;
 }
 
+export function registerRouteGroup(
+  app: GetRouteHost & PostRouteHost,
+  routes: readonly RouteDefinition<never, never, never>[],
+  policy: {
+    beforeHandle?: () => void;
+    errorResponse: (error: unknown, requestId: string) => unknown;
+  },
+): void {
+  for (const route of routes) {
+    if (route.method !== 'GET' && route.method !== 'POST') throw new Error(`Unsupported route group method: ${route.method}`);
+    const register = route.method === 'GET' ? app.get.bind(app) : app.post.bind(app);
+    register(route.path, route.options, async (req, reply) => {
+      try {
+        policy.beforeHandle?.();
+        const handle = route.handler as (request: typeof req, response: typeof reply) => Promise<void> | void;
+        await handle(req, reply);
+      } catch (error) {
+        reply.send(policy.errorResponse(error, req.id));
+      }
+    });
+  }
+}
+
 export function defineRoute<
   TBody extends z.ZodTypeAny | undefined,
   TParams extends z.ZodTypeAny | undefined,

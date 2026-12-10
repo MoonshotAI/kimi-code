@@ -187,7 +187,11 @@ test('every advertised capability has a parity scenario or a reasoned exemption'
   } finally {
     await client.close();
   }
-  const advertised = [...advertisedPaths('kap', ledger.advertised.kap), ...advertisedPaths('acp', ledger.advertised.acp)];
+  await fixtures.kap.rest.post('/api/v1/config', { experimental: { cli: { workspace_task_center: true } } });
+  await fixtures.kap.restart();
+  const enabled = await fixtures.kap.rest.get<{ capabilities: Record<string, boolean> }>('/api/v1/meta');
+  expect(enabled.capabilities['workspace_task_center']).toBe(true);
+  const advertised = [...advertisedPaths('kap', enabled.capabilities), ...advertisedPaths('acp', ledger.advertised.acp)];
   const compared = new Set(ledger.scenarios.flatMap(scenario => scenario.capabilities));
   expect(advertised.filter(path => !compared.has(path) && (ledger.exempt[path] ?? '').trim() === ''), 'advertised without a parity scenario or an exemption').toEqual([]);
   expect([...compared, ...Object.keys(ledger.exempt)].filter(path => !advertised.includes(path)), 'scenario or exemption naming a capability nobody advertises').toEqual([]);

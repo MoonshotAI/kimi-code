@@ -1,5 +1,7 @@
 import type { ParsedCronExpression } from './cron-expr';
-import { computeNextCronRun } from './cron-expr';
+import { computeNextCronRun, parseCronExpression } from './cron-expr';
+
+import type { CronTask } from '../cronTask';
 
 export interface JitterConfig {
   readonly recurringMaxFractionOfPeriod: number;
@@ -82,4 +84,24 @@ export function oneShotJitteredNextCronRunMs(
     return idealMs;
   }
   return shifted;
+}
+
+export function computeJitteredNext(
+  task: CronTask,
+  parsed: ParsedCronExpression,
+  baseMs: number,
+  noJitter: boolean,
+): number | null {
+  const ideal = computeNextCronRun(parsed, baseMs);
+  if (ideal === null) return null;
+  if (task.recurring === false) {
+    return oneShotJitteredNextCronRunMs(task, ideal, undefined, noJitter);
+  }
+  return jitteredNextCronRunMs(task, parsed, ideal, undefined, noJitter);
+}
+
+export function nextCronTaskFire(task: CronTask, now: number, noJitter: boolean): number | null {
+  const cursor = task.lastFiredAt;
+  const base = cursor !== undefined && cursor <= now ? Math.max(task.createdAt, cursor) : task.createdAt;
+  return computeJitteredNext(task, parseCronExpression(task.cron), base, noJitter);
 }

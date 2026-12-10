@@ -5,7 +5,7 @@ import type { FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { errEnvelope, okEnvelope } from '../envelope';
 import { sendRawError } from '../lib/rawError';
-import { defineRoute, httpErrorSchema, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
+import { defineRoute, httpErrorSchema, registerRouteGroup, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { toWireMarketCard, toWireMarketCardRun, toWireMarketRunAccepted } from '../protocol/market-card';
 import {
@@ -73,17 +73,7 @@ export function registerMarketCardRoutes(app: GetRouteHost & PostRouteHost, core
       reply.send(okEnvelope(toWireMarketCardRun(record), req.id));
     }),
   ];
-  for (const route of routes) {
-    const register = route.method === 'GET' ? app.get.bind(app) : app.post.bind(app);
-    register(route.path, route.options, async (req, reply) => {
-      try {
-        const handle = route.handler as (request: typeof req, response: typeof reply) => Promise<void> | void;
-        await handle(req, reply);
-      } catch (error) {
-        reply.send(errorEnvelope(error, req.id));
-      }
-    });
-  }
+  registerRouteGroup(app, routes, { errorResponse: errorEnvelope });
   const artifact = defineRoute({ method: 'GET', path: run + '/artifacts/{kind}', params: marketArtifactParams,
     querystring: common.querystring, tags: common.tags, operationId: 'readMarketCardArtifact', rawErrorStatus: true,
     rawResponse: { 200: { type: 'string', format: 'binary' }, 400: httpErrorSchema(ErrorCode.VALIDATION_FAILED),

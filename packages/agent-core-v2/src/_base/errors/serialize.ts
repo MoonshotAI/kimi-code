@@ -177,6 +177,7 @@ function llmErrorDetails(error: LlmErrorMessage): Readonly<Record<string, unknow
       ? error.code
       : undefined;
   if (
+    error.kind !== 'quota_exhausted' &&
     !('statusCode' in error) &&
     !('requestId' in error) &&
     !('headers' in error) &&
@@ -190,6 +191,7 @@ function llmErrorDetails(error: LlmErrorMessage): Readonly<Record<string, unknow
       ? undefined
       : Object.entries(headers).find(([name]) => name.toLowerCase() === 'x-trace-id')?.[1];
   return {
+    ...(error.kind === 'quota_exhausted' && { llmErrorKind: error.kind }),
     requestId: 'requestId' in error ? error.requestId : undefined,
     statusCode: 'statusCode' in error ? error.statusCode : undefined,
     traceId,

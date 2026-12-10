@@ -18,6 +18,7 @@ import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 const props = withDefaults(
   defineProps<{
     items: AssistantRenderBlock[];
+    revealToolId?: string;
     mobile?: boolean;
     streamingTailIndex?: number | null;
     activityRunTailIndex?: number | null;
@@ -65,6 +66,10 @@ const phase = computed<'live' | 'parked' | 'settled'>(() => {
 const historyState = inject(HistoryStateKey, undefined);
 const openKey = 'turn-fold';
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (false));
+watch(() => props.revealToolId, id => {
+  if (id && props.items.some(block => block.kind === 'tool' ? block.tool.id === id :
+    block.kind === 'activity-run' && block.items.some(item => item.kind === 'tool' && item.tool.id === id))) open.value = true;
+}, { immediate: true, flush: 'sync' });
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const effectiveOpen = computed(() => streaming.value || open.value);
 
@@ -193,7 +198,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
       <span class="tf-sum" :title="label">{{ label }}</span>
       <Icon class="tf-car" name="chevron-right" size="sm" aria-hidden="true" />
     </button>
-    <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
+    <div v-if="bodyMounted" class="tf-body" :class="{ open: bodyOpen }" :inert="effectiveOpen ? undefined : true">
       <div class="tf-body-inner">
         <BlockList :items="visibleItems" :item-key="renderBlockKey" :enabled="!!historyState" scope="turn-fold"><template #default="{ item: blk }">
           <ThinkingBlock
@@ -216,6 +221,7 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
           <ActivityRun
             v-else-if="blk.kind === 'activity-run'"
             :items="blk.items"
+            :reveal-tool-id="revealToolId"
             :mobile="mobile"
             :live="isRunLive(blk)"
             :streaming="isRunStreaming(blk)"
@@ -233,7 +239,8 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
             @open-media="emit('openMedia', $event)"
             @detach="emit('detach', $event)"
           />
-          <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
+          <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items"
+            :reveal-tool-id="revealToolId" />
           <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>

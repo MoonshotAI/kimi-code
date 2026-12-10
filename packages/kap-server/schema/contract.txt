@@ -344,6 +344,7 @@ GET /api/v1/meta response 200.data.capabilities.session_continue: enum true
 GET /api/v1/meta response 200.data.capabilities.session_wait: enum true
 GET /api/v1/meta response 200.data.capabilities.tasks: enum true
 GET /api/v1/meta response 200.data.capabilities.websocket: enum true
+GET /api/v1/meta response 200.data.capabilities.workspace_task_center: boolean optional
 GET /api/v1/meta response 200.data.capabilities: object closed
 GET /api/v1/meta response 200.data.dangerous_bypass_auth: boolean
 GET /api/v1/meta response 200.data.experimental_beta.config_value: boolean optional
@@ -1020,11 +1021,13 @@ GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.d
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#2>.plugin_id: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#2>: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.coalesced_count: integer minimum=0 maximum=9007199254740991
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.execution_id: string optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.job_id: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.kind: enum "cron"
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.recurring: boolean
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.schedule: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.stale: boolean
+GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>.trigger: enum "manual"|"scheduled" optional
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#3>: object closed
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#4>.hook_event: string
 GET /api/v1/sessions/{session_id}/agents/{agent_id}/turns response 200<code=0>.data.turns[].items[]<user_message>.origin<#4>.kind: enum "hook"
@@ -1649,6 +1652,139 @@ GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}/artif
 GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}/runs/{run_id}: operation
 GET /api/v1/workspaces/{workspace_id}/market-cards/{card_id}: operation
 GET /api/v1/workspaces/{workspace_id}/market-cards: operation
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks param query:before: string minLength=1 optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks param query:limit: integer minimum=1 maximum=100 optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.incomplete_session_ids: array
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.incomplete_session_ids[]: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items: array
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].ended_at: number optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].has_unresolved_execution: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].history_incomplete: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].latest_execution: oneOf optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].latest_execution<#0>: shape cfbc1a4f
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].latest_execution<#1>: shape 3811a024
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].next_fire_at: number nullable
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].plan_state: enum "active"|"cancelled"|"expired"|"legacy_ended"|"one_shot_fired"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].run_condition: enum "busy"|"disabled"|"idle"|"unloaded"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].session_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].source_loaded: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].stale_threshold_at: number nullable
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.created_at: number
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.cron: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.last_fired_at: number optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.prompt: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.recurring: boolean optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.tags: object optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task.tags{*}: string optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].task_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].time_zone: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[].workspace_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.items[]: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data.next_cursor: string optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.data: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=40401>: shape 2bda561c
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=40406>: shape c1e91245
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=40418>: shape 5a5da7e1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} param path:session_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} param path:task_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.ended_at: number optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.has_unresolved_execution: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.history_incomplete: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.latest_execution: oneOf optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.latest_execution<#0>: shape cfbc1a4f
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.latest_execution<#1>: shape 3811a024
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.next_fire_at: number nullable
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.plan_state: enum "active"|"cancelled"|"expired"|"legacy_ended"|"one_shot_fired"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.run_condition: enum "busy"|"disabled"|"idle"|"unloaded"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.session_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.source_loaded: boolean
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.stale_threshold_at: number nullable
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.created_at: number
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.cron: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.last_fired_at: number optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.prompt: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.recurring: boolean optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.tags: object optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task.tags{*}: string optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.task_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.time_zone: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data.workspace_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.data: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=40401>: shape 2bda561c
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=40406>: shape c1e91245
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=40418>: shape 5a5da7e1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id} response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs param path:session_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs param path:task_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs param query:before: string minLength=1 optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs param query:limit: integer minimum=1 maximum=100 optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.incomplete_session_ids: array
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.incomplete_session_ids[]: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.items: array
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.items[]: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.items[]<#0>: shape cfbc1a4f
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.items[]<#1>: shape 3811a024
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data.next_cursor: string optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.data: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=40401>: shape 2bda561c
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=40406>: shape c1e91245
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=40418>: shape 5a5da7e1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} param path:execution_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} param path:session_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} param path:task_id: string minLength=1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.code: enum 0
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.data: oneOf
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.data<#0>: shape cfbc1a4f
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.data<#1>: shape 3811a024
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.details: any optional
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.msg: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>.request_id: string
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=0>: object closed
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=40001>: shape a642160a
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=40401>: shape 2bda561c
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=40406>: shape c1e91245
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=40410>: shape 3fb7704d
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=40418>: shape 5a5da7e1
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id} response 200<code=50001>: shape c8fef53e
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id}: operation
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs: operation
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}: operation
+GET /api/v1/workspaces/{workspace_id}/scheduled-tasks: operation
 GET /api/v1/workspaces/{workspace_id}/skills param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 GET /api/v1/workspaces/{workspace_id}/skills response 200: oneOf
 GET /api/v1/workspaces/{workspace_id}/skills response 200<code=0>.code: enum 0
@@ -4124,6 +4260,72 @@ POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40941>.msg: str
 POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40941>.request_id: string
 POST /api/v1/workspaces/{workspace_id}/primary response 200<code=40941>: object closed
 POST /api/v1/workspaces/{workspace_id}/primary: operation
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel param path:session_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel param path:task_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel request: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200: oneOf
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>.code: enum 0
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>.data: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>.details: any optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=0>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40001>: shape a642160a
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40401>: shape 2bda561c
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40406>: shape c1e91245
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40410>: shape 3fb7704d
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40418>: shape 5a5da7e1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.code: enum 40945
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.data: enum null nullable
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.details.reason: enum "source_session_unavailable"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.details: object nullable closed optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40945>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.code: enum 40946
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.data: enum null nullable
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.details.reason: enum "execution_unresolved"|"plan_ended"|"scheduling_disabled"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.details: object nullable closed optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=40946>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel response 200<code=50001>: shape c8fef53e
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel: operation
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run param path:session_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run param path:task_id: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run request.idempotency_key: string minLength=1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run request: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200: oneOf
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.code: enum 0
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.data.execution_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.data: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.details: any optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=0>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40001>: shape a642160a
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40401>: shape 2bda561c
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40406>: shape c1e91245
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40410>: shape 3fb7704d
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40418>: shape 5a5da7e1
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.code: enum 40945
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.data: enum null nullable
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.details.reason: enum "source_session_unavailable"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.details: object nullable closed optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40945>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.code: enum 40946
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.data: enum null nullable
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.details.reason: enum "execution_unresolved"|"plan_ended"|"scheduling_disabled"
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.details: object nullable closed optional
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.msg: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>.request_id: string
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=40946>: object closed
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run response 200<code=50001>: shape c8fef53e
+POST /api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run: operation
 POST /api/v1/workspaces/{workspace_id}/trust param path:workspace_id: string pattern="^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 POST /api/v1/workspaces/{workspace_id}/trust response 200: oneOf
 POST /api/v1/workspaces/{workspace_id}/trust response 200<code=0>: shape 4569305c
@@ -4627,11 +4829,13 @@ ws server message item.item<user_message>.origin<#2>.kind: const "plugin_command
 ws server message item.item<user_message>.origin<#2>.plugin_id: string
 ws server message item.item<user_message>.origin<#2>: object
 ws server message item.item<user_message>.origin<#3>.coalesced_count: integer minimum=0 maximum=9007199254740991
+ws server message item.item<user_message>.origin<#3>.execution_id: string optional
 ws server message item.item<user_message>.origin<#3>.job_id: string
 ws server message item.item<user_message>.origin<#3>.kind: const "cron"
 ws server message item.item<user_message>.origin<#3>.recurring: boolean
 ws server message item.item<user_message>.origin<#3>.schedule: string
 ws server message item.item<user_message>.origin<#3>.stale: boolean
+ws server message item.item<user_message>.origin<#3>.trigger: enum "manual"|"scheduled" optional
 ws server message item.item<user_message>.origin<#3>: object
 ws server message item.item<user_message>.origin<#4>.hook_event: string
 ws server message item.item<user_message>.origin<#4>.kind: const "hook"
@@ -5229,11 +5433,13 @@ ws server message turns.turns[].items[]<user_message>.origin<#2>.kind: const "pl
 ws server message turns.turns[].items[]<user_message>.origin<#2>.plugin_id: string
 ws server message turns.turns[].items[]<user_message>.origin<#2>: object
 ws server message turns.turns[].items[]<user_message>.origin<#3>.coalesced_count: integer minimum=0 maximum=9007199254740991
+ws server message turns.turns[].items[]<user_message>.origin<#3>.execution_id: string optional
 ws server message turns.turns[].items[]<user_message>.origin<#3>.job_id: string
 ws server message turns.turns[].items[]<user_message>.origin<#3>.kind: const "cron"
 ws server message turns.turns[].items[]<user_message>.origin<#3>.recurring: boolean
 ws server message turns.turns[].items[]<user_message>.origin<#3>.schedule: string
 ws server message turns.turns[].items[]<user_message>.origin<#3>.stale: boolean
+ws server message turns.turns[].items[]<user_message>.origin<#3>.trigger: enum "manual"|"scheduled" optional
 ws server message turns.turns[].items[]<user_message>.origin<#3>: object
 ws server message turns.turns[].items[]<user_message>.origin<#4>.hook_event: string
 ws server message turns.turns[].items[]<user_message>.origin<#4>.kind: const "hook"
@@ -5403,6 +5609,37 @@ shape 334778dd.metadata{*}: any optional
 shape 334778dd.prompt_id: string minLength=1
 shape 334778dd.status: enum "blocked"|"failed"|"queued"|"running"
 shape 334778dd.user_message_id: string minLength=1
+shape 3811a024.coalesced_count: integer maximum=9007199254740991 exclusiveMinimum=true
+shape 3811a024.error: string optional
+shape 3811a024.execution_id: string
+shape 3811a024.failure_kind: enum "other"|"permission"|"quota"|"rate_limit" optional
+shape 3811a024.finished_at: number optional
+shape 3811a024.handed_off_at: number optional
+shape 3811a024.idempotency_key: string
+shape 3811a024.occurrence_end: number
+shape 3811a024.prompt_id: string
+shape 3811a024.requested_at: number
+shape 3811a024.result_refs: array
+shape 3811a024.result_refs[]: oneOf
+shape 3811a024.result_refs[]<#0>.kind: enum "session"
+shape 3811a024.result_refs[]<#0>.turn_number: integer minimum=0 maximum=9007199254740991
+shape 3811a024.result_refs[]<#0>: object closed
+shape 3811a024.result_refs[]<#1>.artifact_id: string
+shape 3811a024.result_refs[]<#1>.kind: enum "file"
+shape 3811a024.result_refs[]<#1>: object closed
+shape 3811a024.result_refs[]<#2>.kind: enum "background"
+shape 3811a024.result_refs[]<#2>.task_id: string
+shape 3811a024.result_refs[]<#2>: object closed
+shape 3811a024.result_refs[]<#3>: shape ac6eefab
+shape 3811a024.scheduled_at: number
+shape 3811a024.started_at: number optional
+shape 3811a024.state: enum "cancelled"|"failed"|"finished"|"handing_off"|"interrupted"|"needs_review"|"queued"|"running"|"waiting_approval"|"waiting_result"
+shape 3811a024.task_id: string
+shape 3811a024.tool_call_ids: array
+shape 3811a024.tool_call_ids[]: string
+shape 3811a024.trigger: enum "scheduled"
+shape 3811a024.turn_numbers: array
+shape 3811a024.turn_numbers[]: integer minimum=0 maximum=9007199254740991
 shape 3941565c.ended_at: string optional
 shape 3941565c.finish_reason: string optional
 shape 3941565c.index: integer maximum=9007199254740991 exclusiveMinimum=0
@@ -5695,6 +5932,10 @@ shape ab3381f2.timeout_seconds: integer maximum=9007199254740991 exclusiveMinimu
 shape abe2bf45.args: string optional
 shape abe2bf45.name: string minLength=1
 shape abe2bf45.path: string optional
+shape ac6eefab.card_id: string
+shape ac6eefab.kind: enum "market"
+shape ac6eefab.run_id: string
+shape ac6eefab.workspace_id: string
 shape aca164b0.args: array optional
 shape aca164b0.args[]: string
 shape aca164b0.command: string minLength=1
@@ -5805,6 +6046,11 @@ shape bf00a2c5.data: enum null nullable
 shape bf00a2c5.details: any optional
 shape bf00a2c5.msg: string
 shape bf00a2c5.request_id: string
+shape c1e91245.code: enum 40406
+shape c1e91245.data: enum null nullable
+shape c1e91245.details: any optional
+shape c1e91245.msg: string
+shape c1e91245.request_id: string
 shape c3b3188f.code: enum 40912
 shape c3b3188f.data: enum null nullable
 shape c3b3188f.details: any optional
@@ -5823,6 +6069,34 @@ shape ca4ac3fb.ok: boolean
 shape cae788de.args: string optional
 shape cae788de.name: string minLength=1
 shape cae788de.path: string optional
+shape cfbc1a4f.error: string optional
+shape cfbc1a4f.execution_id: string
+shape cfbc1a4f.failure_kind: enum "other"|"permission"|"quota"|"rate_limit" optional
+shape cfbc1a4f.finished_at: number optional
+shape cfbc1a4f.handed_off_at: number optional
+shape cfbc1a4f.idempotency_key: string
+shape cfbc1a4f.prompt_id: string
+shape cfbc1a4f.requested_at: number
+shape cfbc1a4f.result_refs: array
+shape cfbc1a4f.result_refs[]: oneOf
+shape cfbc1a4f.result_refs[]<#0>.kind: enum "session"
+shape cfbc1a4f.result_refs[]<#0>.turn_number: integer minimum=0 maximum=9007199254740991
+shape cfbc1a4f.result_refs[]<#0>: object closed
+shape cfbc1a4f.result_refs[]<#1>.artifact_id: string
+shape cfbc1a4f.result_refs[]<#1>.kind: enum "file"
+shape cfbc1a4f.result_refs[]<#1>: object closed
+shape cfbc1a4f.result_refs[]<#2>.kind: enum "background"
+shape cfbc1a4f.result_refs[]<#2>.task_id: string
+shape cfbc1a4f.result_refs[]<#2>: object closed
+shape cfbc1a4f.result_refs[]<#3>: shape ac6eefab
+shape cfbc1a4f.started_at: number optional
+shape cfbc1a4f.state: enum "cancelled"|"failed"|"finished"|"handing_off"|"interrupted"|"needs_review"|"queued"|"running"|"waiting_approval"|"waiting_result"
+shape cfbc1a4f.task_id: string
+shape cfbc1a4f.tool_call_ids: array
+shape cfbc1a4f.tool_call_ids[]: string
+shape cfbc1a4f.trigger: enum "manual"
+shape cfbc1a4f.turn_numbers: array
+shape cfbc1a4f.turn_numbers[]: integer minimum=0 maximum=9007199254740991
 shape d08e456a.input_cache_creation: number minimum=0
 shape d08e456a.input_cache_read: number minimum=0
 shape d08e456a.input_other: number minimum=0

@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (68 record types)
+// Index (72 record types)
 //   changeNotifier.snapshot            changeNotifier.snapshot                                    src/agent/changeNotifier/changeNotifierOps.ts
 //   config.update                      (none)                                                     src/agent/profile/profileOps.ts
 //   context.append_loop_event          changeNotifier.snapshot, interruptionReminder, plan, turn  src/agent/contextMemory/contextEvents.ts
@@ -37,6 +37,10 @@
 //   cron.add                           (none)                                                     src/features/cron/cronOps.ts
 //   cron.cursor                        (none)                                                     src/features/cron/cronOps.ts
 //   cron.delete                        (none)                                                     src/features/cron/cronOps.ts
+//   cron.execution_finished            (none)                                                     src/features/cron/cronExecutionOps.ts
+//   cron.execution_handing_off         (none)                                                     src/features/cron/cronExecutionOps.ts
+//   cron.execution_observed            (none)                                                     src/features/cron/cronExecutionOps.ts
+//   cron.execution_queued              (none)                                                     src/features/cron/cronExecutionOps.ts
 //   environment.set_binding            environmentBinding, workdirMove                            src/agent/environmentBinding/environmentBindingOps.ts
 //   file_history.checkpoint            fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
 //   file_history.tracked               fileHistory                                                src/features/fileHistory/fileHistoryOps.ts
@@ -235,7 +239,53 @@ interface CronCursorPayload {
 interface CronDeletePayload {
   _name: 'cron.delete';
   ids: string[];
+  reason?: 'cancelled' | 'one_shot_fired' | 'expired';
+  endedAt?: number;
 }
+
+/**
+ * states: (none)
+ * owner: src/features/cron/cronExecutionOps.ts
+ */
+interface CronExecutionFinishedPayload {
+  _name: 'cron.execution_finished';
+  executionId: string;
+  state: 'finished' | 'failed' | 'interrupted' | 'cancelled' | 'needs_review';
+  finishedAt: number;
+  failureKind?: 'permission' | 'quota' | 'rate_limit' | 'other';
+  error?: string;
+}
+
+/**
+ * states: (none)
+ * owner: src/features/cron/cronExecutionOps.ts
+ */
+interface CronExecutionHandingOffPayload {
+  _name: 'cron.execution_handing_off';
+  executionId: string;
+  handedOffAt: number;
+}
+
+/**
+ * states: (none)
+ * owner: src/features/cron/cronExecutionOps.ts
+ */
+interface CronExecutionObservedPayload {
+  _name: 'cron.execution_observed';
+  executionId: string;
+  state: 'running' | 'waiting_approval' | 'waiting_result';
+  failureKind?: 'permission';
+  startedAt?: number;
+  turnIds?: string[];
+  toolCallIds?: string[];
+  resultRefs?: ({ kind: 'session', turnId: string } | { kind: 'file', artifactId: string } | { kind: 'background', taskId: string } | { kind: 'market', workspaceId: string, cardId: string, runId: string })[];
+}
+
+/**
+ * states: (none)
+ * owner: src/features/cron/cronExecutionOps.ts
+ */
+type CronExecutionQueuedPayload = { _name: 'cron.execution_queued'; } & ({ executionId: string, taskId: string, idempotencyKey: string, promptId: string, requestedAt: number, trigger: 'manual', scheduledAt?: never, occurrenceEnd?: never, coalescedCount?: never } | { executionId: string, taskId: string, idempotencyKey: string, promptId: string, requestedAt: number, trigger: 'scheduled', scheduledAt: number, occurrenceEnd: number, coalescedCount: number });
 
 /**
  * states: environmentBinding, workdirMove
@@ -1080,6 +1130,10 @@ interface WirePayloadMap {
   "cron.add": CronAddPayload;
   "cron.cursor": CronCursorPayload;
   "cron.delete": CronDeletePayload;
+  "cron.execution_finished": CronExecutionFinishedPayload;
+  "cron.execution_handing_off": CronExecutionHandingOffPayload;
+  "cron.execution_observed": CronExecutionObservedPayload;
+  "cron.execution_queued": CronExecutionQueuedPayload;
   "environment.set_binding": EnvironmentSetBindingPayload;
   "file_history.checkpoint": FileHistoryCheckpointPayload;
   "file_history.tracked": FileHistoryTrackedPayload;

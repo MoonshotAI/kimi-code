@@ -2036,6 +2036,38 @@
         ],
         "type": "object"
       },
+      "ErrorTaskNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40406
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorToolExecutionFailed": {
         "additionalProperties": false,
         "properties": {
@@ -4362,6 +4394,402 @@
           "type": "string"
         },
         "type": "array"
+      },
+      "GetWorkspacesScheduledTasksResponseOkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "ended_at": {
+            "type": "number"
+          },
+          "has_unresolved_execution": {
+            "type": "boolean"
+          },
+          "history_incomplete": {
+            "type": "boolean"
+          },
+          "latest_execution": {
+            "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItem"
+          },
+          "next_fire_at": {
+            "nullable": true,
+            "type": "number"
+          },
+          "plan_state": {
+            "enum": [
+              "active",
+              "cancelled",
+              "one_shot_fired",
+              "expired",
+              "legacy_ended"
+            ],
+            "type": "string"
+          },
+          "run_condition": {
+            "enum": [
+              "unloaded",
+              "busy",
+              "idle",
+              "disabled"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "source_loaded": {
+            "type": "boolean"
+          },
+          "stale_threshold_at": {
+            "nullable": true,
+            "type": "number"
+          },
+          "task": {
+            "additionalProperties": false,
+            "properties": {
+              "created_at": {
+                "type": "number"
+              },
+              "cron": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "last_fired_at": {
+                "type": "number"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "recurring": {
+                "type": "boolean"
+              },
+              "tags": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "id",
+              "cron",
+              "prompt",
+              "created_at"
+            ],
+            "type": "object"
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "workspace_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_id",
+          "session_id",
+          "task_id",
+          "task",
+          "plan_state",
+          "next_fire_at",
+          "time_zone",
+          "run_condition",
+          "source_loaded",
+          "has_unresolved_execution",
+          "stale_threshold_at",
+          "history_incomplete"
+        ],
+        "type": "object"
+      },
+      "GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItem": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "execution_id": {
+                "type": "string"
+              },
+              "failure_kind": {
+                "enum": [
+                  "permission",
+                  "quota",
+                  "rate_limit",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "number"
+              },
+              "handed_off_at": {
+                "type": "number"
+              },
+              "idempotency_key": {
+                "type": "string"
+              },
+              "prompt_id": {
+                "type": "string"
+              },
+              "requested_at": {
+                "type": "number"
+              },
+              "result_refs": {
+                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemResultRefs"
+              },
+              "started_at": {
+                "type": "number"
+              },
+              "state": {
+                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemState"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "tool_call_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "trigger": {
+                "enum": [
+                  "manual"
+                ],
+                "type": "string"
+              },
+              "turn_numbers": {
+                "items": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "execution_id",
+              "task_id",
+              "idempotency_key",
+              "prompt_id",
+              "requested_at",
+              "state",
+              "turn_numbers",
+              "tool_call_ids",
+              "result_refs",
+              "trigger"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "coalesced_count": {
+                "exclusiveMinimum": true,
+                "maximum": 9007199254740991,
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              },
+              "execution_id": {
+                "type": "string"
+              },
+              "failure_kind": {
+                "enum": [
+                  "permission",
+                  "quota",
+                  "rate_limit",
+                  "other"
+                ],
+                "type": "string"
+              },
+              "finished_at": {
+                "type": "number"
+              },
+              "handed_off_at": {
+                "type": "number"
+              },
+              "idempotency_key": {
+                "type": "string"
+              },
+              "occurrence_end": {
+                "type": "number"
+              },
+              "prompt_id": {
+                "type": "string"
+              },
+              "requested_at": {
+                "type": "number"
+              },
+              "result_refs": {
+                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemResultRefs"
+              },
+              "scheduled_at": {
+                "type": "number"
+              },
+              "started_at": {
+                "type": "number"
+              },
+              "state": {
+                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemState"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "tool_call_ids": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "trigger": {
+                "enum": [
+                  "scheduled"
+                ],
+                "type": "string"
+              },
+              "turn_numbers": {
+                "items": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "execution_id",
+              "task_id",
+              "idempotency_key",
+              "prompt_id",
+              "requested_at",
+              "state",
+              "turn_numbers",
+              "tool_call_ids",
+              "result_refs",
+              "trigger",
+              "scheduled_at",
+              "occurrence_end",
+              "coalesced_count"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemResultRefs": {
+        "items": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "session"
+                  ],
+                  "type": "string"
+                },
+                "turn_number": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "kind",
+                "turn_number"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "artifact_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "file"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "artifact_id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "background"
+                  ],
+                  "type": "string"
+                },
+                "task_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "task_id"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "card_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": [
+                    "market"
+                  ],
+                  "type": "string"
+                },
+                "run_id": {
+                  "type": "string"
+                },
+                "workspace_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "workspace_id",
+                "card_id",
+                "run_id"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "type": "array"
+      },
+      "GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItemState": {
+        "enum": [
+          "queued",
+          "handing_off",
+          "running",
+          "waiting_approval",
+          "waiting_result",
+          "finished",
+          "failed",
+          "interrupted",
+          "cancelled",
+          "needs_review"
+        ],
+        "type": "string"
       },
       "GetWorkspacesTrustResponse": {
         "oneOf": [
@@ -6769,6 +7197,145 @@
             "$ref": "#/components/schemas/PostWorktreesLookupResponseOkWorktreeWorkspace"
           },
           "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostWorkspacesScheduledTasksSessionsTasksCancelResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostWorkspacesScheduledTasksSessionsTasksRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "idempotency_key": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "idempotency_key"
+        ],
+        "type": "object"
+      },
+      "PostWorkspacesScheduledTasksSessionsTasksRunResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40945
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": false,
+            "nullable": true,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "source_session_unavailable"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostWorkspacesScheduledTasksSessionsTasksRunResponse2": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40946
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {
+            "additionalProperties": false,
+            "nullable": true,
+            "properties": {
+              "reason": {
+                "enum": [
+                  "scheduling_disabled",
+                  "plan_ended",
+                  "execution_unresolved"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
           "msg": {
             "type": "string"
           },
@@ -11065,6 +11632,9 @@
                                 true
                               ],
                               "type": "boolean"
+                            },
+                            "workspace_task_center": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -15184,6 +15754,9 @@
                                                       "minimum": 0,
                                                       "type": "integer"
                                                     },
+                                                    "execution_id": {
+                                                      "type": "string"
+                                                    },
                                                     "job_id": {
                                                       "type": "string"
                                                     },
@@ -15201,6 +15774,13 @@
                                                     },
                                                     "stale": {
                                                       "type": "boolean"
+                                                    },
+                                                    "trigger": {
+                                                      "enum": [
+                                                        "scheduled",
+                                                        "manual"
+                                                      ],
+                                                      "type": "string"
                                                     }
                                                   },
                                                   "required": [
@@ -20397,34 +20977,7 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {},
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksCancelResponseOk"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
@@ -24161,17 +24714,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "idempotency_key": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "idempotency_key"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunRequest"
               }
             }
           },
@@ -24248,6 +24791,673 @@
         },
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks": {
+      "get": {
+        "operationId": "listWorkspaceTasks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "incomplete_session_ids": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksResponseOkItem"
+                              },
+                              "type": "array"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "incomplete_session_ids"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}": {
+      "get": {
+        "operationId": "getWorkspaceTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetWorkspacesScheduledTasksResponseOkItem"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs": {
+      "get": {
+        "operationId": "listWorkspaceTaskRuns",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "incomplete_session_ids": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItem"
+                              },
+                              "type": "array"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "items",
+                            "incomplete_session_ids"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}/runs/{execution_id}": {
+      "get": {
+        "operationId": "getWorkspaceTaskRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetWorkspacesScheduledTasksSessionsTasksRunsResponseOkItem"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:cancel": {
+      "post": {
+        "operationId": "cancelWorkspaceTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksCancelResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunResponse2"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/scheduled-tasks/sessions/{session_id}/tasks/{task_id}:run": {
+      "post": {
+        "operationId": "runWorkspaceTask",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "pattern": "^wd_[a-z0-9._-]+_[0-9a-f]{12}$|^wm_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "execution_id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "execution_id"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorTaskNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorCapabilityNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PostWorkspacesScheduledTasksSessionsTasksRunResponse2"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "scheduled-tasks"
         ]
       }
     },

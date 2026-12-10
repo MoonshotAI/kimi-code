@@ -224,6 +224,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectReply(text);
   }
 
+  openTaskCenter(expected: 'empty' | { instruction: string; sourceSession: string }): Promise<void> {
+    return this.window().openTaskCenter(expected);
+  }
+
   openDashboard(expected?: 'empty' | 'populated'): Promise<void> {
     return this.window().openDashboard(expected);
   }

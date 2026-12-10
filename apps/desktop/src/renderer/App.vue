@@ -19,6 +19,7 @@ import { useTerminalActivity } from './composables/useTerminalActivity';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { OpenMarketCardKey } from '@moonshot-ai/app-client/contracts';
+import WorkspaceTaskCenterView from './components/WorkspaceTaskCenterView.vue';
 import WorkspaceDashboardView from './components/WorkspaceDashboardView.vue';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
@@ -50,6 +51,7 @@ import MobileSwitcherSheet from './components/mobile/MobileSwitcherSheet.vue';
 import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
+import type { TaskSessionSource } from '@moonshot-ai/app-core/api';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, agentRunsSsoStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
@@ -219,7 +221,24 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const showChatPanels = computed(() => client.mainView.value !== 'dashboard');
+const taskCenterEnabled = computed(() => client.experimentalFlags.value.workspace_task_center === true && !!client.activeWorkspaceId.value);
+function openTaskCenter() {
+  if (client.activeWorkspaceId.value) client.openTaskCenter({ workspaceId: client.activeWorkspaceId.value, expectedHostId: workspaces.workspaceById.get(client.activeWorkspaceId.value)?.hostId ?? null });
+}
+async function openTaskConversation(source: TaskSessionSource, anchor?: { turnNumber?: number; toolId?: string; compose?: boolean }) {
+  const { sessionId } = source;
+  const generation = await client.openTaskConversation(source, anchor?.compose === true);
+  if (!anchor || generation === undefined || client.mainView.value !== 'chat' || client.activeSessionId.value !== sessionId) return;
+  const current = () => generation === client.sessionNavigationGeneration() && client.mainView.value === 'chat' && client.activeSessionId.value === sessionId;
+  await client.whenMainConversationLoaded(sessionId);
+  await nextTick();
+  if (!current()) return;
+  if (anchor.compose) conversationPaneRef.value?.focusComposer();
+  else if (!(await conversationPaneRef.value?.locateTaskRecord(sessionId, anchor, current)) && current()) {
+    client.notify({ severity: 'warning', title: t('workspace.taskCenter.notFound') });
+  }
+}
+const showChatPanels = computed(() => (client.mainView.value !== 'dashboard' && client.mainView.value !== 'taskCenter'));
 provide(OpenMarketCardKey, (workspaceId, cardId) => {
   if (!workspaces.visibleWorkspaceIds.has(workspaceId) || client.activeWorkspaceId.value !== workspaceId) {
     client.notify({ severity: 'warning', title: t('workspace.market.unavailable') });
@@ -618,6 +637,13 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       break;
     case 'closeSessionView':
       if (!showChatPanels.value) {
+        if (mainView.value === 'taskCenter') {
+          const target = client.taskCenterTarget.value;
+          if (target?.taskId) client.openTaskCenter({ workspaceId: target.workspaceId, expectedHostId: target.expectedHostId });
+          else if (client.activeSessionId.value) void client.selectSession(client.activeSessionId.value);
+          else window.history.back();
+          break;
+        }
         const target = client.dashboardTarget.value;
         if (target?.kind === 'detail') client.openDashboard();
         else if (client.activeSessionId.value) void client.selectSession(client.activeSessionId.value);
@@ -734,7 +760,7 @@ function selectAllFromMenu(): void {
     return;
   }
   if (!showChatPanels.value) {
-    const region = document.querySelector('.dashboard-main');
+    const region = document.querySelector(mainView.value === 'taskCenter' ? '.task-center-main' : '.dashboard-main');
     if (region instanceof HTMLElement) selectContentsOf(region);
     return;
   }
@@ -860,7 +886,7 @@ function browserAutomationUiState(sessionId: string): BrowserUiState {
   const tabs = panel.sessionBrowserTabs(sessionId);
   const controlled = tabs.find(tab => (tab.payload as BrowserTabPayload).controlled?.status === 'running');
   const controller = controlled === undefined ? undefined : (controlled.payload as BrowserTabPayload).controlled?.controller;
-  const viewing = sessionId === client.activeSessionId.value;
+  const viewing = showChatPanels.value && sessionId === client.activeSessionId.value;
   const active = panel.activeTab.value;
   return {
     panelVisible: viewing && panel.panelVisible.value,
@@ -2636,6 +2662,7 @@ function openPr(url: string): void {
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
+        :task-center-enabled="taskCenterEnabled" @open-task-center="openTaskCenter"
         @open-dashboard="client.openDashboard"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
@@ -2665,7 +2692,7 @@ function openPr(url: string): void {
     <MobileTopBar
       v-else
       :workspace="showChatPanels ? visibleWorkspace : null"
-      :label="showChatPanels ? '' : t('workspace.market.dashboard')"
+      :label="showChatPanels ? '' : t(mainView === 'taskCenter' ? 'workspace.taskCenter.title' : 'workspace.market.dashboard')"
       :session-title="showChatPanels ? sessionViews.activeSessionTitle : ''"
       :status="showChatPanels ? activeDisplayStatus : 'idle'"
       @open-switcher="showMobileSwitcher = true"
@@ -2715,6 +2742,7 @@ function openPr(url: string): void {
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
+    <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" @conversation="openTaskConversation" />
     <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"
@@ -2980,7 +3008,8 @@ function openPr(url: string): void {
       :pinned-sessions="pinnedSessions"
       :flat-has-more="flatSessionsHasMore"
       :flat-loading-more="flatSessionsLoadingMore"
-      @open-dashboard="client.openDashboard"
+      :task-center-enabled="taskCenterEnabled" @open-task-center="openTaskCenter"
+        @open-dashboard="client.openDashboard"
       :active-workspace-id="showChatPanels ? activeWorkspaceId : null"
       :active-id="showChatPanels ? activeSessionId : ''"
       :attention-by-session="attentionBySession"

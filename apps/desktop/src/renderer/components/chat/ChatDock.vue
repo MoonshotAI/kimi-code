@@ -29,6 +29,7 @@ import { formatDuration } from '@moonshot-ai/app-components';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 
 const props = defineProps<{
+  inactive?: boolean;
   interruptArmed?: boolean;
   sessionPlans?: Record<string, SessionPlan>;
   dockPanel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan' | null;
@@ -280,7 +281,7 @@ function onWorkBodyScroll(e: Event): void {
 let workBodyResizeObserver: ResizeObserver | null = null;
 
 watch(
-  () => props.dockPanel,
+  () => props.inactive ? null : props.dockPanel,
   async (panel) => {
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousedown', onDocumentMouseDown, true);
@@ -313,7 +314,7 @@ watch(
   },
 );
 
-watch(composerHidden, (hidden) => {
+watch(() => composerHidden.value || props.inactive, (hidden) => {
   if (hidden) composerRef.value?.closeOverlays?.();
 });
 
@@ -663,7 +664,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     <Teleport :to="pfcHost" :disabled="!panelExpanded || pfcHost === null">
       <KeepAlive :max="1">
         <QuestionCard
-          v-if="pendingQuestion"
+          v-if="!inactive && pendingQuestion"
           :key="pendingQuestion.questionId"
           class="dock-question"
           :question="pendingQuestion"
@@ -674,7 +675,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       </KeepAlive>
       <KeepAlive :max="1">
         <ApprovalCard
-          v-if="!pendingQuestion && pendingApproval"
+          v-if="!inactive && !pendingQuestion && pendingApproval"
           :key="pendingApproval.approvalId"
           class="dock-approval"
           :block="pendingApproval.block"
@@ -688,7 +689,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
     <slot name="notice" />
     <Teleport :to="pfcHost" :disabled="!focusComposer || pfcHost === null">
       <CreateDecisionCard
-        v-if="!hasPendingCard && worktreeCard"
+        v-if="!inactive && !hasPendingCard && worktreeCard"
         :view="worktreeCard"
         :busy-action="worktreeBusyAction"
         @action="runWorktreeAction"

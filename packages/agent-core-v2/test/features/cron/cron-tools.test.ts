@@ -9,6 +9,7 @@ import type {
   ToolExecution,
 } from '#/tool/toolContract';
 import type { CronTask, CronTaskInit } from '#/features/cron/cronTask';
+import { createCronExecutionState } from '#/features/cron/cronExecutionFold';
 import { type IAgentCronService } from '#/features/cron/cronService';
 import {
   computeNextCronRun,
@@ -89,6 +90,9 @@ function createToolHarness(options: {
 
   const cron: IAgentCronService = {
     _serviceBrand: undefined,
+    getExecutionState: createCronExecutionState,
+    requestRun: () => Promise.reject(new Error('Unexpected manual run')),
+    cancelSchedule: async (id) => { tasks.delete(id); },
     isDisabled: () => disabled,
     now: () => now,
     list: () => store.list(),

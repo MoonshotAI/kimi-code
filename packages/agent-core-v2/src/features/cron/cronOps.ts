@@ -2,11 +2,13 @@
 import { z } from 'zod';
 
 import type { CronJobOrigin } from '#/agent/contextMemory/types';
+import type { CronExecutionModel } from './cronExecution';
 import type { CronTask } from '#/features/cron/cronTask';
 import { Event2 } from '#/app/event/event2';
 
 export interface CronModelState {
   readonly tasks: Map<string, CronTask>;
+  readonly ledger: CronExecutionModel;
   readonly forkNotice: { reminderPending: boolean };
 }
 
@@ -21,7 +23,7 @@ const cronTaskSchema = z.object({
 });
 
 const cronAddSchema = z.object({ task: cronTaskSchema });
-const cronDeleteSchema = z.object({ ids: z.array(z.string()) });
+const cronDeleteSchema = z.object({ ids: z.array(z.string()), reason: z.enum(['cancelled', 'one_shot_fired', 'expired']).optional(), endedAt: z.number().optional() });
 const cronCursorSchema = z.object({ id: z.string(), lastFiredAt: z.number() });
 
 export interface CronAddPayload {
@@ -37,6 +39,8 @@ export interface CronAdd extends CronAddPayload {}
 
 export interface CronDeletePayload {
   readonly ids: readonly string[];
+  readonly reason?: 'cancelled' | 'one_shot_fired' | 'expired';
+  readonly endedAt?: number;
 }
 
 export class CronDelete extends Event2<CronDeletePayload> {

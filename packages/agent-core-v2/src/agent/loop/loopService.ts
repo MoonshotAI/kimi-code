@@ -789,8 +789,12 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       : event.outcome.type === 'failed' && current.status !== 'timed_out'
         ? { ...current, status: 'failed' as const }
         : current;
-    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
-    if (this.suppressedTaskNotifications.delete(info.taskId)) this.dropTaskNotification(info.taskId);
+    const suppressed = this.suppressedTaskNotifications.delete(info.taskId);
+    void this.dispatcher.dispatch(new TaskTerminated({
+      agentId: this.scopeContext.agentId,
+      info: suppressed ? { ...info, terminalNotificationSuppressed: true } : info,
+    }));
+    if (suppressed) this.dropTaskNotification(info.taskId);
   }
 
   private dropTaskNotification(taskId: string): void {

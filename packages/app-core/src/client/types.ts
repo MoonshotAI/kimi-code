@@ -187,6 +187,8 @@ export interface FilePreviewRequest {
 }
 
 export interface CronTurnData {
+  executionId?: string;
+  trigger?: 'scheduled' | 'manual';
   jobId?: string;
   cron?: string;
   recurring?: boolean;
@@ -242,6 +244,7 @@ export interface ChatTurn {
   no: number;
   text: string;
   undoTurnId?: string;
+  conversationTurnIds?: string[];
   sourceTurnId?: string;
   sourceReplyId?: string;
   steered?: boolean;

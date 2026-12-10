@@ -173,6 +173,23 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | `POST /api/v1/files` & `GET` / `DELETE /api/v1/files/{file_id}` | `file_upload` | Upload, download, or delete prompt attachments |
 | `POST /api/v1/shutdown` | `baseline` | Gracefully stop a loopback server |
 
+### Workspace scheduled tasks
+
+Check `GET /api/v1/meta` on the workspace's owning host. Use these endpoints when `data.capabilities.workspace_task_center === true`. The collection is `/api/v1/workspaces/{workspace_id}/scheduled-tasks`. Append `/sessions/{session_id}/tasks/{task_id}` to address a task in its original session.
+
+| Method | Resource | Result |
+| --- | --- | --- |
+| GET | Collection | Workspace tasks |
+| GET | Task | Plan and source conditions |
+| GET | Task + `/runs` | Execution history |
+| GET | Task + `/runs/{execution_id}` | Execution and result references |
+| POST | Task + `:run` | Submit an extra execution with a nonempty `idempotency_key`. Replaying the same key on that task returns the original `execution_id`. |
+| POST | Task + `:cancel` | Cancel future scheduled handoffs. Accepted manual and already handed-off runs continue. |
+
+Reads project persisted records without loading the source. For lists, pass `limit` (1–100) and return `next_cursor` as `before`. Inspect `incomplete_session_ids` for unreadable sources and `history_incomplete` for gaps in an individual task. Check `source_loaded` before cancellation and `run_condition` before running a task. When the source is unloaded, a nonterminal execution state describes the last persisted observation. HTTP 200 envelopes can carry errors: `40945` indicates an unavailable source session, and `40946` distinguishes `scheduling_disabled`, `plan_ended` and `execution_unresolved` in `details.reason`.
+
+Use the accepted execution ID to query its outcome. Cron prompt origins retain `job_id` and can include `execution_id` and `trigger`. Scheduled runs include `scheduled_at`, `occurrence_end` and `coalesced_count`. Use execution `turn_numbers` and a session result's `turn_number` to find the matching transcript turn. A market result's `run_id` refers to the market card run. See `GET /openapi.json` for the installed host's schemas.
+
 ### Workspace market cards
 
 A host advertising `capabilities.market_cards` supports the following authenticated routes under

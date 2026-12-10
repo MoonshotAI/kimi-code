@@ -1163,9 +1163,23 @@ const historyList = computed<{ is: Component; key: string; props: Record<string,
     });
 const historyRef = ref<{ reveal: (key: string) => Promise<HTMLElement | null>; release: () => void } | null>(null);
 async function revealTurn(id: string): Promise<HTMLElement | null> {
-  return await historyRef.value?.reveal(id) ?? null;
+  if (transcriptList) return await historyRef.value?.reveal(id) ?? null;
+  return [...chatRootRef.value?.querySelectorAll<HTMLElement>('[data-row-key]') ?? []].find(row => row.dataset.rowKey === id) ?? null;
 }
-defineExpose({ copyConversation, copyFinalSummary, revealTurn });
+const revealedTool = ref<{ row: string; id: string }>();
+async function revealRecord(row: string, toolId?: string) {
+  if (toolId && revealedTool.value?.id === toolId) {
+    revealedTool.value = undefined;
+    await nextTick();
+  }
+  revealedTool.value = toolId ? { row, id: toolId } : undefined;
+  await nextTick();
+  const element = await revealTurn(row);
+  if (!element || !toolId) return element;
+  return [...element.querySelectorAll<HTMLElement>('[data-scroll-anchor-id]')]
+    .find(node => node.dataset.scrollAnchorId === toolId && !node.closest('[inert]')) ?? null;
+}
+defineExpose({ revealRecord, copyConversation, copyFinalSummary, revealTurn });
 
 function isAssistantRunEnd(index: number): boolean {
   const turn = props.turns[index];
@@ -1665,6 +1679,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
           :items="assistantFold(turn).folded"
+          :reveal-tool-id="revealedTool?.row === turn.id ? revealedTool.id : undefined"
           mobile
           :streaming-tail-index="streamingTailIndex(turn)"
           :activity-run-tail-index="activityRunTailIndex(turn)"
@@ -1689,6 +1704,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             mobile
             :live="isLiveActivityRun(turn, blk)"
             :streaming="isStreamingActivityRun(turn, blk)"
+            :reveal-tool-id="revealedTool?.row === turn.id ? revealedTool.id : undefined"
             :force-open="inspector"
             :resolve-file-path="turnFilePathResolver(turn)"
             :resolve-image="turnImageResolver(turn)"

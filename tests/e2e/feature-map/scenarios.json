@@ -97,6 +97,7 @@
     {"file": "files/file-tool-cards-survive-restart.spec.ts", "features": ["38", "44", "A02", "C12", "K032", "K046", "L01", "L03", "T56"]},
     {"file": "files/mentioned-file-reaches-the-model.spec.ts", "features": ["23", "A12", "K138", "L01", "T48"]},
     {"file": "files/opens-workspace-dashboard.spec.ts", "features": ["131", "K161"]},
+    {"file": "files/opens-workspace-task-center.spec.ts", "features": ["132", "K173", "L11"]},
     {"file": "files/pasted-image-reaches-the-model.spec.ts", "features": ["T49"]},
     {"file": "files/previews-csv-files-without-experimental-settings.spec.ts", "features": ["83"]},
     {"file": "files/read-and-edit.spec.ts", "features": ["32", "44", "A13", "A14", "A18", "K104", "L01", "L03", "T56", "T57"]},

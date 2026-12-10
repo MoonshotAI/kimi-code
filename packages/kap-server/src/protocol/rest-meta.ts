@@ -6,6 +6,7 @@ import { fsOpenInAppIdSchema } from './rest-fs';
 
 export const metaCapabilitiesSchema = z.object({
   websocket: z.literal(true),
+  workspace_task_center: z.boolean().optional(),
   market_cards: z.literal(true),
   file_upload: z.literal(true),
   feedback: z.literal(true).optional(),

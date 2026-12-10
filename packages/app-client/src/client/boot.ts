@@ -1,6 +1,6 @@
 import { getClientApi } from './api';
 import { ref } from 'vue';
-import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import type { ReadRequestOptions, TaskSessionSource } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { isSessionAdminLocation, logError, logInfo, logWarn, readDashboardTargetFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
@@ -19,7 +19,7 @@ import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type { UseModelProviderState } from './useModelProviderState';
 import type { ExtendedState } from './types';
 import type { UseSessionSelection } from './sessionSelection';
-import { routeLocation, showDashboard } from './sessionRoute';
+import { historyTaskSource, restoreTaskCenter, routeLocation, showDashboard } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
 import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '@moonshot-ai/app-core/lib';
 
@@ -94,6 +94,8 @@ export interface WorkspaceBootDeps {
   connectEventsIfNeeded?: () => void;
   modelProvider: UseModelProviderState;
   bindSessionRoute: () => Promise<void>;
+  restoreTaskConversation: (source: TaskSessionSource) => Promise<number | undefined>;
+  setActiveSessionId: (id: string | undefined) => void;
   leaveToDraft: () => void;
   unpinSessions: (ids: string[]) => void;
   sessionSelection: UseSessionSelection;
@@ -112,7 +114,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
 
   function backfillPinnedSessions(options: ReadRequestOptions & { signal: AbortSignal }): void {
     for (const id of loadPinnedSessions()) {
-      if (sessionsStore().sessions.some((s) => s.id === id)) continue;
+      if (sessionsStore().sessions.some((s) => s.id === id) || (historyTaskSource() !== undefined && readSessionIdFromLocation(routeLocation()) === id)) continue;
       void deps.sessionSelection.backfillPinnedSession(id, options).then((outcome) => {
         if (!options.signal.aborted && outcome === 'stale') deps.unpinSessions([id]);
       }).catch(() => {});
@@ -158,6 +160,8 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
   }
 
   async function load(): Promise<void> {
+    restoreTaskCenter(rawState);
+    if (historyTaskSource() !== undefined) deps.setActiveSessionId(undefined);
     cancel();
     const run = new AbortController();
     controller = run;
@@ -253,7 +257,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       bootStage.value = 'session';
       const dashboard = typeof window === 'undefined' ? undefined : readDashboardTargetFromLocation(routeLocation());
       if (dashboard !== undefined) showDashboard(rawState, dashboard);
-      const permitsSessionSelection = () => rawState.mainView !== 'dashboard';
+      const permitsSessionSelection = () => rawState.mainView !== 'dashboard' && rawState.mainView !== 'taskCenter';
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =
@@ -266,8 +270,12 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       const sessionAdminDeepLink =
         typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
       if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
-      const urlSessionId =
-        typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
+      const taskSource = historyTaskSource();
+      const urlSessionId = taskSource === undefined && typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
+      if (taskSource) {
+        await deps.restoreTaskConversation(taskSource);
+        options.signal.throwIfAborted();
+      }
       let allowMostRecent = true;
       if (!sessionsStore().activeSessionId && urlSessionId !== undefined) {
         const outcome = sessionsStore().sessions.some((s) => s.id === urlSessionId)
@@ -285,7 +293,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       const nextSession = sessionsStore().sessions[0];
-      if (firstLoad && permitsSessionSelection() && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
+      if (taskSource === undefined && firstLoad && permitsSessionSelection() && !sessionsStore().activeSessionId && allowMostRecent && nextSession !== undefined) {
         await hydrateTarget(nextSession.id);
         if (permitsSessionSelection() && !sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
@@ -302,7 +310,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         void initialLoad.finishInBackground(backgroundOptions);
       }
       for (const id of liveHydrateIds) {
-        if (hydratedLiveIds.has(id)) continue;
+        if (hydratedLiveIds.has(id) || (taskSource !== undefined && id === readSessionIdFromLocation(routeLocation()))) continue;
         void sessionListStore().hydrateLiveSession(id, backgroundOptions).then(() => {
           if (backgroundOptions.signal.aborted || sessionListStore().hasDeletedTombstone(id) ||
             sessionListStore().hasArchiveTombstone(id)) return;

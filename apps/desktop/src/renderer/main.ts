@@ -101,6 +101,7 @@ const app = createApp(App).use(i18n);
 app.config.errorHandler = (err, _instance, info) => reportRendererException(err, info);
 app.use(clientPinia);
 const kimiI18n: KimiI18nApi = {
+  get locale() { return i18n.global.locale.value; },
   t: (key, params) => i18n.global.t(key, params as never),
 };
 app.provide(KimiI18nKey, kimiI18n);

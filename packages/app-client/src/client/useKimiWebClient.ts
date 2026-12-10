@@ -98,7 +98,7 @@ import { useSideChat } from './useSideChat';
 import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ExtendedState, ManagedMembership } from './types';
-import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { createConversationPool, findTaskConversationTurn, type ConversationEntry } from '../composables/useConversations';
 import { createWorkspaceBoot } from './boot';
 import { createSessionNavigation } from './sessionNavigation';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
@@ -452,6 +452,7 @@ const rawState: ExtendedState = reactive({
   },
   mainView: 'chat',
   dashboardTarget: null,
+  taskCenterTarget: null,
 });
 
 function setSessions(next: AppSession[]): void {
@@ -3104,6 +3105,7 @@ const mainUndoTarget = (sessionId: string, turnId?: string): { turnId: string; t
 const { sessionSelection, sessionRoute } = createSessionNavigation(rawState, {
   modelProvider,
   hasLoadedMessages,
+  hasCachedConversation: sessionId => mainConversationOf(sessionId) !== undefined,
   whenMainConversationLoaded,
   prefetchMainConversation: (sessionId) => {
     mainConversations.prefetch(sessionId, MAIN_AGENT_ID);
@@ -3204,6 +3206,8 @@ const workspaceBoot = createWorkspaceBoot(rawState, {
   connectEventsIfNeeded,
   modelProvider,
   bindSessionRoute: sessionRoute.bindSessionRoute,
+  restoreTaskConversation: source => sessionRoute.openTaskConversation(source, false, 'replace'),
+  setActiveSessionId,
   leaveToDraft: sessionRoute.leaveToDraft,
   unpinSessions,
   sessionSelection,
@@ -3640,6 +3644,14 @@ export function useKimiWebClient() {
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
     dashboardTarget: computed(() => rawState.dashboardTarget),
+    taskCenterTarget: computed(() => rawState.taskCenterTarget),
+    whenMainConversationLoaded,
+    async findTaskTurn(sessionId: string, target: { turnNumber?: number; toolId?: string }, current: () => boolean) {
+      const entry = mainConversationOf(sessionId);
+      return entry && await findTaskConversationTurn(mainConversations, entry, target, current);
+    },
+    sessionNavigationGeneration: sessionSelection.navigationGeneration,
+    openTaskCenter: sessionRoute.openTaskCenter,
     openDashboard: sessionRoute.openDashboard,
     mainView: computed(() => rawState.mainView),
     pendingBySession,
@@ -3771,6 +3783,7 @@ export function useKimiWebClient() {
     load: workspaceBoot.load,
     selectSession: sessionSelection.selectSession,
     openSessionLink: sessionSelection.openSessionLink,
+    openTaskConversation: sessionRoute.openTaskConversation,
     openSessionAdmin: (workspaceId?: string) => {
       if (workspaceId !== undefined) {
         sessionAdmin.applyFilters({

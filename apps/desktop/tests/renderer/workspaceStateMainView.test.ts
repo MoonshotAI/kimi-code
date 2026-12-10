@@ -6,7 +6,7 @@ import { renderToString } from 'vue/server-renderer';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import MobileTopBar from '../../../../packages/app-components/src/mobile/MobileTopBar.vue';
 import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
-import { filesStore, promptStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { filesStore, promptStore, sessionsStore, setWorkspacesHooks, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
@@ -21,6 +21,7 @@ beforeEach(() => {
   setKimiClientDeps({ t: (key) => key });
 });
 afterEach(() => {
+  setWorkspacesHooks(null);
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -219,9 +220,6 @@ async function createBoundState(options: SetupOptions) {
 }
 
 describe('mainView ↔ URL binding (session admin page)', () => {
-  beforeEach(() => {
-  });
-
   it('restores a remote dashboard on boot and keeps rc query parameters on navigation', async () => {
     const initialPath = '/devices/device-a/workspaces/other/dashboard?rc=1&from=test';
     const { rawState, url, ws } = createState({ initialPath, sessions: [pooledSession('old')] });
@@ -787,4 +785,160 @@ describe('load() deep links', () => {
     expect(url.path()).toBe('/sessions/s1');
     expect(url.added()).toBe(0);
   });
+});
+
+it('restores task details on boot and preserves relay prefix on navigation and popstate', async () => {
+  const prefix = '/devices/device-a';
+  const initialPath = prefix + '/workspaces/ws/tasks/s/t?rc=1';
+  const { rawState, ws } = createState({ initialPath: prefix + '/workspaces/ws/tasks/s', sessions: [pooledSession('old')] });
+  window.history.pushState(null, '', initialPath);
+  await ws.load();
+  await ws.bindSessionRoute();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState.activeSessionId).toBeUndefined();
+  ws.openTaskCenter({ workspaceId: 'ws', sessionId: 's', taskId: 't', executionId: 'run' });
+  expect(window.location.pathname + window.location.search).toBe(prefix + '/workspaces/ws/tasks/s/t/run?rc=1');
+  await goBack();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', { workspaceId: 'ws', sessionId: 's', taskId: 't' }));
+  await goBack();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', null));
+  expect(rawState.mainView).toBe('taskCenter');
+});
+
+it('keeps a task deep link when boot discovers the previous chat has been deleted', async () => {
+  const path = '/workspaces/other/tasks';
+  const { rawState, url, ws } = createState({ initialPath: path, sessions: [pooledSession('available')], activeSessionId: 'gone' });
+  vi.spyOn(getClientApi(), 'getSession').mockRejectedValue(new DaemonApiError({ code: 40401, msg: 'Session not found', requestId: 'example' }));
+  await ws.load();
+  await ws.bindSessionRoute();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState.activeSessionId).toBeUndefined();
+  expect(url.path()).toBe(path);
+  expect(url.added()).toBe(0);
+  await ws.selectSession('available');
+  ws.openTaskCenter({ workspaceId: 'other' });
+  await goBack();
+  await vi.waitFor(() => expect(rawState.mainView).toBe('chat'));
+  expect(rawState.activeSessionId).toBe('available');
+});
+
+it.each(['ssh/a', null])('restores the selected task host from history (%s)', async expectedHostId => {
+  const { rawState, ws } = await createBoundState({ initialPath: '/?rc=1' });
+  const target = { workspaceId: 'work', sessionId: 'source', taskId: 'task', expectedHostId };
+  ws.openTaskCenter(target);
+  ws.openTaskCenter({ workspaceId: 'another' });
+  await goBack();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', target));
+});
+
+it.each(['reload', 'history'])('checks the stored task conversation source before reopening a same-ID chat (%s)', async mode => {
+  const source = { workspaceId: 'ws1', sessionId: 'shared', expectedHostId: 'dev' };
+  const path = '/sessions/shared';
+  const { rawState, ws } = createState({ initialPath: path, sessions: [pooledSession('shared')] });
+  if (mode === 'history') await ws.bindSessionRoute();
+  window.history.replaceState({ ...window.history.state, taskSource: source }, '', path);
+  if (mode === 'reload') await ws.load();
+  else {
+    ws.openTaskCenter({ workspaceId: 'other' });
+    await goBack();
+  }
+  await vi.waitFor(() => expect(warningsStore().warnings).toEqual([expect.objectContaining({ title: 'workspace.taskCenter.sourceChanged' })]));
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', { workspaceId: source.workspaceId, expectedHostId: source.expectedHostId });
+  expect(rawState.activeSessionId).toBeUndefined();
+  expect(vi.mocked(getClientApi().getSession).mock.calls.filter(([id]) => id === 'shared')).toEqual([]);
+});
+
+it.each(['reload', 'history'])('records and revalidates the source when reopening the original task conversation (%s)', async mode => {
+  const row = pooledSession('shared');
+  const source = { workspaceId: row.workspaceId, sessionId: row.id, expectedHostId: null };
+  const { rawState, ws, url } = await createBoundState({ sessions: [row, pooledSession('ordinary')] });
+  const prepareTaskSource = vi.fn(async () => vi.fn(() => vi.fn()));
+  Object.assign(getClientApi(), { prepareTaskSource });
+  ws.openTaskCenter({ workspaceId: row.workspaceId, expectedHostId: null });
+  await ws.openTaskConversation(source, true);
+  expect(rawState.activeSessionId).toBe(row.id);
+  expect(window.history.state).toMatchObject({ taskSource: source });
+  ws.openSessionAdmin();
+  ws.closeSessionAdmin();
+  expect(window.history.state).toMatchObject({ taskSource: source });
+  ws.openTaskCenter({ workspaceId: row.workspaceId, expectedHostId: null });
+  workspacesStore().openWorkspace(row.workspaceId);
+  await vi.waitFor(() => expect(window.history.state).toMatchObject({ taskSource: source }));
+  if (mode === 'reload') await ws.load();
+  else {
+    ws.openTaskCenter({ workspaceId: row.workspaceId, expectedHostId: null });
+    await goBack();
+  }
+  await vi.waitFor(() => expect(rawState.mainView).toBe('chat'));
+  expect(prepareTaskSource.mock.calls).toEqual([[source], [source]]);
+  expect(window.history.state).toMatchObject({ taskSource: source });
+  await ws.selectSession('ordinary');
+  expect(url.path()).toBe('/sessions/ordinary');
+  expect(window.history.state.taskSource).toBeUndefined();
+});
+
+it('keeps a damaged task source history marker out of chat on boot', async () => {
+  const { rawState, ws } = createState({ initialPath: '/sessions/shared', sessions: [pooledSession('shared')] });
+  window.history.replaceState({ taskSource: { sessionId: 'shared', workspaceId: 'ws1' } }, '', '/sessions/shared');
+  await ws.load();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', null);
+  expect(rawState.activeSessionId).toBeUndefined();
+});
+
+it('keeps a blocked chat out of the active workspace and session manager return paths', async () => {
+  const row = pooledSession('shared');
+  const source = { workspaceId: row.workspaceId, sessionId: row.id, expectedHostId: null };
+  const { rawState, ws, url } = await createBoundState({ sessions: [row] });
+  const bind = vi.fn((_notify: () => void) => vi.fn());
+  Object.assign(getClientApi(), { prepareTaskSource: async () => bind });
+  ws.openTaskCenter({ workspaceId: row.workspaceId, expectedHostId: null });
+  await ws.openTaskConversation(source, false);
+  ws.openSessionAdmin();
+  bind.mock.calls[0]![0]();
+  ws.closeSessionAdmin();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(url.path()).toBe('/workspaces/ws1/local/tasks');
+  workspacesStore().openWorkspace(row.workspaceId);
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(url.path()).toBe('/workspaces/ws1/local/tasks');
+});
+
+it('returning from a task source conversation to a draft clears the source marker and supports history', async () => {
+  const row = pooledSession('shared');
+  const source = { workspaceId: row.workspaceId, sessionId: row.id, expectedHostId: null };
+  const { rawState, ws, url } = await createBoundState({ sessions: [row] });
+  const prepareTaskSource = vi.fn(async () => vi.fn(() => vi.fn()));
+  Object.assign(getClientApi(), { prepareTaskSource });
+  ws.openTaskCenter({ workspaceId: row.workspaceId, expectedHostId: null });
+  await ws.openTaskConversation(source, true);
+  workspacesStore().openNewSessionDraft();
+  expect(url.path()).toBe('/');
+  expect(rawState.mainView).toBe('chat');
+  expect(rawState.activeSessionId).toBeUndefined();
+  expect(window.history.state.taskSource).toBeUndefined();
+
+  await goBack();
+  await vi.waitFor(() => expect(rawState.activeSessionId).toBe(row.id));
+  expect(window.history.state).toMatchObject({ taskSource: source });
+  expect(prepareTaskSource.mock.calls).toEqual([[source], [source]]);
+  await goForward();
+  await vi.waitFor(() => expect(rawState.activeSessionId).toBeUndefined());
+  expect(url.path()).toBe('/');
+  expect(window.history.state.taskSource).toBeUndefined();
+});
+
+it('a failed history lookup for an unknown chat preserves the task center', async () => {
+  const target = { workspaceId: 'ws1', expectedHostId: null };
+  const { rawState, ws, url } = await createBoundState({});
+  ws.writeSessionUrl('missing', 'push');
+  ws.openTaskCenter(target);
+  const taskPath = url.path();
+  await goBack();
+  await vi.waitFor(() => expect(warningsStore().warnings).toEqual([expect.objectContaining({ title: 'sessions.openFailed' })]));
+  expect(url.path()).toBe(taskPath);
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', target);
+  expect(rawState.activeSessionId).toBeUndefined();
 });

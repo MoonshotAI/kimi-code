@@ -17,6 +17,8 @@ Kimi Code CLI 与桌面端内置了 **Kimi Agent Protocol (KAP)** 本地服务�
 
 ## 使用场景
 
+读取运行中宿主的 KAP 指南，可了解它是否支持查看和管理已有会话中的定时任务。
+
 直接用自然语言告诉你的 Agent 想做什么即可。
 
 可安装 `use-kimi-code` Skill：
