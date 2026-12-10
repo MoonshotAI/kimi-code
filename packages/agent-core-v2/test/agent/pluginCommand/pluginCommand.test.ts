@@ -12,7 +12,7 @@ import {
   PluginCommandActivated,
 } from '#/agent/pluginCommand/pluginCommand';
 
-import { appService, createTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
+import { appService, openTestAgent, useTestkitModel, type TestAgentContext } from '../../harness';
 
 const DEPLOY_COMMAND: PluginCommandDef = {
   pluginId: 'demo',
@@ -69,15 +69,15 @@ describe('AgentPluginCommandService', () => {
     }
   });
 
-  function agentWithDeployCommand(): TestAgentContext {
-    return createTestAgent(
+  async function agentWithDeployCommand(): Promise<TestAgentContext> {
+    return openTestAgent(
       appService(IPluginService, pluginServiceStub([DEPLOY_COMMAND])),
       { model: model() },
     );
   }
 
   it('publishes the activation event, enqueues the expanded body, and updates metadata', async () => {
-    ctx = agentWithDeployCommand();
+    ctx = await agentWithDeployCommand();
     model().script(say('deployed'));
 
     const events: PluginCommandActivated[] = [];
@@ -111,7 +111,7 @@ describe('AgentPluginCommandService', () => {
   });
 
   it('rejects an unknown command with request.invalid', async () => {
-    ctx = agentWithDeployCommand();
+    ctx = await agentWithDeployCommand();
 
     await expect(
       ctx

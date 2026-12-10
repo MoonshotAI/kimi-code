@@ -1,5 +1,6 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import type { MenuItemConstructorOptions } from 'electron';
 import {
   asTrayAttention,
@@ -27,11 +28,10 @@ vi.mock('electron', () => ({
   nativeImage: {
     createFromPath: () => ({ isEmpty: () => false, setTemplateImage: vi.fn() }),
   },
-  Tray: class {
+  Tray: class extends EventEmitter {
     setTitle = vi.fn();
     setToolTip = vi.fn();
     setContextMenu = vi.fn();
-    on = vi.fn();
     destroy = vi.fn();
   },
 }));
@@ -257,6 +257,17 @@ describe('tray telemetry', () => {
     expect(item, 'menu item exists').toBeDefined();
     (item?.click as (() => void) | undefined)?.();
   }
+
+  it('shows the main window on both click and double-click on Windows', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'win32', resourcesPath: process.resourcesPath });
+    const { createTray } = await importTray();
+    const actions = fakeActions();
+    const tray = createTray(actions)!;
+    tray.emit('click');
+    expect(actions.showMainWindow).toHaveBeenCalledOnce();
+    tray.emit('double-click');
+    expect(actions.showMainWindow).toHaveBeenCalledTimes(2);
+  });
 
   it('tracks open-session clicks from the attention entries, with the pending total', async () => {
     const { createTray, setTrayAttention } = await importTray();

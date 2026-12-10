@@ -12,7 +12,6 @@ import {
 import {
   InMemoryWireRecordPersistence,
   createTestAgent,
-  testAgent,
   type TestAgentContext,
 } from './harness';
 import { SyncDescriptor } from '#/_base/di/descriptors';
@@ -28,7 +27,7 @@ import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -101,13 +100,9 @@ const V2_RECORD_TYPES: ReadonlySet<string> = new Set([
   'prompt.aborted',
   'prompt.completed',
   'prompt.steered',
-  'token_counting.measured',
-  'token_counting.truncated',
-  'token_counting.rebased',
   'cron.add',
   'cron.delete',
   'cron.cursor',
-  'token_counting.turn_recorded',
   'turn.step.retrying',
   'turn.step.interrupted',
   'subagent.spawned',
@@ -319,9 +314,13 @@ describe('AgentRecords persistence metadata', () => {
     expectResumeMatches = true;
     persistence = new RecordingInMemoryWireRecordPersistence();
     ctx = createTestAgent({ persistence, autoConfigure: false });
+  });
+
+  async function restorePersisted(): Promise<void> {
+    await ctx.restorePersisted();
     context = ctx.get(IAgentLoopService);
     tokenCounting = ctx.tokenCounting;
-  });
+  }
 
   afterEach(async () => {
     try {
@@ -332,6 +331,14 @@ describe('AgentRecords persistence metadata', () => {
       await ctx.dispose();
     }
   });
+
+  async function restoreSeeded(): Promise<void> {
+    await ctx.dispose();
+    ctx = createTestAgent({ persistence, autoConfigure: false });
+    await ctx.restorePersisted();
+    context = ctx.get(IAgentLoopService);
+    tokenCounting = ctx.tokenCounting;
+  }
 
   it('heals an envelope-less stream on restore instead of rejecting it', async () => {
     persistence.records.push(
@@ -347,7 +354,7 @@ describe('AgentRecords persistence metadata', () => {
     );
 
     expectResumeMatches = false;
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.records.map((record) => record.type)).toEqual([
       'metadata',
@@ -378,7 +385,7 @@ describe('AgentRecords persistence metadata', () => {
       },
     );
 
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.rewrites).toEqual([]);
     expect(persistence.records.filter((record) => record.type === 'metadata')).toHaveLength(1);
@@ -397,7 +404,7 @@ describe('AgentRecords persistence metadata', () => {
     for await (const record of ctx.get(IAppendLogStore).read<WireRecord>('', AGENT_WIRE_RECORD_KEY)) {
       if (record.type === 'context.append_message') break;
     }
-    await ctx.restorePersisted();
+    await restoreSeeded();
     expect(ctx.context.history()).toHaveLength(2);
   });
 
@@ -427,7 +434,7 @@ describe('AgentRecords persistence metadata', () => {
       } as unknown as WireRecord,
     );
 
-    await ctx.restorePersisted();
+    await restoreSeeded();
 
     expect(persistence.rewrites).toHaveLength(1);
     expect(persistence.records[0]).toMatchObject({
@@ -503,7 +510,7 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'goal.update', status: 'blocked', reason: 'needs credentials', actor: 'model' },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(context.history()).toHaveLength(0);
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'g1',
@@ -527,7 +534,7 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'forked', time: 2 },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(persistence.records.slice(0, 3).map((record) => record.type)).toEqual([
       'metadata',
       'goal.create',
@@ -560,7 +567,7 @@ describe('AgentRecords persistence metadata', () => {
       },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(ctx.get(IAgentGoalService).getGoal().goal).toMatchObject({
       goalId: 'fork-goal',
       objective: 'fork work',
@@ -579,11 +586,12 @@ describe('AgentRecords persistence metadata', () => {
       { type: 'forked', time: 2 },
     );
 
-    await expect(ctx.restorePersisted()).resolves.toBeUndefined();
+    await restorePersisted();
     expect(context.history()).toHaveLength(0);
   });
 
   it('keeps context size tracking live across runtime restore', async () => {
+    await ctx.open();
     await ctx.restore([
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
       {
@@ -607,15 +615,21 @@ describe('AgentRecords persistence metadata', () => {
       },
     ]);
 
+    context = ctx.get(IAgentLoopService);
+    tokenCounting = ctx.tokenCounting;
     expect(context.history()).toHaveLength(1);
     const restored = tokenCounting.get();
     expect(restored.measured).toBe(0);
     expect(restored.size).toBe(restored.estimated);
     expect(restored.size).toBeGreaterThan(0);
 
-    await ctx.dispatcher.dispatch(
-      new TokenCountingMeasured({ agentId: 'main', length: 1, tokens: 42 }),
-    );
+    context.remind(historyEntryFromContext({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'restored answer' }],
+      toolCalls: [],
+      usage: { inputOther: 40, output: 2, inputCacheRead: 0, inputCacheCreation: 0 },
+    }));
+    context.flushReminders();
     expect(tokenCounting.get()).toEqual({
       size: 42,
       measured: 42,

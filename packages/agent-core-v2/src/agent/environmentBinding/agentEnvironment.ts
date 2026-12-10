@@ -206,7 +206,7 @@ registerScopedService(
   LifecycleScope.Agent,
   IAgentEnvironmentService,
   AgentEnvironmentService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'agentEnvironmentBinding',
 );
 
@@ -221,6 +221,6 @@ registerScopedService(
   LifecycleScope.Session,
   IAgentEnvironmentOverlay,
   DefaultAgentEnvironmentOverlay,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'agentEnvironmentBinding',
 );

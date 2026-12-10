@@ -3,11 +3,11 @@ import {
   ErrorCodes,
   Error2,
   IAgentGoalService,
-  IAgentLifecycleService,
   IAgentLoopService,
   IAgentPlanService,
   IAgentSwarmService,
   IAgentTowerService,
+  ISessionPermissionModeCoordinator,
   resumeSessionById,
   towerEnterFailureMessage,
   type BindAgentInput,
@@ -105,9 +105,9 @@ export async function applyAgentConfigToSession(
     applyThinking(loop, agentConfig.thinking);
   }
   if (agentConfig.permission_mode !== undefined) {
-    agent.accessor
-      .get(IAgentLifecycleService)
-      .broadcastPermissionMode(agentConfig.permission_mode as PermissionMode);
+    session.accessor
+      .get(ISessionPermissionModeCoordinator)
+      .broadcast(agentConfig.permission_mode as PermissionMode);
   }
   if (agentConfig.plan_mode !== undefined) {
     const plan = agent.accessor.get(IAgentPlanService);

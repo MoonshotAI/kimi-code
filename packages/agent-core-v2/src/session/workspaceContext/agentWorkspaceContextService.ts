@@ -78,6 +78,6 @@ registerScopedService(
   LifecycleScope.Agent,
   ISessionWorkspaceContext,
   AgentWorkspaceContextService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'workspaceContext',
 );

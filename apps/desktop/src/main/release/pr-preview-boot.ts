@@ -1,6 +1,7 @@
 import { createRequire, Module } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { app, ipcMain, Menu, MenuItem } from 'electron';
+import { acquireSingleInstanceLock } from '../app/single-instance';
 import { scheduleDesktopRelaunch } from '../app/relaunch';
 import { IPC } from '../ipc/ipc-channels';
 import { isCanaryChannelEnabled } from './release-channel';
@@ -18,14 +19,35 @@ import {
   readPersistedPrPreviewState,
   writePersistedPrPreviewState,
 } from './pr-preview-state';
-import type { HostCompatFingerprint, PrPreviewActiveInfo } from '../../shared/pr-preview';
+import type { HostCompatFingerprint, PrPreviewActiveInfo, PrPreviewRollbackNotice } from '../../shared/pr-preview';
 
 interface ModuleInternal {
   _initPaths?: () => void;
 }
 
+interface PendingRollbackLog {
+  notice: PrPreviewRollbackNotice;
+  bootFailures: number;
+}
+
+interface BootOutcomeLogger {
+  info: (message: string) => void;
+  warn: (message: string) => void;
+}
+
 const patchedMenus = new WeakSet<Menu>();
 let menuHookInstalled = false;
+let pendingRollbackLog: PendingRollbackLog | undefined;
+
+function rollBackPrPreview(userDataDir: string, notice: PrPreviewRollbackNotice, bootFailures: number): void {
+  writePersistedPrPreviewState(userDataDir, {
+    schemaVersion: 1,
+    active: null,
+    bootFailures: 0,
+    lastRollback: notice,
+  });
+  pendingRollbackLog = { notice, bootFailures };
+}
 
 function injectHostNodeModulesPath(hostAppPath: string): void {
   const hostNodeModules = join(hostAppPath, 'node_modules');
@@ -147,6 +169,7 @@ export interface BootPrPreviewDeps {
   arch?: string;
   loadBundleMain?: (bundleMainPath: string) => void;
   installHooks?: (userDataDir: string, active: PrPreviewActiveInfo) => void;
+  acquireSingleInstanceLock?: () => boolean;
 }
 
 export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
@@ -170,22 +193,25 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
   }
 
   if (argv.includes('--no-pr-preview') || env['KIMI_DISABLE_PR_PREVIEW'] === '1') {
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(persisted.active, 'disabled-by-flag'),
-    });
+    rollBackPrPreview(
+      userDataDir,
+      buildRollbackNotice(persisted.active, 'disabled-by-flag'),
+      persisted.bootFailures,
+    );
+    return false;
+  }
+
+  const acquireLock = deps.acquireSingleInstanceLock ?? acquireSingleInstanceLock;
+  if (isPackaged && !argv.includes('--screenshot-diagnostics') && !acquireLock()) {
     return false;
   }
 
   if (persisted.bootFailures >= MAX_BOOT_FAILURES_BEFORE_ROLLBACK) {
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(persisted.active, 'crash-loop', persisted.lastBootError),
-    });
+    rollBackPrPreview(
+      userDataDir,
+      buildRollbackNotice(persisted.active, 'crash-loop', persisted.lastBootError),
+      persisted.bootFailures,
+    );
     return false;
   }
 
@@ -193,39 +219,24 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
   try {
     bundleDir = prPreviewBundleDir(userDataDir, persisted.active.commitSha);
   } catch {
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(persisted.active, 'missing-bundle'),
-    });
+    rollBackPrPreview(userDataDir, buildRollbackNotice(persisted.active, 'missing-bundle'), persisted.bootFailures);
     return false;
   }
 
   const manifest = readBundleManifestSync(bundleDir);
   if (manifest === null) {
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(persisted.active, 'missing-bundle'),
-    });
+    rollBackPrPreview(userDataDir, buildRollbackNotice(persisted.active, 'missing-bundle'), persisted.bootFailures);
     return false;
   }
 
   const hostCompat = deps.hostCompat ?? __KIMI_HOST_COMPAT__;
   const compat = checkBundleCompatibility(bundleDir, manifest, hostCompat, deps.platform, deps.arch);
   if (!compat.ok) {
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(
-        persisted.active,
-        'incompatible-host',
-        compat.detail ?? compat.message,
-      ),
-    });
+    rollBackPrPreview(
+      userDataDir,
+      buildRollbackNotice(persisted.active, 'incompatible-host', compat.detail ?? compat.message),
+      persisted.bootFailures,
+    );
     return false;
   }
 
@@ -286,12 +297,30 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
       env['KIMI_RENDERER_DEV_URL'] = previousDevRendererUrl;
     }
     const detail = error instanceof Error ? error.message : String(error);
-    writePersistedPrPreviewState(userDataDir, {
-      schemaVersion: 1,
-      active: null,
-      bootFailures: 0,
-      lastRollback: buildRollbackNotice(activeInfo, 'boot-error', detail),
-    });
+    rollBackPrPreview(userDataDir, buildRollbackNotice(activeInfo, 'boot-error', detail), persisted.bootFailures + 1);
     return false;
+  }
+}
+
+export function logPrPreviewBootOutcome(logger: BootOutcomeLogger): void {
+  const context = getPrPreviewRuntimeContext();
+  if (context !== null) {
+    logger.info(`[pr-preview] running PR #${context.active.pr} (${context.active.shortSha}) on host ${context.hostVersion}`);
+    return;
+  }
+  const pending = pendingRollbackLog;
+  pendingRollbackLog = undefined;
+  if (pending === undefined) return;
+  const { notice, bootFailures } = pending;
+  const message = [
+    `[pr-preview] rolled back PR #${notice.pr} (${notice.shortSha}) to the host build`,
+    `reason=${notice.reason}`,
+    `boot_failures=${bootFailures}`,
+    ...(notice.detail === undefined ? [] : [`detail=${JSON.stringify(notice.detail)}`]),
+  ].join(' ');
+  if (notice.reason === 'disabled-by-flag') {
+    logger.info(message);
+  } else {
+    logger.warn(message);
   }
 }

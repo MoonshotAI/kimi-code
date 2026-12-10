@@ -8,7 +8,7 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (34 sections · 2 overlay(s))
+# Index (35 sections · 2 overlay(s))
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/agent/task/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
@@ -34,6 +34,7 @@
 #   read                     src/agent/tools/os/read/configSection.ts
 #   secondaryModel           src/session/subagent/configSection.ts
 #   services                 src/features/web/config/configSection.ts
+#   skills                   src/features/skill/catalog/configSection.ts
 #   subagent                 src/session/subagent/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
 #   task                     src/agent/task/configSection.ts
@@ -448,6 +449,18 @@ merge_all_available_skills = true
     # key: string
     # oauth_host: string
   # custom_headers: record<string, string>
+
+# ##########################################################################
+# skills
+#   owner: src/features/skill/catalog/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[skills]
+# config: object[] — one entry per item:
+  # name: string
+  # path: string
+  # enabled: boolean
 
 # ##########################################################################
 # subagent

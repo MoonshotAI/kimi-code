@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -19,7 +19,7 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
-import { startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
 import { CoreLoopEvent } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
@@ -96,7 +96,7 @@ async function startBrowserTestServer(prefix: string, control: Control, subagent
     async dispose() {
       await server.close();
       access.dispose();
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
     },
   };
 }
@@ -119,7 +119,7 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
 
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.start();
+  await loop.ready();
   const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
     readonly id: string;
     readonly handler: (
@@ -285,7 +285,7 @@ it('keeps the built-in browser for chats that already used it when agent control
   const harness = await startBrowserTestServer('desktop-browser-tool-keep-', control);
   const useTool = async (agent: Agent, toolName: string, args: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     loop.remind(historyEntryFromContext(
       { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: `call-${toolName}`, name: toolName, arguments: args }] },
     ));
@@ -305,7 +305,7 @@ it('keeps the built-in browser for chats that already used it when agent control
     await useTool(used!, NAME, '{}');
     await useTool(past!, 'select_tools', JSON.stringify({ names: [NAME] }));
     const schemaLoop = schema!.accessor.get(IAgentLoopService);
-    await schemaLoop.start();
+    await schemaLoop.ready();
     schemaLoop.remind(historyEntryFromContext({
       role: 'system',
       content: [],
@@ -359,7 +359,7 @@ it('does not keep the built-in browser for chats whose only browser attempts wer
   const harness = await startBrowserTestServer('desktop-browser-tool-refused-', control);
   const settle = async (agent: Agent, toolName: string, args: string, output: string) => {
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
     const id = `call-${toolName}`;
     loop.remind(
       historyEntryFromContext({ role: 'assistant', content: [], toolCalls: [{ type: 'function', id, name: toolName, arguments: args }] }),
@@ -645,6 +645,39 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect((await call(explorer.agent, 11)).isError).toBe(true);
     expect(runBrowserAutomation).toHaveBeenCalledTimes(5);
   } finally {
+    await harness.dispose();
+  }
+}, 30000);
+
+it('hands back main browser control when the main agent starts a new turn, not when another agent does', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-main-turn-', createControl());
+  try {
+    browserControlOwnership.reset();
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const lifecycle = session.accessor.get(IAgentLifecycleService);
+    const mainContext = lifecycle.get('main') ?? await lifecycle.create({ agentId: 'main' });
+    const main = await agentOf(session);
+    const workerContext = await lifecycle.create({ agentId: 'worker' });
+    const worker = await agentOf(session, 'worker');
+
+    browserControlOwnership.observeTurn(session.id, 1);
+    browserControlOwnership.sync([{ browserId: 'browser-1', sessionId: session.id, turnId: 'turn-1', status: 'running' }]);
+    browserControlOwnership.takeOver('browser-1');
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    worker.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'worker-step-2' } }),
+      workerContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(true);
+
+    main.accessor.get(IEventBus).publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId: 2, step: 1, stepId: 'main-step-2' } }),
+      mainContext,
+    );
+    expect(browserControlOwnership.isBlocked(session.id)).toBe(false);
+  } finally {
+    browserControlOwnership.reset();
     await harness.dispose();
   }
 }, 30000);

@@ -116,7 +116,7 @@ export class AutoReviewService extends Service implements IAutoReviewService {
     super();
     this._register(this.states.contributeState(autoReviewCallDecisionsKey));
     this._register(this.states.contributeState(autoReviewAncestryKey));
-    this._register(dispatcher.hooks.onDidRestore.register('autoReview', async (_ctx, next) => {
+    this._register(dispatcher.afterRestore('autoReview', async () => {
       if (
         flags.enabled(AUTO_REVIEW_FLAG_ID) &&
         this.scopeContext.agentId !== MAIN_AGENT_ID &&
@@ -128,7 +128,6 @@ export class AutoReviewService extends Service implements IAutoReviewService {
           ...ancestrySnapshotOf(this.scopeContext, agentLifecycle),
         }));
       }
-      await next();
     }));
     this._register(
       permissionGate.registerReviewer(

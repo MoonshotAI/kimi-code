@@ -1,24 +1,28 @@
-import { execFileSync, execSync, spawn } from 'node:child_process';
+import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { request as httpRequest } from 'node:http';
 import { existsSync, realpathSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir, userInfo } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
-import type { Readable } from 'node:stream';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
+import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
+import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { createVitest, type TestProject } from 'vitest/node';
 
-import { WaitTimeoutError } from '#/errors';
-import { CLI_BUILD_ENV, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
+import { TestkitError, WaitTimeoutError } from '#/errors';
+import { startBrowserSite } from '#/fixtures/browser-site';
+import { CLI_BUILD_ENV, CLI_ENTRY_ENV, installedKimiCliEntry, KIMI_SERVICE_URL, kimiCliBuild, kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import { kimiConfigToml, mergeKimiConfig } from '#/fixtures/config';
 import { expectGolden, jsonDifferences, REFRESH_ENV, stableJson } from '#/fixtures/golden';
 import { isolateProcessEnv, TEST_ENV_DEFAULTS, testEnv, UNIT_TEST_SWITCHES } from '#/fixtures/env';
@@ -31,18 +35,33 @@ import {
   runGit,
   startHangingGitRemote,
 } from '#/fixtures/git';
-import { createTestHome, osHomeEnv, PRODUCT_RECORD_MAX_BYTES, productRecords, UNUSUAL_PATH_PART, type TestHome } from '#/fixtures/home';
+import {
+  createTestHome,
+  osHomeEnv,
+  PRODUCT_RECORD_MAX_BYTES,
+  productRecords,
+  removeDirectory,
+  shortPathOf,
+  UNUSUAL_PATH_PART,
+  type TestHome,
+} from '#/fixtures/home';
 import { fakeMcpServer, readMcpCalls, readMcpStarts, writeMcpConfig, type McpServerEntry } from '#/fixtures/mcp';
 import { startFakeMcpHttpServer } from '#/fixtures/mcp-http';
+import { FAKE_MCP_OAUTH_APPROVE } from '#/fixtures/mcp-oauth';
 import { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 import { installNetworkGuard, isLoopback, tcpTargetOf } from '#/fixtures/network';
 import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures/normalize';
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
+import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
+import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
+import { systemBrowserEnv } from '#/fixtures/system-browser';
+import { TIMEOUTS } from '#/fixtures/timeouts';
 import { deferred, gate, until, waitForEvent } from '#/fixtures/wait';
 import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
+import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
@@ -54,6 +73,40 @@ async function startScript(home: TestHome, source: string, options: Partial<Star
   const entry = join(home.root, `probe-${Math.random().toString(36).slice(2)}.mjs`);
   await writeFile(entry, `import { connect } from 'node:net';\n${source}\n`);
   return TestProcess.start({ label: 'probe', command: { entry }, cwd: home.workspace, env: testEnv(), logDir: home.root, ...options });
+}
+
+const CAN_HOLD_A_PATH = process.platform === 'darwin' || process.platform === 'win32';
+
+interface HeldPath {
+  readonly path: string;
+  release(): Promise<void>;
+}
+
+async function holdPathDeepIn(home: TestHome): Promise<HeldPath> {
+  const deep = join(home.home, 'AppData', 'Local', 'Vendor', 'User Data', 'Default', 'Cache');
+  await mkdir(deep, { recursive: true });
+  let released = false;
+  if (process.platform === 'win32') {
+    const holder = await startScript(home, "console.log('ready');\nsetInterval(() => {}, 60_000);", { cwd: deep });
+    await holder.waitForLine((line) => line === 'ready');
+    return {
+      path: deep,
+      release: async () => {
+        if (!released) await holder.forceKill();
+        released = true;
+      },
+    };
+  }
+  const locked = join(deep, 'data_0');
+  await writeFile(locked, 'x');
+  execFileSync('chflags', ['uchg', locked]);
+  return {
+    path: locked,
+    release: async () => {
+      if (!released && existsSync(locked)) execFileSync('chflags', ['nouchg', locked]);
+      released = true;
+    },
+  };
 }
 
 describe('bashPathOf', () => {
@@ -378,6 +431,36 @@ describe('child process environment', () => {
       restore();
     }
   });
+
+  it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(installedKimiCliEntry({})).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: '' })).toBeUndefined();
+    expect(installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: '' })).toBe(entry);
+    const restore = isolateProcessEnv({ set: { [CLI_ENTRY_ENV]: entry } });
+    try {
+      expect(kimiCliCommand()).toEqual({ entry, env: { NODE_PATH: '' } });
+      expect(kimiCliCommand('source')).toMatchObject({ entry: repoPath('apps', 'kimi-code', 'src', 'main.ts') });
+      expect(kimiCliCommand('dist')).toEqual({ entry: repoPath('apps', 'kimi-code', 'dist', 'main.mjs') });
+    } finally {
+      restore();
+    }
+  });
+
+  it('refuses an installed CLI entry that would test something else than the installed package', async () => {
+    const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
+    onTestFinished(() => rm(installed, { recursive: true, force: true }));
+    const entry = join(installed, 'main.mjs');
+    await writeFile(entry, '');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: entry, [CLI_BUILD_ENV]: 'dist' })).toThrow(`Set ${CLI_ENTRY_ENV} or ${CLI_BUILD_ENV}, not both`);
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: 'dist/main.mjs' })).toThrow('must be an absolute path');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: join(installed, 'missing.mjs') })).toThrow('which does not exist');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath('apps', 'kimi-code', 'package.json') })).toThrow('points inside the repository');
+    expect(() => installedKimiCliEntry({ [CLI_ENTRY_ENV]: repoPath() })).toThrow('points inside the repository');
+  });
 });
 
 describe('killProcessTree', () => {
@@ -410,6 +493,95 @@ describe('killProcessTree', () => {
   }, 15_000);
 });
 
+function groupedEntry(pid: number, parent: number, group: number, started: string): ProcessEntry {
+  return { pid, parent, group, started, command: `process ${pid}` };
+}
+
+describe('process tree', () => {
+  it('lists this test process under its parent', async () => {
+    const self = (await listProcesses()).find((entry) => entry.pid === process.pid);
+    expect(self).toMatchObject({ parent: process.ppid });
+    expect(self?.command).not.toBe('');
+  });
+
+  it('takes the tree of a process only when this test process started it, and says so when it did not', async () => {
+    await expect(childProcessTree(process.ppid)).rejects.toThrow(`Process ${process.ppid} is not a child of this test process`);
+    expect(await childProcessTree(undefined)).toEqual([]);
+  });
+
+  it('follows children from a root and leaves out unrelated processes and self-parented entries', () => {
+    const entry = (pid: number, parent: number, started: string): ProcessEntry => ({ pid, parent, started, command: `process ${pid}` });
+    const table = [entry(0, 0, '0'), entry(10, 1, '100'), entry(11, 10, '110'), entry(12, 11, '120'), entry(20, 1, '105'), entry(21, 20, '106')];
+    expect(processTree(10, table).map((found) => found.pid)).toEqual([10, 11, 12]);
+    expect(processTree(30, table)).toEqual([]);
+  });
+
+  it('keeps following a process found in an earlier listing after the process that started it exits', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const background = groupedEntry(601, 600, 601, '30');
+    const follow = trackProcesses([groupedEntry(500, process.pid, 500, '10'), shell]);
+    expect(follow([self, shell, background]).map((found) => found.pid)).toEqual([600, 601]);
+    expect(follow([self, { ...background, parent: 1 }]).map((found) => found.pid)).toEqual([601]);
+  });
+
+  it('counts a process group only while a process it already knew is in it, and never the group of this test process', () => {
+    const self = groupedEntry(process.pid, process.ppid, 1, '1');
+    const shell = groupedEntry(600, 500, 600, '20');
+    const joined = groupedEntry(602, 1, 600, '40');
+    expect(trackProcesses([shell])([self, shell, joined]).map((found) => found.pid)).toEqual([600, 602]);
+    expect(trackProcesses([shell])([self, groupedEntry(600, 1, 600, '90'), groupedEntry(603, 600, 600, '95')])).toEqual([]);
+    const started = groupedEntry(701, process.pid, 1, '6');
+    expect(trackProcesses([started])([self, groupedEntry(700, process.ppid, 1, '5'), started]).map((found) => found.pid)).toEqual([701]);
+  });
+
+  it('passes over a process that exits while it is being stopped, and lists the ones it could not stop', async () => {
+    const sleeper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { stdio: 'ignore' });
+    try {
+      const tree = await childProcessTree(sleeper.pid);
+      const kill = vi.spyOn(process, 'kill');
+      try {
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+        });
+        await expect(stopProcesses(tree)).resolves.toBeUndefined();
+        kill.mockImplementation(() => {
+          throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+        });
+        await expect(stopProcesses(tree)).rejects.toThrow(`Could not stop 1 process(es):\n- pid ${sleeper.pid} (parent ${process.pid}`);
+      } finally {
+        kill.mockRestore();
+      }
+    } finally {
+      sleeper.kill('SIGKILL');
+    }
+  });
+
+  it('reports a process that outlived the process that started it, until it is stopped', async () => {
+    const leftoverCode = "process.stdout.write(String(process.pid) + '\\n'); setInterval(() => {}, 60_000)";
+    const parentCode = `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(leftoverCode)}], { stdio: ['ignore', 1, 2], detached: process.platform === 'win32' }); setInterval(() => {}, 60_000)`;
+    const parent = spawn(process.execPath, ['-e', parentCode], { detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'inherit'] });
+    let leftoverPid: number | undefined;
+    try {
+      const [data] = await once(parent.stdout.setEncoding('utf8'), 'data', { signal: AbortSignal.timeout(5_000) });
+      leftoverPid = Number(String(data).trim());
+      const tree = await childProcessTree(parent.pid);
+      expect(tree.map((found) => found.pid)).toEqual([parent.pid, leftoverPid]);
+      const exited = once(parent, 'exit', { signal: AbortSignal.timeout(5_000) });
+      process.kill(parent.pid!, 'SIGKILL');
+      await exited;
+      const left = await processesLeftBehind(tree, { timeoutMs: 1_000 });
+      expect(left.map((found) => found.pid)).toEqual([leftoverPid]);
+      await stopProcesses(left);
+      expect(await processesLeftBehind(tree, { timeoutMs: TIMEOUTS.wait })).toEqual([]);
+      leftoverPid = undefined;
+    } finally {
+      if (leftoverPid !== undefined && leftoverPid > 1) killProcessTree(leftoverPid);
+      if (parent.pid !== undefined && parent.exitCode === null && parent.signalCode === null) killProcessTree(parent.pid);
+    }
+  }, 30_000);
+});
+
 describe('nodeShellCommand', () => {
   it('runs the source unchanged through the platform shell, escapes and shell metacharacters included', () => {
     const source = 'process.stdout.write(JSON.stringify(["a\\nb", "say \\"hi\\"", "50% & $HOME > `x` | %PATH%"]))';
@@ -418,14 +590,34 @@ describe('nodeShellCommand', () => {
   });
 });
 
+describe('powerShellBrowserStandIn', () => {
+  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+    const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
+    const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
+    const env = { ...process.env, ...systemBrowserEnv(log) };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's";
+    const script = `try { Start-Process -FilePath '${url.replaceAll("'", "''")}' -ErrorAction Stop } catch { exit 1 }`;
+
+    execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { env, windowsHide: true });
+    const edition = execFileSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', 'Write-Output "edition $($PSVersionTable.PSEdition)"'], { env, encoding: 'utf8', windowsHide: true });
+    const failed = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', 'exit 3'], { env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+    expect(edition.trim()).toBe('edition Desktop');
+    expect(failed.status).toBe(3);
+  }, 60_000);
+});
+
 describe('testEnv', () => {
-  it('drops KIMI_ variables, vendor keys and proxies, then applies the test defaults', () => {
+  it('drops KIMI_ variables, vendor keys, GitHub tokens and proxies, then applies the test defaults', () => {
     const env = testEnv({
       base: {
         PATH: '/usr/bin',
         KIMI_CODE_EXPERIMENTAL_FLAG: '1',
         KIMI_MODEL_NAME: 'real',
         OPENAI_API_KEY: 'sk-real',
+        GH_TOKEN: 'YOUR_GITHUB_TOKEN',
+        GITHUB_TOKEN: 'YOUR_GITHUB_TOKEN',
         HTTPS_PROXY: 'http://proxy.example.test',
       },
     });
@@ -591,6 +783,20 @@ describe('useIsolatedTestProcess', () => {
     expect(realpathSync.native(temp)).toBe(temp);
   });
 
+  it.runIf(process.platform === 'win32')('spells a folder named with spaces, %TEMP% and non-ASCII characters in 8.3 form that opens the same folder', async () => {
+    const folder = await mkdtemp(join(tmpdir(), `long folder %TEMP%${UNUSUAL_PATH_PART}-`));
+    await writeFile(join(folder, 'probe.txt'), 'same folder');
+    const shortPath = shortPathOf(folder);
+    expect(basename(shortPath)).toMatch(/~\d/);
+    expect(shortPath.includes(UNUSUAL_PATH_PART)).toBe(false);
+    expect(realpathSync.native(shortPath)).toBe(folder);
+    expect(await readFile(join(shortPath, 'probe.txt'), 'utf8')).toBe('same folder');
+  });
+
+  it.runIf(process.platform !== 'win32')('refuses to give an 8.3 short name off Windows', () => {
+    expect(() => shortPathOf(tmpdir())).toThrow(TestkitError);
+  });
+
   it('names every test home with a space and a non-ASCII character, also outside the preset temp folder', async () => {
     expect(UNUSUAL_PATH_PART).toContain(' ');
     expect(UNUSUAL_PATH_PART).toMatch(/[^\x00-\x7f]/);
@@ -612,6 +818,21 @@ describe('useIsolatedTestProcess', () => {
     } finally {
       await rm(systemTemp, { recursive: true, force: true });
     }
+  });
+
+  it('fails a test that passes only on a retry and keeps a first-attempt pass green', async () => {
+    const { code, report, stderr } = await runFixtureFile('retry-guard.test.ts');
+    expect(code, stderr).toBe(1);
+    expect(report.testResults[0]?.assertionResults).toMatchObject([
+      {
+        status: 'failed',
+        failureMessages: [
+          expect.stringContaining('expected 1 to be 2'),
+          expect.stringContaining('"fails on the first attempt and passes on the retry" failed and then passed on retry, so it is flaky'),
+        ],
+      },
+      { status: 'passed' },
+    ]);
   });
 
   it('keeps a Unix socket in a folder made in the temp folder under the 104-byte macOS path limit', async () => {
@@ -671,6 +892,64 @@ describe('useIsolatedTestProcess stubs', () => {
       expect(process.env['HOME']).toBe(isolatedHome);
       expect('testkitStubProbe' in globalThis).toBe(false);
       expect(globalThis.fetch).toBe(nativeFetch);
+    });
+  });
+});
+
+describe('warmModuleGraph', () => {
+  const virtualData = {
+    name: 'warm-module-graph-virtual-data',
+    resolveId: (id: string) => (id === 'virtual:warm-data' ? '\0virtual:warm-data' : undefined),
+    load: (id: string) => (id === '\0virtual:warm-data' ? 'export default 3;\n' : undefined),
+  };
+
+  async function vitestProject(files: Record<string, string>): Promise<TestProject> {
+    const root = realpathSync.native(await mkdtemp(join(tmpdir(), 'warm-module-graph-')));
+    for (const [name, source] of Object.entries(files)) await writeFile(join(root, name), source);
+    const output = new PassThrough().resume();
+    const vitest = await createVitest('test', { root, config: false, watch: false }, { logLevel: 'silent', plugins: [virtualData] }, { stdout: output, stderr: output });
+    onTestFinished(() => vitest.close());
+    const [project] = vitest.projects;
+    if (project === undefined) throw new Error('Vitest created no project for the test root.');
+    return project;
+  }
+
+  function transformedModules(project: TestProject, environment: string): string[] {
+    const modules = [...(project.vite.environments[environment]?.moduleGraph.idToModuleMap.values() ?? [])];
+    return modules.filter((module) => module.transformResult !== null).map((module) => basename(module.id ?? '')).toSorted();
+  }
+
+  it('transforms every module the entries reach, statically or dynamically, without running any of them', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { shared } from './shared';\nimport data from 'virtual:warm-data';\nexport const load = () => import('./lazy');\nexport const total = shared + data;\n",
+      'shared.ts': "(globalThis as Record<string, unknown>)['warmModuleGraphRan'] = true;\nexport const shared = 1;\n",
+      'lazy.ts': 'export const lazy = 2;\n',
+      'unused.ts': 'export const unused = 4;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect(transformedModules(project, 'client')).toEqual(['\0virtual:warm-data', 'entry.ts', 'lazy.ts', 'shared.ts']);
+    expect('warmModuleGraphRan' in globalThis).toBe(false);
+  });
+
+  it('skips a reached module that does not transform, but fails with Vite\'s own error for an entry that does not', async () => {
+    const project = await vitestProject({
+      'entry.ts': "import { broken } from './broken';\nexport const value = broken;\n",
+      'broken.ts': 'export const broken = ;\n',
+    });
+
+    await warmModuleGraph(project, ['/entry.ts']);
+
+    expect(transformedModules(project, 'ssr')).toEqual(['entry.ts']);
+    await expect(warmModuleGraph(project, ['/broken.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/broken\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('broken.ts') }),
+    });
+    await expect(warmModuleGraph(project, ['/missing.ts'])).rejects.toMatchObject({
+      message: expect.stringMatching(/^Vite could not transform \/missing\.ts in the (ssr|client) environment of project /),
+      cause: expect.objectContaining({ message: expect.stringContaining('missing.ts') }),
     });
   });
 });
@@ -856,6 +1135,40 @@ describe('createTestHome', () => {
   });
 });
 
+describe('removeDirectory', () => {
+  it.runIf(CAN_HOLD_A_PATH)('gives up within seconds and names the path when something deep in the directory stays held', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    try {
+      await expect(removeDirectory(home.root)).rejects.toThrow(held.path);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+
+  it.runIf(CAN_HOLD_A_PATH)('retries after failing on a held path and removes the directory once the path is released', async () => {
+    const home = await createTestHome('testkit-remove');
+    const held = await holdPathDeepIn(home);
+    const listedByFirstAttempt = join(home.root, 'listed-by-first-attempt');
+    const listedByRetry = join(home.root, 'listed-by-retry');
+    await writeFile(listedByFirstAttempt, 'x');
+    try {
+      const removal = removeDirectory(home.root);
+      await vi.waitFor(() => expect(existsSync(listedByFirstAttempt)).toBe(false), { timeout: 2_000 });
+      await writeFile(listedByRetry, 'x');
+      await vi.waitFor(() => expect(existsSync(listedByRetry)).toBe(false), { timeout: 2_000 });
+      expect(existsSync(held.path)).toBe(true);
+      await held.release();
+      await removal;
+      expect(existsSync(home.root)).toBe(false);
+    } finally {
+      await held.release();
+      await home.remove();
+    }
+  }, 20_000);
+});
+
 describe('snapshotDirectory', () => {
   it('reports exactly the files that were added, removed or changed between two snapshots', async () => {
     const home = await createTestHome('testkit-snapshot');
@@ -1028,6 +1341,16 @@ describe('normalize', () => {
       { paths: { '<home>': '/var/folders/x/home' } },
     );
     expect(value).toEqual(['<home>/a.txt', '<home>/b.txt', 'C:<home>', 'one\ntwo']);
+  });
+
+  it('finds a Windows path leaked into nested values, which a search of the raw JSON misses', () => {
+    const repo = 'C:\\Users\\dev\\repo 测';
+    const records = [{ properties: { path: repo } }, { properties: { cwd: slashPathOf(`${repo}\\sub`) } }];
+    expect(JSON.stringify(records)).not.toContain(repo);
+    expect(normalize(records, { paths: { '<repo>': repo } })).toEqual([
+      { properties: { path: '<repo>' } },
+      { properties: { cwd: '<repo>/sub' } },
+    ]);
   });
 
   it('keeps one token per value across keys, ID arrays and inline UUIDs', () => {
@@ -1260,6 +1583,55 @@ describe('network guard', () => {
 });
 
 describe('fake MCP server', () => {
+  it('launches a PATH shim with exact arguments and reports a server failure', async () => {
+    const home = await createTestHome('fake-mcp-shim');
+    try {
+      const binDir = join(home.root, 'bin');
+      const argvLog = join(home.root, 'argv.json');
+      const startLog = join(home.root, 'starts.jsonl');
+      const callLog = join(home.root, 'calls.jsonl');
+      const entry = fakeMcpServer('shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        startLog,
+        callLog,
+        tools: [{ name: 'ping', reply: 'shim reached' }],
+      });
+      expect(entry.command).toMatch(/^fake-mcp-shim-[a-f0-9-]+$/);
+      const script = await readFile(join(binDir, `${entry.command}${process.platform === 'win32' ? '.cmd' : ''}`));
+      expect([...script].every((byte) => byte < 128)).toBe(true);
+      const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
+      vi.stubEnv(pathKey, [binDir, process.env[pathKey]].filter((value) => value !== undefined).join(delimiter));
+      const client = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await client.connect(new StdioClientTransport({ ...stdioParams(entry), env: { ...testEnv(), ...entry.env } }));
+        expect(await client.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'shim reached' }] });
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([entry.args[0], 'two words', '你好 世界']);
+        expect(await readMcpCalls(callLog)).toEqual([{ server: 'shim', tool: 'ping', arguments: {} }]);
+        expect((await readMcpStarts(startLog)).map(({ server }) => server)).toEqual(['shim']);
+      } finally {
+        await client.close();
+      }
+
+      const failing = fakeMcpServer('broken-shim', {
+        shim: { binDir, argvLog, args: ['two words', '你好 世界'] },
+        tools: [],
+        exitBeforeConnect: { code: 2, stderr: 'shim server failed' },
+      });
+      const transport = new StdioClientTransport({ ...stdioParams(failing), env: { ...testEnv(), ...failing.env }, stderr: 'pipe' });
+      const stderr = text(transport.stderr as Readable);
+      const brokenClient = new Client({ name: 'testkit-test', version: '0.0.0' });
+      try {
+        await expect(brokenClient.connect(transport)).rejects.toThrow();
+        expect(await stderr).toContain('shim server failed');
+        expect(JSON.parse(await readFile(argvLog, 'utf8'))).toEqual([failing.args[0], 'two words', '你好 世界']);
+      } finally {
+        await brokenClient.close();
+      }
+    } finally {
+      await home.remove();
+    }
+  });
+
   it('answers the official MCP client over stdio and logs every call', async () => {
     const home = await createTestHome('fake-mcp');
     try {
@@ -1450,7 +1822,144 @@ describe('fake MCP server', () => {
       await server.close();
     }
   });
+
+  it('asks for OAuth the way a real MCP server does and serves its tools only with the token issued after the user approves', async () => {
+    const server = await startFakeMcpHttpServer({ name: 'tracker', tools: [{ name: 'ping', reply: 'pong' }], oauth: true });
+    try {
+      const refused = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' });
+      expect(refused.status).toBe(401);
+      expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${server.origin}/.well-known/oauth-protected-resource/mcp"`);
+
+      const client = memoryOAuthClient('http://127.0.0.1:9/callback');
+      expect(await auth(client.provider, { serverUrl: server.url })).toBe('REDIRECT');
+      const page = await fetch(client.authorizationUrl());
+      const html = await page.text();
+      expect(html).toContain('<title>Authorize tracker</title>');
+      expect(html).toContain(`<button type="submit">${FAKE_MCP_OAUTH_APPROVE}</button>`);
+      const approval = await fetch(new URL(/action="([^"]+)"/.exec(html)![1]!, server.origin), { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+      expect(approval.status).toBe(302);
+      const callback = new URL(approval.headers.get('location')!);
+      expect(`${callback.origin}${callback.pathname}`).toBe('http://127.0.0.1:9/callback');
+      expect(callback.searchParams.get('state')).toBe(client.provider.state?.());
+      const code = callback.searchParams.get('code')!;
+
+      const wrongVerifier = await fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', code, code_verifier: 'not-the-verifier', client_id: client.clientId(), redirect_uri: 'http://127.0.0.1:9/callback' }) });
+      expect(wrongVerifier.status).toBe(400);
+      expect(await auth(client.provider, { serverUrl: server.url, authorizationCode: code })).toBe('AUTHORIZED');
+      await expect(auth(client.provider, { serverUrl: server.url, authorizationCode: code })).rejects.toThrow(/already used/);
+      expect(server.oauth).toMatchObject({ registrations: 1, approvals: 1 });
+      expect(server.oauth?.issuedTokens).toEqual([client.accessToken()]);
+
+      await expect(connectHttp(server.url, 'made-up-token')).rejects.toMatchObject({ code: 401 });
+      const connected = await connectHttp(server.url, client.accessToken());
+      try {
+        expect(await connected.callTool({ name: 'ping', arguments: {} })).toEqual({ content: [{ type: 'text', text: 'pong' }] });
+      } finally {
+        await connected.close();
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses an authorization request from an unregistered client or for an unregistered redirect URI', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    try {
+      const unknown = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=nobody&redirect_uri=http%3A%2F%2F127.0.0.1%3A9%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(unknown.status).toBe(400);
+      expect(await unknown.text()).toContain('unknown client_id');
+      const registered = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: ['http://127.0.0.1:9/callback'] }) })).json()) as { client_id: string };
+      const elsewhere = await fetch(`${server.origin}/oauth/authorize?response_type=code&client_id=${registered.client_id}&redirect_uri=http%3A%2F%2F127.0.0.1%3A8%2Fcallback&code_challenge=x&code_challenge_method=S256`);
+      expect(elsewhere.status).toBe(400);
+      expect(await elsewhere.text()).toContain('was not registered');
+      await expect(startFakeMcpHttpServer({ tools: [], oauth: true, bearerToken: 'fixed' })).rejects.toThrow(/either a fixed bearerToken or oauth/);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('refuses requests that leave out the resource indicator or carry a malformed PKCE verifier, as the MCP authorization spec requires', async () => {
+    const server = await startFakeMcpHttpServer({ tools: [], oauth: true });
+    const redirectUri = 'http://127.0.0.1:9/callback';
+    try {
+      const { client_id: clientId } = (await (await fetch(`${server.origin}/oauth/register`, { method: 'POST', body: JSON.stringify({ redirect_uris: [redirectUri] }) })).json()) as { client_id: string };
+      const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
+      const authorize = (query: Record<string, string>) =>
+        fetch(`${server.origin}/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, code_challenge_method: 'S256', ...query }).toString()}`);
+      const codeFor = async (challenge: string) => {
+        const html = await (await authorize({ code_challenge: challenge, resource: server.url })).text();
+        const approval = await fetch(`${server.origin}/oauth/approve`, { method: 'POST', body: new URLSearchParams({ request: /name="request" value="([^"]+)"/.exec(html)![1]! }), redirect: 'manual' });
+        return new URL(approval.headers.get('location')!).searchParams.get('code')!;
+      };
+      const exchange = (form: Record<string, string>) => fetch(`${server.origin}/oauth/token`, { method: 'POST', body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, redirect_uri: redirectUri, ...form }) });
+      const verifier = 'a'.repeat(43);
+
+      const withoutResource = await authorize({ code_challenge: challengeOf(verifier) });
+      expect(withoutResource.status).toBe(400);
+      expect(await withoutResource.text()).toContain('resource');
+      const otherResource = await authorize({ code_challenge: challengeOf(verifier), resource: `${server.origin}/other` });
+      expect(otherResource.status).toBe(400);
+      const malformedChallenge = await authorize({ code_challenge: 'x', resource: server.url });
+      expect(malformedChallenge.status).toBe(400);
+      expect(await malformedChallenge.text()).toContain('code_challenge');
+
+      const missingVerifier = await exchange({ code: await codeFor(challengeOf('')), resource: server.url });
+      expect(missingVerifier.status).toBe(400);
+      const shortVerifier = await exchange({ code: await codeFor(challengeOf('abc')), code_verifier: 'abc', resource: server.url });
+      expect(shortVerifier.status).toBe(400);
+      expect(await shortVerifier.json()).toMatchObject({ error: 'invalid_grant' });
+      const tokenWithoutResource = await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier });
+      expect(tokenWithoutResource.status).toBe(400);
+      expect(await exchange({ code: await codeFor(challengeOf(verifier)), code_verifier: verifier, resource: server.url })).toMatchObject({ status: 200 });
+      expect(server.oauth?.issuedTokens).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
+  });
 });
+
+interface MemoryOAuthClient {
+  readonly provider: OAuthClientProvider;
+  authorizationUrl(): URL;
+  clientId(): string;
+  accessToken(): string;
+}
+
+function memoryOAuthClient(redirectUrl: string): MemoryOAuthClient {
+  let client: Awaited<ReturnType<OAuthClientProvider['clientInformation']>>;
+  let tokens: Awaited<ReturnType<OAuthClientProvider['tokens']>>;
+  let verifier = '';
+  let authorizationUrl: URL | undefined;
+  const state = 'state-from-the-client';
+  return {
+    provider: {
+      redirectUrl,
+      clientMetadata: { redirect_uris: [redirectUrl], token_endpoint_auth_method: 'none', grant_types: ['authorization_code'], response_types: ['code'], client_name: 'Testkit' },
+      state: () => state,
+      clientInformation: () => client,
+      saveClientInformation: (information) => {
+        client = information;
+      },
+      tokens: () => tokens,
+      saveTokens: (saved) => {
+        tokens = saved;
+      },
+      redirectToAuthorization: (url) => {
+        authorizationUrl = url;
+      },
+      saveCodeVerifier: (saved) => {
+        verifier = saved;
+      },
+      codeVerifier: () => verifier,
+    },
+    authorizationUrl: () => {
+      if (authorizationUrl === undefined) throw new Error('The client was never sent to the authorization page.');
+      return authorizationUrl;
+    },
+    clientId: () => client?.client_id ?? '',
+    accessToken: () => tokens?.access_token ?? '',
+  };
+}
 
 function stdioParams(entry: McpServerEntry): { command: string; args: string[] } {
   return { command: entry.command, args: [...entry.args] };
@@ -1560,4 +2069,26 @@ describe('expectGolden', () => {
     expect(jsonDifferences({ a: [1, { b: 2 }] }, { a: [1, { b: 2 }] })).toEqual([]);
     expect(jsonDifferences([1], { 0: 1 })).toEqual([{ pointer: '', expected: [1], actual: { 0: 1 } }]);
   });
+});
+
+it('records saves and uploaded file names only after the browser site receives their POSTs', async () => {
+  const site = await startBrowserSite();
+  try {
+    expect(site.origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(await (await fetch(`${site.origin}/save`)).text()).toContain('Save sends the receipt');
+    expect(await (await fetch(`${site.origin}/upload`)).text()).toContain('<label>Receipt');
+    expect(site.saves).toBe(0);
+    expect(site.files).toEqual([]);
+    expect((await fetch(`${site.origin}/save`, { method: 'POST' })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify(['receipt.txt']) })).status).toBe(204);
+    expect((await fetch(`${site.origin}/files`, { method: 'POST', body: JSON.stringify([42]) })).status).toBe(400);
+    expect((await fetch(`${site.origin}/cancel`, { method: 'POST' })).status).toBe(204);
+    expect(site.saves).toBe(1);
+    expect(site.files).toEqual(['receipt.txt']);
+    expect(site.cancels).toBe(1);
+    expect((await fetch(`${site.origin}/missing`)).status).toBe(404);
+  } finally {
+    await site.close();
+  }
+  await expect(fetch(`${site.origin}/save`)).rejects.toThrow();
 });

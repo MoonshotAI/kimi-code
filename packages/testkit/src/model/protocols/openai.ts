@@ -1,3 +1,4 @@
+import { openaiRequestProblems } from '#/model/acceptance/openai';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -16,6 +17,7 @@ export const openaiCodec: ProtocolCodec = {
   name: 'openai',
   matches: (path) => path.endsWith('/chat/completions'),
   parseRequest,
+  requestProblems: openaiRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf(step, (callIndex, call) => context.callId(callIndex, call));
@@ -229,6 +231,6 @@ function contentParts(content: unknown): ViewPart[] {
   });
 }
 
-function extrasOf(call: ToolCallSpec): { readonly extras?: Readonly<Record<string, unknown>> } {
-  return call.extras === undefined ? {} : { extras: call.extras };
+function extrasOf(call: ToolCallSpec): Readonly<Record<string, unknown>> {
+  return { ...call.extensions, ...(call.extras === undefined ? {} : { extras: call.extras }) };
 }

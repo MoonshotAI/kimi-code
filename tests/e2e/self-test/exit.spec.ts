@@ -13,6 +13,21 @@ selfTest('exit', {
         await product.exit();
       },
     },
+    'leaves kimi in a second terminal that talked in a session of its own next to the product': {
+      run: async ({ product, model, secondTerminal }) => {
+        model.script(say('Hello from the product.'), say('Hello from the terminal.'));
+        await product.send('Greet me here.');
+        await product.waitIdle();
+        await product.expectReply('Hello from the product.');
+        const terminal = await secondTerminal();
+        await terminal.send('Greet me over there.');
+        await terminal.waitIdle();
+        await terminal.expectReply('Hello from the terminal.');
+        await terminal.exit();
+        const keys = new Set(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.cacheKey));
+        expect(keys.size).toBe(2);
+      },
+    },
   },
   negative: {
     'fails while a turn is running': {

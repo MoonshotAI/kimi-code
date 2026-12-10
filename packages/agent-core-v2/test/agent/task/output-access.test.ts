@@ -22,7 +22,7 @@ import {
   taskHistoryRecords,
   type TaskChannel,
 } from './stubs';
-import { agentService, taskServices, createTestAgent, homeDirServices, hostEnvironmentServices } from '../../harness';
+import { agentService, homeDirServices, hostEnvironmentServices, openTestAgent, taskServices } from '../../harness';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { executeTool, type TestExecutableToolContext } from '../../tools/fixtures/execute-tool';
 
@@ -119,7 +119,7 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
       appendText: async () => { throw new Error('remote offline'); },
     });
     const environment = stubPlanEnvironment({ fs: remoteFs, tempDir: '/remote/tmp' });
-    const remoteCtx = createTestAgent([
+    const remoteCtx = await openTestAgent([
       homeDirServices(join(sessionDir, 'remote-home')),
       hostEnvironmentServices(join(sessionDir, 'remote-home'), hostPathClass),
       taskServices(),

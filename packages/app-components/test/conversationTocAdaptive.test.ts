@@ -118,7 +118,6 @@ describe('ConversationToc adaptive layout', () => {
   it('shows with the expanded width capped at 260px when there is plenty of room', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null }), 400);
 
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
     expect(nav()!.getAttribute('aria-hidden')).toBeNull();
     expect(expandedWidth()).toBe('260px');
     expect(FakeResizeObserver.instances[0]!.observed.has(container)).toBe(true);
@@ -127,26 +126,22 @@ describe('ConversationToc adaptive layout', () => {
   it('narrows the expanded width to the room left before the window edge', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null }), 179);
 
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
     expect(expandedWidth()).toBe('179px');
   });
 
-  it('hides once the room drops below 160px and comes back when it grows again', async () => {
+  it('stays on screen when the room drops below 160px and only narrows the expanded width', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null }), 179);
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
 
     await resizeTo(139);
-    expect(nav()!.classList.contains('toc-clipped')).toBe(true);
-    expect(nav()!.getAttribute('aria-hidden')).toBe('true');
+    expect(nav()!.getAttribute('aria-hidden')).toBeNull();
     expect(expandedWidth()).toBe('139px');
 
     await resizeTo(160);
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
     expect(nav()!.getAttribute('aria-hidden')).toBeNull();
     expect(expandedWidth()).toBe('160px');
   });
 
-  it('hides the rail when it would cover chat content and restores it once the gutter fits', async () => {
+  it('stays on screen even when chat content starts beside the rail', async () => {
     await mountToc(() => ({ items: [turn(1), turn(2), turn(3)], activeTurnId: null }));
     const content = document.createElement('div');
     content.className = 'content-wrap';
@@ -157,12 +152,6 @@ describe('ConversationToc adaptive layout', () => {
     container.append(content);
     geometry.set(chat, { left: 100 });
     await resizeTo(400);
-    expect(nav()!.classList.contains('toc-clipped')).toBe(true);
-    expect(nav()!.getAttribute('aria-hidden')).toBe('true');
-
-    geometry.set(chat, { left: 124 });
-    await resizeTo(400);
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
     expect(nav()!.getAttribute('aria-hidden')).toBeNull();
   });
 
@@ -405,23 +394,6 @@ describe('ConversationToc adaptive layout', () => {
     expect(container.querySelector('.toc-directory')).toBeNull();
   });
 
-  it('steps aside while a wide table is expanded', async () => {
-    const tableExpanded = ref(true);
-    await mountToc(() => ({
-      items: [turn(1), turn(2), turn(3)],
-      activeTurnId: null,
-      tableExpanded: tableExpanded.value,
-    }));
-
-    expect(nav()!.classList.contains('toc-clipped')).toBe(true);
-    expect(nav()!.getAttribute('aria-hidden')).toBe('true');
-
-    tableExpanded.value = false;
-    await nextTick();
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
-    expect(nav()!.getAttribute('aria-hidden')).toBeNull();
-  });
-
   it('stays away while the session is loading and reappears once loaded', async () => {
     const sessionLoading = ref(true);
     await mountToc(() => ({
@@ -436,7 +408,6 @@ describe('ConversationToc adaptive layout', () => {
     await nextTick();
     await nextTick();
     expect(nav()).not.toBeNull();
-    expect(nav()!.classList.contains('toc-clipped')).toBe(false);
 
     sessionLoading.value = true;
     await nextTick();

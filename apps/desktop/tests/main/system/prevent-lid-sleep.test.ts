@@ -37,7 +37,7 @@ vi.mock('../../../src/main/app/ui-state', () => ({
 }));
 
 vi.mock('../../../src/main/system/windows-lid-state', () => ({
-  withWindowsLidLock: (operation: () => Promise<unknown>) => operation(),
+  withWindowsLidLock: vi.fn((operation: () => Promise<unknown>) => operation()),
   openWindowsLidState: () => ({
     migrate: (backups: Record<string, { ac: number; dc: number }>) => { sharedBackups = { ...sharedBackups, ...backups }; },
     claim: (id: string, original: { ac: number; dc: number }) => { sharedBackups[id] ??= original; },
@@ -313,6 +313,18 @@ describe('macOS lid sleep prevention', () => {
 
 describe('windows lid sleep prevention', () => {
   beforeEach(() => setPlatform('win32'));
+
+  it('surfaces a shared Windows lock failure without running power commands', async () => {
+    const { withWindowsLidLock } = await import('../../../src/main/system/windows-lid-state');
+    const error = new Error('Windows lid lock unavailable');
+    vi.mocked(withWindowsLidLock).mockRejectedValueOnce(error);
+    spawnMock.mockImplementation(() => fakeRunProcess({ stdout: POWERCFG_AC_ZERO }));
+
+    await expect(mod.setLidSleepPreventionEnabled(true)).rejects.toBe(error);
+    expect(withWindowsLidLock).toHaveBeenCalledOnce();
+    expect(spawnMock).not.toHaveBeenCalled();
+    expect(store.preventLidSleep).toBeUndefined();
+  });
 
   it.each(['enabled', 'backup', 'none'])('handles unavailable powercfg with %s state', async (state) => {
     if (state === 'enabled') store.preventLidSleep = true;

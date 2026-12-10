@@ -348,7 +348,7 @@ describe('requireAbsolutePath', () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     try {
-      for (const path of ['/c/work', '/tmp', '\\\\server\\share']) {
+      for (const path of ['/c/work', '/tmp', '\\\\server\\share', 'file:///C:/work', 'work\\C:\\x']) {
         expect(() => requireAbsolutePath({ path }, 'path')).toThrow('path must be an absolute Windows drive path such as C:\\work');
       }
       expect(requireAbsolutePath({ path: 'C:\\work' }, 'path')).toBe('C:\\work');

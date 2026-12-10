@@ -820,19 +820,15 @@ describe('AutoReviewService', () => {
   }): Promise<AutoReviewService> {
     let ancestry = options.replayedAncestry;
     let restored = options.restoredWithHistory === true;
-    let onDidRestore: ((ctx: unknown, next: () => Promise<void>) => Promise<void>) | undefined;
+    let afterRestore: (() => void | Promise<void>) | undefined;
     const states = {
       contributeState: () => toDisposable(() => {}),
       get: (key: unknown) => (key === autoReviewAncestryKey ? ancestry : ownCallDecisions),
     } as unknown as IAgentStateService;
     const dispatcher = {
-      hooks: {
-        onDidRestore: {
-          register: (_name: string, hook: typeof onDidRestore) => {
-            onDidRestore = hook;
-            return toDisposable(() => {});
-          },
-        },
+      afterRestore: (_id: string, task: () => void | Promise<void>) => {
+        afterRestore = task;
+        return toDisposable(() => {});
       },
       dispatch: (event: unknown) => {
         if (event instanceof AutoReviewAncestryRecorded) {
@@ -884,7 +880,7 @@ describe('AutoReviewService', () => {
       stubLog(),
       new BashParserService(),
     ));
-    await onDidRestore?.({}, async () => {});
+    await afterRestore?.();
     restored = true;
     return reviewer;
   }

@@ -2,6 +2,8 @@ import {
   IQueryStore,
   type Checkpoint,
   type ColumnPageQuery,
+  type GroupPageQuery,
+  type GroupPageRow,
   type IQuery,
   type Page,
 } from '#/persistence/interface/queryStore';
@@ -16,6 +18,7 @@ export function stubQueryStore(): IQueryStore {
     getMany: async <T>(_c: string, _keys: readonly string[]) => new Map<string, T>(),
     query: <T>(_c: string) => emptyQuery<T>(),
     pageByColumn: async <T>(_c: string, _q: ColumnPageQuery) => ({ items: [] as T[] }),
+    pageByGroup: async <T>(_c: string, _q: GroupPageQuery) => ({ items: [] as GroupPageRow<T>[], total: 0 }),
     count: async (_c: string) => 0,
     ensureIndex: async (_c, _d) => {},
     listKeys: async (_c: string) => [],

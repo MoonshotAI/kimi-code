@@ -1,0 +1,43 @@
+import { say } from '@moonshot-ai/testkit/model';
+
+import { expect, publishPlugin, selfTest } from '../support/scenario';
+
+const PING = { name: 'ping', description: 'Check the issue tracker.', inputSchema: { properties: {}, required: [] }, reply: 'pong from the issue tracker' };
+const TRACKER_KIT = {
+  onlyOn: ['desktop', 'web'],
+  reason: 'Only Desktop and Web open the authorization page of a plugin app right after the install.',
+  kimiAccount: true,
+  mcp: { tracker: { oauth: true, from: 'plugin', tools: [PING] } },
+} as const;
+
+selfTest('closeAuthorizationPage', {
+  positive: {
+    'closes the authorization page the install opened, and the app stays unauthorized': {
+      ...TRACKER_KIT,
+      run: async ({ product, model, kimi, mcp }) => {
+        kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
+        model.script(say('Not connected yet.'));
+        await product.signIn();
+        await product.installPlugin('Tracker Kit');
+        await product.closeAuthorizationPage('tracker');
+        await product.newSession();
+        await product.send('What can the tracker do?');
+        await product.waitIdle();
+        await product.expectReply('Not connected yet.');
+        expect(model.requests('main')[0]?.tools.filter((tool) => tool.includes('tracker'))).toEqual(['mcp__plugin-tracker-kit_tracker__authenticate']);
+      },
+    },
+  },
+  negative: {
+    'fails for an app whose authorization page the browser does not show': {
+      ...TRACKER_KIT,
+      run: async ({ product, kimi, mcp }) => {
+        kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
+        await product.signIn();
+        await product.installPlugin('Tracker Kit');
+        await expect(product.closeAuthorizationPage('docs')).rejects.toThrow('the browser to show the authorization page of docs');
+        await product.closeAuthorizationPage('tracker');
+      },
+    },
+  },
+});

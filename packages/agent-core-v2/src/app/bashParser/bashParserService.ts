@@ -57,6 +57,6 @@ registerScopedService(
   LifecycleScope.App,
   IBashParserService,
   BashParserService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'bashParser',
 );

@@ -1,10 +1,13 @@
-import type { Message } from '#/llm/message';
+import { estimateMessageTokens } from '#/llm/context-usage';
+import type { AssistantMessage, Message, SettledAssistantMessage } from '#/llm/message';
 import type { LlmPolicy } from '#/llm/policy/policy';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
 import type { LlmRequest, LlmRequestProfile } from '#/llm/request';
 import type { LlmDimension, LlmRequester } from '#/llm/requester';
 import type { LlmOutcome, LlmRunEvent } from '#/llm/response';
+import { emptyUsage, grandTotal, type TokenUsage } from '#/llm/usage';
+import { completeTokenUsage } from '#/llm/usage-completion';
 import type { LoopProfile } from './contract/profile';
 import { isLlmOutcome } from './guards';
 
@@ -75,8 +78,41 @@ export function pairedRequestMessages(
   return messages.map((message, index) => edits.get(index) ?? message);
 }
 
-export function normalizeLlmOutcome(value: unknown): LlmOutcome {
-  return isLlmOutcome(value) ? value : failedOutcome(new Error('invalid llm outcome'));
+export function normalizeLlmOutcome(value: unknown, request?: LlmRequest): LlmOutcome {
+  if (!isLlmOutcome(value)) return failedOutcome(new Error('invalid llm outcome'));
+  const current = value.message;
+  if (current === undefined || current === null) return value;
+  const existing = current.attributes?.usage ?? value.usage;
+  if (existing !== undefined && grandTotal(existing) > 0 && current.attributes?.usage !== undefined) {
+    return value;
+  }
+  const usage = completeOutcomeUsage(request, current, existing);
+  const message: SettledAssistantMessage = {
+    ...current,
+    attributes: { ...current.attributes, usage },
+  };
+  if (value.type === 'done') return { ...value, message, usage };
+  return { ...value, message };
+}
+
+function completeOutcomeUsage(
+  request: LlmRequest | undefined,
+  message: AssistantMessage,
+  streamed: TokenUsage | undefined,
+): TokenUsage {
+  const canEstimateRequest =
+    request !== undefined &&
+    request.model?.spec !== undefined &&
+    request.content?.messages !== undefined &&
+    request.protocol?.base !== undefined;
+  if (canEstimateRequest) return completeTokenUsage(request, message, streamed);
+  const estimatedOutput = estimateMessageTokens(message, { keepThinking: true });
+  return {
+    ...(streamed ?? emptyUsage()),
+    inputOther: streamed?.inputOther ?? 0,
+    output: streamed !== undefined && streamed.output > 0 ? streamed.output : estimatedOutput,
+    source: 'estimated',
+  };
 }
 
 export function outcomeForError(signal: AbortSignal, error: unknown): LlmOutcome {
@@ -108,10 +144,11 @@ export function runLoopRequest(
     resolve = reply;
   });
   let ended = false;
+  let activeRequest: LlmRequest | undefined;
   const end = (value: unknown): void => {
     if (ended) return;
     ended = true;
-    resolve(normalizeLlmOutcome(value));
+    resolve(normalizeLlmOutcome(value, activeRequest));
   };
   void (async () => {
     let observation: LoopLlmRunObservation | undefined;
@@ -123,19 +160,25 @@ export function runLoopRequest(
         policy: input.policy,
         attributes: { kind: 'loop', turnId: input.turnId, step: input.step },
       });
-      observation = input.observer?.start?.(prepared.request({}));
+      if (input.observer?.start !== undefined) {
+        activeRequest = prepared.request({});
+        observation = input.observer.start(activeRequest);
+      }
       outcome = normalizeLlmOutcome(await prepared.generate(
         {},
         {
           signal: input.signal,
-          onAttempt: (attemptRequest, info) => observation?.attempt?.(attemptRequest, info),
+          onAttempt: (attemptRequest, info) => {
+            activeRequest = attemptRequest;
+            observation?.attempt?.(attemptRequest, info);
+          },
           onEvent: (event) => {
             observation?.event?.(event);
             if (event.type === 'llm.ended') end(event.outcome);
             else onProgress(event);
           },
         },
-      ));
+      ), activeRequest);
     } catch (error) {
       outcome = outcomeForError(input.signal, error);
     }

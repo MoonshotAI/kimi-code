@@ -26,7 +26,7 @@
 // cross-reducers), blobs (the folding states whose blob codec offloads inline
 // media to blob storage), owner (the source file declaring the class).
 
-// Index (70 record types)
+// Index (66 record types)
 //   auto_review.ancestry_recorded      autoReview.ancestry                                                                  src/features/autoReview/autoReviewEvents.ts
 //   auto_review.decision               autoReview.callDecisions                                                             src/features/autoReview/autoReviewEvents.ts
 //   changeNotifier.snapshot            changeNotifier.snapshot                                                              src/agent/changeNotifier/changeNotifierOps.ts
@@ -78,10 +78,6 @@
 //   swarm_mode.exit                    swarm                                                                                src/features/swarm/swarmOps.ts
 //   task.started                       task                                                                                 src/agent/task/taskOps.ts
 //   task.terminated                    task                                                                                 src/agent/task/taskOps.ts
-//   token_counting.measured            (none)                                                                               src/features/tokenCounting/agent/tokenCountingOps.ts
-//   token_counting.rebased             (none)                                                                               src/features/tokenCounting/agent/tokenCountingOps.ts
-//   token_counting.truncated           (none)                                                                               src/features/tokenCounting/agent/tokenCountingOps.ts
-//   token_counting.turn_recorded       (none)                                                                               src/features/tokenCounting/agent/tokenCountingOps.ts
 //   tool_select.initialized            toolSelect                                                                           src/features/toolSelect/toolSelectOps.ts
 //   tool_select.tools_changed          toolSelect                                                                           src/features/toolSelect/toolSelectOps.ts
 //   tools.register_user_tool           userTool                                                                             src/agent/userTool/userToolOps.ts
@@ -822,52 +818,6 @@ interface TaskTerminatedPayload {
 }
 
 /**
- * states: (none)
- * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
- */
-interface TokenCountingMeasuredPayload {
-  _name: 'token_counting.measured';
-  agentId: string;
-  length: number;
-  tokens: number;
-}
-
-/**
- * states: (none)
- * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
- */
-interface TokenCountingRebasedPayload {
-  _name: 'token_counting.rebased';
-  agentId: string;
-  length: number;
-  tokens: number;
-  measured: boolean;
-}
-
-/**
- * states: (none)
- * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
- */
-interface TokenCountingTruncatedPayload {
-  _name: 'token_counting.truncated';
-  agentId: string;
-  length: number;
-  tokens: number;
-}
-
-/**
- * states: (none)
- * owner: src/features/tokenCounting/agent/tokenCountingOps.ts
- */
-interface TokenCountingTurnRecordedPayload {
-  _name: 'token_counting.turn_recorded';
-  agentId: string;
-  length: number;
-  tokens: number;
-  turnId: number;
-}
-
-/**
  * states: toolSelect
  * owner: src/features/toolSelect/toolSelectOps.ts
  */
@@ -1154,10 +1104,6 @@ interface WirePayloadMap {
   "swarm_mode.exit": SwarmModeExitPayload;
   "task.started": TaskStartedPayload;
   "task.terminated": TaskTerminatedPayload;
-  "token_counting.measured": TokenCountingMeasuredPayload;
-  "token_counting.rebased": TokenCountingRebasedPayload;
-  "token_counting.truncated": TokenCountingTruncatedPayload;
-  "token_counting.turn_recorded": TokenCountingTurnRecordedPayload;
   "tool_select.initialized": ToolSelectInitializedPayload;
   "tool_select.tools_changed": ToolSelectToolsChangedPayload;
   "tools.register_user_tool": ToolsRegisterUserToolPayload;

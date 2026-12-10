@@ -19,7 +19,7 @@ import { summarizeSkill } from '#/features/skill/catalog/types';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 
-import { agentService, appService, createTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../harness';
+import { agentService, appService, openTestAgent, skillServices, useTestkitModel, type TestAgentContext } from '../../harness';
 import { stubPluginService } from '../../app/plugin/stubs';
 
 function pluginSkill(): SkillDefinition {
@@ -70,7 +70,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(pluginSkill());
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -99,7 +99,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(pluginSkill());
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -135,7 +135,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(pluginSkill());
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -176,7 +176,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
     const catalog = new InMemorySkillCatalog();
     catalog.register(pluginSkill());
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(IPluginService, stubPluginService({ sessionStarts: [] })),
       skillServices(catalog),
@@ -207,7 +207,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
       list: async () => catalog.listSkills().map(summarizeSkill),
     };
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -254,7 +254,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
       list: async () => catalog.listSkills().map(summarizeSkill),
     };
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -296,7 +296,7 @@ describe('AgentPluginService plugin session-start wiring', () => {
       list: async () => catalog.listSkills().map(summarizeSkill),
     };
 
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true, model: model() },
       appService(
         IPluginService,
@@ -356,7 +356,7 @@ describe('AgentPluginService plugin-change reminder', () => {
 
   it('appends a plugin_change system reminder when the plugin set mutates', async () => {
     const mutateEmitter = new Emitter<PluginMutationSummary>();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(IPluginService, stubPluginService({ sessionStarts: [], mutateEmitter })),
       skillServices(new InMemorySkillCatalog()),
@@ -382,7 +382,7 @@ describe('AgentPluginService plugin-change reminder', () => {
 
   it('does not append the plugin_change reminder on an explicit reload', async () => {
     const reloadEmitter = new AsyncEmitter<PluginReloadEvent>();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(IPluginService, stubPluginService({ sessionStarts: [], reloadEmitter })),
       skillServices(new InMemorySkillCatalog()),
@@ -429,7 +429,7 @@ describe('AgentPluginService plugin-change reminder', () => {
     let sessionStarts: readonly EnabledPluginSessionStart[] = [
       { pluginId: 'demo', skillName: 'demo-skill' },
     ];
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,
@@ -466,7 +466,7 @@ describe('AgentPluginService plugin-change reminder', () => {
     catalog.register(pluginSkill());
     const sinkChange = new Emitter<string>();
     const mutateEmitter = new Emitter<PluginMutationSummary>();
-    ctx = createTestAgent(
+    ctx = await openTestAgent(
       { autoConfigure: true },
       appService(
         IPluginService,

@@ -1,12 +1,28 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
-import { parseShellEnvDump, mergeShellEnv } from '../../../src/main/system/shell-env';
+import { parseShellEnvDump, mergeShellEnv, startShellEnvProbe } from '../../../src/main/system/shell-env';
+
+const mocks = vi.hoisted(() => ({
+  spawn: vi.fn(() => { throw new Error('unexpected shell spawn'); }),
+}));
+
+vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
 
 const MARK = 'abc123def456';
 
 function dump(env: Record<string, string>): string {
   return `${MARK}${JSON.stringify(env)}${MARK}\n`;
 }
+
+describe('startShellEnvProbe', () => {
+  it('does not spawn a login shell on Windows even when SHELL is set and probing is enabled', async () => {
+    vi.stubEnv('SHELL', '/bin/bash');
+    vi.stubEnv('KIMI_DESKTOP_NO_SHELL_ENV', undefined);
+    vi.stubGlobal('process', { ...process, platform: 'win32' });
+    await startShellEnvProbe();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+});
 
 describe('parseShellEnvDump', () => {
   it('parses the JSON env object between the marks', () => {

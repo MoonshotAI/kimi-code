@@ -1,6 +1,6 @@
 # 测试指南
 
-新的 [E2E 工作流](../.github/workflows/e2e.yml)运行 TUI、Web、Desktop 和 ACP 场景：每次合并到 main 都跑，PR 上按需跑（规则见 `tests/e2e/AGENTS.md`）。旧的 Desktop E2E 和 Layered QA 工作流仅手动触发。主 CI 的构建任务用 CLI 构建产物运行[服务端重启重连用例](../packages/app-core/test/reconnect/server-restart.test.ts)。测试分片排除 `packages/app-core/test/reconnect/`。`packages/kap-server/test/` 和 `tests/scenarios/` 仍在主 CI 自动运行。PR 上的测试分片只跑改动沿工作区依赖波及的包，以及 `scripts/select-vitest-targets.mjs` 里登记的跨包读取；推送到 main、release 和手动触发 CI 时跑全量。测试跨包读取另一个包的文件、又没在 `package.json` 里依赖它时，要登记到该脚本的 `UNDECLARED_READS`。各分片按 `scripts/vitest-timings.json` 里的耗时估计分配文件，并先跑耗时长的文件（`scripts/vitest-shards.mjs`）；表里没有的文件按默认耗时估计，所以新加或改名的慢测试文件在 main 上跑过几次之后，或者分片耗时明显失衡时，要运行 `node scripts/vitest-timings.mjs`，从最近的 main CI 日志重新生成这张表。
+新的 [E2E 工作流](../.github/workflows/e2e.yml)运行 TUI、Web、Desktop 和 ACP 场景：每次合并到 main 都跑，PR 上按需跑（规则见 `tests/e2e/AGENTS.md`）。主 CI 的构建任务用 CLI 构建产物运行[服务端重启重连用例](../packages/app-core/test/reconnect/server-restart.test.ts)。测试分片排除 `packages/app-core/test/reconnect/`。`packages/kap-server/test/` 和 `tests/scenarios/` 仍在主 CI 自动运行。PR 上的测试分片只跑改动沿工作区依赖波及的包，以及 `scripts/select-vitest-targets.mjs` 里登记的跨包读取；推送到 main、release 和手动触发 CI 时跑全量。测试跨包读取另一个包的文件、又没在 `package.json` 里依赖它时，要登记到该脚本的 `UNDECLARED_READS`。各分片按 `scripts/vitest-timings.json` 里的耗时估计分配文件，并先跑耗时长的文件（`scripts/vitest-shards.mjs`）；表里没有的文件按默认耗时估计，所以新加或改名的慢测试文件在 main 上跑过几次之后，或者分片耗时明显失衡时，要运行 `node scripts/vitest-timings.mjs`，从最近的 main CI 日志重新生成这张表。
 
 Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.yml) 从干净 checkout 构建 Desktop，验证运行时及缺工具的失败路径，并在真实桌面会话中验证首轮回答和 Bash 对工作区、用户主目录的文件访问。
 
@@ -8,7 +8,7 @@ Windows 桌面 Bash 的[专项检查](../.github/workflows/desktop-windows-bash.
 
 ## 测试今天写在哪
 
-回归用例优先补到已有的同层测试文件。用户通过窗口、终端或 ACP 编辑器操作的端到端场景写在 [`tests/e2e`](e2e/AGENTS.md)，也在这里补旧旅程缺失的断言。`apps/desktop/e2e/` 是待迁移的旧 Desktop 旅程，只为迁移或移除已有用例而改；旧 TUI 旅程的用例已经全部迁走或删除。迁移时先列出原用例覆盖的行为，用新 E2E 的驱动写，确认移除旧用例后这些行为仍有覆盖。`pnpm lint` 里的 `scripts/checks/legacy-e2e.mjs` 按文件冻结旧 E2E 目录的用例数，新增会失败。
+回归用例优先补到已有的同层测试文件。用户通过窗口、终端或 ACP 编辑器操作的端到端场景写在 [`tests/e2e`](e2e/AGENTS.md)。
 
 | 要观察的行为 | 现有入口 |
 |---|---|
@@ -118,11 +118,11 @@ Vitest 夹具收尾时会调用 `model.verify()`，检查未消费的脚本、�
 
 ## 冷恢复、协议和规模门禁
 
-从根目录运行 `pnpm qa:layers` 验证已有协议快照、回放、历史数据、KAP/ACP 共有行为及客户端分页预算。[分层检查工作流](../.github/workflows/layered-qa.yml)仅手动触发，在 Linux、macOS 和 Windows 上运行。`tests/scenarios/fixtures/released-*` 下每份语料都是一个已发布 CLI 写出的原始格式，新增的语料目录自动纳入。只有一轮问候的语料（例如 [2.6.3](scenarios/fixtures/released-2.6.3/README.md)）由冷恢复用例逐份跑。新版本用 `pnpm qa:capture-released <版本>` 生成内容更全的语料（例如 [2.9.0](scenarios/fixtures/released-2.9.0/README.md)）：它从 npm 下载已发布的包，核对 integrity，在离线环境里依次跑读文件、压缩、写改文件、失败的回合、子 agent 和 goal，并记下旧版本最后一次发给模型的上下文和它自己的 KAP 回合；[发布版会话检查](scenarios/released-sessions.test.ts)逐份确认当前版本显示同样的回合，并带着同样的上下文接着跑。已入库的语料不再改写，完整性检查会核对清单里的每个文件和摘要。宿主报告回合结束时，持久化写入可能还在进行，所以冷恢复先等续写回合的 `turn.ended` 写进 wire，再强杀进程。
+从根目录运行 `pnpm qa:layers` 验证已有协议快照、回放、历史数据、KAP/ACP 共有行为及客户端分页预算。`packages/testkit/corpus/released-*` 下每份语料都是一个已发布 CLI 写出的原始格式，新增的语料目录自动纳入。只有一轮问候的语料（例如 [2.6.3](../packages/testkit/corpus/released-2.6.3/README.md)）由冷恢复用例逐份跑。新版本用 `pnpm qa:capture-released <版本>` 生成内容更全的语料（例如 [2.9.0](../packages/testkit/corpus/released-2.9.0/README.md)）：它从 npm 下载已发布的包，核对 integrity，在离线环境里依次跑读文件、压缩、写改文件、失败的回合、子 agent 和 goal，并记下旧版本最后一次发给模型的上下文和它自己的 KAP 回合；[发布版会话检查](scenarios/released-sessions.test.ts)逐份确认当前版本显示同样的回合，并带着同样的上下文接着跑。已入库的语料不再改写，完整性检查会核对清单里的每个文件和摘要。宿主报告回合结束时，持久化写入可能还在进行，所以冷恢复先等续写回合的 `turn.ended` 写进 wire，再强杀进程。
 
 - [协议字段检查](../packages/kap-server/test/apiSurface.test.ts)重新读取真实服务的 OpenAPI 和 AsyncAPI，与[入库文档](../packages/kap-server/schema/)比较。评审时看 [contract.txt](../packages/kap-server/schema/contract.txt)：一行一个字段，带类型、约束和默认值，多处共用的结构只列一次。有差异时，检查会列出每个变化，并按方向分成破坏、非破坏和未分类三类，例如请求新增必填字段属于破坏，响应新增字段属于非破坏；默认值变了归为未分类，由人判断不传该字段的客户端会不会受影响。测试宿主版本固定以隔离包版本变更，KAP 协议版本取实际值。显式更新用 `pnpm qa:refresh schema`，它同时重写两份文档和摘要。同一文件还用契约哈希钉住 `HOST_API_LEVEL`：字段、操作或消息变化后哈希改变，测试失败，由人判断新客户端连接旧版远程宿主是否会出错，需要时升级级别，再更新文件里的哈希；只改描述不影响哈希。内部调试路由不属于契约，单独列出。[契约工具](../packages/testkit/src/contract/)
 - [能力表](scenarios/capabilities/conversation.json)登记 KAP 与 ACP 实际公布的能力，以及两边共有的行为场景：首轮回答、回合中取消、拒绝写文件。[对照入口](../packages/acp-server/test/kap-parity.test.ts)把每个场景用两种协议各跑一遍，结果先换成同一套词，例如 KAP 的 `interrupted` 和 ACP 的 `cancelled` 都记为取消，再分别与场景的期望比较。已知分歧写进 `divergences` 并附原因，这条场景改为断言分歧仍在；两边都符合期望后它会失败，提醒删掉条目。公布的每项能力都要出现在某个场景里，或在 `exempt` 里写明原因；能力增减而表没跟上时，守卫用例失败。
-- 客户端分页用 240 个会话回合，验证并发加载每个旧页只读一次。另用 `pnpm qa:history-perf` 在 Electron 测 240 条界面消息（120 轮问答），以 1280×900 窗口比较全量渲染和窗口化渲染。全量基线应挂载 240 条，窗口化初始和滚动挂载均以 32 条为上限。同一工作流在 macos-15 上对交替顺序的三对样本比较打开耗时和 JS 堆增长中位数，并保留环境与原始数据。同一提交的相对预算可以检出窗口化失效；跨版本共同变慢需要对照留存的历史产物，定时运行的产物保留 90 天。
+- 客户端分页用 240 个会话回合，验证并发加载每个旧页只读一次。另用 `pnpm qa:history-perf` 在 Electron 测 240 条界面消息（120 轮问答），以 1280×900 窗口比较全量渲染和窗口化渲染。全量基线应挂载 240 条，窗口化初始和滚动挂载均以 32 条为上限。它对交替顺序的三对样本比较打开耗时和 JS 堆增长中位数，并保留环境与原始数据。同一提交的相对预算可以检出窗口化失效；跨版本共同变慢要在同一台机器上分别测两个版本对照。
 
 ## 改动行的变异测试
 

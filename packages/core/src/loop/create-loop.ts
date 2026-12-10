@@ -9,6 +9,7 @@ import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '.
 import type { LoopHooks } from './contract/hook';
 import type { RemindMessage } from './contract/inbox';
 import type { TurnOutcome } from './contract/outcome';
+import type { LoopProfile } from './contract/profile';
 import type { FullLoopLlmRequester, LoopLlmRunObserver, LoopRequestRuntime } from './request';
 import type { LoopState } from './state';
 import type { WaitForTasks } from './tool/tasks';
@@ -53,6 +54,7 @@ export interface Loop {
   setRequester(requester: FullLoopLlmRequester | undefined): void;
   setContext(messages: Message[], reason?: string): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
+  seedProfile(profile: LoopProfile): void;
   /**
    * Queues a user message at the tail of the normal inbox and emits
    * `prompt.submitted`. Releases the intake hold (`state.held`), so an idle

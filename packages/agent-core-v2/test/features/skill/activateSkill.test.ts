@@ -13,7 +13,7 @@ import { call, reply, say } from '@moonshot-ai/testkit/model';
 
 import { stubSkill } from './catalog/stubs';
 import {
-  createTestAgent,
+  openTestAgent,
   skillServices,
   testkitAgentFixtures,
   useTestkitModel,
@@ -45,14 +45,14 @@ describe('activateSkill', () => {
     }
   });
 
-  function agentWithCommitSkill(): TestAgentContext {
+  async function agentWithCommitSkill(): Promise<TestAgentContext> {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('commit', { content: '# Commit body' }));
-    return createTestAgent(skillServices(catalog), { model: model() });
+    return openTestAgent(skillServices(catalog), { model: model() });
   }
 
   it('launches a turn with the rendered skill prompt and returns its id', async () => {
-    ctx = agentWithCommitSkill();
+    ctx = await agentWithCommitSkill();
     model().script(say('committed'));
 
     const launched = await ctx.rpc.activateSkill({ name: 'commit', args: '-m fix' });
@@ -66,13 +66,13 @@ describe('activateSkill', () => {
   });
 
   it('rejects for an unknown skill instead of failing silently', async () => {
-    ctx = agentWithCommitSkill();
+    ctx = await agentWithCommitSkill();
 
     await expect(ctx.rpc.activateSkill({ name: 'missing' })).rejects.toThrow(/not found/i);
   });
 
   it('keeps the caller prompt id on the activation message', async () => {
-    ctx = agentWithCommitSkill();
+    ctx = await agentWithCommitSkill();
     model().script(say('committed'));
 
     await ctx.rpc.activateSkill({ name: 'commit', promptId: 'msg_activation' });
@@ -95,11 +95,11 @@ describe('promptWithSkills', () => {
     }
   });
 
-  function agentWithSkills(): TestAgentContext {
+  async function agentWithSkills(): Promise<TestAgentContext> {
     const catalog = new InMemorySkillCatalog();
     catalog.register(stubSkill('review', { content: '# Review body' }));
     catalog.register(stubSkill('security', { content: '# Security body' }));
-    return createTestAgent(skillServices(catalog), { model: model() });
+    return openTestAgent(skillServices(catalog), { model: model() });
   }
 
   function holdFirstStep(): { readonly started: Promise<void>; readonly release: () => void } {
@@ -127,7 +127,7 @@ describe('promptWithSkills', () => {
   }
 
   it('bundles every skill into the prompt message and launches exactly one turn', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     const startedPrompts: Array<string | undefined> = [];
     subscribeLegacyTurnEvents(ctx.get(IEventBus), {
       agentId: 'main',
@@ -187,7 +187,7 @@ describe('promptWithSkills', () => {
   });
 
   it('uses the caller prompt id for the bundled submission', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     model().script(say('done'));
 
     const launched = await ctx.rpc.promptWithSkills({
@@ -202,7 +202,7 @@ describe('promptWithSkills', () => {
   });
 
   it('hands off a goal-originated active step to a bundled submission in a new turn', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     await ctx.restorePersisted();
     model().script(say('second reply'));
     const loop = ctx.get(IAgentLoopService);
@@ -283,7 +283,7 @@ describe('promptWithSkills', () => {
     catalog.register(childA);
     catalog.register(stubSkill('other'));
     catalog.registerVariants([parentA, parentB, childA, childB, stubSkill('other')], { replace: true });
-    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    ctx = await openTestAgent(skillServices(catalog), { model: model() });
     model().script(reply(say('Load child.'), call('Skill', { skill: 'child' }, { id: 'call_child' })));
     model().script(say('Done.'));
     const hold = holdFirstStep();
@@ -319,7 +319,7 @@ describe('promptWithSkills', () => {
   it.each([{ steerIfActive: undefined }, { steerIfActive: false }])(
     'queues the bundled submission behind the running turn with steerIfActive $steerIfActive',
     async ({ steerIfActive }) => {
-      ctx = agentWithSkills();
+      ctx = await agentWithSkills();
       model().script(say('first done'));
       model().script(say('second done'));
       const hold = holdFirstStep();
@@ -364,7 +364,7 @@ describe('promptWithSkills', () => {
       { ...stubSkill('child'), path: '/work/A/child/SKILL.md', dir: '/work/A/child', content: 'child from A', workspaceDir: '/work/A' },
       { ...stubSkill('child'), path: '/work/B/child/SKILL.md', dir: '/work/B/child', content: 'child from B', workspaceDir: '/work/B' },
     ], { replace: true });
-    ctx = createTestAgent(skillServices(catalog), { model: model() });
+    ctx = await openTestAgent(skillServices(catalog), { model: model() });
     model().script(say('first done'));
     model().script(reply(say('Load child.'), call('Skill', { skill: 'child' }, { id: 'call_child' })));
     model().script(say('Done.'));
@@ -389,12 +389,13 @@ describe('promptWithSkills', () => {
     expect(nested).toHaveLength(1);
     expect(JSON.stringify(nested[0])).toContain('child from B');
     expect(JSON.stringify(nested[0])).toContain('/work/B/child/SKILL.md');
-    expect(JSON.stringify(nested[0])).toContain('nested-skill');
+    expect(JSON.stringify(nested[0])).toContain('model-tool');
+    expect(JSON.stringify(nested[0])).not.toContain('nested-skill');
     expect(JSON.stringify(nested[0])).not.toContain('child from A');
   });
 
   it('launches a new turn when idle even with the steer option', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     model().script(say('done'));
 
     const launched = await ctx.rpc.promptWithSkills({
@@ -414,7 +415,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects the whole submission when any skill is unknown', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -431,7 +432,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects a grouped submission with an empty prompt message', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -448,7 +449,7 @@ describe('promptWithSkills', () => {
   });
 
   it('rejects a grouped submission without any skills', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
 
     await expect(
       ctx.rpc.promptWithSkills({
@@ -465,7 +466,7 @@ describe('promptWithSkills', () => {
   });
 
   it('undoes the bundled prompt as a single anchor', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     await ctx.restorePersisted();
     model().script(say('done'));
     await ctx.rpc.promptWithSkills({
@@ -481,7 +482,7 @@ describe('promptWithSkills', () => {
   });
 
   it('accepts later prompt_id reuse of a bundled prompt id as a pure correlation id', async () => {
-    ctx = agentWithSkills();
+    ctx = await agentWithSkills();
     model().script(say('done'));
     const launched = await ctx.rpc.promptWithSkills({
       input: [{ type: 'text', text: 'Review this change.' }],
