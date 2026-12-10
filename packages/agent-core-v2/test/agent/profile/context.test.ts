@@ -368,7 +368,7 @@ describe('prepareSystemPromptContext directory listing', () => {
     expect(result.cwdListing).not.toContain('node_modules');
   });
 
-  it('applies the same filtering and hidden-directory collapsing to additional directories', async () => {
+  it('omits VCS metadata and node_modules from additional directories while expanding hidden directories', async () => {
     const extraDir = await mkdtemp(join(tmpdir(), 'kimi-agents-extra-listing-'));
     extraDirs.push(extraDir);
     await mkdir(join(extraDir, '.git', 'objects'), { recursive: true });
@@ -385,6 +385,7 @@ describe('prepareSystemPromptContext directory listing', () => {
       [
         `### ${extraDir}`,
         '├── .github/',
+        '│   └── workflows/',
         '└── lib/',
         '    └── util.ts',
       ].join('\n'),

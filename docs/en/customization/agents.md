@@ -180,7 +180,7 @@ Like the body of a regular agent file, SYSTEM.md is rendered as a template each 
 | `${os}` | Operating system kind |
 | `${shell}` | Shell name and path, for example `bash (\`/bin/bash\`)` |
 | `${now}` | Current time (ISO format) |
-| `${additional_dirs_info}` | Listings of additional directories added to the workspace, with the same filtering as `${cwd_listing}`; empty when there are none |
+| `${additional_dirs_info}` | Listings of additional directories added to the workspace, omitting VCS metadata and `node_modules`; empty when there are none |
 | `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present) |
 | `${plugin_sections}` | A complete Plugin Instructions block contributed by enabled plugins; empty when no enabled plugin contributes instructions |
 
