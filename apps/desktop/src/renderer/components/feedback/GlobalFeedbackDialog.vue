@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Dialog, IconButton, Input, Pill, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, Icon, IconButton, Input, Pill, Textarea } from '@moonshot-ai/app-ui';
 import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { canCollectFeedbackDiagnostics } from '../../lib/feedbackDiagnostics';
 import {
@@ -23,7 +23,6 @@ const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
 const feedback = inject(DesktopFeedbackKey, undefined);
 const descriptionId = useId();
-const contactId = useId();
 const contactErrorId = useId();
 const contactInput = ref<InstanceType<typeof Input>>();
 const categories = ['bug', 'suggestion', 'other'] as const;
@@ -35,6 +34,7 @@ interface FeedbackDraft {
   category: (typeof categories)[number];
   description: string;
   contact: string;
+  initialContact: string;
   media: FeedbackMedia[];
   includeDiagnostics: boolean;
 }
@@ -42,7 +42,8 @@ interface FeedbackDraft {
 type Submission = { kind: 'editing' | 'submitting' } | { kind: 'failed'; messageKey: string };
 
 function blankDraft(sessionId?: string): FeedbackDraft {
-  return { sessionId, category: 'bug', description: '', contact: '', media: [], includeDiagnostics: false };
+  const saved = feedback?.savedContact?.() ?? '';
+  return { sessionId, category: 'bug', description: '', contact: saved, initialContact: saved, media: [], includeDiagnostics: false };
 }
 
 const draft = ref(blankDraft());
@@ -50,7 +51,7 @@ const contactInvalid = ref(false);
 const guideUrls = shallowRef<FeedbackForm['learn_more_url']>();
 const availableSessionId = computed(() => props.supportsSessionUpload ? props.target?.sessionId : undefined);
 const hasDraft = computed(() => draft.value.category !== 'bug' || draft.value.description.length > 0
-  || draft.value.contact.length > 0 || draft.value.media.length > 0 || draft.value.includeDiagnostics
+  || draft.value.contact !== draft.value.initialContact || draft.value.media.length > 0 || draft.value.includeDiagnostics
   || draft.value.uploadSessionId !== undefined);
 const overLimit = computed(() => draft.value.description.length > FEEDBACK_DESCRIPTION_LIMIT);
 const submission = ref<Submission>({ kind: 'editing' });
@@ -74,6 +75,21 @@ function clearDraft(): void {
   for (const item of draft.value.media) URL.revokeObjectURL(item.url);
   draft.value = blankDraft();
   contactInvalid.value = false;
+}
+
+function focusContact(event: MouseEvent): void {
+  const input = contactInput.value?.el;
+  if (!input || event.target === input || busy.value) return;
+  if (event.target instanceof Element && event.target.closest('button')) return;
+  event.preventDefault();
+  input.focus();
+}
+
+function clearContact(): void {
+  if (busy.value) return;
+  draft.value.contact = '';
+  contactInvalid.value = false;
+  contactInput.value?.focus();
 }
 
 function validateContact(): void {
@@ -301,22 +317,38 @@ async function submit(): Promise<void> {
           @remove="removeMedia"
         />
         <div class="global-feedback-contact">
-          <div class="global-feedback-label">
-            <label :for="contactId">{{ t('feedback.contact') }}</label>
+          <div
+            class="global-feedback-contact-field"
+            :class="{ 'has-error': contactInvalid, 'is-disabled': busy }"
+            @mousedown="focusContact"
+          >
+            <Icon name="mail" size="sm" class="global-feedback-contact-icon" />
+            <Input
+              ref="contactInput"
+              v-model="draft.contact"
+              size="sm"
+              type="email"
+              autocomplete="email"
+              embedded
+              :aria-label="t('feedback.contact')"
+              :placeholder="t('feedback.contactPlaceholder')"
+              :error="contactInvalid"
+              :aria-invalid="contactInvalid || undefined"
+              :aria-describedby="contactInvalid ? contactErrorId : undefined"
+              :disabled="busy"
+              @blur="validateContact"
+            />
+            <button
+              v-if="draft.contact.length > 0 && !busy"
+              type="button"
+              class="global-feedback-contact-clear"
+              :aria-label="t('feedback.clearContact')"
+              @mousedown.prevent
+              @click="clearContact"
+            >
+              <Icon name="close" size="sm" />
+            </button>
           </div>
-          <Input
-            :id="contactId"
-            ref="contactInput"
-            v-model="draft.contact"
-            type="email"
-            autocomplete="email"
-            :placeholder="t('feedback.contactPlaceholder')"
-            :error="contactInvalid"
-            :aria-invalid="contactInvalid || undefined"
-            :aria-describedby="contactInvalid ? contactErrorId : undefined"
-            :disabled="busy"
-            @blur="validateContact"
-          />
           <span v-if="contactInvalid" :id="contactErrorId" class="global-feedback-field-error" role="alert">
             {{ t('feedback.invalidContact') }}
           </span>

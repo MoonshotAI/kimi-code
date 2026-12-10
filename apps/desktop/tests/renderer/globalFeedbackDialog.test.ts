@@ -39,6 +39,7 @@ const originalBridge = (window as { kimiDesktop?: unknown }).kimiDesktop;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   api.createFeedback.mockImplementation(async () => ({ feedback_id: 7 }));
   api.uploadFeedbackSession.mockResolvedValue({ upload_id: 1 });
   getClientConfig.mockResolvedValue(null);
@@ -484,6 +485,8 @@ describe('global_feedback_dialog telemetry', () => {
     contactField!.dispatchEvent(new Event('blur', { bubbles: true }));
     await nextTick();
     expect(feedbackDialog().textContent).toContain('Please enter a valid email address');
+    expect(feedbackDialog().querySelector('.global-feedback-contact-field.has-error')).not.toBeNull();
+    expect(feedbackDialog().querySelector('.global-feedback-field-error')?.getAttribute('role')).toBe('alert');
 
     buttonByText('Submit').click();
     await nextTick();
@@ -493,6 +496,7 @@ describe('global_feedback_dialog telemetry', () => {
     contactField!.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
     expect(feedbackDialog().textContent).not.toContain('Please enter a valid email address');
+    expect(feedbackDialog().querySelector('.global-feedback-contact-field.has-error')).toBeNull();
 
     buttonByText('Cancel').click();
     await nextTick();
@@ -514,6 +518,64 @@ describe('global_feedback_dialog telemetry', () => {
     await vi.waitFor(() => expect(target.value).toBeNull());
     expect(JSON.stringify(track.mock.calls)).not.toContain('alice+code@example.com');
 
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    await nextTick();
+    const prefetchedContact = feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(prefetchedContact.value).toBe('alice+code@example.com');
+    expect(dialogEvents('opened').at(-1)).toMatchObject({ restored_draft: false });
+
+    const clearButton = feedbackDialog().querySelector<HTMLButtonElement>('button[aria-label="Clear email"]')!;
+    expect(clearButton).not.toBeNull();
+    clearButton.click();
+    await nextTick();
+    expect(prefetchedContact.value).toBe('');
+    expect(document.activeElement).toBe(prefetchedContact);
+    expect(feedbackDialog().querySelector('button[aria-label="Clear email"]')).toBeNull();
+
+    await typeDescription('Follow-up without email');
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(api.createFeedback).toHaveBeenCalledTimes(2));
+    expect(api.createFeedback.mock.calls[1]?.[0]).not.toHaveProperty('contact');
+    await vi.waitFor(() => expect(target.value).toBeNull());
+
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+    expect(feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');
+  });
+
+  it('places the compact email input between media and upload options/note, keeps aria-label without a visible label, and isolates remembered email across accounts', async () => {
+    const { target, accountId } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'local' };
+    await nextTick();
+
+    const mediaSection = feedbackDialog().querySelector('.global-feedback-media')!;
+    const contactSection = feedbackDialog().querySelector('.global-feedback-contact')!;
+    const optionsRow = feedbackDialog().querySelector('.global-feedback-options')!;
+    const dataUseNote = feedbackDialog().querySelector('.global-feedback-note')!;
+    const footer = feedbackDialog().querySelector('.global-feedback-footer')!;
+    expect(mediaSection).not.toBeNull();
+    expect(optionsRow).not.toBeNull();
+    expect(contactSection.querySelector('label')).toBeNull();
+    expect(mediaSection.compareDocumentPosition(contactSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(contactSection.compareDocumentPosition(optionsRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(optionsRow.compareDocumentPosition(dataUseNote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dataUseNote.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const contactField = contactSection.querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect(contactField.getAttribute('aria-label')).toBe('Contact');
+    expect(contactField.getAttribute('placeholder')).toBe('(Optional) Email address for follow-up');
+    expect(contactField.getAttribute('autocomplete')).toBe('email');
+
+    await typeDescription('Account 1 issue');
+    contactField.value = 'first@example.com';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+
+    accountId.value = 'user-2';
+    await nextTick();
     target.value = { source: 'user_menu', sessionId: 'local' };
     await nextTick();
     expect(feedbackDialog().querySelector<HTMLInputElement>('input[type="email"]')!.value).toBe('');

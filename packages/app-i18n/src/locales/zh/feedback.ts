@@ -9,8 +9,8 @@ export default {
   },
   description: '详细描述',
   contact: '联系方式',
-  contactPlaceholder: '输入邮箱，便于我们跟进问题（选填）',
-  turnContactPlaceholder: '（选填）输入邮箱，便于我们跟进',
+  contactPlaceholder: '（选填）输入邮箱，便于我们跟进',
+  clearContact: '清空邮箱',
   invalidContact: '请输入有效的邮箱地址',
   placeholders: {
     bug: '请描述问题现象、预期结果及相关操作步骤，您的反馈将帮助我们持续改进',

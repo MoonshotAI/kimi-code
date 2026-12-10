@@ -60,6 +60,7 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   i18n.global.locale.value = 'en';
   api.createFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
   api.updateFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
@@ -93,6 +94,7 @@ function createFeedbackStub(overrides: Partial<Record<string, unknown>> = {}) {
     closePopover: vi.fn(),
     consumePopoverClose: vi.fn(() => ({ reason: 'unmounted' as const })),
     hostKind: vi.fn(() => 'local' as const),
+    savedContact: vi.fn(() => ''),
     peekForm: vi.fn(() => undefined),
     prefetchForm: vi.fn(),
     loadForm: vi.fn(async () => multiRowForm),
@@ -693,11 +695,14 @@ describe('reply feedback form and close telemetry', () => {
     await nextTick();
     expect(api.updateFeedback).not.toHaveBeenCalled();
     expect(document.body.querySelector('.feedback-contact-error')?.textContent).toContain('Please enter a valid email address');
+    expect(document.body.querySelector('.feedback-contact-field.has-error')).not.toBeNull();
+    expect(document.body.querySelector('.feedback-contact-error')?.getAttribute('role')).toBe('alert');
 
     contactField!.value = '  user@example.com  ';
     contactField!.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
     expect(document.body.querySelector('.feedback-contact-error')).toBeNull();
+    expect(document.body.querySelector('.feedback-contact-field.has-error')).toBeNull();
 
     document.body.querySelector<HTMLButtonElement>('.feedback-popover-footer button')!.click();
     await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledOnce());
@@ -729,5 +734,75 @@ describe('reply feedback form and close telemetry', () => {
       has_draft: true,
     })]);
     expect(JSON.stringify(track.mock.calls)).not.toContain('draft@example.com');
+  });
+
+  it('renders a compact labelless contact row, remembers submitted email per account, and clears memory when cleared and submitted', async () => {
+    const { accountId, nextTurn } = mountRealFeedback();
+    await clickDown();
+    const reason = await waitForReasons('Incorrect or incomplete');
+
+    expect(document.body.querySelector('.feedback-contact label')).toBeNull();
+    const contactField = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+    expect(contactField.getAttribute('aria-label')).toBe('Contact');
+    expect(contactField.getAttribute('placeholder')).toBe('(Optional) Email address for follow-up');
+    expect(contactField.value).toBe('');
+    expect(document.body.querySelector('button[aria-label="Clear email"]')).toBeNull();
+
+    reason.click();
+    contactField.value = 'remember@example.com';
+    contactField.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(document.body.querySelector('button[aria-label="Clear email"]')).not.toBeNull();
+
+    detailSubmit().click();
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledOnce());
+
+    await nextTurn();
+    await clickDown();
+    await waitForReasons('Incorrect or incomplete');
+    const reopenedContact = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+    expect(reopenedContact.value).toBe('remember@example.com');
+    const clearButton = document.body.querySelector<HTMLButtonElement>('button[aria-label="Clear email"]')!;
+    expect(clearButton).not.toBeNull();
+
+    document.body.querySelector<HTMLButtonElement>('.feedback-popover-header button[aria-label="Close"]')!.click();
+    await nextTick();
+    expect(trackedClosed().at(-1)).toMatchObject({ outcome: 'abandoned', close_reason: 'dismissed', has_draft: false });
+
+    await nextTurn();
+    await clickDown();
+    const reason2 = await waitForReasons('Incorrect or incomplete');
+    reason2.click();
+    const clearButton2 = document.body.querySelector<HTMLButtonElement>('button[aria-label="Clear email"]')!;
+    clearButton2.click();
+    await nextTick();
+    const clearedInput = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+    expect(clearedInput.value).toBe('');
+    expect(document.activeElement).toBe(clearedInput);
+    expect(document.body.querySelector('button[aria-label="Clear email"]')).toBeNull();
+
+    detailSubmit().click();
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledTimes(2));
+    expect(api.updateFeedback.mock.calls[1]?.[1]).not.toHaveProperty('contact');
+
+    await nextTurn();
+    await clickDown();
+    await waitForReasons('Incorrect or incomplete');
+    expect(document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!.value).toBe('');
+
+    const secondReason = await waitForReasons('Incorrect or incomplete');
+    secondReason.click();
+    const input3 = document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!;
+    input3.value = 'user1-only@example.com';
+    input3.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    detailSubmit().click();
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledTimes(3));
+
+    accountId.value = 'user-2';
+    await nextTurn();
+    await clickDown();
+    await waitForReasons('Incorrect or incomplete');
+    expect(document.body.querySelector<HTMLInputElement>('.feedback-contact input[type="email"]')!.value).toBe('');
   });
 });

@@ -78,6 +78,7 @@ export const STORAGE_KEYS = {
   worktreeDiskRemindedLevel: 'kimi-web.worktree-disk-reminded-level',
   sessionMentions: 'kimi-web.session-mentions',
   sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
+  feedbackContactByAccount: 'kimi-web.feedback-contact-by-account',
 } as const;
 
 export const NEW_SESSION_SCOPE = '__new__';

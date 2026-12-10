@@ -22,6 +22,13 @@ describe('createKimiI18n', () => {
     expect(t('feedback.retryUpload')).toBe('重试提交');
   });
 
+  it('uses unified optional-first feedback contact placeholder in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('(Optional) Email address for follow-up');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('feedback.contactPlaceholder')).toBe('（选填）输入邮箱，便于我们跟进');
+  });
+
   it('provides paste-image auto-mention settings copy in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('settings.composerSection')).toBe('Composer');

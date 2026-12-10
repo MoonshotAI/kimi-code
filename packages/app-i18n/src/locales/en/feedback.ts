@@ -9,8 +9,8 @@ export default {
   },
   description: 'Description',
   contact: 'Contact',
-  contactPlaceholder: 'Email address for follow-up (optional)',
-  turnContactPlaceholder: '(Optional) Email address for follow-up',
+  contactPlaceholder: '(Optional) Email address for follow-up',
+  clearContact: 'Clear email',
   invalidContact: 'Please enter a valid email address',
   placeholders: {
     bug: 'Describe what happened, what you expected, and the steps to reproduce it',

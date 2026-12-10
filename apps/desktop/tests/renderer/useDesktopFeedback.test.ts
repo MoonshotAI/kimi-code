@@ -712,4 +712,67 @@ describe('feedback form caching by host', () => {
     const secondPayload = api.updateFeedback.mock.calls.at(-1)?.[1] as Record<string, unknown>;
     expect(secondPayload).not.toHaveProperty('contact');
   });
+
+  it('remembers contact per account after successful submission, clears on blank submit, and isolates across accounts', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+      removeItem: (key: string) => { store.delete(key); },
+      clear: () => { store.clear(); },
+    });
+    try {
+      const { feedback, accountId, signedIn } = setup('user-a');
+      expect(feedback.savedContact()).toBe('');
+
+      api.createFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 50001, msg: 'Temporary error', requestId: 'req' }));
+      await expect(feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Failed', contact: 'fail@example.com',
+      }, [])).rejects.toThrow();
+      expect(feedback.savedContact()).toBe('');
+
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Works', contact: '  alice@example.com  ',
+      }, []);
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      accountId.value = 'user-b';
+      expect(feedback.savedContact()).toBe('');
+
+      const replyB = target('local');
+      await feedback.chooseRating(replyB, 'down');
+      await feedback.submitDetails(replyB, {
+        reasons: ['incorrect'], content: '', contact: 'bob@moonshot.ai', includeSession: false,
+      });
+      expect(feedback.savedContact()).toBe('bob@moonshot.ai');
+
+      signedIn.value = false;
+      expect(feedback.savedContact()).toBe('');
+
+      signedIn.value = true;
+      accountId.value = 'user-a';
+      expect(feedback.savedContact()).toBe('alice@example.com');
+
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'Clear email',
+      }, []);
+      expect(feedback.savedContact()).toBe('');
+
+      accountId.value = 'user-b';
+      expect(feedback.savedContact()).toBe('bob@moonshot.ai');
+
+      accountId.value = null;
+      expect(feedback.savedContact()).toBe('');
+      await feedback.submitGlobal({
+        kind: 'global', source: 'user_menu', category: 'bug', content: 'No account id', contact: 'anon@example.com',
+      }, []);
+      expect(feedback.savedContact()).toBe('');
+
+      store.set('kimi-web.feedback-contact-by-account', JSON.stringify({ 'user-a': 'not-an-email' }));
+      accountId.value = 'user-a';
+      expect(feedback.savedContact()).toBe('');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
