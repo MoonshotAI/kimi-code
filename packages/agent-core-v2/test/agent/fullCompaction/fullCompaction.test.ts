@@ -10,9 +10,6 @@ import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import {
-  DefaultCompactionStrategy,
-} from '#/agent/fullCompaction/strategy';
 import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
 import {
   compactionSummaryPrefix,
@@ -260,42 +257,6 @@ describe('compaction cut point', () => {
 
 describe('FullCompaction', () => {
   const model = useTestkitModel();
-
-  it('keeps oversized trailing user messages as recent', () => {
-    const strategy = testCompactionStrategy();
-    const single = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', `pending user ${'x'.repeat(1_200)}`),
-    ];
-    expect(strategy.computeCompactCount(single, 'auto')).toBe(2);
-
-    const consecutive = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      textMessage('user', `pending user one ${'x'.repeat(1_200)}`),
-      textMessage('user', `pending user two ${'x'.repeat(1_200)}`),
-    ];
-    expect(strategy.computeCompactCount(consecutive, 'auto')).toBe(2);
-  });
-
-  it('backs off overflow compaction by at least five percent of the context window', () => {
-    const strategy = testCompactionStrategy(1_000);
-    const messages = [
-      textMessage('user', 'old user'),
-      textMessage('assistant', 'old assistant'),
-      ...Array.from({ length: 20 }, () => [
-        textMessage('user', 'continue'),
-        textMessage('assistant', ''),
-      ]).flat(),
-    ];
-
-    const reduced = strategy.reduceCompactOnOverflow(messages);
-    const removed = messages.slice(reduced);
-
-    expect(reduced).toBeGreaterThan(0);
-    expect(estimateTokensForMessages(removed)).toBeGreaterThanOrEqual(50);
-  });
 
   it('runs manual compaction and applies the compacted context', async () => {
     const records: TelemetryRecord[] = [];
@@ -2936,36 +2897,147 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('keeps an oversized pending user prompt verbatim after the summary in auto compaction', async () => {
-    const ctx = await openTestAgent({ model: model() });
+  it('keeps a pending user prompt verbatim after the summary when it fits the post-compaction budget', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { reservedContextSize: 8_000 } },
+    });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: {
         ...CATALOGUED_MODEL_CAPABILITIES,
-        maxContextSize: 2_000,
+        maxContextSize: 40_000,
       },
     });
-    ctx.appendExchange(1, 'old user one', 'old assistant one', 1_700);
-    const oversizedPrompt = `keep-this-pending-verbatim:${'x'.repeat(1_800)}`;
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 33_000);
+    const pendingPrompt = `keep-this-pending-verbatim:${'x'.repeat(1_800)}`;
 
-    model().lane('compaction').script(say('Oversized prompt summary.'));
-    model().script(say('I can answer the oversized prompt.'));
-    await ctx.rpc.prompt({ input: [{ type: 'text', text: oversizedPrompt }] });
+    model().lane('compaction').script(say('Fitting prompt summary.'));
+    model().script(say('I can answer the pending prompt.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: pendingPrompt }] });
     await ctx.untilTurnEnd();
 
     expect(model().requests()).toHaveLength(2);
     const [compactionCall, answerCall] = model().requests();
-    const compactionTexts = sentTexts(compactionCall);
-    expect(compactionTexts.some((text) => text.includes('keep-this-pending-verbatim'))).toBe(false);
-    expect(compactionTexts).toContain('old assistant one');
-    expect(compactionCall?.view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
-    expect(answerCall?.view.messages.map((message) => message.role)).toEqual([
-      'user',
-      'user',
-      'user',
-    ]);
+    expect(sentTexts(compactionCall).some((text) => text.includes('keep-this-pending-verbatim'))).toBe(false);
+    expect(answerCall?.view.messages[0]?.text).toBe('old user one');
+    expect(answerCall?.view.messages[1]?.text).toContain('Fitting prompt summary.');
+    expect(answerCall?.view.messages.at(-1)?.text).toBe(pendingPrompt);
+    await ctx.expectResumeMatches();
+  });
+
+  it('bounds an oversized pending user prompt to the post-compaction waterline with an explicit excerpt notice', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.85, reservedContextSize: 0 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 8_000,
+      },
+      tools: ['Read'],
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 6_800);
+    const oversizedPrompt = `keep-this-pending-bounded:${'x'.repeat(20_000)}:TAIL_END`;
+
+    model().lane('compaction').script(say('Oversized prompt summary.'));
+    model().script(say('I can answer the oversized prompt.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: oversizedPrompt }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(model().requests()).toHaveLength(2);
+    const [compactionCall, answerCall] = model().requests();
+    expect(sentTexts(compactionCall).some((text) => text.includes('keep-this-pending-bounded'))).toBe(false);
+    expect(answerCall?.view.messages.map((message) => message.role)).toEqual(['user', 'user', 'user']);
+    expect(answerCall?.view.messages[0]?.text).toBe('old user one');
     expect(answerCall?.view.messages[1]?.text).toContain('Oversized prompt summary.');
-    expect(answerCall?.view.messages[2]?.text).toBe(oversizedPrompt);
+    const trimmed = answerCall?.view.messages[2]?.text ?? '';
+    expect(trimmed).toContain('keep-this-pending-bounded:');
+    expect(trimmed).toContain(':TAIL_END');
+    expect(trimmed).toContain('Treat this as an excerpt, not the complete input');
+    expect(trimmed.length).toBeLessThan(oversizedPrompt.length);
+    expect(eventIndex(events, 'compaction.completed')).toBeGreaterThanOrEqual(0);
+    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeLessThanOrEqual(6_800);
+    await ctx.expectResumeMatches();
+  });
+
+  it('recovers from provider context overflow caused by an oversized pending prompt in a single compaction', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.85, reservedContextSize: 0 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 8_000,
+      },
+      tools: ['Read'],
+    });
+    model().script(withUsage({ input: 1_000, output: 100 }, say('first reply')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first-turn-anchor' }] });
+    await ctx.untilTurnEnd();
+
+    const hugePrompt = `BEGIN_LOG ${'y'.repeat(30_000)} END_LOG`;
+    model().script(
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-huge-tail-overflow' }),
+      say('Recovered from huge tail.'),
+    );
+    model().lane('compaction').script(say('Summary before huge tail.'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: hugePrompt }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(model().requests('compaction')).toHaveLength(1);
+    expect(model().requests('main')).toHaveLength(3);
+    const recovered = model().requests('main').at(-1)!;
+    expect(recovered.view.messages[0]?.text).toBe('first-turn-anchor');
+    expect(sentTexts(recovered).some((text) => text.includes('Summary before huge tail.'))).toBe(true);
+    const lastText = recovered.view.messages.at(-1)?.text ?? '';
+    expect(lastText).toContain('BEGIN_LOG');
+    expect(lastText).toContain('END_LOG');
+    expect(lastText).toContain('Treat this as an excerpt, not the complete input');
+    expect(eventIndex(events, 'turn.ended')).toBeGreaterThanOrEqual(0);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'completed' }),
+      }),
+    );
+    await ctx.expectResumeMatches();
+  });
+
+  it('exempts injections that arrive during a budget-trimming compaction and replays identically', async () => {
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { compactionTriggerRatio: 0.6, reservedContextSize: 4_000 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 20_000,
+      },
+      tools: SNAPSHOT_VISIBLE_TOOLS,
+    });
+    ctx.appendExchange(1, 'first-anchor', 'first reply', 5_000);
+    ctx.appendExchange(1, `middle ${'m'.repeat(20_000)}`, 'middle reply', 13_000);
+    model().lane('compaction').script(held('trimming-compaction', say('Trimmed summary.')));
+    const completed = ctx.once('compaction.completed');
+
+    await ctx.rpc.beginCompaction({});
+    await model().hold('trimming-compaction').reached();
+    ctx.appendSystemReminder('LATE-EXEMPT-NOTIFICATION', { kind: 'injection', variant: 'race-notification' });
+    model().hold('trimming-compaction').release();
+    await completed;
+
+    const history = ctx.context.history();
+    expect(history[0]?.content).toEqual([{ type: 'text', text: 'first-anchor' }]);
+    expect(history.at(-1)?.origin).toEqual({ kind: 'injection', variant: 'race-notification' });
+    expect(history.at(-1)?.content).toEqual([{ type: 'text', text: '<system-reminder>\nLATE-EXEMPT-NOTIFICATION\n</system-reminder>' }]);
+    expect(history.map((message) => message.content.map((part) => part.type === 'text' ? part.text : '').join('')).join('\n')).not.toContain('middle mmm');
+    expect(ctx.get(IAgentStateService).get(fullCompactionLastCompactedTokenCountKey)).toBeLessThanOrEqual(12_000);
     await ctx.expectResumeMatches();
   });
 
@@ -4147,34 +4219,6 @@ type MutableKimiConfig = {
     models?: Record<string, { maxOutputSize?: number }>;
   };
 };
-
-function testCompactionStrategy(maxSize: number = 1_000): DefaultCompactionStrategy {
-  return new DefaultCompactionStrategy(() => maxSize, {
-    triggerRatio: 0.85,
-    blockRatio: 0.85,
-    reservedContextSize: 0,
-    maxCompactionPerTurn: 3,
-    maxOverflowCompactionAttempts: 3,
-    maxRecentMessages: 10,
-    maxRecentUserMessages: Infinity,
-    maxRecentSizeRatio: 0.2,
-    minOverflowReductionRatio: 0.05,
-  });
-}
-
-function overflowOnlyCompactionStrategy(maxSize: number = 14): DefaultCompactionStrategy {
-  return new DefaultCompactionStrategy(() => maxSize, {
-    triggerRatio: Infinity,
-    blockRatio: Infinity,
-    reservedContextSize: 0,
-    maxCompactionPerTurn: 3,
-    maxOverflowCompactionAttempts: 3,
-    maxRecentMessages: 3,
-    maxRecentUserMessages: Infinity,
-    maxRecentSizeRatio: 0.2,
-    minOverflowReductionRatio: 0.05,
-  });
-}
 
 function textMessage(role: 'user' | 'assistant', text: string): Message {
   return role === 'assistant'
