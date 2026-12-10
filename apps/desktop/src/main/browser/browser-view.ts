@@ -1042,7 +1042,7 @@ export function takeLocalLinkGrant(url: string): boolean {
 }
 
 export function isAgentBrowserTab(browserId: BrowserId): boolean {
-  return agentAttributedTabs.has(browserId) || browserControlSessionKey(browserId) !== undefined;
+  return agentAttributedTabs.has(browserId) || isBrowserAgentControlled(browserId);
 }
 
 function openBrowserLink(entry: BrowserEntry, url: string, target: 'tab' | 'foreground-tab' | 'background-tab' | 'window'): void {
