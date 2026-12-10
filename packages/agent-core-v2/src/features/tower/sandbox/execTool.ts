@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+
+import { join } from 'pathe';
 import type { z } from 'zod';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
@@ -7,8 +10,10 @@ import { agentTaskInfo } from '#/agent/task/handler';
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -26,7 +31,9 @@ import {
   runTowerSandbox,
   TOWER_EXEC_DEFAULT_TIMEOUT_MS,
   TOWER_EXEC_MAX_OUTPUT_CHARS,
+  TOWER_EXEC_MAX_SPILL_CHARS,
   TOWER_EXEC_SYNC_TIMEOUT_MS,
+  type TowerSandboxSpill,
 } from './sandbox';
 import {
   TowerCompleteInputSchema,
@@ -173,6 +180,8 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
     const worker = this.isWorker;
@@ -268,6 +277,7 @@ export class TowerExecTool implements ITowerExecTool {
         timeoutMs: args.timeout_ms ?? TOWER_EXEC_DEFAULT_TIMEOUT_MS,
         syncTimeoutMs: TOWER_EXEC_SYNC_TIMEOUT_MS,
         maxOutputChars: TOWER_EXEC_MAX_OUTPUT_CHARS,
+        maxSpillChars: TOWER_EXEC_MAX_SPILL_CHARS,
       },
       onInterrupt: (reason) => {
         for (const handler of inflight) {
@@ -282,11 +292,34 @@ export class TowerExecTool implements ITowerExecTool {
     if (result.returnValue !== undefined) sections.push(`return: ${result.returnValue}`);
     if (result.errorMessage !== undefined) sections.push(`Error: ${result.errorMessage}`);
     if (sections.length === 0) sections.push('(no output)');
+    if (result.spill !== undefined) {
+      const pointer = await this.saveSpill(result.spill, ctx.toolCallId);
+      if (pointer !== undefined) sections.push(pointer);
+    }
     return {
       output: sections.join('\n\n'),
       isError: result.isError,
       truncated: result.truncated || undefined,
     };
+  }
+
+  private async saveSpill(spill: TowerSandboxSpill, toolCallId: string): Promise<string | undefined> {
+    try {
+      const scope = this.scopeContext.scope('tool-results');
+      const stem = `TowerExec-${toolCallId}`
+        .replaceAll(/[^a-zA-Z0-9._-]+/g, '_')
+        .replaceAll(/^_+|_+$/g, '')
+        .slice(0, 80);
+      const key = `${stem || 'TowerExec'}-${randomUUID()}.txt`;
+      await this.storage.write(scope, key, new TextEncoder().encode(spill.text), { atomic: true });
+      const outputPath = join(this.bootstrap.homeDir, scope, key);
+      const summary = spill.complete
+        ? `Full output (${String(spill.totalChars)} chars) saved to: ${outputPath}`
+        : `Output exceeded the ${String(TOWER_EXEC_MAX_SPILL_CHARS)}-char spill limit; the first ${String(spill.text.length)} chars (of ${String(spill.totalChars)}) were saved to: ${outputPath}`;
+      return `[${summary} — use Read or Grep on that path to inspect the rest.]`;
+    } catch {
+      return undefined;
+    }
   }
 
   private async read(method: ReadMethod, input: unknown): Promise<unknown> {

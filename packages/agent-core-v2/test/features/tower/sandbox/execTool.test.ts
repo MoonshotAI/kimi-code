@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { say, type FakeModel } from '@moonshot-ai/testkit/model';
@@ -22,6 +22,7 @@ import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
+import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { ToolCallStarted, ToolResultEvent } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
@@ -32,6 +33,7 @@ import { IAgentTowerService, TOWER_FLAG_ID, TOWER_WORKER_PROFILE } from '#/featu
 import { _setTowerFeatureAssembledForTests } from '#/features/tower/towerFeature';
 import { ITowerExecTool } from '#/features/tower/sandbox/exec';
 import { TowerExecTool } from '#/features/tower/sandbox/execTool';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
@@ -1080,6 +1082,46 @@ describe('TowerExecTool', () => {
       });
       expect(inactive.isError).toBe(true);
       expect(outputText(inactive)).toContain('tower mode is not active');
+    });
+  });
+
+  it('spills truncated TowerExec output to a readable tool-results file and keeps small output inline', async (context) => {
+    await withTowerAgent(context, async (agent) => {
+      const execTool = agent.get(ITowerExecTool);
+      const large = await executeTool(execTool, {
+        args: {
+          code: `
+            for (let i = 0; i < 40; i++) console.log('row-' + i + '-' + 'x'.repeat(400));
+            return 'FINAL-MARKER-' + 'y'.repeat(500);
+          `,
+        },
+        ...execContext('exec_spill_large'),
+      });
+      const text = outputText(large);
+      expect(large.isError).toBe(false);
+      expect(large.truncated).toBe(true);
+      expect(text).toContain('row-0-');
+      expect(text).not.toContain('row-39-');
+      expect(text).not.toContain('FINAL-MARKER-');
+      const match = /saved to: (\S+) — use Read or Grep/.exec(text);
+      expect(match).not.toBeNull();
+      const outputPath = match![1]!;
+      expect(agent.get(IAgentToolResultTruncationService).isSpillFilePath(outputPath)).toBe(true);
+      const storage = agent.get(IFileSystemStorageService);
+      const scope = agent.get(IAgentScopeContext).scope('tool-results');
+      const savedBytes = await storage.read(scope, basename(outputPath));
+      expect(savedBytes).not.toBeNull();
+      const saved = new TextDecoder().decode(savedBytes!);
+      expect(saved).toContain(`row-0-${'x'.repeat(400)}`);
+      expect(saved).toContain(`row-39-${'x'.repeat(400)}`);
+      expect(saved).toContain(`return: FINAL-MARKER-${'y'.repeat(500)}`);
+
+      const small = await executeTool(execTool, {
+        args: { code: "console.log('short summary');" },
+        ...execContext('exec_spill_small'),
+      });
+      expect(small.truncated).toBeUndefined();
+      expect(outputText(small)).toBe('short summary');
     });
   });
 

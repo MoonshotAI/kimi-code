@@ -4,6 +4,7 @@ export const TOWER_EXEC_SYNC_TIMEOUT_MS = 5_000;
 export const TOWER_EXEC_DEFAULT_TIMEOUT_MS = 60_000;
 export const TOWER_EXEC_MAX_TIMEOUT_MS = 120_000;
 export const TOWER_EXEC_MAX_OUTPUT_CHARS = 12_000;
+export const TOWER_EXEC_MAX_SPILL_CHARS = 512_000;
 export const TOWER_EXEC_MAX_STDOUT_LINES = 500;
 export const TOWER_EXEC_MAX_SLEEP_MS = 5_000;
 export const TOWER_EXEC_MAX_WAIT_MS = 15_000;
@@ -20,6 +21,13 @@ export interface TowerSandboxBudget {
   readonly timeoutMs: number;
   readonly syncTimeoutMs: number;
   readonly maxOutputChars: number;
+  readonly maxSpillChars?: number;
+}
+
+export interface TowerSandboxSpill {
+  readonly text: string;
+  readonly totalChars: number;
+  readonly complete: boolean;
 }
 
 export interface TowerSandboxResult {
@@ -28,6 +36,7 @@ export interface TowerSandboxResult {
   readonly isError: boolean;
   readonly errorMessage?: string;
   readonly truncated: boolean;
+  readonly spill?: TowerSandboxSpill;
 }
 
 export interface RunTowerSandboxOptions {
@@ -168,9 +177,14 @@ class SandboxTimeoutError extends Error {}
 
 export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<TowerSandboxResult> {
   const { code, methods, dispatch, isReadOnly, signal, budget, onInterrupt } = options;
+  const maxSpillChars = Math.max(0, budget.maxSpillChars ?? 0);
   const lines: string[] = [];
+  const spillLines: string[] = [];
   let retainedChars = 0;
   let droppedChars = 0;
+  let totalStdoutChars = 0;
+  let spillChars = 0;
+  let spillComplete = maxSpillChars > 0;
   let truncated = false;
   let interruptedReason: string | undefined;
   let pendingWaitMs = 0;
@@ -225,6 +239,20 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
   };
 
   const hostLog = protectHostFunction((_level: string, line: string) => {
+    totalStdoutChars += line.length + 1;
+    if (maxSpillChars > 0) {
+      const remainingSpill = maxSpillChars - spillChars;
+      if (remainingSpill <= 0) {
+        spillComplete = false;
+      } else if (line.length + 1 > remainingSpill) {
+        spillLines.push(line.slice(0, remainingSpill));
+        spillChars += remainingSpill;
+        spillComplete = false;
+      } else {
+        spillLines.push(line);
+        spillChars += line.length + 1;
+      }
+    }
     if (lines.length >= TOWER_EXEC_MAX_STDOUT_LINES || retainedChars >= budget.maxOutputChars) {
       truncated = true;
       droppedChars += line.length + 1;
@@ -252,6 +280,35 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
     return {
       text: `${clipped}\n… [truncated ${String(omitted)} chars]`,
       truncated: true,
+    };
+  };
+
+  const buildSpill = (
+    returnValue: string | undefined,
+    returnTruncated: boolean,
+    errorMessage?: string,
+  ): TowerSandboxSpill | undefined => {
+    if (maxSpillChars <= 0 || (!truncated && !returnTruncated)) return undefined;
+    const sections: string[] = [];
+    const fullStdout = spillLines.join('\n');
+    if (fullStdout.length > 0) sections.push(fullStdout);
+    let complete = spillComplete;
+    if (returnValue !== undefined) {
+      const remaining = Math.max(0, maxSpillChars - fullStdout.length);
+      if (returnValue.length <= remaining) {
+        sections.push(`return: ${returnValue}`);
+      } else {
+        if (remaining > 0) sections.push(`return: ${returnValue.slice(0, remaining)}`);
+        complete = false;
+      }
+    }
+    if (errorMessage !== undefined) {
+      if (complete) sections.push(`Error: ${errorMessage}`);
+    }
+    return {
+      text: sections.join('\n\n'),
+      totalChars: totalStdoutChars + (returnValue?.length ?? 0),
+      complete,
     };
   };
 
@@ -386,11 +443,16 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
       returnValue === undefined
         ? undefined
         : truncateText(returnValue, Math.max(0, budget.maxOutputChars - stdout.text.length));
+    const outputTruncated = truncated || stdout.truncated || (clippedReturn?.truncated ?? false);
+    const spill = outputTruncated
+      ? buildSpill(returnValue, clippedReturn?.truncated ?? false)
+      : undefined;
     return {
       stdout: pollWarning ? `${stdout.text}\n\n${TOWER_EXEC_POLLING_NOTE}` : stdout.text,
       returnValue: clippedReturn?.text,
       isError: false,
-      truncated: truncated || stdout.truncated || (clippedReturn?.truncated ?? false),
+      truncated: outputTruncated,
+      ...(spill === undefined ? {} : { spill }),
     };
   } catch (error) {
     let message: string;
@@ -413,11 +475,14 @@ export async function runTowerSandbox(options: RunTowerSandboxOptions): Promise<
       onInterrupt(message);
     }
     const stdout = finalizeStdout();
+    const outputTruncated = truncated || stdout.truncated;
+    const spill = outputTruncated ? buildSpill(undefined, false, message) : undefined;
     return {
       stdout: pollWarning ? `${stdout.text}\n\n${TOWER_EXEC_POLLING_NOTE}` : stdout.text,
       isError: true,
       errorMessage: message,
-      truncated: truncated || stdout.truncated,
+      truncated: outputTruncated,
+      ...(spill === undefined ? {} : { spill }),
     };
   } finally {
     if (budgetTimer !== undefined) {
