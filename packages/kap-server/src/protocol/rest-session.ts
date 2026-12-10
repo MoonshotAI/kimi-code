@@ -49,7 +49,7 @@ const booleanQueryParam = z.preprocess(
   z.boolean().optional(),
 );
 
-const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
+export const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
   z.union([item, z.array(item).min(1)]).optional();
 
 export const sessionsSortSchema = z.enum([
