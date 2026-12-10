@@ -22,7 +22,7 @@ const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive';
 
 export interface CorpusManifest {
   readonly writer: string;

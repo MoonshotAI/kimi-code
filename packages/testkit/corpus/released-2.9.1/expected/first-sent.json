@@ -1,0 +1,10 @@
+[
+  {
+    "role": "user",
+    "text": "Remember this greeting."
+  },
+  {
+    "role": "user",
+    "text": "<system-reminder>\nToday's date is 2026-12-10, in the local client machine's timezone (UTC). The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.\n</system-reminder>"
+  }
+]

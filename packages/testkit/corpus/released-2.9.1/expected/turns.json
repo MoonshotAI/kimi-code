@@ -1,0 +1,63 @@
+[
+  {
+    "turn_id": "t_a24970b827f6",
+    "ordinal": 0,
+    "kind": "agent",
+    "status": "ended",
+    "turn_number": 0,
+    "started_at": "2026-12-10T13:59:17.627Z",
+    "steps": [
+      {
+        "index": 1,
+        "outcome": "completed",
+        "started_at": "2026-12-10T13:59:17.639Z",
+        "ended_at": "2026-12-10T13:59:17.660Z",
+        "finish_reason": "end_turn",
+        "usage": {
+          "input_other": 13568,
+          "output": 8,
+          "input_cache_read": 0,
+          "input_cache_creation": 0
+        }
+      }
+    ],
+    "items": [
+      {
+        "type": "user_message",
+        "item_id": "msg_01M9G40MBFAW9K0JZF4HRSRK7N",
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-10T13:59:17.627Z",
+        "prompt_ids": [
+          "msg_01M9G40MBFAW9K0JZF4HRSRK7N"
+        ],
+        "placement": "opener",
+        "origin": {
+          "kind": "user"
+        },
+        "text": "Remember this greeting.",
+        "attachments": [],
+        "skills": []
+      },
+      {
+        "type": "assistant_message",
+        "item_id": "84c47f8e-5d38-4120-b3bc-0646c7913c15:0",
+        "step_index": 1,
+        "status": "ended",
+        "outcome": "completed",
+        "created_at": "2026-12-10T13:59:17.658Z",
+        "text": "Hello from the released writer."
+      }
+    ],
+    "usage": {
+      "input_other": 13568,
+      "output": 8,
+      "input_cache_read": 0,
+      "input_cache_creation": 0
+    },
+    "outcome": "completed",
+    "ended_at": "2026-12-10T13:59:17.661Z",
+    "duration_ms": 33,
+    "continuation": "none"
+  }
+]
