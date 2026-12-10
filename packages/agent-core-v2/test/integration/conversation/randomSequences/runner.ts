@@ -770,12 +770,8 @@ export class Conversation {
     const prefix = this.summaryPrefix();
     const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
-    const truncatesBaseline = this.compactionTruncatesBaseline(prefix);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (truncatesBaseline && !dropsOldest) {
-      this.model.expectCacheBreak('compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary', { at: 'history' });
-    }
-    this.declarePendingBreaks(dropsOldest);
+    if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -987,7 +983,8 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(dropsOldest = false): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+    const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
@@ -1007,9 +1004,18 @@ export class Conversation {
       return [...pending.sentTo].some((sent) => !pending.declaredFor.has(sent) && sent !== model);
     });
     for (const { pending } of due) pending.declaredFor.add(model);
-    const earliest = due.find(({ pending }) => pending.part === 'header')?.pending ?? due.toSorted((left, right) => left.position - right.position)[0]?.pending;
+    const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
+    const earliest = firstDue?.pending;
+    const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
+      ? this.compactionCutoff(baseline, compaction.prefix)
+      : undefined;
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
+    } else if (cutoff !== undefined && (firstDue === undefined || (firstDue.pending.part === 'history' && cutoff.position < firstDue.position))) {
+      this.model.expectCacheBreak('compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary', {
+        at: 'history',
+        ...(cutoff.kept === undefined ? {} : { keepsBefore: cutoff.kept }),
+      });
     } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
       this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
@@ -1034,28 +1040,33 @@ export class Conversation {
     return compactionSummaryPrefix(this.loop().history());
   }
 
-  private compactionTruncatesBaseline(prefix: readonly ContextMessage[]): boolean {
-    const model = this.loop().getModel();
-    const hasPendingHistoryBreak = this.pendingBreaks.some(
-      (pending) => pending.part === 'history' && pending.sentTo.has(model) && !pending.declaredFor.has(model),
-    );
-    if (hasPendingHistoryBreak) return false;
-    const baseline = this.lastMainRequest(model);
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
     const last = prefix.at(-1);
-    if (baseline === undefined || last === undefined) return false;
+    if (last === undefined) return undefined;
     const messages = baseline.view.messages;
+    let index: number;
     if (last.role === 'assistant') {
       const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       const callIds = new Set(last.toolCalls.map((call) => call.id));
-      return messages.some((message) =>
+      index = messages.findLastIndex((message) =>
         message.role === 'assistant' &&
         ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
           (callIds.size === 0 && text.length > 0 && message.text === text)),
       );
+    } else if (last.role === 'tool') {
+      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    } else {
+      return undefined;
     }
-    if (last.role !== 'tool') return false;
-    const index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
-    return index >= 0 && index < messages.length - 1;
+    const position = index + 1;
+    const omitted = messages[position];
+    if (index < 0 || omitted === undefined) return undefined;
+    for (const part of omitted.parts) {
+      if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
+        return { position, kept: part.text };
+      }
+    }
+    return { position };
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {
@@ -1070,7 +1081,7 @@ export class Conversation {
   }
 
   compactedSince(request: number): boolean {
-    return this.model.requests().slice(request).some((sent) => sent.lane === 'compaction');
+    return this.model.requests().slice(request).some((sent) => sent.lane === 'compaction' && !this.rejected(sent.index));
   }
 
   private loop(): IAgentLoopService {
