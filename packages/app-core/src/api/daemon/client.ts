@@ -96,6 +96,7 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
   DeleteSessionInput,
@@ -2277,6 +2278,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   getUiPreferences(): Promise<AppUiPreferences> {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+    const data = await this.http.get<{ url: string; title: string | null; site_name: string | null }>(
+      '/url-metadata',
+      { url },
+      { timeoutMs: 8_000 },
+    );
+    return { url: data.url, title: data.title, siteName: data.site_name };
   }
 
   patchUiPreferences(

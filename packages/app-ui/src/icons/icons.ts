@@ -94,6 +94,7 @@ import KimiPower from '~icons/kimi/power';
 import KimiQuestion from '~icons/kimi/question';
 import KimiBrowserPointer from '~icons/kimi/browser-pointer';
 import KimiRobot from '~icons/kimi/robot';
+import KimiMark from '~icons/kimi/kimi';
 import KimiScreenshot from '~icons/kimi/screenshot';
 import KimiSearch from '~icons/kimi/search';
 import KimiSend from '~icons/kimi/send';
@@ -343,6 +344,7 @@ import RawKimiPower from '~icons/kimi/power?raw';
 import RawKimiQuestion from '~icons/kimi/question?raw';
 import RawKimiBrowserPointer from '~icons/kimi/browser-pointer?raw';
 import RawKimiRobot from '~icons/kimi/robot?raw';
+import RawKimiMark from '~icons/kimi/kimi?raw';
 import RawKimiScreenshot from '~icons/kimi/screenshot?raw';
 import RawKimiSearch from '~icons/kimi/search?raw';
 import RawKimiSend from '~icons/kimi/send?raw';
@@ -656,6 +658,7 @@ export type IconName =
   | 'tab-new-right'
   | 'browser-pointer'
   | 'robot'
+  | 'kimi'
   | 'sparkles'
   | 'sparkling'
   | 'tower'
@@ -915,6 +918,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   clock: entry(KimiClock, RawKimiClock),
   'browser-pointer': entry(KimiBrowserPointer, RawKimiBrowserPointer),
   robot: entry(KimiRobot, RawKimiRobot),
+  kimi: entry(KimiMark, RawKimiMark),
   sparkles: entry(KimiTask, RawKimiTask),
   tower: entry(TablerTower, RawTablerTower),
   'gen-title': entry(KimiGenTitle, RawKimiGenTitle),

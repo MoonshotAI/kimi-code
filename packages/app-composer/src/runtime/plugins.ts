@@ -10,6 +10,7 @@ import { buildComposerClipboardCopy, COMPOSER_CLIPBOARD_MIME, stashComposerFlavo
 import type { AttachmentEntry } from '../features/attachment/entry';
 import { createAttachmentInventoryPlugin } from '../features/attachment/inventory';
 import { browserReferenceKey, createBrowserReferencePlugin, type BrowserReferenceInitialState } from '../features/browser-reference/inventory';
+import { createPendingLinkTextPlugin } from '../features/link/pending';
 
 export function clipboardHasFiles(e: ClipboardEvent): boolean {
   const cd = e.clipboardData;
@@ -24,7 +25,7 @@ const trailingPillCaretAnchor = new Plugin({
       const decos: Decoration[] = [];
       state.doc.forEach((para, paraStart) => {
         const last = para.lastChild;
-        if (last && (last.type === composerSchema.nodes.mention || last.type === composerSchema.nodes.attachment || last.type === composerSchema.nodes.quote || last.type === composerSchema.nodes.pasted_text)) {
+        if (last && (last.type === composerSchema.nodes.mention || last.type === composerSchema.nodes.attachment || last.type === composerSchema.nodes.quote || last.type === composerSchema.nodes.pasted_text || last.type === composerSchema.nodes.link)) {
           const pos = paraStart + para.nodeSize - 1;
           decos.push(
             Decoration.widget(
@@ -158,5 +159,6 @@ export function composerPlugins(
     createAttachmentErrorDecorations(lookupEntry),
     createAttachmentInventoryPlugin(attachmentOrder ?? initialEntries?.map((entry) => entry.attId)),
     createBrowserReferencePlugin(browser),
+    createPendingLinkTextPlugin(),
   ];
 }

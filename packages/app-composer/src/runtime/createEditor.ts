@@ -6,8 +6,12 @@ import { closeHistory } from 'prosemirror-history';
 import { splitBlock } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { buildAttachmentWithTextInsertion, buildMentionInsertion, buildQuoteInsertion, buildTextRangeReplacement, collectSkillMentions, composerSchema, degradeForeignAttachmentLinks, docText, docToText, inlineRunEndOffset, inlineRunStartOffset, mayStartWithSlashCommand, normalizedDocText, parseClipboardText, posToTextOffset, serializeClipboardSlice, textOffsetToPos, textToDoc, type AttachmentAttrs, type MentionAttrs, type PastedTextAttrs, type QuoteAttrs, type SkillMentionRef } from '../model';
-import { isLongPastedText, linkBareSessionUrls, pastedTextNode } from '../model';
+import { buildLinkInsertion, isLongPastedText, linkBareSessionUrls, linkNode, pastedTextNode } from '../model';
 import { buildPastedTextPill, type PastedTextMeta } from '../features/pasted-text/pill';
+import { buildLinkPill, updateLinkPillElement } from '../features/link/pill';
+import { createLinkAttrs, parseGitHubReference, parseHttpUrl, parseSingleHttpUrl, type LinkAttrs } from '../features/link/url';
+import { takePendingLinkText, trackPendingLinkText } from '../features/link/pending';
+import { setLinkTitleResolver } from '../features/link/resolver';
 import { orderedDocAttachments } from '../features/attachment/registry';
 import {
   activateAttachmentStep,
@@ -132,6 +136,61 @@ class QuoteNodeView {
   constructor(node: PMNode) {
     this.dom = buildQuotePill(node.attrs as QuoteAttrs);
   }
+}
+
+class LinkNodeView {
+  readonly dom: HTMLElement;
+  private readonly type: PMNode['type'];
+
+  constructor(node: PMNode) {
+    this.type = node.type;
+    this.dom = buildLinkPill(node.attrs as LinkAttrs);
+  }
+
+  update(node: PMNode): boolean {
+    if (node.type !== this.type) return false;
+    updateLinkPillElement(this.dom, node.attrs as LinkAttrs);
+    return true;
+  }
+
+  ignoreMutation(): boolean {
+    return true;
+  }
+}
+
+function parseUriListUrl(raw: string): string | undefined {
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '' && !line.startsWith('#'));
+  return lines.length === 1 && parseHttpUrl(lines[0]!) !== null ? lines[0] : undefined;
+}
+
+interface ClipboardLink {
+  href: string;
+  text: string;
+  label?: string;
+}
+
+function parseHtmlLink(raw: string): ClipboardLink | null {
+  if (!/<a\s/i.test(raw) || typeof DOMParser === 'undefined') return null;
+  const doc = new DOMParser().parseFromString(raw, 'text/html');
+  const anchors = doc.body.querySelectorAll('a[href]');
+  if (anchors.length !== 1) return null;
+  const anchor = anchors[0]!;
+  const text = anchor.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+  if ((doc.body.textContent?.trim() ?? '') !== text) return null;
+  const href = anchor.getAttribute('href') ?? '';
+  if (parseHttpUrl(href) === null) return null;
+  return { href, text: href, label: text === '' || text === href ? undefined : text };
+}
+
+function clipboardLinkData(data: DataTransfer | null): ClipboardLink | null {
+  if (!data) return null;
+  const plain = data.getData('text/plain');
+  const plainUrl = parseSingleHttpUrl(plain);
+  if (plainUrl !== null) return { href: plainUrl.toString(), text: plain.trim() };
+  const uriList = parseUriListUrl(data.getData('text/uri-list'));
+  if (uriList !== undefined) return { href: uriList, text: uriList };
+  const html = data.getData('text/html');
+  return html !== '' ? parseHtmlLink(html) : null;
 }
 
 export function createComposerEditor(host: HTMLElement, options: ComposerEditorOptions): ComposerEditorApi {
@@ -365,6 +424,64 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
     updateComposerChrome();
   };
 
+  const resolveLinkLabels = (href: string, initialLabel: string): void => {
+    const resolver = options.resolveLinkTitle;
+    if (resolver === undefined) return;
+    void resolver(href).then((label) => {
+      if (destroyed || label === null || label === initialLabel) return;
+      const positions: number[] = [];
+      view.state.doc.descendants((node, pos) => {
+        if (node.type !== composerSchema.nodes.link) return true;
+        const attrs = node.attrs as LinkAttrs;
+        if (attrs.href === href && attrs.label === initialLabel && attrs.customLabel !== true) positions.push(pos);
+        return false;
+      });
+      if (positions.length === 0) return;
+      const tr = view.state.tr;
+      for (const pos of positions) {
+        const node = tr.doc.nodeAt(pos);
+        if (node?.type === composerSchema.nodes.link) {
+          tr.setNodeMarkup(pos, undefined, { ...(node.attrs as LinkAttrs), label });
+        }
+      }
+      view.dispatch(tr.setMeta('addToHistory', false));
+    }).catch(() => {});
+  };
+
+  const convertPendingLink = (id: number, label: string | null): void => {
+    if (destroyed) return;
+    const taken = takePendingLinkText(view.state, id);
+    if (taken === null) return;
+    const attrs = taken.link === null || label === null ? null : createLinkAttrs(taken.link.href);
+    if (taken.link === null || attrs === null || label === null) {
+      view.dispatch(taken.tr.setMeta('addToHistory', false));
+      return;
+    }
+    view.dispatch(closeHistory(taken.tr.replaceWith(taken.link.from, taken.link.to, linkNode({ ...attrs, label }))));
+  };
+
+  const insertClipboardLink = (link: ClipboardLink, at?: number): boolean => {
+    const insertion = buildLinkInsertion(view.state, link.href, { label: link.label, from: at, to: at });
+    if (insertion === null) return false;
+    const { attrs } = insertion;
+    if (attrs.customLabel === true || parseGitHubReference(parseHttpUrl(attrs.href)!) !== null) {
+      view.dispatch(insertion.tr);
+      if (attrs.customLabel !== true) resolveLinkLabels(attrs.href, attrs.label);
+      return true;
+    }
+    const tr = view.state.tr;
+    if (at !== undefined) tr.setSelection(TextSelection.create(tr.doc, at));
+    const resolver = options.resolveLinkTitle;
+    if (resolver === undefined) {
+      view.dispatch(tr.insertText(link.text).scrollIntoView());
+      return true;
+    }
+    const id = trackPendingLinkText(tr, attrs.href, link.text);
+    view.dispatch(tr.scrollIntoView());
+    void resolver(attrs.href).then((label) => convertPendingLink(id, label), () => convertPendingLink(id, null));
+    return true;
+  };
+
   const leadingSlashCommand = (state: EditorState) => {
     if (!recognizeSlashCommands || !mayStartWithSlashCommand(docText(state.doc))) return null;
     return analyzeLeadingSlashCommand(normalizedDocText(state.doc), slashCommands);
@@ -433,6 +550,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       },
       quote: (node) => new QuoteNodeView(node),
       pasted_text: (node) => new PastedTextNodeView(node, options.pastedTextMeta),
+      link: (node) => new LinkNodeView(node),
     },
     handleKeyDown: (_view, event) => options.handleKeyDown(event),
     handleDOMEvents: {
@@ -479,6 +597,11 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
         event.preventDefault();
         return true;
       }
+      const linkData = clipboardLinkData(event.clipboardData);
+      if (linkData !== null && insertClipboardLink(linkData)) {
+        event.preventDefault();
+        return true;
+      }
       const plain = event.clipboardData?.getData('text/plain');
       if (plain) {
         event.preventDefault();
@@ -512,6 +635,14 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
         return true;
       }
       if (moved) return false;
+      const linkData = clipboardLinkData(event.dataTransfer);
+      if (linkData !== null) {
+        const dropPos = view.posAtCoords({ left: event.clientX, top: event.clientY });
+        if (dropPos && insertClipboardLink(linkData, dropPos.pos)) {
+          event.preventDefault();
+          return true;
+        }
+      }
       const text = event.dataTransfer?.getData('text/plain');
       if (text) {
         event.preventDefault();
@@ -537,6 +668,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
   scheduleComposerChromeUpdate();
   registerComposerEditorView(view.dom, view);
 
+  const releaseLinkTitleResolver = setLinkTitleResolver(options.resolveLinkTitle);
   const releaseAttachmentTooltipResolver = setAttachmentTooltipResolver((attId) => {
     const entry = resourceEntry(attId);
     if (!entry) return null;
@@ -863,6 +995,7 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dom.removeEventListener('compositionstart', onCompositionStart);
       view.dom.removeEventListener('compositionend', onCompositionEnd);
       releaseAttachmentTooltipResolver();
+      releaseLinkTitleResolver();
       releaseResourceSubscription?.();
       view.destroy();
     },

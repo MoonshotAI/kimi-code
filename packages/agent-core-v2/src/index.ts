@@ -666,6 +666,7 @@ export * from '#/features/web/app/web';
 export * from '#/features/web/app/webService';
 export * from '#/features/web/app/providers/local-fetch-url';
 export * from '#/features/web/app/providers/moonshot-fetch-url';
+export * from '#/features/web/app/urlMetadata';
 
 export * from '#/agent/blob/agentBlobService';
 export * from '#/agent/blob/agentBlobServiceImpl';

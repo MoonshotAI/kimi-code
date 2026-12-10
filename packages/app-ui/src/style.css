@@ -569,6 +569,7 @@ html[data-color-scheme="dark"] {
   --p-findring-w: 2px;
   --p-pill-excerpt-max: 24em;
   --p-quote-pill-excerpt-max: 12em;
+  --p-link-pill-max: 28em;
   /* -- unified hyperlink & inline reference ink ------------------------------
      One blue shared by every hyperlink (Markdown links, Link.vue) and every
      structured inline reference (@file/folder/skill/session, attachments,
@@ -627,6 +628,7 @@ html[data-color-scheme="dark"] {
   --p-mention-menu-h: 296px;
   /* Mention tooltip (hover card) width cap. */
   --p-mention-tip-w: 320px;
+  --p-link-card-w: 360px;
   /* Media attachment popover: preview caps (the JS builder reads these via
      tokenPx — a landscape shot fills the width cap, a portrait one narrows
      toward the floor), the checkerboard cell, and the progress ring/spinner
@@ -1103,6 +1105,7 @@ button.attachment-pill[data-attachment-url] {
 }
 .mention-pill.mention-file:hover,
 .mention-pill.mention-skill:hover,
+.link-pill[role="link"]:hover,
 .mention-pill.mention-session[role="button"]:hover,
 .attachment-pill[role="button"]:hover,
 button.attachment-pill[data-attachment-url]:hover {
@@ -1163,6 +1166,13 @@ a.mention-folder {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.link-pill {
+  box-sizing: border-box;
+  max-width: min(var(--p-link-pill-max), 100%);
+}
+.link-pill .mention-pill-name {
+  max-width: none;
 }
 
 .mention-pill-icon,
@@ -1397,6 +1407,23 @@ a.mention-folder {
   padding: var(--space-2);
 }
 .mention-tip:has(.mention-tip-browser) { padding: var(--space-2); }
+.mention-tip.mention-tip--card {
+  max-width: calc(100vw - 2 * var(--p-mention-tip-vmargin));
+  padding: var(--space-3) var(--space-4);
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
+  line-height: round(calc(var(--text-sm) * 1.5), 1px);
+}
+.mention-tip--card > .mention-tip-caret {
+  display: none;
+}
+.mention-tip--card:not(:has(.link-card)) {
+  opacity: 0;
+}
 .mention-tip-browser {
   display: flex;
   flex-direction: column;
