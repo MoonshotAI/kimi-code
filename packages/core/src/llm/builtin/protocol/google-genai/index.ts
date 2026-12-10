@@ -1,10 +1,21 @@
-import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@google/genai';
+import {
+  GoogleGenAI as GenAIClient,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
+} from '@google/genai';
 
 import type { ResolvedEndpoint } from '#/llm/endpoint';
+import { headersToRecord } from '#/llm/protocol/kit/http';
 import { defineProtocol } from '#/llm/protocol/protocol';
 
 import { getGoogleGenAIModelCapability } from './capability';
-import { createDecoder, decodeError, replay } from './decode';
+import {
+  attachGoogleGenAIResponseHeaders,
+  createDecoder,
+  decodeError,
+  googleGenAIRequestId,
+  replay,
+} from './decode';
 import type { GoogleGenAIExtraParams } from './extra-params';
 import { googleGenAIPipeline, type Request } from './lower';
 
@@ -59,11 +70,30 @@ function createClient(
     location: endpoint.apiKey === undefined ? options?.location : undefined,
     httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
   });
-  if (endpoint.fetch !== undefined) {
-    (client as unknown as { apiClient: { apiCall: typeof fetch } }).apiClient.apiCall = endpoint.fetch;
-  }
+  const context: GoogleGenAIClientContext = {};
+  clientContexts.set(client, context);
+  const apiClient = (client as unknown as { apiClient: GenAIApiClient }).apiClient;
+  const originalApiCall = apiClient.apiCall.bind(apiClient);
+  apiClient.apiCall = async (url, requestInit) => {
+    const response =
+      endpoint.fetch === undefined
+        ? await originalApiCall(url, requestInit)
+        : await endpoint.fetch(url, requestInit);
+    context.responseHeaders = headersToRecord(response.headers) ?? undefined;
+    return response;
+  };
   return client;
 }
+
+interface GenAIApiClient {
+  apiCall(url: string, requestInit: RequestInit): Promise<Response>;
+}
+
+interface GoogleGenAIClientContext {
+  responseHeaders?: Record<string, string>;
+}
+
+const clientContexts = new WeakMap<GenAIClient, GoogleGenAIClientContext>();
 
 function createAbortException(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
@@ -85,10 +115,10 @@ async function abortPromise(signal: AbortSignal): Promise<never> {
 }
 
 interface GenAIModels {
-  generateContent(params: GenerateContentParameters): Promise<Record<string, unknown>>;
+  generateContent(params: GenerateContentParameters): Promise<GenerateContentResponse>;
   generateContentStream(
     params: GenerateContentParameters,
-  ): Promise<AsyncIterable<Record<string, unknown>>>;
+  ): Promise<AsyncIterable<GenerateContentResponse>>;
 }
 
 function modelsOf(client: GenAIClient): GenAIModels {
@@ -98,12 +128,17 @@ function modelsOf(client: GenAIClient): GenAIModels {
 async function* abortableStream<T>(
   stream: AsyncIterable<T>,
   signal: AbortSignal,
+  responseHeaders?: Record<string, string>,
 ): AsyncGenerator<T> {
-  for await (const chunk of stream) {
-    if (signal.aborted) {
-      throw createAbortException();
+  try {
+    for await (const chunk of stream) {
+      if (signal.aborted) {
+        throw createAbortException();
+      }
+      yield chunk;
     }
-    yield chunk;
+  } catch (error) {
+    throw attachGoogleGenAIResponseHeaders(error, responseHeaders);
   }
 }
 
@@ -113,26 +148,43 @@ export const googleGenAIProtocol = defineProtocol({
   usesEndpointFetch: false,
   client: createClient,
   send: async (client: GenAIClient, request: Request, signal) => {
-    const response = await Promise.race([
-      modelsOf(client).generateContent({
-        ...request.params,
-        config: { ...request.params.config, abortSignal: signal },
-      }),
-      abortPromise(signal),
-    ]);
-    return { body: response as unknown };
+    const context = clientContexts.get(client);
+    try {
+      const response = await Promise.race([
+        modelsOf(client).generateContent({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        abortPromise(signal),
+      ]);
+      return {
+        body: response as unknown,
+        headers: context?.responseHeaders ?? response.sdkHttpResponse?.headers,
+      };
+    } catch (error) {
+      throw attachGoogleGenAIResponseHeaders(error, context?.responseHeaders);
+    }
   },
   sendStream: async (client: GenAIClient, request: Request, signal) => {
-    const stream = await Promise.race([
-      modelsOf(client).generateContentStream({
-        ...request.params,
-        config: { ...request.params.config, abortSignal: signal },
-      }),
-      abortPromise(signal),
-    ]);
-    return { body: abortableStream(stream, signal) as AsyncIterable<unknown> };
+    const context = clientContexts.get(client);
+    try {
+      const stream = await Promise.race([
+        modelsOf(client).generateContentStream({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        abortPromise(signal),
+      ]);
+      return {
+        body: abortableStream(stream, signal, context?.responseHeaders) as AsyncIterable<unknown>,
+        headers: context?.responseHeaders,
+      };
+    } catch (error) {
+      throw attachGoogleGenAIResponseHeaders(error, context?.responseHeaders);
+    }
   },
   decoder: (_module, sink) => createDecoder(sink),
   replay: (response: unknown) => replay(response),
+  requestId: googleGenAIRequestId,
   decodeError,
 });

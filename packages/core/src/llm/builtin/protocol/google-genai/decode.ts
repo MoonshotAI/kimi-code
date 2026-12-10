@@ -1,6 +1,8 @@
 import { ApiError as RawGoogleGenAISDKApiError } from '@google/genai';
 import { v4 as randomUUID } from 'uuid';
 
+import { headerValue } from '#/llm/endpoint';
+import { parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import {
   isTransientHttpStatus,
   isUnreachableConnection,
@@ -177,6 +179,27 @@ interface GoogleGenAIErrorBody {
   };
 }
 
+export function googleGenAIRequestId(
+  headers: Readonly<Record<string, string>>,
+): string | undefined {
+  return (
+    headerValue(headers, 'x-request-id') ??
+    headerValue(headers, 'x-trace-id') ??
+    headerValue(headers, 'request-id')
+  );
+}
+
+export function attachGoogleGenAIResponseHeaders(
+  error: unknown,
+  headers: Record<string, string> | undefined,
+): unknown {
+  if (headers === undefined || typeof error !== 'object' || error === null) return error;
+  if (!Object.isExtensible(error)) return error;
+  const target = error as { responseHeaders?: Record<string, string> };
+  target.responseHeaders ??= headers;
+  return error;
+}
+
 export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMessage {
   if (error instanceof RawGoogleGenAISDKApiError) {
     const body = parseGoogleGenAIErrorBody(error.message);
@@ -184,14 +207,21 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     const code = body?.error?.code;
     const status = body?.error?.status;
     const statusCode = source === 'stream' ? undefined : error.status;
-    const retryAfterMs = parseRetryInfoDelayMs(body);
-    const requestId =
+    const responseHeaders =
+      (error as { responseHeaders?: Record<string, string> }).responseHeaders ?? null;
+    const retryAfterMs = parseRetryInfoDelayMs(body) ?? parseRetryAfterMs(responseHeaders);
+    const bodyRequestId =
       typeof body?.error?.requestId === 'string'
         ? body.error.requestId
         : typeof body?.error?.request_id === 'string'
           ? body.error.request_id
           : null;
-    const headers = requestId === null ? null : { 'x-request-id': requestId };
+    const requestId =
+      (responseHeaders === null ? undefined : googleGenAIRequestId(responseHeaders)) ??
+      bodyRequestId;
+    const headers =
+      responseHeaders ??
+      (requestId === null ? null : { 'x-request-id': requestId });
     if (code === 429 || status === 'RESOURCE_EXHAUSTED') {
       return {
         kind: 'rate_limit',
