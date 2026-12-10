@@ -512,21 +512,6 @@ async function onLogout(): Promise<void> {
     action: () => client.logout(),
   });
 }
-
-async function onAgentRunsLogout(): Promise<void> {
-  if (!agentRunsSsoEnabled.value) return;
-  closeMenu();
-  try {
-    await agentRunsSso.logout();
-  } catch (error) {
-    toast({
-      variant: 'danger',
-      position: 'bottom-right',
-      title: t('warnings.operationFailedTitle'),
-      message: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
 </script>
 
 <template>
@@ -639,17 +624,6 @@ async function onAgentRunsLogout(): Promise<void> {
             <span>{{ agentRunsDisplayName }}</span>
             <Badge v-if="agentRunsTenantName" variant="neutral" size="sm">{{ agentRunsTenantName }}</Badge>
           </div>
-          <MenuItem @click="void onAgentRunsLogout()" @mouseenter="scheduleSubmenuClose">
-            <Icon name="log-out" size="sm" />
-            <span class="user-menu-item-label">{{ t('sidebar.agentRunsSignOut') }}</span>
-          </MenuItem>
-          <MenuItem separator />
-        </template>
-        <template v-else-if="agentRunsSsoEnabled && signedIn">
-          <MenuItem @click="onLogin" @mouseenter="scheduleSubmenuClose">
-            <Icon name="log-in" size="sm" />
-            <span class="user-menu-item-label">{{ t('sidebar.agentRunsSignIn') }}</span>
-          </MenuItem>
           <MenuItem separator />
         </template>
 

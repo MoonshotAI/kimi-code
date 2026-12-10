@@ -170,13 +170,14 @@ describe('UserMenu AgentRuns SSO experiment', () => {
     vi.restoreAllMocks();
   });
 
-  it.each([false, true])('shows and refreshes AgentRuns only when the experiment is %s', async (enabled) => {
+  it.each([false, true])('refreshes AgentRuns when enabled=%s without adding a sign-in action', async (enabled) => {
     configStore().experimentalFlags = { agentruns_sso: enabled };
     const refresh = vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
     const { el } = mountUserMenu('en');
     const menu = await openMenu(el);
 
-    expect(menu.textContent?.includes('Sign in with AgentRuns')).toBe(enabled);
+    expect(menu.textContent).not.toContain('Sign in with AgentRuns');
+    expect(menu.textContent).toContain('Sign out');
     expect(refresh).toHaveBeenCalledTimes(enabled ? 1 : 0);
   });
 
@@ -192,30 +193,19 @@ describe('UserMenu AgentRuns SSO experiment', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('reports an AgentRuns logout failure and keeps the signed-in account visible', async () => {
+  it('keeps the AgentRuns account visible without dedicated sign-in or sign-out actions', async () => {
     configStore().experimentalFlags = { agentruns_sso: true };
     mockManagedProviderStatus.value = null;
     const sso = agentRunsSsoStore();
     sso.signedIn = true;
     vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
-    const logout = vi.spyOn(sso, 'logout').mockRejectedValue(new Error('SSO unavailable'));
     const { el } = mountUserMenu('en');
     const menu = await openMenu(el);
-    const signOut = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-      .find((item) => item.textContent?.includes('Sign out of AgentRuns'));
-    if (!signOut) throw new Error('Expected AgentRuns sign-out entry');
 
-    signOut.click();
-    await vi.waitFor(() => {
-      expect(mockToast).toHaveBeenCalledWith({
-        variant: 'danger',
-        position: 'bottom-right',
-        title: 'Operation failed',
-        message: 'SSO unavailable',
-      });
-    });
-
-    expect(logout).toHaveBeenCalledOnce();
+    expect(menu.textContent).not.toContain('Sign in with AgentRuns');
+    expect(menu.textContent).not.toContain('Sign out of AgentRuns');
+    expect(menu.textContent).toContain('AgentRuns account');
+    expect(menu.querySelector('.user-menu-login')?.textContent).toContain('Sign in');
     expect(el.querySelector('.user-menu-trigger')?.textContent).toContain('AgentRuns account');
     expect(sso.signedIn).toBe(true);
   });

@@ -116,7 +116,7 @@ KIMI_BASE_URL = "https://api.moonshot.ai/v1"
 
 企业 SSO（单点登录）与 Kimi 账号分别维护登录状态，不会自动配置模型供应商。使用前需要部署支持设备授权流程的认证服务，并把 `AGENTRUNS_OAUTH_HOST` 指向该服务，例如 `https://sso.example.com`。默认的本地地址只适用于已启动本地认证服务的环境。
 
-该功能默认关闭，Beta 总开关也不会开启它。在 `config.toml` 的 `[experimental.desktop]`（桌面端）或 `[experimental.cli]`（`kimi web`）下设置 `agentruns_sso = true`，重启宿主后，在登录界面选择企业 SSO。也可以通过宿主进程的 `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` 开启。桌面端不会从登录 Shell 导入实验开关变量，优先使用配置文件。Kimi 登录、自定义供应商和企业 SSO 可以并存；企业 SSO 账号菜单提供独立的退出操作。
+该功能默认关闭，Beta 总开关也不会开启它。在 `config.toml` 的 `[experimental.desktop]`（桌面端）或 `[experimental.cli]`（`kimi web`）下设置 `agentruns_sso = true`，重启宿主后，在登录界面选择企业 SSO。也可以通过宿主进程的 `KIMI_CODE_EXPERIMENTAL_AGENTRUNS_SSO=1` 开启。桌面端不会从登录 Shell 导入实验开关变量，优先使用配置文件。Kimi 登录、自定义供应商和企业 SSO 可以并存。账号菜单展示企业 SSO 账号及租户，不再提供单独的 SSO 登录或退出按钮。
 
 企业 SSO 凭据按认证服务地址和客户端 ID 分开保存。切换其中任意一项时，需要为新配置重新登录，不会把原服务的凭据发送给新服务。切回已登录的配置可以恢复该配置的账号；早期预览版本未记录服务身份的凭据不再复用，需要重新登录。
 
