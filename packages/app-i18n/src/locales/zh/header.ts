@@ -38,4 +38,5 @@ export default {
   sessionInfoOpenedTabs: '已打开标签页',
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
+  debugContextMenu: '显示隐藏上下文',
 };

@@ -42,6 +42,7 @@ export * from './useLayoutTransition';
 export * from './useFontMetadata';
 export * from './useTerminalFonts';
 export * from './useApprovalActions';
+export * from './useDebugContextOverlay';
 export * from './useGoalActions';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
