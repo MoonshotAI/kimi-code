@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { fileContentSchema, imageContentSchema, textContentSchema, videoContentSchema } from './message';
+import { repeatedParam } from './rest-session';
 import { skillDescriptorSchema } from './skill';
 
 export const listSkillsResponseSchema = z.object({
@@ -31,3 +32,39 @@ export const activateSkillResultSchema = z.object({
   held: z.literal(true).optional(),
 });
 export type ActivateSkillResult = z.infer<typeof activateSkillResultSchema>;
+
+export const skillEntrySourceSchema = z.enum(['custom', 'plugin', 'builtin']);
+export const skillEntryScopeSchema = z.enum(['global', 'project']);
+
+export const skillEntrySchema = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  source: skillEntrySourceSchema,
+  scope: skillEntryScopeSchema,
+  path: z.string().optional(),
+  project_id: z.string().optional(),
+  project_dir: z.string().optional(),
+  plugin: z.object({ id: z.string(), name: z.string() }).optional(),
+  enabled: z.boolean(),
+  toggleable: z.boolean(),
+  type: z.string().optional(),
+});
+export type SkillEntryWire = z.infer<typeof skillEntrySchema>;
+
+export const listSkillEntriesQuerySchema = z.object({
+  source: repeatedParam(skillEntrySourceSchema),
+  scope: repeatedParam(skillEntryScopeSchema),
+  project_id: z.string().min(1).optional(),
+});
+export type ListSkillEntriesQuery = z.infer<typeof listSkillEntriesQuerySchema>;
+
+export const listSkillEntriesResponseSchema = z.object({
+  skills: z.array(skillEntrySchema),
+});
+export type ListSkillEntriesResponse = z.infer<typeof listSkillEntriesResponseSchema>;
+
+export const setSkillEnabledRequestSchema = z.object({
+  path: z.string().min(1),
+  enabled: z.boolean(),
+});
+export type SetSkillEnabledRequest = z.infer<typeof setSkillEnabledRequestSchema>;

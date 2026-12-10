@@ -154,6 +154,8 @@
     {"id": "K154", "feature": "停止指定后台任务", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:task_stop"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
     {"id": "K155", "feature": "停止接收指定任务的输出", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:task_unwatch"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
     {"id": "K156", "feature": "订阅指定后台任务的完整及增量输出", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:task_watch"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
-    {"id": "K157", "feature": "取消会话事件订阅", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:unsubscribe"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]}
+    {"id": "K157", "feature": "取消会话事件订阅", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:unsubscribe"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
+    {"id": "K158", "feature": "列出本机全部技能及其作用域和启用状态", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/skills"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K159", "feature": "按 SKILL.md 路径启用或停用全局、项目技能", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/skills:set-enabled"], "tests": ["packages/kap-server/test/skills.test.ts"]}
   ]
 }
