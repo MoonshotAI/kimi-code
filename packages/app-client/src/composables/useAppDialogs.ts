@@ -123,6 +123,10 @@ function openWorktreeSettingsTab(): void {
 
 registerWorktreeSettingsOpener(openWorktreeSettingsTab);
 
+export function openLoginDialog(): void {
+  showLogin.value = true;
+}
+
 export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boolean }): void {
   const seq = ++dialogOpenSeq;
   showMobileSettings.value = false;

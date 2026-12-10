@@ -26,10 +26,14 @@ import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
+  isMembershipCreditPlugin,
   pluginRowShowsInstall,
+  useMembershipCredits,
   handlePluginsShelfEvent,
   type PluginViewModel,
 } from '../src/composables/usePlugins';
+import { authStore } from '../src/stores/auth';
+import type { ManagedMembership } from '../src/client/types';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {
   handlePluginsShelfEvent({
@@ -2116,4 +2120,120 @@ describe('pluginRowShowsInstall', () => {
     row.capabilityUnavailable = true;
     expect(pluginRowShowsInstall(row)).toBe(false);
   });
+});
+
+describe('isMembershipCreditPlugin', () => {
+  const installedRecord = {
+    id: 'acme-plugin',
+    displayName: 'Acme Plugin',
+    enabled: true,
+    state: 'ok' as const,
+    skillCount: 0,
+    mcpServerCount: 0,
+    enabledMcpServerCount: 0,
+    hookCount: 0,
+    commandCount: 0,
+    hasErrors: false,
+    source: 'github' as const,
+    origin: 'marketplace' as const,
+    installedAt: '2026-01-01T00:00:00Z',
+  };
+
+  function membershipRow(overrides: Partial<PluginViewModel>): PluginViewModel {
+    return {
+      id: 'acme-plugin',
+      installId: 'acme-plugin',
+      capabilityRequired: false,
+      capabilityUnavailable: false,
+      cloudOnly: false,
+      official: true,
+      displayName: 'Acme Plugin',
+      updateAvailable: false,
+      ...overrides,
+    };
+  }
+
+  it.each([
+    ['free', 'kimi-datasource', false],
+    ['membership', 'acme-plugin', true],
+    ['metered', 'acme-plugin', true],
+    ['pay_per_use', 'acme-plugin', true],
+    [' Membership ', 'acme-plugin', true],
+  ])('reads catalog billing %s before the official ID fallback', (billing, id, expected) => {
+    const row = membershipRow({
+      id,
+      official: true,
+      catalogEntry: { id, tier: 'official', displayName: id, source: `${id}.zip`, billing },
+    });
+    expect(isMembershipCreditPlugin(row)).toBe(expected);
+  });
+
+  it.each(['kimi-datasource', 'code-image-generation', 'image_generation'])(
+    'falls back to the official plugin ID %s when catalog billing is absent',
+    (id) => {
+      const catalogRow = membershipRow({
+        id,
+        official: true,
+        catalogEntry: { id, tier: 'official', displayName: id, source: `${id}.zip` },
+      });
+      const installedOnlyRow = membershipRow({
+        id,
+        official: false,
+        installedPlugin: { ...installedRecord, id, catalogId: id },
+      });
+      expect(isMembershipCreditPlugin(catalogRow)).toBe(true);
+      expect(isMembershipCreditPlugin(installedOnlyRow)).toBe(true);
+    },
+  );
+
+  it('does not label curated or custom plugins that reuse an official plugin ID', () => {
+    const curatedRow = membershipRow({
+      id: 'image_generation',
+      official: false,
+      catalogEntry: {
+        id: 'image_generation',
+        tier: 'curated',
+        displayName: 'Community Image Generation',
+        source: 'https://example.test/community.zip',
+      },
+    });
+    const customRow = membershipRow({
+      id: 'image_generation',
+      official: false,
+      installedPlugin: { ...installedRecord, id: 'image_generation', origin: 'custom' },
+    });
+    expect(isMembershipCreditPlugin(curatedRow)).toBe(false);
+    expect(isMembershipCreditPlugin(customRow)).toBe(false);
+  });
+});
+
+describe('useMembershipCredits', () => {
+  function setAuthState(status: string | null, membership: ManagedMembership): void {
+    const auth = authStore();
+    auth.$patch({ managedProviderStatus: status, managedMembership: membership });
+  }
+
+  beforeEach(() => {
+    authStore().resetAuth();
+  });
+
+  it.each<{
+    status: string | null;
+    membership: ManagedMembership;
+    signedIn: boolean;
+    hasAvailableCredits: boolean;
+  }>([
+    { status: null, membership: null, signedIn: false, hasAvailableCredits: false },
+    { status: 'authenticated', membership: 'free', signedIn: true, hasAvailableCredits: false },
+    { status: 'authenticated', membership: 'member', signedIn: true, hasAvailableCredits: true },
+    { status: 'authenticated', membership: null, signedIn: true, hasAvailableCredits: true },
+  ])(
+    'maps auth status $status with membership $membership to credit state',
+    ({ status, membership, signedIn, hasAvailableCredits }) => {
+      setAuthState(status, membership);
+      const credits = useMembershipCredits();
+      expect(credits.signedIn.value).toBe(signedIn);
+      expect(credits.hasAvailableCredits.value).toBe(hasAvailableCredits);
+    },
+  );
 });

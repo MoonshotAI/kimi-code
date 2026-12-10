@@ -1,5 +1,7 @@
 import { getClientApi } from '../client/api';
-import { computed, reactive, toValue, type MaybeRefOrGetter } from 'vue';
+import { authStore } from '../stores/auth';
+import { openLoginDialog } from './useAppDialogs';
+import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type {
@@ -433,6 +435,46 @@ export function pluginRowShowsInstall(row: PluginViewModel): boolean {
       (row.updateAvailable && (capability.id === 'kimi-webbridge' || capability.state === 'ready'));
   }
   return row.installedPlugin === undefined || row.updateAvailable;
+}
+
+const MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING: ReadonlySet<string> = new Set([
+  'kimi-datasource',
+  'code-image-generation',
+  'image_generation',
+]);
+
+const MEMBERSHIP_BILLING_TYPES: ReadonlySet<string> = new Set([
+  'membership',
+  'member',
+  'subscription',
+  'credit',
+  'credits',
+  'metered',
+  'pay_per_use',
+  'paid',
+]);
+
+export function isMembershipCreditPlugin(row: PluginViewModel): boolean {
+  const billing = row.catalogEntry?.billing;
+  const billingType = typeof billing === 'string' ? billing.trim().toLowerCase() : '';
+  if (billingType === 'free') return false;
+  if (MEMBERSHIP_BILLING_TYPES.has(billingType)) return true;
+  if (row.catalogEntry !== undefined && !row.official) return false;
+  const pluginId = row.catalogEntry?.id ?? row.installedPlugin?.catalogId;
+  return pluginId !== undefined && MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING.has(pluginId);
+}
+
+export function useMembershipCredits(): {
+  signedIn: ComputedRef<boolean>;
+  hasAvailableCredits: ComputedRef<boolean>;
+  openLogin: () => void;
+} {
+  const auth = authStore();
+  return {
+    signedIn: computed(() => auth.signedIn),
+    hasAvailableCredits: computed(() => auth.signedIn && auth.managedMembership !== 'free'),
+    openLogin: openLoginDialog,
+  };
 }
 
 function capabilityStepOk(row: PluginViewModel, stepId: string): boolean {
