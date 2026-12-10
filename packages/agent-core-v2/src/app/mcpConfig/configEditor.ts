@@ -438,7 +438,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     }
     for (const entry of await this.collect(await this.registeredProjects())) {
       if (!wanted.has(entry.name) || (entry.source === 'custom' && entry.scope === 'global')) continue;
-      const key = `${entry.source}\0${entry.scope}\0${entry.name}\0${entry.configPath ?? ''}\0${entry.projectId ?? ''}`;
+      const key = `${entry.source}\0${entry.name}\0${entry.configPath ?? entry.plugin?.id ?? ''}`;
       if (known.has(key)) continue;
       known.add(key);
       conflicts.push({

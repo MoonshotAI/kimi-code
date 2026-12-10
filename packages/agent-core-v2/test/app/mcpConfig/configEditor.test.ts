@@ -253,6 +253,22 @@ describe('McpConfigEditor.save', () => {
     expect(await readGlobal()).toBe('{\n  "mcpServers": {}\n}\n');
   });
 
+  it('lists a conflicting file once even when several projects read it', async () => {
+    const project = await makeProject('repo');
+    registered.push({ ...project, id: 'repo-again' });
+    await writeText(join(project.root, '.mcp.json'), JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
+
+    await expect(
+      createEditor().save({ scope: 'global' }, 'create', [{ name: 'pg', entry: { command: 'pg2' } }]),
+    ).rejects.toMatchObject({
+      details: {
+        conflicts: [
+          { name: 'pg', source: 'custom', scope: 'project', configPath: join(project.root, '.mcp.json'), projectId: 'repo' },
+        ],
+      },
+    });
+  });
+
   it('updates one project server in the file that defines it and leaves the rest of the file alone', async () => {
     const project = await makeProject('repo');
     const original = '{\n  "mcpServers": {\n    "pg": {\n      "type": "stdio",\n      "command": "pg"\n    },\n    "other": {\n      "command": "other"\n    }\n  },\n  "extra": true\n}\n';
