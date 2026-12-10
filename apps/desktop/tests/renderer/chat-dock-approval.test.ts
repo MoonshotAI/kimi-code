@@ -174,4 +174,53 @@ describe('ChatDock pending approvals', () => {
     pressKey('1');
     expect(decisions[1]).toEqual(['approval-2', { decision: 'approved' }]);
   });
+
+  it('renders todo approval blocks as a semantic list with non-text StatusGlyph markers', async () => {
+    app = createApp({
+      render: () => h(ChatDock, {
+        dockPanel: null,
+        bashTasks: [],
+        subagentTasks: [],
+        bashRunning: 0,
+        subagentRunning: 0,
+        todoDoneCount: 0,
+        hasDockWork: false,
+        todos: [],
+        pendingApproval: {
+          approvalId: 'todo-approval',
+          block: {
+            kind: 'todo',
+            items: [
+              { title: 'Audit existing lists', status: 'completed' },
+              { title: 'Implement semantic list markup', status: 'in_progress' },
+              { title: 'Verify screenshot rendering across themes', status: 'pending' },
+            ],
+          },
+        },
+        onApproval: vi.fn(),
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    app.mount(host);
+    await nextTick();
+
+    const list = host.querySelector('ul.body-todo');
+    expect(list).not.toBeNull();
+    const items = [...list!.querySelectorAll(':scope > li.todo-item')];
+    expect(items).toHaveLength(3);
+    expect(items.map(item => item.textContent?.trim())).toEqual([
+      'Audit existing lists',
+      'Implement semantic list markup',
+      'Verify screenshot rendering across themes',
+    ]);
+    expect(list!.textContent).not.toMatch(/[✓○]/);
+
+    expect(items[0]!.querySelector('.status-glyph.s-done[aria-hidden="true"] [data-icon="circle-check-filled"]')).not.toBeNull();
+    expect(items[0]!.querySelector('.todo-title.todo-done')).not.toBeNull();
+    expect(items[1]!.querySelector('.status-glyph.s-run[aria-hidden="true"] .ui-spinner')).not.toBeNull();
+    expect(items[1]!.querySelector('.todo-title.todo-done')).toBeNull();
+    expect(items[2]!.querySelector('.status-glyph.s-pending[aria-hidden="true"] [data-icon="circle-empty"]')).not.toBeNull();
+  });
 });
