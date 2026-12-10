@@ -143,7 +143,7 @@ test('sends the writing rules in the communication section for built-in full and
   }
 });
 
-test('sends a workspace directory listing without VCS metadata or node_modules in the model request', async ({ model }) => {
+test('sends a workspace directory listing with VCS metadata and node_modules collapsed in the model request', async ({ model }) => {
   const home = await createTestHome('system-prompt-listing');
   const agent = createTestAgent({ model, cwd: home.workspace }, hostEnvironmentServices(home.home));
   try {
@@ -162,13 +162,20 @@ test('sends a workspace directory listing without VCS metadata or node_modules i
     const requests = model.requests('main');
     expect(requests).toHaveLength(1);
     const system = requests[0]!.view.system;
-    expect(system).toContain(
-      'The directory listing of current working directory (omitting VCS metadata and `node_modules`) is:',
-    );
-    const listingMatch = /The directory listing of current working directory[^\n]*:\n\n```\n([\s\S]*?)\n```/.exec(system);
+    expect(system).toContain('The directory listing of current working directory is:');
+    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(system);
     expect(listingMatch?.[1]).toBe(
-      ['├── .github/', '├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
+      [
+        '├── .git/',
+        '├── .github/',
+        '├── node_modules/',
+        '├── src/',
+        '│   └── index.ts',
+        '└── package.json',
+      ].join('\n'),
     );
+    expect(listingMatch?.[1]).not.toContain('objects/');
+    expect(listingMatch?.[1]).not.toContain('typescript/');
   } finally {
     try {
       await agent.dispose();

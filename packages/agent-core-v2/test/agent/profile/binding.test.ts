@@ -143,7 +143,7 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
-  it('omits VCS metadata and node_modules from the bound system prompt directory listing', async () => {
+  it('keeps VCS metadata and node_modules collapsed in the bound system prompt directory listing', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
     try {
       await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
@@ -157,16 +157,15 @@ describe('AgentProfileService.bind', () => {
       await svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
 
       const prompt = svc.getSystemPrompt();
-      const listingMatch = /The directory listing of current working directory[^\n]*:\n\n```\n([\s\S]*?)\n```/.exec(
+      expect(prompt).toContain('The directory listing of current working directory is:');
+      const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(
         prompt,
       );
-      expect(listingMatch).not.toBeNull();
-      expect(prompt).toContain(
-        'The directory listing of current working directory (omitting VCS metadata and `node_modules`) is:',
-      );
       expect(listingMatch?.[1]).toBe(
-        ['├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
+        ['├── .git/', '├── node_modules/', '├── src/', '│   └── index.ts', '└── package.json'].join('\n'),
       );
+      expect(listingMatch?.[1]).not.toContain('objects/');
+      expect(listingMatch?.[1]).not.toContain('.bin/');
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
