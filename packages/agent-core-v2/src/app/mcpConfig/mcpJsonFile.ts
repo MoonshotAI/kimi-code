@@ -9,10 +9,19 @@ export interface McpJsonFileIo {
   write(bytes: Uint8Array): Promise<void>;
 }
 
+export interface McpJsonFormat {
+  readonly eol: '\n' | '\r\n';
+  readonly indent: string;
+  readonly finalNewline: boolean;
+}
+
 export interface McpJsonDocument {
   readonly raw: Record<string, unknown>;
   readonly rawServers: Record<string, unknown>;
+  readonly format: McpJsonFormat;
 }
+
+const DEFAULT_FORMAT: McpJsonFormat = { eol: '\n', indent: '  ', finalNewline: true };
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -53,12 +62,13 @@ export class McpJsonFile extends Disposable {
       throw configError(`Failed to read ${this.path}: ${describeError(error)}`, error);
     }
     if (bytes === undefined) {
-      return { raw: {}, rawServers: {} };
+      return { raw: {}, rawServers: {}, format: DEFAULT_FORMAT };
     }
 
     const text = textDecoder.decode(bytes);
+    const format = detectFormat(text);
     if (text.trim().length === 0) {
-      return { raw: {}, rawServers: {} };
+      return { raw: {}, rawServers: {}, format };
     }
 
     let parsed: unknown;
@@ -74,14 +84,25 @@ export class McpJsonFile extends Disposable {
     if (rawServersValue !== undefined && !isRecord(rawServersValue)) {
       throw configError(`Invalid MCP config in ${this.path}: "mcpServers" must be an object`);
     }
-    return { raw: parsed, rawServers: rawServersValue ?? {} };
+    return { raw: parsed, rawServers: rawServersValue ?? {}, format };
   }
 
   async write(document: McpJsonDocument, rawServers: Record<string, unknown>): Promise<void> {
-    const text = `${JSON.stringify({ ...document.raw, mcpServers: rawServers }, null, 2)}\n`;
+    const { eol, indent, finalNewline } = document.format;
+    const json = JSON.stringify({ ...document.raw, mcpServers: rawServers }, null, indent);
+    const text = `${eol === '\n' ? json : json.replaceAll('\n', eol)}${finalNewline ? eol : ''}`;
     await this.io.write(textEncoder.encode(text));
     this.writePending = true;
   }
+}
+
+function detectFormat(text: string): McpJsonFormat {
+  if (text.trim().length === 0) return DEFAULT_FORMAT;
+  return {
+    eol: text.includes('\r\n') ? '\r\n' : '\n',
+    indent: /\n([ \t]+)\S/.exec(text)?.[1] ?? DEFAULT_FORMAT.indent,
+    finalNewline: /\r?\n$/.test(text),
+  };
 }
 
 function configError(message: string, cause?: unknown): Error2 {
