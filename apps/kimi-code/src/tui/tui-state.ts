@@ -30,6 +30,7 @@ import {
   type KimiTUIOptions,
   type LivePaneState,
   type QueuedMessage,
+  type ScheduledCompaction,
   type TranscriptEntry,
   type TUIStartupState,
 } from './types';
@@ -216,6 +217,7 @@ export interface TUIState {
   tasksBrowser: TasksBrowserState | undefined;
   externalEditorRunning: boolean;
   queuedMessages: QueuedMessage[];
+  scheduledCompaction: ScheduledCompaction | undefined;
   queuedMessageDispatchPending: boolean;
   swarmModeEntry: 'manual' | 'task' | undefined;
 }
@@ -303,6 +305,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     tasksBrowser: undefined,
     externalEditorRunning: false,
     queuedMessages: [],
+    scheduledCompaction: undefined,
     queuedMessageDispatchPending: false,
     swarmModeEntry: undefined,
   };
