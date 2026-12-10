@@ -6,7 +6,8 @@ import { Icon, Menu, MenuItem, Tooltip, openDialogCount } from '@moonshot-ai/app
 import { openImagePreview, type ImagePreviewHandle } from '@moonshot-ai/app-client/lib';
 import { getClientApi } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import type { ToolMedia } from '@moonshot-ai/app-core/client/types';
 
@@ -22,7 +23,7 @@ const { t } = useI18n();
 const warningsStore = useWarningsStore();
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
-const localWorkspace = computed(() => workspacesStore().isLocalWorkspace);
+const { isLocalWorkspace: localWorkspace } = useWorkspaceViews();
 
 const isImage = computed(() => props.media.kind === 'image');
 

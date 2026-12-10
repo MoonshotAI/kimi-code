@@ -7,7 +7,8 @@ import {
 
 import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { reorderedPanelTabs } from '@moonshot-ai/app-client/lib';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { markTerminalInstanceMoving } from './terminalInstances';
 
 export type { NativeTerminalBridge, NativeTerminalSshTarget };
@@ -640,7 +641,8 @@ function activeWorkspaceSshTarget():
   | Promise<NativeTerminalSshTarget | undefined>
   | NativeTerminalSshTarget
   | undefined {
-  const hostId = workspacesStore().visibleWorkspace?.hostId;
+  const { visibleWorkspace } = useWorkspaceViews();
+  const hostId = visibleWorkspace.value?.hostId;
   if (hostId === undefined) return undefined;
   const store = hostsStore();
   const host = store.hostFor(hostId);
