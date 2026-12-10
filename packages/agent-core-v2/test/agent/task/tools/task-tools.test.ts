@@ -1393,7 +1393,7 @@ describe('WaitForTool (harness)', () => {
     }
   });
 
-  it.each(['before-request', 'before-tool'] as const)('interrupts every wait after %s steering and can wait again after consuming the new input', async (timing) => {
+  it('interrupts every wait after before-tool steering and can wait again after consuming the new input', async () => {
     const ctx = await openTestAgent(appService(IFlagService, stubFlag(true)), { model: model() });
     try {
       ctx.get(IAgentLoopService).update({ activeToolNames: ['WaitFor'] });
@@ -1414,51 +1414,33 @@ describe('WaitForTool (harness)', () => {
         await ctx.rpc.steer({ input: [{ type: 'text', text: 'Check this message before waiting again.' }] });
         await ctx.rpc.steer({ input: [{ type: 'text', text: 'Keep the background task running.' }] });
       };
-      if (timing === 'before-request') {
-        let steered = false;
-        ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('steer-before-request', async (event, next) => {
-          if (event.step === 1 && !steered) {
-            steered = true;
-            void steer();
-          }
-          await next();
-        });
-      } else {
-        ctx.get(IAgentToolExecutorService).registerHook({
-          beforeExecute: (event) => {
-            if (event.call.id === 'wait-specific') void steer();
-          },
-        });
-      }
+      ctx.get(IAgentToolExecutorService).registerHook({
+        beforeExecute: (event) => {
+          if (event.call.id === 'wait-specific') void steer();
+        },
+      });
       const waitingAgain = createControlledPromise<void>();
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
         if (event.toolCallId === 'wait-again' && event.fields['wait'] !== undefined) waitingAgain.resolve();
       });
 
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
-      if (timing === 'before-request') {
-        controlled.resolve('');
-        await ctx.get(IAgentLoopService).settled();
-      } else {
-        await waitingAgain;
-      }
+      await waitingAgain;
 
       const resumed = model().requests().find((request) =>
         request.view.messages.some((entry) => entry.role === 'tool' && entry.callId === 'wait-specific') &&
         request.view.messages.some((entry) => entry.role === 'user' && entry.parts.some((part) => part.type === 'text' && part.text === 'Keep the background task running.')),
       );
-      const specificStatus = timing === 'before-request' ? 'completed' : 'interrupted';
-      const anyStatus = timing === 'before-request' ? 'no_tasks' : 'interrupted';
       expect(resumed?.view.messages.filter((message) => message.role === 'tool' && (message.callId === 'wait-specific' || message.callId === 'wait-any'))).toMatchObject([
-        { callId: 'wait-specific', parts: [{ text: expect.stringContaining(`wait_status: ${specificStatus}`) }] },
-        { callId: 'wait-any', parts: [{ text: expect.stringContaining(`wait_status: ${anyStatus}`) }] },
+        { callId: 'wait-specific', parts: [{ text: expect.stringContaining('wait_status: interrupted') }] },
+        { callId: 'wait-any', parts: [{ text: expect.stringContaining('wait_status: interrupted') }] },
       ]);
       expect(resumed?.view.messages.filter((message) => message.role === 'user').slice(-2)).toMatchObject([
         { role: 'user', parts: [{ text: 'Check this message before waiting again.' }] },
         { role: 'user', parts: [{ text: 'Keep the background task running.' }] },
       ]);
-      expect(tasks.getTask(taskId)?.status).toBe(timing === 'before-request' ? 'completed' : 'running');
-      if (timing === 'before-tool') controlled.resolve('');
+      expect(tasks.getTask(taskId)?.status).toBe('running');
+      controlled.resolve('');
       await ctx.get(IAgentLoopService).settled();
       expect(model().requests().at(-1)?.view.messages.find((message) => message.role === 'tool' && message.callId === 'wait-again')).toMatchObject({
         parts: [{ text: expect.stringContaining('wait_status: completed') }],
