@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -12,6 +13,7 @@ import {
   HostProcessError,
   HostProcessErrorCode,
   IHostProcessService,
+  type IHostProcess,
 } from '#/os/interface/hostProcess';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 
@@ -152,6 +154,110 @@ describe('HostProcessService', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('HostProcessService adopted process groups', () => {
+  let dir: string;
+  const svc = new HostProcessService();
+  const cleanups: Array<() => void | Promise<void>> = [];
+
+  beforeEach(async () => {
+    dir = await mkdtemp(nativeJoin(tmpdir(), 'kimi-process-group-'));
+  });
+
+  afterEach(async () => {
+    for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const isAlive = (pid: number): boolean => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  async function runLeavingBehind(background: string): Promise<{ readonly proc: IHostProcess; readonly pid: number }> {
+    const pidFile = nativeJoin(dir, 'pid');
+    const proc = await svc.spawn('/bin/bash', ['-c', `(${background}) & echo $! > '${pidFile}'`]);
+    cleanups.push(async () => {
+      await proc.kill('SIGKILL');
+      await proc.dispose();
+    });
+    proc.stdin.end();
+    expect(await proc.wait()).toBe(0);
+    const pid = Number((await readFile(pidFile, 'utf8')).trim());
+    expect(isAlive(pid)).toBe(true);
+    return { proc, pid };
+  }
+
+  it('adopts the processes a finished command left running and keeps draining their output', async () => {
+    const marker = nativeJoin(dir, 'wrote-late-output');
+    const { proc, pid } = await runLeavingBehind(`sleep 0.2; echo late output; touch '${marker}'; exec sleep 30`);
+
+    const group = proc.adoptProcessGroup?.(100);
+    expect(group?.pgid).toBe(proc.pid);
+    await proc.dispose();
+
+    await expect.poll(() => existsSync(marker)).toBe(true);
+    expect(isAlive(pid)).toBe(true);
+    group!.dispose();
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it('kills adopted processes that ignore SIGTERM once the grace period ends', async () => {
+    const { proc, pid } = await runLeavingBehind("trap '' TERM; sleep 30");
+    const group = proc.adoptProcessGroup?.(100);
+
+    group!.dispose();
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it('force-kills adopted processes synchronously', async () => {
+    const { proc, pid } = await runLeavingBehind("trap '' TERM; sleep 30");
+    const group = proc.adoptProcessGroup?.(60_000);
+
+    group!.forceKillSync();
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it('force-kills adopted processes after the grace period without sending SIGTERM again', async () => {
+    const terminated = nativeJoin(dir, 'got-sigterm');
+    const { proc, pid } = await runLeavingBehind(`trap "touch '${terminated}'" TERM; while :; do sleep 0.1; done`);
+    const group = proc.adoptProcessGroup?.(100);
+
+    group!.forceKillAfterGrace();
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+    expect(existsSync(terminated)).toBe(false);
+  });
+
+  it('settles on its own once the adopted processes exit', async () => {
+    const { proc, pid } = await runLeavingBehind('sleep 0.3');
+    const group = proc.adoptProcessGroup?.(100);
+
+    await group!.wait();
+    expect(isAlive(pid)).toBe(false);
+  });
+
+  it('adopts nothing when a command leaves no process behind or is still running', async () => {
+    const finished = await svc.spawn('/bin/bash', ['-c', 'true']);
+    cleanups.push(() => finished.dispose());
+    expect(await finished.wait()).toBe(0);
+    expect(finished.adoptProcessGroup?.(100)).toBeUndefined();
+
+    const running = await svc.spawn('/bin/bash', ['-c', 'exec sleep 30']);
+    cleanups.push(async () => {
+      await running.kill('SIGKILL');
+      await running.dispose();
+    });
+    expect(running.adoptProcessGroup?.(100)).toBeUndefined();
   });
 });
 
