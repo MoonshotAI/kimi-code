@@ -145,6 +145,25 @@ interface RepoResolution {
   readonly incomplete: boolean;
 }
 
+function sourceResolutionStamps(
+  roots: readonly string[],
+  resolutions: readonly RepoResolution[],
+  watched: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const stamps = new Map<string, string>();
+  for (const [index, resolution] of resolutions.entries()) {
+    const root = roots[index]!;
+    const ref = resolution.ref;
+    stamps.set(
+      root,
+      ref === undefined
+        ? `unresolved:${resolution.incomplete}:${watched.get(root) ?? '-'}`
+        : `resolved:${resolution.incomplete}:${ref.key}:${ref.listDir}:${ref.controlDir}:${ref.sourceStamp}`,
+    );
+  }
+  return stamps;
+}
+
 interface CachedRepo {
   readonly stamp: string;
   readonly mainHeadStamp: string;
@@ -179,6 +198,7 @@ interface KnownSnapshot {
 
 interface KnownFlight {
   readonly roots: Promise<VisibleProjectsSnapshot>;
+  readonly sources: Promise<ReadonlyMap<string, string>>;
   readonly snapshot: Promise<KnownSnapshot>;
   readonly value: Promise<KnownSnapshot>;
 }
@@ -992,8 +1012,12 @@ export class WorktreeInventory {
       }
     }
     const pending = this.knownFlights.get(key);
-    if (force && pending !== undefined && (await this.flightMatchesRegistry(pending, filter))) {
-      await pending.value.catch(() => undefined);
+    if (force && pending !== undefined) {
+      if (await this.flightMatchesRegistry(pending, filter)) {
+        await pending.value.catch(() => undefined);
+      } else if (this.knownFlights.get(key) === pending) {
+        this.knownFlights.delete(key);
+      }
     }
     const inFlight = this.knownFlights.get(key);
     if (inFlight !== undefined) {
@@ -1004,7 +1028,13 @@ export class WorktreeInventory {
     const scanSeq = ++this.scanSeq;
     const projectsFlight = this.core.accessor.get(IProjectService).list();
     const rootsFlight = projectsFlight.then((projects) => this.projectRoots(filter, projects));
-    const snapshotFlight = rootsFlight.then((roots) => this.scanKnown(roots, scanSeq));
+    let resolveSources: ((sources: Promise<ReadonlyMap<string, string>>) => void) | undefined;
+    const sourcesFlight = new Promise<ReadonlyMap<string, string>>((resolvePromise) => {
+      resolveSources = resolvePromise;
+    });
+    sourcesFlight.catch(() => undefined);
+    const snapshotFlight = rootsFlight.then((roots) => this.scanKnown(roots, scanSeq, resolveSources));
+    void snapshotFlight.catch(() => resolveSources?.(Promise.resolve(new Map())));
     const flight = Promise.all([snapshotFlight, rootsFlight, projectsFlight])
       .then(async ([snapshot, , projects]) => {
         this.recordRepoScans(snapshot, scanSeq);
@@ -1037,7 +1067,12 @@ export class WorktreeInventory {
       .finally(() => {
         if (this.knownFlights.get(key)?.value === flight) this.knownFlights.delete(key);
       });
-    this.knownFlights.set(key, { roots: rootsFlight, snapshot: snapshotFlight, value: flight });
+    this.knownFlights.set(key, {
+      roots: rootsFlight,
+      sources: sourcesFlight,
+      snapshot: snapshotFlight,
+      value: flight,
+    });
     return flight;
   }
 
@@ -1167,20 +1202,38 @@ export class WorktreeInventory {
     return !this.hasLiveRegisteredSource(job, scan);
   }
 
+  private async checkoutSourceStamps(visibleProjects: VisibleProjectsSnapshot): Promise<ReadonlyMap<string, string>> {
+    const roots = [...visibleProjects.projectsByRoot.keys()];
+    const resolutions = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
+    const unresolvedRoots = roots.filter((_, index) => resolutions[index]!.ref === undefined);
+    const watched = await this.watchedRootStamps(unresolvedRoots);
+    return sourceResolutionStamps(roots, resolutions, watched);
+  }
+
   private async flightMatchesRegistry(
     inFlight: KnownFlight,
     filter?: WorktreeVisibilityFilter,
   ): Promise<boolean> {
     const registryEpoch = this.registryEpoch;
-    const [currentRoots, flightRoots] = await Promise.all([
-      this.projectRoots(filter),
+    const currentRoots = await this.projectRoots(filter);
+    const [flightRoots, flightSources] = await Promise.all([
       inFlight.roots.catch(() => undefined),
+      inFlight.sources.catch(() => undefined),
     ]);
-    return (
-      this.registryEpoch === registryEpoch &&
-      flightRoots !== undefined &&
-      currentRoots.stamp === flightRoots.stamp
-    );
+    if (
+      this.registryEpoch !== registryEpoch ||
+      flightRoots === undefined ||
+      flightSources === undefined ||
+      currentRoots.stamp !== flightRoots.stamp
+    ) {
+      return false;
+    }
+    const currentSources = await this.checkoutSourceStamps(currentRoots);
+    if (this.registryEpoch !== registryEpoch || currentSources.size !== flightSources.size) return false;
+    for (const [root, stamp] of currentSources) {
+      if (flightSources.get(root) !== stamp) return false;
+    }
+    return true;
   }
 
   private async reusableFlightSnapshot(
@@ -1221,10 +1274,19 @@ export class WorktreeInventory {
     );
   }
 
-  private async scanKnown(visibleProjects: VisibleProjectsSnapshot, scanSeq: number): Promise<KnownSnapshot> {
+  private async scanKnown(
+    visibleProjects: VisibleProjectsSnapshot,
+    scanSeq: number,
+    onSources?: (sources: Promise<ReadonlyMap<string, string>>) => void,
+  ): Promise<KnownSnapshot> {
     for (let attempt = 0; ; attempt += 1) {
       const mayRescan = attempt + 1 < LISTING_MARKER_ATTEMPTS;
-      const snapshot = await this.scanKnownPass(visibleProjects, mayRescan, scanSeq);
+      const snapshot = await this.scanKnownPass(
+        visibleProjects,
+        mayRescan,
+        scanSeq,
+        attempt === 0 ? onSources : undefined,
+      );
       if (snapshot !== undefined) return snapshot;
     }
   }
@@ -1233,6 +1295,7 @@ export class WorktreeInventory {
     visibleProjects: VisibleProjectsSnapshot,
     mayRescan: boolean,
     scanSeq: number,
+    onSources?: (sources: Promise<ReadonlyMap<string, string>>) => void,
   ): Promise<KnownSnapshot | undefined> {
     const roots = [...visibleProjects.projectsByRoot.keys()];
     const resolved = await mapConcurrent(roots, REALPATH_CONCURRENCY, (root) => this.resolveRepo(root));
@@ -1290,6 +1353,9 @@ export class WorktreeInventory {
     }
     const service = this.core.accessor.get(IWorktreeService);
     const watchedFlight = this.watchedRootStamps(watchedRoots);
+    if (onSources !== undefined) {
+      onSources(watchedFlight.then((watched) => sourceResolutionStamps(roots, resolved, watched)));
+    }
     const candidateStampsFlight = this.watchedRootStamps(candidateListDirs);
     let repoMismatch = false;
     const listings = await mapConcurrent(
