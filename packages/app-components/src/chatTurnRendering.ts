@@ -1,4 +1,5 @@
-import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
+import type { TurnFileHistoryChange } from '@moonshot-ai/app-core/api';
+import type { ChatTurn, TaskNotification, TurnBlock, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -95,19 +96,56 @@ export function turnHasOutput(turn: ChatTurn): boolean {
   );
 }
 
+export function continuationChains(groups: Iterable<ChatTurn[]>): ChatTurn[][][] {
+  const chains: ChatTurn[][][] = [];
+  for (const group of groups) {
+    const previous = chains.at(-1);
+    if (previous?.at(-1)?.at(-1)?.daemonTurnContinuation === 'turn') previous.push(group);
+    else chains.push([group]);
+  }
+  return chains;
+}
+
 export function latestSettledDaemonTurnIds(
-  groups: readonly (readonly ChatTurn[])[],
+  chains: readonly (readonly ChatTurn[][])[],
   isSettled: (group: readonly ChatTurn[]) => boolean,
   limit: number,
 ): number[] {
   const ids: number[] = [];
-  for (let i = groups.length - 1; i >= 0 && ids.length < limit; i -= 1) {
-    const group = groups[i]!;
-    const turnId = group[0]?.daemonTurnId;
-    if (turnId === undefined || !isSettled(group)) continue;
-    ids.push(turnId);
+  let settledChains = 0;
+  for (let i = chains.length - 1; i >= 0 && settledChains < limit; i -= 1) {
+    const chain = chains[i]!;
+    const tail = chain.at(-1);
+    if (tail === undefined || tail.at(-1)?.daemonTurnContinuation === 'turn' || !isSettled(tail)) continue;
+    const chainIds = chain.flatMap((group) => {
+      const turnId = group[0]?.daemonTurnId;
+      return turnId === undefined ? [] : [turnId];
+    });
+    if (chainIds.length === 0) continue;
+    settledChains += 1;
+    ids.push(...chainIds.toReversed());
   }
   return ids;
+}
+
+export function mergeChainFileChanges(
+  segments: readonly { turnId: number; changes: readonly TurnFileHistoryChange[] }[],
+): TurnFileChange[] {
+  const merged = new Map<string, TurnFileChange>();
+  for (const { turnId, changes } of segments) {
+    for (const change of changes) {
+      merged.set(normalizePathKey(change.path), {
+        path: change.path,
+        added: change.additions,
+        removed: change.deletions,
+        binary: change.binary,
+        oversize: change.oversize,
+        status: change.status,
+        daemonTurnId: turnId,
+      });
+    }
+  }
+  return [...merged.values()];
 }
 
 export type ToolStackItem = {

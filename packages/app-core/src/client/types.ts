@@ -1,6 +1,6 @@
 
 import type { AppTask, SessionPlan } from '../api/types';
-import type { ConversationRequestDebug } from '../conversation/types';
+import type { ConversationContinuation, ConversationRequestDebug } from '../conversation/types';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
 export interface FileData {
@@ -255,6 +255,7 @@ export interface ChatTurn {
   daemonTurnId?: number;
   forkTurnIndex?: number;
   daemonTurnState?: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  daemonTurnContinuation?: ConversationContinuation;
   attachments?: TurnAttachment[];
   inlineAttachments?: TurnAttachment[];
   compaction?: { trigger?: 'manual' | 'auto'; tokensBefore?: number; tokensAfter?: number; error?: TurnCompactionError };
@@ -356,4 +357,5 @@ export interface TurnFileChange {
   binary?: boolean;
   oversize?: boolean;
   status?: string;
+  daemonTurnId?: number;
 }
