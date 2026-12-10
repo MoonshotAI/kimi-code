@@ -1075,7 +1075,7 @@ describe('ActivityNotice compaction timer', () => {
 describe('Wide table session info layout', () => {
   it('leaves session info under user control while a table is expanded', () => {
     const source = conversationPaneSource;
-    expect(source).toContain('v-if="sessionInfoVisible"');
+    expect(source).toMatch(/<SessionInfoPanel\s+v-if="sessionInfoVisible && !previewChatActive"/);
     expect(source).toContain(':session-info-enabled="sessionInfoVisible"');
     expect(source).not.toContain('wideTableActive');
     expect(source).not.toContain('session-info-disabled');
