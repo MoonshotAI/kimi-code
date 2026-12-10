@@ -2,13 +2,15 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
+import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
 import { Icon, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
+import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import './model-menu-caption.css';
-import { highlightSearchText, supportsThinkingSubmenu, type QuickModelMenuEmits } from './modelMenuShared';
+import { highlightSearchText, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 import {
   MODEL_MENU_FLYOUT_WIDTH,
@@ -18,11 +20,6 @@ import {
   computeAnchoredFlyoutPosition,
 } from './modelMenuLayout';
 
-interface ProviderOption {
-  id: string;
-  label: string;
-}
-
 type SubmenuState =
   | { kind: 'provider'; triggerKey: string }
   | { kind: 'effort'; triggerKey: string }
@@ -30,27 +27,20 @@ type SubmenuState =
 
 interface NavRow {
   key: string;
-  kind: 'model' | 'provider' | 'effort';
+  kind: 'model' | 'provider' | 'effort' | 'option';
   model?: AppModel;
+  option?: ModelSelectMenuOption;
   disabled?: boolean;
   hasSubmenu: boolean;
 }
 
 const props = defineProps<{
-  models: AppModel[];
-  recentModels: AppModel[];
-  providerModels: AppModel[];
-  providers: ProviderOption[];
-  activeProvider: string;
-  activeProviderLabel: string;
-  currentModelId?: string;
-  currentEffort?: string;
-  effortDescriptions?: Record<string, string>;
+  payload: ModelSelectMenuPayload;
   maxHeight: number;
   hostFrame?: { x: number; y: number; viewportWidth: number; viewportHeight: number };
 }>();
 
-const emit = defineEmits<QuickModelMenuEmits>();
+const emit = defineEmits<ModelSelectMenuEmits>();
 
 const { t } = useI18n();
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
@@ -81,10 +71,10 @@ const mainScrollEl = computed(() =>
 const mainScrollbar = useModelMenuScrollbar(mainScrollEl);
 const recentScrollbar = useModelMenuScrollbar(recentScrollEl);
 const subScrollbar = useModelMenuScrollbar(subScrollEl);
-const currentModel = computed(() => props.models.find((model) => model.id === props.currentModelId));
+const currentModel = computed(() => props.payload.models.find((model) => model.id === props.payload.currentModelId));
 const currentAvailability = computed(() => modelThinkingAvailability(currentModel.value));
 const currentSegments = computed(() => segmentsFor(currentModel.value));
-const currentEffortValue = computed(() => effectiveThinkingLevel(currentModel.value, props.currentEffort));
+const currentEffortValue = computed(() => effectiveThinkingLevel(currentModel.value, props.payload.currentEffort));
 const effortExpandable = computed(
   () => currentAvailability.value !== 'unsupported' && currentSegments.value.length > 1,
 );
@@ -94,11 +84,32 @@ const effortValueLabel = computed(() => {
 });
 
 function providerLabel(providerId: string): string {
-  return props.providers.find((provider) => provider.id === providerId)?.label ?? providerDisplayName(providerId, t);
+  return props.payload.providers.find((provider) => provider.id === providerId)?.label ?? providerDisplayName(providerId, t);
+}
+
+const topOptions = computed(() => (props.payload.options ?? []).filter((option) => option.placement === 'top'));
+const actionOptions = computed(() => (props.payload.options ?? []).filter((option) => option.placement === 'actions'));
+
+function optionRow(option: ModelSelectMenuOption): NavRow {
+  return { key: `option:${option.id}`, kind: 'option', option, disabled: option.disabled === true, hasSubmenu: false };
+}
+
+function optionRowBindings(option: ModelSelectMenuOption): Record<string, unknown> {
+  const row = optionRow(option);
+  return {
+    class: ['mqm-row', { 'mqm-row--two-line': option.description !== undefined, 'is-active': activeKey.value === row.key, 'is-disabled': row.disabled }],
+    role: option.selected === undefined ? 'menuitem' : 'menuitemradio',
+    'aria-checked': option.selected,
+    'aria-disabled': row.disabled,
+    'data-row-key': row.key,
+    onMouseenter: () => onRowEnter(row),
+    onMouseleave: onRowLeave,
+    onClick: () => onRowClick(row),
+  };
 }
 
 const searchResults = computed(() =>
-  searchModelsForMenu(props.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
+  searchModelsForMenu(props.payload.models, query.value, providerLabel).slice(0, SEARCH_MENU_MAX_ITEMS),
 );
 
 const navRows = computed<NavRow[]>(() => {
@@ -110,16 +121,14 @@ const navRows = computed<NavRow[]>(() => {
       hasSubmenu: supportsThinkingSubmenu(entry.model),
     }));
   }
-  const rows: NavRow[] = props.recentModels.map((model) => ({
-    key: `recent:${model.id}`,
-    kind: 'model',
-    model,
-    hasSubmenu: false,
-  }));
-  for (const model of props.providerModels) {
+  const rows: NavRow[] = topOptions.value.map(optionRow);
+  for (const model of props.payload.recentModels) {
+    rows.push({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false });
+  }
+  for (const model of props.payload.providerModels) {
     rows.push({ key: `provider:${model.id}`, kind: 'model', model, hasSubmenu: false });
   }
-  if (props.providers.length > 0) {
+  if (props.payload.providers.length > 0) {
     rows.push({ key: 'action:provider', kind: 'provider', hasSubmenu: true });
   }
   rows.push({
@@ -128,6 +137,7 @@ const navRows = computed<NavRow[]>(() => {
     disabled: !effortExpandable.value,
     hasSubmenu: effortExpandable.value,
   });
+  rows.push(...actionOptions.value.map(optionRow));
   return rows;
 });
 
@@ -138,25 +148,22 @@ const activeSubmenuSegments = computed(() => {
   return [];
 });
 const submenuOptionsCount = computed(() => {
-  if (submenu.value?.kind === 'provider') return props.providers.length;
+  if (submenu.value?.kind === 'provider') return props.payload.providers.length;
   return activeSubmenuSegments.value.length;
 });
 const thinkingDescription = computed(() => {
   if (submenu.value?.kind === 'effort') {
     const highlighted = activeSubmenuSegments.value[submenuIndex.value];
     if (highlighted !== undefined) {
-      const cloud = props.effortDescriptions?.[highlighted];
+      const cloud = props.payload.effortDescriptions?.[highlighted];
       if (cloud !== undefined) return cloud;
     }
   }
   return t('status.thinkingDesc');
 });
 
-function setRowElement(key: string) {
-  return (el: unknown): void => {
-    if (el instanceof HTMLElement) rowElements.set(key, el);
-    else rowElements.delete(key);
-  };
+function setRowElement(key: string): (el: unknown) => void {
+  return trackRowElement(rowElements, key);
 }
 
 function clearHoverTimer(): void {
@@ -194,7 +201,7 @@ function openSubmenu(next: SubmenuState): void {
     const currentIndex = currentSegments.value.indexOf(currentEffortValue.value);
     submenuIndex.value = currentIndex >= 0 ? currentIndex : 0;
   } else if (next.kind === 'provider') {
-    const currentIndex = props.providers.findIndex((provider) => provider.id === props.activeProvider);
+    const currentIndex = props.payload.providers.findIndex((provider) => provider.id === props.payload.activeProvider);
     submenuIndex.value = currentIndex >= 0 ? currentIndex : 0;
   } else {
     submenuIndex.value = 0;
@@ -250,19 +257,23 @@ function onRowClick(row: NavRow): void {
     else openSubmenu({ kind: 'effort', triggerKey: row.key });
     return;
   }
+  if (row.option !== undefined) {
+    emit('action', { type: 'select-option', optionId: row.option.id });
+    return;
+  }
   if (row.model === undefined) return;
   if (searching.value) {
     if (row.hasSubmenu) openSubmenu({ kind: 'search-effort', triggerKey: row.key, model: row.model });
     else selectSearchedModel(row.model);
     return;
   }
-  emit('selectModel', row.model.id);
+  emit('action', { type: 'select-model', modelId: row.model.id });
 }
 
 function chooseProvider(providerId: string): void {
-  const index = props.providers.findIndex((provider) => provider.id === providerId);
+  const index = props.payload.providers.findIndex((provider) => provider.id === providerId);
   if (index >= 0) submenuIndex.value = index;
-  emit('selectProvider', providerId);
+  emit('action', { type: 'select-provider', providerId });
 }
 
 function selectSearchedModel(model: AppModel, effort?: string): void {
@@ -279,7 +290,7 @@ function selectSearchedModel(model: AppModel, effort?: string): void {
       activeKey.value = recentKey;
     }
   });
-  emit('selectModel', model.id, effort, true);
+  emit('action', { type: 'select-model', modelId: model.id, ...(effort === undefined ? {} : { effort }), fromSearch: true });
 }
 
 function chooseSubmenuEffort(segment: string): void {
@@ -290,7 +301,7 @@ function chooseSubmenuEffort(segment: string): void {
   }
   const index = activeSubmenuSegments.value.indexOf(segment);
   if (index >= 0) submenuIndex.value = index;
-  emit('selectEffort', segment);
+  emit('action', { type: 'select-effort', effort: segment });
 }
 
 function moveActive(delta: number): void {
@@ -343,7 +354,7 @@ function onKeydown(event: KeyboardEvent): void {
       event.preventDefault();
       const current = submenu.value;
       if (current.kind === 'provider') {
-        const provider = props.providers[submenuIndex.value];
+        const provider = props.payload.providers[submenuIndex.value];
         if (provider !== undefined) chooseProvider(provider.id);
       } else {
         const segment = activeSubmenuSegments.value[submenuIndex.value];
@@ -418,7 +429,7 @@ watch([submenu, hoverModel], () => {
 });
 
 watch(
-  [() => props.hostFrame, () => props.providerModels, () => props.recentModels, () => props.maxHeight, searchResults],
+  [() => props.hostFrame, () => props.payload.providerModels, () => props.payload.recentModels, () => props.maxHeight, searchResults],
   () => {
     if (submenu.value === null && hoverModel.value === null) return;
     syncFlyoutPosition();
@@ -446,7 +457,7 @@ watch(query, () => {
   activeKey.value = navRows.value[0]?.key ?? '';
 });
 
-watch([() => props.providerModels, searchResults, submenu, tightViewport], () => {
+watch([() => props.payload.providerModels, searchResults, submenu, tightViewport], () => {
   void nextTick(() => {
     mainScrollbar.sync();
     recentScrollbar.sync();
@@ -461,7 +472,7 @@ function onMainScroll(): void {
 
 onMounted(() => {
   const current = navRows.value.find(
-    (row) => row.key === `provider:${props.currentModelId}` || row.key === `recent:${props.currentModelId}`,
+    (row) => row.key === `provider:${props.payload.currentModelId}` || row.key === `recent:${props.payload.currentModelId}`,
   );
   activeKey.value = (current ?? navRows.value.find((row) => !row.disabled))?.key ?? '';
 });
@@ -535,7 +546,14 @@ defineExpose({
       @mouseenter="tightViewport ? mainScrollbar.onListMouseEnter() : undefined"
       @mouseleave="tightViewport ? mainScrollbar.onListMouseLeave() : undefined"
     >
-      <template v-if="props.recentModels.length > 0">
+      <template v-if="topOptions.length > 0">
+        <div class="mqm-options">
+          <ModelMenuOptionRow v-for="option in topOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="menu" v-bind="optionRowBindings(option)" />
+        </div>
+        <div class="mqm-divider" />
+      </template>
+
+      <template v-if="props.payload.recentModels.length > 0">
         <div class="mqm-label model-menu-caption">{{ t('status.recentModels') }}</div>
         <div
           ref="recentScrollEl"
@@ -546,13 +564,13 @@ defineExpose({
           @mouseleave="recentScrollbar.onListMouseLeave"
         >
           <div
-            v-for="model in props.recentModels"
+            v-for="model in props.payload.recentModels"
             :key="`recent:${model.id}`"
             :ref="setRowElement(`recent:${model.id}`)"
             class="mqm-row mqm-row--two-line"
             :class="{ 'is-active': activeKey === `recent:${model.id}` }"
             role="menuitemradio"
-            :aria-checked="model.id === props.currentModelId"
+            :aria-checked="model.id === props.payload.currentModelId"
             :data-row-key="`recent:${model.id}`"
             @mouseenter="onRowEnter({ key: `recent:${model.id}`, kind: 'model', model, hasSubmenu: false })"
             @mouseleave="onRowLeave"
@@ -562,16 +580,16 @@ defineExpose({
               <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
               <span class="mqm-provider model-menu-caption">{{ providerLabel(model.provider) }}</span>
             </span>
-            <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
+            <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
         <div class="mqm-divider" />
       </template>
 
-      <template v-if="props.providerModels.length > 0 || props.activeProvider">
+      <template v-if="props.payload.providerModels.length > 0 || props.payload.activeProvider">
         <div class="mqm-label model-menu-caption">
-          <Tooltip :text="props.activeProviderLabel">
-            <span class="mqm-label-text">{{ props.activeProviderLabel }}</span>
+          <Tooltip :text="props.payload.activeProviderLabel">
+            <span class="mqm-label-text">{{ props.payload.activeProviderLabel }}</span>
           </Tooltip>
         </div>
         <div
@@ -583,20 +601,20 @@ defineExpose({
           @mouseleave="!tightViewport ? mainScrollbar.onListMouseLeave() : undefined"
         >
           <div
-            v-for="model in props.providerModels"
+            v-for="model in props.payload.providerModels"
             :key="`provider:${model.id}`"
             :ref="setRowElement(`provider:${model.id}`)"
             class="mqm-row"
             :class="{ 'is-active': activeKey === `provider:${model.id}` }"
             role="menuitemradio"
-            :aria-checked="model.id === props.currentModelId"
+            :aria-checked="model.id === props.payload.currentModelId"
             :data-row-key="`provider:${model.id}`"
             @mouseenter="onRowEnter({ key: `provider:${model.id}`, kind: 'model', model, hasSubmenu: false })"
             @mouseleave="onRowLeave"
             @click="onRowClick({ key: `provider:${model.id}`, kind: 'model', model, hasSubmenu: false })"
           >
             <span class="mqm-name">{{ model.displayName ?? model.model }}</span>
-            <Icon v-if="model.id === props.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
+            <Icon v-if="model.id === props.payload.currentModelId" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
       </template>
@@ -607,7 +625,7 @@ defineExpose({
 
       <div class="mqm-actions">
         <div
-          v-if="props.providers.length > 0"
+          v-if="props.payload.providers.length > 0"
           :ref="setRowElement('action:provider')"
           class="mqm-row"
           :class="{ 'is-active': activeKey === 'action:provider' }"
@@ -620,8 +638,8 @@ defineExpose({
           @click="onRowClick({ key: 'action:provider', kind: 'provider', hasSubmenu: true })"
         >
           <span class="mqm-action-label">{{ t('status.switchProvider') }}</span>
-          <Tooltip :text="props.activeProviderLabel">
-            <span class="mqm-action-value">{{ props.activeProviderLabel }}</span>
+          <Tooltip :text="props.payload.activeProviderLabel">
+            <span class="mqm-action-value">{{ props.payload.activeProviderLabel }}</span>
           </Tooltip>
           <Icon name="chevron-right" size="sm" class="mqm-trailing-icon" />
         </div>
@@ -642,6 +660,7 @@ defineExpose({
           <span class="mqm-action-value">{{ effortValueLabel }}</span>
           <Icon v-if="effortExpandable" name="chevron-right" size="sm" class="mqm-trailing-icon" />
         </div>
+        <ModelMenuOptionRow v-for="option in actionOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="menu" v-bind="optionRowBindings(option)" />
       </div>
     </template>
 
@@ -685,12 +704,12 @@ defineExpose({
           @mouseleave="subScrollbar.onListMouseLeave"
         >
           <div
-            v-for="(provider, index) in props.providers"
+            v-for="(provider, index) in props.payload.providers"
             :key="provider.id"
             class="mqm-row"
             :class="{ 'is-active': submenuIndex === index }"
             role="menuitemradio"
-            :aria-checked="provider.id === props.activeProvider"
+            :aria-checked="provider.id === props.payload.activeProvider"
             :data-first-option="index === 0 ? '' : undefined"
             @mouseenter="submenuIndex = index"
             @click="chooseProvider(provider.id)"
@@ -698,7 +717,7 @@ defineExpose({
             <Tooltip :text="provider.label">
               <span class="mqm-solo-name">{{ provider.label }}</span>
             </Tooltip>
-            <Icon v-if="provider.id === props.activeProvider" name="check" size="sm" class="mqm-trailing-icon" />
+            <Icon v-if="provider.id === props.payload.activeProvider" name="check" size="sm" class="mqm-trailing-icon" />
           </div>
         </div>
       </template>
@@ -750,14 +769,14 @@ defineExpose({
             class="mqm-row"
             :class="{ 'is-active': submenuIndex === index }"
             role="menuitemradio"
-            :aria-checked="activeSubmenuModel.id === props.currentModelId && segment === currentEffortValue"
+            :aria-checked="activeSubmenuModel.id === props.payload.currentModelId && segment === currentEffortValue"
             :data-first-option="index === 0 ? '' : undefined"
             @mouseenter="submenuIndex = index"
             @click="chooseSubmenuEffort(segment)"
           >
             <span class="mqm-solo-name">{{ effortLabel(segment) }}</span>
             <Icon
-              v-if="activeSubmenuModel.id === props.currentModelId && segment === currentEffortValue"
+              v-if="activeSubmenuModel.id === props.payload.currentModelId && segment === currentEffortValue"
               name="check"
               size="sm"
               class="mqm-trailing-icon"
@@ -844,6 +863,7 @@ defineExpose({
 .mqm-results-scroll {
   max-height: calc(var(--mqm-two-line-row-height) * 8);
 }
+.mqm-options,
 .mqm-actions {
   flex: none;
 }

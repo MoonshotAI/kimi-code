@@ -2,15 +2,16 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuOption, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 import { MOBILE_RECENT_MODELS_MENU_LIMIT, modelCapabilityItems, searchModelsForMenu } from '@moonshot-ai/app-client/lib';
 import { Icon, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
+import ModelMenuOptionRow from './ModelMenuOptionRow.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import { SEARCH_MENU_MAX_ITEMS } from './modelMenuLayout';
-import { highlightSearchText, modelCapabilityText, supportsThinkingSubmenu, type QuickModelMenuEmits } from './modelMenuShared';
+import { highlightSearchText, modelCapabilityText, supportsThinkingSubmenu, trackRowElement, type ModelSelectMenuEmits } from './modelMenuShared';
 import { useModelMenuScrollbar } from './useModelMenuScrollbar';
 
 type SheetPage = 'main' | 'provider' | 'effort' | 'detail';
@@ -25,11 +26,11 @@ const SHORT_VIEWPORT_QUERY = '(max-height: 480px)';
 
 const props = defineProps<{
   modelValue: boolean;
-  payload: () => QuickModelMenuPayload;
+  payload: ModelSelectMenuPayload;
 }>();
 
 const emit = defineEmits<
-  QuickModelMenuEmits & {
+  ModelSelectMenuEmits & {
     'update:modelValue': [open: boolean];
   }
 >();
@@ -59,7 +60,7 @@ let suppressRowClick = false;
 let pendingRevealModelId: string | undefined;
 let heightMedia: MediaQueryList | undefined;
 
-const menu = computed(() => props.payload());
+const menu = computed(() => props.payload);
 const recentModels = computed(() => menu.value.recentModels.slice(0, MOBILE_RECENT_MODELS_MENU_LIMIT));
 const searching = computed(() => query.value.trim().length > 0);
 const fluidBody = computed(() => searching.value || searchFocused.value || isShortViewport.value);
@@ -83,6 +84,28 @@ const effortValueLabel = computed(() => {
 const thinkingDescription = computed(
   () => menu.value.effortDescriptions?.[currentEffortValue.value] ?? t('status.thinkingDesc'),
 );
+
+const topOptions = computed(() => (menu.value.options ?? []).filter((option) => option.placement === 'top'));
+const actionOptions = computed(() => (menu.value.options ?? []).filter((option) => option.placement === 'actions'));
+
+function optionNavItems(options: readonly ModelSelectMenuOption[]): NavItem[] {
+  return options
+    .filter((option) => option.disabled !== true)
+    .map((option) => ({ key: `option:${option.id}`, run: () => chooseOption(option.id) }));
+}
+
+function optionRowBindings(option: ModelSelectMenuOption): Record<string, unknown> {
+  const key = `option:${option.id}`;
+  return {
+    type: 'button',
+    class: ['mqs-row', { 'is-active': activeKey.value === key, 'is-disabled': option.disabled === true }],
+    role: option.selected === undefined ? undefined : 'radio',
+    'aria-checked': option.selected,
+    disabled: option.disabled === true,
+    'data-row-key': key,
+    onClick: () => chooseOption(option.id),
+  };
+}
 
 const searchResults = computed(() =>
   searchModelsForMenu(menu.value.models, query.value, (provider) => providerDisplayName(provider, t, providerCatalog.activeProviders)).slice(0, SEARCH_MENU_MAX_ITEMS),
@@ -125,10 +148,10 @@ const navItems = computed<NavItem[]>(() => {
       run: () => onModelRowClick(entry.model, true),
     }));
   }
-  const items: NavItem[] = recentModels.value.map((model) => ({
-    key: `recent:${model.id}`,
-    run: () => onModelRowClick(model, false),
-  }));
+  const items: NavItem[] = optionNavItems(topOptions.value);
+  for (const model of recentModels.value) {
+    items.push({ key: `recent:${model.id}`, run: () => onModelRowClick(model, false) });
+  }
   for (const model of menu.value.providerModels) {
     items.push({ key: `provider:${model.id}`, run: () => onModelRowClick(model, false) });
   }
@@ -139,15 +162,13 @@ const navItems = computed<NavItem[]>(() => {
     if (effortExpandable.value) {
       items.push({ key: 'action:effort', expand: true, run: () => { page.value = 'effort'; } });
     }
+    items.push(...optionNavItems(actionOptions.value));
   }
   return items;
 });
 
-function setRowElement(key: string) {
-  return (el: unknown): void => {
-    if (el instanceof HTMLElement) rowElements.set(key, el);
-    else rowElements.delete(key);
-  };
+function setRowElement(key: string): (el: unknown) => void {
+  return trackRowElement(rowElements, key);
 }
 
 function scrollRowWithinSheet(row: HTMLElement, align: 'center' | 'nearest'): void {
@@ -253,13 +274,19 @@ function goBack(): void {
 function chooseProvider(providerId: string): void {
   suppressRowClick = false;
   activeKey.value = `subprovider:${providerId}`;
-  emit('selectProvider', providerId);
+  emit('action', { type: 'select-provider', providerId });
 }
 
 function chooseEffort(segment: string): void {
   suppressRowClick = false;
   activeKey.value = `effort:${segment}`;
-  emit('selectEffort', segment);
+  emit('action', { type: 'select-effort', effort: segment });
+}
+
+function chooseOption(optionId: string): void {
+  suppressRowClick = false;
+  activeKey.value = `option:${optionId}`;
+  emit('action', { type: 'select-option', optionId });
 }
 
 function stageModel(model: AppModel, effort: string | undefined, fromSearch: boolean): void {
@@ -276,7 +303,12 @@ function stageModel(model: AppModel, effort: string | undefined, fromSearch: boo
     pendingRevealModelId = undefined;
     void nextTick(() => revealStagedModel(model.id));
   }
-  emit('selectModel', model.id, effort, fromSearch);
+  emit('action', {
+    type: 'select-model',
+    modelId: model.id,
+    ...(effort === undefined ? {} : { effort }),
+    ...(fromSearch ? { fromSearch: true } : {}),
+  });
 }
 
 function onModelRowClick(model: AppModel, fromSearch: boolean): void {
@@ -517,6 +549,10 @@ onUnmounted(() => {
           </template>
 
           <template v-else>
+            <div v-if="topOptions.length > 0" class="mqs-list">
+              <ModelMenuOptionRow v-for="option in topOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="sheet" v-bind="optionRowBindings(option)" />
+              <div class="mqs-divider" />
+            </div>
             <template v-if="recentModels.length > 0">
               <div class="mqs-label">{{ t('status.recentModels') }}</div>
               <div
@@ -621,6 +657,7 @@ onUnmounted(() => {
               <span class="mqs-action-value">{{ effortValueLabel }}</span>
               <Icon v-if="effortExpandable" name="chevron-right" size="md" class="mqs-trailing" />
             </button>
+            <ModelMenuOptionRow v-for="option in actionOptions" :key="option.id" :ref="setRowElement(`option:${option.id}`)" :option="option" variant="sheet" v-bind="optionRowBindings(option)" />
           </div>
         </div>
       </template>

@@ -21,7 +21,13 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { countTokenChars, tokensForCharCounts, type TokenCharCounts } from '#/features/tokenCounting/session/tokens';
+import {
+  addCharCounts,
+  countTokenChars,
+  EMPTY_CHAR_WEIGHTS,
+  tokensForCharCounts,
+  type CharWeights,
+} from '@moonshot-ai/core/llm/context-usage';
 import {
   ToolAccesses,
   type ExecutableToolResult,
@@ -113,18 +119,39 @@ function cutForTokens(text: string, end: number, overflow: number): number {
 }
 
 const RANGE_STATUS_TOKENS = 256;
+const NEWLINE_CHAR_WEIGHTS: CharWeights = { ...EMPTY_CHAR_WEIGHTS, asciiWord: 1 };
+const PAGE_TOKEN_WEIGHTS: CharWeights = { asciiWord: 0.25, asciiPunct: 0.25, cjkIdeo: 1, fullPunct: 1, other: 1 };
 
-function rangeTooLarge(page: ReadPage, lineCounts: readonly TokenCharCounts[], tokenLimit: number): ExecutableToolResult {
+function subtractCharCounts(a: CharWeights, b: CharWeights): CharWeights {
+  return {
+    asciiWord: a.asciiWord - b.asciiWord,
+    asciiPunct: a.asciiPunct - b.asciiPunct,
+    cjkIdeo: a.cjkIdeo - b.cjkIdeo,
+    fullPunct: a.fullPunct - b.fullPunct,
+    other: a.other - b.other,
+  };
+}
+
+function approximateTokenCount(counts: CharWeights): number {
+  return (
+    counts.asciiWord * PAGE_TOKEN_WEIGHTS.asciiWord +
+    counts.asciiPunct * PAGE_TOKEN_WEIGHTS.asciiPunct +
+    counts.cjkIdeo * PAGE_TOKEN_WEIGHTS.cjkIdeo +
+    counts.fullPunct * PAGE_TOKEN_WEIGHTS.fullPunct +
+    counts.other * PAGE_TOKEN_WEIGHTS.other
+  );
+}
+
+function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], tokenLimit: number): ExecutableToolResult {
   const indexes = page.renderedLines.map((_, index) => index);
   if (page.fromTail) indexes.reverse();
-  let ascii = 0;
-  let nonAscii = 0;
+  let total: CharWeights = EMPTY_CHAR_WEIGHTS;
   let fit = 0;
   for (const index of indexes) {
     const counts = lineCounts[index]!;
-    ascii += counts.ascii + (fit > 0 ? 1 : 0);
-    nonAscii += counts.nonAscii;
-    if (tokensForCharCounts({ ascii, nonAscii }) > tokenLimit - RANGE_STATUS_TOKENS) break;
+    total = addCharCounts(total, counts);
+    if (fit > 0) total = addCharCounts(total, NEWLINE_CHAR_WEIGHTS);
+    if (tokensForCharCounts(total, PAGE_TOKEN_WEIGHTS) > tokenLimit - RANGE_STATUS_TOKENS) break;
     fit += 1;
   }
   const lines = Math.max(1, fit);
@@ -550,8 +577,7 @@ export class ReadTool implements IReadTool {
     let end = page.renderedLines.length;
     let contentChars = page.renderedLines.reduce((sum, line) => sum + line.length + 1, -1);
     const lineCounts = page.renderedLines.map(countTokenChars);
-    let contentAscii = lineCounts.reduce((sum, counts) => sum + counts.ascii, 0);
-    let contentNonAscii = lineCounts.reduce((sum, counts) => sum + counts.nonAscii, 0);
+    let contentCounts = lineCounts.reduce<CharWeights>(addCharCounts, EMPTY_CHAR_WEIGHTS);
     const firstColumn = page.fromTail ? 0 : args.column_offset ?? 0;
     const firstPrefix = `${String(page.startLine)}\t`;
     const firstText = page.renderedLines[0]?.slice(firstPrefix.length) ?? '';
@@ -619,11 +645,12 @@ export class ReadTool implements IReadTool {
           0,
         )
         : contentChars + (note === undefined ? 0 : 1 + note.length);
-      const noteCounts = note === undefined ? undefined : countTokenChars(note);
-      const overTokens = count === 0 ? 0 : tokensForCharCounts({
-        ascii: contentAscii + count - 1 + (noteCounts === undefined ? 0 : 1 + noteCounts.ascii),
-        nonAscii: contentNonAscii + (noteCounts?.nonAscii ?? 0),
-      }) - tokenLimit;
+      const noteCounts = note === undefined ? undefined : countTokenChars(`\n${note}`);
+      const newlineCounts: CharWeights = { ...EMPTY_CHAR_WEIGHTS, asciiWord: Math.max(0, count - 1) };
+      const overTokens = count === 0 ? 0 : tokensForCharCounts(
+        addCharCounts(addCharCounts(contentCounts, newlineCounts), noteCounts ?? EMPTY_CHAR_WEIGHTS),
+        PAGE_TOKEN_WEIGHTS,
+      ) - tokenLimit;
       if (
         renderedChars <= maxChars && overTokens > 0 && count > 1 &&
         firstColumn === 0 && (args.n_lines !== undefined || page.fromTail)
@@ -648,7 +675,7 @@ export class ReadTool implements IReadTool {
           return { isError: true, output: `max_chars=${String(maxChars)} is too small for file text and the Read status. Increase max_chars.` };
         }
         contentChars = firstPrefix.length + fragmentEnd;
-        ({ ascii: contentAscii, nonAscii: contentNonAscii } = countTokenChars(firstPrefix + firstText.slice(0, fragmentEnd)));
+        contentCounts = countTokenChars(firstPrefix + firstText.slice(0, fragmentEnd));
         continue;
       }
       if (count === 0) {
@@ -672,9 +699,8 @@ export class ReadTool implements IReadTool {
         const dropped = page.fromTail ? first++ : --end;
         const counts = lineCounts[dropped]!;
         contentChars -= page.renderedLines[dropped]!.length + 1;
-        contentAscii -= counts.ascii;
-        contentNonAscii -= counts.nonAscii;
-        remainingTokens -= counts.nonAscii + (counts.ascii + 1) / 4;
+        contentCounts = subtractCharCounts(contentCounts, counts);
+        remainingTokens -= approximateTokenCount(addCharCounts(counts, NEWLINE_CHAR_WEIGHTS));
       } while (remainingTokens > 0 && end - first > (page.fromTail ? 0 : 1));
     }
   }

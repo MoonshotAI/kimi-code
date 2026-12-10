@@ -73,6 +73,9 @@ export async function executeModelSkill(
       ) ?? catalog.catalog.getSkill(args.skill)
     : catalog.catalog.getSkill(args.skill, args.path);
   if (skill === undefined) {
+    if (catalog.catalog.isDisabled(args.skill, args.path)) {
+      return errorResult(`Skill "${args.skill}" is disabled.`);
+    }
     return errorResult(`Skill "${args.skill}" not found in the current skill listing.`);
   }
   if (skill.metadata.disableModelInvocation === true) {

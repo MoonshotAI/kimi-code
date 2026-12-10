@@ -45,7 +45,7 @@ jobs:
   candidate:
     if: github.repository_owner == 'MoonshotAI' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -80,35 +80,53 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release-trigger.mjs
-      - uses: pnpm/action-setup@v6
-        if: steps.trigger.outputs.publish == 'true'
       - uses: actions/setup-node@v6
         if: steps.trigger.outputs.publish == 'true'
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-      - name: Install dependencies
-        if: steps.trigger.outputs.publish == 'true'
-        run: pnpm install --frozen-lockfile
       - name: Verify release plan
         if: steps.trigger.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release.mjs check
-      - name: Run unit tests
-        if: steps.trigger.outputs.publish == 'true'
-        run: pnpm run test --exclude='**/test/reconnect/**'
-      - name: Plan native build for the tested commit
+      - name: Plan native build for the release commit
         if: steps.trigger.outputs.publish == 'true'
         id: cli
         env:
           RELEASE_SHA: ${{ steps.commit.outputs.sha }}
         run: node scripts/release.mjs plan-cli
 
+  candidate-tests:
+    name: Unit tests (shard ${{ matrix.shard }})
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.candidate.outputs.sha }}
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run unit tests
+        run: pnpm run test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --exclude='**/test/reconnect/**'
+
   desktop-release:
     name: Desktop release plan
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     outputs:
@@ -211,7 +229,7 @@ jobs:
         run: node scripts/release.mjs finish
 
   vscode:
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true'
     permissions:
       contents: read
@@ -225,7 +243,7 @@ jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true'
     outputs:
       packages_published: ${{ steps.changesets.outputs.published }}
@@ -307,7 +325,7 @@ jobs:
 
   native-artifacts:
     name: Native release artifact
-    needs: candidate
+    needs: [candidate, candidate-tests]
     if: needs.candidate.outputs.publish == 'true' && needs.candidate.outputs.cli-tag != ''
     permissions:
       actions: read

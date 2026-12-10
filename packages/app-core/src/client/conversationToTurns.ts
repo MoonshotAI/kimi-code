@@ -261,6 +261,7 @@ function projectTurns(
       daemonTurnId: numbered[0]?.turn_number,
       forkTurnIndex: last?.turn_number,
       daemonTurnState: last === undefined ? undefined : turnResult(last),
+      daemonTurnContinuation: last?.continuation,
     });
     out.push(g.chat);
   };

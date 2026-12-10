@@ -15,7 +15,7 @@ import { ReadTool } from '#/agent/tools/os/read/readTool';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import type { IConfigService } from '#/app/config/config';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import { estimateTokens } from '#/features/tokenCounting/session/tokens';
+import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
 import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
 import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
@@ -23,6 +23,9 @@ import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
+
+const estimateTokens = (text: string): number =>
+  tokensForCharCounts(countTokenChars(text), { asciiWord: 0.25, asciiPunct: 0.25, cjkIdeo: 1, fullPunct: 1, other: 1 });
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';

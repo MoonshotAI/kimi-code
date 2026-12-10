@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 import { scenarioLocation, type RecordData } from './record-data';
+import { CastRecorder, REPLAY_TYPES } from './replay';
 import { buildRecord, caseRows, recordProblems, renderMarkdown, type MediaFile, type RecordInput, type ReportedAttachment, type ReportedStep } from './run-record';
 
 const START = new Date('2026-12-09T00:00:00.000Z');
@@ -41,6 +42,7 @@ const DATA: RecordData = {
   setup: { workspace: [] },
   disk: [{ path: 'out.txt', kind: 'added', declared: true }],
   closing: { ran: true, problems: [] },
+  recordings: [],
 };
 
 function input(overrides: Partial<RecordInput> = {}): RecordInput {
@@ -75,6 +77,8 @@ function input(overrides: Partial<RecordInput> = {}): RecordInput {
     errors: [],
     data: DATA,
     media: [],
+    replays: [],
+    logs: [],
     metrics: [],
     problems: [],
     fileOf,
@@ -176,4 +180,98 @@ test('finds the scenario line in a stack trace even when the checkout path has s
   ].join('\n');
   expect(scenarioLocation(stack)).toEqual({ file: '/Users/example/My Projects/repo/tests/e2e/scenarios/shell/run-command.spec.ts', line: 9, column: 5 });
   expect(scenarioLocation('Error\n    at D:\\a\\my repo\\tests\\e2e\\self-test\\reload.spec.ts:7:3')).toEqual({ file: 'D:\\a\\my repo\\tests\\e2e\\self-test\\reload.spec.ts', line: 7, column: 3 });
+});
+
+test('checks that the terminal replay marks every action step once and in order', () => {
+  const marked = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  marked.mark('用户发送「Append hi.」');
+  const record = buildRecord(input({ replays: [{ name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: marked.render() }] }));
+  expect(record.problems, '每个动作步骤都有标记时不报问题').toEqual([]);
+  const unmarked = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const missing = buildRecord(input({ replays: [{ name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: unmarked.render() }] }));
+  expect(missing.problems, '少一个标记时报出对不上的那一步').toEqual([
+    'the replay has 0 step marker(s) for 1 action step(s); they first differ at action 1: the step is "用户发送「Append hi.」", the marker is null',
+  ]);
+  expect(buildRecord(input()).problems, '没有回放（Web、Desktop 或 E2E_RECORD=off）时不检查标记').toEqual([]);
+});
+
+test('checks the second terminal’s markers against its own actions across a main terminal restart', () => {
+  const first = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const second = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const reopened = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  first.mark('重启');
+  second.mark('另一个终端发送消息');
+  reopened.mark('检查回复');
+  const steps = [
+    step('另一个终端发送消息', 'test.step', 100, 10, { params: { action: 'secondTerminal.send' } }),
+    step('重启', 'test.step', 200, 10, { params: { action: 'restart' } }),
+    step('检查回复', 'test.step', 300, 10, { params: { action: 'expectReply' } }),
+  ];
+  const replays = [
+    { name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: first.render() },
+    { name: 'tui-2.cast', contentType: REPLAY_TYPES.cast, text: reopened.render() },
+    { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() },
+  ];
+  expect(buildRecord(input({ steps, replays })).problems, '两边的回放分别按各自的步骤顺序核对').toEqual([]);
+  second.mark('多余的步骤');
+  replays[2] = { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() };
+  expect(buildRecord(input({ steps, replays })).problems, '第二个终端里多录的标记会被发现').toContainEqual(expect.stringContaining('2 step marker(s) for 1 action step(s)'));
+});
+
+test('puts the product log lines on the steps they were written in, and quotes the lines before the failure', () => {
+  const log = [
+    `${new Date(START.getTime() + 50).toISOString()} INFO  kimi-code starting`,
+    `${new Date(START.getTime() + 150).toISOString()} INFO  turn started`,
+    '  a continuation line without a time',
+    `${new Date(START.getTime() + 210).toISOString()} ERROR turn failed`,
+    '',
+  ].join('\n');
+  const failed = input({
+    attempt: { retry: 0, repeat: 0, status: 'failed', startedAt: START.toISOString(), durationMs: 500, worker: 0 },
+    errors: [{ message: 'boom' }],
+    logs: [{ name: 'product-log-kimi-code.log', sha256: 'hash', text: log }],
+  });
+  const steps = [...failed.steps];
+  steps[2] = { ...(steps[2] as ReportedStep), error: { message: 'boom' } };
+  const record = buildRecord({ ...failed, steps });
+  expect(record.logs, '日志按时间落到步骤上，没有时间的行跟着上一行').toEqual([
+    { name: 'product-log-kimi-code.log', sha256: 'hash', lines: 4, timed: 3, steps: [{ step: 1, first: 1, last: 1 }, { step: 2, first: 2, last: 3 }, { step: 4, first: 4, last: 4 }] },
+  ]);
+  expect(record.failure?.log, '失败段引用到失败那一步结束为止的日志，再往后带几行').toEqual([
+    `[product-log-kimi-code.log] ${new Date(START.getTime() + 50).toISOString()} INFO  kimi-code starting`,
+    `[product-log-kimi-code.log] ${new Date(START.getTime() + 150).toISOString()} INFO  turn started`,
+    '[product-log-kimi-code.log]   a continuation line without a time',
+    `[product-log-kimi-code.log] ${new Date(START.getTime() + 210).toISOString()} ERROR turn failed`,
+  ]);
+  expect(renderMarkdown(record), 'Markdown 的失败段带上日志').toContain('失败前后的产品日志：');
+});
+
+test('quotes the last 30 log lines written by the end of the failed step and the 10 after it, not up to the end of the attempt', () => {
+  const at = (ms: number) => new Date(START.getTime() + ms).toISOString();
+  const before = Array.from({ length: 45 }, (_, index) => `${at(150 + index)} INFO before ${index + 1}`);
+  const after = Array.from({ length: 15 }, (_, index) => `${at(250 + index)} INFO after ${index + 1}`);
+  const failed = input({
+    attempt: { retry: 0, repeat: 0, status: 'failed', startedAt: START.toISOString(), durationMs: 500, worker: 0 },
+    errors: [{ message: 'boom' }],
+    logs: [{ name: 'kimi.log', sha256: 'hash', text: [...before, ...after].join('\n') }],
+  });
+  const steps = [...failed.steps];
+  steps[2] = { ...(steps[2] as ReportedStep), error: { message: 'boom' } };
+  const record = buildRecord({ ...failed, steps });
+  expect(record.failure?.step, '前提：失败的是在 200 毫秒结束的第 2 步，整次尝试到 500 毫秒').toBe(2);
+  expect(record.failure?.log, '只引用到失败那一步结束为止的最后 30 行，再往后 10 行').toEqual([...before.slice(15), ...after.slice(0, 10)].map((line) => `[kimi.log] ${line}`));
+});
+
+test('counts an action the scenario runs inside an assertion when it checks the replay markers', () => {
+  const cast = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  cast.mark('用户发送「Append hi.」');
+  cast.mark('用户发送「/help」');
+  const nested = step('Expect "rejects.toThrow"', 'expect', 300, 20, {
+    location: { file: FILE, line: 14 },
+    steps: [step('用户发送「/help」', 'test.step', 301, 10, { params: { action: 'send', step: '02', args: ['/help'] }, error: { message: 'not allowed' } })],
+  });
+  const steps = [...input().steps];
+  steps.splice(4, 0, nested);
+  const record = buildRecord(input({ steps, replays: [{ name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: cast.render() }] }));
+  expect(record.problems, '断言里跑的动作也打了标记，核对时要算上').toEqual([]);
 });

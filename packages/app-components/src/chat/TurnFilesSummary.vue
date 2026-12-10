@@ -99,7 +99,7 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 function openChange(change: TurnFileChange): void {
   panelApi?.openTurnDiff({
     turnId: props.turnId,
-    daemonTurnId: props.daemonTurnId,
+    daemonTurnId: change.daemonTurnId ?? props.daemonTurnId,
     sessionId: props.sessionId,
     cwd: props.cwd,
     change,

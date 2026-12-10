@@ -199,7 +199,6 @@ describe('SessionSubagentService planSpawn and spawn', () => {
         agentId === CALLER_ID ? caller : createdHandles.get(agentId),
       list: () => [stubAgentContext(CALLER_ID, 1)],
       remove: async () => {},
-      broadcastPermissionMode: () => {},
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionAgentProfileCatalog, {
       _serviceBrand: undefined,
