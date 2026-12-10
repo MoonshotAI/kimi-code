@@ -46,7 +46,8 @@ function onKeydown(event: KeyboardEvent): void {
     target instanceof HTMLAnchorElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLInputElement
+    target instanceof HTMLInputElement ||
+    (target instanceof Element && target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
   ) {
     return;
   }

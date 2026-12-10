@@ -195,6 +195,29 @@ test('checks that the terminal replay marks every action step once and in order'
   expect(buildRecord(input()).problems, '没有回放（Web、Desktop 或 E2E_RECORD=off）时不检查标记').toEqual([]);
 });
 
+test('checks the second terminal’s markers against its own actions across a main terminal restart', () => {
+  const first = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const second = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  const reopened = new CastRecorder({ cols: 120, rows: 40, type: 'xterm-256color' });
+  first.mark('重启');
+  second.mark('另一个终端发送消息');
+  reopened.mark('检查回复');
+  const steps = [
+    step('另一个终端发送消息', 'test.step', 100, 10, { params: { action: 'secondTerminal.send' } }),
+    step('重启', 'test.step', 200, 10, { params: { action: 'restart' } }),
+    step('检查回复', 'test.step', 300, 10, { params: { action: 'expectReply' } }),
+  ];
+  const replays = [
+    { name: 'tui-1.cast', contentType: REPLAY_TYPES.cast, text: first.render() },
+    { name: 'tui-2.cast', contentType: REPLAY_TYPES.cast, text: reopened.render() },
+    { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() },
+  ];
+  expect(buildRecord(input({ steps, replays })).problems, '两边的回放分别按各自的步骤顺序核对').toEqual([]);
+  second.mark('多余的步骤');
+  replays[2] = { name: 'tui-second-terminal.cast', contentType: REPLAY_TYPES.cast, text: second.render() };
+  expect(buildRecord(input({ steps, replays })).problems, '第二个终端里多录的标记会被发现').toContainEqual(expect.stringContaining('2 step marker(s) for 1 action step(s)'));
+});
+
 test('puts the product log lines on the steps they were written in, and quotes the lines before the failure', () => {
   const log = [
     `${new Date(START.getTime() + 50).toISOString()} INFO  kimi-code starting`,
