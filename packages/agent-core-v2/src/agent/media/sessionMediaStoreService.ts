@@ -20,6 +20,7 @@ import {
 import {
   ISessionMediaStore,
   type SessionMediaContent,
+  type SessionMediaDeliveryBudget,
   type SessionMediaFile,
   type SessionMediaMaterializeInput,
   type SessionMediaPutInput,
@@ -30,6 +31,7 @@ interface SessionMediaMetadata {
   readonly key: string;
   readonly name: string;
   readonly mediaType: string;
+  readonly deliveryBudget?: unknown;
 }
 
 export class SessionMediaStoreService implements ISessionMediaStore {
@@ -45,16 +47,15 @@ export class SessionMediaStoreService implements ISessionMediaStore {
   }
 
   async put(input: SessionMediaPutInput): Promise<string> {
-    const fileId = `f_${createHash('sha256')
-      .update(input.mimeType)
-      .update('\0')
-      .update(input.bytes)
-      .digest('hex')}`;
+    const hash = createHash('sha256').update(input.mimeType).update('\0').update(input.bytes);
+    if (input.deliveryBudget !== undefined) hash.update('\0').update(input.deliveryBudget);
+    const fileId = `f_${hash.digest('hex')}`;
     await this.materialize({
       fileId,
       size: input.bytes.byteLength,
       name: input.filename,
       mimeType: input.mimeType,
+      deliveryBudget: input.deliveryBudget,
       stream: () => Readable.from([input.bytes]),
       signal: input.signal,
     });
@@ -111,6 +112,7 @@ export class SessionMediaStoreService implements ISessionMediaStore {
       name: metadata?.name ?? key,
       mediaType: metadata?.mediaType ?? this.mediaTypeForKey(key),
       size,
+      deliveryBudget: knownDeliveryBudget(metadata?.deliveryBudget),
       stream: (range) => this.storage.readStream(this.scope, key, range),
     };
   }
@@ -133,6 +135,7 @@ export class SessionMediaStoreService implements ISessionMediaStore {
       key,
       name: input.name,
       mediaType: input.mimeType,
+      ...(input.deliveryBudget === undefined ? {} : { deliveryBudget: input.deliveryBudget }),
     });
     return this.storage.pathFor(this.scope, key);
   }
@@ -178,6 +181,10 @@ export class SessionMediaStoreService implements ISessionMediaStore {
         key === fileId || (key.startsWith(`${fileId}.`) && !key.includes('.tmp.')),
     );
   }
+}
+
+function knownDeliveryBudget(value: unknown): SessionMediaDeliveryBudget | undefined {
+  return value === 'read' ? value : undefined;
 }
 
 async function readStream(

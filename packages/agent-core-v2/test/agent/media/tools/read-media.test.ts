@@ -892,6 +892,7 @@ describe('ReadMediaFileTool', () => {
         { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
         makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
       ),
+      stubImageLimits(),
     );
     const resolved = await resolver.resolve(
       [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
+import { Readable } from 'node:stream';
 
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { abortable } from '#/_base/utils/abort';
@@ -44,8 +45,10 @@ import {
 } from '#/features/providerCatalog/catalog/model/media';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 
-import { detectFileType, MEDIA_SNIFF_BYTES } from './file-type';
+import { detectFileType, MEDIA_SNIFF_BYTES, sniffImageDimensions } from './file-type';
+import { buildCompressedImageCaption, compressImageForModel, isRecodableImage } from './image-compress';
 import { isDataUrl, isModelAcceptedImageMime, normalizeImageMime } from './image-format-policy';
+import { IImageLimitsService } from './imageLimits';
 import {
   AUDIO_MIME_BY_SUFFIX,
   buildDaemonFileUrl,
@@ -59,7 +62,7 @@ import {
   mediaNameOf,
   parseDaemonFileUrl,
 } from './mediaRef';
-import { ISessionMediaStore } from './sessionMediaStore';
+import { ISessionMediaStore, type SessionMediaDeliveryBudget, type SessionMediaFile } from './sessionMediaStore';
 import { IAgentMediaResolverService } from './mediaResolver';
 import { createVideoUploader } from './registerMediaTools';
 import {
@@ -122,6 +125,11 @@ interface MediaBudgetEntry {
   readonly bytes: number;
 }
 
+interface FittedImage {
+  readonly bytes: Buffer;
+  readonly mimeType: string;
+}
+
 export class AgentMediaResolverService implements IAgentMediaResolverService {
   declare readonly _serviceBrand: undefined;
 
@@ -135,6 +143,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentEnvironmentBindingService private readonly environmentBinding: IAgentEnvironmentBindingService,
     @IAgentBlobService private readonly blobService: IAgentBlobService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     this.states.contributeState(mediaResolvedKey);
     this.states.contributeState(mediaBudgetDroppedKey);
@@ -157,6 +166,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
+  private readonly deliveryBudgets = new Map<string, SessionMediaDeliveryBudget | undefined>();
+  private readonly fittedCaptions = new WeakMap<ContentPart, string>();
+  private readonly pendingFits = new Map<string, Promise<FittedImage | undefined>>();
 
   async resolve(
     messages: readonly Message[],
@@ -164,11 +176,27 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     signal?: AbortSignal,
   ): Promise<readonly Message[]> {
     const includeLocalPaths = this.environmentBinding.current.environmentId === LOCAL_ENVIRONMENT_ID;
+    const opened = new Map<string, Promise<SessionMediaFile | undefined>>();
+    const openMedia = (fileId: string): Promise<SessionMediaFile | undefined> => {
+      let pending = opened.get(fileId);
+      if (pending === undefined) {
+        pending = this.mediaStore.open(fileId).then((file) => {
+          this.deliveryBudgets.set(fileId, file?.deliveryBudget);
+          return file;
+        });
+        opened.set(fileId, pending);
+      }
+      return pending;
+    };
+    const deliveryBudgetOf = async (fileId: string): Promise<SessionMediaDeliveryBudget | undefined> =>
+      this.deliveryBudgets.has(fileId)
+        ? this.deliveryBudgets.get(fileId)
+        : (await openMedia(fileId).catch(() => undefined))?.deliveryBudget;
     const described = new Map<string, MediaLabel>();
     const describeMedia = async (fileId: string): Promise<MediaLabel> => {
       const cached = described.get(fileId);
       if (cached !== undefined) return cached;
-      const file = await this.mediaStore.open(fileId);
+      const file = await openMedia(fileId);
       const details = {
         name: file?.name,
         path: includeLocalPaths
@@ -234,7 +262,8 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           messageSlots.push(labelled);
           continue;
         }
-        const resolved = await this.resolveDaemonPart(kind, daemonRef, request, position, label, signal);
+        const deliveryBudget = kind === 'image' ? await deliveryBudgetOf(daemonRef.fileId) : undefined;
+        const resolved = await this.resolveDaemonPart(kind, daemonRef, request, position, label, deliveryBudget, signal);
         budgetEntries.push({
           messageIndex,
           slotIndex: messageSlots.length,
@@ -243,11 +272,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           label,
           bytes: inlinePartBytes(resolved),
         });
-        messageSlots.push(
+        const media =
           (user || hydratedBlobRef) && resolved.type !== 'text'
             ? labelledMedia(resolved, kind, label, previous)
-            : [resolved],
-        );
+            : [resolved];
+        const caption = this.fittedCaptions.get(resolved);
+        messageSlots.push(caption === undefined ? media : [{ type: 'text', text: caption }, ...media]);
         changedMessages.add(messageIndex);
       }
     }
@@ -404,11 +434,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     request: LlmRequest,
     position: MediaPosition,
     label: MediaLabel,
+    deliveryBudget: SessionMediaDeliveryBudget | undefined,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
     if (kind === 'video') return this.resolveVideoPart(ref, request, position, label, signal);
     if (kind === 'audio') return this.resolveAudioPart(ref, request, position, label, signal);
-    return this.resolveImagePart(ref, request, position, label, signal);
+    return this.resolveImagePart(ref, request, position, label, deliveryBudget, signal);
   }
 
   private async resolveAudioPart(
@@ -448,6 +479,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     request: LlmRequest,
     position: MediaPosition,
     label: MediaLabel,
+    deliveryBudget: SessionMediaDeliveryBudget | undefined,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
     const model = requestModelOf(request);
@@ -467,19 +499,22 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         ? undefined
         : imageUploaderFor(request);
     const inlineKey = `image\0${ref.fileId}`;
+    const inlineFitBudget = deliveryBudget === 'read' ? this.imageLimits.readByteBudget() : undefined;
+    const memoKey = inlineFitBudget === undefined ? inlineKey : `${inlineKey}\0fit\0${String(inlineFitBudget)}`;
+    const inline = { memoKey, fitBudget: inlineFitBudget };
     if (uploader === undefined) {
-      const memoed = this.memoedImage(inlineKey, model.providerType, support);
+      const memoed = this.memoedImage(memoKey, model.providerType, support);
       if (memoed !== undefined) return memoed;
-      return this.resolveImageUncached(ref, label, model, request, inlineKey, undefined, support, signal);
+      return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
     }
     const coords: UploadCoords = {
       scope: IMAGE_CACHE_SCOPE,
       cacheKey: `${inlineKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
     };
     if (await this.isUploadInlineOnly(coords)) {
-      const memoed = this.memoedImage(inlineKey, model.providerType, support);
+      const memoed = this.memoedImage(memoKey, model.providerType, support);
       if (memoed !== undefined) return memoed;
-      return this.resolveImageUncached(ref, label, model, request, inlineKey, undefined, support, signal);
+      return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
     }
     const memoed = this.resolved.get(coords.cacheKey);
     if (memoed?.type === 'image_url' && mediaAcceptsSource(support, memoed)) {
@@ -495,7 +530,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         return this.trackUploadedMedia(coords, part);
       }
     }
-    return this.resolveImageUncached(ref, label, model, request, inlineKey, { uploader, coords }, support, signal);
+    return this.resolveImageUncached(ref, label, model, request, inline, { uploader, coords }, support, signal);
   }
 
   private async resolveImageUncached(
@@ -503,7 +538,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     label: MediaLabel,
     model: RequestModel,
     request: LlmRequest,
-    inlineKey: string,
+    inline: { readonly memoKey: string; readonly fitBudget: number | undefined },
     upload: { readonly uploader: ImageUploader; readonly coords: UploadCoords } | undefined,
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
@@ -546,14 +581,70 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
     if (!support.sources.includes('inline')) return degradedImage(label);
 
+    const fitted =
+      inline.fitBudget === undefined
+        ? undefined
+        : await this.fitImage(ref.fileId, source.bytes, mimeType, inline.fitBudget, signal);
+    const bytes = fitted?.bytes ?? source.bytes;
+    const inlineMime = fitted?.mimeType ?? mimeType;
     const part: ContentPart = {
       type: 'image_url',
-      imageUrl: { url: `data:${mimeType};base64,${source.bytes.toString('base64')}` },
+      imageUrl: { url: `data:${inlineMime};base64,${bytes.toString('base64')}` },
     };
-    if (source.bytes.length <= IMAGE_MEMO_MAX_BYTES) {
-      this.memoizeImage(inlineKey, part, source.bytes.length, mimeType);
+    if (fitted !== undefined) {
+      this.fittedCaptions.set(part, fittedImageCaption(ref, source.bytes, mimeType, fitted));
+    }
+    if (bytes.length <= IMAGE_MEMO_MAX_BYTES) {
+      this.memoizeImage(inline.memoKey, part, bytes.length, inlineMime);
     }
     return part;
+  }
+
+  private fitImage(
+    fileId: string,
+    bytes: Buffer,
+    mimeType: string,
+    budget: number,
+    signal: AbortSignal | undefined,
+  ): Promise<FittedImage | undefined> {
+    if (bytes.length <= budget || !isRecodableImage(bytes, mimeType)) return Promise.resolve(undefined);
+    const variantId = fittedVariantId(fileId, budget);
+    let pending = this.pendingFits.get(variantId);
+    if (pending === undefined) {
+      pending = this.loadOrFitImage(variantId, bytes, mimeType, budget).finally(() => {
+        this.pendingFits.delete(variantId);
+      });
+      this.pendingFits.set(variantId, pending);
+    }
+    return signal === undefined ? pending : abortable(pending, signal);
+  }
+
+  private async loadOrFitImage(
+    variantId: string,
+    bytes: Buffer,
+    mimeType: string,
+    budget: number,
+  ): Promise<FittedImage | undefined> {
+    const stored = await this.mediaStore.get(buildDaemonFileUrl(variantId)).catch(() => undefined);
+    if (stored !== undefined) return { bytes: Buffer.from(stored.bytes), mimeType: stored.mimeType };
+    const result = await compressImageForModel(bytes, mimeType, {
+      maxEdge: Number.POSITIVE_INFINITY,
+      byteBudget: budget,
+      telemetry: this.telemetry,
+      telemetrySource: 'request_inline',
+    });
+    if (!result.changed) return undefined;
+    const fitted: FittedImage = { bytes: Buffer.from(result.data), mimeType: result.mimeType };
+    await this.mediaStore
+      .materialize({
+        fileId: variantId,
+        size: fitted.bytes.length,
+        name: `fitted${mediaExtensionForMime(fitted.mimeType) ?? '.bin'}`,
+        mimeType: fitted.mimeType,
+        stream: () => Readable.from([fitted.bytes]),
+      })
+      .catch(() => undefined);
+    return fitted;
   }
 
   private async uploadImagePart(
@@ -939,6 +1030,34 @@ function msFileIdFromUrl(url: string): string | undefined {
 
 function blobKey(cacheKey: string): string {
   return createHash('sha256').update(cacheKey).digest('hex');
+}
+
+function fittedVariantId(fileId: string, budget: number): string {
+  const digest = createHash('sha256').update('fit\0').update(fileId).update('\0').update(String(budget)).digest('hex');
+  return `f_${digest}`;
+}
+
+function fittedImageCaption(
+  ref: DaemonFileRef,
+  original: Buffer,
+  originalMimeType: string,
+  fitted: FittedImage,
+): string {
+  const originalSize = sniffImageDimensions(original);
+  const fittedSize = sniffImageDimensions(fitted.bytes);
+  return buildCompressedImageCaption(
+    {
+      width: fittedSize?.width ?? 0,
+      height: fittedSize?.height ?? 0,
+      originalWidth: originalSize?.width ?? 0,
+      originalHeight: originalSize?.height ?? 0,
+      originalByteLength: original.length,
+      finalByteLength: fitted.bytes.length,
+      mimeType: fitted.mimeType,
+    },
+    originalMimeType,
+    buildDaemonFileUrl(ref.fileId),
+  );
 }
 
 async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): Promise<Buffer> {

@@ -410,6 +410,37 @@ describe('SessionMediaStoreService', () => {
     expect(Buffer.from(stored!.bytes)).toEqual(BYTES);
   });
 
+  it('keeps a read-budget copy apart from the same bytes stored without the marker', async () => {
+    const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
+    const readBudget = await store.put({
+      bytes: BYTES,
+      mimeType: 'image/png',
+      filename: 'shot.png',
+      deliveryBudget: 'read',
+    });
+
+    expect(readBudget).not.toBe(plain);
+    expect((await store.open(parseDaemonFileUrl(plain)!.fileId))?.deliveryBudget).toBeUndefined();
+    expect((await store.open(parseDaemonFileUrl(readBudget)!.fileId))?.deliveryBudget).toBe('read');
+    expect(Buffer.from((await store.get(readBudget))!.bytes)).toEqual(BYTES);
+  });
+
+  it('ignores a delivery budget it does not know while keeping the rest of the metadata', async () => {
+    await store.materialize(input({ name: 'shot.png', mimeType: 'image/png' }));
+    await ix.get(IAtomicDocumentStore).set(ix.get(ISessionContext).scope('media'), 'meta/f_1.json', {
+      version: 1,
+      key: 'f_1.png',
+      name: 'shot.png',
+      mediaType: 'image/png',
+      deliveryBudget: 'attachment',
+    });
+
+    const file = await store.open('f_1');
+
+    expect(file).toMatchObject({ name: 'shot.png', mediaType: 'image/png' });
+    expect(file?.deliveryBudget).toBeUndefined();
+  });
+
   it('opens canonical media with its persisted download metadata', async () => {
     await store.materialize(input({ name: 'original clip.mp4', mimeType: 'video/mp4' }));
 

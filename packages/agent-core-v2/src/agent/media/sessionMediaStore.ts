@@ -1,10 +1,13 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 
+export type SessionMediaDeliveryBudget = 'read';
+
 export interface SessionMediaMaterializeInput {
   readonly fileId: string;
   readonly size: number;
   readonly name: string;
   readonly mimeType: string;
+  readonly deliveryBudget?: SessionMediaDeliveryBudget;
   readonly stream: () => NodeJS.ReadableStream;
   readonly signal?: AbortSignal;
 }
@@ -19,6 +22,7 @@ export interface SessionMediaFile {
   readonly name: string;
   readonly mediaType: string;
   readonly size: number;
+  readonly deliveryBudget?: SessionMediaDeliveryBudget;
   readonly stream: (range?: SessionMediaReadRange) => AsyncIterable<Uint8Array>;
 }
 
@@ -26,6 +30,7 @@ export interface SessionMediaPutInput {
   readonly bytes: Uint8Array;
   readonly mimeType: string;
   readonly filename: string;
+  readonly deliveryBudget?: SessionMediaDeliveryBudget;
   readonly signal?: AbortSignal;
 }
 
