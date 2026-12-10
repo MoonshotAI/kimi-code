@@ -22,15 +22,7 @@ export default {
   fit: 'Fit',
   actual: 'Actual',
   pdfNoPreview: 'This PDF cannot be embedded here. Download it to view.',
-  unsupportedDocument: "{kind} files can't be previewed yet",
-  unsupportedImage: "This image can't be previewed",
-  unsupportedFile: "This file type can't be previewed yet",
-  openInDefaultAppHint: 'You can open it in the default app',
-  documentKinds: {
-    word: 'Word',
-    excel: 'Excel',
-    powerpoint: 'PowerPoint',
-  },
+  unsupportedFormat: "This file format can't be previewed yet",
   copyCode: 'Copy code',
   errors: {
     emptyPath: 'File path is empty',

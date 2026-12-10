@@ -83,12 +83,6 @@ describe('binary document preview actions', () => {
     const el = mount(binaryFile(path), openWithDefaultApp);
     expect(el.textContent).not.toMatch(openWithAppGuidance);
   });
-
-  it('tells the user to open an Office document in the default app when the action is offered', () => {
-    const el = mount(binaryFile('/work/report.xlsx'), vi.fn(async () => true));
-    expect(el.textContent).toMatch(openWithAppGuidance);
-    expect(el.textContent).toContain('Open in default app');
-  });
 });
 
 describe('unsupported image preview', () => {
@@ -106,7 +100,7 @@ describe('unsupported image preview', () => {
     host.querySelector('img')!.dispatchEvent(new Event('error'));
     await nextTick();
     expect(host.querySelector('img')).toBeNull();
-    expect(host.textContent).toContain("This image can't be previewed");
+    expect(host.textContent).toContain("This file format can't be previewed yet");
 
     file.value = { ...imageFile('/work/next.png'), mime: 'image/png' };
     await nextTick();
