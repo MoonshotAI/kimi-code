@@ -15,6 +15,20 @@ const EXCLUSIONS = { surface: 'not run on surface', platform: 'not run on platfo
 const PROJECT_LINE = /\{\s*name: '([\w-]+)'.*\buse: \{([^}]*)\}/;
 const USE_FIELD = /\b(surface|variant): '([\w-]+)'/g;
 
+export function readCaseCatalog(path) {
+  if (path === undefined) return undefined;
+  try {
+    const catalog = JSON.parse(readFileSync(path, 'utf8'));
+    if (catalog?.schema !== SCHEMA || typeof catalog.commit !== 'string' || !Array.isArray(catalog.cases)) return undefined;
+    if (!catalog.cases.every(entry => typeof entry?.file === 'string' && typeof entry.title === 'string'
+      && entry.platforms !== null && typeof entry.platforms === 'object' && !Array.isArray(entry.platforms)
+      && Array.isArray(entry.projects) && entry.projects.every(option => typeof option?.project === 'string' && typeof option.runs === 'boolean'))) return undefined;
+    return catalog;
+  } catch {
+    return undefined;
+  }
+}
+
 export function projectsOf(config) {
   return config.split('\n').flatMap((line) => {
     const match = PROJECT_LINE.exec(line);
@@ -30,7 +44,7 @@ function kindOf(file) {
   return 'driver-test';
 }
 
-function caseId(file, title) {
+export function catalogCaseId({ file, title }) {
   return `${file.startsWith('scenarios/') ? file.slice('scenarios/'.length) : file} › ${title}`;
 }
 
@@ -78,7 +92,7 @@ export function buildCatalog({ list, projects, rowsOf, scenarioFeatures, journey
   for (const suite of list.suites ?? []) {
     const file = suite.file.replaceAll('\\', '/');
     for (const spec of specsOf(suite)) {
-      const id = caseId(file, spec.title);
+      const id = catalogCaseId({ file, title: spec.title });
       for (const test of spec.tests) {
         let entry = cases.get(id);
         if (entry === undefined) {
