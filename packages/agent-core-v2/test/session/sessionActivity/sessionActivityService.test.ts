@@ -74,6 +74,7 @@ class FakeAgentHandle {
   readonly state = new AgentStateService();
   readonly afterRestoreTasks: Array<() => void | Promise<void>> = [];
   loopState: 'idle' | 'running' = 'idle';
+  loopTurn: { id: number; ending?: boolean } | undefined;
   activeTasks: string[] = [];
   compactingValue: unknown = null;
   readonly context: AgentContext;
@@ -93,7 +94,19 @@ class FakeAgentHandle {
           };
         }
         if (token === IAgentLoopService) {
-          return { snapshot: () => ({ state: this.loopState }) };
+          return {
+            snapshot: () => ({
+              state: this.loopState,
+              turn: this.loopTurn === undefined ? undefined : { turnId: this.loopTurn.id, ending: this.loopTurn.ending === true },
+            }),
+            loop: {
+              state: {
+                status: this.loopState,
+                turn: this.loopTurn,
+                inbox: { normal: [], notify: [], remind: [] },
+              },
+            },
+          };
         }
         if (token === IAgentTaskService) {
           return { list: () => this.activeTasks.map((taskId) => ({ taskId })) };
@@ -118,6 +131,7 @@ class FakeAgentHandle {
 
   endTurn(turnId: number, outcome: TurnOutcome): void {
     this.loopState = 'idle';
+    this.loopTurn = undefined;
     this.emit({ type: 'turn.ended', turnId, outcome });
   }
 
@@ -344,11 +358,13 @@ describe('ISessionActivityView (Session scope aggregate of agent activity + inte
     main.endTurn(1, { type: 'done' });
     const settledChanges = changes.length;
 
+    main.loopState = 'running';
+    main.loopTurn = { id: 2, ending: true };
     main.emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
-    main.emit({
-      type: 'turn.ended',
-      turnId: 2,
-      outcome: { type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } },
+    main.endTurn(2, {
+      type: 'blocked',
+      at: 'turn.starting',
+      cause: { by: 'prompt', reason: 'blocked' },
     });
 
     expect(changes).toHaveLength(settledChanges);

@@ -1006,7 +1006,7 @@ describe('AgentGoalService core workflow hooks', () => {
 
   async function startLiveContinuation(): Promise<ReturnType<typeof vi.fn<IAgentLoopService['cancel']>>> {
     const turn: StubTurn = { ...makeTurn(41), result: new Promise<never>(() => {}) };
-    vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
+    vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
     vi.spyOn(loopService, 'waitPrompt').mockImplementation(async (_id, mode) => {
       if (mode === 'launched') return turn;
       return new Promise<never>(() => {});
@@ -1264,7 +1264,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const editedTurn = makeTurn(72);
     publishCoreTurnStarted(eventBus, editedTurn.id, USER_PROMPT_ORIGIN);
     await goals.editGoalObjective({ objective: 'new task' });
-    vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p' });
+    vi.spyOn(loopService, 'submit').mockReturnValue({ id: 'p', acceptedAs: 'turn' });
     vi.spyOn(loopService, 'waitPrompt').mockImplementation(() => new Promise<never>(() => {}));
     endTurn(eventBus, editedTurn);
 
