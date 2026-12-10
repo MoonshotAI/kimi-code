@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -278,7 +278,10 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
       join(fakeDesktop, 'package.json'),
       JSON.stringify({ name: 'kimi-code-app', version: '1.6.0', dependencies: { 'node-pty': '1.1.0' }, devDependencies: { electron: '45.1.0' } }),
     );
-    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(
+      join(fakeDesktop, 'out/main.cjs'),
+      'module.exports = { load: () => [require("node-pty"), import(`node:fs`), import("electron"), import("./chunk.cjs"), import(\'node:buffer\')] };',
+    );
     writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
     writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
     writeFileSync(join(fakeDesktop, 'native/clamshell-tool/main.c'), 'int x = 1;\n');
@@ -304,6 +307,28 @@ describe('stagePrPreviewPackage and computeNativeSourceHash', () => {
     await expect(
       stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview', headRepo: 'attacker/kimi-code' }),
     ).rejects.toThrow(/non-first-party/i);
+  });
+
+  it.each([
+    ['a template literal', 'import(`node-pty`)', 'node-pty'],
+    ['double quotes', 'import("node-pty")', 'node-pty'],
+    ['single quotes', "import('node-pty')", 'node-pty'],
+    ['a package subpath', 'import("electron-updater/out/main")', 'electron-updater/out/main'],
+  ])('refuses to stage a bundle that loads a host-provided module with import() written with %s', async (_form, call, specifier) => {
+    const fakeDesktop = join(tempRoot, 'fake-desktop');
+    for (const sub of ['out', 'desktop-dist']) {
+      mkdirSync(join(fakeDesktop, sub), { recursive: true });
+    }
+    writeFileSync(join(fakeDesktop, 'out/main.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'out/controller-chunk.cjs'), `async function loadSpawn(){ return (await ${call}).spawn; }`);
+    writeFileSync(join(fakeDesktop, 'out/preload.cjs'), 'module.exports = {};');
+    writeFileSync(join(fakeDesktop, 'desktop-dist/index.html'), '<html></html>');
+
+    const stagedOut = join(tempRoot, 'staged-pkg');
+    await expect(
+      stagePrPreviewPackage({ desktopRoot: fakeDesktop, outDir: stagedOut, pr: 5970, commitSha: SHA_A, branch: 'feat/pr-preview' }),
+    ).rejects.toThrow(`controller-chunk.cjs: ${specifier}`);
+    expect(existsSync(stagedOut)).toBe(false);
   });
 });
 
