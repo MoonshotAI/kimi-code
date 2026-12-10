@@ -62,6 +62,7 @@ export const useCliSessionImportStore = defineStore('kimi.cliSessionImport', () 
     const seq = ++listRequestSeq;
     activeQuery = query;
     loading.value = true;
+    loadingMore.value = false;
     loadError.value = false;
     loadMoreError.value = false;
     try {

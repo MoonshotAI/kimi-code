@@ -190,17 +190,23 @@ export class TaskRequests {
         });
       };
       const handler = resolved.channel.executor.handler(taskId);
-      const unobserve = handler?.observe((event) => {
-        if (event.type !== 'output') return;
-        const chunk = { taskId, offset: event.offset, text: event.text };
+      const outputs = resolved.channel.outputs;
+      const cursor: { end?: number } = {};
+      const onChunk = (chunk: AgentTaskOutputChunk): void => {
         if (live) forward(chunk);
         else pending.push(chunk);
-      });
+      };
+      const unobserve = outputs.followTaskOutput !== undefined
+        ? outputs.followTaskOutput(taskId, () => cursor.end, (text, offset) => onChunk({ taskId, offset, text }))
+        : handler?.observe((event) => {
+            if (event.type !== 'output') return;
+            onChunk({ taskId, offset: event.offset, text: event.text });
+          });
       this.watches.set(key, { dispose: unobserve ?? (() => {}) });
 
       let tail: AgentTaskOutputTail;
       try {
-        const persisted = await resolved.channel.outputs.readTaskOutputTail(
+        const persisted = await outputs.readTaskOutputTail(
           taskId,
           request.tail_bytes ?? TASK_OUTPUT_DEFAULT_TAIL_BYTES,
         );
@@ -218,6 +224,7 @@ export class TaskRequests {
       if (this.disposed) return;
 
       const first = firstChunk(tail.offset, tail.data, request.since_offset);
+      cursor.end = first.end;
       const info = taskInfo(resolved.channel, taskId);
       this.sink.respond(requestId, ErrorCode.SUCCESS, undefined, info === undefined ? undefined : toTaskState(info));
       forward(first);

@@ -80,6 +80,9 @@ export class SessionIndexMirror extends Disposable implements ISessionIndexMirro
         this.log.warn('session index mirror queue full; dropping summaries until it drains', {
           pending: this.pendingMap.size,
         });
+        this.telemetry.track2('session_index_mirror_overflow', {
+          pending_count: this.pendingMap.size,
+        });
       }
       return;
     }

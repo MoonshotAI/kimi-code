@@ -1,5 +1,37 @@
 # @moonshot-ai/core
 
+## 0.3.2
+
+### Patch Changes
+
+- [#5977](https://github.com/MoonshotAI/kimi-code/pull/5977) [`2d5b605`](https://github.com/MoonshotAI/kimi-code/commit/2d5b605640d9f395e65ab1cca4cda59fe22239ba) Thanks [@sailist](https://github.com/sailist)! - Read append-only JSONL logs by scanning newline bytes within each chunk so single-line records of tens of megabytes are decoded once in linear time.
+
+- [#6034](https://github.com/MoonshotAI/kimi-code/pull/6034) [`d792685`](https://github.com/MoonshotAI/kimi-code/commit/d7926852e25ef411df53c02bef854582e2424552) Thanks [@sailist](https://github.com/sailist)! - Add an in-memory append-log replica that derives shared projection views on append and reset, and unify the projection definition used by the store and loop packages.
+
+- [#5831](https://github.com/MoonshotAI/kimi-code/pull/5831) [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd) Thanks [@sailist](https://github.com/sailist)! - Add first-class quiescence and history holds, startup scheduling gates, and event-driven quiesce-and-close in the core loop actor, route all inputs into the core mailbox, and allow held loops with only pending reminders to quiesce immediately.
+
+- [#6085](https://github.com/MoonshotAI/kimi-code/pull/6085) [`fa87436`](https://github.com/MoonshotAI/kimi-code/commit/fa87436e8a1001c39ee2bf026a81b4c157204d4e) Thanks [@sailist](https://github.com/sailist)! - Allow seeding the next turn's system prompt and tool baseline silently without emitting events, and let the loop take its initial state directly from a restored snapshot.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Prune unanswered tool calls from failed or aborted turns when assembling model request history in the core loop.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Report provider-filtered and maximum-step terminations as failed outcomes in the core loop's turn-ended event.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Converge step-hook terminal outcomes in the core loop and commit turn-ended records through the loop journal, publishing the core turn-ended event at the in-memory commit boundary before disk flush.
+
+- [#6015](https://github.com/MoonshotAI/kimi-code/pull/6015) [`220db5f`](https://github.com/MoonshotAI/kimi-code/commit/220db5fc1d3c7516b6c485dc2cb7862dafeb2b77) Thanks [@RealKai42](https://github.com/RealKai42)! - Run each LLM request attempt on its own abort signal that follows the caller's signal and detaches when the attempt ends, so finished requests no longer leave abort listeners on the caller's signal. Before this, every streamed Google GenAI request kept its response stream and request parameters in memory until the session ended, and every OpenAI and Anthropic request kept a small SDK listener.
+
+- [#5681](https://github.com/MoonshotAI/kimi-code/pull/5681) [`d219188`](https://github.com/MoonshotAI/kimi-code/commit/d219188653561c675768f45cab4aa1d0a732d333) Thanks [@sailist](https://github.com/sailist)! - Include turn and step identifiers on emitted loop LLM and tool events, and emit a stable identifier for each step.
+
+- [#6044](https://github.com/MoonshotAI/kimi-code/pull/6044) [`b8733af`](https://github.com/MoonshotAI/kimi-code/commit/b8733af81bf07eefbbde58f334eec7ded519f1f0) Thanks [@sailist](https://github.com/sailist)! - Allow acquiring the loop quiescence hold when only passive notifications are parked on a held idle loop, while still rejecting queued user prompts and unheld notify triggers.
+
+- [#5989](https://github.com/MoonshotAI/kimi-code/pull/5989) [`93a518d`](https://github.com/MoonshotAI/kimi-code/commit/93a518d9c492e8fdc5ba708004c8eec11fa1fefc) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused OpenAI error converter `convertOpenAIError`, the tool exchange verifier `verifyToolExchanges`, and the leftover thinking effort hint helper `appendThinkingEffortConfigHint`.
+
+- [#5997](https://github.com/MoonshotAI/kimi-code/pull/5997) [`fb96710`](https://github.com/MoonshotAI/kimi-code/commit/fb9671004f15e994f35cdf56de8f55afd506d261) Thanks [@RealKai42](https://github.com/RealKai42)! - Remove the unused file-backed tool output store `fileOutputStore`.
+
+- [#5831](https://github.com/MoonshotAI/kimi-code/pull/5831) [`59e0a41`](https://github.com/MoonshotAI/kimi-code/commit/59e0a41ab819b1e8d8e6bc697d2bd0ea4f83d9cd) Thanks [@sailist](https://github.com/sailist)! - Retract unannounced turns cancelled in the starting window without emitting turn.ended or consuming a turn id, and replace per-prompt promise bookkeeping with event-derived waitPrompt modes.
+
+- [#6048](https://github.com/MoonshotAI/kimi-code/pull/6048) [`674a829`](https://github.com/MoonshotAI/kimi-code/commit/674a829cf0cf934daeac7bfd5918d064248462e3) Thanks [@RealKai42](https://github.com/RealKai42)! - On Windows, atomic writes rename the new file over the old one instead of deleting the old one first, so a concurrent reader no longer finds the file missing. If a reader keeps the file open for more than about a second, the write falls back to deleting the old file first, as before. The file-system utilities also export the replace step on its own, in a variant that reports the error and leaves the old file in place when the retries run out.
+
 ## 0.3.1
 
 ### Patch Changes

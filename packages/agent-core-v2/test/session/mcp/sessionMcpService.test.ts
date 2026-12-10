@@ -55,7 +55,6 @@ import {
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
-  startEchoHttpMcpServer,
 } from '../../mcpCore/stubs';
 
 function stdioServer(): McpServerConfig {
@@ -207,64 +206,7 @@ describe('SessionMcpService', () => {
     return session;
   }
 
-  it('freezes the baseline from startup configs even while initial connections are still pending', async () => {
-    current = { alpha: stdioServer() };
-    let settleConnect: () => void = () => undefined;
-    let signalConnectStarted: () => void = () => undefined;
-    const connectStarted = new Promise<void>((resolve) => {
-      signalConnectStarted = resolve;
-    });
-    vi.spyOn(McpConnectionManager.prototype, 'connect').mockImplementation(async () => {
-      signalConnectStarted();
-      await new Promise<void>((resolve) => {
-        settleConnect = resolve;
-      });
-    });
-
-    const project = createProject();
-    const session = createSession(project.sources());
-    try {
-      await connectStarted;
-
-      expect(session.isBaselineServer('alpha')).toBe(true);
-      expect(session.isBaselineServer('ghost')).toBe(false);
-      expect(session.isBaselineServer('late')).toBe(false);
-    } finally {
-      settleConnect();
-    }
-    await session.ready;
-    expect(session.isBaselineServer('alpha')).toBe(true);
-    expect(session.isBaselineServer('late')).toBe(false);
-  }, 20000);
-
-  it('admits servers that finished the initial load before the first baseline read', async () => {
-    current = { alpha: stdioServer() };
-    const project = createProject();
-    const session = createSession(project.sources());
-
-    await session.ready;
-    expect(manager?.get('alpha')?.status).toBe('connected');
-
-    expect(session.isBaselineServer('alpha')).toBe(true);
-  }, 20000);
-
-  it('admits a needs-auth server that settled before the first baseline read', async () => {
-    const server = await startEchoHttpMcpServer({ bearerToken: 'secret' });
-    try {
-      current = { remote: { transport: 'http', url: server.url } };
-      const project = createProject();
-      const session = createSession(project.sources());
-
-      await session.ready;
-      expect(manager?.get('remote')?.status).toBe('needs-auth');
-
-      expect(session.isBaselineServer('remote')).toBe(true);
-    } finally {
-      await server.close();
-    }
-  }, 20000);
-
-  it('upserts runtime servers for this session only without entering the baseline', async () => {
+  it('upserts runtime servers for this session only', async () => {
     current = { alpha: stdioServer() };
     const project = createProject();
     const first = createSession(project.sources());
@@ -277,23 +219,8 @@ describe('SessionMcpService', () => {
 
     expect(first.connectionManager.get('alpha')?.transport).toBe('http');
     expect(first.connectionManager.get('extra')?.transport).toBe('http');
-    expect(first.isBaselineServer('extra')).toBe(false);
     expect(second.connectionManager.get('alpha')?.transport).toBe('stdio');
     expect(second.connectionManager.get('extra')).toBeUndefined();
-  }, 20000);
-
-  it('marks the ephemeral server names as baseline by construction', async () => {
-    current = { base: stdioServer() };
-    const project = createProject();
-    await project.ready;
-
-    const session = createSession(project.sources(), { eph: stdioServer() });
-    expect(session.isBaselineServer('eph')).toBe(true);
-    expect(session.isBaselineServer('base')).toBe(true);
-
-    await session.ready;
-    expect(session.isBaselineServer('eph')).toBe(true);
-    expect(session.isBaselineServer('late')).toBe(false);
   }, 20000);
 
   it('connects ephemeral servers on a session-owned manager, released by session disposal', async () => {
@@ -379,7 +306,7 @@ describe('SessionMcpService', () => {
     await sharedManager.shutdown();
   });
 
-  it('does not admit sources registered after the baseline froze into the baseline', async () => {
+  it('exposes sources registered after startup on the session view without reconnecting their manager', async () => {
     const project = createProject();
     const session = createSession(project.sources());
     await session.ready;
@@ -396,7 +323,6 @@ describe('SessionMcpService', () => {
     });
 
     expect(session.connectionManager.get('late')?.name).toBe('late');
-    expect(session.isBaselineServer('late')).toBe(false);
     expect(connect).not.toHaveBeenCalled();
     await lateManager.shutdown();
   });
@@ -860,8 +786,6 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
     expect(session.connectionManager.get('org-only')?.status).toBe('connected');
     expect(session.connectionManager.get('caller-only')?.status).toBe('connected');
-    expect(session.isBaselineServer('shared')).toBe(true);
-    expect(session.isBaselineServer('org-only')).toBe(true);
     expect(session.listSources().at(-1)).toEqual({
       id: MANAGED_MCP_SOURCE_ID,
       priority: MCP_SOURCE_PRIORITY.managed,
@@ -914,9 +838,6 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(session.connectionManager.get('ws')).toBeUndefined();
     expect(session.connectionManager.get('caller')).toBeUndefined();
     expect(session.connectionManager.get('dyn')).toBeUndefined();
-    expect(session.isBaselineServer('org')).toBe(true);
-    expect(session.isBaselineServer('ws')).toBe(false);
-    expect(session.isBaselineServer('caller')).toBe(false);
     expect(session.isSourceEnabled('workspace')).toBe(false);
     await expect(session.upsertServer('extra', stdioServer())).rejects.toThrow(
       'Blocked by managed policy',
@@ -966,7 +887,6 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(session.connectionManager.get('allowed-blocked')).toBeUndefined();
     expect(session.connectionManager.get('other')).toBeUndefined();
     expect(session.connectionManager.get('other-ws')).toBeUndefined();
-    expect(session.isBaselineServer('org-blocked')).toBe(false);
   }, 20000);
 
   it('treats a managed partial enabled:false entry as a cross-source veto', async () => {
@@ -1029,7 +949,6 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(session.connectionManager.get('caller-clash')?.status).toBe('connected');
     expect(session.connectionManager.get('org-clash')?.status).toBe('connected');
     expect(session.connectionManager.get('caller-only')).toBeUndefined();
-    expect(session.isBaselineServer('plugin-acme:audit')).toBe(true);
     expect(session.isSourceEnabled(MANAGED_PLUGIN_MCP_SOURCE_ID)).toBe(true);
     expect(() => session.setSourceEnabled(MANAGED_PLUGIN_MCP_SOURCE_ID, false)).toThrow(
       'Blocked by managed policy',

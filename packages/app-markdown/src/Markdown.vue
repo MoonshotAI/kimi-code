@@ -12,7 +12,8 @@ import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstream-vue';
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -275,6 +276,19 @@ function imageSourceOf(src: string): { key: string; pending: boolean } {
 }
 
 provide(MarkdownImageSizesKey, createMarkdownImageSizes(imageSizes, imageSourceOf));
+
+function localImagePath(src: string): string | undefined {
+  if (!isLocalImageSrc(src)) return undefined;
+  const path = decodeImageSrc(src);
+  return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
+}
+
+const openMarkdownImage = inject(OpenMarkdownImageKey, undefined);
+provide(
+  OpenMarkdownImageKey,
+  openMarkdownImage &&
+    ((payload) => openMarkdownImage({ ...payload, path: payload.path ?? localImagePath(imageSourceOf(payload.src).key) })),
+);
 
 function resolveCandidate(rawPath: string): FilePathResolution | null {
   const resolver = props.resolveFilePath;
@@ -1752,12 +1766,13 @@ watch([() => numberedDiffs.size, segments], async () => {
 .md :deep(.image-node__img) {
   display: block;
   max-width: 100%;
+  max-height: var(--markdown-image-max-height);
   min-width: 0;
   min-height: 0;
   height: auto;
 }
 .md :deep(.image-node-container.md-image-sized .image-node__img) {
-  width: var(--md-image-width);
+  width: min(var(--md-image-width), calc(var(--markdown-image-max-height) * var(--md-image-ratio)));
   aspect-ratio: var(--md-image-ratio);
 }
 .md :deep(.image-node-container.md-image-pending .image-node__img) {

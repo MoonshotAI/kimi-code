@@ -8,6 +8,8 @@
 
 Web 用 CLI 携带的界面，验证渲染改动前运行 `pnpm sync:web`。Desktop 需要先运行 `pnpm --filter kimi-code-app run build`。排查失败时先看该步保留的终端画面、窗口或编辑器事件，再定位驱动和产品。
 
+核对夜跑旅程覆盖时，以同一提交的用例目录确定适用用例；缺报或跳过的用例不能计为通过，目录缺失的风险档暂缓判断覆盖率。[覆盖判定用例](../../scripts/e2e-feature-coverage.test.mjs)
+
 场景来源和断言的维护责任见 [README](README.md)。从仓库根目录用 `pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui` 运行 TUI 场景。验证其他面时选择对应的 Playwright project。
 
 Desktop 安静模式无法证明系统焦点、真实帧调度和窗口行为。焦点逻辑用组件测试，滚动用 Web 面，窗口和系统集成用主进程测试；要求真实系统前台的行为应注明验证范围。

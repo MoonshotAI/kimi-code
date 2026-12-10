@@ -67,6 +67,7 @@
 |---|---|---|
 | 旧版本写的会话 | wire 日志、turn 编号、压缩后的 transcript（#3561、#3866、#3922）；新版本能否读、回滚后能否读 | `packages/agent-core-v2/docs/wire-manifest.d.ts`、`packages/agent-core-v2/docs/state-manifest.d.ts` |
 | `kimi migrate` 迁来的会话 | 从 `~/.kimi/` 迁到 `~/.kimi-code/` | `packages/migration-legacy/` |
+| 会话索引 | 核对索引换代后能否从会话文件重建、SQLite 不可用时能否回退直读，以及旧缓存是否仍保持原样。索引文件名由 `SESSION_INDEX_STORE_FILE` 决定。 | [SQLite 存储](../../../packages/agent-core-v2/src/persistence/backends/sqlite/sqliteQueryStore.ts)、[会话索引](../../../packages/agent-core-v2/src/app/sessionIndex/) |
 | 后台任务与 cron 持久化 | 非正常退出后的恢复（#3924） | |
 | 目录布局 | 任何读写 `~/.kimi-code/` 的代码 | `docs/en/configuration/data-locations.md` |
 
