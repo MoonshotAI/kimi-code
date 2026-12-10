@@ -18,6 +18,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
       activeWorkspaceId: vue.ref('ws-1'),
+      visibleWorkspace: vue.ref(null),
       activeSessionEnvironment: vue.ref('local'),
       activity: vue.ref('idle'),
       working: vue.ref(false),
@@ -66,7 +67,7 @@ import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } fr
 import Composer from '../src/composer/Composer.vue';
 
 const SKILLS: AppSkill[] = [
-  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
+  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'user' },
   { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'project' },
 ];
 
