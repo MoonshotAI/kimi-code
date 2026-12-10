@@ -1448,7 +1448,7 @@ describe('WorktreeService', () => {
 
   describe('sessions in the worktree', () => {
     function indexSession(id: string, cwd: string): string {
-      indexed.push({ id, workspaceId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id, projectId: 'wd_project', cwd, createdAt: 0, updatedAt: 0, archived: false });
       return sessionDirOf(home, projectPersistenceScope('sessions', 'wd_project'), id);
     }
 
@@ -1462,7 +1462,7 @@ describe('WorktreeService', () => {
       const open = presence.markOpen(indexSession('open-here', join(wt, 'packages')));
       indexSession('closed-here', wt);
       indexSession('in-source', realRepo);
-      indexed.push({ id: 'remote', workspaceId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
+      indexed.push({ id: 'remote', projectId: 'wd_project', cwd: wt, environmentId: 'sandbox', createdAt: 0, updatedAt: 0, archived: false });
       const inspect = { repoRoot: realRepo, path: wt, deleteBranch: false };
 
       expect(await service.inspectRemoval(inspect)).toMatchObject({ openSessionIds: ['open-here'], closedSessionCount: 1 });

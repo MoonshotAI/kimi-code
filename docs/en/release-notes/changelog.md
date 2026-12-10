@@ -6,6 +6,25 @@ outline: 2
 
 This page documents the changes in each Kimi Code CLI release.
 
+## 2.10.0 (2026-12-10)
+
+### Polish
+
+- Experimental: batch-schedule Tower subagents via scripts to reduce token usage.
+- Improve execution ordering for parallel tool calls.
+- Apply changes to `hooks` in `config.toml` automatically without manual reloading.
+- Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
+- Remove global full-text search (`/api/v1/search` and its configuration options are no longer available).
+
+### Bug Fixes
+
+- Fix MCP servers and background command processes remaining running after exiting the CLI.
+- Fix tasks still running when stopped immediately after approving a command or sending a message.
+- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and other service configurations being removed on sign-out.
+- Fix occasional failures when compacting long conversations and when resuming older sessions with images, videos, or audio.
+- Fix multiple Windows compatibility issues across sign-in, path completion, `worktree` cleanup, and status line commands.
+- Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
+
 ## 2.9.1 (2026-12-07)
 
 ### Bug Fixes

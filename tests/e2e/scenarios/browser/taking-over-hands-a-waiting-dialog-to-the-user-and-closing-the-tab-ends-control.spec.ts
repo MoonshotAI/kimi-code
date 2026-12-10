@@ -10,7 +10,7 @@ scenario(
       ...openBrowserPage(`${site.origin}/desk`),
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Delete draft')),
-      (request) => held('confirm-open', browse('tab.get_state', browserTab(request))),
+      (request) => held('confirm-open', browse('tab.get_state', browserTab(request), 'BROWSER_USER_TAKEOVER')),
       say('The browser is yours.'),
     );
     await product.send('Delete the draft on the desk page.');
@@ -33,7 +33,7 @@ scenario(
       browse('browser.activate_tab', browserTab),
       (request) => browse('page.elements.snapshot', browserTab(request)),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Show status')),
-      (request) => held('alert-open', browse('tab.get_state', browserTab(request))),
+      (request) => held('alert-open', browse('tab.get_state', browserTab(request), 'BROWSER_USER_TAKEOVER')),
       say('You closed the desk.'),
     );
     await product.send('Check the status of the desk.');

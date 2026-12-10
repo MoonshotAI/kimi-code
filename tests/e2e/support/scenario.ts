@@ -52,6 +52,7 @@ import { startDesktop } from '../surfaces/desktop';
 import { clockFileOf, userBinOf } from '../surfaces/environment';
 import { startTui } from '../surfaces/tui';
 import { startWeb } from '../surfaces/web';
+import { checkBrowserToolResults } from './browser';
 import { attachMetric } from './metrics';
 import { CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, type ClosingChecks, type DiskChange, type RecordData, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
@@ -1688,7 +1689,12 @@ function register(title: string, options: ScenarioOptions, body: RunningBody, fr
     testInfo.skip(platformReason !== undefined, `not applicable on ${process.platform}: ${String(platformReason)}`);
     const variantReason = variant === undefined ? undefined : options.exceptVariants?.[variant];
     testInfo.skip(variantReason !== undefined, `not applicable on ${String(variant)}: ${String(variantReason)}`);
-    await body(await session.start(options, frames, kind, testInfo));
+    const context = await session.start(options, frames, kind, testInfo);
+    if (options.browserSite === true) {
+      await checkBrowserToolResults(context.model, testInfo.timeout, () => body(context));
+    } else {
+      await body(context);
+    }
   });
 }
 

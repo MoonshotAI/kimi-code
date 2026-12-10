@@ -14,8 +14,9 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import { ILogService } from '#/_base/log/log';
+import { ILogService, type ILogService as LogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
 import {
   drainQueryStoreDisposals,
@@ -36,7 +37,7 @@ const DOCS = 'docs';
 function session(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
-    workspaceId: 'ws-1',
+    projectId: 'ws-1',
     createdAt: 1,
     updatedAt: 2,
     archived: false,
@@ -71,10 +72,15 @@ describe('SqliteQueryStore', () => {
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
-  function build(env: NodeJS.ProcessEnv = {}): IQueryStore {
+  function build(
+    env: NodeJS.ProcessEnv = {},
+    telemetry: ITelemetryService = noopTelemetryService,
+    log: LogService = stubLog(),
+  ): IQueryStore {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
-      stubPair(ILogService, stubLog()),
+      stubPair(ILogService, log),
+      stubPair(ITelemetryService, telemetry),
     ]);
     disposeHost = () => {
       host.dispose();
@@ -151,13 +157,13 @@ describe('SqliteQueryStore', () => {
         kind: 'put' as const,
         collection: SESSION_COLLECTION,
         key: id,
-        value: session(id, { workspaceId: ws, updatedAt: n }),
+        value: session(id, { projectId: ws, updatedAt: n }),
       })),
     );
 
     for (const collection of [DOCS, SESSION_COLLECTION]) {
       const field = collection === DOCS ? 'n' : 'updatedAt';
-      const wsField = collection === DOCS ? 'ws' : 'workspaceId';
+      const wsField = collection === DOCS ? 'ws' : 'projectId';
       const page1 = await store
         .query<{ id: string }>(collection)
         .where({ [wsField]: 'x' })
@@ -280,7 +286,7 @@ describe('SqliteQueryStore', () => {
       peer.exec('BEGIN IMMEDIATE');
       peer
         .prepare(
-          'INSERT INTO session_summary (id, created_at, updated_at, archived, workspace_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO session_summary (id, created_at, updated_at, archived, project_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
         )
         .run('peer', 1, 5, 0, 'ws-1', '{}');
 
@@ -347,6 +353,27 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     }
   });
 
+  it('opens an existing database for reads without waiting on another connection write lock', async () => {
+    const first = build();
+    await first.put(SESSION_COLLECTION, 'a', session('a'));
+    await first.close();
+    disposeHost?.();
+    disposeHost = undefined;
+    await drainQueryStoreDisposals();
+
+    const locker = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { timeout: 0 });
+    locker.exec('BEGIN IMMEDIATE');
+    try {
+      const second = build();
+      const startedAt = performance.now();
+      expect(await second.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+      expect(performance.now() - startedAt).toBeLessThan(1_000);
+    } finally {
+      locker.exec('ROLLBACK');
+      locker.close();
+    }
+  });
+
   it('quarantines confirmed NOTADB corruption and rebuilds a fresh store', async () => {
     const first = build();
     await first.put(SESSION_COLLECTION, 'a', session('a'));
@@ -357,12 +384,89 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
 
     const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
     await fsp.writeFile(file, 'not a sqlite database');
-    const second = build();
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        events.push({ event, properties: properties ?? {} });
+      },
+    } as unknown as ITelemetryService;
+    const second = build({}, telemetry);
     await expect(second.get(SESSION_COLLECTION, 'a')).rejects.toThrow();
     await second.put(SESSION_COLLECTION, 'c', session('c'));
     expect(await second.get(SESSION_COLLECTION, 'c')).toMatchObject({ id: 'c' });
     const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.startsWith(`${SESSION_INDEX_STORE_FILE}.corrupt-`))).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.event).toBe('session_index_sqlite_quarantined');
+    expect(events[0]?.properties).toMatchObject({ operation: 'get' });
+  });
+
+  it('retries a transient open I/O error and recovers once the store path becomes readable', async () => {
+    const warnings: string[] = [];
+    const log: LogService = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    const storePath = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
+    await fsp.mkdir(storePath, { recursive: true });
+    const store = build({}, noopTelemetryService, log);
+
+    const pending = store.put(SESSION_COLLECTION, 'a', session('a'));
+    await vi.waitFor(() => {
+      expect(warnings).toContain('sqlite query-store open hit transient I/O error; retrying');
+    });
+    await fsp.rm(storePath, { recursive: true, force: true });
+    await pending;
+
+    expect(await store.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
+    expect(artifacts.some((name) => name.includes('.corrupt-'))).toBe(false);
+  });
+
+  it('reports synchronous SQLite calls slower than 200ms at most once per minute per operation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const events: { event: string; properties: Record<string, unknown> }[] = [];
+      const telemetry = {
+        ...noopTelemetryService,
+        track2: (event: string, properties?: Record<string, unknown>) => {
+          events.push({ event, properties: properties ?? {} });
+        },
+      } as unknown as ITelemetryService;
+      const store = build({}, telemetry);
+      await store.put(SESSION_COLLECTION, 'a', session('a'));
+      const db = await connectionOf(store);
+      const realPrepare = db.prepare.bind(db);
+      let slow = true;
+      const waitArray = new Int32Array(new SharedArrayBuffer(4));
+      (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+        if (slow && sql.startsWith('SELECT * FROM session_summary WHERE id = ?')) {
+          Atomics.wait(waitArray, 0, 0, 210);
+        }
+        return realPrepare(sql);
+      };
+
+      await store.get(SESSION_COLLECTION, 'a');
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.event).toBe('session_index_sqlite_slow');
+      expect(events[0]?.properties['operation']).toBe('get');
+      expect(events[0]?.properties['duration_ms']).toBeGreaterThanOrEqual(200);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+
+      slow = false;
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never wipes the database on BUSY, IO, schema or unconfirmed corruption errors', async () => {
@@ -460,7 +564,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
         collection: SESSION_COLLECTION,
         key: `s${i}`,
         value: session(`s${i}`, {
-          workspaceId: i % 2 === 0 ? 'w1' : 'w2',
+          projectId: i % 2 === 0 ? 'w1' : 'w2',
           updatedAt: i,
           archived: i % 5 === 0,
           custom: i < 4 ? { parent_session_id: 'p', child_session_kind: 'child' } : undefined,
@@ -480,22 +584,22 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       limit: 10,
     });
     expect(children.items.map((item) => item.id)).toEqual(['s3', 's2', 's1']);
-    expect(await store.count(SESSION_COLLECTION, { workspaceId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
+    expect(await store.count(SESSION_COLLECTION, { projectId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
 
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?').all(21),
-      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
+      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE project_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
       db.prepare("EXPLAIN QUERY PLAN SELECT * FROM session_summary INDEXED BY session_summary_parent_recent WHERE parent_id = ? AND json_extract(extra, '$.\"custom\".\"child_session_kind\"') = ? AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?").all('p', 'child', 21),
       db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE archived = 0').all(),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('session_summary_recent');
-    expect(details).toContain('session_summary_workspace_recent');
+    expect(details).toContain('session_summary_project_recent');
     expect(details).toContain('session_summary_parent_recent');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('SCAN session_summary\n');
   });
 
@@ -553,11 +657,11 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0) ORDER BY updated_at DESC, id DESC LIMIT ?').all(1, 3),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('TEMP B-TREE');
   });
 

@@ -13,7 +13,9 @@ import {
 import type { CollectionView } from '@moonshot-ai/agent-core-v2/_base/di/collection';
 import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo } from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
+import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { ConfigUpdate, ProfileBind } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/agent/task/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
 import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentStateService';
@@ -35,7 +37,8 @@ import {
   type ConversationFork,
   type ConversationState,
 } from '../../src/services/conversation/conversationFold';
-import { ConversationFeed, type ConversationEvent } from '../../src/services/conversation/conversationFeed';
+import { ConversationFeed, type ConversationEvent, type FeedEvent } from '../../src/services/conversation/conversationFeed';
+import { withModelContext } from '../../src/services/conversation/modelContext';
 
 let clock = 1_000;
 
@@ -1187,7 +1190,7 @@ const beginAttempt = (
   });
 };
 
-const frameSummary = (events: readonly ConversationEvent[]): unknown[] => {
+const frameSummary = (events: readonly FeedEvent[]): unknown[] => {
   const summary: unknown[] = [];
   for (const event of events) {
     if (event.type === 'item.started' || event.type === 'item.ended') {
@@ -1494,6 +1497,7 @@ describe('conversation feed', () => {
       { type: 'turn.updated', step: undefined, retry: undefined },
       'item.started:s1:0',
       'item.ended:s1:0',
+      'item.updated',
       { type: 'turn.updated', step: { index: 1, outcome: 'completed' }, retry: undefined },
       'turn.ended',
     ]);
@@ -1809,5 +1813,200 @@ describe('conversation feed', () => {
       record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
     ]);
     expect(cancelledContinuationThenGateFailure.trailingRejectedPrompt).toBe(true);
+  });
+});
+
+describe('model context for the debug view', () => {
+  const tools = [{ name: 'Lookup', description: 'Look up a value.', parameters: { type: 'object' } }];
+  const reminder = (text: string, variant: string): WireRecord => userMessage(undefined, text, { kind: 'injection', variant });
+  const contextOf = (state: ConversationState, index: number): unknown[] =>
+    (state.modelContext[state.turns[index]!.turn_id] ?? []).map(({ at, item }) => [at, item.source, item.name, item.text]);
+  const injection = (text: string): ContextAppendMessage =>
+    new ContextAppendMessage({
+      agentId: 'main',
+      message: { role: 'user', content: [{ type: 'text', text }], origin: { kind: 'injection', variant: 'plan_mode' } },
+    });
+  const removals = (events: readonly FeedEvent[]): unknown[] =>
+    frameSummary(events).filter((frame) => typeof frame === 'string' && frame.startsWith('item.removed'));
+
+  it('records what the model received but the chat hides at the place the model received it', () => {
+    const state = fold([
+      reminder('session start', 'session_start'),
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      reminder('plan mode', 'plan_mode'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'loading' }, 0),
+      stepEnd(0, 1, 's1', { finishReason: 'tool_use' }),
+      userMessage('k1', 'review instructions', {
+        kind: 'skill_activation',
+        trigger: 'model-tool',
+        activationId: 'act-1',
+        skillName: 'review',
+        skillPath: '/home/example/skills/review',
+        inTurn: true,
+      }),
+      record('context.append_message', {
+        message: { role: 'system', content: [{ type: 'text', text: '<tools_added>Lookup</tools_added>' }], tools, toolCalls: [] },
+      }),
+      userMessage(undefined, 'the stop hook asked to continue', { kind: 'system_trigger', name: 'stop_hook' }),
+      turnEnded(0, 'completed'),
+    ]);
+
+    const turn = state.turns[0]!;
+    expect(shape(turn)).toEqual(['opener:hello', 'assistant_message:loading']);
+    expect(contextOf(state, 0)).toEqual([
+      [0, 'reminder', 'session_start', 'session start'],
+      [1, 'reminder', 'plan_mode', 'plan mode'],
+      [2, 'skill', 'review', 'review instructions'],
+      [2, 'tool_schema', undefined, '<tools_added>Lookup</tools_added>'],
+      [2, 'trigger', 'stop_hook', 'the stop hook asked to continue'],
+    ]);
+    const entries = state.modelContext[turn.turn_id]!;
+    expect(entries[2]?.item).toMatchObject({ type: 'model_context', status: 'ended', path: '/home/example/skills/review' });
+    expect(entries[3]?.item.tools).toEqual(tools);
+    expect(withModelContext(turn, entries).items.map((item) => item.item_id)).toEqual([
+      'ctx_0',
+      'p1',
+      'ctx_1',
+      's1:0',
+      'ctx_2',
+      'ctx_3',
+      'ctx_4',
+    ]);
+  });
+
+  it('splits out the skill and hook text bundled into a prompt and the text behind system-triggered openers', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      record('context.append_message', {
+        message: {
+          role: 'user',
+          id: 'p1',
+          origin: { kind: 'user', skillActivations: [{ activationId: 'act-1', skillName: 'review', skillPath: '/home/example/skills/review' }] },
+          content: [
+            { type: 'text', text: 'full review skill instructions' },
+            { type: 'text', text: 'check this diff' },
+            { type: 'text', text: 'and this', meta: { source: 'user prompt submit hook' } },
+          ],
+          toolCalls: [],
+        },
+      }),
+      turnEnded(0, 'completed'),
+      turnPrompt(1, 'p2', { kind: 'retry', trigger: 'provider_error' }),
+      userMessage('p2', 'retry the previous request', { kind: 'retry', trigger: 'provider_error' }),
+      turnEnded(1, 'completed'),
+      userMessage('g1', 'Continue working toward the active goal', { kind: 'system_trigger', name: 'goal_continuation' }),
+      userMessage(undefined, 'Report back to the parent agent', { kind: 'system_trigger', name: 'subagent' }),
+    ]);
+
+    expect(state.turns.map(shape)).toEqual([['opener:check this diff'], ['opener:'], ['opener:'], ['opener:Report back to the parent agent']]);
+    expect(contextOf(state, 0)).toEqual([
+      [1, 'skill', 'review', 'full review skill instructions'],
+      [1, 'hook', 'UserPromptSubmit', 'and this'],
+    ]);
+    expect(state.modelContext[state.turns[0]!.turn_id]?.[0]?.item.path).toBe('/home/example/skills/review');
+    expect(contextOf(state, 1)).toEqual([[1, 'trigger', 'retry', 'retry the previous request']]);
+    expect(contextOf(state, 2)).toEqual([[1, 'trigger', 'goal_continuation', 'Continue working toward the active goal']]);
+    expect(contextOf(state, 3)).toEqual([]);
+  });
+
+  it('drops the model context of undone and cleared messages', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'first'),
+      stepBegin(0, 1, 's1'),
+      reminder('before the steer', 'plan_mode'),
+      userMessage('p2', 'steer now', { kind: 'user', inTurn: true }),
+      reminder('after the steer', 'plan_mode'),
+      turnEnded(0, 'completed'),
+      reminder('between turns', 'session_start'),
+    ]);
+    expect(state.pendingModelContext).toHaveLength(1);
+
+    undoConversationTurns(state, 1);
+
+    expect(shape(state.turns[0])).toEqual(['opener:first']);
+    expect(contextOf(state, 0)).toEqual([[1, 'reminder', 'plan_mode', 'before the steer']]);
+    expect(state.pendingModelContext).toEqual([]);
+
+    applyConversationRecord(state, reminder('again', 'plan_mode'));
+    applyConversationRecord(state, record('context.clear', {}));
+    expect(state.modelContext).toEqual({});
+    expect(state.pendingModelContext).toEqual([]);
+  });
+
+  it('keeps the latest system prompt and tool definitions apart from the turns', () => {
+    const state = fold([
+      record('profile.bind', { systemPrompt: 'You are helpful.', thinkingEffort: 'off', disallowedTools: [] }),
+      record('llm.tools_snapshot', { hash: 'tools-1', tools }),
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      record('config.update', { modelAlias: 'other' }),
+    ]);
+    const unchanged = state.modelContextSnapshot;
+    applyConversationRecord(state, record('config.update', { systemPrompt: 'You are helpful.' }));
+    expect(state.modelContextSnapshot).toBe(unchanged);
+    applyConversationRecord(state, record('config.update', { systemPrompt: 'You are terse.' }));
+    applyConversationRecord(state, record('context.clear', {}));
+
+    expect(state.modelContextSnapshot).toEqual({ system_prompt: 'You are terse.', tools });
+    expect(state.turns).toEqual([]);
+  });
+
+  it('sends the hidden model context and the latest snapshot to debug subscribers only', async () => {
+    const h = feedHarness([
+      new ProfileBind({ agentId: 'main', systemPrompt: 'You are helpful.', thinkingEffort: 'off', disallowedTools: [] }).serialize(),
+    ]);
+    const debug: FeedEvent[] = [];
+    h.feed.subscribeWithModelContext((event) => debug.push(event));
+    await h.dispatcher.restore();
+    await h.feed.ready;
+    expect(h.feed.modelContextSnapshot()).toEqual({ system_prompt: 'You are helpful.' });
+
+    await h.dispatcher.dispatch(prompt(0, 'p1'));
+    await h.dispatcher.dispatch(userPrompt('p1', 'hello'));
+    await h.dispatcher.dispatch(injection('plan mode'));
+    await h.dispatcher.dispatch(new LlmToolsSnapshot({ agentId: 'main', hash: 'tools-1', tools }));
+    await h.dispatcher.dispatch(new ConfigUpdate({ agentId: 'main', modelAlias: 'other' }));
+    await flushed();
+
+    expect(frameSummary(h.events)).toEqual(['turn.started', 'item.ended:p1']);
+    expect(frameSummary(debug)).toEqual(['turn.started', 'item.ended:p1', 'item.ended:ctx_0', 'model_context.snapshot']);
+    expect(debug.at(-1)).toEqual({ type: 'model_context.snapshot', system_prompt: 'You are helpful.', tools });
+    expect((await h.feed.page(undefined, 20)).turns[0]?.items.map((item) => item.item_id)).toEqual(['p1']);
+    expect((await h.feed.page(undefined, 20, { debugContext: true })).turns[0]?.items).toEqual([
+      expect.objectContaining({ item_id: 'p1', type: 'user_message' }),
+      expect.objectContaining({ item_id: 'ctx_0', type: 'model_context', source: 'reminder', name: 'plan_mode', text: 'plan mode' }),
+    ]);
+    h.dispatcher.dispose();
+  });
+
+  it('takes back from debug subscribers the model context an undo removes', async () => {
+    const h = feedHarness([
+      turnPrompt(0, 'start'), userMessage('start', 'First question'),
+      stepBegin(0, 1, 'first'), contentPart(0, 1, 'first', { type: 'text', text: 'First reply' }),
+      stepEnd(0, 1, 'first', { finishReason: 'tool_use' }),
+      reminder('before the follow-up', 'plan_mode'),
+      userMessage('followup', 'Follow-up question', { kind: 'user', inTurn: true }),
+      reminder('after the follow-up', 'plan_mode'),
+      turnEnded(0, 'completed'),
+    ]);
+    const debug: FeedEvent[] = [];
+    h.feed.subscribeWithModelContext((event) => debug.push(event));
+    await h.dispatcher.restore();
+    await h.feed.ready;
+
+    await h.dispatcher.dispatch(new ContextUndo({ agentId: 'main', count: 1 }));
+    await flushed();
+
+    expect(removals(h.events)).toEqual(['item.removed:followup']);
+    expect(removals(debug)).toEqual(['item.removed:followup', 'item.removed:ctx_1']);
+    expect((await h.feed.page(undefined, 20, { debugContext: true })).turns[0]?.items.map((item) => item.item_id)).toEqual([
+      'start',
+      'first:0',
+      'ctx_0',
+    ]);
+    h.dispatcher.dispose();
   });
 });

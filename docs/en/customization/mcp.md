@@ -23,11 +23,7 @@ Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and 
 
 - **Partial overrides**: A project-level entry without connection fields such as `command`, `url`, or `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to reuse a same-named user-level server's connection settings and adjust it per project; for example, `{ "enabled": false }` disables that server for the current project. Adding credential fields such as `env` or `headers` to a partial entry is also rejected as invalid configuration.
 - **Connection sharing**: Disabled servers and lower-priority servers shadowed by a same-named higher-priority entry never start a process or connect. Sessions in the same project share underlying MCP connections, and a shared connection closes only after the last session using it exits.
-- **Editing `mcp.json` or installing a new plugin**: applies only to sessions created later.
-
-- **Editing `mcp.json` or installing a new plugin**: applies only to sessions created later.
-- **Deleting a server**: does not interrupt open sessions; its tools stay visible but calls fail with a removal notice, `/mcp` shows `removed`, and new sessions do not register it.
-- **Managing in `/plugins`**: disabling or removing a server makes calls in open sessions fail immediately; adding or enabling one connects it to open sessions right away.
+- **Runtime changes**: Changes made in `/mcp-config` or `/plugins`, installing a new plugin, or editing `mcp.json` directly while file watching is enabled apply to open sessions automatically. Added or enabled servers connect right away and are disclosed through tool-change reminders (models with dynamic tool loading can load them with `select_tools`). Disabled or deleted servers disconnect and unregister their tools (`/mcp` shows `disabled` or `removed`), and stale calls are blocked before reaching the server. The session's frozen top-level tool list stays unchanged; models without dynamic tool loading only receive a text reminder and still need a new session to call newly added tools directly. When file watching is disabled (`[watch] enabled = false` or `KIMI_CODE_WATCH=false`), external edits to `mcp.json` still require `/reload`.
 
 Example `mcp.json`:
 
@@ -95,10 +91,13 @@ Slow startups and temporary drops do not block conversation: initial discovery h
 | Initial discovery wait cap | `startup_wait_ms` / `KIMI_MCP_STARTUP_WAIT_MS` | `2000` ms; `0` skips waiting |
 | Connection timeout | `startup_timeout_ms` / `KIMI_MCP_STARTUP_TIMEOUT_MS` | `30000` ms |
 | Single tool-call timeout | `tool_timeout_ms` / `KIMI_MCP_TOOL_TIMEOUT_MS` | Per-server `toolTimeoutMs` |
+| stdio single-message size limit | `max_stdio_message_bytes` / `KIMI_MCP_MAX_STDIO_MESSAGE_BYTES` | `33554432` bytes (32 MiB) |
 | First reconnect delay | `reconnect_initial_delay_ms` / `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` | `5000` ms |
 | Maximum reconnect delay | `reconnect_max_delay_ms` / `KIMI_MCP_RECONNECT_MAX_DELAY_MS` | `300000` ms |
 
 Timeout precedence is: server field > environment variable > `config.toml` > built-in default. See [Configuration files](../configuration/config-files.md#mcp).
+
+**stdio message size limit**: Each newline-delimited message a stdio server writes to stdout (the channel it uses to send responses back) is capped at 32 MiB to keep host memory bounded. A larger message or an unterminated stream reports an error, closes the connection, and stops the server; if this happens during startup, the server is marked `failed` without retrying. If a server legitimately returns larger results, raise `max_stdio_message_bytes` and reconnect the server, or have the server return resource links or paginated results instead.
 
 **Startup waiting**: When the wait cap is reached, the session freezes its tool baseline with the tools already available and starts the conversation. Servers still starting keep connecting in the background up to their `startupTimeoutMs` before timing out. Once a slow server connects, its tools are announced in a reminder: models with dynamic tool loading can load and call them in subsequent steps, while models without dynamic tool loading do not receive them in the top-level tool list for the current session. Increase `[mcp] startup_wait_ms` if those models need a slow server's tools from the first request.
 

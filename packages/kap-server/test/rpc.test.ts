@@ -247,7 +247,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
     await createMainAgent(sessionId);
     const summary = await server!.core.accessor.get(ISessionIndex).get(sessionId);
     expect(summary).toBeDefined();
-    const workspaceId = summary!.workspaceId;
+    const workspaceId = summary!.projectId;
 
     const workspace = await call<ProjectInstanceSnapshot>(
       'GET',
@@ -341,7 +341,7 @@ describe('server-v2 /api/v1/debug RPC', () => {
     const { body } = await call<number>(
       'POST',
       rpc('core', ISessionIndex, 'count'),
-      [{ workspaceIds: [created.body.data.id] }],
+      [{ projectIds: [created.body.data.id] }],
     );
     expect(body.code).toBe(0);
     expect(body.data).toBeGreaterThanOrEqual(1);
