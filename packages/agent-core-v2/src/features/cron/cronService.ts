@@ -37,8 +37,6 @@ import { TurnEnded, TurnPrompt } from '#/agent/loop/turnOps';
 import type { WireRecord } from '#/wire/record';
 import { IWireService } from '#/wire/wire';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
-import { IFlagService } from '#/app/flag/flag';
-import { WORKSPACE_TASK_CENTER_FLAG } from './flag';
 
 import { CronExecutionObserver, cronTurnOutcome, type CronTurnOutcome, journalToolEvidence } from './cronExecutionObserver';
 import { CronAdd, CronCursor, CronDelete, CronFired, type CronModelState } from './cronOps';
@@ -100,8 +98,6 @@ type CronActorSnapshot = Snapshot<unknown> & { readonly context: CronActorContex
 interface CronEffectState {
   clocks: ClockSources;
   readonly parsedCache: Map<string, ParsedCronExpression>;
-  readonly lastSeenAt: Map<string, number>;
-  readonly inFlight: Set<string>;
 }
 
 function configOf(runtime: AgentActorContext<CronModelState>): IConfigService {
@@ -177,49 +173,12 @@ function removeTasks(
   return removed;
 }
 
-function deliverFire(
-  runtime: AgentActorContext<CronModelState>,
-  task: CronTask,
-  context: { readonly coalescedCount: number; readonly firedAt: number },
-): Promise<boolean> {
-  const origin: CronJobOrigin = {
-    kind: 'cron_job',
-    jobId: task.id,
-    cron: task.cron,
-    recurring: task.recurring !== false,
-    coalescedCount: context.coalescedCount,
-    stale: isStaleAt(runtime, task, context.firedAt),
-  };
-  const buffered = runtime.get(IAgentLoopService).snapshot().state === 'running';
-  try {
-    runtime.get(IAgentLoopService).notify({
-      message: {
-        role: 'user',
-        content: [{ type: 'text', text: renderCronFireXml(origin, task.prompt) }],
-        origin,
-      },
-    });
-  } catch (error) {
-    debugLog(runtime, `steer threw for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
-    return Promise.resolve(false);
-  }
-  void runtime.dispatch(new CronFired({ origin, prompt: task.prompt }));
-  telemetryOf(runtime).track2(CRON_FIRED, {
-    recurring: task.recurring !== false,
-    coalesced_count: context.coalescedCount,
-    stale: origin.stale,
-    buffered,
-  });
-  return Promise.resolve(true);
-}
-
 async function processDue(
   runtime: AgentActorContext<CronModelState>,
   state: CronEffectState,
   task: CronTask,
   now: number,
 ): Promise<void> {
-  if (state.inFlight.has(task.id)) return;
   let parsed: ParsedCronExpression;
   try {
     parsed = parsedCron(state, task.cron);
@@ -228,7 +187,7 @@ async function processDue(
     return;
   }
   const cursor = task.lastFiredAt !== undefined && task.lastFiredAt <= now ? task.lastFiredAt : task.createdAt;
-  const baseFromMs = Math.max(task.createdAt, cursor, state.lastSeenAt.get(task.id) ?? task.createdAt);
+  const baseFromMs = Math.max(task.createdAt, cursor);
   const nextFireAt = computeJitteredNext(task, parsed, baseFromMs, cronConfigOf(runtime).noJitter);
   if (nextFireAt === null || now < nextFireAt) return;
   const ideal = computeNextCronRun(parsed, baseFromMs);
@@ -244,40 +203,12 @@ async function processDue(
   if ([...ledger.executions.values()].some((entry) => entry.taskId === task.id &&
     (entry.state === 'needs_review' || (entry.trigger === 'scheduled' &&
       (entry.finishedAt === undefined || entry.occurrenceEnd >= scheduledAt))))) return;
-  if (runtime.get(IFlagService).enabled(WORKSPACE_TASK_CENTER_FLAG)) {
-    await runtime.dispatch(new CronExecutionQueued({
-      executionId: ulid(), promptId: ulid(), requestedAt: now, taskId: task.id,
-      trigger: 'scheduled', idempotencyKey: String(scheduledAt), scheduledAt,
-      occurrenceEnd: lastDueMs ?? scheduledAt, coalescedCount,
-    }));
-    await runtime.get(IEventDispatcher).flush();
-    return;
-  }
-  state.inFlight.add(task.id);
-  const firedAt = state.clocks.wallNow();
-  let delivered = false;
-  try {
-    delivered = await deliverFire(runtime, task, { coalescedCount, firedAt });
-  } catch (error) {
-    debugLog(runtime, `deliverDue threw for task ${task.id}: ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    state.inFlight.delete(task.id);
-  }
-  if (!delivered) return;
-  if (task.recurring === false || isStaleAt(runtime, task, firedAt)) {
-    const removed = removeTasks(runtime, [task.id], task.recurring === false ? 'one_shot_fired' : 'expired');
-    state.lastSeenAt.delete(task.id);
-    if (task.recurring !== false && removed.length > 0) {
-      const properties: CronDeletedEvent = { task_id: task.id, agent_id: undefined };
-      telemetryOf(runtime).track2(CRON_DELETED, properties);
-    }
-    return;
-  }
-  const advancedTo = lastDueMs ?? now;
-  state.lastSeenAt.set(task.id, advancedTo);
-  if (runtime.getState().tasks.has(task.id)) {
-    void runtime.dispatch(new CronCursor({ id: task.id, lastFiredAt: advancedTo }));
-  }
+  await runtime.dispatch(new CronExecutionQueued({
+    executionId: ulid(), promptId: ulid(), requestedAt: now, taskId: task.id,
+    trigger: 'scheduled', idempotencyKey: String(scheduledAt), scheduledAt,
+    occurrenceEnd: lastDueMs ?? scheduledAt, coalescedCount,
+  }));
+  await runtime.get(IEventDispatcher).flush();
 }
 
 async function commitScheduledOccurrence(runtime: AgentActorContext<CronModelState>, execution: CronExecution, handedOffAt: number): Promise<void> {
@@ -286,6 +217,10 @@ async function commitScheduledOccurrence(runtime: AgentActorContext<CronModelSta
   if (!task || (task.lastFiredAt !== undefined && task.lastFiredAt >= execution.occurrenceEnd)) return;
   if (task.recurring === false || isStaleAt(runtime, task, handedOffAt)) {
     await runtime.dispatch(new CronDelete({ ids: [task.id], endedAt: handedOffAt, reason: task.recurring === false ? 'one_shot_fired' : 'expired' }));
+    if (task.recurring !== false) {
+      const properties: CronDeletedEvent = { task_id: task.id, agent_id: undefined };
+      telemetryOf(runtime).track2(CRON_DELETED, properties);
+    }
   } else {
     await runtime.dispatch(new CronCursor({ id: task.id, lastFiredAt: execution.occurrenceEnd }));
   }
@@ -384,11 +319,7 @@ async function tickCron(
   if (tasks.size === 0 && ![...ledger.executions.values()].some((entry) => entry.state === 'queued')) return;
   if (runtime.get(IAgentLoopService).snapshot().state === 'running') return;
   const now = state.clocks.wallNow();
-  if (runtime.get(IFlagService).enabled(WORKSPACE_TASK_CENTER_FLAG)) {
-    for (const task of runtime.getState().tasks.values()) await processDue(runtime, state, task, now);
-  } else {
-    await Promise.all([...runtime.getState().tasks.values()].map((task) => processDue(runtime, state, task, now)));
-  }
+  for (const task of runtime.getState().tasks.values()) await processDue(runtime, state, task, now);
   if ([...runtime.getState().ledger.executions.values()].some((entry) => entry.state === 'queued')) {
     runtime.send({ type: 'cron.tick', command: () => handOffNext(runtime, observer) });
   }
@@ -529,8 +460,6 @@ const cronEffects = fromCallback(({
   const state: CronEffectState = {
     clocks: SYSTEM_CLOCKS,
     parsedCache: new Map(),
-    lastSeenAt: new Map(),
-    inFlight: new Set(),
   };
   const observer = new CronExecutionObserver(input.runtime, () => clocksOf(input.runtime).wallNow());
   let disposed = false;
@@ -618,8 +547,6 @@ const cronEffects = fromCallback(({
     resultTimer.dispose();
     observer.dispose();
     if (signalHandler !== undefined) process.off('SIGUSR1', signalHandler);
-    state.inFlight.clear();
-    state.lastSeenAt.clear();
     state.parsedCache.clear();
   };
 });
@@ -680,7 +607,7 @@ const cronActorLogic = setup({
 });
 
 export class CronCommandError extends Error {
-  constructor(readonly reason: 'capability_disabled' | 'scheduling_disabled' | 'plan_ended' | 'execution_unresolved', message: string) {
+  constructor(readonly reason: 'scheduling_disabled' | 'plan_ended' | 'execution_unresolved', message: string) {
     super(message);
   }
 }
@@ -777,7 +704,6 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
             resolve(previous);
             return;
           }
-          if (!this.actor.get(IFlagService).enabled(WORKSPACE_TASK_CENTER_FLAG)) throw new CronCommandError('capability_disabled', 'Workspace task center is disabled');
           if (this.isDisabled()) throw new CronCommandError('scheduling_disabled', 'Cron scheduling is disabled');
           if (!this.getTask(taskId)) throw new CronCommandError('plan_ended', 'Cron schedule is no longer active');
           if (!input.idempotencyKey.trim()) throw new Error('An idempotency key is required');

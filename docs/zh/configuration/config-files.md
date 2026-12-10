@@ -514,7 +514,7 @@ require_trust = false
 - `[experimental.cli]` — 由 CLI 终端（`kimi`）、`kimi web` 和 `kimi rc` 共享。
 - `[experimental.desktop]` — 由 Kimi Code 桌面端及其开启的 Remote Control 网页端共享。
 
-要启用 [任务中心](../guides/web.md#task-center)，请在对应宿主档案中设置 `workspace_task_center = true`，然后重启工作区所属宿主。此功能处于 Experimental 阶段，即使设置了 `beta = true`，仍需单独开启。
+[任务中心](../guides/web.md#task-center) 默认可用，原 `workspace_task_center` 配置和 `KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER` 环境变量不再控制此功能，可以删除。
 
 在任一子表中，`beta = true` 会启用该档案下的全部 `Beta` 阶段功能，且不会覆盖子功能的单项配置；`Experimental`（实验性）阶段功能需逐项单独开启。
 

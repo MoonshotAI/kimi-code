@@ -434,7 +434,6 @@ for (const { scenario, args, expected, plan, reject } of [
 }
 
 test.for(['empty', 'success'] as const)('tracks a manual refresh through approval to the exact %s run', async (outcome, { agent, model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const workspaceId = agent.get(ISessionContext).workspaceId;
   const market = agent.get(IMarketCardService);
   const saved = await market.create(workspaceId, {
@@ -494,7 +493,6 @@ test.for(['empty', 'success'] as const)('tracks a manual refresh through approva
       appServices((reg) => reg.defineInstance(IMarketCardService, market)),
     );
     try {
-      vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '0');
       await restored.restorePersisted();
       const recovered = restored.get(IAgentCronService).getExecutionState().executions.get(run.executionId);
       expect(recovered?.state).toBe(current()?.state);
@@ -509,7 +507,6 @@ test.for(['empty', 'success'] as const)('tracks a manual refresh through approva
 });
 
 test('records a rejected scheduled approval without trusting the subsequent model answer', async ({ agent, model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   await agent.rpc.setPermission({ mode: 'manual' });
   const cron = agent.get(IAgentCronService);
   const task = cron.addTask({ cron: '0 0 * * *', prompt: 'Save the market card.' });
@@ -542,7 +539,6 @@ test('records a rejected scheduled approval without trusting the subsequent mode
 });
 
 test('keeps two same-price refreshes bound to their actual manual and scheduled executions', async ({ agent, model, home }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const clock = join(home.home, 'cron-clock');
   const start = Date.UTC(2030, 0, 1, 0, 0, 15);
   await writeFile(clock, String(start));
@@ -591,7 +587,6 @@ test('keeps two same-price refreshes bound to their actual manual and scheduled 
 });
 
 test.for(['permission', 'quota'] as const)('retains the previous market quote and CSV when a refresh task fails for %s', async (failure, { agent, model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const workspaceId = agent.get(ISessionContext).workspaceId;
   const market = agent.get(IMarketCardService);
   const saved = await createPersistedCard(market, workspaceId, {

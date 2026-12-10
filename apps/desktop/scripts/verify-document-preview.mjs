@@ -34,14 +34,15 @@ const current = shallowRef(null);
 const names = ${JSON.stringify(names)};
 const i18n = createKimiI18n({ locale: 'zh' });
 document.documentElement.dataset.colorScheme = 'light';
-async function load(name) {
+async function load(name, path = name, mime) {
   const response = await fetch(new URL('./fixtures/' + name, location.href));
   if (!response.ok) throw new Error('Fixture request failed: ' + response.status);
-  current.value = { path: name, blob: await response.blob() };
+  current.value = { path, mime, blob: await response.blob() };
 }
 const app = createApp({ render: () => h('main', { class: 'file-preview', style: 'height:95vh;display:flex;flex-direction:column' }, [
   h('nav', { class: 'preview-host-probe' }, names.map(name => h('button', { onClick: () => load(name) }, name))),
   h('nav', [
+    h('button', { onClick: () => load('records.csv', 'f_csv_result', 'text/csv') }, 'Stored CSV result'),
     ...['zh', 'en'].map(locale => h('button', { onClick: () => { i18n.global.locale.value = locale; } }, locale)),
     ...['light', 'dark'].map(theme => h('button', { onClick: () => { document.documentElement.dataset.colorScheme = theme; } }, theme)),
     h('button', { onClick: () => selectContentsOf(document.querySelector('[data-panel-content]')) }, 'Select content'),
@@ -170,6 +171,13 @@ async function verifyFormats(page, label) {
   assert(!/大表格窗口化渲染|上 200 行|下 200 行|左 80 列|右 80 列/.test(csvSelection), 'Select all must exclude sheet navigation controls');
   await writeFile(resolve(output, `${label}-csv-selection.txt`), csvSelection);
   await page.screenshot({ path: resolve(output, `${label}-csv-first.png`) });
+  const originalCsv = await body.elementHandle();
+  assert(originalCsv);
+  await page.getByRole('button', { name: 'Stored CSV result', exact: true }).click();
+  await page.waitForFunction(element => !element.isConnected, originalCsv);
+  await expect(multiline).toHaveCount(1);
+  assert.equal(await multiline.textContent(), '第一行,含逗号\n第二行含"引号"');
+  await page.screenshot({ path: resolve(output, `${label}-csv-stored.png`) });
   const next = body.getByRole('button', { name: '下 200 行', exact: true });
   let windows = 0;
   let crossed2000 = false;

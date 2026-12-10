@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { call, say } from '@moonshot-ai/testkit/model';
+import { call, held, say } from '@moonshot-ai/testkit/model';
 import { describe, expect, it as base } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -54,9 +54,11 @@ describe('cron-fired steer turn context', () => {
     const jobId = textOf(toolMessages[0]!).match(/^id: (\S+)$/m)?.[1];
     expect(jobId).toBeDefined();
 
-    model.script(say('cron turn done'));
+    model.script(held('scheduled', say('cron turn done')));
     writeFileSync(clockFile, String(Date.now() + 120_000));
     await ctx.get(IAgentCronService).tick();
+    await model.hold('scheduled').reached();
+    model.hold('scheduled').release();
     await ctx.get(IAgentLoopService).settled();
 
     expect(model.requests()).toHaveLength(3);

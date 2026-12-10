@@ -138,7 +138,7 @@ export async function journalToolEvidence(records: readonly WireRecord[], turnId
     if (record.type === TaskStarted.type) {
       const task = TaskStarted.schema.safeParse(record).data?.info;
       const callId = task?.kind === 'question' ? task.toolCallId : task?.parentToolCallId;
-      if (callId && task && calls.has(callId)) resultRefs.push({ kind: 'background', taskId: task.taskId });
+      if (callId && task && task.detached !== false && calls.has(callId)) resultRefs.push({ kind: 'background', taskId: task.taskId });
     }
     if (record.type !== ContextAppendLoopEvent.type) continue;
     const event = ContextAppendLoopEvent.schema.safeParse(record).data?.event;
@@ -337,7 +337,7 @@ export class CronExecutionObserver {
         const task = this.runtime.get(IAgentTaskService).getTask(ref.taskId);
         if (!task || task.status === 'lost') terminal = { state: 'needs_review' };
         else if (task.status === 'running') pending = true;
-        else if (!task.terminalNotificationSuppressed && !this.handledNotices.get(execution.executionId)?.has(taskNotificationId(task.taskId, task.status))) pending = true;
+        else if (task.detached !== false && !task.terminalNotificationSuppressed && !this.handledNotices.get(execution.executionId)?.has(taskNotificationId(task.taskId, task.status))) pending = true;
         else if (task.status === 'killed') terminal = { state: 'interrupted' };
         else if (task.status !== 'completed') terminal = { state: 'failed', failureKind: 'other' };
       } else {

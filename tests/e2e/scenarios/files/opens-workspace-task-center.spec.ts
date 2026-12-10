@@ -3,7 +3,6 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario('finds a scheduled task in its workspace and continues the original conversation', {
   onlyOn: ['desktop', 'web'], reason: 'These surfaces have a workspace task center in the sidebar.',
-  config: { extra: { experimental: { cli: { workspace_task_center: true }, desktop: { workspace_task_center: true } } } },
 }, async ({ product, model, workspace }) => {
   const source = 'Schedule a project reminder.';
   const instruction = 'Summarize the project notes.';

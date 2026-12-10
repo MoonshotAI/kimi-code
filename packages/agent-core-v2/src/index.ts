@@ -457,7 +457,6 @@ import '#/features/cron/cronReadModelService';
 export * from '#/features/cron/cronExecution';
 export * from '#/features/cron/cronExecutionFold';
 export * from '#/features/cron/cronExecutionOps';
-export * from '#/features/cron/flag';
 export * from '#/features/cron/configSection';
 export * from '#/features/cron/cronService';
 export * from '#/features/cron/cronOps';

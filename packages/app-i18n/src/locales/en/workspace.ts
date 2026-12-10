@@ -16,7 +16,6 @@ export default {
     empty: 'No scheduled tasks',
     invalid: 'Invalid task link',
     missing: 'Workspace unavailable',
-    disabled: 'Task Center is disabled',
     unsupported: 'This host does not support Task Center',
     offline: 'Host disconnected',
     cache: 'Last updated {time}',

@@ -17,14 +17,16 @@ import { shapeTool } from '../../harness/toolResultShapes';
 import { IWireService } from '#/wire/wire';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IEventBus } from '#/app/event/eventBus';
-import { CronExecutionFinished, CronExecutionHandingOff } from '#/features/cron/cronExecutionOps';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { CronExecutionFinished, CronExecutionHandingOff, CronExecutionObserved } from '#/features/cron/cronExecutionOps';
 import { IAgentCronService } from '#/features/cron/cronService';
-import { sessionService, createCommandRunner, execEnvServices, createTestAgent, InMemoryWireRecordPersistence, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
+import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
+import { SwarmMemberTasks } from '#/features/swarm/session/swarmMemberTask';
+import { sessionService, createCommandRunner, execEnvServices, createTestAgent, InMemoryWireRecordPersistence, swarmServices, testkitAgentFixtures, type TestAgentContext, type TestkitAgentFixtures } from '../../harness';
 
 const test = base.extend<TestkitAgentFixtures & { clockFile: string }>({
   ...testkitAgentFixtures(),
   clockFile: async ({ agent }, use) => {
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
     const home = await createTestHome('cron-task-center');
     const file = join(home.workspace, 'clock');
     try {
@@ -284,11 +286,11 @@ test('releases the handoff position after a transient persistence failure', asyn
   }
 });
 
-test.for(['scheduled', 'manual'] as const)('drains a retained %s execution and resumes legacy periods with the flag off', async (trigger, { model, agent }) => {
+test.for(['scheduled', 'manual'] as const)('drains a retained %s execution and journals later periods despite the retired flag being off', async (trigger, { model, agent }) => {
   vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '0');
   const start = 1_800_000_000_000;
   const due = start + 60_000;
-  const home = await createTestHome('cron-rollback');
+  const home = await createTestHome('cron-retired-flag');
   const file = join(home.workspace, 'clock');
   await agent.restorePersisted();
   const persistence = new InMemoryWireRecordPersistence([
@@ -305,18 +307,20 @@ test.for(['scheduled', 'manual'] as const)('drains a retained %s execution and r
     const cron = ctx.get(IAgentCronService);
     const done = deferred();
     ctx.dispatcher.onDidDispatch(CronExecutionFinished, () => done.resolve());
-    model.script(say('retained done'), held('legacy', say('legacy done')));
+    model.script(say('retained done'), held('next', say('next done')));
     await ctx.restorePersisted();
     await done.promise;
     expect(cron.getExecutionState().executions.get('retained')).toMatchObject({ state: 'finished', promptId: 'retained-prompt' });
     const next = trigger === 'scheduled' ? due + 60_000 : due;
     writeFileSync(file, String(next));
     await cron.tick();
-    await model.hold('legacy').reached();
+    await model.hold('next').reached();
     expect(cron.getTask('task')?.lastFiredAt).toBe(next);
-    expect(cron.getExecutionState().executions.size).toBe(1);
+    expect([...cron.getExecutionState().executions.values()]).toMatchObject([
+      { executionId: 'retained', state: 'finished' }, { trigger: 'scheduled', state: 'running' },
+    ]);
     expect(model.requests()).toHaveLength(2);
-    model.hold('legacy').release();
+    model.hold('next').release();
     await ctx.get(IAgentLoopService).settled();
   } finally {
     await ctx.dispose();
@@ -465,8 +469,82 @@ function heldProcessRunner(exit: { promise: Promise<number> }) {
   return runner;
 }
 
+test.for([false, true])('recovers a completed synchronous swarm and accepts later manual and scheduled runs (prior misclassification=%s)', async (misclassified, { model }) => {
+  const home = await createTestHome('cron-swarm-recovery');
+  const clock = join(home.workspace, 'clock');
+  writeFileSync(clock, '1800000000000');
+  const cronConfig = { clock: 'file:' + clock, manualTick: true, noJitter: true };
+  const agent: TestAgentContext = createTestAgent({ model }, swarmServices(async ({ callerAgentId, tasks }) => {
+    const members = new SwarmMemberTasks(agent.dispatcher, callerAgentId, tasks);
+    return tasks.map((task, index) => {
+      const agentId = `member-${index + 1}`;
+      members.started(task, { agentId, profileName: task.profileName, completion: Promise.resolve({ result: 'Reviewed.' }) });
+      const result = { task, agentId, status: 'completed' as const, result: 'Reviewed.' };
+      members.settled(result);
+      return result;
+    });
+  }));
+  try {
+    agent.configure({});
+    agent.kimiConfig = { ...agent.kimiConfig, cron: cronConfig };
+    await agent.restorePersisted();
+    await agent.rpc.setPermission({ mode: 'yolo' });
+    agent.get(IAgentSwarmService).enter('manual');
+    model.script(call('AgentSwarm', {
+      description: 'Review files', prompt_template: 'Review {{item}}', items: ['src/a.ts', 'src/b.ts'], subagent_type: 'explore',
+    }, { id: 'review-files' }), say('All members completed.'));
+    const cron = agent.get(IAgentCronService);
+    const task = cron.addTask({ cron: '* * * * *', prompt: 'Review the project files.', recurring: true });
+    const run = await cron.requestRun(task.id, { idempotencyKey: 'swarm' });
+    await vi.waitFor(() => expect(cron.getExecutionState().executions.get(run.executionId)?.state).toBe('finished'));
+    const journal = agent.get(IWireService).readRestoreChains().journal;
+    const cut = journal.findIndex((entry) => entry.type === CronExecutionFinished.type && entry['executionId'] === run.executionId);
+    expect(cut).toBeGreaterThan(0);
+    const persisted = journal.slice(0, cut);
+    expect(persisted).toContainEqual(expect.objectContaining({ type: 'turn.ended', reason: 'completed' }));
+    expect(persisted.filter((entry) => entry.type === 'task.started').map((entry) => entry['info'])).toEqual([
+      expect.objectContaining({ taskId: 'member-1', detached: false, parentToolCallId: 'review-files' }),
+      expect.objectContaining({ taskId: 'member-2', detached: false, parentToolCallId: 'review-files' }),
+    ]);
+    expect(persisted.filter((entry) => entry.type === 'task.terminated').map((entry) => entry['info'])).toEqual([
+      expect.objectContaining({ taskId: 'member-1', status: 'completed', detached: false }),
+      expect.objectContaining({ taskId: 'member-2', status: 'completed', detached: false }),
+    ]);
+    const inherited = misclassified ? [
+      { kind: 'background' as const, taskId: 'member-1' }, { kind: 'background' as const, taskId: 'member-2' },
+    ] : [];
+    if (misclassified) persisted.push({
+      type: CronExecutionObserved.type, agentId: 'main', executionId: run.executionId,
+      state: 'waiting_result', resultRefs: inherited,
+    });
+    const restored = createTestAgent({ model, persistence: new InMemoryWireRecordPersistence(persisted) });
+    try {
+      restored.kimiConfig = { ...restored.kimiConfig, cron: cronConfig };
+      await restored.restorePersisted();
+      const recovered = restored.get(IAgentCronService);
+      expect(recovered.getExecutionState().executions.get(run.executionId)).toMatchObject({
+        state: 'finished', resultRefs: [...cron.getExecutionState().executions.get(run.executionId)!.resultRefs, ...inherited],
+      });
+      model.script(say('Manual review completed.'), say('Scheduled review completed.'));
+      const manual = await recovered.requestRun(task.id, { idempotencyKey: 'next-manual' });
+      await vi.waitFor(() => expect(recovered.getExecutionState().executions.get(manual.executionId)?.state).toBe('finished'));
+      writeFileSync(clock, '1800000060000');
+      await recovered.tick();
+      await vi.waitFor(() => expect([...recovered.getExecutionState().executions.values()]).toMatchObject([
+        { executionId: run.executionId, state: 'finished' },
+        { executionId: manual.executionId, state: 'finished' },
+        { trigger: 'scheduled', state: 'finished' },
+      ]));
+    } finally {
+      await restored.dispose();
+    }
+  } finally {
+    await agent.dispose();
+    await home.remove();
+  }
+});
+
 test.for(['notify', 'suppress'] as const)('tracks the result notice of a detached process and leaves the idle session available (%s)', async (delivery, { model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const exit = deferred<number>();
   const releaseNotice = deferred();
   const runner = heldProcessRunner(exit);
@@ -550,7 +628,6 @@ test.for(['notify', 'suppress'] as const)('tracks the result notice of a detache
 });
 
 test('records only current-session media from the scheduled tool output live and after replay', async ({ agent, model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const store = agent.get(ISessionMediaStore);
   const published = await mcpResultToExecutableOutput({ isError: false, content: [{ type: 'image', mimeType: 'image/png', data: ONE_PIXEL_PNG_BASE64 }] }, 'mcp__example__image', { attachmentStore: store });
   if (!Array.isArray(published.output)) throw new Error('Expected MCP image output');
@@ -601,7 +678,6 @@ test('records only current-session media from the scheduled tool output live and
 });
 
 test.for(['approved', 'rejected'] as const)('recovers the %s decision on the background notification turn', async (decision, { model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const exit = deferred<number>();
   const agent = createTestAgent({ model }, execEnvServices({ processRunner: heldProcessRunner(exit) }));
   try {
@@ -655,7 +731,6 @@ test.for(['approved', 'rejected'] as const)('recovers the %s decision on the bac
 });
 
 test.for(['answered', 'rejected'])('isolates a damaged attachment from verified evidence and other executions during replay (%s)', async (decision, { agent, model }) => {
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   const store = agent.get(ISessionMediaStore);
   const published = await mcpResultToExecutableOutput({ isError: false, content: [
     { type: 'image', mimeType: 'image/png', data: solidPng(2, 1).toString('base64') },
@@ -721,6 +796,7 @@ test.for(['answered', 'rejected'])('isolates a damaged attachment from verified 
 });
 
 test('only the final scheduled handoff asks to renew a monthly task', async ({ agent, model, clockFile }) => {
+  const telemetry = vi.spyOn(agent.get(ITelemetryService), 'track2');
   model.script(call('CronCreate', { cron: '0 9 1 * *', prompt: 'monthly report', recurring: true }),
     say('scheduled'), say('extra report'), say('final report'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'schedule a monthly report' }] });
@@ -741,6 +817,9 @@ test('only the final scheduled handoff asks to renew a monthly task', async ({ a
   expect(cron.getTask(task!.id)).toBeUndefined();
   expect(model.requests()[3]?.texts('user').at(-1)).toContain('stale="true"');
   expect(model.requests()[2]?.texts('user').at(-1)).not.toContain('stale="true"');
+  expect(telemetry.mock.calls.filter(([event]) => event === 'cron_deleted')).toEqual([
+    ['cron_deleted', { task_id: task!.id, agent_id: undefined }],
+  ]);
 });
 
 test.for(['manual', 'scheduled'] as const)('restores the renewal signal only for a final scheduled queued handoff (%s)', async (trigger, { agent, model, clockFile }) => {

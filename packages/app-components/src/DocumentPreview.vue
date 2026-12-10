@@ -140,10 +140,11 @@ watch(
           };
         },
       }];
+      const fileName = basename(path);
       viewer = createViewer({
         container: surface,
         file: source,
-        fileName: basename(path),
+        fileName: previewKind === 'csv' && !fileName.toLowerCase().endsWith('.csv') ? `${fileName}.csv` : fileName,
         mimeType: mime,
         width: '100%',
         height: '100%',

@@ -2,4 +2,4 @@
 "kimi-code-app": minor
 ---
 
-Enable Workspace Task Center in experimental settings and restart to view scheduled tasks, run an extra execution, or cancel future runs from the workspace sidebar.
+Open Task Center from the workspace sidebar to view scheduled tasks, run an extra execution, or cancel future runs; the experimental switch no longer hides it.

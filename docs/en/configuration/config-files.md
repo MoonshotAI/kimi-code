@@ -515,7 +515,7 @@ Changes take effect on `/reload`; a running TUI does not show a startup trust pr
 - `[experimental.cli]` — shared by the CLI TUI (`kimi`), `kimi web`, and `kimi rc`.
 - `[experimental.desktop]` — shared by the Kimi Code desktop app and its Remote Control web session.
 
-To enable [Task Center](../guides/web.md#task-center), set `workspace_task_center = true` in the applicable profile and restart the owning host. This Experimental feature requires its individual setting even when `beta = true`.
+[Task Center](../guides/web.md#task-center) is available by default. The former `workspace_task_center` setting and `KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER` environment variable no longer control this feature and can be removed.
 
 Within either sub-table, `beta = true` enables all `Beta`-stage features for that profile without overwriting individual boolean entries; `Experimental`-stage features must be enabled individually.
 

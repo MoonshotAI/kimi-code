@@ -1,9 +1,8 @@
 import {
   CronCommandError, CronHistoryIncompleteError, CronInvalidCursorError, IAgentCronService, IAgentLifecycleService,
-  ICronReadModel, IProjectAliases, ISessionContext, ISessionManager, MAIN_AGENT_ID, WORKSPACE_TASK_CENTER_FLAG,
+  ICronReadModel, IProjectAliases, ISessionContext, ISessionManager, MAIN_AGENT_ID,
   isVisibleToClient, visibilityClientKind, type CronReadPage, type CronTaskRef, type Scope, type VisibilityClientKind,
 } from '@moonshot-ai/agent-core-v2';
-import { IFlagService } from '@moonshot-ai/agent-core-v2/app/flag/flag';
 import { z } from 'zod';
 import { errEnvelope, okEnvelope } from '../envelope';
 import { callerClientKind } from '../lib/requestClientKind';
@@ -23,8 +22,7 @@ class TaskResourceError extends Error {
 function errorResponse(error: unknown, id: string) {
   if (error instanceof TaskResourceError) return errEnvelope(error.code, error.message, id, error.reason && { reason: error.reason });
   if (error instanceof CronCommandError) {
-    const code = error.reason === 'capability_disabled' ? ErrorCode.CAPABILITY_NOT_FOUND : ErrorCode.SCHEDULED_TASK_CONFLICT;
-    return errEnvelope(code, error.message, id, { reason: error.reason });
+    return errEnvelope(ErrorCode.SCHEDULED_TASK_CONFLICT, error.message, id, { reason: error.reason });
   }
   if (error instanceof CronInvalidCursorError) return errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, id);
   if (error instanceof CronHistoryIncompleteError) return errEnvelope(ErrorCode.INTERNAL_ERROR, error.message, id);
@@ -145,11 +143,6 @@ export function registerWorkspaceTaskRoutes(app: GetRouteHost & PostRouteHost, c
     }),
   ];
   registerRouteGroup(app, routes, {
-    beforeHandle: () => {
-      if (!core.accessor.get(IFlagService).enabled(WORKSPACE_TASK_CENTER_FLAG)) {
-        throw new TaskResourceError(ErrorCode.CAPABILITY_NOT_FOUND, 'Workspace task center is disabled');
-      }
-    },
     errorResponse,
   });
 }

@@ -47,7 +47,7 @@
   "advertised": {
     "kap": {
       "websocket": true, "file_upload": true, "feedback": true, "fs_query": true, "mcp": true, "tasks": true,
-      "interactions_list": true, "session_wait": true, "agent_close": true, "session_continue": true, "market_cards": true, "workspace_task_center": false
+      "interactions_list": true, "session_wait": true, "agent_close": true, "session_continue": true, "market_cards": true, "workspace_task_center": true
     },
     "acp": {
       "loadSession": true,

@@ -413,6 +413,22 @@ describe('unified document preview', () => {
     expect(previewText()).not.toContain('Rendered records.csv');
   });
 
+  it.each(['f_csv_result', 'f_csv_result.bin'])('supports a stored CSV result named %s with the real office plugin', async path => {
+    const file = { ...csvFile(), path };
+    mount({ file, documentBlob: new Blob([csvContent], { type: file.mime }) });
+    await vi.waitFor(() => expect(runtime.mounts).toHaveLength(1));
+    const { isPreviewSupported, officePlugin } = await vi.importActual<typeof import('@open-file-viewer/core')>('@open-file-viewer/core');
+    const supported = await isPreviewSupported(new TextEncoder().encode(csvContent).buffer, [officePlugin()], {
+      fileName: runtime.mounts[0]!.fileName,
+      mimeType: file.mime,
+    });
+    expect(supported).toBe(true);
+    expect(within(host).getByText(path)).toBeTruthy();
+    within(host).getByRole('tab', { name: 'Source' }).click();
+    await nextTick();
+    expect(textOf(host.querySelector('[data-line="3"]'))).toContain('second"');
+  });
+
   it.each([
     { total: 'known', size: 12 * 1024 * 1024, notice: 'showing only the first 10.0 MB of 12.0 MB' },
     { total: 'unknown', size: 10 * 1024 * 1024, notice: 'showing a partial preview of up to 10.0 MB' },

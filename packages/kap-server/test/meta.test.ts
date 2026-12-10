@@ -422,7 +422,7 @@ describe('/api/v1/meta features', () => {
     expect(metaBody.data.capabilities['session_wait']).toBe(true);
     const { feedback, workspace_task_center, ...olderHost } = metaBody.data.capabilities;
     expect(feedback).toBe(true);
-    expect(workspace_task_center).toBe(false);
+    expect(workspace_task_center).toBe(true);
     expect(metaCapabilitiesSchema.parse(olderHost)).toEqual(olderHost);
 
     const unauthed = await fetch(`${base}/api/v1/kap.md`);

@@ -221,7 +221,7 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const taskCenterEnabled = computed(() => client.experimentalFlags.value.workspace_task_center === true && !!client.activeWorkspaceId.value);
+const taskCenterEnabled = computed(() => !!client.activeWorkspaceId.value);
 function openTaskCenter() {
   if (client.activeWorkspaceId.value) client.openTaskCenter({ workspaceId: client.activeWorkspaceId.value, expectedHostId: workspaces.workspaceById.get(client.activeWorkspaceId.value)?.hostId ?? null });
 }
@@ -2742,7 +2742,7 @@ function openPr(url: string): void {
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
-    <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" @conversation="openTaskConversation" />
+    <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" :mobile="isMobile" @conversation="openTaskConversation" />
     <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"

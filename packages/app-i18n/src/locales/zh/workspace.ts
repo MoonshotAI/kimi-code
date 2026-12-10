@@ -16,7 +16,6 @@ export default {
     empty: '暂无定时任务',
     invalid: '任务链接无效',
     missing: '工作区不可用',
-    disabled: '任务中心未启用',
     unsupported: '此主机不支持任务中心',
     offline: '主机已断开',
     cache: '上次更新于 {time}',

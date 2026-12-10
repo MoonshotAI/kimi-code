@@ -12,7 +12,7 @@ const workspaceHost = ref<string | undefined>('remote');
 const session = { id: 's', workspaceId: 'w', hostId: 'remote', title: 'Source' };
 const target = ref<TaskCenterTarget>({ workspaceId: 'w' });
 const client = { taskCenterTarget: target, openTaskCenter: (page: TaskCenterTarget) => { target.value = page; }, sessionsForView: ref([session]), activeSessionId: ref('s'), loadAllSessions: vi.fn(),
-  experimentalFlags: ref({ workspace_task_center: true }) };
+  experimentalFlags: ref<Record<string, boolean>>({}) };
 vi.mock('../../../../packages/app-client/src/client/api', () => ({ getClientApi: () => api, getDeviceApi: device }));
 vi.mock('@moonshot-ai/app-client/client', () => ({ useKimiWebClient: () => client, getClientApi: () => api, getDeviceApi: device }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({ connectionStore: () => ({ get connection() { return connection.value; } }),
@@ -28,7 +28,7 @@ vi.mock('@moonshot-ai/app-components', async () => ({
 vi.mock('../../../../packages/app-components/src/FilePreview.vue', () => ({ default: {} }));
 import View from '../../src/renderer/components/WorkspaceTaskCenterView.vue';
 
-afterEach(() => { document.body.replaceChildren(); target.value = { workspaceId: 'w' }; client.activeSessionId.value = 's'; vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(() => { document.body.replaceChildren(); target.value = { workspaceId: 'w' }; client.activeSessionId.value = 's'; client.experimentalFlags.value = {}; vi.useRealTimers(); vi.clearAllMocks(); });
 async function mount(locale = 'en') {
   const host = document.createElement('div');
   const conversation = vi.fn();
@@ -52,8 +52,9 @@ it('checks the owner capability and does not poll an older remote host', async (
   } finally { app.unmount(); }
 });
 
-it('returns to the existing conversation and shows a timestamp for its disconnected snapshot', async () => {
+it.each([undefined, false])('returns to the conversation with the retired flag set to %s and timestamps its disconnected snapshot', async flag => {
   vi.useFakeTimers();
+  client.experimentalFlags.value = flag === undefined ? {} : { workspace_task_center: flag };
   api.getMeta.mockResolvedValue({ capabilities: { workspace_task_center: true } });
   api.listWorkspaceTasks.mockResolvedValue({ items: [], incompleteSessionIds: [] });
   api.listSessions.mockResolvedValue({ items: [session] });

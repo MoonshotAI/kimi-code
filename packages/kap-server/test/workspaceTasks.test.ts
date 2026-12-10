@@ -4,7 +4,7 @@ import {
   CronAdd, CronExecutionQueued, CronExecutionObserved, CronExecutionHandingOff, ensureMainAgent, IAgentLifecycleService, IEventDispatcher, IProjectAliases, IProjectService,
   ISessionManager, MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
-import { createTestHome } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { call, held, say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, it, vi } from 'vitest';
@@ -13,9 +13,34 @@ import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 
+it.each([undefined, false])('exposes the task center with retired configuration %s', async (legacyValue) => {
+  for (const [key, value] of Object.entries(PRODUCT_DEFAULT_READ_MODEL)) vi.stubEnv(key, value);
+  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', legacyValue === false ? '0' : undefined);
+  const home = await createTestHome('task-center-default');
+  if (legacyValue !== undefined) {
+    await writeKimiConfig(home.dataDir, { extra: { experimental: {
+      cli: { workspace_task_center: legacyValue }, desktop: { workspace_task_center: legacyValue },
+    } } });
+  }
+  const server = await startServer({ homeDir: home.home, host: '127.0.0.1', port: 0, logLevel: 'silent', hostIdentity: TEST_HOST_IDENTITY });
+  try {
+    const base = `http://127.0.0.1:${server.port}/api/v1`;
+    const response = await fetch(base + '/meta', { headers: authHeaders(server) });
+    const meta = await response.json() as { data: { capabilities: Record<string, boolean>; experimental_flags: Record<string, boolean>; experimental_features: { id: string }[] } };
+    expect(meta.data.capabilities['workspace_task_center']).toBe(true);
+    expect(meta.data.experimental_flags).not.toHaveProperty('workspace_task_center');
+    expect(meta.data.experimental_features.some((feature) => feature.id === 'workspace_task_center')).toBe(false);
+    const project = await server.core.accessor.get(IProjectService).create({ root: home.workspace });
+    const tasks = await fetch(base + `/workspaces/${project.id}/scheduled-tasks`, { headers: authHeaders(server) });
+    expect(await tasks.json()).toMatchObject({ code: 0, data: { items: [] } });
+  } finally {
+    await server.close();
+    await home.remove();
+  }
+});
+
 it('manages only the visible source session, retains accepted manual runs and reads unloaded history', async () => {
   for (const [key, value] of Object.entries(PRODUCT_DEFAULT_READ_MODEL)) vi.stubEnv(key, value);
-  vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '1');
   vi.stubEnv('KIMI_CRON_MANUAL_TICK', '1');
   const home = await createTestHome('workspace-tasks');
   const server = await startServer({ homeDir: home.home, host: '127.0.0.1', port: 0, logLevel: 'silent', hostIdentity: TEST_HOST_IDENTITY });
@@ -108,8 +133,6 @@ it('manages only the visible source session, retains accepted manual runs and re
     await manager.close('session-b');
     expect(await request(b + ':run', { idempotency_key: 'cold' })).toMatchObject({ code: 40945, details: { reason: 'source_session_unavailable' } });
     expect(manager.get('session-b')).toBeUndefined();
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER', '0');
-    expect(await request(list(project.id))).toMatchObject({ code: 40418 });
   } finally {
     await server.close();
     await home.remove();
@@ -118,7 +141,7 @@ it('manages only the visible source session, retains accepted manual runs and re
 
 const kapTest = it.extend<KapFixtures<RunningServer>>(kapFixtures({
   startServer,
-  env: { ...PRODUCT_DEFAULT_READ_MODEL, KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER: '1', KIMI_CRON_MANUAL_TICK: '1' },
+  env: { ...PRODUCT_DEFAULT_READ_MODEL, KIMI_CRON_MANUAL_TICK: '1' },
   config: { defaultPermissionMode: 'yolo' },
 }));
 

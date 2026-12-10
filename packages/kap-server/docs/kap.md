@@ -175,7 +175,7 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 
 ### Workspace scheduled tasks
 
-Check `GET /api/v1/meta` on the workspace's owning host. Use these endpoints when `data.capabilities.workspace_task_center === true`. The collection is `/api/v1/workspaces/{workspace_id}/scheduled-tasks`. Append `/sessions/{session_id}/tasks/{task_id}` to address a task in its original session.
+Workspace scheduled tasks are available by default. Check `GET /api/v1/meta` on the workspace's owning host for compatibility with older hosts. Use these endpoints when `data.capabilities.workspace_task_center === true`. The collection is `/api/v1/workspaces/{workspace_id}/scheduled-tasks`. Append `/sessions/{session_id}/tasks/{task_id}` to address a task in its original session.
 
 | Method | Resource | Result |
 | --- | --- | --- |

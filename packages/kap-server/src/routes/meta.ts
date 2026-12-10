@@ -47,6 +47,7 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
     capabilities: Object.freeze({
       websocket: true as const,
       market_cards: true as const,
+      workspace_task_center: true as const,
       file_upload: true as const,
       feedback: true as const,
       fs_query: true as const,
@@ -77,7 +78,6 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
       const flags = await opts.getExperimentalFlags();
       const data: MetaResponse = {
         ...staticData,
-        capabilities: { ...staticData.capabilities, workspace_task_center: flags['workspace_task_center'] === true },
         experimental_flags: flags,
         experimental_beta: opts.getExperimentalBeta ? await opts.getExperimentalBeta() : undefined,
         experimental_features: opts.getExperimentalFeatures

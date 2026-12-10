@@ -131,6 +131,6 @@
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts"]},
     {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]},
     {"id": "131", "feature": "从侧栏或会话面板查看工作区行情卡片并返回原会话", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/workspaceDashboardView.test.ts", "packages/app-client/test/useMarketDashboard.test.ts"]},
-    {"id": "132", "feature": "从工作区任务中心查看计划、执行历史并返回原会话", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["flag:workspace_task_center"], "tests": ["apps/desktop/tests/renderer/workspaceTaskCenterView.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "packages/app-client/test/useWorkspaceTasks.test.ts"], "flag": "workspace_task_center"}
+    {"id": "132", "feature": "从工作区任务中心查看计划、执行历史并返回原会话", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/workspaceTaskCenterView.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "packages/app-client/test/useWorkspaceTasks.test.ts"]}
   ]
 }

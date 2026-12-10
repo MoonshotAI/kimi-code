@@ -12,7 +12,7 @@ import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 const instruction = 'Summarize the project notes.';
-const env = { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined, KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER: '1',
+const env = { KIMI_CODE_PERSISTENCE_MINIDB_READMODEL: undefined,
   KIMI_CRON_NO_JITTER: '1', KIMI_CRON_POLL_INTERVAL_MS: '20' };
 interface Task { task_id: string; session_id: string; next_fire_at: number; task: { prompt: string } }
 interface Run { execution_id: string; prompt_id: string; state: string; trigger: string; turn_numbers: number[] }
@@ -133,7 +133,7 @@ test('keeps separate manual and one-shot executions across a hard restart and re
   } finally { await server.close(); }
 });
 
-test.for(['0', '1'])('reconciles a killed scheduled turn from its persisted handoff after restart with flag %s', { timeout: 120_000 }, async (flag, { testHome, model }) => {
+test.for(['0', '1'])('reconciles a killed scheduled turn from its persisted handoff after restart with retired flag %s', { timeout: 120_000 }, async (flag, { testHome, model }) => {
   const { server, options, clock } = await setup(testHome, model);
   try {
     const { session, path, task, wire } = await schedule(server, testHome, model);
@@ -158,18 +158,17 @@ test.for(['0', '1'])('reconciles a killed scheduled turn from its persisted hand
     const recovered = await KapProcess.start({ ...options, env: { ...options.env, KIMI_CODE_EXPERIMENTAL_WORKSPACE_TASK_CENTER: flag } });
     try {
       const meta = await recovered.rest.get<{ capabilities: Record<string, boolean> }>('/api/v1/meta');
-      const enabled = flag === '1';
-      expect(meta.capabilities['workspace_task_center'] === true).toBe(enabled);
+      expect(meta.capabilities['workspace_task_center']).toBe(true);
       const taskEnvelope = await (await recovered.rest.raw(path)).json();
       const runEnvelope = await (await recovered.rest.raw(path + '/runs/' + run.execution_id)).json();
-      expect(taskEnvelope).toMatchObject(enabled ? { code: 0, data: { run_condition: 'unloaded', source_loaded: false } } : { code: 40418 });
-      expect(runEnvelope).toMatchObject(enabled ? { code: 0, data: { state: 'running', prompt_id: run.prompt_id } } : { code: 40418 });
+      expect(taskEnvelope).toMatchObject({ code: 0, data: { run_condition: 'unloaded', source_loaded: false } });
+      expect(runEnvelope).toMatchObject({ code: 0, data: { state: 'running', prompt_id: run.prompt_id } });
       expect(model.requests('main')).toHaveLength(3);
       await (await recovered.connect()).subscribe(session.id);
       await until('interrupted handoff reconciled from disk', async () => (await records(wire)).some(r =>
         r.type === 'cron.execution_finished' && r.executionId === run.execution_id && r.state === 'needs_review'));
       const afterRecovery = await (await recovered.rest.raw(path + '/runs/' + run.execution_id)).json();
-      expect(afterRecovery).toMatchObject(enabled ? { code: 0, data: { state: 'needs_review' } } : { code: 40418 });
+      expect(afterRecovery).toMatchObject({ code: 0, data: { state: 'needs_review' } });
       const reconciled = await records(wire);
       expect(reconciled.filter(r => r.type === 'turn.prompt' && r.origin?.jobId === task.task_id)).toMatchObject([{ promptId: run.prompt_id }]);
       expect(reconciled.filter(r => r.type === 'cron.execution_queued' && r.taskId === task.task_id)).toMatchObject([{ executionId: run.execution_id }]);

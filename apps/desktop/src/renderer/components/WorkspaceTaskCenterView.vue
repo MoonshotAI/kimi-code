@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue';
 import type { AppSession, AppWorkspaceTaskResultRef, TaskSessionSource } from '@moonshot-ai/app-core/api';
-import type { TaskCenterTarget } from '@moonshot-ai/app-core/lib';
+import { isMacosDesktop, type TaskCenterTarget } from '@moonshot-ai/app-core/lib';
 import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
@@ -11,6 +11,7 @@ import { FilePreview, MarketCardEvidence, SearchSessionsDialog, TaskRunDetail, W
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Dialog, Icon } from '@moonshot-ai/app-ui';
 
+const props = defineProps<{ mobile?: boolean }>();
 const emit = defineEmits<{ conversation: [source: TaskSessionSource, target?: { turnNumber?: number; toolId?: string; compose?: boolean }] }>();
 const client = useKimiWebClient();
 const projects = workspacesStore();
@@ -37,13 +38,12 @@ function selectWorkspace(workspaceId: string) {
 function openTarget(page: TaskCenterTarget) {
   client.openTaskCenter({ ...page, expectedHostId: target.value?.expectedHostId });
 }
-const enabled = computed(() => client.experimentalFlags.value.workspace_task_center === true);
 const connected = computed(() => connectionStore().connection === 'connected' && ['local', 'ready'].includes(hostsStore().displayState(hostId.value)));
 const visible = ref(!document.hidden);
 function visibility() { visible.value = !document.hidden; }
 onMounted(() => document.addEventListener('visibilitychange', visibility));
 onUnmounted(() => document.removeEventListener('visibilitychange', visibility));
-const readable = computed(() => connected.value && enabled.value && visible.value && !!project.value && !hostChanged.value && target.value?.expectedHostId !== undefined);
+const readable = computed(() => connected.value && visible.value && !!project.value && !hostChanged.value && target.value?.expectedHostId !== undefined);
 const { supported, probeError, retryProbe } = useTaskHostCapability(hostId, computed(() => project.value?.id), readable);
 const available = computed(() => supported.value === true && readable.value);
 const context = computed(() => ({ target: target.value, hostId: hostId.value, enabled: available.value }));
@@ -100,18 +100,18 @@ provide(ResolveImageKey, async src => result.value?.kind === 'file' && (src === 
 </script>
 
 <template>
-  <main class="task-center-main dashboard-main conversation-layout">
+  <main class="task-center-main dashboard-main conversation-layout" :class="{ 'task-center-macos': isMacosDesktop && !props.mobile }">
+    <div v-if="isMacosDesktop && !props.mobile" class="conversation-top-drag macos-desktop" aria-hidden="true" />
     <div class="task-scroll conversation-scroll">
       <div class="task-content">
         <header class="task-header">
           <div><h1>{{ t('workspace.taskCenter.title') }}</h1><p class="task-description">{{ t('workspace.taskCenter.description') }}</p></div>
-          <Button v-if="enabled && project && supported !== false" class="create-task" size="lg" icon="plus" :disabled="!available" @click="createInChat">{{ t('workspace.taskCenter.create') }}</Button>
+          <Button v-if="project && supported !== false" class="create-task" size="lg" icon="plus" :disabled="!available" @click="createInChat">{{ t('workspace.taskCenter.create') }}</Button>
         </header>
-        <label v-if="enabled && target" class="workspace-picker"><span>{{ t('workspace.taskCenter.workspace') }}</span>
+        <label v-if="target" class="workspace-picker"><span>{{ t('workspace.taskCenter.workspace') }}</span>
           <select :value="target.workspaceId" @change="selectWorkspace(($event.target as HTMLSelectElement).value)"><option v-for="ws in projects.workspacesView" :key="ws.id" :value="ws.id">{{ ws.name }}</option></select>
         </label>
-        <p v-if="!enabled" class="page-message">{{ t('workspace.taskCenter.disabled') }}</p>
-        <p v-else-if="!target" class="page-message">{{ t('workspace.taskCenter.invalid') }}</p>
+        <p v-if="!target" class="page-message">{{ t('workspace.taskCenter.invalid') }}</p>
         <p v-else-if="!project" class="page-message">{{ t('workspace.taskCenter.missing') }}</p>
         <p v-else-if="hostChanged" role="alert">{{ t('workspace.taskCenter.workspaceHostChanged') }} <Button variant="text" @click="selectWorkspace(target.workspaceId)">{{ t('workspace.taskCenter.reload') }}</Button></p>
         <template v-else>
@@ -157,6 +157,7 @@ provide(ResolveImageKey, async src => result.value?.kind === 'file' && (src === 
 <style scoped src="./chat/conversation-layout.css"></style>
 <style scoped>
 .task-center-main { min-height: 0; overflow: hidden; color: var(--color-text); box-sizing: border-box; }
+.task-center-macos { padding-top: var(--panel-head-h, 48px); }
 .task-scroll { overflow: auto; padding: 56px clamp(24px, 5vw, 72px); }
 .task-content { width: 100%; max-width: 1160px; margin: 0 auto; }
 .task-header { display: flex; align-items: center; justify-content: space-between; gap: 32px; margin-bottom: 28px; }
