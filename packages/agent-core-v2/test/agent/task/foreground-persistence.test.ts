@@ -4,7 +4,7 @@ import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { say } from '@moonshot-ai/testkit/model';
 
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -28,14 +28,12 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5
 
 async function drainPendingNotifications(
   ctx: TestAgentContext,
-  model: FakeModel,
   background: IAgentTaskService,
 ): Promise<void> {
   const expectsNotification = background.list(false).some(
     (task) => TERMINAL_STATUSES.has(task.status) && task.detached !== false,
   );
   if (expectsNotification) {
-    model.script(say('notification drain ack'));
     await vi.waitFor(() => {
       expect(ctx.context.history().some((message) => message.origin?.kind === 'task')).toBe(true);
     });
@@ -59,7 +57,7 @@ describe('AgentTaskService — foreground persistence', () => {
 
   afterEach(async () => {
     try {
-      await drainPendingNotifications(ctx, model(), background);
+      await drainPendingNotifications(ctx, background);
       await ctx.expectResumeMatches();
     } finally {
       await ctx.dispose();
@@ -107,10 +105,13 @@ describe('AgentTaskService — foreground persistence', () => {
     expect(existsSync(persistence.taskOutputFile(taskId))).toBe(true);
 
     expect(background.detach(taskId)?.detached).toBe(true);
+    await ctx.get(IAgentLoopService).settled();
 
+    model().script(say('notification drain ack'));
     controlled.write('after-detach\n');
     controlled.resolve('');
     await background.wait(taskId);
+    await ctx.get(IAgentLoopService).settled();
 
     expect(await background.readOutput(taskId)).toBe('before-detach\nafter-detach\n');
     expect(existsSync(taskJsonPath(taskId))).toBe(false);
