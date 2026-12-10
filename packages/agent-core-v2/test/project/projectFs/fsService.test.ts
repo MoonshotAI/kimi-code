@@ -1302,6 +1302,38 @@ describe('WorkspaceFsService.suggest', () => {
     for (const args of captured) expect(args).toContain('--no-require-git');
   });
 
+  it('searches fd with --ignore-case and ranks exact-case matches first within the same tier', async () => {
+    const captured: string[][] = [];
+    const fdFs = makeSession(
+      { 'User.ts': '', 'user.ts': '', 'addUser.ts': '', 'AddUserService.java': '' },
+      fdLinesHandler(['User.ts', 'user.ts', 'addUser.ts', 'AddUserService.java'], captured),
+    );
+    Object.defineProperty(fdFs, 'fdResolution', { value: { path: 'fd', source: 'system-path' } });
+
+    const upper = await fdFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(upper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts', 'addUser.ts', 'AddUserService.java']);
+    expect(captured.length).toBeGreaterThan(0);
+    for (const args of captured) expect(args).toContain('--ignore-case');
+
+    const lower = await fdFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(lower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts', 'addUser.ts', 'AddUserService.java']);
+  });
+
+  it('ranks exact-case matches first within the same tier in rg and node suggest fallbacks', async () => {
+    const files = { 'User.ts': '', 'user.ts': '' };
+    const rgFs = makeSession(files, rgLinesHandler(['User.ts', 'user.ts']));
+    const rgUpper = await rgFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(rgUpper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts']);
+    const rgLower = await rgFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(rgLower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts']);
+
+    const nodeFs = makeSession(files, rgMissingHandler);
+    const nodeUpper = await nodeFs.suggest({ query: 'User', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(nodeUpper.items.map((item) => item.path)).toEqual(['User.ts', 'user.ts']);
+    const nodeLower = await nodeFs.suggest({ query: 'user', limit: 50, follow_gitignore: true, show_hidden: false });
+    expect(nodeLower.items.map((item) => item.path)).toEqual(['user.ts', 'User.ts']);
+  });
+
   it('falls back from an fd that rejects its arguments and stops asking it', async () => {
     const fdSearches: string[][] = [];
     const fs = makeSession(

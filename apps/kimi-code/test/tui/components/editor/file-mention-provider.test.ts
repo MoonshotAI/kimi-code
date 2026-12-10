@@ -672,6 +672,38 @@ describe('FileMentionProvider', () => {
     },
   );
 
+  it('matches @ file mentions regardless of query case and prefers exact-case matches within the same tier', async () => {
+    for (const name of [
+      'addUser.ts',
+      'AddUserService.java',
+      'UserController.java',
+      'UserAccount.ts',
+      'userAccountHelper.ts',
+    ]) {
+      writeFileSync(join(workDir, name), '');
+    }
+
+    const fdPaths = IS_FD_INSTALLED ? [FD_PATH!, NO_FD] : [NO_FD];
+    for (const fdPath of fdPaths) {
+      const provider = new FileMentionProvider([], workDir, fdPath);
+      const add = await provider.getSuggestions(['@Add'], 0, 4, { signal: ctrl() });
+      const addValues = add?.items.map((item) => item.value) ?? [];
+      expect(addValues).toContain('@addUser.ts');
+      expect(addValues).toContain('@AddUserService.java');
+      expect(addValues.indexOf('@AddUserService.java')).toBeLessThan(addValues.indexOf('@addUser.ts'));
+
+      const upper = await provider.getSuggestions(['@User'], 0, 5, { signal: ctrl() });
+      const upperValues = upper?.items.map((item) => item.value) ?? [];
+      expect(upperValues).toContain('@UserAccount.ts');
+      expect(upperValues).toContain('@userAccountHelper.ts');
+      expect(upperValues.indexOf('@UserAccount.ts')).toBeLessThan(upperValues.indexOf('@userAccountHelper.ts'));
+
+      const lower = await provider.getSuggestions(['@user'], 0, 5, { signal: ctrl() });
+      const lowerValues = lower?.items.map((item) => item.value) ?? [];
+      expect(lowerValues.indexOf('@userAccountHelper.ts')).toBeLessThan(lowerValues.indexOf('@UserAccount.ts'));
+    }
+  });
+
   it('filesystem fallback ranks match quality before gitignored status and excludes .git', async () => {
     expect(spawnSync('git', ['init', '--quiet'], { cwd: workDir }).status).toBe(0);
     mkdirSync(join(workDir, 'src'));
