@@ -8,29 +8,26 @@ This page documents the changes in each Kimi Code CLI release.
 
 ## 2.10.0 (2026-12-10)
 
-### Features
-
-- Add the TowerExec JavaScript sandbox (`tower.*`) as tower mode's single orchestration tool, replacing the individual Tower tools. Enable it with the `tower` experiment and `/tower on`.
-- Add an experimental `read_media_merged` option to read images and videos directly with `Read` instead of a separate `ReadMediaFile` tool in new sessions. Enable it in `/lab`, Settings > Lab, or via `KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED=1`.
-
 ### Polish
 
-- Saving a model or thinking effort as the default from `/model` or `/effort` now always saves the effort with the model. For Kimi subscription models, an effort at or above the model's default effort is saved as the model's default effort; other providers save the picked effort.
-- Run file edits and writes from parallel tool calls before dependent shell commands, and allow read-only shell commands to run concurrently.
-- Apply hooks saved to `config.toml` automatically in running sessions when file watching is enabled, without requiring `/plugins reload` or `/reload`.
-- The agent now reports results directly, without unrequested disclaimers or rebuttals of points you did not raise.
+- Experimental: improve task orchestration in the experimental Tower mode (enable the `tower` experiment and run `/tower on`).
+- Save both the selected model and thinking effort when setting defaults via `/model` or `/effort`.
+- Improve execution ordering for parallel tool calls.
+- Apply changes to `hooks` in `config.toml` automatically in the current session without manual reloading.
+- Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
 
 ### Bug Fixes
 
-- Fix MCP servers and background commands being left running when the CLI, `kimi web`, or `kimi acp` exits on a closed terminal, a second `Ctrl+C`, a crash, or a termination signal, and cancel newly approved commands or sent messages before they start when stopped immediately.
-- Fix signing in, signing out, and switching workspaces failing with an invalid config error on valid `config.toml` files (such as newer hook events, `google-genai` models, or models omitting `max_context_size`), and stop removing unrelated `[services.*]` entries or copying deprecated `max_steps_per_run` on sign-out.
-- Fix multiple Windows issues across sign-in (`kimi login` / `kimi acp --login`), drive-letter path completion in the input box and `/add-dir`, worktree removal, concurrent file updates, and custom status line commands.
-- Fix failed conversation compaction when context usage is overestimated, and keep resumed sessions working when earlier inline images, videos, or audio were spilled to local storage.
+- Fix MCP servers and background command processes remaining running after exiting the CLI.
+- Fix tasks still starting when stopped immediately after approving a command or sending a message.
+- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and avoid removing other service configurations on sign-out.
+- Fix multiple Windows compatibility issues across sign-in, path completion, worktree cleanup, and status line commands.
+- Fix occasional failures when compacting long conversations and when resuming older sessions containing images, videos, or audio.
 - Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
 
 ### Other
 
-- Remove global full-text search (`/api/v1/search` and its config keys are no longer available) and replace the minidb session index with a single backend built on Node.js `node:sqlite` that falls back to reading session files directly when unavailable.
+- Remove the global full-text search feature (`/api/v1/search` and its configuration options are no longer available).
 
 ## 2.9.1 (2026-12-07)
 
