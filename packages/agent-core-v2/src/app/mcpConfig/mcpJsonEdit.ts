@@ -1,3 +1,5 @@
+import { findNodeAtLocation, parseTree, type Node, type ParseError } from 'jsonc-parser';
+
 import type { McpJsonFormat } from './mcpJsonFile';
 
 interface JsonMember {
@@ -19,19 +21,19 @@ export function editMcpServers(
   next: Readonly<Record<string, unknown>>,
   format: McpJsonFormat,
 ): string | undefined {
-  const root = scanObjectAt(text, skipWhitespace(text, 0));
-  if (root === undefined || skipWhitespace(text, root.end) !== text.length) return undefined;
-  const serversMember = root.members.find((member) => member.key === 'mcpServers');
-  if (serversMember === undefined) return undefined;
-  const servers = scanObjectAt(text, serversMember.valueStart);
-  if (servers === undefined) return undefined;
+  const errors: ParseError[] = [];
+  const root = parseTree(text, errors, { disallowComments: true, allowTrailingComma: false });
+  if (root?.type !== 'object' || errors.length > 0) return undefined;
+  const serversNode = findNodeAtLocation(root, ['mcpServers']);
+  if (serversNode?.type !== 'object' || serversNode.parent === undefined) return undefined;
+  const servers = objectSpan(serversNode);
   if (new Set(servers.members.map((member) => member.key)).size !== servers.members.length) return undefined;
 
   const members = servers.members;
   const removed = new Set(members.filter((member) => !Object.hasOwn(next, member.key)));
   const kept = members.filter((member) => !removed.has(member));
   const added = Object.keys(next).filter((name) => !Object.hasOwn(previous, name));
-  const objectIndent = lineIndent(text, serversMember.start);
+  const objectIndent = lineIndent(text, serversNode.parent.offset);
 
   if (kept.length === 0) {
     const replacement =
@@ -99,72 +101,18 @@ function lineIndent(text: string, position: number): string {
   return /^[ \t]*/.exec(text.slice(lineStart, position))?.[0] ?? '';
 }
 
-function scanObjectAt(text: string, start: number): JsonObjectSpan | undefined {
-  if (text[start] !== '{') return undefined;
-  const members: JsonMember[] = [];
-  let position = skipWhitespace(text, start + 1);
-  if (text[position] === '}') return { start, end: position + 1, members };
-  for (;;) {
-    if (text[position] !== '"') return undefined;
-    const keyEnd = skipString(text, position);
-    if (keyEnd === undefined) return undefined;
-    const key = JSON.parse(text.slice(position, keyEnd)) as string;
-    let cursor = skipWhitespace(text, keyEnd);
-    if (text[cursor] !== ':') return undefined;
-    const valueStart = skipWhitespace(text, cursor + 1);
-    const valueEnd = skipValue(text, valueStart);
-    if (valueEnd === undefined) return undefined;
-    members.push({ key, start: position, valueStart, valueEnd });
-    cursor = skipWhitespace(text, valueEnd);
-    if (text[cursor] === '}') return { start, end: cursor + 1, members };
-    if (text[cursor] !== ',') return undefined;
-    position = skipWhitespace(text, cursor + 1);
-  }
-}
-
-function skipValue(text: string, start: number): number | undefined {
-  const first = text[start];
-  if (first === '"') return skipString(text, start);
-  if (first === '{' || first === '[') {
-    let depth = 0;
-    let position = start;
-    while (position < text.length) {
-      const char = text[position];
-      if (char === '"') {
-        const end = skipString(text, position);
-        if (end === undefined) return undefined;
-        position = end;
-        continue;
-      }
-      if (char === '{' || char === '[') depth += 1;
-      if (char === '}' || char === ']') {
-        depth -= 1;
-        if (depth === 0) return position + 1;
-      }
-      position += 1;
-    }
-    return undefined;
-  }
-  const match = /^[^\s,}\]]+/.exec(text.slice(start));
-  return match === null ? undefined : start + match[0].length;
-}
-
-function skipString(text: string, start: number): number | undefined {
-  let position = start + 1;
-  while (position < text.length) {
-    const char = text[position];
-    if (char === '\\') {
-      position += 2;
-      continue;
-    }
-    if (char === '"') return position + 1;
-    position += 1;
-  }
-  return undefined;
-}
-
-function skipWhitespace(text: string, start: number): number {
-  let position = start;
-  while (position < text.length && /\s/.test(text[position]!)) position += 1;
-  return position;
+function objectSpan(node: Node): JsonObjectSpan {
+  return {
+    start: node.offset,
+    end: node.offset + node.length,
+    members: (node.children ?? []).map((member) => {
+      const [key, value] = member.children ?? [];
+      return {
+        key: String(key?.value),
+        start: member.offset,
+        valueStart: value?.offset ?? member.offset,
+        valueEnd: (value?.offset ?? member.offset) + (value?.length ?? 0),
+      };
+    }),
+  };
 }
