@@ -791,7 +791,6 @@
     "packages/agent-core-v2/test/tool/tool.test.ts": 10,
     "packages/app-client/src/client/boot.ts": 1,
     "packages/app-core/src/api/daemon/backgroundRequests.ts": 1,
-    "packages/app-core/src/api/daemon/client.ts": 1,
     "packages/app-core/test/api.test.ts": 2,
     "packages/core/src/loop/loop-actor.ts": 1,
     "packages/core/src/store/append-log.ts": 1,

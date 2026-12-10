@@ -47,7 +47,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, formatMessageTime, formatTokens, isKimiFileUrl, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -744,13 +744,18 @@ const filePathResolverCache = new WeakMap<ChatTurn, { key: string; fn: ReturnTyp
 
 function turnResolvers(turn: ChatTurn) {
   const cwd = props.cwd ?? '';
-  const key = `${cwd}:${turn.blocks?.length ?? 0}:${turn.tools?.length ?? 0}`;
+  const sessionId = turn.sessionId || props.sessionId || undefined;
+  const key = `${cwd}\0${sessionId ?? ''}\0${turn.blocks?.length ?? 0}\0${turn.tools?.length ?? 0}`;
   const hit = filePathResolverCache.get(turn);
   if (hit && hit.key === key) return hit;
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
+    const opts = sessionId === undefined ? undefined : { sessionId };
+    if (isKimiFileUrl(src)) return client.resolveImageUrl(src, opts);
     const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return resolved !== null && !resolved.assumed
+      ? client.resolveImageUrl(resolved.path, opts)
+      : client.resolveImageUrl(src, opts);
   };
   const entry = { key, fn, imageFn };
   filePathResolverCache.set(turn, entry);

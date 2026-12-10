@@ -39,6 +39,7 @@ const apiMock = {
   downloadSessionFile: vi.fn(),
   downloadHostFile: vi.fn(),
   getFileDownloadUrl: vi.fn(),
+  getSessionMediaBlob: vi.fn(),
   openFile: vi.fn(),
   revealFile: vi.fn(),
   getGitStatus: vi.fn(),
@@ -429,6 +430,69 @@ describe('filesStore resolveImageUrl', () => {
     expect(await resolveImageUrl('/elsewhere/a.png')).toBe('data:image/png;base64,QUJD');
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/elsewhere/a.png');
     expect(apiMock.readFile).not.toHaveBeenCalled();
+  });
+
+  it('resolves a kimi-file session media image to a base64 data url and caches per session', async () => {
+    const { resolveImageUrl: resolveScoped } = useWorkspaceFiles();
+    sessionsStore().setActiveSessionId('s1');
+    apiMock.getSessionMediaBlob.mockResolvedValue(new Blob(['ABC'], { type: 'image/png; charset=utf-8' }));
+
+    expect(await resolveScoped('kimi-file://f_mcp_1234')).toBe('data:image/png;base64,QUJD');
+    expect(await resolveScoped('KIMI-FILE://f_mcp_1234?size=full#top')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.getSessionMediaBlob).toHaveBeenCalledTimes(1);
+    expect(apiMock.getSessionMediaBlob).toHaveBeenCalledWith('s1', 'f_mcp_1234', { maxBytes: 10_485_760 });
+    expect(apiMock.readFile).not.toHaveBeenCalled();
+    expect(apiMock.readHostFileContent).not.toHaveBeenCalled();
+  });
+
+  it('prefers the explicit sessionId and isolates cached kimi-file images across sessions', async () => {
+    const { resolveImageUrl: resolveScoped } = useWorkspaceFiles();
+    sessionsStore().setActiveSessionId('s-active');
+    apiMock.getSessionMediaBlob
+      .mockResolvedValueOnce(new Blob(['ONE'], { type: 'image/png' }))
+      .mockResolvedValueOnce(new Blob(['TWO'], { type: 'image/webp' }));
+
+    expect(await resolveScoped('kimi-file://f_shared', { sessionId: 's1' })).toBe('data:image/png;base64,T05F');
+    expect(await resolveScoped('kimi-file://f_shared', { sessionId: 's2' })).toBe('data:image/webp;base64,VFdP');
+    expect(await resolveScoped('kimi-file://f_shared', { sessionId: 's1' })).toBe('data:image/png;base64,T05F');
+    expect(apiMock.getSessionMediaBlob).toHaveBeenCalledTimes(2);
+    expect(apiMock.getSessionMediaBlob).toHaveBeenNthCalledWith(1, 's1', 'f_shared', { maxBytes: 10_485_760 });
+    expect(apiMock.getSessionMediaBlob).toHaveBeenNthCalledWith(2, 's2', 'f_shared', { maxBytes: 10_485_760 });
+  });
+
+  it('rejects malformed kimi-file urls without falling through to workspace file reads', async () => {
+    const { resolveImageUrl: resolveScoped } = useWorkspaceFiles();
+    sessionsStore().setActiveSessionId('s1');
+
+    for (const invalid of ['kimi-file://', 'kimi-file://../secret.png', 'kimi-file://f_a/b', 'kimi-file://bad_id']) {
+      expect(await resolveScoped(invalid)).toBe(invalid);
+    }
+    expect(apiMock.getSessionMediaBlob).not.toHaveBeenCalled();
+    expect(apiMock.readFile).not.toHaveBeenCalled();
+    expect(apiMock.readHostFileContent).not.toHaveBeenCalled();
+  });
+
+  it('rejects non-image, empty, oversized, or failed kimi-file media without caching failures', async () => {
+    const { resolveImageUrl: resolveScoped } = useWorkspaceFiles();
+    sessionsStore().setActiveSessionId('s1');
+    const url = 'kimi-file://f_mcp_fail';
+
+    apiMock.getSessionMediaBlob.mockResolvedValueOnce(new Blob(['<html>'], { type: 'text/html' }));
+    expect(await resolveScoped(url)).toBe(url);
+
+    apiMock.getSessionMediaBlob.mockResolvedValueOnce(new Blob([], { type: 'image/png' }));
+    expect(await resolveScoped(url)).toBe(url);
+
+    const oversized = { type: 'image/png', size: 10_485_761, arrayBuffer: vi.fn() } as unknown as Blob;
+    apiMock.getSessionMediaBlob.mockResolvedValueOnce(oversized);
+    expect(await resolveScoped(url)).toBe(url);
+
+    apiMock.getSessionMediaBlob.mockRejectedValueOnce(new Error('not found'));
+    expect(await resolveScoped(url)).toBe(url);
+
+    apiMock.getSessionMediaBlob.mockResolvedValueOnce(new Blob(['OK'], { type: 'image/jpeg' }));
+    expect(await resolveScoped(url)).toBe('data:image/jpeg;base64,T0s=');
+    expect(apiMock.getSessionMediaBlob).toHaveBeenCalledTimes(5);
   });
 });
 

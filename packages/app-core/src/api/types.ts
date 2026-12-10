@@ -1304,6 +1304,7 @@ export interface AppSessionWarning {
 
 export interface MediaBlobOptions {
   prefixBytes?: number;
+  maxBytes?: number;
   signal?: AbortSignal;
   cache?: RequestCache;
 }

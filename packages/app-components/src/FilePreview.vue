@@ -3,7 +3,7 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, isKimiFileUrl, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
@@ -22,7 +22,7 @@ const { t } = useI18n();
 const parentResolveImage = inject(ResolveImageKey, async (src: string) => src);
 const markdownBaseDir = computed(() => pathDirname(props.file?.path ?? ''));
 function resolveImageSrc(src: string): string {
-  if (/^(https?:|data:|blob:)/i.test(src)) return src;
+  if (/^(https?:|data:|blob:)/i.test(src) || isKimiFileUrl(src)) return src;
   if (src.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(src) || src.startsWith('\\\\')) return src;
   const base = markdownBaseDir.value;
   if (!base) return src;

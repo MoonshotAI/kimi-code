@@ -1,4 +1,5 @@
 export * from './activitySummary';
+export * from './blobToBase64';
 export * from './bootStage';
 export * from './browserToolName';
 export * from './computerUseToolName';
@@ -24,6 +25,7 @@ export * from './formatZonedDateTime';
 export * from './gitStatusSummary';
 export * from './hostDisplay';
 export * from './isAbsoluteLocalPath';
+export * from './kimiFileUrl';
 export * from './log';
 export * from './managedWorkspace';
 export * from './mergeWorkspaces';
