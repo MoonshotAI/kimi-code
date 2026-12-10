@@ -1,5 +1,8 @@
 export default {
   sessionsHeader: '会话',
+  agentRunsAccount: 'AgentRuns 账号',
+  agentRunsSignIn: '登录 AgentRuns 账号',
+  agentRunsSignOut: '退出 AgentRuns 登录',
   workspaces: '项目',
   viewSwitcher: '列表管理',
   viewGroup: '视图',

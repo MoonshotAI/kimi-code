@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
 import {
   useOAuthLoginFlow,
+  useProviderOAuthLoginFlow,
   type OAuthLoginFlowCallbacks,
   type OAuthLoginStartResult,
 } from '../src/composables/useOAuthLoginFlow';
@@ -28,6 +29,111 @@ function makeCallbacks(over: Partial<OAuthLoginFlowCallbacks> = {}) {
     ...over,
   };
 }
+
+describe('provider-specific OAuth login flow', () => {
+  let scope: EffectScope;
+  const openExternal = vi.fn(async () => {});
+  const openWindow = vi.fn();
+  const writeClipboardText = vi.fn(async () => true);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    scope = effectScope();
+    openExternal.mockClear();
+    openWindow.mockClear();
+    writeClipboardText.mockClear();
+    vi.stubGlobal('window', {
+      kimiDesktop: { openExternal, writeClipboardText },
+      open: openWindow,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    scope.stop();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['kimi', 'agentruns'] as const)('uses the selected %s account callbacks and authorization URL', async (provider) => {
+    const kimi = makeCallbacks();
+    const sso = makeCallbacks();
+    const onSuccess = vi.fn();
+    const login = scope.run(() => useProviderOAuthLoginFlow({
+      ...kimi,
+      onStartAgentRunsLogin: sso.onStartOAuthLogin,
+      onPollAgentRunsLogin: sso.onPollOAuthLogin,
+      onCancelAgentRunsLogin: sso.onCancelOAuthLogin,
+    }, {
+      desktop: true,
+      regionCards: [],
+      fallbackCard: { titleKey: 'login', hintKey: 'authorize' },
+      transformKimiUrl: (url) => `${url}&from=desktop`,
+      onSuccess,
+    }))!;
+
+    await login.startLogin(provider, 'global');
+
+    const selected = provider === 'kimi' ? kimi : sso;
+    const other = provider === 'kimi' ? sso : kimi;
+    expect(selected.onStartOAuthLogin).toHaveBeenCalledWith(...(provider === 'kimi' ? ['global'] : []));
+    expect(other.onStartOAuthLogin).not.toHaveBeenCalled();
+    const url = provider === 'kimi' ? `${pendingStart.verificationUriComplete}&from=desktop` : pendingStart.verificationUriComplete;
+    expect(login.verificationUriComplete.value).toBe(url);
+    expect(openExternal).toHaveBeenCalledWith(url);
+    await login.copyLink();
+    expect(writeClipboardText).toHaveBeenCalledWith(url);
+    expect(login.copied.value).toBe(true);
+    login.reopenVerification();
+    expect(openWindow).toHaveBeenCalledWith(url, '_blank', 'noopener,noreferrer');
+
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(login.copied.value).toBe(false);
+    expect(selected.onPollOAuthLogin).toHaveBeenCalledOnce();
+    expect(other.onPollOAuthLogin).not.toHaveBeenCalled();
+    login.backToChoice();
+    expect(login.phase.value).toBe('choice');
+    expect(selected.onCancelOAuthLogin).toHaveBeenCalledOnce();
+    expect(other.onCancelOAuthLogin).not.toHaveBeenCalled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('reports AgentRuns success independently of the Kimi callback', async () => {
+    const onSuccess = vi.fn();
+    const login = scope.run(() => useProviderOAuthLoginFlow({
+      ...makeCallbacks(),
+      onStartAgentRunsLogin: vi.fn(async () => ({ flowId: 'sso', provider: 'agentruns-sso', status: 'authenticated' as const })),
+    }, {
+      desktop: true,
+      regionCards: [],
+      fallbackCard: { titleKey: 'login', hintKey: 'authorize' },
+      transformKimiUrl: (url) => url,
+      onSuccess,
+    }))!;
+
+    await login.startLogin('agentruns');
+    await vi.advanceTimersByTimeAsync(800);
+
+    expect(onSuccess).toHaveBeenCalledExactlyOnceWith('agentruns');
+  });
+
+  it('does not fall back to Kimi when AgentRuns callbacks are unavailable', async () => {
+    const kimi = makeCallbacks();
+    const login = scope.run(() => useProviderOAuthLoginFlow(kimi, {
+      desktop: true,
+      regionCards: [],
+      fallbackCard: { titleKey: 'login', hintKey: 'authorize' },
+      transformKimiUrl: (url) => url,
+      onSuccess: vi.fn(),
+    }))!;
+
+    await login.startLogin('agentruns');
+
+    expect(login.step.value).toBe('error');
+    expect(kimi.onStartOAuthLogin).not.toHaveBeenCalled();
+  });
+});
 
 describe('useOAuthLoginFlow', () => {
   let scope: EffectScope;

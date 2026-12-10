@@ -33,6 +33,17 @@
         ],
         "type": "object"
       },
+      "DeleteSsoAgentrunsLoginResponseOkStatus": {
+        "enum": [
+          "pending",
+          "authenticated",
+          "denied",
+          "expired",
+          "cancelled",
+          "error"
+        ],
+        "type": "string"
+      },
       "DeleteWorkspacesResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -6540,6 +6551,52 @@
             "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
           }
         ]
+      },
+      "PostSsoAgentrunsLoginResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "error_message": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "number"
+          },
+          "flow_id": {
+            "type": "string"
+          },
+          "interval": {
+            "type": "number"
+          },
+          "resolved_at": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeleteSsoAgentrunsLoginResponseOkStatus"
+          },
+          "user_code": {
+            "type": "string"
+          },
+          "verification_uri": {
+            "type": "string"
+          },
+          "verification_uri_complete": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "status",
+          "verification_uri",
+          "verification_uri_complete",
+          "user_code",
+          "expires_in",
+          "interval",
+          "expires_at"
+        ],
+        "type": "object"
       },
       "PostWorkspaceFsSearchResponseOk": {
         "additionalProperties": false,
@@ -21938,6 +21995,559 @@
         },
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/api/v1/sso/agentruns/login": {
+      "delete": {
+        "description": "Cancel the current AgentRuns SSO device-code flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "cancelled": {
+                              "type": "boolean"
+                            },
+                            "status": {
+                              "$ref": "#/components/schemas/DeleteSsoAgentrunsLoginResponseOkStatus"
+                            }
+                          },
+                          "required": [
+                            "cancelled",
+                            "status"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "description": "Poll the current AgentRuns SSO device-code flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/PostSsoAgentrunsLoginResponseOk"
+                            },
+                            {
+                              "enum": [
+                                null
+                              ],
+                              "nullable": true,
+                              "type": "string"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "Start an independent AgentRuns SSO device-code flow",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PostSsoAgentrunsLoginResponseOk"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/sso/agentruns/logout": {
+      "post": {
+        "description": "Sign out of AgentRuns SSO independently of Kimi OAuth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "logged_out": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "logged_out"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/sso/agentruns/status": {
+      "get": {
+        "description": "Get current AgentRuns SSO sign-in status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "client_id": {
+                              "type": "string"
+                            },
+                            "oauth_host": {
+                              "type": "string"
+                            },
+                            "signed_in": {
+                              "type": "boolean"
+                            },
+                            "user_info": {
+                              "additionalProperties": false,
+                              "nullable": true,
+                              "properties": {
+                                "display_name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "email": {
+                                  "type": "string"
+                                },
+                                "is_platform_admin": {
+                                  "type": "boolean"
+                                },
+                                "name": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "preferred_username": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "roles": {
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "type": "array"
+                                },
+                                "sub": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "tenant_code": {
+                                  "type": "string"
+                                },
+                                "tenant_id": {
+                                  "type": "string"
+                                },
+                                "tenant_name": {
+                                  "type": "string"
+                                },
+                                "username": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "sub",
+                                "preferred_username",
+                                "username",
+                                "name",
+                                "display_name",
+                                "is_platform_admin",
+                                "tenant_id",
+                                "tenant_code",
+                                "tenant_name",
+                                "roles"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "signed_in",
+                            "oauth_host",
+                            "client_id",
+                            "user_info"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/sso/agentruns/userinfo": {
+      "get": {
+        "description": "Fetch latest AgentRuns SSO user and tenant profile",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "ok"
+                                  ],
+                                  "type": "string"
+                                },
+                                "user_info": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "display_name": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "email": {
+                                      "type": "string"
+                                    },
+                                    "is_platform_admin": {
+                                      "type": "boolean"
+                                    },
+                                    "name": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "preferred_username": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "roles": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "sub": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "tenant_code": {
+                                      "type": "string"
+                                    },
+                                    "tenant_id": {
+                                      "type": "string"
+                                    },
+                                    "tenant_name": {
+                                      "type": "string"
+                                    },
+                                    "username": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "sub",
+                                    "preferred_username",
+                                    "username",
+                                    "name",
+                                    "display_name",
+                                    "is_platform_admin",
+                                    "tenant_id",
+                                    "tenant_code",
+                                    "tenant_name",
+                                    "roles"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "user_info"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "unauthenticated"
+                                  ],
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "error"
+                                  ],
+                                  "type": "string"
+                                },
+                                "message": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "message"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "auth"
         ]
       }
     },

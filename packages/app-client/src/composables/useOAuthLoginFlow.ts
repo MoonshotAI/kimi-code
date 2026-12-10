@@ -1,10 +1,11 @@
 
-import { getCurrentScope, onScopeDispose, ref } from 'vue';
+import { computed, getCurrentInstance, getCurrentScope, onMounted, onScopeDispose, ref } from 'vue';
 
 import { track } from '../contracts';
-import type { OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
-import type { OAuthAuthWakeDriver } from '../lib/oauthAuthWake';
-import type { OAuthRegion } from '@moonshot-ai/app-core/api';
+import { createDesktopOAuthAutoOpen, createWebOAuthAutoOpen, isHttpUrl, type OAuthAutoOpenDriver } from '../lib/oauthAutoOpen';
+import { createDesktopAuthWake, createWebAuthWake, type OAuthAuthWakeDriver } from '../lib/oauthAuthWake';
+import type { OAuthLoginPollResult, OAuthRegion } from '@moonshot-ai/app-core/api';
+import { copyTextToClipboard, resolveOAuthLoginCards, type OAuthLoginCardSpec, type OAuthRegionSupport } from '@moonshot-ai/app-core/lib';
 
 export type { OAuthRegion };
 
@@ -31,13 +32,90 @@ export interface OAuthLoginStartError {
 
 export interface OAuthLoginFlowCallbacks {
   onStartOAuthLogin: (region?: OAuthRegion) => Promise<OAuthLoginStartResult | OAuthLoginStartError | null>;
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
+  onPollOAuthLogin: () => Promise<OAuthLoginPollResult | null>;
   onCancelOAuthLogin: () => Promise<void>;
+}
+
+export interface OAuthLoginProviderCallbacks extends OAuthLoginFlowCallbacks {
+  onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  onStartAgentRunsLogin?: () => ReturnType<OAuthLoginFlowCallbacks['onStartOAuthLogin']>;
+  onPollAgentRunsLogin?: OAuthLoginFlowCallbacks['onPollOAuthLogin'];
+  onCancelAgentRunsLogin?: OAuthLoginFlowCallbacks['onCancelOAuthLogin'];
+}
+
+export type OAuthLoginProvider = 'kimi' | 'agentruns';
+
+export function useProviderOAuthLoginFlow(
+  callbacks: OAuthLoginProviderCallbacks,
+  options: {
+    desktop: boolean;
+    regionCards: ReadonlyArray<OAuthLoginCardSpec>;
+    fallbackCard: { titleKey: string; hintKey: string };
+    transformKimiUrl: (url: string) => string;
+    onSuccess: (provider: OAuthLoginProvider) => void;
+  },
+) {
+  const activeProvider = ref<OAuthLoginProvider>('kimi');
+  const phase = ref<'choice' | 'flow'>('choice');
+  const regionSupport = ref<OAuthRegionSupport>('pending');
+  const loginCards = computed(() =>
+    resolveOAuthLoginCards(regionSupport.value, options.regionCards, options.fallbackCard));
+  if (getCurrentInstance()) {
+    onMounted(() => {
+      void callbacks.onGetOAuthRegion?.().then((region) => {
+        regionSupport.value = region === null ? 'unsupported' : 'supported';
+      });
+    });
+  }
+  const transformUrl = (url: string): string =>
+    options.desktop && activeProvider.value === 'kimi' ? options.transformKimiUrl(url) : url;
+  const login = useOAuthLoginFlow({
+    onStartOAuthLogin: (region) => activeProvider.value === 'agentruns'
+      ? callbacks.onStartAgentRunsLogin?.() ?? Promise.resolve(null)
+      : callbacks.onStartOAuthLogin(region),
+    onPollOAuthLogin: () => activeProvider.value === 'agentruns'
+      ? callbacks.onPollAgentRunsLogin?.() ?? Promise.resolve(null)
+      : callbacks.onPollOAuthLogin(),
+    onCancelOAuthLogin: () => activeProvider.value === 'agentruns'
+      ? callbacks.onCancelAgentRunsLogin?.() ?? Promise.resolve()
+      : callbacks.onCancelOAuthLogin(),
+    onSuccess: () => options.onSuccess(activeProvider.value),
+    autoOpen: options.desktop ? createDesktopOAuthAutoOpen(transformUrl) : createWebOAuthAutoOpen(),
+    authWake: options.desktop ? createDesktopAuthWake() : createWebAuthWake(),
+  });
+  const verificationUriComplete = computed(() => login.flow.value
+    ? transformUrl(login.flow.value.verificationUriComplete)
+    : '');
+  const copied = ref(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function copyLink(): Promise<void> {
+    if (!login.flow.value) return;
+    if (!await copyTextToClipboard(verificationUriComplete.value)) return;
+    copied.value = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { copied.value = false; }, 2000);
+  }
+
+  function reopenVerification(): void {
+    if (!isHttpUrl(verificationUriComplete.value)) return;
+    window.open(verificationUriComplete.value, '_blank', 'noopener,noreferrer');
+  }
+
+  if (getCurrentScope()) onScopeDispose(() => clearTimeout(copiedTimer));
+
+  async function startLogin(provider: OAuthLoginProvider, region?: OAuthRegion): Promise<void> {
+    activeProvider.value = provider;
+    phase.value = 'flow';
+    await login.startFlow(region);
+  }
+
+  function backToChoice(): void {
+    login.cancelFlow();
+    phase.value = 'choice';
+  }
+
+  return { ...login, phase, loginCards, verificationUriComplete, startLogin, backToChoice, copied, copyLink, reopenVerification };
 }
 
 export interface UseOAuthLoginFlowOptions extends OAuthLoginFlowCallbacks {
@@ -159,6 +237,19 @@ export function useOAuthLoginFlow(options: UseOAuthLoginFlowOptions) {
           method: 'oauth',
           duration_ms: Date.now() - flowStartedAt,
           error_class: result.status === 'cancelled' ? 'cancelled' : 'expired',
+        });
+      } else if (result.status === 'error') {
+        stopTimers();
+        dropAuthWake();
+        errorMessage.value = result.errorMessage ?? null;
+        step.value = 'error';
+        options.autoOpen?.settle(false);
+        track('oauth_login_step', {
+          stage: 'error',
+          ok: false,
+          method: 'oauth',
+          duration_ms: Date.now() - flowStartedAt,
+          error_class: 'flow_error',
         });
       } else {
         scheduleNextPoll(intervalSec);

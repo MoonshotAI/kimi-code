@@ -51,7 +51,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
+import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, agentRunsSsoStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
@@ -237,6 +237,8 @@ const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore())
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
 const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
+const { signedIn: agentRunsSignedIn } = storeToRefs(agentRunsSsoStore());
+const agentRunsSsoEnabled = computed(() => client.experimentalFlags.value['agentruns_sso'] === true);
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
 const {
@@ -1769,6 +1771,23 @@ async function handleStartOAuthLogin(region?: OAuthRegion) {
   return client.startOAuthLogin(region);
 }
 
+async function handleStartAgentRunsLogin() {
+  return agentRunsSsoStore().startLogin();
+}
+
+async function handlePollAgentRunsLogin() {
+  return agentRunsSsoStore().pollLogin();
+}
+
+async function handleCancelAgentRunsLogin() {
+  await agentRunsSsoStore().cancelLogin();
+}
+
+async function handleAgentRunsLoginSuccess() {
+  if (!agentRunsSsoEnabled.value) return;
+  await agentRunsSsoStore().refreshStatus();
+}
+
 async function handlePollOAuthLogin() {
   return client.pollOAuthLogin();
 }
@@ -1796,6 +1815,13 @@ async function handleWizardLoginSuccess(): Promise<void> {
   await client.checkAuth();
   await client.load();
   refreshUpgradeRegion();
+}
+
+async function handleWizardAgentRunsLoginSuccess(): Promise<void> {
+  if (!agentRunsSsoEnabled.value) return;
+  completeOnboarding();
+  await agentRunsSsoStore().refreshStatus();
+  await client.load();
 }
 
 async function handleEditMessage(payload: {
@@ -3015,12 +3041,17 @@ function openPr(url: string): void {
     <OnboardingWizard
       v-if="initialized && showOnboarding"
       :signed-in="signedIn"
+      :agent-runs-signed-in="agentRunsSsoEnabled && agentRunsSignedIn"
       :on-start-o-auth-login="handleStartOAuthLogin"
       :on-poll-o-auth-login="handlePollOAuthLogin"
       :on-cancel-o-auth-login="handleCancelOAuthLogin"
       :on-get-o-auth-region="handleGetOAuthRegion"
+      :on-start-agent-runs-login="agentRunsSsoEnabled ? handleStartAgentRunsLogin : undefined"
+      :on-poll-agent-runs-login="agentRunsSsoEnabled ? handlePollAgentRunsLogin : undefined"
+      :on-cancel-agent-runs-login="agentRunsSsoEnabled ? handleCancelAgentRunsLogin : undefined"
       @complete="completeOnboarding"
       @login-success="handleWizardLoginSuccess"
+      @agent-runs-login-success="handleWizardAgentRunsLoginSuccess"
       @add-provider="handleWizardAddProvider"
     />
     <!-- Login Dialog overlay. It is outside `.app` so `/login` can open it too. -->
@@ -3040,7 +3071,13 @@ function openPr(url: string): void {
       :on-poll-o-auth-login="hostLoginId !== null ? () => hostsStore().pollLogin() : handlePollOAuthLogin"
       :on-cancel-o-auth-login="hostLoginId !== null ? () => hostsStore().cancelLogin() : handleCancelOAuthLogin"
       :on-get-o-auth-region="hostLoginId !== null ? () => hostsStore().loginRegion() : handleGetOAuthRegion"
+      :on-start-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handleStartAgentRunsLogin"
+      :on-poll-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handlePollAgentRunsLogin"
+      :on-cancel-agent-runs-login="hostLoginId !== null || !agentRunsSsoEnabled ? undefined : handleCancelAgentRunsLogin"
+      :kimi-signed-in="hostLoginId !== null ? false : signedIn"
+      :agent-runs-signed-in="hostLoginId !== null ? false : agentRunsSsoEnabled && agentRunsSignedIn"
       @success="hostLoginId !== null ? finishHostLogin(hostLoginId) : handleLoginSuccess()"
+      @agent-runs-success="handleAgentRunsLoginSuccess()"
       @close="hostLoginId !== null ? hostsStore().closeLogin() : (showLogin = false)"
     />
     <!-- Floating preview for tool-card media (image/video). The component

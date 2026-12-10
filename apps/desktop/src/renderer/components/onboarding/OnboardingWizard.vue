@@ -4,27 +4,19 @@ import { useI18n } from 'vue-i18n';
 import { useAppearance, type ColorScheme } from '@moonshot-ai/app-core/composables';
 import { Button } from '@moonshot-ai/app-ui';
 import { availableLocales, setLocale, type LocaleCode } from '../../i18n';
-import { type OAuthLoginFlowCallbacks, type OAuthRegion } from '@moonshot-ai/app-client/composables';
+import { type OAuthLoginProviderCallbacks } from '@moonshot-ai/app-client/composables';
 import { track } from '../../lib/track';
 import BrandLogo from './BrandLogo.vue';
 import OnboardingLoginStep from './OnboardingLoginStep.vue';
 
 const { t, locale } = useI18n();
 
-const props = defineProps<{
+const props = defineProps<OAuthLoginProviderCallbacks & {
   signedIn: boolean;
-  onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
-  onCancelOAuthLogin: () => Promise<void>;
-  onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  agentRunsSignedIn?: boolean;
 }>();
 
-const emit = defineEmits<{ complete: []; loginSuccess: []; addProvider: [] }>();
+const emit = defineEmits<{ complete: []; loginSuccess: []; agentRunsLoginSuccess: []; addProvider: [] }>();
 
 const STEPS = ['preferences', 'login'] as const;
 type WizardStep = (typeof STEPS)[number];
@@ -114,6 +106,12 @@ function onLoginSuccess(): void {
   reportOutcome('completed');
   emit('loginSuccess');
 }
+
+function onAgentRunsLoginSuccess(): void {
+  reportStepExit();
+  reportOutcome('completed');
+  emit('agentRunsLoginSuccess');
+}
 </script>
 
 <template>
@@ -181,11 +179,16 @@ function onLoginSuccess(): void {
         <div class="wiz-step-fill">
           <OnboardingLoginStep
             :signed-in="props.signedIn"
+            :agent-runs-signed-in="props.agentRunsSignedIn"
             :on-start-o-auth-login="props.onStartOAuthLogin"
             :on-poll-o-auth-login="props.onPollOAuthLogin"
             :on-cancel-o-auth-login="props.onCancelOAuthLogin"
             :on-get-o-auth-region="props.onGetOAuthRegion"
+            :on-start-agent-runs-login="props.onStartAgentRunsLogin"
+            :on-poll-agent-runs-login="props.onPollAgentRunsLogin"
+            :on-cancel-agent-runs-login="props.onCancelAgentRunsLogin"
             @success="onLoginSuccess"
+            @agent-runs-success="onAgentRunsLoginSuccess"
             @add-provider="onAddProvider"
           />
         </div>

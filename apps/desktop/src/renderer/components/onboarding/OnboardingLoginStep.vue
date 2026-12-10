@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { copyTextToClipboard, hasDesktopBridge, resolveOAuthLoginCards } from '@moonshot-ai/app-core/lib';
-import type { OAuthRegionSupport } from '@moonshot-ai/app-core/lib';
+import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import {
   useIsMobile,
-  useOAuthLoginFlow,
-  type OAuthLoginFlowCallbacks,
+  useProviderOAuthLoginFlow,
+  type OAuthLoginProviderCallbacks,
   type OAuthRegion,
 } from '@moonshot-ai/app-client/composables';
 import { withDesktopLoginSource } from '../../lib/loginSource';
-import { createDesktopAuthWake, createDesktopOAuthAutoOpen, createWebAuthWake, createWebOAuthAutoOpen, isHttpUrl } from '@moonshot-ai/app-client/lib';
 import { ActionCard, AuthStateIcon, Button, Icon, Spinner } from '@moonshot-ai/app-ui';
 import BrandLogo from './BrandLogo.vue';
 
@@ -19,33 +16,12 @@ const { t } = useI18n();
 const desktopLoginBridge = hasDesktopBridge();
 const isMobile = useIsMobile();
 
-const props = defineProps<{
+const props = defineProps<OAuthLoginProviderCallbacks & {
   signedIn: boolean;
-  onStartOAuthLogin: OAuthLoginFlowCallbacks['onStartOAuthLogin'];
-  onPollOAuthLogin: () => Promise<{
-    flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
-    resolvedAt?: string;
-    errorMessage?: string;
-  } | null>;
-  onCancelOAuthLogin: () => Promise<void>;
-  onGetOAuthRegion?: () => Promise<OAuthRegion | null>;
+  agentRunsSignedIn?: boolean;
 }>();
 
-const emit = defineEmits<{ success: []; addProvider: [] }>();
-
-const phase = ref<'choice' | 'flow'>('choice');
-
-const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, cancelFlow } = useOAuthLoginFlow({
-  onStartOAuthLogin: props.onStartOAuthLogin,
-  onPollOAuthLogin: props.onPollOAuthLogin,
-  onCancelOAuthLogin: props.onCancelOAuthLogin,
-  onSuccess: () => emit('success'),
-  autoOpen: desktopLoginBridge ? createDesktopOAuthAutoOpen(withDesktopLoginSource) : createWebOAuthAutoOpen(),
-  authWake: desktopLoginBridge ? createDesktopAuthWake() : createWebAuthWake(),
-});
-
-const copied = ref(false);
+const emit = defineEmits<{ success: []; agentRunsSuccess: []; addProvider: [] }>();
 
 const REGION_CARDS: ReadonlyArray<{ region: OAuthRegion; titleKey: string; hintKey: string }> = [
   { region: 'mainland-cn', titleKey: 'onboarding.login.kimiCnTitle', hintKey: 'onboarding.login.kimiCnHint' },
@@ -54,47 +30,16 @@ const REGION_CARDS: ReadonlyArray<{ region: OAuthRegion; titleKey: string; hintK
 
 const FALLBACK_CARD = { titleKey: 'onboarding.login.kimiTitle', hintKey: 'onboarding.login.kimiHint' } as const;
 
-const regionSupport = ref<OAuthRegionSupport>('pending');
-const loginCards = computed(() =>
-  resolveOAuthLoginCards(regionSupport.value, REGION_CARDS, FALLBACK_CARD),
-);
-
-onMounted(() => {
-  void props.onGetOAuthRegion?.().then((region) => {
-    regionSupport.value = region === null ? 'unsupported' : 'supported';
-  });
+const { step, pollError, flow, secondsLeft, autoOpenBlocked, errorMessage, startFlow, phase, loginCards, copied, copyLink, reopenVerification, startLogin, backToChoice } = useProviderOAuthLoginFlow(props, {
+  desktop: desktopLoginBridge,
+  regionCards: REGION_CARDS,
+  fallbackCard: FALLBACK_CARD,
+  transformKimiUrl: withDesktopLoginSource,
+  onSuccess: (provider) => {
+    if (provider === 'agentruns') emit('agentRunsSuccess');
+    else emit('success');
+  },
 });
-
-const verificationUriComplete = computed(() =>
-  flow.value
-    ? desktopLoginBridge
-      ? withDesktopLoginSource(flow.value.verificationUriComplete)
-      : flow.value.verificationUriComplete
-    : '',
-);
-
-function startLogin(region?: OAuthRegion): void {
-  phase.value = 'flow';
-  void startFlow(region);
-}
-
-function backToChoice(): void {
-  cancelFlow();
-  phase.value = 'choice';
-}
-
-async function copyLink(): Promise<void> {
-  if (!flow.value) return;
-  const ok = await copyTextToClipboard(verificationUriComplete.value);
-  if (!ok) return;
-  copied.value = true;
-  setTimeout(() => { copied.value = false; }, 2000);
-}
-
-function reopenVerification(): void {
-  if (!isHttpUrl(verificationUriComplete.value)) return;
-  window.open(verificationUriComplete.value, '_blank', 'noopener,noreferrer');
-}
 
 function formatSeconds(s: number): string {
   const m = Math.floor(s / 60);
@@ -117,11 +62,20 @@ function formatSeconds(s: number): string {
       v-for="card in loginCards"
       :key="card.region ?? 'oauth'"
       :disabled="card.disabled"
-      @select="startLogin(card.region)"
+      @select="startLogin('kimi', card.region)"
     >
       <template #leading><BrandLogo :size="40" /></template>
       {{ t(card.titleKey) }}
       <template v-if="card.hintKey" #hint>{{ t(card.hintKey) }}</template>
+    </ActionCard>
+    <ActionCard
+      v-if="props.onStartAgentRunsLogin && !props.agentRunsSignedIn"
+      key="agentruns-sso"
+      @select="startLogin('agentruns')"
+    >
+      <template #leading><span class="ls-card-icon"><Icon name="user" size="lg" /></span></template>
+      {{ t('login.agentRunsTitle') }}
+      <template #hint>{{ t('login.agentRunsHint') }}</template>
     </ActionCard>
     <!-- Third-party entry: lands on Settings → Providers (the parent completes
          onboarding first, same as skipping the login step). Parked on mobile

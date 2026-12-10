@@ -7,6 +7,8 @@ import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
 import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { agentRunsSsoStore, configStore } from '@moonshot-ai/app-client/stores';
+import { storeToRefs } from 'pinia';
 import { availableLocales, setLocale, type LocaleCode } from '../i18n';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
@@ -46,6 +48,16 @@ const emit = defineEmits<{
 const { t, locale } = useI18n();
 const client = useKimiWebClient();
 const { confirm } = useConfirmDialog();
+const agentRunsSso = agentRunsSsoStore();
+const agentRunsSsoEnabled = computed(() => configStore().experimentalFlags['agentruns_sso'] === true);
+const { signedIn: agentRunsSignedIn, userInfo: agentRunsUserInfo } = storeToRefs(agentRunsSso);
+const agentRunsDisplayName = computed(
+  () =>
+    agentRunsUserInfo.value?.displayName ||
+    agentRunsUserInfo.value?.preferredUsername ||
+    t('sidebar.agentRunsAccount'),
+);
+const agentRunsTenantName = computed(() => agentRunsUserInfo.value?.tenantName?.trim() ?? '');
 
 const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
 const rcMode = isRcLocation(window.location);
@@ -426,6 +438,9 @@ watch(menuOpen, (open) => {
   if (open && signedIn.value && !isSwitchingWorkspace.value) {
     void client.probeManagedMembership();
   }
+  if (open && agentRunsSsoEnabled.value) {
+    void agentRunsSso.refreshStatus();
+  }
 });
 
 watch(overflowWorkspaces, (items) => {
@@ -497,6 +512,21 @@ async function onLogout(): Promise<void> {
     action: () => client.logout(),
   });
 }
+
+async function onAgentRunsLogout(): Promise<void> {
+  if (!agentRunsSsoEnabled.value) return;
+  closeMenu();
+  try {
+    await agentRunsSso.logout();
+  } catch (error) {
+    toast({
+      variant: 'danger',
+      position: 'bottom-right',
+      title: t('warnings.operationFailedTitle'),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 </script>
 
 <template>
@@ -512,6 +542,11 @@ async function onLogout(): Promise<void> {
       <Avatar :src="userInfo?.avatar" size="sm" shape="circle" aria-hidden="true" />
       <span class="user-menu-name">{{ nickname }}</span>
       <Badge v-if="accountLevel" variant="neutral" size="sm">{{ accountLevel }}</Badge>
+    </template>
+    <template v-else-if="agentRunsSsoEnabled && agentRunsSignedIn">
+      <Avatar size="sm" shape="circle" aria-hidden="true" />
+      <span class="user-menu-name">{{ agentRunsDisplayName }}</span>
+      <Badge v-if="agentRunsTenantName" variant="neutral" size="sm">{{ agentRunsTenantName }}</Badge>
     </template>
     <template v-else>
       <Icon name="user" />
@@ -594,6 +629,26 @@ async function onLogout(): Promise<void> {
             <Icon name="music" size="sm" />
             <span class="user-menu-item-label">{{ t('sidebar.upgradeMembership') }}</span>
             <Icon name="external-link" size="sm" />
+          </MenuItem>
+          <MenuItem separator />
+        </template>
+
+        <template v-if="agentRunsSsoEnabled && agentRunsSignedIn">
+          <div class="user-menu-section-title">{{ t('sidebar.agentRunsAccount') }}</div>
+          <div class="user-menu-ws-inline-state">
+            <span>{{ agentRunsDisplayName }}</span>
+            <Badge v-if="agentRunsTenantName" variant="neutral" size="sm">{{ agentRunsTenantName }}</Badge>
+          </div>
+          <MenuItem @click="void onAgentRunsLogout()" @mouseenter="scheduleSubmenuClose">
+            <Icon name="log-out" size="sm" />
+            <span class="user-menu-item-label">{{ t('sidebar.agentRunsSignOut') }}</span>
+          </MenuItem>
+          <MenuItem separator />
+        </template>
+        <template v-else-if="agentRunsSsoEnabled && signedIn">
+          <MenuItem @click="onLogin" @mouseenter="scheduleSubmenuClose">
+            <Icon name="log-in" size="sm" />
+            <span class="user-menu-item-label">{{ t('sidebar.agentRunsSignIn') }}</span>
           </MenuItem>
           <MenuItem separator />
         </template>

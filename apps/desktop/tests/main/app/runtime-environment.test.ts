@@ -138,6 +138,38 @@ describe('runtime-environment persistence and process env management', () => {
     expect(getRuntimeEnvironmentState(appMocks.userDataDir).available).toBe(false);
   });
 
+  it('applies independent SSO endpoints and a text client ID without changing Kimi endpoints', () => {
+    vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://auth.example.com');
+    const input = parseRuntimeEnvironmentInput(true, JSON.stringify({
+      AGENTRUNS_OAUTH_HOST: ' https://sso.example.com ',
+      AGENTRUNS_OAUTH_CLIENT_ID: ' example-desktop ',
+    }));
+    expect(input.overrides).toEqual({
+      AGENTRUNS_OAUTH_HOST: 'https://sso.example.com',
+      AGENTRUNS_OAUTH_CLIENT_ID: 'example-desktop',
+    });
+    writeRuntimeEnvironment(input, appMocks.userDataDir);
+    applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
+    expect(process.env['AGENTRUNS_OAUTH_HOST']).toBe('https://sso.example.com');
+    expect(process.env['AGENTRUNS_OAUTH_CLIENT_ID']).toBe('example-desktop');
+    expect(process.env['KIMI_CODE_OAUTH_HOST']).toBe('https://auth.example.com');
+
+    restoreRuntimeEnvironmentForRelaunch();
+    expect(process.env['AGENTRUNS_OAUTH_HOST']).toBeUndefined();
+    expect(process.env['AGENTRUNS_OAUTH_CLIENT_ID']).toBeUndefined();
+    expect(process.env['KIMI_CODE_OAUTH_HOST']).toBe('https://auth.example.com');
+  });
+
+  it.each([
+    [{ AGENTRUNS_OAUTH_HOST: 'ftp://sso.example.com' }, 'AGENTRUNS_OAUTH_HOST', 'invalid-url'],
+    [{ AGENTRUNS_OAUTH_HOST: 'https://user:pass@sso.example.com' }, 'AGENTRUNS_OAUTH_HOST', 'invalid-url'],
+    [{ AGENTRUNS_OAUTH_CLIENT_ID: 42 }, 'AGENTRUNS_OAUTH_CLIENT_ID', 'invalid-shape'],
+  ])('reports the field for invalid SSO configuration %j', (input, field, code) => {
+    expect(() => parseRuntimeEnvironmentInput(true, JSON.stringify(input))).toThrow(
+      expect.objectContaining({ name: 'RuntimeEnvironmentValidationError', field, code }),
+    );
+  });
+
   it.each([
     ['{ bad json', true, 'invalid-json'],
     ['[]', true, 'invalid-shape'],

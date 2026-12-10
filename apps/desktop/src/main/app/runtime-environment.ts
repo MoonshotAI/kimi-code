@@ -138,15 +138,20 @@ export function normalizeOverridesObject(
     if (rawItem === undefined || rawItem === null) continue;
     if (typeof rawItem !== 'string') {
       throw new RuntimeEnvironmentValidationError({
-        code: key === 'KIMI_CODE_HOME' ? 'invalid-home' : 'invalid-url',
+        code: key === 'AGENTRUNS_OAUTH_CLIENT_ID' ? 'invalid-shape' : key === 'KIMI_CODE_HOME' ? 'invalid-home' : 'invalid-url',
         message: `Expected string value for ${key}`,
         field: key,
       });
     }
     const trimmed = rawItem.trim();
     if (trimmed === '') continue;
-    overrides[key] =
-      key === 'KIMI_CODE_HOME' ? normalizePortableHome(trimmed) : normalizeEndpoint(trimmed, key);
+    if (key === 'KIMI_CODE_HOME') {
+      overrides[key] = normalizePortableHome(trimmed);
+    } else if (key === 'AGENTRUNS_OAUTH_CLIENT_ID') {
+      overrides[key] = trimmed;
+    } else {
+      overrides[key] = normalizeEndpoint(trimmed, key);
+    }
   }
   if (requireNonEmpty && Object.keys(overrides).length === 0) {
     throw new RuntimeEnvironmentValidationError({

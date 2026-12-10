@@ -1,3 +1,5 @@
+import type { AgentRunsSsoStatus, AgentRunsSsoUserInfoResult } from '@moonshot-ai/kimi-code-oauth';
+export type { AgentRunsUserInfo, AgentRunsSsoStatus, AgentRunsSsoUserInfoResult } from '@moonshot-ai/kimi-code-oauth';
 
 import type { ToolMedia } from '../client/types';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
@@ -1678,6 +1680,12 @@ export interface KimiWebApi {
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
+  startAgentRunsSsoLogin(): Promise<OAuthLoginStartResult>;
+  pollAgentRunsSsoLogin(): Promise<OAuthLoginPollResult | null>;
+  cancelAgentRunsSsoLogin(): Promise<{ cancelled: boolean; status: string }>;
+  getAgentRunsSsoStatus(): Promise<AgentRunsSsoStatus>;
+  getAgentRunsSsoUserInfo(): Promise<AgentRunsSsoUserInfoResult>;
+  logoutAgentRunsSso(): Promise<{ loggedOut: boolean }>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
   getUiPreferences(): Promise<AppUiPreferences>;
   patchUiPreferences(
@@ -1702,6 +1710,15 @@ export interface KimiWebApi {
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';
+
+export type OAuthLoginPollStatus = 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled' | 'error';
+
+export interface OAuthLoginPollResult {
+  flowId: string;
+  status: OAuthLoginPollStatus;
+  resolvedAt?: string;
+  errorMessage?: string;
+}
 
 export type OAuthLoginStartResult =
   | {

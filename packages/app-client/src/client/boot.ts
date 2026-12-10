@@ -5,6 +5,7 @@ import type { BootStage } from '@moonshot-ai/app-core/lib';
 import { isSessionAdminLocation, logError, logInfo, logWarn, readDashboardTargetFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
+import { agentRunsSsoStore } from '../stores/agentrunsSso';
 import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
@@ -194,6 +195,11 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         trace('server', 'models', (reportError) => deps.modelProvider.loadModels(reportError)),
       ]);
       options.signal.throwIfAborted();
+      if (configStore().experimentalFlags['agentruns_sso'] === true) {
+        void agentRunsSsoStore().refreshStatus();
+      } else {
+        agentRunsSsoStore().reset();
+      }
 
       if (!firstLoad) await trace('auth', 'check', (reportError) => authStore().checkAuth(reportError));
       options.signal.throwIfAborted();
