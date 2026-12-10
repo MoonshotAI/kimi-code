@@ -733,7 +733,7 @@ export interface WebFetchFallbackEvent {
 
 export interface MediaResolveFallbackEvent {
   kind: 'image' | 'video';
-  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid';
+  reason: 'unsupported' | 'read_failed' | 'upload_failed' | 'invalid' | 'over_budget';
   model?: string;
 }
 

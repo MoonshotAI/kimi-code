@@ -930,7 +930,7 @@ describe('ReadTool', () => {
     expect(result.isError).not.toBe(true);
     expect(result.output).toEqual([
       { type: 'text', text: '<image path="/tmp/sample.png">' },
-      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged' } },
+      { type: 'image_url', imageUrl: { url: 'kimi-file://f_merged?budget=read' } },
       { type: 'text', text: '</image>' },
     ]);
     expect(result.note).toContain('Read image file.');
