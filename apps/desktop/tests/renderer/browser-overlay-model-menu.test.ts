@@ -10,7 +10,7 @@ const modelMenuProps: { hostFrame?: { x: number; y: number; viewportWidth: numbe
 vi.mock('@moonshot-ai/app-components', async () => {
   const { ref } = await import('vue');
   return {
-    ModelQuickMenu: defineComponent({
+    ModelSelectMenu: defineComponent({
       props: ['hostFrame'],
       setup(props, { expose }) {
         const el = ref<HTMLElement>();
