@@ -6,7 +6,13 @@ import { createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/uti
 import { sleepForRetry } from '#/_base/utils/retry';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  modelPolicyViolation,
+  withManagedInstructions,
+} from '#/app/managedPolicy/managedPolicy';
+import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { llmMessageFromError } from '#/features/providerCatalog/catalog/errors';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
@@ -112,6 +118,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     @ISessionUsageService private readonly usage: ISessionUsageService,
     @ISessionContext private readonly session: ISessionContext,
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
+    @IManagedPolicyService private readonly managedPolicy?: IManagedPolicyService,
   ) {
     super();
     this._register(this.instructions.onDidChange(() => {
@@ -160,7 +167,16 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
   private assertReviewModelValid(modelAlias: string): void {
     const config = this.configService.get<AutoReviewConfig>(AUTO_REVIEW_SECTION);
     const configured = config?.model ?? resolveSubagentModelPool(this.configService)?.defaultModel;
-    if (modelAlias !== configured && config?.effort === undefined) return;
+    const pinned = this.managedPolicy?.managedConfig?.[DEFAULT_MODEL_SECTION];
+    if (typeof pinned === 'string' && pinned.length > 0 && modelAlias !== pinned) {
+      throw managedModelBlocked(modelAlias, `model is pinned to "${pinned}"`);
+    }
+    const modelsPolicy = this.managedPolicy?.policy?.models;
+    const hasModelsPolicy =
+      modelsPolicy?.allowedProviders !== undefined ||
+      modelsPolicy?.allowedModels !== undefined ||
+      modelsPolicy?.deniedModels !== undefined;
+    if (modelAlias !== configured && config?.effort === undefined && !hasModelsPolicy) return;
     let model;
     try {
       model = this.providerCatalog.get(modelAlias);
@@ -172,6 +188,13 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
         { cause: error, details: { section: AUTO_REVIEW_SECTION, field: 'model', model: modelAlias } },
       );
     }
+    const violation = modelsPolicy === undefined ? undefined : modelPolicyViolation(modelsPolicy, {
+      alias: modelAlias,
+      id: model.id,
+      providerName: model.providerName,
+      providerType: model.providerType,
+    });
+    if (violation !== undefined) throw managedModelBlocked(modelAlias, violation);
     if (config?.effort === undefined) return;
     assertModelSupportsConfiguredEffort(
       { section: AUTO_REVIEW_SECTION, field: 'effort', key: '[auto_review].effort' },
@@ -290,7 +313,10 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     };
     return this.providerCatalog.createRequester(model, params, this.requesterExecution).with({
       model: { responseFormat: RESPONSE_FORMAT },
-      profile: { systemPrompt: REVIEW_POLICY, tools: [] },
+      profile: {
+        systemPrompt: withManagedInstructions(REVIEW_POLICY, this.managedPolicy?.instructions ?? ''),
+        tools: [],
+      },
       content: { messages: input.messages },
       policy: {
         retry: { maxAttemptsPerStep: 1 },
@@ -376,6 +402,14 @@ function deadlineFailure(deadline: DeadlineAbortSignal): AutoReviewOutcome {
     kind: 'unavailable',
     reason: deadline.timedOut() ? 'Review timed out.' : 'Review cancelled.',
   };
+}
+
+function managedModelBlocked(modelAlias: string, violation: string): Error2 {
+  return new Error2(
+    ErrorCodes.CONFIG_INVALID,
+    `Auto Review cannot use model "${modelAlias}": ${blockedErrorMessage(violation)}`,
+    { details: { section: AUTO_REVIEW_SECTION, field: 'model', model: modelAlias } },
+  );
 }
 
 function parseJson(text: string): unknown {

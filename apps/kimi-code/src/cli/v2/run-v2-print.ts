@@ -64,6 +64,7 @@ import {
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -847,6 +848,13 @@ function dispatchNativeEvent(
     }
     case 'auto_review.decision':
       return;
+    case 'warning': {
+      const warning = event as unknown as WarningIssued;
+      if (warning.code === 'auto_review_unavailable') {
+        stderr.write(`Warning: ${warning.message}\n`);
+      }
+      return;
+    }
   }
 }
 

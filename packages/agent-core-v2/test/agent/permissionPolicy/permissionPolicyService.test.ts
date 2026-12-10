@@ -32,6 +32,8 @@ import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { AgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicyService';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import { SensitiveFileAccessAskPermissionPolicyService } from '#/agent/permissionPolicy/policies/sensitive-file-access-ask';
+import { createAutoReviewReviewer } from '#/features/autoReview/autoReviewGate';
+import type { IAutoReviewService } from '#/features/autoReview/review';
 import {
   IAgentPermissionRulesService,
   type IAgentPermissionRulesService as PermissionRulesServiceContract,
@@ -78,12 +80,16 @@ describe('AgentPermissionPolicyService chain', () => {
   let autoReviewEnabled: boolean;
   let records: TelemetryRecord[];
   let executorEvents: ToolExecutorEventStubs;
+  let managedRules: PermissionRule[];
+  let requestToolApproval: ReturnType<typeof vi.fn<IAgentToolApprovalService['requestToolApproval']>>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     records = [];
     mode = 'manual';
     rules = [];
+    managedRules = [];
+    requestToolApproval = vi.fn<IAgentToolApprovalService['requestToolApproval']>(async () => undefined);
     sessionApprovalRulePatterns = [];
     workspace = workspaceStub('/workspace');
     hostArgs = { requestHeaders: {}, nonInteractive: false };
@@ -151,13 +157,17 @@ describe('AgentPermissionPolicyService chain', () => {
         reg.defineInstance(ITelemetryService, recordingTelemetry(records));
         reg.definePartialInstance(IAgentToolApprovalService, {
           resolvePermissionResolution: async () => undefined,
-          requestToolApproval: async () => undefined,
+          requestToolApproval,
         });
         reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.definePartialInstance(IGitService, { findWorkTree: async () => null });
         reg.define(IBashParserService, BashParserService);
-        reg.definePartialInstance(IManagedPolicyService, {});
+        reg.definePartialInstance(IManagedPolicyService, {
+          get managedRules() {
+            return managedRules;
+          },
+        });
         reg.define(IAgentPermissionPolicyService, AgentPermissionPolicyService);
       },
       strict: true,
@@ -747,6 +757,37 @@ describe('AgentPermissionPolicyService chain', () => {
         result: { kind: 'ask' },
       });
     }
+  });
+
+  it('keeps managed ask rules in human approval instead of delegating them to auto review', async () => {
+    autoReviewEnabled = true;
+    managedRules = [{ decision: 'ask', scope: 'managed', pattern: 'Bash(git push *)' }];
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'allow', risk: 'low' }));
+    const gate = ix.get(IAgentPermissionGate);
+    disposables.add(gate.registerReviewer(
+      createAutoReviewReviewer(
+        ix.get(IFlagService),
+        ix.get(IAgentPermissionModeService),
+        ix.get(IAgentPermissionPolicyService),
+        { review },
+      ),
+    ));
+
+    for (const nextMode of ['yolo', 'auto'] as const) {
+      mode = nextMode;
+      await executorEvents.fireBeforeExecute(policyContext({
+        toolName: 'Bash',
+        args: { command: 'git push origin main', timeout: 60 },
+      }));
+    }
+
+    expect(review).not.toHaveBeenCalled();
+    expect(requestToolApproval).toHaveBeenCalledTimes(2);
+    expect(requestToolApproval).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ kind: 'ask' }),
+      'managed-rule',
+    );
   });
 
   it('does not let session approval history exempt dangerous commands', async () => {

@@ -2,6 +2,7 @@ import {
   kimiCliCommand,
   kimiCliEnv,
   kimiServiceStubs,
+  mergeKimiConfig,
   TestProcess,
   type ProcessExit,
   writeKimiConfig,
@@ -60,6 +61,27 @@ test('kimi -p frames text replies and keeps thinking, tools and the resume hint 
   expect(cli.stderrTail()).toMatch(/To resume this session: kimi -r \S+/);
   expect(model.requests('main')).toHaveLength(2);
   expect(model.requests('main')[1]!.texts('tool').join('\n')).toContain('tool-output');
+});
+
+test('kimi -p writes the auto review outage warning to stderr without polluting stdout', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(
+    bash('mkdir -p .tmp/print-review', { id: 'review-tool' }),
+    say('Done'),
+  );
+  model.lane('side').script(
+    httpError(400, { message: 'prompt is too long', type: 'context_length_exceeded' }),
+  );
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, mergeKimiConfig(fakeModelConfig(model), {
+    extra: { experimental: { cli: { auto_review: true } } },
+  }));
+
+  const cli = startPrint(testHome, ['-p', 'Create the directory.']);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(0);
+  expect(cli.stdoutTail()).toBe('• Done\n\n');
+  expect(cli.stderrTail()).toContain('Warning: Auto Review is unavailable');
 });
 
 test('kimi -p emits ordered JSON records for retries, assistant tool calls, results and the resume hint', { timeout: 90_000 }, async ({ model, testHome }) => {

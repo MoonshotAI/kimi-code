@@ -250,6 +250,22 @@ export class AcpSession {
           'Compaction is blocked by the current turn; retry when the turn is idle.',
         );
       }),
+      events.on('warning', (event) => {
+        if (event.code !== 'auto_review_unavailable') return;
+        if (this.notices) {
+          this.emit({
+            sessionId: this.sessionId,
+            update: {
+              sessionUpdate: 'notice',
+              severity: 'warning',
+              title: 'Auto Review unavailable',
+              description: event.message,
+            },
+          });
+          return;
+        }
+        this.emitLocalChunk(`\n\nWarning: ${event.message}\n\n`);
+      }),
     );
     const bus = this.resolveMainAgentBus(this.sessionId);
     if (bus === undefined) {

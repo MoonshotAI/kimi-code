@@ -15,6 +15,7 @@ import type { IAgentStateService } from '#/agent/state/agentState';
 import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { BashParserService } from '#/app/bashParser/bashParserService';
 import type { FsGitStatusResponse } from '#/app/git/git';
+import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -521,6 +522,11 @@ describe('SessionAutoReviewService', () => {
     readonly secondaryModel?: { readonly defaultModel: string; readonly defaultEffort?: string };
     readonly catalogModel?: Model;
     readonly thinking?: ThinkingConfig;
+    readonly managedPolicy?: {
+      readonly managedConfig?: Record<string, unknown>;
+      readonly models?: IManagedPolicyService['policy']['models'];
+      readonly instructions?: string;
+    };
   } = {}): SessionAutoReviewService {
     const registry = new ProviderCatalogService();
     const respond = options.respond ?? allowStep;
@@ -553,6 +559,11 @@ describe('SessionAutoReviewService', () => {
         agentsMdPaths: ['/workspace/AGENTS.md'],
         onDidChange: instructionsChange.event,
       } as unknown as ISessionInstructionsProvider,
+      options.managedPolicy === undefined ? undefined : ({
+        managedConfig: options.managedPolicy.managedConfig ?? {},
+        policy: { ...EMPTY_MANAGED_POLICY, models: options.managedPolicy.models ?? {} },
+        instructions: options.managedPolicy.instructions ?? '',
+      } as unknown as IManagedPolicyService),
     ));
   }
 
@@ -617,6 +628,31 @@ describe('SessionAutoReviewService', () => {
     const catalogModel = effortModel({ supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' }, providerType);
     await execute(makeSessionService({ catalogModel, ...rest }));
     expect(requestedEfforts).toEqual([effort]);
+  });
+
+  it('enforces managed model restrictions and appends managed instructions to review requests', async () => {
+    const managedPolicy = {
+      models: { allowedProviders: ['managed-corp'] },
+      instructions: '# Organization-Managed Policy Instructions\n\nNever push to production.',
+    };
+    expect(() => makeSessionService({ model: 'review-model', managedPolicy }))
+      .toThrow('Blocked by managed policy: provider for model "review-model" is not in allowed_providers');
+    await expect(execute(makeSessionService({ model: 'review-model', flagEnabled: false, managedPolicy })))
+      .rejects.toThrow('Blocked by managed policy');
+    await expect(execute(makeSessionService({
+      flagEnabled: false,
+      catalogModel: { ...baseModel, providerType: 'managed-corp' } as Model,
+      managedPolicy: { managedConfig: { defaultModel: 'pinned-model' } },
+    }))).rejects.toThrow('model is pinned to "pinned-model"');
+    expect(fakeModel.requests('side')).toHaveLength(0);
+
+    await execute(makeSessionService({
+      catalogModel: { ...baseModel, providerType: 'managed-corp' } as Model,
+      managedPolicy,
+    }));
+    const requests = fakeModel.requests('side');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.view.system).toContain('Never push to production.');
   });
 
   it('rejects an [auto_review].effort that the review model does not support', async () => {

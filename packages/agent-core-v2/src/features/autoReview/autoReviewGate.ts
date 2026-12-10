@@ -31,6 +31,7 @@ export function createAutoReviewReviewer(
       !flags.enabled(AUTO_REVIEW_FLAG_ID) ||
       modes.mode === 'manual' ||
       evaluation.policyName === 'user-configured-ask' ||
+      (evaluation.policyName === 'managed-rule' && evaluation.result.kind === 'ask') ||
       (context.toolCall.name !== 'Bash' && !isMcpToolName(context.toolCall.name))
     ) {
       return undefined;
