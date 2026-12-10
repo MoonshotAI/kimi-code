@@ -93,7 +93,6 @@
     "packages/agent-core-v2/test/features/providerCatalog/catalog/provider/providerCatalogService.providers.test.ts": 1,
     "packages/agent-core-v2/test/features/providerCatalog/config/discovery.test.ts": 1,
     "packages/agent-core-v2/test/features/providerCatalog/config/kosongConfigService.test.ts": 1,
-    "packages/agent-core-v2/test/features/sessionExport/sessionExport.test.ts": 1,
     "packages/agent-core-v2/test/features/skill/project/skillCatalog.test.ts": 3,
     "packages/agent-core-v2/test/features/swarm/sessionSwarm.test.ts": 3,
     "packages/agent-core-v2/test/features/tower/towerFeature.test.ts": 1,
