@@ -222,3 +222,4 @@ export async function openModelPicker(sessionId?: string): Promise<void> {
 }
 
 export const OpenMarketCardKey: InjectionKey<(workspaceId: string, cardId: string) => void> = Symbol('openMarketCard');
+export const OpenScheduledTaskKey: InjectionKey<(sessionId: string, taskId: string) => void> = Symbol('openScheduledTask');

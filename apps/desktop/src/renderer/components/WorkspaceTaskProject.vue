@@ -11,8 +11,12 @@ import { FilePreview, MarketCardEvidence, SearchSessionsDialog, TaskRunDetail, W
 import { useKimiI18n } from '@moonshot-ai/app-i18n';
 import { Button, Dialog, Icon } from '@moonshot-ai/app-ui';
 
-const props = defineProps<{ workspaceId: string }>();
-const emit = defineEmits<{ conversation: [source: TaskSessionSource, target?: { turnNumber?: number; toolId?: string; compose?: boolean }] }>();
+const props = defineProps<{ workspaceId: string; dialogTarget?: Extract<TaskCenterTarget, { taskId: string }> }>();
+const emit = defineEmits<{
+  conversation: [source: TaskSessionSource, target?: { turnNumber?: number; toolId?: string; compose?: boolean }];
+  open: [target: TaskCenterTarget];
+  close: [];
+}>();
 const client = useKimiWebClient();
 const projects = workspacesStore();
 const i18n = useKimiI18n();
@@ -20,6 +24,7 @@ const { t } = i18n;
 const project = computed(() => projects.workspaceById.get(props.workspaceId));
 const projectHostId = computed(() => project.value?.hostId ?? null);
 const selected = computed(() => {
+  if (props.dialogTarget) return props.dialogTarget;
   const page = client.taskCenterTarget.value;
   return page && 'workspaceId' in page && page.workspaceId === props.workspaceId ? page : undefined;
 });
@@ -32,7 +37,7 @@ watch(target, (next, previous) => {
   }
 }, { flush: 'post' });
 watch([target, project], ([page, workspace]) => {
-  if (page && workspace && page.expectedHostId === undefined) client.openTaskCenter({ ...page, expectedHostId: workspace.hostId ?? null }, 'replace');
+  if (!props.dialogTarget && page && workspace && page.expectedHostId === undefined) client.openTaskCenter({ ...page, expectedHostId: workspace.hostId ?? null }, 'replace');
 }, { immediate: true, flush: 'sync' });
 const hostId = computed(() => target.value?.expectedHostId ?? undefined);
 const hostName = computed(() => hostId.value ? hostsStore().hostLabel(hostId.value, t) : '');
@@ -42,7 +47,13 @@ function selectWorkspace(workspaceId: string) {
   if (workspace) client.openTaskCenter({ workspaceId, expectedHostId: workspace.hostId ?? null });
 }
 function openTarget(page: TaskCenterTarget) {
-  client.openTaskCenter({ ...page, expectedHostId: target.value?.expectedHostId });
+  const next = { ...page, expectedHostId: target.value.expectedHostId };
+  if (props.dialogTarget) emit('open', next);
+  else client.openTaskCenter(next);
+}
+function closeDetail() {
+  if (props.dialogTarget) emit('close');
+  else client.openTaskCenter();
 }
 const connected = computed(() => connectionStore().connection === 'connected' && ['local', 'ready'].includes(hostsStore().displayState(hostId.value)));
 const visible = ref(!document.hidden);
@@ -107,41 +118,47 @@ provide(ResolveImageKey, async src => result.value?.kind === 'file' && (src === 
 
 <template>
   <section class="task-project" :data-workspace-id="workspaceId">
-    <header class="project-header">
-      <div><h2>{{ project?.name }}</h2><span v-if="hostName" class="project-host">{{ hostName }}</span></div>
-      <Button v-if="project && supported !== false" class="create-task" variant="secondary" icon="plus" :disabled="!available" @click="createInChat">{{ t('workspace.taskCenter.create') }}</Button>
-    </header>
-    <p v-if="!project" class="page-message">{{ t('workspace.taskCenter.missing') }}</p>
-    <p v-else-if="hostChanged" role="alert">{{ t('workspace.taskCenter.workspaceHostChanged') }} <Button variant="text" @click="selectWorkspace(target.workspaceId)">{{ t('workspace.taskCenter.reload') }}</Button></p>
-    <template v-else>
-      <p v-if="!connected" class="page-message">{{ t('workspace.taskCenter.offline') }} <span v-if="updatedAt !== undefined">{{ t('workspace.taskCenter.cache', { time: new Date(updatedAt).toLocaleString(i18n.locale === 'zh' ? 'zh-CN' : i18n.locale, { hour12: false }) }) }}</span></p>
-      <p v-else-if="supported === false" class="page-message">{{ t('workspace.taskCenter.unsupported') }}</p>
-      <p v-if="probeError || (available && error)" role="alert">{{ probeError || error }} <Button variant="text" @click="probeError ? retryProbe() : reload()">{{ t('workspace.taskCenter.reload') }}</Button></p>
-      <template v-if="supported !== false">
-        <div v-if="connected && !updatedAt && !error && !probeError && (loading || supported === undefined) && !tasks.length" class="task-loading" role="status"><span>{{ t('workspace.taskCenter.loading') }}</span><div class="skeleton-grid"><div v-for="index in 2" :key="index" class="skeleton-card" /></div></div>
-        <p v-if="pickerError" role="alert">{{ pickerError }} <Button variant="text" @click="createInChat">{{ t('workspace.taskCenter.reload') }}</Button></p>
-        <p v-if="noSession" class="page-message">{{ t('workspace.taskCenter.noSession') }}</p>
-        <p v-if="sessionNamesError" role="alert">{{ sessionNamesError }} <Button variant="text" @click="retryNames">{{ t('workspace.taskCenter.reload') }}</Button></p>
-        <p v-if="incomplete.length" role="alert">{{ t('workspace.taskCenter.partial') }} · {{ incomplete.join(', ') }}</p>
-        <p v-if="actionError && !target.taskId" role="alert">{{ actionError }}</p>
-        <p v-if="notice && !target.taskId" class="page-message" role="status">{{ t('workspace.taskCenter.' + (notice === 'accepted' ? 'accepted' : 'cancelledNotice')) }} <Button v-if="accepted" variant="text" @click="openTarget(accepted)">{{ t('workspace.taskCenter.executionDetails') }}</Button></p>
-        <WorkspaceTaskCenter :tasks="tasks" :runs="[]" :available="available" :pending="pending" :names="names" :can-run="canRunWorkspaceTask" @open="openTarget" @session="conversation" @run="runNow" @cancel="cancelSchedule" />
-        <div v-if="!target.taskId && updatedAt !== undefined && !tasks.length && !incomplete.length && !error" class="empty-tasks"><Icon name="clock" size="lg" /><h3>{{ t('workspace.taskCenter.empty') }}</h3><p>{{ t('workspace.taskCenter.emptyHint') }}</p></div>
-        <Dialog v-if="target.taskId" :open="true" :title="t('workspace.taskCenter.' + (target.executionId ? 'executionDetails' : 'details'))" size="lg" panel-class="task-detail-dialog" :panel-style="{ borderRadius: 'var(--task-detail-radius)' }" @close="client.openTaskCenter()">
-          <template #head><h2 ref="detailTitle" class="detail-title">{{ t('workspace.taskCenter.' + (target.executionId ? 'executionDetails' : 'details')) }}</h2></template>
-          <Button v-if="target.executionId" class="detail-back" variant="ghost" size="sm" icon="arrow-left" @click="openTarget({ workspaceId: target.workspaceId, sessionId: target.sessionId, taskId: target.taskId })">{{ t('workspace.taskCenter.history') }}</Button>
-          <p v-if="!connected">{{ t('workspace.taskCenter.offline') }}</p>
-          <p v-if="error" role="alert">{{ error }}</p>
+    <template v-if="!dialogTarget">
+      <header class="project-header">
+        <div><h2>{{ project?.name }}</h2><span v-if="hostName" class="project-host">{{ hostName }}</span></div>
+        <Button v-if="project && supported !== false" class="create-task" variant="secondary" icon="plus" :disabled="!available" @click="createInChat">{{ t('workspace.taskCenter.create') }}</Button>
+      </header>
+      <p v-if="!project" class="page-message">{{ t('workspace.taskCenter.missing') }}</p>
+      <p v-else-if="hostChanged" role="alert">{{ t('workspace.taskCenter.workspaceHostChanged') }} <Button variant="text" @click="selectWorkspace(target.workspaceId)">{{ t('workspace.taskCenter.reload') }}</Button></p>
+      <template v-else>
+        <p v-if="!connected" class="page-message">{{ t('workspace.taskCenter.offline') }} <span v-if="updatedAt !== undefined">{{ t('workspace.taskCenter.cache', { time: new Date(updatedAt).toLocaleString(i18n.locale === 'zh' ? 'zh-CN' : i18n.locale, { hour12: false }) }) }}</span></p>
+        <p v-else-if="supported === false" class="page-message">{{ t('workspace.taskCenter.unsupported') }}</p>
+        <p v-if="probeError || (available && error)" role="alert">{{ probeError || error }} <Button variant="text" @click="probeError ? retryProbe() : reload()">{{ t('workspace.taskCenter.reload') }}</Button></p>
+        <template v-if="supported !== false">
+          <div v-if="connected && !updatedAt && !error && !probeError && (loading || supported === undefined) && !tasks.length" class="task-loading" role="status"><span>{{ t('workspace.taskCenter.loading') }}</span><div class="skeleton-grid"><div v-for="index in 2" :key="index" class="skeleton-card" /></div></div>
+          <p v-if="pickerError" role="alert">{{ pickerError }} <Button variant="text" @click="createInChat">{{ t('workspace.taskCenter.reload') }}</Button></p>
+          <p v-if="noSession" class="page-message">{{ t('workspace.taskCenter.noSession') }}</p>
+          <p v-if="sessionNamesError" role="alert">{{ sessionNamesError }} <Button variant="text" @click="retryNames">{{ t('workspace.taskCenter.reload') }}</Button></p>
           <p v-if="incomplete.length" role="alert">{{ t('workspace.taskCenter.partial') }} · {{ incomplete.join(', ') }}</p>
-          <p v-if="actionError" role="alert">{{ actionError }}</p>
-          <p v-if="notice" role="status">{{ t('workspace.taskCenter.' + (notice === 'accepted' ? 'accepted' : 'cancelledNotice')) }} <Button v-if="accepted" variant="text" @click="openTarget(accepted)">{{ t('workspace.taskCenter.executionDetails') }}</Button></p>
-          <p v-if="loading && !detail && !run">{{ t('workspace.taskCenter.loading') }}</p>
-          <p v-if="target.sessionId" class="detail-source"><Button variant="text" :disabled="!available" @click="conversation(target.sessionId)">{{ names.get(target.sessionId) || target.sessionId }}</Button></p>
-          <TaskRunDetail v-if="run" :run="run" :available="available" :source-loaded="sourceLoaded" @result="showResult" @locate="locate" />
-          <WorkspaceTaskCenter v-else-if="!target.executionId" :task-ref="target" :tasks="[]" :detail="detail" :runs="runs" :available="available" :pending="pending" :names="names" :can-run="canRunWorkspaceTask" @open="openTarget" @session="conversation" @run="runNow" @cancel="cancelSchedule" />
-        </Dialog>
+          <p v-if="actionError && !target.taskId" role="alert">{{ actionError }}</p>
+          <p v-if="notice && !target.taskId" class="page-message" role="status">{{ t('workspace.taskCenter.' + (notice === 'accepted' ? 'accepted' : 'cancelledNotice')) }} <Button v-if="accepted" variant="text" @click="openTarget(accepted)">{{ t('workspace.taskCenter.executionDetails') }}</Button></p>
+          <WorkspaceTaskCenter :tasks="tasks" :runs="[]" :available="available" :pending="pending" :names="names" :can-run="canRunWorkspaceTask" @open="openTarget" @session="conversation" @run="runNow" @cancel="cancelSchedule" />
+          <div v-if="!target.taskId && updatedAt !== undefined && !tasks.length && !incomplete.length && !error" class="empty-tasks"><Icon name="clock" size="lg" /><h3>{{ t('workspace.taskCenter.empty') }}</h3><p>{{ t('workspace.taskCenter.emptyHint') }}</p></div>
+        </template>
       </template>
     </template>
+    <Dialog v-if="target.taskId && (dialogTarget || (project && !hostChanged && supported !== false))" :open="true" :title="t('workspace.taskCenter.' + (target.executionId ? 'executionDetails' : 'details'))" size="lg" panel-class="task-detail-dialog" :panel-style="{ borderRadius: 'var(--task-detail-radius)' }" @close="closeDetail">
+      <template #head><h2 ref="detailTitle" class="detail-title">{{ t('workspace.taskCenter.' + (target.executionId ? 'executionDetails' : 'details')) }}</h2></template>
+      <Button v-if="target.executionId" class="detail-back" variant="ghost" size="sm" icon="arrow-left" @click="openTarget({ workspaceId: target.workspaceId, sessionId: target.sessionId, taskId: target.taskId })">{{ t('workspace.taskCenter.history') }}</Button>
+      <p v-if="!project" role="alert">{{ t('workspace.taskCenter.missing') }}</p>
+      <p v-else-if="hostChanged" role="alert">{{ t('workspace.taskCenter.workspaceHostChanged') }}</p>
+      <p v-else-if="supported === false" role="alert">{{ t('workspace.taskCenter.unsupported') }}</p>
+      <p v-if="probeError" role="alert">{{ probeError }} <Button variant="text" @click="retryProbe">{{ t('workspace.taskCenter.reload') }}</Button></p>
+      <p v-if="!connected">{{ t('workspace.taskCenter.offline') }}</p>
+      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="incomplete.length" role="alert">{{ t('workspace.taskCenter.partial') }} · {{ incomplete.join(', ') }}</p>
+      <p v-if="actionError" role="alert">{{ actionError }}</p>
+      <p v-if="notice" role="status">{{ t('workspace.taskCenter.' + (notice === 'accepted' ? 'accepted' : 'cancelledNotice')) }} <Button v-if="accepted" variant="text" @click="openTarget(accepted)">{{ t('workspace.taskCenter.executionDetails') }}</Button></p>
+      <p v-if="loading && !detail && !run">{{ t('workspace.taskCenter.loading') }}</p>
+      <p v-if="target.sessionId" class="detail-source"><Button variant="text" :disabled="!available" @click="conversation(target.sessionId)">{{ names.get(target.sessionId) || target.sessionId }}</Button></p>
+      <TaskRunDetail v-if="run" :run="run" :available="available" :source-loaded="sourceLoaded" @result="showResult" @locate="locate" />
+      <WorkspaceTaskCenter v-else-if="!target.executionId" :task-ref="target" :tasks="[]" :detail="detail" :runs="runs" :available="available" :pending="pending" :names="names" :can-run="canRunWorkspaceTask" @open="openTarget" @session="conversation" @run="runNow" @cancel="cancelSchedule" />
+    </Dialog>
     <SearchSessionsDialog v-if="picker" :sessions="pickerRows" :workspaces="[]" :active-id="client.activeSessionId.value ?? ''" @close="picker = false" @select="conversation($event, { compose: true })" />
     <Dialog v-if="result" :open="true" :title="t('workspace.taskCenter.results')" size="xl" @close="result = undefined">
       <MarketCardEvidence v-if="market" :key="JSON.stringify([hostId, market.workspaceId, market.cardId, market.runId])" v-bind="market" mode="evidence" @close="result = undefined" />

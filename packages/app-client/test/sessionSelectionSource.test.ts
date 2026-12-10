@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, type AppSession, type TaskSessionSource } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -9,6 +9,7 @@ import { createSessionSelection } from '../src/client/sessionSelection';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { sessionsStore } from '../src/stores/sessions';
 import { warningsStore } from '../src/stores/warnings';
+import { workspacesStore } from '../src/stores/workspaces';
 
 const trackMock = vi.fn();
 
@@ -91,6 +92,142 @@ describe('session selection source', () => {
     resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
+  });
+
+  describe('scheduled task source', () => {
+    beforeEach(() => {
+      workspacesStore().workspaces = [{
+        id: 'workspace', root: '/workspace', name: 'Project', kind: 'managed', additionalDirs: [], sessionCount: 1,
+      }];
+      workspacesStore().storedActiveWorkspaceId = 'other-project';
+      workspacesStore().hiddenWorkspaceIds = [];
+    });
+
+    afterEach(() => {
+      workspacesStore().workspaces = [];
+      workspacesStore().storedActiveWorkspaceId = null;
+      workspacesStore().hiddenWorkspaceIds = [];
+    });
+
+    it.each([undefined, 'remote-a'])('uses the session project and exact host (%s)', (hostId) => {
+      const getSession = vi.fn(async (id: string) => session(id));
+      const selection = createWorkspaceState(getSession);
+      workspacesStore().workspaces[0]!.hostId = hostId;
+      sessionsStore().setSessions([{ ...session('task-session'), hostId }]);
+
+      expect(selection.taskSourceForSession('task-session')).toEqual({
+        workspaceId: 'workspace', sessionId: 'task-session', expectedHostId: hostId ?? null,
+      });
+      expect(getSession).not.toHaveBeenCalled();
+      expect(workspacesStore().storedActiveWorkspaceId).toBe('other-project');
+    });
+
+    it('resolves a legacy session through its registered project root', () => {
+      const selection = createWorkspaceState(async (id) => session(id));
+      sessionsStore().setSessions([{ ...session('legacy'), workspaceId: undefined }]);
+
+      expect(selection.taskSourceForSession('legacy')).toEqual({
+        workspaceId: 'workspace', sessionId: 'legacy', expectedHostId: null,
+      });
+    });
+
+    it.each([
+      { root: '/workspace', cwd: '/workspace' },
+      { root: 'C:/Workspace/', cwd: 'c:\\workspace' },
+    ])('resolves a legacy session by its host when projects share $root', ({ root, cwd }) => {
+      const selection = createWorkspaceState(async (id) => session(id));
+      const project = { ...workspacesStore().workspaces[0]!, root };
+      workspacesStore().workspaces = [project, { ...project, id: 'remote-project', hostId: 'remote-a' }];
+      sessionsStore().setSessions([{ ...session('legacy'), workspaceId: undefined, cwd, hostId: 'remote-a' }]);
+
+      expect(selection.taskSourceForSession('legacy')).toEqual({
+        workspaceId: 'remote-project', sessionId: 'legacy', expectedHostId: 'remote-a',
+      });
+      expect(workspacesStore().storedActiveWorkspaceId).toBe('other-project');
+    });
+
+    it('rejects an explicit project with a different host even when another project matches the root', () => {
+      const selection = createWorkspaceState(async (id) => session(id));
+      const project = workspacesStore().workspaces[0]!;
+      workspacesStore().workspaces = [project, { ...project, id: 'remote-project', hostId: 'remote-a' }];
+      sessionsStore().setSessions([{ ...session('task-session'), hostId: 'remote-a' }]);
+
+      expect(selection.taskSourceForSession('task-session')).toBeUndefined();
+    });
+
+    it('rejects a legacy session when its host and root match multiple projects', () => {
+      const selection = createWorkspaceState(async (id) => session(id));
+      const project = workspacesStore().workspaces[0]!;
+      workspacesStore().workspaces = [
+        project,
+        { ...project, id: 'remote-project-a', hostId: 'remote-a' },
+        { ...project, id: 'remote-project-b', hostId: 'remote-a' },
+      ];
+      sessionsStore().setSessions([{ ...session('legacy'), workspaceId: undefined, hostId: 'remote-a' }]);
+
+      expect(selection.taskSourceForSession('legacy')).toBeUndefined();
+    });
+
+    it.each([
+      { name: 'missing session', id: 'missing', rows: [] },
+      { name: 'empty session ID', id: '', rows: [session('')] },
+      { name: 'missing project metadata', id: 'task-session', rows: [{ ...session('task-session'), workspaceId: undefined, cwd: '' }] },
+      { name: 'unknown project', id: 'task-session', rows: [{ ...session('task-session'), workspaceId: 'missing', cwd: '' }] },
+      { name: 'local session in remote project', id: 'task-session', rows: [session('task-session')], projectHostId: 'remote-a' },
+      { name: 'remote session in local project', id: 'task-session', rows: [{ ...session('task-session'), hostId: 'remote-a' }] },
+      { name: 'different remote host', id: 'task-session', rows: [{ ...session('task-session'), hostId: 'remote-a' }], projectHostId: 'remote-b' },
+      { name: 'same session ID on multiple hosts', id: 'task-session', rows: [session('task-session'), { ...session('task-session'), hostId: 'remote-a' }] },
+    ])('rejects $name without using the active project', ({ id, rows, projectHostId }) => {
+      const selection = createWorkspaceState(async (sessionId) => session(sessionId));
+      workspacesStore().workspaces[0]!.hostId = projectHostId;
+      sessionsStore().setSessions(rows);
+
+      expect(selection.taskSourceForSession(id)).toBeUndefined();
+    });
+
+    it('rejects a project after it moves to another host', () => {
+      const selection = createWorkspaceState(async (id) => session(id));
+      workspacesStore().workspaces[0]!.hostId = 'remote-a';
+      sessionsStore().setSessions([{ ...session('task-session'), hostId: 'remote-a' }]);
+      expect(selection.taskSourceForSession('task-session')?.expectedHostId).toBe('remote-a');
+
+      workspacesStore().workspaces[0]!.hostId = 'remote-b';
+
+      expect(selection.taskSourceForSession('task-session')).toBeUndefined();
+    });
+
+    it('preserves the bound task source and refuses its blocked fallback', async () => {
+      const source: TaskSessionSource = { workspaceId: 'workspace', sessionId: 'task-session', expectedHostId: 'remote-a' };
+      const fresh = { ...session(source.sessionId), hostId: 'remote-a' };
+      const selection = createWorkspaceState(async () => fresh);
+      const conflict = vi.fn<() => void>();
+      let block: (() => void) | undefined;
+      workspacesStore().workspaces[0]!.hostId = 'remote-a';
+      sessionsStore().setSessions([fresh]);
+      initClientApi(createFakeKimiWebApi({
+        listSessions: async () => ({ items: [fresh], nextPageToken: null, hasMore: false }),
+        prepareTaskSource: async () => onConflict => {
+          block = onConflict;
+          return vi.fn();
+        },
+        getGitStatus: vi.fn().mockRejectedValue(new Error('not needed')),
+        getSessionGoal: async () => null,
+        getSessionWarnings: async () => [],
+      }));
+      expect(await selection.openTaskSession(source, false, conflict)).toBeDefined();
+      expect(selection.taskSourceForSession(source.sessionId)).toBe(source);
+
+      sessionsStore().setSessions([]);
+      expect(selection.taskSourceForSession(source.sessionId)).toBe(source);
+      sessionsStore().setSessions([{ ...fresh, hostId: undefined }]);
+      workspacesStore().workspaces[0]!.hostId = undefined;
+      expect(selection.taskSourceForSession(source.sessionId)).toBe(source);
+
+      block!();
+
+      expect(selection.taskSourceForSession(source.sessionId)).toBeUndefined();
+      expect(conflict).toHaveBeenCalledOnce();
+    });
   });
 
   it('keeps a source bound to its selection when a stale fetch finishes first', async () => {

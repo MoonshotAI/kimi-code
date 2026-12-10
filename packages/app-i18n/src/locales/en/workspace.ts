@@ -1,5 +1,7 @@
 export default {
   taskCenter: {
+    cardType: 'Scheduled task',
+    open: 'Open',
     description: 'View scheduled tasks across projects, with results kept in their original conversations.',
     noProjects: 'No projects yet',
     addProjectHint: 'Add a project, then schedule work in a conversation to see its tasks here.',

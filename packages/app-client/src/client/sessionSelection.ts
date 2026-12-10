@@ -4,7 +4,7 @@ import { taskSessionPages } from '../composables/useWorkspaceTasks';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { SessionUrlMode } from '@moonshot-ai/app-core/lib';
-import { isWorktreeSession } from '@moonshot-ai/app-core/lib';
+import { isWorktreeSession, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { t } from './deps';
 import { track } from '../contracts';
 import { startSessionOpenTiming } from '../lib/perfTracking';
@@ -244,8 +244,35 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     return navigation === navigationAttempt;
   }
 
+  function boundTaskSource(sessionId?: string) {
+    return boundSource && boundSource.source.sessionId === sessionId ? boundSource : undefined;
+  }
+
+  function taskSourceForSession(sessionId: string): TaskSessionSource | undefined {
+    if (!sessionId) return;
+    const binding = boundTaskSource(sessionId);
+    if (binding) return binding.blocked ? undefined : binding.source;
+    const matches = sessionsStore().sessions.filter(session => session.id === sessionId);
+    if (matches.length !== 1) return;
+    const session = matches[0]!;
+    const workspaces = workspacesStore();
+    const workspaceId = workspaces.workspaceIdForSession(session);
+    let workspace = workspaces.workspaceById.get(workspaceId);
+    if (session.workspaceId === undefined && workspace?.hostId !== session.hostId) {
+      const root = workspaceRootKey(session.cwd);
+      const candidates = [...workspaces.workspaceById.values()].filter(project =>
+        project.hostId === session.hostId && workspaceRootKey(project.root) === root,
+      );
+      if (candidates.length !== 1) return;
+      workspace = candidates[0]!;
+    }
+    if (!workspace || session.hostId !== workspace.hostId) return;
+    return { sessionId, workspaceId: workspace.id, expectedHostId: session.hostId ?? null };
+  }
+
   return {
-    boundTaskSource: (sessionId?: string) => boundSource && boundSource.source.sessionId === sessionId ? boundSource : undefined,
+    boundTaskSource,
+    taskSourceForSession,
     navigationGeneration: () => navigationAttempt,
     refreshSessionSidecars,
     fetchSessionIntoList,

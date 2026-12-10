@@ -1,5 +1,7 @@
 export default {
   taskCenter: {
+    cardType: '定时任务',
+    open: '打开',
     description: '查看各项目的定时任务，执行结果保留在各自的原会话中。',
     noProjects: '暂无项目',
     addProjectHint: '添加项目后，在会话中安排任务，即可在这里统一查看。',

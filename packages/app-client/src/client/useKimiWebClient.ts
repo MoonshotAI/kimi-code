@@ -3651,6 +3651,7 @@ export function useKimiWebClient() {
       return entry && await findTaskConversationTurn(mainConversations, entry, target, current);
     },
     sessionNavigationGeneration: sessionSelection.navigationGeneration,
+    taskSourceForSession: sessionSelection.taskSourceForSession,
     openTaskCenter: sessionRoute.openTaskCenter,
     openDashboard: sessionRoute.openDashboard,
     mainView: computed(() => rawState.mainView),

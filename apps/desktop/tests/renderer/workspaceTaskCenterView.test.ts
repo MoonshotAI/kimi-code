@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref } from 'vue';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n, KimiI18nKey } from '@moonshot-ai/app-i18n';
 import type { TaskCenterTarget } from '@moonshot-ai/app-core/lib';
 
@@ -33,6 +33,7 @@ vi.mock('@moonshot-ai/app-components', async () => ({
 }));
 vi.mock('../../../../packages/app-components/src/FilePreview.vue', () => ({ default: {} }));
 import View from '../../src/renderer/components/WorkspaceTaskCenterView.vue';
+import WorkspaceTaskProject from '../../src/renderer/components/WorkspaceTaskProject.vue';
 
 afterEach(() => { document.body.replaceChildren(); target.value = { workspaceId: 'w' }; extraProjects.value = []; noProjects.value = false; client.activeSessionId.value = 's'; client.experimentalFlags.value = {}; vi.useRealTimers(); vi.clearAllMocks(); });
 async function mount(locale = 'en') {
@@ -45,6 +46,27 @@ async function mount(locale = 'en') {
   app.mount(host);
   await vi.advanceTimersByTimeAsync(0);
   return { host: document.body, conversation, app, i18n };
+}
+
+async function mountDialog() {
+  const dialogTarget = ref<Extract<TaskCenterTarget, { taskId: string }>>({ workspaceId: 'w', sessionId: 's', taskId: 't', expectedHostId: 'remote' });
+  const visible = ref(true);
+  const open = vi.fn((page: TaskCenterTarget) => {
+    if (page.taskId) dialogTarget.value = page;
+  });
+  const close = vi.fn(() => { visible.value = false; });
+  const conversation = vi.fn();
+  const host = document.createElement('div');
+  const i18n = createKimiI18n({ locale: 'en' });
+  const app = createApp({ render: () => h('div', [
+    h('p', { 'data-testid': 'conversation' }, 'Current conversation'),
+    visible.value ? h(WorkspaceTaskProject, { workspaceId: 'w', dialogTarget: dialogTarget.value, onOpen: open, onClose: close, onConversation: conversation }) : null,
+  ]) }).use(i18n);
+  app.provide(KimiI18nKey, { t: (key, params) => i18n.global.t(key, params as never), get locale() { return i18n.global.locale.value; } });
+  document.body.append(host);
+  app.mount(host);
+  await vi.advanceTimersByTimeAsync(0);
+  return { host: document.body, app, open, close, conversation, dialogTarget };
 }
 
 it('shows all projects and keeps matching task IDs bound to their own host', async () => {
@@ -498,4 +520,116 @@ it('opens a task dialog without losing the card, returns keyboard focus and form
     expect(host.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(more);
   } finally { app.unmount(); }
+});
+
+describe('conversation task dialog', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    client.openTaskCenter();
+    workspaceHost.value = 'remote';
+    api.getMeta.mockReset().mockResolvedValue({ capabilities: { workspace_task_center: true } });
+    api.listSessions.mockReset().mockResolvedValue({ items: [session] });
+    const task = { workspaceId: 'w', sessionId: 's', taskId: 't', task: { id: 't', prompt: 'Read project notes', cron: '0 9 * * *', recurring: true },
+      planState: 'active', runCondition: 'idle', sourceLoaded: true, hasUnresolvedExecution: false, timeZone: 'UTC' };
+    const run = { executionId: 'r', taskId: 't', trigger: 'manual', requestedAt: 1, state: 'finished', turnNumbers: [], toolCallIds: [], resultRefs: [] };
+    api.listWorkspaceTasks.mockReset().mockResolvedValue({ items: [task], incompleteSessionIds: [] });
+    api.getWorkspaceTask.mockReset().mockResolvedValue(task);
+    api.listWorkspaceTaskRuns.mockReset().mockResolvedValue({ items: [run], incompleteSessionIds: [] });
+    api.getWorkspaceTaskRun.mockReset().mockResolvedValue(run);
+  });
+
+  afterEach(() => { workspaceHost.value = 'remote'; });
+
+  it('navigates details and execution history through events while retaining the current page', async () => {
+    const { host, app, open, close, conversation, dialogTarget } = await mountDialog();
+    try {
+      const dialog = host.querySelector('[role="dialog"]')!;
+      expect(dialog.textContent).toContain('Read project notes');
+      expect(dialog.textContent).toContain('Task details');
+      expect(host.querySelector('.project-header')).toBeNull();
+      expect(host.querySelector('.task-card')).toBeNull();
+      expect(host.textContent).not.toContain('Project One');
+      expect(target.value).toEqual({ kind: 'overview' });
+      expect(api.getWorkspaceTask).toHaveBeenCalledWith(dialogTarget.value, expect.objectContaining({ expectedHostId: 'remote' }));
+
+      dialog.querySelector<HTMLButtonElement>('.run-row')!.click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenLastCalledWith({ workspaceId: 'w', sessionId: 's', taskId: 't', executionId: 'r', expectedHostId: 'remote' });
+      expect(dialog.querySelector('.run-detail')?.textContent).toContain('Finished');
+      expect(api.getWorkspaceTaskRun).toHaveBeenCalledWith(dialogTarget.value, expect.objectContaining({ expectedHostId: 'remote' }));
+      expect(target.value).toEqual({ kind: 'overview' });
+
+      dialog.querySelector<HTMLButtonElement>('.detail-back')!.click();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenLastCalledWith({ workspaceId: 'w', sessionId: 's', taskId: 't', expectedHostId: 'remote' });
+      expect(dialog.querySelector('.run-detail')).toBeNull();
+      expect(dialog.querySelector('.task-detail')?.textContent).toContain('Read project notes');
+      dialog.querySelector<HTMLButtonElement>('.detail-source button')!.click();
+      expect(conversation).toHaveBeenCalledWith({ workspaceId: 'w', sessionId: 's', expectedHostId: 'remote' }, undefined);
+      expect(target.value).toEqual({ kind: 'overview' });
+
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      await nextTick();
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(host.querySelector('[data-testid="conversation"]')?.textContent).toBe('Current conversation');
+      expect(target.value).toEqual({ kind: 'overview' });
+    } finally { app.unmount(); }
+  });
+
+  it.each([
+    { when: 'before opening', requests: 0 },
+    { when: 'while open', requests: 1 },
+  ])('keeps host changes $when inside the dialog and refuses requests on the replacement host', async ({ when, requests }) => {
+    if (when === 'before opening') workspaceHost.value = 'replacement';
+    const { host, app, close } = await mountDialog();
+    try {
+      expect(api.getWorkspaceTask).toHaveBeenCalledTimes(requests);
+      if (when === 'while open') workspaceHost.value = 'replacement';
+      await vi.advanceTimersByTimeAsync(6000);
+
+      const dialog = host.querySelector('[role="dialog"]')!;
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toContain('The workspace host changed');
+      expect(api.getWorkspaceTask).toHaveBeenCalledTimes(requests);
+      expect(api.listWorkspaceTasks).toHaveBeenCalledTimes(requests);
+      expect(device).not.toHaveBeenCalledWith('replacement');
+      expect(dialog.querySelector<HTMLButtonElement>('.detail-source button')?.disabled).toBe(true);
+      expect(target.value).toEqual({ kind: 'overview' });
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      await nextTick();
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(target.value).toEqual({ kind: 'overview' });
+    } finally { app.unmount(); }
+  });
+
+  it.each([
+    { failure: 'unsupported host', message: 'This host does not support Task Center', requests: 0 },
+    { failure: 'missing project', message: 'Workspace unavailable', requests: 0 },
+    { failure: 'missing source', message: 'Source session unavailable', requests: 1 },
+  ])('shows a closable dialog for a $failure without navigating away', async ({ failure, message, requests }) => {
+    if (failure === 'unsupported host') api.getMeta.mockResolvedValue({ capabilities: {} });
+    if (failure === 'missing project') noProjects.value = true;
+    if (failure === 'missing source') api.getWorkspaceTask.mockRejectedValue(new Error('Source session unavailable'));
+    const { host, app, close } = await mountDialog();
+    try {
+      const dialog = host.querySelector('[role="dialog"]')!;
+      const messages = [...dialog.querySelectorAll('[role="alert"]')].map(alert => alert.textContent).join(' ');
+      expect(messages).toContain(message);
+      expect(api.listWorkspaceTasks).toHaveBeenCalledTimes(requests);
+      expect(api.getWorkspaceTask).toHaveBeenCalledTimes(requests);
+      expect(target.value).toEqual({ kind: 'overview' });
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+      await nextTick();
+
+      expect(close).toHaveBeenCalledOnce();
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(host.querySelector('[data-testid="conversation"]')).not.toBeNull();
+      expect(target.value).toEqual({ kind: 'overview' });
+    } finally { app.unmount(); }
+  });
 });

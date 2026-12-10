@@ -23,6 +23,7 @@ import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
 import MarketCardArtifacts from './MarketCardArtifacts.vue';
+import ScheduledTaskArtifacts from './ScheduledTaskArtifacts.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '@moonshot-ai/app-markdown';
@@ -1724,6 +1725,12 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
           data-block-key="market-cards"
           :turns="stableAssistantRun(ti)"
+        />
+        <ScheduledTaskArtifacts
+          v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
+          data-block-key="scheduled-tasks"
+          :turns="stableAssistantRun(ti)"
+          :session-id="props.sessionId"
         />
         <!-- Per-turn file-change summary — suppressed in inspector mode: the
              sub-agent detail view stays a pure trajectory, no diff card. -->

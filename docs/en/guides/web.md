@@ -135,6 +135,8 @@ Task Center is available by default, without selecting a project first. Open **T
 
 Choose **Create in conversation** beside the relevant project, then ask the agent to schedule a prompt in an existing conversation. Return to Task Center to see each card's summary, source conversation and next run time. Select the task title to open its full instruction, schedule and execution history; closing the details returns you to the same card position in the overview.
 
+After a scheduled task is successfully created or changed in a conversation, a task card appears below the reply. Select the card or its **Open** button to view task details over the current conversation; close the dialog to continue where you left off.
+
 Keep the host running with the source conversation loaded. When the conversation is idle, it accepts one scheduled prompt at a time with its existing model, permissions and working directory. Open the original conversation to handle approvals. Reading the list, task details or execution history leaves an unloaded conversation asleep. Opening its conversation or previewing one of its session files can load it and resume scheduling.
 
 From the card's top-right menu or the task details, **Run now** queues one extra execution of the saved prompt. A busy conversation can queue it, but a task with an unresolved execution cannot accept another run. Manual runs preserve the next scheduled time and the one-time firing opportunity. By default, a recurring plan ends on the first scheduled handoff at or after seven days from creation. **Cancel future schedule** also cancels scheduled work still queued for handoff. Work already handed off and accepted manual requests continue.

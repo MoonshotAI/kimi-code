@@ -64,6 +64,8 @@ it('summarizes saved cards across assistant turns and opens the last reference f
   const articles = [...host.querySelectorAll('article')];
   expect(articles.map((article) => article.getAttribute('aria-label'))).toEqual(['Other project', 'Latest title']);
   expect(articles.every((article) => article.textContent?.includes('行情卡'))).toBe(true);
+  articles[0]!.querySelector<HTMLElement>('.ui-card')!.click();
+  expect(open).not.toHaveBeenCalled();
   const buttons = [...host.querySelectorAll('button')];
   expect(buttons.map((button) => button.textContent?.trim())).toEqual(['在侧边打开', '在侧边打开']);
   buttons[0]!.click();

@@ -18,8 +18,9 @@ import { computed, nextTick, onMounted, onUnmounted, provide, ref, watch, watchE
 import { useTerminalActivity } from './composables/useTerminalActivity';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { OpenMarketCardKey } from '@moonshot-ai/app-client/contracts';
+import { OpenMarketCardKey, OpenScheduledTaskKey } from '@moonshot-ai/app-client/contracts';
 import WorkspaceTaskCenterView from './components/WorkspaceTaskCenterView.vue';
+import WorkspaceTaskProject from './components/WorkspaceTaskProject.vue';
 import WorkspaceDashboardView from './components/WorkspaceDashboardView.vue';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
@@ -83,7 +84,7 @@ import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from '@moon
 import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
-import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
+import { sessionDisplayStatus, type SessionDisplayStatus, type TaskCenterTarget } from '@moonshot-ai/app-core/lib';
 import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
@@ -221,7 +222,21 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
+const scheduledTaskTarget = ref<Extract<TaskCenterTarget, { taskId: string }>>();
+provide(OpenScheduledTaskKey, (sessionId, taskId) => {
+  const source = client.taskSourceForSession(sessionId);
+  if (!source || client.mainView.value !== 'chat' || client.activeSessionId.value !== sessionId) {
+    client.notify({ severity: 'warning', title: t('workspace.taskCenter.sourceChanged') });
+    return;
+  }
+  scheduledTaskTarget.value = { ...source, taskId };
+});
+watch([client.activeSessionId, client.mainView], () => { scheduledTaskTarget.value = undefined; });
+function openScheduledTaskDetail(target: TaskCenterTarget) {
+  if (target.taskId) scheduledTaskTarget.value = target;
+}
 async function openTaskConversation(source: TaskSessionSource, anchor?: { turnNumber?: number; toolId?: string; compose?: boolean }) {
+  scheduledTaskTarget.value = undefined;
   const { sessionId } = source;
   const generation = await client.openTaskConversation(source, anchor?.compose === true);
   if (!anchor || generation === undefined || client.mainView.value !== 'chat' || client.activeSessionId.value !== sessionId) return;
@@ -3018,6 +3033,15 @@ function openPr(url: string): void {
     <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
+    <WorkspaceTaskProject
+      v-if="scheduledTaskTarget"
+      :key="JSON.stringify([scheduledTaskTarget.workspaceId, scheduledTaskTarget.sessionId, scheduledTaskTarget.expectedHostId])"
+      :workspace-id="scheduledTaskTarget.workspaceId"
+      :dialog-target="scheduledTaskTarget"
+      @open="openScheduledTaskDetail"
+      @close="scheduledTaskTarget = undefined"
+      @conversation="openTaskConversation"
+    />
 
     <!-- Mobile switcher bottom-sheet: workspace groups + sessions (mirrors the
          desktop sidebar) -->
