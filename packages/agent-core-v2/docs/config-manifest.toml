@@ -8,9 +8,10 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (38 sections · 2 overlay(s))
+# Index (39 sections · 2 overlay(s))
 #   autoReview               src/features/autoReview/configSection.ts
 #   background               src/features/task/agent/configSection.ts
+#   browser                  src/app/browserPolicy/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
 #   cloudInstructions        src/app/modelSystemPrompt/configSection.ts
 #   cron                     src/features/cron/configSection.ts
@@ -81,6 +82,17 @@
 # print_wait_ceiling_s: integer
 # print_background_mode: "exit" | "drain" | "steer"
 # print_max_turns: integer
+
+# ##########################################################################
+# browser
+#   owner: src/app/browserPolicy/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[browser]
+# mode: "enabled" | "agent_only" | "disabled"
+# agent_control: boolean
+# subagent_control: boolean
 
 # ##########################################################################
 # builtinProductSkills (config.toml: builtin_product_skills)
