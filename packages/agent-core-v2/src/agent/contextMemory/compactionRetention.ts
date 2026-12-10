@@ -146,27 +146,36 @@ function retainHeadTail(input: CompactionRetentionInput): CompactionRetentionRes
     input.estimate.message,
   );
   const summarizedUsers = collectCompactableUserMessages(prefix.slice(droppedCount));
-  const head = takePinnedLeadingMessages(summarizedUsers, available - unsummarized.usedTokens, input.estimate.message);
+  const firstUser = droppedCount === 0 ? summarizedUsers[0] : undefined;
+  const laterUsers = firstUser === undefined ? summarizedUsers : summarizedUsers.slice(1);
+  const firstUserTokens = firstUser === undefined ? 0 : input.estimate.message(firstUser);
+  const head = takePinnedLeadingMessages(
+    laterUsers,
+    available - unsummarized.usedTokens - firstUserTokens,
+    input.estimate.message,
+  );
+  const headMessages = firstUser === undefined ? head.messages : [firstUser, ...head.messages];
+  const headUsedTokens = firstUserTokens + head.usedTokens;
   const suffixSpan = retainSuffixMessages(
     suffix,
-    Math.max(0, available - unsummarized.usedTokens - head.usedTokens),
+    Math.max(0, available - unsummarized.usedTokens - headUsedTokens),
     input.estimate,
   );
   const tail = takeTrailingMessages(
-    summarizedUsers.slice(head.messages.length),
+    laterUsers.slice(head.messages.length),
     Math.min(
       COMPACT_USER_MESSAGE_TAIL_TOKENS,
-      Math.max(0, available - unsummarized.usedTokens - head.usedTokens - suffixSpan.usedTokens),
+      Math.max(0, available - unsummarized.usedTokens - headUsedTokens - suffixSpan.usedTokens),
     ),
     input.estimate.message,
   );
 
   const summarizedTotal = sumTokens(summarizedUsers, input.estimate.message);
-  const omittedSummarizedTokens = Math.max(0, summarizedTotal - head.usedTokens - tail.usedTokens);
+  const omittedSummarizedTokens = Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens);
   const omittedCount = unsummarized.omittedCount +
-    (summarizedUsers.length - head.messages.length - tail.messages.length);
+    (laterUsers.length - head.messages.length - tail.messages.length);
   const selection: CompactionUserSelection<ContextMessage> = {
-    head: [...unsummarized.messages, ...head.messages],
+    head: [...unsummarized.messages, ...headMessages],
     tail: tail.messages,
     elided: omittedCount > 0 || unsummarized.omittedTokens + omittedSummarizedTokens > 0,
     omittedTokens: unsummarized.omittedTokens + omittedSummarizedTokens,
@@ -197,22 +206,25 @@ export function selectCompactionUserMessages<T extends ContextMessage>(
   headTokens: number = COMPACT_USER_MESSAGE_HEAD_TOKENS,
   estimateMessage: (message: T) => number = estimateTokensForMessage,
 ): CompactionUserSelection<T> {
-  const totalTokens = sumTokens(messages, estimateMessage);
-  if (totalTokens <= maxTokens) {
-    return { head: [], tail: [...messages], elided: false, omittedTokens: 0 };
+  const [first, ...rest] = messages;
+  if (first === undefined) {
+    return { head: [], tail: [], elided: false, omittedTokens: 0 };
   }
-  const head = takeLeadingMessages(messages, Math.min(Math.max(headTokens, 0), maxTokens), estimateMessage);
+  const restTotal = sumTokens(rest, estimateMessage);
+  if (restTotal <= maxTokens) {
+    return { head: [], tail: [first, ...rest], elided: false, omittedTokens: 0 };
+  }
+  const restHead = takeLeadingMessages(rest, Math.min(Math.max(headTokens, 0), maxTokens), estimateMessage);
   const tail = takeTrailingMessages(
-    messages.slice(head.messages.length),
-    Math.max(0, maxTokens - head.usedTokens),
+    rest.slice(restHead.messages.length),
+    Math.max(0, maxTokens - restHead.usedTokens),
     estimateMessage,
   );
-  const omittedCount = Math.max(0, messages.length - head.messages.length - tail.messages.length);
   return {
-    head: head.messages,
+    head: [first, ...restHead.messages],
     tail: tail.messages,
-    elided: omittedCount > 0,
-    omittedTokens: Math.max(0, totalTokens - head.usedTokens - tail.usedTokens),
+    elided: true,
+    omittedTokens: Math.max(0, restTotal - restHead.usedTokens - tail.usedTokens),
   };
 }
 

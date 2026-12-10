@@ -804,8 +804,9 @@ describe('Agent context', () => {
           { type: 'text', text: 'x'.repeat(4000) },
         ],
       };
-      const selection = selectCompactionUserMessages([hooked], 10, 10);
-      expect(selection.head).toEqual([]);
+      const first = userMessage('first', { kind: 'user' });
+      const selection = selectCompactionUserMessages([first, hooked], 10, 10);
+      expect(selection.head).toEqual([first]);
       expect(selection.tail).toEqual([]);
       expect(selection.elided).toBe(true);
       expect(selection.omittedTokens).toBeGreaterThan(0);
@@ -1149,22 +1150,28 @@ describe('Agent context', () => {
       expect(summaryTokens(shape)).toBeGreaterThan(0);
     });
 
-    it('omits an oversized first user message whole rather than slicing a prefix fragment', () => {
+    it('pins an oversized first user message verbatim across both normal and tight budgets', () => {
       const hugeFirst = userMessage(`huge-first-marker ${'x'.repeat(20_000)}`, { kind: 'user' });
+      const middle = userMessage(`middle ${'y'.repeat(80_000)}`, { kind: 'user' });
       const recent = userMessage('recent short question', { kind: 'user' });
-      const shape = buildContextCompactionShape([hugeFirst, anchor(30_000), recent, anchor(40_000)], {
-        summary,
-        compactedCount: 4,
-        tokensBefore: 40_000,
-        postCompactionBudget: 5_000,
-        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
-      });
+      const history = [hugeFirst, anchor(30_000), middle, anchor(50_000), recent, anchor(60_000)];
 
-      expect(shape.messages.map(textOf).join('\n')).not.toContain('huge-first-marker');
-      expect(shape.messages.map(textOf)).toContain('recent short question');
-      const elision = shape.messages.find((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT);
-      expect(textOf(elision!)).not.toContain('the messages above this note are the oldest user input');
-      expect(textOf(elision!)).toContain('covered by the compaction summary');
+      for (const postCompactionBudget of [undefined, 5_000]) {
+        const shape = buildContextCompactionShape(history, {
+          summary,
+          compactedCount: history.length,
+          tokensBefore: 60_000,
+          ...(postCompactionBudget === undefined ? {} : { postCompactionBudget }),
+          retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+        });
+
+        expect(shape.messages[0]).toBe(hugeFirst);
+        expect(shape.messages.map(textOf)).not.toContain(textOf(middle));
+        const elision = shape.messages.find((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT);
+        expect(elision).toBeDefined();
+        expect(textOf(elision!)).toContain('the messages above this note are the oldest user input');
+        expect(textOf(elision!)).toContain('covered by the compaction summary');
+      }
     });
 
     it('prioritizes user messages dropped before summarization over summarized tail messages', () => {
