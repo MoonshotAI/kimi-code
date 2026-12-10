@@ -13,7 +13,7 @@ import {
 import {
   isMembershipCreditPlugin,
   pluginRowShowsInstall,
-  useMembershipCredits,
+  useCodeMembership,
   usePlugins,
   useMcpAuthorization,
   type PluginRowAction,
@@ -74,7 +74,7 @@ watch(installing, (isInstalling) => {
 
 const creditConfirmOpen = ref(false);
 const creditProbePending = ref(false);
-const { signedIn, hasAvailableCredits, refreshMembership, openLogin } = useMembershipCredits();
+const { signedIn, hasCodeMembership, refreshMembership, openLogin } = useCodeMembership();
 
 const creditDialogCopy = computed(() => {
   if (!signedIn.value) {
@@ -83,7 +83,7 @@ const creditDialogCopy = computed(() => {
       action: t('settings.plugins.creditLoginAction'),
     };
   }
-  if (!hasAvailableCredits.value) {
+  if (!hasCodeMembership.value) {
     return {
       message: t('settings.plugins.creditUpgradeMessage'),
       action: t('settings.plugins.creditUpgradeAction'),
@@ -117,7 +117,7 @@ async function confirmCreditAction(): Promise<void> {
     openLogin();
     return;
   }
-  if (!hasAvailableCredits.value) {
+  if (!hasCodeMembership.value) {
     openUpgrade();
     return;
   }

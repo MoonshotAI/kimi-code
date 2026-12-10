@@ -21,19 +21,23 @@ const apiMock = {
 initClientApi(createFakeKimiWebApi(apiMock as never));
 setKimiClientDeps({ t: (key) => key });
 
-import { DaemonApiError, DaemonNetworkError, type AppCapabilityStatus } from '@moonshot-ai/app-core/api';
+import {
+  DaemonApiError,
+  DaemonNetworkError,
+  type AppCapabilityStatus,
+  type ManagedUserInfo,
+} from '@moonshot-ai/app-core/api';
 import {
   usePlugins,
   __resetPluginsForTests,
   __setSettleTimersForTests,
   isMembershipCreditPlugin,
   pluginRowShowsInstall,
-  useMembershipCredits,
+  useCodeMembership,
   handlePluginsShelfEvent,
   type PluginViewModel,
 } from '../src/composables/usePlugins';
 import { authStore } from '../src/stores/auth';
-import type { ManagedMembership } from '../src/client/types';
 
 function emitCapabilitySettled(id: string, install: Record<string, unknown> = { running: false }): void {
   handlePluginsShelfEvent({
@@ -2209,10 +2213,19 @@ describe('isMembershipCreditPlugin', () => {
   });
 });
 
-describe('useMembershipCredits', () => {
-  function setAuthState(status: string | null, membership: ManagedMembership): void {
-    const auth = authStore();
-    auth.$patch({ managedProviderStatus: status, managedMembership: membership });
+describe('useCodeMembership', () => {
+  function profile(userLevel: number, userLevelName: string, goodsVersion?: number): ManagedUserInfo {
+    return {
+      userId: 'u',
+      nickname: 'User',
+      status: 'active',
+      region: 'global',
+      userLevel,
+      userLevelName,
+      domain: 1,
+      domainName: 'd',
+      ...(goodsVersion === undefined ? {} : { goodsVersion }),
+    };
   }
 
   beforeEach(() => {
@@ -2220,43 +2233,87 @@ describe('useMembershipCredits', () => {
   });
 
   it.each<{
-    status: string | null;
-    membership: ManagedMembership;
+    label: string;
+    info: ManagedUserInfo | null;
+    membership: 'member' | 'free' | null;
     signedIn: boolean;
-    hasAvailableCredits: boolean;
-  }>([
-    { status: null, membership: null, signedIn: false, hasAvailableCredits: false },
-    { status: 'authenticated', membership: 'free', signedIn: true, hasAvailableCredits: false },
-    { status: 'authenticated', membership: 'member', signedIn: true, hasAvailableCredits: true },
-    { status: 'authenticated', membership: null, signedIn: true, hasAvailableCredits: true },
-  ])(
-    'maps auth status $status with membership $membership to credit state',
-    ({ status, membership, signedIn, hasAvailableCredits }) => {
-      setAuthState(status, membership);
-      const credits = useMembershipCredits();
-      expect(credits.signedIn.value).toBe(signedIn);
-      expect(credits.hasAvailableCredits.value).toBe(hasAvailableCredits);
-    },
-  );
-
-  it.each<{
-    status: string | null;
-    membership: ManagedMembership;
+    expected: boolean;
     probes: number;
   }>([
-    { status: null, membership: null, probes: 0 },
-    { status: 'authenticated', membership: 'free', probes: 1 },
-    { status: 'authenticated', membership: null, probes: 1 },
-    { status: 'authenticated', membership: 'member', probes: 0 },
-  ])('refreshes membership only when signed in without a confirmed member plan: $status / $membership', async ({
-    status,
-    membership,
-    probes,
-  }) => {
-    setAuthState(status, membership);
-    const probe = vi.spyOn(authStore(), 'probeMembership').mockResolvedValue(undefined);
-    await useMembershipCredits().refreshMembership();
-    expect(probe).toHaveBeenCalledTimes(probes);
-    probe.mockRestore();
-  });
+    { label: 'signed-out account', info: null, membership: null, signedIn: false, expected: false, probes: 0 },
+    {
+      label: 'v1 Free (level 10)',
+      info: profile(10, 'Free', 1),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Free (level 10)',
+      info: profile(10, 'Free', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Go (level 15)',
+      info: profile(15, 'Go', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v2 Andante (level 15)',
+      info: profile(15, 'Andante', 2),
+      membership: 'free',
+      signedIn: true,
+      expected: false,
+      probes: 1,
+    },
+    {
+      label: 'v1 Code member (level 20)',
+      info: profile(20, 'Member', 1),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    {
+      label: 'v2 Code member Allegro (level 16)',
+      info: profile(16, 'Allegro', 2),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    {
+      label: 'v2 Code member Vivace (level 30)',
+      info: profile(30, 'Vivace', 2),
+      membership: 'member',
+      signedIn: true,
+      expected: true,
+      probes: 0,
+    },
+    { label: 'userinfo 402', info: null, membership: 'free', signedIn: true, expected: false, probes: 1 },
+    { label: 'userinfo still unavailable', info: null, membership: null, signedIn: true, expected: true, probes: 1 },
+  ])(
+    'treats $label as code membership: $expected',
+    async ({ info, membership, signedIn, expected, probes }) => {
+      authStore().$patch({
+        managedProviderStatus: signedIn ? 'authenticated' : null,
+        managedUserInfo: info,
+        managedMembership: membership,
+      });
+      const probe = vi.spyOn(authStore(), 'probeMembership').mockResolvedValue(undefined);
+      const state = useCodeMembership();
+      expect(state.signedIn.value).toBe(signedIn);
+      expect(state.hasCodeMembership.value).toBe(expected);
+      await state.refreshMembership();
+      expect(probe).toHaveBeenCalledTimes(probes);
+      probe.mockRestore();
+    },
+  );
 });

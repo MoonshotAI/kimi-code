@@ -3,7 +3,7 @@ import { authStore } from '../stores/auth';
 import { openLoginDialog } from './useAppDialogs';
 import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter } from 'vue';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '@moonshot-ai/app-core/api';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isCodeMembershipPlan, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -470,16 +470,22 @@ export function isMembershipCreditPlugin(row: PluginViewModel): boolean {
   return pluginId !== undefined && MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING.has(pluginId);
 }
 
-export function useMembershipCredits(): {
+export function useCodeMembership(): {
   signedIn: ComputedRef<boolean>;
-  hasAvailableCredits: ComputedRef<boolean>;
+  hasCodeMembership: ComputedRef<boolean>;
   refreshMembership: () => Promise<void>;
   openLogin: () => void;
 } {
   const auth = authStore();
+  const hasCodeMembership = computed(() => {
+    if (!auth.signedIn) return false;
+    const info = auth.managedUserInfo;
+    if (info !== null) return isCodeMembershipPlan(info.userLevel, info.goodsVersion);
+    return auth.managedMembership !== 'free';
+  });
   return {
     signedIn: computed(() => auth.signedIn),
-    hasAvailableCredits: computed(() => auth.signedIn && auth.managedMembership !== 'free'),
+    hasCodeMembership,
     refreshMembership: async () => {
       if (auth.signedIn && auth.managedMembership !== 'member') {
         await auth.probeMembership();

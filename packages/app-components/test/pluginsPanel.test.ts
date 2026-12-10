@@ -34,9 +34,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     ...actual,
     usePlugins: () => fakes.current,
     useMcpAuthorization: () => fakes.authorization,
-    useMembershipCredits: () => ({
+    useCodeMembership: () => ({
       signedIn: computed(() => membershipState.signedIn),
-      hasAvailableCredits: computed(() => membershipState.hasAvailableCredits),
+      hasCodeMembership: computed(() => membershipState.hasCodeMembership),
       refreshMembership: () => fakes.refreshMembership(),
       openLogin: () => fakes.openLogin(),
     }),
@@ -90,7 +90,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let plugins: ReturnType<typeof usePlugins>;
 let rowData: PluginViewModel[];
-const membershipState = reactive({ signedIn: true, hasAvailableCredits: true });
+const membershipState = reactive({ signedIn: true, hasCodeMembership: true });
 
 function entry(
   id: string,
@@ -222,7 +222,7 @@ beforeEach(() => {
   rowData = reactive<PluginViewModel[]>([]);
   fakes.isMacosDesktop = false;
   membershipState.signedIn = true;
-  membershipState.hasAvailableCredits = true;
+  membershipState.hasCodeMembership = true;
   fakes.refreshMembership.mockReset();
   fakes.refreshMembership.mockResolvedValue(undefined);
   fakes.openUpgrade.mockReset();
@@ -1408,8 +1408,8 @@ describe('PluginsPanel', () => {
     expect(plugins.installRow).not.toHaveBeenCalled();
   });
 
-  it('prompts users without available credits to upgrade with the same dialog layout', async () => {
-    membershipState.hasAvailableCredits = false;
+  it.each(['Free', 'Go'])('prompts %s users without a Kimi Code membership to upgrade with the same dialog layout', async () => {
+    membershipState.hasCodeMembership = false;
     rowData.push(row('kimi-datasource', {
       catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
       displayName: 'Kimi Datasource',
@@ -1442,9 +1442,9 @@ describe('PluginsPanel', () => {
   });
 
   it('offers install when a membership refresh picks up a recent upgrade', async () => {
-    membershipState.hasAvailableCredits = false;
+    membershipState.hasCodeMembership = false;
     fakes.refreshMembership.mockImplementation(async () => {
-      membershipState.hasAvailableCredits = true;
+      membershipState.hasCodeMembership = true;
     });
     const datasourceRow = row('kimi-datasource', {
       catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
