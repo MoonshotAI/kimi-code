@@ -50,7 +50,7 @@ function accessor(
 
 const summary: SessionSummary = {
   id: 's1',
-  workspaceId: 'wd',
+  projectId: 'wd',
   cwd: '/workspace',
   createdAt: 1,
   updatedAt: 1,
@@ -152,7 +152,7 @@ describe('setSessionArchivedBatch', () => {
     expect(outcomes).toEqual([{ id: 's1', ok: true }]);
     expect(recorded).toHaveLength(1);
     expect(recorded[0]).toMatchObject({
-      workspaceId: 'wd',
+      projectId: 'wd',
       title: 'fresh',
       lastPrompt: 'fresh-p',
       updatedAt: 9,
@@ -297,7 +297,7 @@ function sessionManagerResuming(sessionId: string): SessionManager {
     dispose: () => {},
   } as unknown as SessionLifecycleService;
   const workspace = {
-    id: summary.workspaceId,
+    id: summary.projectId,
     program: { sessionControllerGeneration: 'generation-1', createSessionController: () => controller },
   } as unknown as ProjectInstance;
   const environments = new EnvironmentRegistry() as unknown as IEnvironmentService;
