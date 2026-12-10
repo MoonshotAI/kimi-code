@@ -8,6 +8,7 @@ export default {
   stream: false,
   response: {
     status: 429,
+    headers: { 'x-request-id': 'req-google-rate-limit' },
     json: {
       error: {
         code: 429,
