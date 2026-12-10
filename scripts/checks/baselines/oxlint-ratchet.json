@@ -376,6 +376,7 @@
     "packages/klient/src/contract/global/models.ts": 1,
     "packages/klient/src/contract/mcp.ts": 2,
     "packages/migration-legacy/src/kimi-cli-schema.ts": 2,
+    "packages/node-sdk/src/config/schema.ts": 2,
     "packages/node-sdk/src/index.ts": 2
   },
   "typescript/no-explicit-any": {

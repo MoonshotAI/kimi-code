@@ -49,7 +49,7 @@ Example `mcp.json`:
 }
 ```
 
-Entries with `command` are stdio servers; entries with `url` and no `transport` are HTTP servers; SSE servers require `transport: "sse"`. You can also use the Claude Code-style `type` field instead of `transport`: `"sse"` selects SSE, `"http"` or `"streamable-http"` selects HTTP, and `"stdio"` selects stdio; when both are set, `transport` wins.
+Entries with `command` are stdio servers; entries with `url` and no `transport` are HTTP servers; SSE servers require `transport: "sse"`.
 
 Optional fields:
 

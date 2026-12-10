@@ -49,7 +49,7 @@
 }
 ```
 
-含 `command` 的为 stdio server；含 `url` 且未写 `transport` 的为 HTTP server；SSE server 需显式设置 `transport: "sse"`。也可以写 Claude Code 风格的 `type` 字段代替 `transport`：`"sse"` 对应 SSE，`"http"` 或 `"streamable-http"` 对应 HTTP，`"stdio"` 对应 stdio；同时写了 `transport` 时以 `transport` 为准。
+含 `command` 的为 stdio server；含 `url` 且未写 `transport` 的为 HTTP server；SSE server 需显式设置 `transport: "sse"`。
 
 可选字段：
 

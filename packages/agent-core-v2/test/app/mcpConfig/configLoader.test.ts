@@ -355,51 +355,6 @@ describe('loadMcpServers', () => {
     });
   });
 
-  it.each([
-    { type: 'sse', entry: { url: 'https://mcp.example.com/sse' }, transport: 'sse' },
-    { type: 'http', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
-    {
-      type: 'streamable-http',
-      entry: { url: 'https://mcp.example.com/mcp' },
-      transport: 'http',
-    },
-    { type: 'stdio', entry: { command: 'npx' }, transport: 'stdio' },
-  ])('maps type=$type to transport=$transport', async ({ type, entry, transport }) => {
-    const home = makeTempDir();
-    const cwd = makeTempDir();
-    await writeJson(join(home, 'mcp.json'), { mcpServers: { remote: { type, ...entry } } });
-    const servers = await loadMcpServers({ fs, cwd, homeDir: home });
-    expect(servers['remote']).toEqual({ transport, ...entry });
-  });
-
-  it.each([
-    { type: 'websocket', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
-    { type: 'constructor', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
-    { type: 'sse', entry: { command: 'npx' }, transport: 'stdio' },
-    { type: 'stdio', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
-  ])(
-    'falls back to inference when type=$type does not fit the entry',
-    async ({ type, entry, transport }) => {
-      const home = makeTempDir();
-      const cwd = makeTempDir();
-      await writeJson(join(home, 'mcp.json'), { mcpServers: { remote: { type, ...entry } } });
-      const servers = await loadMcpServers({ fs, cwd, homeDir: home });
-      expect(servers['remote']).toEqual({ transport, ...entry });
-    },
-  );
-
-  it('prefers an explicit transport over type', async () => {
-    const home = makeTempDir();
-    const cwd = makeTempDir();
-    await writeJson(join(home, 'mcp.json'), {
-      mcpServers: {
-        remote: { transport: 'http', type: 'sse', url: 'https://mcp.example.com/mcp' },
-      },
-    });
-    const servers = await loadMcpServers({ fs, cwd, homeDir: home });
-    expect(servers['remote']).toEqual({ transport: 'http', url: 'https://mcp.example.com/mcp' });
-  });
-
   it('loads explicit SSE server config', async () => {
     const home = makeTempDir();
     const cwd = makeTempDir();
