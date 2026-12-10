@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService, type ManagedMcpPolicy } from '#/app/managedPolicy/managedPolicy';
 import { IMcpConfigEditor, McpConfigEditor, type McpConfigProject } from '#/app/mcpConfig/configEditor';
 import { IMcpConfigStore, McpConfigStore } from '#/app/mcpConfig/configStore';
 import { IMcpManagementService, type McpServerProbeResult } from '#/app/mcpManagement/mcpManagement';
@@ -43,7 +44,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-function createEditor(): IMcpConfigEditor {
+function createEditor(options: { mcpPolicy?: ManagedMcpPolicy } = {}): IMcpConfigEditor {
   const ix = createServices(disposables, {
     additionalServices: (reg) => {
       reg.defineInstance(IFileSystemStorageService, storage);
@@ -69,6 +70,12 @@ function createEditor(): IMcpConfigEditor {
       reg.definePartialInstance(IProjectTrustStore, {
         forProject: (project) => ({ get: async () => trusted.has(project.root) }) as never,
       });
+      if (options.mcpPolicy !== undefined) {
+        reg.definePartialInstance(IManagedPolicyService, {
+          policy: { mcp: options.mcpPolicy } as never,
+          mcpServers: {},
+        });
+      }
       reg.define(IMcpConfigEditor, McpConfigEditor);
     },
   });
@@ -315,6 +322,32 @@ describe('McpConfigEditor.save', () => {
       createEditor().save({ scope: 'global' }, 'create', [{ name: 'bad', entry: { type: 'http' } }]),
     ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
     expect(await storage.read('', 'mcp.json')).toBeUndefined();
+  });
+
+  it('refuses to create, update or toggle servers the managed policy blocks and writes nothing', async () => {
+    const original = '{\n  "mcpServers": {\n    "github": {\n      "command": "gh"\n    }\n  }\n}\n';
+    await seedGlobal(original);
+    const editor = createEditor({ mcpPolicy: { deniedServers: ['git*'] } });
+
+    await expect(
+      editor.save({ scope: 'global' }, 'create', [
+        { name: 'linear', entry: { command: 'linear' } },
+        { name: 'gitlab', entry: { command: 'gitlab' } },
+        { name: 'gitea', entry: { command: 'gitea' } },
+      ]),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+      message: 'Blocked by managed policy: MCP server "gitlab", "gitea" cannot be modified',
+    });
+    const blockedGithub = {
+      code: ErrorCodes.REQUEST_INVALID,
+      message: 'Blocked by managed policy: MCP server "github" cannot be modified',
+    };
+    await expect(
+      editor.save({ scope: 'global' }, 'update', [{ name: 'github', entry: { command: 'gh2' } }]),
+    ).rejects.toMatchObject(blockedGithub);
+    await expect(editor.setEnabled({ scope: 'global' }, 'github', false)).rejects.toMatchObject(blockedGithub);
+    expect(await readGlobal()).toBe(original);
   });
 });
 

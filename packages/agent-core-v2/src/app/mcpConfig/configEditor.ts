@@ -5,6 +5,7 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
+  blockedErrorMessage,
   IManagedPolicyService,
   isMcpServerAllowedByPolicy,
 } from '#/app/managedPolicy/managedPolicy';
@@ -348,6 +349,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     if (repeated !== undefined) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, `MCP server "${repeated}" is listed more than once`);
     }
+    this.assertAllowedByPolicy(names);
     if (target.scope === 'project') await this.assertTrusted(target.project);
 
     if (mode === 'create') {
@@ -389,6 +391,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
   }
 
   async setEnabled(target: McpEditTarget, name: string, enabled: boolean): Promise<McpEntry> {
+    this.assertAllowedByPolicy([name]);
     if (target.scope === 'global') {
       await this.toggleIn(this.store.file, name, enabled);
       return findEntry(await this.collect([]), target, name);
@@ -422,6 +425,17 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
           : { ...document.rawServers, [name]: rest };
       await file.write(document, nextServers);
     });
+  }
+
+  private assertAllowedByPolicy(names: readonly string[]): void {
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy === undefined) return;
+    const blocked = names.filter((name) => !isMcpServerAllowedByPolicy(policy, name, false));
+    if (blocked.length === 0) return;
+    throw new Error2(
+      ErrorCodes.REQUEST_INVALID,
+      blockedErrorMessage(`MCP server ${blocked.map((name) => `"${name}"`).join(', ')} cannot be modified`),
+    );
   }
 
   private async conflicts(names: readonly string[]): Promise<readonly McpServerConflict[]> {
