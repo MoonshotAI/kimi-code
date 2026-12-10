@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import {
-  killProcessTree,
   kimiCliCommand,
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
@@ -61,12 +60,13 @@ import {
   type ToolStatus,
   type WindowSize,
 } from '../support/verbs';
+import { CastRecorder, recordMode, REPLAY_TYPES, SECOND_TERMINAL_CAST, type Recording } from '../support/replay';
 import { productEnv } from './environment';
 import { lastEntryStopsTheTurn, mayRead, pinnedProvesSent, rowsSince, squash, TURN_STOPPED, WORKTREE_FORM_HINT, WORKTREE_FORM_TITLE, worktreeForm, worktreeLayer, worktreePanel, type WorktreeRow } from './tui-evidence';
 import { offlineStubs } from './offline';
-import { loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
+import { approveAuthorizationPage, authorizationPageTitle, loadSignInPage, standInBrowser, type StandInBrowser } from './system-browser';
 import { lagged } from './terminal-lag';
-import { loadNodePty } from './terminal-process';
+import { killTerminal, loadNodePty } from './terminal-process';
 
 const TERMINAL_NAME = 'xterm-256color';
 const TERMINAL_SIZES: Readonly<Record<WindowSize, { readonly columns: number; readonly rows: number }>> = {
@@ -314,6 +314,9 @@ const WELCOME_SESSION = /^│\s*Session:\s+(\S+)/;
 const SESSION_RESUME_FAILURES = ['Failed to resume session', 'Failed to replay session history', 'Cannot switch sessions'] as const;
 const RELOAD_COMMAND = '/reload';
 const SESSION_RELOADED = 'Session reloaded.';
+const SESSION_IN_USE = 'Session in use';
+const SESSION_STILL_IN_USE = 'Session still in use';
+const RETRY_CHOICE = '❯ Retry';
 const INIT_COMMAND = '/init';
 const INIT_RUN = 'Initialize AGENTS.md';
 const SKILL_COMMAND = '/skill:';
@@ -609,6 +612,15 @@ function screenOf(rows: readonly string[], viewport: readonly string[]): Screen 
   const transcriptReachesEditor = belowGap.some((row) => startsEntry(row) || row.trim().startsWith(SESSION_RESUMED)) && !belowGap.some((row) => ACTIVITY.test(row.trim()));
   const statusStart = transcriptReachesEditor ? editor : gap + 1;
   return { ...frame, input: 'editor', transcript: rows.slice(0, statusStart), status: lines.slice(statusStart, editor), panel: [] };
+}
+
+function inUsePrompt(screen: Screen): { readonly title: string; readonly said: string; readonly onRetry: boolean } | undefined {
+  const rows = screen.viewport.map((row) => row.trim());
+  const at = rows.findIndex((row) => row === SESSION_IN_USE || row === SESSION_STILL_IN_USE);
+  if (at < 0) return undefined;
+  const pointer = rows.findIndex((row, index) => index > at && row.startsWith('❯ '));
+  if (pointer < 0) return undefined;
+  return { title: rows[at] ?? '', said: rows.slice(at + 1, pointer).join(' ').replaceAll(/\s+/g, ' '), onRetry: rows[pointer] === RETRY_CHOICE };
 }
 
 function composerText(screen: Screen): string | undefined {
@@ -1536,12 +1548,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private queued: QueuedMessage[] = [];
   private steered: string[] = [];
   private prompted = false;
+  private inUse: string | undefined;
+  private readonly answeredPages = new Set<string>();
+  private readonly cast: CastRecorder | undefined;
+  private readonly castFile: string;
 
   constructor(
     pty: IPty,
     networkLog: string,
     exitMarker: string | undefined,
-    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs }: {
+    { workspace, lastPrompt, size, kitty, fullscreen, models, clipboard, account, browser, terminalLagMs, cast, castFile }: {
+      readonly cast: CastRecorder | undefined;
+      readonly castFile: string;
       readonly workspace: string;
       readonly lastPrompt: string | undefined;
       readonly size: WindowSize;
@@ -1555,6 +1573,8 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     },
   ) {
     this.pty = pty;
+    this.cast = cast;
+    this.castFile = castFile;
     this.models = account === undefined ? models : [...models, account.modelName, account.modelDisplayName];
     this.clipboard = clipboard;
     this.account = account;
@@ -1569,6 +1589,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.exitStatus = exitMarker === undefined ? undefined : new RegExp(`${exitMarker}(\\d+)`);
     const arrive = lagged(terminalLagMs);
     pty.onData((text) => {
+      cast?.output(text);
       arrive(() => {
         this.received += text.length;
         this.output = (this.output + text).slice(-OUTPUT_TAIL);
@@ -1580,6 +1601,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     });
     pty.onExit(({ exitCode }) => {
       this.closed = true;
+      cast?.exit(exitCode);
       arrive(() => {
         this.ptyExit = exitCode;
         this.terminal.write(this.unshown);
@@ -2208,6 +2230,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const redrawn = (): boolean => (process.platform === 'win32' ? this.received > received : clears() > before);
     this.terminal.resize(to.columns, to.rows);
     this.pty.resize(to.columns, to.rows);
+    this.cast?.resize(to.columns, to.rows);
     this.size = size;
     const wanted = drawn - from.columns + to.columns;
     let previous: string | undefined;
@@ -2293,6 +2316,84 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     this.assertEmptyInput('send()', screen);
     this.write(paste(text));
     await this.enter(text, screen);
+    this.steered = [];
+  }
+
+  async authorizeMcp(server: string): Promise<void> {
+    const verb = 'authorizeMcp()';
+    const browser = this.browser;
+    if (browser === undefined) throw this.failure(`${verb} needs the stand-in browser, which the driver sets up for scenarios with an OAuth MCP server or a Kimi account.`, await this.read());
+    const asked = `Open this URL in your browser to authorize "${server}":`;
+    const failed = `OAuth flow for MCP server "${server}" did not complete`;
+    const shown = await this.wait(`the terminal UI to ask the user to authorize ${server} in the browser`, (screen) => {
+      if (approvalPanel(screen) !== undefined) return 'approval' as const;
+      if (screen.viewport.some((row) => row.trim() === asked)) return 'asked' as const;
+      const other = screen.viewport.map((row) => /^Open this URL in your browser to authorize "(.+)":$/u.exec(row.trim())?.[1]).find((name) => name !== undefined);
+      if (other !== undefined) return { other };
+      return this.turnOver(screen) ? ('idle' as const) : undefined;
+    });
+    if (shown === 'approval') throw this.failure(`${verb} found an approval pending before the terminal UI asked to authorize ${server}; answer it with approve() or reject() first.`, await this.read());
+    if (shown === 'idle') throw this.failure(`${verb} found the turn over without the terminal UI asking to authorize ${server}.`, await this.read());
+    if (typeof shown === 'object') throw this.failure(`${verb} wanted to authorize ${server}, but the terminal UI asks to authorize ${JSON.stringify(shown.other)}.`, await this.read());
+    const title = `Authorize ${server}`;
+    let url: string | undefined;
+    try {
+      url = await until(`the CLI to open the authorization page of ${server} in the browser`, async () => {
+        for (const opened of browser.opened()) {
+          if (!this.answeredPages.has(opened) && (await authorizationPageTitle(opened)) === title) return opened;
+        }
+        return undefined;
+      }, { timeoutMs: TIMEOUTS.server });
+    } catch (cause) {
+      throw this.failure(`${verb} saw the terminal UI ask to authorize ${server}, but the browser opened no page titled ${JSON.stringify(title)}; it opened ${JSON.stringify(browser.opened())}: ${cause instanceof Error ? cause.message : String(cause)}`, await this.read());
+    }
+    await approveAuthorizationPage(url);
+    this.answeredPages.add(url);
+    const reconnected = `Authorized — reconnecting ${server}…`;
+    const ended = await this.wait(`the terminal UI to say ${server} is authorized`, (screen) => {
+      if (screen.viewport.some((row) => row.includes(failed))) return 'failed' as const;
+      return screen.viewport.some((row) => row.trim() === reconnected) ? ('authorized' as const) : undefined;
+    });
+    if (ended === 'failed') throw this.failure(`${verb} approved the authorization page of ${server}, but the terminal UI says the OAuth flow did not complete.`, await this.read());
+  }
+
+  async sendWhileInUse(text: string, holder: string): Promise<void> {
+    const screen = await this.readPainted();
+    if (!this.turnOver(screen)) {
+      throw this.failure('sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
+    }
+    this.assertEmptyInput('sendWhileInUse()', screen);
+    this.write(paste(text));
+    this.write(KEYS.enter);
+    const prompt = await this.wait(`the terminal UI to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, (current) => inUsePrompt(current));
+    if (prompt.title !== SESSION_IN_USE) {
+      throw this.failure(`sendWhileInUse() expected the ${JSON.stringify(SESSION_IN_USE)} prompt, but the terminal UI shows ${JSON.stringify(prompt.title)}.`, await this.read());
+    }
+    this.inUse = text;
+    if (!prompt.said.includes(`another ${holder} `)) {
+      throw this.failure(`sendWhileInUse() saw the ${JSON.stringify(SESSION_IN_USE)} prompt, but it does not say the session is in use by another ${holder}: ${JSON.stringify(prompt.said)}.`, await this.read());
+    }
+  }
+
+  async retrySend(): Promise<void> {
+    const text = this.inUse;
+    if (text === undefined) throw new Error('retrySend() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const screen = await this.read();
+    const prompt = inUsePrompt(screen);
+    if (prompt?.title !== SESSION_IN_USE) throw this.failure(`retrySend() found no ${JSON.stringify(SESSION_IN_USE)} prompt to answer.`, screen);
+    if (!prompt.onRetry) throw this.failure(`retrySend() expected the pointer on ${JSON.stringify(RETRY_CHOICE)} in the ${JSON.stringify(SESSION_IN_USE)} prompt.`, screen);
+    this.inUse = undefined;
+    this.prompted = true;
+    this.turn = { since: screen };
+    this.queued = [];
+    this.recalled = undefined;
+    this.write(KEYS.enter);
+    const outcome = await this.wait(`the message ${JSON.stringify(text)} to go out after Retry`, (current) => {
+      if (inUsePrompt(current)?.title === SESSION_STILL_IN_USE) return 'still' as const;
+      if (inUsePrompt(current) !== undefined) return undefined;
+      return this.sentMessage(screen, current, text) && latestUserMessage(current)?.startsWith(text) === true && latestTurn(current).length > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'still') throw this.failure('retrySend() chose Retry, but the session was still in use: the terminal UI asked whether to take it over.', await this.read());
     this.steered = [];
   }
 
@@ -3338,7 +3439,7 @@ class TuiDriver implements SurfaceDriver<'tui'> {
 
   async kill(): Promise<void> {
     if (this.released) return;
-    if (!this.closed) killProcessTree(this.pty.pid);
+    if (!this.closed) killTerminal(this.pty);
     try {
       await until('the pseudo-terminal to close', () => this.released, { timeoutMs: TIMEOUTS.wait });
     } catch {
@@ -3358,6 +3459,18 @@ class TuiDriver implements SurfaceDriver<'tui'> {
     const { viewport } = await this.read();
     const rows = viewport.map((row) => row.trimEnd());
     return { kind: 'text', text: rows.slice(0, rows.findLastIndex((row) => row !== '') + 1).join('\n') };
+  }
+
+  mark(label: string): Promise<void> {
+    this.cast?.mark(label);
+    return Promise.resolve();
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const { cast } = this;
+    if (cast === undefined) return [];
+    await cast.save(this.castFile);
+    return [{ name: basename(this.castFile), path: this.castFile, contentType: REPLAY_TYPES.cast, startedAt: cast.startedAt }];
   }
 
   async diagnostics(): Promise<readonly Diagnostic[]> {
@@ -3795,7 +3908,9 @@ class TuiDriver implements SurfaceDriver<'tui'> {
   private write(input: string): void {
     this.inputs.push(input.slice(-200));
     if (this.inputs.length > RECENT_INPUTS) this.inputs.shift();
-    this.pty.write(this.encode(input));
+    const encoded = this.encode(input);
+    this.cast?.input(encoded);
+    this.pty.write(encoded);
   }
 
   private exitCode(): number | undefined {
@@ -3861,12 +3976,12 @@ async function standInClipboard(root: string): Promise<StandInClipboard | undefi
   return { file, env: (path) => ({ ...reader.env, PATH: [bin, path].join(delimiter) }) };
 }
 
-export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, terminalLagMs, configuredModel, kimiCliMigration, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
+export async function startTui({ home, reopen, variant, workspaceTrust, kimiAccount, mcpAuthorization, terminalLagMs, configuredModel, kimiCliMigration, secondTerminal, args: given = [] }: SurfaceLaunch): Promise<SurfaceDriver<'tui'>> {
   const command = kimiCliCommand();
   if (!existsSync(command.entry)) {
     throw new Error(`The CLI entry ${command.entry} does not exist; build the CLI before running against its bundle.`);
   }
-  const launch = reopen?.launch ?? 1;
+  const launch = secondTerminal === undefined ? (reopen?.launch ?? 1) : 'second-terminal';
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
   const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
@@ -3885,7 +4000,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   });
   const clipboard = await standInClipboard(home.root);
   if (clipboard !== undefined) Object.assign(env, clipboard.env(env['PATH'] ?? ''));
-  const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
+  const browser = kimiAccount === undefined && mcpAuthorization === undefined ? undefined : await standInBrowser(home.root);
   if (browser !== undefined) Object.assign(env, browser.env(env));
   const options = {
     name: TERMINAL_NAME,
@@ -3894,6 +4009,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     cwd: home.workspace,
     env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()) },
   };
+  const cast = recordMode() === 'off' ? undefined : new CastRecorder({ cols: options.cols, rows: options.rows, type: TERMINAL_NAME });
   let exitMarker: string | undefined;
   let pty: IPty;
   if (process.platform === 'win32') {
@@ -3905,13 +4021,13 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   }
   const flagged = modelFlag(cliArgs);
   const models = [...(reopen?.state.models ?? []), ...(flagged === undefined ? [] : [flagged]), ...(configuredModel === undefined ? [] : [configuredModel])];
-  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs });
+  const driver = new TuiDriver(pty, networkLog, exitMarker, { workspace: home.workspace, lastPrompt: reopen?.lastPrompt, size, kitty: variant === 'kitty-keyboard', fullscreen: variant !== 'regular', models, clipboard: clipboard?.file, account: kimiAccount, browser, terminalLagMs, cast, castFile: join(home.root, secondTerminal ? SECOND_TERMINAL_CAST : `tui-${launch}.cast`) });
   try {
     await driver.ready(reopen === undefined ? workspaceTrust : undefined, typeof reopen?.relaunch === 'object' ? reopen.relaunch.pick : undefined, reopen === undefined ? kimiCliMigration : undefined);
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();
-    throw new StartupFailure(error, diagnostics);
+    throw new StartupFailure(error, diagnostics, undefined, await driver.recordings());
   }
   return driver;
 }

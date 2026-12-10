@@ -177,6 +177,14 @@
     {"file": "sessions/session-reopened-from-the-command-line-carries-on.spec.ts", "features": ["C13"]},
     {"file": "sessions/session-picked-with-a-model-flag-uses-that-model.spec.ts", "features": ["C13", "C17"]},
     {"file": "sessions/session-a-newer-release-wrote-says-why-it-cannot-open.spec.ts", "features": ["56", "T16", "A02"]},
-    {"file": "startup/kimi-cli-session-carries-on-after-migration.spec.ts", "features": ["C10", "T16"]}
+    {"file": "startup/kimi-cli-session-carries-on-after-migration.spec.ts", "features": ["C10", "T16"]},
+    {"file": "account/first-message-waits-in-the-input-while-the-user-signs-in.spec.ts", "features": ["02", "19"]},
+    {"file": "startup/first-message-before-any-project-goes-out-once-the-project-exists.spec.ts", "features": ["19", "68"]},
+    {"file": "startup/failure-page-retries-the-local-server-once-the-cause-is-gone.spec.ts", "features": ["119"]},
+    {"file": "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts", "features": ["32"]},
+    {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
+    {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
+    {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
+    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]}
   ]
 }

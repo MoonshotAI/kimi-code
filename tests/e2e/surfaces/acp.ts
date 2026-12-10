@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
-import { extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import {
@@ -34,6 +34,7 @@ import {
 } from '@agentclientprotocol/sdk';
 import { killProcessTree, kimiCliCommand, kimiCliEnv, TestProcess, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
+import { recordMode, REPLAY_TYPES, WireRecorder, type Recording } from '../support/replay';
 import { quote, TOOL_STATUS_WORDS } from '../support/steps';
 import {
   APPROVAL_PENDING,
@@ -392,9 +393,18 @@ class AcpDriver implements SurfaceDriver<'acp'> {
   private readonly kimi: TerminalSignIn | undefined;
   private terminalAuth: TerminalAuthMethod | undefined;
   private signedOut = false;
+  private readonly wireLog: { readonly recorder: WireRecorder; readonly file: string } | undefined;
 
-  constructor(proc: TestProcess, home: TestHome, bare: boolean, mcpServers: readonly EditorMcpServer[], kimi: TerminalSignIn | undefined) {
+  constructor(
+    proc: TestProcess,
+    home: TestHome,
+    bare: boolean,
+    mcpServers: readonly EditorMcpServer[],
+    kimi: TerminalSignIn | undefined,
+    wireLog: { readonly recorder: WireRecorder; readonly file: string } | undefined,
+  ) {
     this.proc = proc;
+    this.wireLog = wireLog;
     this.kimi = kimi;
     this.home = home;
     this.bare = bare;
@@ -1225,6 +1235,18 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     });
   }
 
+  mark(label: string): Promise<void> {
+    this.wireLog?.recorder.mark(label);
+    return Promise.resolve();
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const { wireLog } = this;
+    if (wireLog === undefined) return [];
+    await wireLog.recorder.save(wireLog.file);
+    return [{ name: basename(wireLog.file), path: wireLog.file, contentType: REPLAY_TYPES.wire, startedAt: wireLog.recorder.startedAt }];
+  }
+
   diagnostics(): Promise<readonly Diagnostic[]> {
     const exit = this.proc.exit();
     const dropped = this.droppedWireLines === 0 ? [] : [`(${this.droppedWireLines} earlier message(s) are not kept)`];
@@ -1255,7 +1277,10 @@ class AcpDriver implements SurfaceDriver<'acp'> {
           }
         });
         void this.proc.closed.then(() => {
-          if (partial.trim() !== '') this.garbage.push(partial);
+          if (partial.trim() !== '') {
+            this.garbage.push(partial);
+            this.wireLog?.recorder.text('agent', partial);
+          }
           controller.close();
         });
       },
@@ -1263,6 +1288,7 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     const writable = new WritableStream<AnyMessage>({
       write: (message) => {
         const line = JSON.stringify(message);
+        this.wireLog?.recorder.message('editor', line);
         this.record(`-> ${line}`);
         if ('method' in message && message.method === methods.agent.session.prompt) this.sentPrompts += 1;
         if (!('method' in message)) {
@@ -1285,8 +1311,10 @@ class AcpDriver implements SurfaceDriver<'acp'> {
     }
     if (typeof message !== 'object' || message === null || !('jsonrpc' in message)) {
       this.garbage.push(line);
+      this.wireLog?.recorder.text('agent', line);
       return undefined;
     }
+    this.wireLog?.recorder.message('agent', line);
     this.record(`<- ${line}`);
     const method = property(message, 'method');
     if (typeof method === 'string') {
@@ -1721,6 +1749,7 @@ export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAc
   const env = productEnv(home, kimiAccount);
   const browser = kimiAccount === undefined ? undefined : await standInBrowser(home.root);
   if (browser !== undefined) Object.assign(env, browser.env(env));
+  const wireLog = recordMode() === 'off' ? undefined : { recorder: new WireRecorder(), file: join(home.root, `acp-${reopen?.launch ?? 1}.jsonl`) };
   const proc = TestProcess.start({
     label: 'kimi acp',
     command: kimiCliCommand(),
@@ -1731,13 +1760,13 @@ export async function startAcp({ home, reopen, variant, editorMcpServers, kimiAc
     stdin: true,
     fetchStubs: offlineStubs(),
   });
-  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? [], kimiAccount === undefined ? undefined : { account: kimiAccount, browser, env });
+  const driver = new AcpDriver(proc, home, variant === 'bare-editor', editorMcpServers ?? [], kimiAccount === undefined ? undefined : { account: kimiAccount, browser, env }, wireLog);
   try {
     await driver.open(reopen?.state.sessionId, reopen?.resume === true ? 'resume' : 'load');
   } catch (error) {
     const diagnostics = await driver.diagnostics();
     await driver.kill();
-    throw new StartupFailure(error, diagnostics);
+    throw new StartupFailure(error, diagnostics, undefined, await driver.recordings());
   }
   return driver;
 }

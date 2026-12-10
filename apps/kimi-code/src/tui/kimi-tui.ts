@@ -5603,6 +5603,7 @@ export class KimiTUI {
     this.editorKeyboard.clearPendingExit();
     this.state.activeDialog = null;
     this.restoreEditor();
+    this.updateActivityPane();
   }
 
   private async deleteSessionFromPicker(session: SessionRow): Promise<void> {

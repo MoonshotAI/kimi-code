@@ -1,13 +1,15 @@
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_MCP_OAUTH_APPROVE, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
-import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { recordMode } from '../support/replay';
+import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SecondClientDriver, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
+import { SecondTab } from './second-tab';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -30,6 +32,7 @@ interface WebLaunch {
   readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   readonly overLan: boolean;
   readonly typedToken: boolean;
+  readonly withoutProject: boolean;
 }
 
 interface ServerAddress {
@@ -86,10 +89,11 @@ class WebDriver extends PageDriver {
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
   private readonly overLan: boolean;
   private readonly typedToken: boolean;
+  private readonly withoutProject: boolean;
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken }: WebLaunch) {
+  constructor(server: TerminalProcess, context: BrowserContext, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
     super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
     this.size = size;
     this.server = server;
@@ -101,6 +105,7 @@ class WebDriver extends PageDriver {
     this.workspaceTrust = workspaceTrust;
     this.overLan = overLan;
     this.typedToken = typedToken;
+    this.withoutProject = withoutProject;
   }
 
   async stopServer(): Promise<void> {
@@ -192,7 +197,7 @@ class WebDriver extends PageDriver {
     const diagnostics = await this.diagnostics();
     const state = this.describe();
     await this.kill();
-    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'));
+    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'), await this.recordings());
   }
 
   async close(): Promise<void> {
@@ -254,6 +259,12 @@ class WebDriver extends PageDriver {
     if (this.open) await this.readPage();
     await this.saveTrace();
     return [...this.pageDiagnostics(), { name: 'web-session', body: this.describe() }];
+  }
+
+  async openSecondClient(): Promise<SecondClientDriver> {
+    const address = this.shownAddress();
+    const size = await this.window().conversationSize();
+    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size);
   }
 
   private async prepare(address: string): Promise<void> {
@@ -319,11 +330,36 @@ class WebDriver extends PageDriver {
     for (const page of this.context.pages()) if (page.url() === url) await page.close();
   }
 
+  protected async titleInBrowser(url: string): Promise<string> {
+    return (await this.browserPage(url)).title();
+  }
+
+  protected async approveInBrowser(url: string): Promise<void> {
+    const page = await this.browserPage(url);
+    const origin = new URL(url).origin;
+    await page.getByRole('button', { name: FAKE_MCP_OAUTH_APPROVE, exact: true }).click({ timeout: TIMEOUTS.wait });
+    await page.waitForURL((landed) => landed.origin !== origin, { waitUntil: 'load', timeout: TIMEOUTS.server });
+    await page.close();
+  }
+
+  protected async closeInBrowser(url: string): Promise<void> {
+    await (await this.browserPage(url)).close();
+  }
+
+  private async browserPage(url: string): Promise<Page> {
+    const page = this.context.pages().find((candidate) => candidate.url() === url);
+    if (page === undefined) throw new Error(`The browser has no page at ${url}; its pages are at ${JSON.stringify(this.context.pages().map((candidate) => candidate.url()))}.`);
+    await page.waitForLoadState('load', { timeout: TIMEOUTS.server });
+    return page;
+  }
+
   private async finishStartup(page: Page): Promise<void> {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
-    await this.addProject(page);
-    await page.getByRole('button', { name: basename(this.home.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
-    if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
+    if (!this.withoutProject) {
+      await this.addProject(page);
+      await page.getByRole('button', { name: basename(this.home.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+      if (this.workspaceTrust === 'trust') await this.trustWorkspace(page);
+    }
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
   }
 
@@ -357,7 +393,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
@@ -387,8 +423,9 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       timeout: TIMEOUTS.server,
       locale: 'en-US',
       viewport: VIEWPORTS[size],
+      ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
-    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken === 'typed' });
+    driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken === 'typed', withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {

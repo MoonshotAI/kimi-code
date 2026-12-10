@@ -161,6 +161,18 @@ const PLUGIN_ENABLED = 'Enabled';
 const PLUGIN_MORE_ACTIONS = 'More actions';
 const UNINSTALL_PLUGIN = 'Uninstall';
 const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
+const PLUGIN_ROW_MAIN = 'button.plugin-row__main';
+const PLUGIN_DETAILS = 'section.plugin-details';
+const PLUGIN_CAPABILITY_GROUP = 'section.plugin-capabilities__group';
+const PLUGIN_APPS = 'Apps';
+const PLUGIN_APP = 'li.plugin-capabilities__item';
+const PLUGIN_APP_NAME = '.plugin-capabilities__name';
+const CONNECT_PLUGIN_APP = 'Connect';
+const PLUGIN_APP_CONNECTED = 'Connected';
+const MCP_AUTH_CARD = '.mcp-auth-card';
+const MCP_AUTH_URL = '.mcp-auth-url';
+const OPEN_MCP_AUTHORIZATION = 'Open authorization page';
+const MCP_AUTH_ENDINGS = ['No valid authorization link for', 'was cancelled.', 'did not finish.', 'expired.', 'could not connect to'];
 const TURN_FILES = '.turn-files';
 const TURN_FILES_TITLE = '.tf-title';
 const TURN_FILE = 'button.tf-file';
@@ -302,6 +314,11 @@ const SAVE_PROVIDER = 'Save';
 const DELETE_PROVIDER = 'Delete provider';
 const DELETE_PROVIDER_YES = 'Delete';
 const PICK_MODEL_DIALOG = 'Choose a model';
+const SIGN_IN_REQUIRED_DIALOG = 'Sign in required';
+const SESSION_IN_USE_DIALOG = 'Session in use';
+const SESSION_STILL_IN_USE_DIALOG = 'Session still in use';
+const SESSION_UPDATED = 'Session updated';
+const WORKSPACE_REQUIRED_DIALOG = 'Choose a workspace first';
 const CANNOT_CONNECT = 'Cannot connect';
 const NO_SERVICE = 'No response from the Kimi Code service.';
 const NOT_SIGNED_IN = 'Not signed in';
@@ -348,6 +365,25 @@ const SIGN_IN_CLOSE = 'Close';
 const SIGN_IN_ITEM = 'Sign in';
 const SIGN_OUT_ITEM = 'Sign out';
 const SIGN_OUT_DIALOG = 'Sign out';
+
+export interface RendererBrowser {
+  readonly opened: () => readonly string[];
+  readonly title: (url: string) => Promise<string>;
+  readonly approve: (url: string) => Promise<void>;
+  readonly close: (url: string) => Promise<void>;
+}
+
+function mcpAuthorizationAsked(server: string): string {
+  return `Authorize ${server} in your browser.`;
+}
+
+function mcpConnected(server: string): string {
+  return `Connected to ${server}.`;
+}
+
+function authorizationPageTitle(server: string): string {
+  return `Authorize ${server}`;
+}
 
 export interface RendererSignIn {
   readonly account: KimiAccount;
@@ -529,15 +565,23 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   private readonly menus: MenuPage;
   private recalled: string | undefined;
   private steered: string[] = [];
+  private inUse: { readonly text: string; readonly before: number } | undefined;
   private terminalReadable = false;
   private reports: BackgroundReports | undefined;
   private readonly kimi: RendererSignIn | undefined;
+  private readonly opener: RendererBrowser | undefined;
 
-  constructor(page: Page, workspace: string, menus: MenuPage, kimi: RendererSignIn | undefined) {
+  constructor(page: Page, workspace: string, menus: MenuPage, kimi: RendererSignIn | undefined, browser: RendererBrowser | undefined) {
     this.page = page;
     this.workspace = workspace;
     this.menus = menus;
     this.kimi = kimi;
+    this.opener = browser;
+  }
+
+  private get browser(): RendererBrowser {
+    if (this.opener === undefined) throw new Error('This window opens no pages in a browser of its own: only the main window of Desktop or Web authorizes MCP servers.');
+    return this.opener;
   }
 
   async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
@@ -1476,6 +1520,95 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     }
   }
 
+  async authorizeMcp(server: string): Promise<void> {
+    const verb = 'authorizeMcp()';
+    const asked = mcpAuthorizationAsked(server);
+    const cards = this.conversation().locator(MCP_AUTH_CARD);
+    const card = cards.filter({ hasText: server }).last();
+    const status = card.getByRole('status');
+    const shown = await this.wait(`the conversation to ask the user to authorize ${server} in the browser`, async () => {
+      if (await this.approvalShown()) return { approval: true as const };
+      const asking = (await cards.getByRole('status').allTextContents()).map(squashed).filter((text) => /^Authorize .+ in your browser\.$/u.test(text) && text !== asked);
+      if (asking.length > 0) return { others: asking };
+      if ((await card.count()) === 0) return (await this.idle()) ? { idle: true as const } : undefined;
+      const text = squashed(await status.textContent());
+      return text === asked || MCP_AUTH_ENDINGS.some((ending) => text.includes(ending)) ? { text } : undefined;
+    });
+    if ('approval' in shown) throw new Error(`${verb} found an approval pending before the conversation asked to authorize ${server}; answer it with approve() or reject() first.\n${await this.describe()}`);
+    if ('others' in shown) throw new Error(`${verb} wanted to authorize ${server}, but the conversation asks ${JSON.stringify(shown.others)}.\n${await this.describe()}`);
+    if ('idle' in shown) throw new Error(`${verb} found the turn over without the conversation asking to authorize ${server}.\n${await this.describe()}`);
+    if (shown.text !== asked) throw new Error(`${verb} expected the card of ${server} to say ${JSON.stringify(asked)}, but it says ${JSON.stringify(shown.text)}.\n${await this.describe()}`);
+    const url = squashed(await card.locator(MCP_AUTH_URL).textContent());
+    if (!/^https?:\/\//u.test(url)) throw new Error(`${verb} expected the card of ${server} to show the authorization link, but it shows ${JSON.stringify(url)}.\n${await this.describe()}`);
+    const before = this.browser.opened().filter((opened) => opened === url).length;
+    await this.press(verb, `${JSON.stringify(OPEN_MCP_AUTHORIZATION)} on the card of ${server}`, card.getByRole('button', { name: OPEN_MCP_AUTHORIZATION, exact: true }));
+    await this.wait(`the browser to open the authorization page the card of ${server} links to`, async () => (this.browser.opened().filter((opened) => opened === url).length > before ? true : undefined));
+    await this.approveAuthorizationPage(verb, url, server);
+    const connected = mcpConnected(server);
+    const ended = await this.wait(`the card of ${server} to say the product connected to it`, async () => {
+      const text = squashed(await status.textContent());
+      return text === connected || MCP_AUTH_ENDINGS.some((ending) => text.includes(ending)) ? text : undefined;
+    });
+    if (ended !== connected) throw new Error(`${verb} approved the authorization page of ${server}, but the card says ${JSON.stringify(ended)} instead of ${JSON.stringify(connected)}.\n${await this.describe()}`);
+  }
+
+  async closeAuthorizationPage(app: string): Promise<void> {
+    const url = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
+      for (const opened of this.browser.opened().toReversed()) {
+        if (!/^https?:\/\//u.test(opened) || this.isSignInPage(opened)) continue;
+        if ((await this.browser.title(opened)) === authorizationPageTitle(app)) return opened;
+      }
+      return undefined;
+    });
+    await this.browser.close(url);
+  }
+
+  async connectPluginApp(plugin: string, app: string): Promise<void> {
+    const verb = 'connectPluginApp()';
+    const settings = await this.openSettings(verb, PLUGINS_SETTINGS);
+    try {
+      await this.press(verb, `the ${JSON.stringify(MY_PLUGINS)} view`, settings.getByRole('tab', { name: MY_PLUGINS, exact: true }));
+      const row = await this.pluginRow(verb, settings, plugin, 'installed');
+      await this.press(verb, `the details of ${plugin}`, row.locator(PLUGIN_ROW_MAIN));
+      const apps = settings.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: PLUGIN_APPS, exact: true }) });
+      const item = apps.locator(PLUGIN_APP).filter({ has: this.page.locator(PLUGIN_APP_NAME).getByText(app, { exact: true }) });
+      const connect = item.getByRole('button', { name: CONNECT_PLUGIN_APP, exact: true });
+      const connected = item.getByText(PLUGIN_APP_CONNECTED, { exact: true });
+      const offered = await this.wait(`the details of ${plugin} to offer ${JSON.stringify(CONNECT_PLUGIN_APP)} for its app ${app}`, async () => {
+        if ((await item.count()) !== 1) return undefined;
+        if (await connect.isVisible()) return 'connect' as const;
+        return (await connected.isVisible()) ? ('connected' as const) : undefined;
+      });
+      if (offered === 'connected') throw new Error(`${verb} found ${app} of ${plugin} connected already: the details show ${JSON.stringify(PLUGIN_APP_CONNECTED)} instead of ${JSON.stringify(CONNECT_PLUGIN_APP)}.\n${await this.describe()}`);
+      const before = new Set(this.browser.opened());
+      await this.press(verb, `${JSON.stringify(CONNECT_PLUGIN_APP)} for ${app}`, connect);
+      const url = await this.wait(`the browser to open the authorization page of ${app}`, () =>
+        Promise.resolve(this.browser.opened().find((opened) => !before.has(opened) && /^https?:\/\//u.test(opened))),
+      );
+      await this.approveAuthorizationPage(verb, url, app);
+      const failed = await this.wait(`the details of ${plugin} to show ${app} as ${JSON.stringify(PLUGIN_APP_CONNECTED)}`, async () => {
+        const alert = item.getByRole('alert');
+        if ((await alert.count()) > 0) return (await alert.allTextContents()).map(squashed);
+        return (await connected.isVisible()) ? [] : undefined;
+      });
+      if (failed.length > 0) throw new Error(`${verb} approved the authorization page of ${app}, but the details of ${plugin} say ${JSON.stringify(failed)}.\n${await this.describe()}`);
+    } finally {
+      await this.closeSettings(verb, settings);
+    }
+  }
+
+  private async approveAuthorizationPage(verb: string, url: string, server: string): Promise<void> {
+    const title = await this.browser.title(url);
+    if (title !== authorizationPageTitle(server)) {
+      throw new Error(`${verb} expected the browser to show the authorization page of ${server}, but the page at ${url} is titled ${JSON.stringify(title)}.\n${await this.describe()}`);
+    }
+    await this.browser.approve(url);
+  }
+
+  private isSignInPage(url: string): boolean {
+    return this.kimi?.account.signIns().some((login) => opensVerification(url, login)) === true;
+  }
+
   private async pluginRow(verb: string, settings: Locator, name: string, view: 'marketplace' | 'installed'): Promise<Locator> {
     const named = settings.locator(PLUGIN_ROW).filter({ has: this.page.locator(PLUGIN_ROW_NAME).getByText(name, { exact: true }) });
     const failed = await this.wait(`the ${view === 'marketplace' ? 'marketplace' : 'installed plugins'} to list ${JSON.stringify(name)}`, async () => {
@@ -2251,8 +2384,13 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const name = this.workspaceName();
     if ((await this.projectGroup(name).count()) > 0) throw new Error(`addWorkspace() found the project ${JSON.stringify(name)} already in the sidebar; remove it first.\n${await this.describe()}`);
     await this.press('addWorkspace()', NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
+    await this.createProject('addWorkspace()');
+  }
+
+  private async createProject(verb: string): Promise<void> {
+    const name = this.workspaceName();
     const dialog = this.page.getByRole('dialog', { name: NEW_PROJECT_DIALOG });
-    await this.press('addWorkspace()', ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
+    await this.press(verb, ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
     const picker = this.page.getByRole('dialog', { name: ADD_PROJECT_DIALOG });
     const path = picker.getByRole('combobox', { name: PROJECT_PATH, exact: true });
     const add = picker.getByRole('button', { name: 'Add', exact: true });
@@ -2262,15 +2400,15 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     try {
       await path.fill(this.workspace, { timeout: TIMEOUTS.wait });
     } catch (cause) {
-      throw new Error(`addWorkspace() could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+      throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
     await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
       (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === this.workspace && (await add.isVisible()) ? true : undefined,
     );
-    await this.press('addWorkspace()', 'Add', add);
-    await this.press('addWorkspace()', ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
+    await this.press(verb, 'Add', add);
+    await this.press(verb, ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
     await this.wait(`${ADD_PROJECT_DIALOG} to hand the folder to ${NEW_PROJECT_DIALOG}`, async () => ((await picker.count()) === 0 ? true : undefined));
-    await this.press('addWorkspace()', 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
+    await this.press(verb, 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
     await this.wait(`the sidebar to list the project ${JSON.stringify(name)}`, async () => ((await this.projectGroup(name).count()) === 1 && !(await dialog.isVisible()) ? true : undefined));
   }
 
@@ -2782,30 +2920,108 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.closeSettings('deleteProvider()', settings);
   }
 
-  async sendWithoutModel(text: string): Promise<void> {
+  sendWithoutModel(text: string): Promise<void> {
+    return this.cancelGate('sendWithoutModel()', text, PICK_MODEL_DIALOG, 'a model');
+  }
+
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.cancelGate('sendWithoutSignIn()', text, SIGN_IN_REQUIRED_DIALOG, 'a sign-in');
+  }
+
+  async sendWithoutProject(text: string): Promise<void> {
+    const verb = 'sendWithoutProject()';
+    const { ask, before } = await this.sendIntoGate(verb, text, WORKSPACE_REQUIRED_DIALOG, 'a project');
+    await this.press(verb, `the ${NEW_PROJECT_DIALOG} button of ${JSON.stringify(WORKSPACE_REQUIRED_DIALOG)}`, ask.getByRole('button', { name: NEW_PROJECT_DIALOG, exact: true }));
+    await this.createProject(verb);
+    try {
+      await until(`the product to send ${JSON.stringify(text)} in the new project`, () => this.messageAfter(before, text), { timeoutMs: TIMEOUTS.server });
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      throw new Error(
+        `${verb} created the project, but the product did not send ${JSON.stringify(text)}; the message input holds ${JSON.stringify(await this.composerText())}.\n${await this.describe()}`,
+        { cause },
+      );
+    }
+    await this.wait(`the message input to empty after ${JSON.stringify(text)} went out`, async () => ((await this.composerText()) === '' ? true : undefined));
+    this.steered = [];
+  }
+
+  async sendWhileInUse(text: string, holder: string): Promise<void> {
     if (!(await this.idle())) {
-      throw new Error(`sendWithoutModel() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+      throw new Error(`sendWhileInUse() needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
     }
-    await this.assertEmptyInput('sendWithoutModel()');
+    await this.assertEmptyInput('sendWhileInUse()');
     const before = await this.conversationSize();
-    await this.typeMessage('sendWithoutModel()', text);
+    await this.typeMessage('sendWhileInUse()', text);
     await this.pressSend();
-    const ask = this.page.getByRole('dialog', { name: PICK_MODEL_DIALOG, exact: true });
-    const outcome = await this.wait(`the product to ask for a model instead of sending ${JSON.stringify(text)}`, async () => {
-      if (await ask.isVisible()) return 'asked';
-      return (await this.messageAfter(before, text)) === undefined ? undefined : 'sent';
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to say the session is in use by another ${holder} instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked' as const;
+      return (await this.messageAfter(before, text)) !== undefined && (await this.replies().count()) > 0 ? ('answered' as const) : undefined;
     });
-    if (outcome === 'sent') {
-      throw new Error(`sendWithoutModel() expected the product to ask for a model, but it sent ${JSON.stringify(text)} to the conversation.\n${await this.describe()}`);
+    if (outcome === 'answered') {
+      throw new Error(`sendWhileInUse() sent ${JSON.stringify(text)} and the product answered it: it did not say the session is in use by another ${holder}.\n${await this.describe()}`);
     }
-    await this.press('sendWithoutModel()', `the ${CANCEL} button of ${JSON.stringify(PICK_MODEL_DIALOG)}`, ask.getByRole('button', { name: CANCEL, exact: true }));
+    this.inUse = { text, before };
+    const said = (await ask.innerText()).replaceAll(/\s+/g, ' ');
+    if (!said.includes(`another ${holder} `)) {
+      throw new Error(`sendWhileInUse() saw the ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog, but it does not say the session is in use by another ${holder}: ${JSON.stringify(said)}.\n${await this.describe()}`);
+    }
+  }
+
+  async retrySend(): Promise<void> {
+    const held = this.inUse;
+    if (held === undefined) throw new Error('retrySend() answers the "Session in use" prompt that sendWhileInUse() left open; call sendWhileInUse() first.');
+    const ask = this.page.getByRole('dialog', { name: SESSION_IN_USE_DIALOG, exact: true });
+    if (!(await ask.isVisible())) throw new Error(`retrySend() found no ${JSON.stringify(SESSION_IN_USE_DIALOG)} dialog to answer.\n${await this.describe()}`);
+    this.inUse = undefined;
+    const updated = await this.notices(SESSION_UPDATED).count();
+    await this.press('retrySend()', 'Retry', ask.getByRole('button', { name: 'Retry', exact: true }));
+    const still = this.page.getByRole('dialog', { name: SESSION_STILL_IN_USE_DIALOG, exact: true });
+    const outcome = await this.wait(`the product to send ${JSON.stringify(held.text)} after Retry`, async () => {
+      if (await still.isVisible()) return 'still' as const;
+      if ((await this.notices(SESSION_UPDATED).count()) > updated) return 'updated' as const;
+      if (await ask.isVisible()) return undefined;
+      return (await this.messageAfter(held.before, held.text)) !== undefined && (await this.turnItems().count()) > 0 ? ('sent' as const) : undefined;
+    });
+    if (outcome === 'still') throw new Error(`retrySend() chose Retry, but the session was still in use: the product asked whether to take it over.\n${await this.describe()}`);
+    if (outcome === 'updated') throw new Error(`retrySend() chose Retry, but the product gave up with ${JSON.stringify(SESSION_UPDATED)} instead of loading the other process's updates and sending.\n${await this.describe()}`);
+    this.steered = [];
+  }
+
+  private async cancelGate(verb: string, text: string, dialog: string, wanted: string): Promise<void> {
+    const { ask, before } = await this.sendIntoGate(verb, text, dialog, wanted);
+    await this.press(verb, `the ${CANCEL} button of ${JSON.stringify(dialog)}`, ask.getByRole('button', { name: CANCEL, exact: true }));
     await this.wait(`the dialog to close and the message input to hold ${JSON.stringify(text)} again`, async () =>
       !(await ask.isVisible()) && (await this.composerText()) === text ? true : undefined,
     );
     const after = await this.conversationSize();
     if (after !== before) {
-      throw new Error(`sendWithoutModel() saw the conversation grow from ${before} to ${after} entries although the product asked for a model.\n${await this.describe()}`);
+      throw new Error(`${verb} saw the conversation grow from ${before} to ${after} entries although the product asked for ${wanted}.\n${await this.describe()}`);
     }
+  }
+
+  private async sendIntoGate(verb: string, text: string, dialog: string, wanted: string): Promise<{ readonly ask: Locator; readonly before: number }> {
+    if (!(await this.idle())) {
+      throw new Error(`${verb} needs an idle product, but a turn is running, a message is queued or an approval is pending.\n${await this.describe()}`);
+    }
+    await this.assertEmptyInput(verb);
+    const before = await this.conversationSize();
+    await this.typeMessage(verb, text);
+    await this.pressSend();
+    const ask = this.page.getByRole('dialog', { name: dialog, exact: true });
+    const outcome = await this.wait(`the product to ask for ${wanted} instead of sending ${JSON.stringify(text)}`, async () => {
+      if (await ask.isVisible()) return 'asked';
+      return (await this.messageAfter(before, text)) === undefined ? undefined : 'sent';
+    });
+    if (outcome === 'sent') {
+      throw new Error(`${verb} expected the product to ask for ${wanted}, but it sent ${JSON.stringify(text)} to the conversation.\n${await this.describe()}`);
+    }
+    const held = await this.composerText();
+    if (held !== text) {
+      throw new Error(`${verb} saw the message input lose ${JSON.stringify(text)} while the product asked for ${wanted}: it holds ${JSON.stringify(held)}.\n${await this.describe()}`);
+    }
+    return { ask, before };
   }
 
   async sendFeedback(text: string, options: FeedbackOptions): Promise<void> {
