@@ -308,3 +308,86 @@ describe('loadAgentsMdDetailed discovered paths', () => {
     expect(result.agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
   });
 });
+
+describe('prepareSystemPromptContext directory listing', () => {
+  it('omits VCS metadata and node_modules while keeping project directories collapsed at one level', async () => {
+    for (const vcsDir of ['.git', '.hg', '.svn', '.jj', '.bzr', '.sl']) {
+      await mkdir(join(workDir, vcsDir, 'metadata'), { recursive: true });
+    }
+    await mkdir(join(workDir, 'node_modules', 'typescript', 'lib'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(workDir, '.agents', 'skills'), { recursive: true });
+    await mkdir(join(workDir, 'src', 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(workDir, '.gitignore'), 'node_modules/\n', 'utf-8');
+    await writeFile(join(workDir, 'package.json'), '{}\n', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(
+      [
+        '├── .agents/',
+        '├── .github/',
+        '├── src/',
+        '│   └── index.ts',
+        '├── .gitignore',
+        '└── package.json',
+      ].join('\n'),
+    );
+  });
+
+  it('omits gitdir files and symlinked node_modules from the listing', async () => {
+    const storeDir = await mkdtemp(join(tmpdir(), 'kimi-agents-store-'));
+    extraDirs.push(storeDir);
+    await writeFile(
+      join(workDir, '.git'),
+      `gitdir: ${join(storeDir, 'worktrees', 'example')}\n`,
+      'utf-8',
+    );
+    await symlink(storeDir, join(workDir, 'node_modules'));
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'export {};\n', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toBe(['└── src/', '    └── app.ts'].join('\n'));
+  });
+
+  it('counts only visible entries when the directory listing is truncated', async () => {
+    await mkdir(join(workDir, '.git'), { recursive: true });
+    await mkdir(join(workDir, 'node_modules'), { recursive: true });
+    for (let i = 1; i <= 31; i++) {
+      await writeFile(join(workDir, `file-${String(i).padStart(2, '0')}.txt`), 'x', 'utf-8');
+    }
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.cwdListing).toContain('└── ... and 1 more entries');
+    expect(result.cwdListing).not.toContain('.git');
+    expect(result.cwdListing).not.toContain('node_modules');
+  });
+
+  it('applies the same filtering and hidden-directory collapsing to additional directories', async () => {
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-agents-extra-listing-'));
+    extraDirs.push(extraDir);
+    await mkdir(join(extraDir, '.git', 'objects'), { recursive: true });
+    await mkdir(join(extraDir, 'node_modules', 'pkg'), { recursive: true });
+    await mkdir(join(extraDir, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(extraDir, 'lib'), { recursive: true });
+    await writeFile(join(extraDir, 'lib', 'util.ts'), 'export {};\n', 'utf-8');
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir, undefined, {
+      additionalDirs: [extraDir],
+    });
+
+    expect(result.additionalDirsInfo).toBe(
+      [
+        `### ${extraDir}`,
+        '├── .github/',
+        '└── lib/',
+        '    └── util.ts',
+      ].join('\n'),
+    );
+  });
+});

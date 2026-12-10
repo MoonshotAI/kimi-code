@@ -176,11 +176,11 @@ Like the body of a regular agent file, SYSTEM.md is rendered as a template each 
 | `${skills}` | The merged Agent Skills catalog, including available skill names and descriptions, followed by the root directories that hold them; disabling the `Skill` tool only blocks tool invocation and does not hide the catalog |
 | `${agents_md}` | Content of the workspace instruction files (such as `AGENTS.md`) |
 | `${cwd}` | Current working directory |
-| `${cwd_listing}` | Listing of the working directory |
+| `${cwd_listing}` | Listing of the working directory, omitting VCS metadata and `node_modules` and keeping hidden directories collapsed |
 | `${os}` | Operating system kind |
 | `${shell}` | Shell name and path, for example `bash (\`/bin/bash\`)` |
 | `${now}` | Current time (ISO format) |
-| `${additional_dirs_info}` | Additional directories added to the workspace; empty when there are none |
+| `${additional_dirs_info}` | Listings of additional directories added to the workspace, with the same filtering as `${cwd_listing}`; empty when there are none |
 | `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present) |
 | `${plugin_sections}` | A complete Plugin Instructions block contributed by enabled plugins; empty when no enabled plugin contributes instructions |
 

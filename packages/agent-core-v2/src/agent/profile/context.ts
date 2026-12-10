@@ -10,6 +10,16 @@ export const AGENTS_MD_RECOMMENDED_MAX_BYTES = 32 * 1024;
 export const LIST_DIR_ROOT_WIDTH = 30;
 export const LIST_DIR_CHILD_WIDTH = 10;
 
+const LIST_DIR_EXCLUDED_ENTRIES: ReadonlySet<string> = new Set([
+  '.bzr',
+  '.git',
+  '.hg',
+  '.jj',
+  '.sl',
+  '.svn',
+  'node_modules',
+]);
+
 interface ProfileContextDeps {
   readonly fs: IHostFileSystem;
   readonly homeDir: string;
@@ -38,7 +48,7 @@ export async function prepareSystemPromptContext(
 ): Promise<PreparedSystemPromptContext> {
   const additionalDirs = dedupeDirs(options?.additionalDirs ?? []);
   const [cwdListing, agentsMdResult, additionalDirsInfo] = await Promise.all([
-    listDirectory(deps, workDir, { collapseHiddenDirs: true }),
+    listDirectory(deps, workDir),
     options?.preloadedAgentsMd !== undefined
       ? Promise.resolve(options.preloadedAgentsMd)
       : loadAgentsMdForRoots(deps, brandHome, [workDir]),
@@ -363,10 +373,6 @@ function dedupeDirs(dirs: readonly string[]): string[] {
   return result;
 }
 
-interface ListDirectoryOptions {
-  readonly collapseHiddenDirs?: boolean;
-}
-
 interface Entry {
   readonly name: string;
   readonly isDir: boolean;
@@ -381,6 +387,7 @@ async function collectEntries(
   try {
     const dirents = await deps.fs.readdir(dirPath);
     for (const d of dirents) {
+      if (LIST_DIR_EXCLUDED_ENTRIES.has(d.name)) continue;
       all.push({ name: d.name, isDir: d.isDirectory });
     }
   } catch {
@@ -393,14 +400,13 @@ async function collectEntries(
   return { entries: all.slice(0, maxWidth), total: all.length, readable: true };
 }
 
-function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): boolean {
-  return options.collapseHiddenDirs === true && entry.isDir && entry.name.startsWith('.');
+function shouldCollapseDirectory(entry: Entry): boolean {
+  return entry.isDir && entry.name.startsWith('.');
 }
 
 async function listDirectory(
   deps: ProfileContextDeps,
   workDir: string,
-  options: ListDirectoryOptions = {},
 ): Promise<string> {
   const lines: string[] = [];
   const { entries, total, readable } = await collectEntries(deps, workDir, LIST_DIR_ROOT_WIDTH);
@@ -409,7 +415,7 @@ async function listDirectory(
 
   const children = await Promise.all(
     entries.map(async (entry) =>
-      entry.isDir && !shouldCollapseDirectory(entry, options)
+      entry.isDir && !shouldCollapseDirectory(entry)
         ? collectEntries(deps, join(workDir, entry.name), LIST_DIR_CHILD_WIDTH)
         : undefined,
     ),
