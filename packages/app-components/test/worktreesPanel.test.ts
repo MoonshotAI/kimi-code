@@ -59,11 +59,12 @@ function mount(options: {
   store.removals = options.removals ?? [];
   store.deletedSessionTitles = options.deleted ?? {};
   const load = vi.spyOn(store, 'load').mockImplementation(options.load ?? (async () => true));
+  const revalidate = vi.spyOn(store, 'revalidate').mockImplementation(options.load ?? (async () => true));
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
   rendered = render(WorktreesPanel, { onOpenSession: openSession });
-  return { store, load, ensureLoaded, refreshSizes, markReminded };
+  return { store, load, revalidate, ensureLoaded, refreshSizes, markReminded };
 }
 
 const view = () => within(rendered.host);
@@ -80,6 +81,13 @@ function rowButton(name: string, label: string): HTMLButtonElement | null {
 
 function projectToggle(project: string): HTMLElement {
   return view().getByRole('button', { name: new RegExp(`^${project} `) });
+}
+
+async function expandProject(project: string): Promise<void> {
+  const toggle = projectToggle(project);
+  if (toggle.getAttribute('aria-expanded') === 'true') return;
+  toggle.click();
+  await nextTick();
 }
 
 function batchButton(): HTMLButtonElement {
@@ -167,12 +175,96 @@ describe('Worktrees settings page', () => {
           project_count: 2,
           worktree_count: 5,
           total_size_bucket: bucket,
+          total_size_partial: false,
           disk_reminder_shown: reminder,
         },
       ],
     ]);
     expect(JSON.stringify(calls)).not.toContain('kimi-code-app');
     expect(JSON.stringify(calls)).not.toContain('/code/demo');
+  });
+
+  it('marks total size as partial instead of bucketing a lower bound when a size fails', async () => {
+    mount({
+      items: [
+        worktree('ready', { sizeBytes: 2 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      total: 2 * GB,
+    });
+    await settle();
+
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
+  });
+
+  it('emits worktree_manage_viewed with an unknown bucket when every size scan fails without a total', async () => {
+    const { store } = mount({
+      items: [
+        worktree('one', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        worktree('two', { sizeBytes: undefined, sizeStatus: 'pending' }),
+      ],
+      total: undefined,
+    });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    store.items = store.items.map((item) => ({ ...item, sizeStatus: 'failed' as const }));
+    await settle();
+
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
+  });
+
+  it('emits worktree_manage_viewed with an unknown bucket when a backfill poll fails without a total', async () => {
+    const { store } = mount({
+      items: [
+        worktree('one', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+        worktree('two', { sizeBytes: undefined, sizeStatus: 'pending' }),
+      ],
+      total: undefined,
+    });
+    await settle();
+    expect(trackMock).not.toHaveBeenCalledWith('worktree_manage_viewed', expect.anything());
+
+    store.loadError = 'offline';
+    await settle();
+
+    expect(store.totalSizeBytes).toBeUndefined();
+    expect(store.sizesPending).toBe(true);
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: false,
+        },
+      ],
+    ]);
   });
 
   it('reports the refreshed list rather than the cached one when the page opens again', async () => {
@@ -189,29 +281,37 @@ describe('Worktrees settings page', () => {
     expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
       [
         'worktree_manage_viewed',
-        { project_count: 1, worktree_count: 1, total_size_bucket: '1-5gb', disk_reminder_shown: false },
+        {
+          project_count: 1,
+          worktree_count: 1,
+          total_size_bucket: '1-5gb',
+          total_size_partial: false,
+          disk_reminder_shown: false,
+        },
       ],
     ]);
   });
 
   it('refreshes an already loaded list when the page opens again', async () => {
-    const { ensureLoaded, load } = mount();
+    const { ensureLoaded, load, revalidate } = mount();
     await settle();
 
-    expect(load).toHaveBeenCalledOnce();
+    expect(revalidate).toHaveBeenCalledOnce();
+    expect(load).not.toHaveBeenCalled();
     expect(ensureLoaded).not.toHaveBeenCalled();
   });
 
-  it('groups worktrees by project with a count and disk usage', () => {
+  it('groups worktrees by project with a count and disk usage, collapsed by default', () => {
     mount({ total: 2.3 * GB });
 
     expect(view().getByRole('heading', { name: msg('worktreeManage.title') })).toBeTruthy();
-    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
-      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`,
-    );
-    expect(textOf(projectToggle('kimi-code-app'))).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
-    const card = projectToggle('kimi-code-app').closest('section')!;
-    expect(['demo', 'badge', 'login', 'retry', 'task-3'].map((name) => card.contains(row(name)))).toEqual([false, true, true, true, true]);
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    const appToggle = projectToggle('kimi-code-app');
+    expect(textOf(demoToggle)).toBe(`kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`);
+    expect(textOf(appToggle)).toBe(`kimi-code-app ${msg('worktreeManage.projectSummary', { n: 4 })} · 2.3 GB`);
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(appToggle.getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual([]);
     const total = view().getByText(msg('worktreeManage.total', { size: '2.3 GB' }));
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).toBeNull();
   });
@@ -221,6 +321,173 @@ describe('Worktrees settings page', () => {
 
     const total = view().getByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }));
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+  });
+
+  it('shows calculating placeholders while sizes are pending and swaps in measured sizes', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const { store } = mount({ items: [pending] });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · ${msg('worktreeManage.sizeCalculating')}`,
+    );
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeCalculating'));
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    await nextTick();
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toBe(
+      `kimi-worktree-demo ${msg('worktreeManage.projectSummary', { n: 1 })} · 60 MB`,
+    );
+    expect(textOf(row('demo'))).toContain('60 MB');
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+  });
+
+  it('shows unknown size when measurement fails without a perpetual calculating state', async () => {
+    mount({
+      items: [
+        worktree('demo', {
+          workspaceId: 'ws-demo',
+          workspaceName: 'kimi-worktree-demo',
+          sizeBytes: undefined,
+          sizeStatus: 'failed',
+        }),
+      ],
+    });
+
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+
+    await expandProject('kimi-worktree-demo');
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+  });
+
+  it('does not present a partial ready sum as the exact total when another worktree size fails', async () => {
+    mount({
+      items: [
+        worktree('ready', { sizeBytes: 60 * MB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+      ],
+      total: 60 * MB,
+    });
+    await settle();
+
+    expect(view().queryByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    const partial = view().getByText(msg('worktreeManage.totalPartial', { size: '60 MB' }));
+    expect(partial.parentElement!.querySelector('[data-icon="alert-triangle"]')).toBeNull();
+  });
+
+  it('shows a lower-bound reminder when ready sizes exceed the threshold and another size fails', async () => {
+    const { store, markReminded } = mount({
+      items: [
+        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+        worktree('broken', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+      ],
+    });
+    await settle();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [
+      worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+      worktree('broken', { sizeBytes: undefined, sizeStatus: 'failed' }),
+    ];
+    store.totalSizeBytes = 5.3 * GB;
+    await settle();
+
+    const total = view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }));
+    expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+    expect(markReminded).toHaveBeenCalled();
+    expect(store.shouldRemindDiskUsage).toBe(false);
+  });
+
+  it('shows the known lower bound as partial when a backfill poll fails', async () => {
+    const { store } = mount({
+      items: [
+        worktree('ready', { sizeBytes: 5.3 * GB, sizeStatus: 'ready' }),
+        worktree('slow', { sizeBytes: undefined, sizeStatus: 'measuring' }),
+      ],
+      total: undefined,
+    });
+    await settle();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.totalSizeBytes = 5.3 * GB;
+    store.loadError = 'offline';
+    await settle();
+
+    expect(view().queryByText(msg('worktreeManage.totalReminder', { size: '5.3 GB' }))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    expect(view().getByText(msg('worktreeManage.totalPartialReminder', { size: '5.3 GB' }))).toBeTruthy();
+    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
+    expect(trackMock.mock.calls.filter(([event]) => event === 'worktree_manage_viewed')).toEqual([
+      [
+        'worktree_manage_viewed',
+        {
+          project_count: 1,
+          worktree_count: 2,
+          total_size_bucket: 'unknown',
+          total_size_partial: true,
+          disk_reminder_shown: true,
+        },
+      ],
+    ]);
+  });
+
+  it('surfaces a failed size-backfill poll with a retry action instead of calculating forever', async () => {
+    const pending = worktree('demo', {
+      workspaceId: 'ws-demo',
+      workspaceName: 'kimi-worktree-demo',
+      sizeBytes: undefined,
+      sizeStatus: 'measuring',
+      sessions: [sessionRef('s-demo', 'Reply hello')],
+    });
+    const retry = Promise.withResolvers<boolean>();
+    const { store, load } = mount({ items: [pending], load: () => retry.promise });
+    load.mockClear();
+    await expandProject('kimi-worktree-demo');
+
+    store.loadError = 'offline';
+    await nextTick();
+
+    expect(view().queryByText(msg('worktreeManage.totalCalculating'))).toBeNull();
+    expect(view().queryByText(msg('worktreeManage.sizeCalculating'))).toBeNull();
+    expect(textOf(projectToggle('kimi-worktree-demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.sizeUnknown'));
+    expect(view().getByText(msg('worktreeManage.sizeLoadFailed'))).toBeTruthy();
+
+    view().getByRole('button', { name: msg('worktreeManage.retryLoad') }).click();
+    await nextTick();
+    expect(load).toHaveBeenCalledOnce();
+    expect(view().queryByText(msg('worktreeManage.sizeLoadFailed'))).toBeNull();
+    expect(view().getByText(msg('worktreeManage.totalCalculating'))).toBeTruthy();
+
+    store.items = [{ ...pending, sizeBytes: 60 * MB, sizeStatus: 'ready' }];
+    store.totalSizeBytes = 60 * MB;
+    store.loadError = null;
+    retry.resolve(true);
+    await settle();
+
+    expect(view().getByText(msg('worktreeManage.total', { size: '60 MB' }))).toBeTruthy();
+    expect(textOf(row('demo'))).toContain('60 MB');
+  });
+
+  it('releases its size polling lease when the panel unmounts', () => {
+    const release = vi.fn();
+    const acquire = vi.spyOn(worktreesStore(), 'acquireSizeBackfill').mockReturnValue(release);
+    mount();
+    rendered.unmount();
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
   });
 
   it.each<[string, { title: string; label?: string; notes: string[]; open: boolean; deletable: boolean }]>([
@@ -237,12 +504,13 @@ describe('Worktrees settings page', () => {
     ['hello', { title: 'Hello', label: 'worktreeManage.labelDeleted', notes: ['kimi/hello', '60 MB'], open: false, deletable: true }],
     ['badge', { title: 'Sidebar badge', notes: [msg('worktreeManage.deleting')], open: false, deletable: false }],
     ['queued', { title: 'queued', notes: [msg('worktreeManage.deleting')], open: false, deletable: false }],
-  ])('describes the %s worktree row and offers only the actions it allows', (name, expected) => {
+  ])('describes the %s worktree row and offers only the actions it allows', async (name, expected) => {
     mount({
       items: [...fixture(), worktree('hello'), worktree('queued')],
       removals: [failedRemoval('hello', 'in_use', 'busy'), deletingRemoval('badge'), deletingRemoval('queued', 'waiting')],
       deleted: { '/wt/hello': 'Hello' },
     });
+    await expandProject(name === 'demo' ? 'kimi-worktree-demo' : 'kimi-code-app');
 
     const text = textOf(row(name));
     expect(text.startsWith(expected.label === undefined ? expected.title : `${expected.title} ${msg(expected.label)}`)).toBe(true);
@@ -251,35 +519,80 @@ describe('Worktrees settings page', () => {
     expect(rowButton(name, msg('worktreeManage.delete')) !== null).toBe(expected.deletable);
   });
 
-  it('sets a directory title apart from a session title', () => {
+  it('sets a directory title apart from a session title', async () => {
     mount();
+    await expandProject('kimi-code-app');
+    await expandProject('kimi-worktree-demo');
 
     expect(within(row('task-3')).getByText('task-3').classList.contains('is-directory')).toBe(true);
     expect(within(row('demo')).getByText('Reply hello').classList.contains('is-directory')).toBe(false);
   });
 
-  it('opens the first active associated session', () => {
+  it('opens the first active associated session', async () => {
     mount();
+    await expandProject('kimi-code-app');
 
     rowButton('login', msg('worktreeManage.openSession'))!.click();
 
     expect(openSession).toHaveBeenCalledExactlyOnceWith('s-login');
   });
 
-  it('collapses and expands a project card', async () => {
+  it('expands and collapses a single project card while keeping the others collapsed', async () => {
     mount();
     const toggle = projectToggle('kimi-code-app');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual([]);
+
+    await expandProject('kimi-code-app');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual(['/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     toggle.click();
     await nextTick();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await vi.waitFor(() => expect(rowPaths()).toEqual(['/wt/demo']), { interval: 1 });
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+  });
 
-    toggle.click();
+  it('provides a persisted expand-all escape hatch that restores the previous expanded-on-open behavior', async () => {
+    mount();
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+
+    const escapeHatch = () =>
+      view().getByRole('checkbox', { name: msg('worktreeManage.expandAllDefault') }) as HTMLInputElement;
+    expect(escapeHatch().checked).toBe(false);
+    escapeHatch().click();
     await nextTick();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(rowPaths()).toHaveLength(5);
+
+    expect(escapeHatch().checked).toBe(true);
+    expect(localStorage.getItem('kimi-web.worktree-groups-expand-all')).toBe('true');
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
+
+    rendered.unmount();
+    const { store } = mount();
+    expect(escapeHatch().checked).toBe(true);
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+
+    projectToggle('kimi-code-app').click();
+    store.items = [...store.items];
+    await nextTick();
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+
+    escapeHatch().click();
+    await nextTick();
+    expect(localStorage.getItem('kimi-web.worktree-groups-expand-all')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
+
+    rendered.unmount();
+    mount();
+    expect(escapeHatch().checked).toBe(false);
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('false');
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('false');
   });
 
   it('recomputes sizes from the refresh button', () => {
@@ -292,6 +605,7 @@ describe('Worktrees settings page', () => {
 
   it('refuses to delete while the associated session is running', async () => {
     mount();
+    await expandProject('kimi-code-app');
     const button = rowButton('badge', msg('worktreeManage.delete'))!;
 
     expect(button.getAttribute('aria-disabled')).toBe('true');
@@ -304,6 +618,7 @@ describe('Worktrees settings page', () => {
 
   it('asks for confirmation after refreshing the status of the clicked worktree', async () => {
     mount();
+    await expandProject('kimi-code-app');
 
     rowButton('login', msg('worktreeManage.delete'))!.click();
     await settle();
@@ -315,14 +630,16 @@ describe('Worktrees settings page', () => {
   it.each<[string, 'in_use' | 'unknown', string]>([
     ['the directory is in use', 'in_use', 'worktreeManage.failedInUse'],
     ['the cause is unknown', 'unknown', 'worktreeManage.failedGeneric'],
-  ])('explains a failed deletion when %s', (_label, reason, key) => {
+  ])('explains a failed deletion when %s', async (_label, reason, key) => {
     mount({ removals: [failedRemoval('demo', reason, 'fatal: boom')] });
+    await expandProject('kimi-worktree-demo');
 
     expect(textOf(row('demo'))).toContain(msg(key));
   });
 
   it('expands and collapses the raw output of a failed deletion', async () => {
     mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+    await expandProject('kimi-worktree-demo');
     const show = rowButton('demo', msg('worktreeManage.viewOutput'))!;
     expect(show.getAttribute('aria-expanded')).toBe('false');
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
@@ -338,14 +655,76 @@ describe('Worktrees settings page', () => {
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
   });
 
-  it('clears the failures the user has seen when the page closes', () => {
+  it('auto-expands groups with failed deletions on open and clears them when the page closes', async () => {
     const { store } = mount({
-      removals: [failedRemoval('demo', 'in_use', 'busy'), failedRemoval('gone', 'in_use', 'busy'), deletingRemoval('login')],
+      items: [...fixture(), worktree('other', { workspaceId: 'ws-other', workspaceName: 'other-project', repoRoot: '/code/other' })],
+      removals: [
+        failedRemoval('demo', 'in_use', 'busy'),
+        failedRemoval('login', 'in_use', 'busy'),
+        failedRemoval('gone', 'in_use', 'busy'),
+        deletingRemoval('retry'),
+      ],
     });
+    await nextTick();
+
+    expect(projectToggle('kimi-worktree-demo').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('kimi-code-app').getAttribute('aria-expanded')).toBe('true');
+    expect(projectToggle('other-project').getAttribute('aria-expanded')).toBe('false');
+    expect(rowPaths()).toEqual(['/wt/demo', '/wt/badge', '/wt/login', '/wt/retry', '/wt/task-3']);
 
     rendered.unmount();
 
-    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/gone', '/wt/login']);
+    expect(store.removals.map((entry) => entry.path)).toEqual(['/wt/gone', '/wt/retry']);
+  });
+
+  it('keeps a viewed failed group collapsed after the user closes it and expands groups on new failures', async () => {
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'busy')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    const appToggle = projectToggle('kimi-code-app');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(appToggle.getAttribute('aria-expanded')).toBe('false');
+
+    demoToggle.click();
+    await nextTick();
+    await settle();
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+
+    store.removals = [...store.removals, failedRemoval('login', 'in_use', 'busy')];
+    await nextTick();
+    expect(appToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('re-expands a collapsed group when a retried removal fails again', async () => {
+    const retry = Promise.withResolvers<{ removed: boolean; branchDeleted: boolean }>();
+    api.removeWorktree.mockReturnValueOnce(retry.promise);
+    const { store } = mount({ removals: [failedRemoval('demo', 'in_use', 'first attempt')] });
+    await nextTick();
+
+    const demoToggle = projectToggle('kimi-worktree-demo');
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(within(row('demo')).getByText(msg('worktreeManage.failedInUse'))).toBeTruthy();
+
+    store.retryFailedRemovals(['/wt/demo']);
+    await nextTick();
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.deleting'));
+
+    demoToggle.click();
+    await nextTick();
+    await vi.waitFor(() => expect(rowPaths()).toEqual([]), { interval: 1 });
+    expect(demoToggle.getAttribute('aria-expanded')).toBe('false');
+
+    retry.reject(new Error('still locked'));
+    await vi.waitFor(() => expect(demoToggle.getAttribute('aria-expanded')).toBe('true'), { interval: 1 });
+    expect(textOf(row('demo'))).toContain(msg('worktreeManage.failedGeneric'));
+
+    demoToggle.click();
+    await nextTick();
+    rendered.unmount();
+    expect(store.removals).toEqual([]);
   });
 
   it('states when there is nothing to manage and retries a failed load', async () => {
@@ -399,11 +778,14 @@ describe('batch mode', () => {
     expect(view().getByRole('button', { name: msg('worktreeManage.cancelBatch') })).toBeTruthy();
     expect(deleteSelectedButton()!.disabled).toBe(true);
     expect(view().queryByRole('button', { name: msg('worktreeManage.batchDelete') })).toBeNull();
-    const rowBoxes = ['Reply hello', 'Sidebar badge', 'Fix login redirect', 'Retry requests', 'task-3'].map(rowCheckbox);
     const projectBoxes = ['kimi-worktree-demo', 'kimi-code-app'].map(projectCheckbox);
-    expect(view().getAllByRole('checkbox')).toEqual([projectBoxes[0], rowBoxes[0], projectBoxes[1], ...rowBoxes.slice(1)]);
+    expect(view().getAllByRole('checkbox')).toEqual(projectBoxes);
     expect(view().queryAllByRole('button', { name: msg('worktreeManage.delete') })).toEqual([]);
     expect(view().queryAllByRole('button', { name: msg('worktreeManage.openSession') })).toEqual([]);
+
+    await expandProject('kimi-code-app');
+    const rowBoxes = ['Sidebar badge', 'Fix login redirect', 'Retry requests', 'task-3'].map(rowCheckbox);
+    expect(view().getAllByRole('checkbox')).toEqual([...projectBoxes, ...rowBoxes]);
     expect(rowCheckbox('Sidebar badge').disabled).toBe(true);
   });
 
@@ -411,14 +793,17 @@ describe('batch mode', () => {
     mount();
     await enterBatch();
 
+    expect(rowPaths()).toEqual([]);
     projectCheckbox('kimi-code-app').click();
     await nextTick();
 
     expect(view().getByText(selectedCount(3))).toBeTruthy();
-    expect(
-      ['Fix login redirect', 'Retry requests', 'task-3', 'Sidebar badge', 'Reply hello'].map((title) => rowCheckbox(title).checked),
-    ).toEqual([true, true, true, false, false]);
     expect(projectCheckbox('kimi-code-app').checked).toBe(true);
+
+    await expandProject('kimi-code-app');
+    expect(
+      ['Fix login redirect', 'Retry requests', 'task-3', 'Sidebar badge'].map((title) => rowCheckbox(title).checked),
+    ).toEqual([true, true, true, false]);
 
     rowCheckbox('Retry requests').click();
     await nextTick();
@@ -427,6 +812,7 @@ describe('batch mode', () => {
 
     projectCheckbox('kimi-code-app').click();
     await nextTick();
+    expect(view().getByText(selectedCount(3))).toBeTruthy();
     projectCheckbox('kimi-code-app').click();
     await nextTick();
     expect(view().getByText(selectedCount(0))).toBeTruthy();
@@ -435,6 +821,7 @@ describe('batch mode', () => {
   it('ignores a click on a worktree whose session is running', async () => {
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
 
     rowCheckbox('Sidebar badge').click();
     await nextTick();
@@ -447,6 +834,8 @@ describe('batch mode', () => {
     api.removeWorktree.mockReturnValue(new Promise(() => undefined));
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
+    await expandProject('kimi-worktree-demo');
     rowCheckbox('Fix login redirect').click();
     rowCheckbox('Reply hello').click();
     await nextTick();
@@ -469,12 +858,15 @@ describe('batch mode', () => {
   it('leaves batch mode on Cancel and forgets the selection', async () => {
     mount();
     await enterBatch();
+    await expandProject('kimi-code-app');
     rowCheckbox('Fix login redirect').click();
     await nextTick();
 
     view().getByRole('button', { name: msg('worktreeManage.cancelBatch') }).click();
     await nextTick();
-    expect(view().queryAllByRole('checkbox')).toEqual([]);
+    expect(view().queryAllByRole('checkbox').map((box) => box.getAttribute('aria-label'))).toEqual([
+      msg('worktreeManage.expandAllDefault'),
+    ]);
 
     await enterBatch();
     expect(view().getByText(selectedCount(0))).toBeTruthy();

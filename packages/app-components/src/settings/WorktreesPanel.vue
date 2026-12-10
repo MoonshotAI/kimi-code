@@ -2,10 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/lib';
+import {
+  WORKTREE_DISK_REMINDER_THRESHOLD_BYTES,
+  loadWorktreeGroupsExpandAll,
+  saveWorktreeGroupsExpandAll,
+} from '@moonshot-ai/app-core/lib';
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
+import { formatWorktreeSize, worktreeManageRow, worktreeSizePending, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
 
@@ -25,18 +29,31 @@ interface GroupView {
   deletable: string[];
 }
 
-const collapsed = reactive(new Set<string>());
+const expanded = reactive(new Set<string>());
+const expandAllDefault = ref(loadWorktreeGroupsExpandAll());
+const initializedGroups = new Set<string>();
 const batchMode = ref(false);
 const selected = reactive(new Set<string>());
 const outputPath = ref<string | null>(null);
 const viewedFailures = new Set<string>();
 
+const retryingSizes = ref(false);
+const sizePollFailed = computed(() => store.sizesPending && store.loadError !== null && !retryingSizes.value);
+
 const groups = computed<GroupView[]>(() =>
   store.groups.map((group) => {
     const rows = group.items.map((item) =>
-      worktreeManageRow(item, store.removalFor(item.path), store.deletedSessionTitles[item.path]),
+      worktreeManageRow(
+        sizePollFailed.value && worktreeSizePending(item) ? { ...item, sizeStatus: 'failed' } : item,
+        store.removalFor(item.path),
+        store.deletedSessionTitles[item.path],
+      ),
     );
-    const size = formatWorktreeSize(group.sizeBytes);
+    const size = group.items.some(worktreeSizePending)
+      ? t(sizePollFailed.value ? 'worktreeManage.sizeUnknown' : 'worktreeManage.sizeCalculating')
+      : group.items.some((item) => item.sizeStatus === 'failed')
+        ? t('worktreeManage.sizeUnknown')
+        : formatWorktreeSize(group.sizeBytes);
     const count = t('worktreeManage.projectSummary', { n: rows.length });
     return {
       key: group.key,
@@ -55,9 +72,19 @@ const reminder = computed(
   () => store.totalSizeBytes !== undefined && store.totalSizeBytes >= WORKTREE_DISK_REMINDER_THRESHOLD_BYTES,
 );
 
+const hasFailedSizes = computed(
+  () => sizePollFailed.value || store.items.some((item) => item.sizeStatus === 'failed'),
+);
+
 const totalText = computed(() => {
+  if (store.totalSizeBytes === undefined || (store.sizesPending && !sizePollFailed.value)) {
+    return store.sizesPending && !sizePollFailed.value ? t('worktreeManage.totalCalculating') : '';
+  }
   const size = formatWorktreeSize(store.totalSizeBytes);
   if (size === '') return '';
+  if (hasFailedSizes.value) {
+    return t(reminder.value ? 'worktreeManage.totalPartialReminder' : 'worktreeManage.totalPartial', { size });
+  }
   return t(reminder.value ? 'worktreeManage.totalReminder' : 'worktreeManage.total', { size });
 });
 
@@ -66,7 +93,20 @@ function toggleIn(set: Set<string>, key: string): void {
 }
 
 function isExpanded(key: string): boolean {
-  return !collapsed.has(key);
+  return expanded.has(key);
+}
+
+function setExpandAllDefault(value: boolean): void {
+  expandAllDefault.value = value;
+  saveWorktreeGroupsExpandAll(value);
+  if (value) {
+    for (const group of groups.value) {
+      initializedGroups.add(group.key);
+      expanded.add(group.key);
+    }
+  } else {
+    expanded.clear();
+  }
 }
 
 function groupSelected(group: GroupView): boolean {
@@ -100,6 +140,16 @@ function refresh(): void {
   void store.refreshSizes();
 }
 
+async function retrySizes(): Promise<void> {
+  if (retryingSizes.value) return;
+  retryingSizes.value = true;
+  try {
+    await store.load();
+  } finally {
+    retryingSizes.value = false;
+  }
+}
+
 watch(
   () => deleteDialog.value?.kind === 'worktrees' && deleteDialog.value.phase === 'progress',
   (started) => {
@@ -108,11 +158,28 @@ watch(
 );
 
 watch(
-  [groups, collapsed],
+  [groups, expanded],
   ([current]) => {
     for (const group of current) {
-      if (!isExpanded(group.key)) continue;
-      for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      if (expandAllDefault.value && !initializedGroups.has(group.key)) {
+        initializedGroups.add(group.key);
+        expanded.add(group.key);
+      }
+      const open = isExpanded(group.key);
+      let hasUnviewedFailure = false;
+      for (const row of group.rows) {
+        if (row.status !== 'failed') {
+          viewedFailures.delete(row.path);
+        } else if (open) {
+          viewedFailures.add(row.path);
+        } else if (!viewedFailures.has(row.path)) {
+          hasUnviewedFailure = true;
+        }
+      }
+      if (hasUnviewedFailure) {
+        expanded.add(group.key);
+        for (const row of group.rows) if (row.status === 'failed') viewedFailures.add(row.path);
+      }
     }
   },
   { immediate: true },
@@ -124,9 +191,11 @@ watch(
 );
 
 const mountRefreshSettled = ref(false);
+let releaseSizeBackfill: (() => void) | null = null;
 
 onMounted(() => {
-  void (store.loaded ? store.load() : store.ensureLoaded()).then(() => {
+  releaseSizeBackfill = store.acquireSizeBackfill();
+  void (store.loaded ? store.revalidate() : store.ensureLoaded()).then(() => {
     store.markDiskUsageReminded();
     mountRefreshSettled.value = true;
   });
@@ -134,24 +203,41 @@ onMounted(() => {
 
 let manageViewTracked = false;
 
+const manageViewReady = computed(
+  () => store.totalSizeBytes !== undefined || (!store.sizesPending && hasFailedSizes.value) || sizePollFailed.value,
+);
+
 function trackManageViewed(): void {
-  const total = store.totalSizeBytes;
-  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || total === undefined) return;
+  if (manageViewTracked || !mountRefreshSettled.value || !store.loaded || !manageViewReady.value) return;
   manageViewTracked = true;
+  const total = store.totalSizeBytes;
   const megabyte = 1024 * 1024;
   const gigabyte = 1024 * megabyte;
-  const bucket = total < 100 * megabyte ? '<100mb' : total < gigabyte ? '100mb-1gb' : total < 5 * gigabyte ? '1-5gb' : '5gb+';
+  const partial = store.sizesPending || hasFailedSizes.value;
+  const bucket =
+    partial || total === undefined
+      ? 'unknown'
+      : total < 100 * megabyte
+        ? '<100mb'
+        : total < gigabyte
+          ? '100mb-1gb'
+          : total < 5 * gigabyte
+            ? '1-5gb'
+            : '5gb+';
   track('worktree_manage_viewed', {
     project_count: groups.value.length,
     worktree_count: store.items.length,
     total_size_bucket: bucket,
+    total_size_partial: partial,
     disk_reminder_shown: reminder.value,
   });
 }
 
-watch([mountRefreshSettled, () => store.totalSizeBytes], trackManageViewed);
+watch([mountRefreshSettled, manageViewReady, () => store.totalSizeBytes], trackManageViewed);
 
 onBeforeUnmount(() => {
+  releaseSizeBackfill?.();
+  releaseSizeBackfill = null;
   if (viewedFailures.size > 0) store.dismissRemovals([...viewedFailures], ['failed']);
 });
 </script>
@@ -184,6 +270,14 @@ onBeforeUnmount(() => {
           </Button>
         </template>
         <template v-else>
+          <Checkbox
+            class="wtp-expand-all"
+            :model-value="expandAllDefault"
+            :label="t('worktreeManage.expandAllDefault')"
+            @update:model-value="setExpandAllDefault"
+          >
+            {{ t('worktreeManage.expandAllDefault') }}
+          </Checkbox>
           <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
             <Button
               class="wtp-batch"
@@ -219,6 +313,13 @@ onBeforeUnmount(() => {
     </div>
     <div v-else-if="groups.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
 
+    <div v-if="sizePollFailed" class="settings-group wtp-state">
+      <span>{{ t('worktreeManage.sizeLoadFailed') }}</span>
+      <Button variant="secondary" size="sm" :disabled="retryingSizes" @click="retrySizes">
+        {{ t('worktreeManage.retryLoad') }}
+      </Button>
+    </div>
+
     <section v-for="group in groups" :key="group.key" class="settings-group wtp-card">
       <div class="wtp-card-head">
         <span v-if="batchMode" class="wtp-card-check">
@@ -229,7 +330,7 @@ onBeforeUnmount(() => {
             @update:model-value="toggleGroupSelection(group)"
           />
         </span>
-        <button type="button" class="disclosure-head wtp-card-toggle" :aria-expanded="isExpanded(group.key)" @click="toggleIn(collapsed, group.key)">
+        <button type="button" class="disclosure-head wtp-card-toggle" :aria-expanded="isExpanded(group.key)" @click="toggleIn(expanded, group.key)">
           <span class="wtp-card-name">{{ group.name }}</span>
           <span class="wtp-card-summary">{{ group.summary }}</span>
           <Icon class="wtp-card-chevron" :class="{ 'is-expanded': isExpanded(group.key) }" name="chevron-right" size="md" />
@@ -297,6 +398,11 @@ onBeforeUnmount(() => {
   font-size: var(--text-sm);
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
+}
+.wtp-expand-all :deep(.ui-check__label) {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
 }
 .wtp-state {
   display: flex;

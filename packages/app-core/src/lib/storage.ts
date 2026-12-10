@@ -77,6 +77,7 @@ export const STORAGE_KEYS = {
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',
   worktreeUseRemoteByWorkspace: 'kimi-web.worktree-use-remote-by-workspace',
   worktreeDiskRemindedLevel: 'kimi-web.worktree-disk-reminded-level',
+  worktreeGroupsExpandAll: 'kimi-web.worktree-groups-expand-all',
   sessionMentions: 'kimi-web.session-mentions',
   sidebarMultiTab: 'kimi-web.sidebar-multi-tab',
 } as const;
@@ -357,6 +358,14 @@ export function loadSessionInfoBesidePanel(): boolean {
 
 export function saveSessionInfoBesidePanel(beside: boolean): void {
   safeSetJson(STORAGE_KEYS.sessionInfoBesidePanel, beside);
+}
+
+export function loadWorktreeGroupsExpandAll(): boolean {
+  return safeGetJson<boolean>(STORAGE_KEYS.worktreeGroupsExpandAll) === true;
+}
+
+export function saveWorktreeGroupsExpandAll(expandAll: boolean): void {
+  safeSetJson(STORAGE_KEYS.worktreeGroupsExpandAll, expandAll);
 }
 
 export type BrowserTabTitleToken = 'workspace' | 'session';

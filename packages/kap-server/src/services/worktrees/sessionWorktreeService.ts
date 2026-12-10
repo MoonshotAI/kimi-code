@@ -161,8 +161,10 @@ export class SessionWorktreeService {
     return this.core.accessor.get(IBootstrapService).osHomeDir;
   }
 
-  private moveSession(sessionId: string, workDir: string): Promise<unknown> {
-    return this.core.accessor.get(ISessionManager).move({ sessionId, workDir });
+  private async moveSession(sessionId: string, workDir: string): Promise<unknown> {
+    const moved = await this.core.accessor.get(ISessionManager).move({ sessionId, workDir });
+    this.inventory.invalidateSessions();
+    return moved;
   }
 
   isActive(sessionId: string): boolean {
@@ -276,6 +278,7 @@ export class SessionWorktreeService {
       })
       .finally(() => {
         if (this.runs.get(sessionId)?.controller === controller) this.runs.delete(sessionId);
+        this.inventory.invalidate();
       });
     this.runs.set(sessionId, { controller, done, target });
   }
@@ -678,6 +681,7 @@ export class SessionWorktreeService {
     const runs = [...this.runs.values()];
     for (const run of runs) run.controller.abort();
     await Promise.all(runs.map((run) => run.done));
+    await this.inventory.close();
     await this.held.settled();
   }
 }

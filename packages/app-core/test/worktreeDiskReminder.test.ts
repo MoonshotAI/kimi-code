@@ -30,4 +30,10 @@ describe('nextWorktreeDiskRemindedLevel', () => {
   it('does not lower the level while usage stays above the threshold', () => {
     expect(nextWorktreeDiskRemindedLevel(6 * GB, 8, true)).toBe(8);
   });
+
+  it('keeps the acknowledged level for partial totals below the threshold', () => {
+    expect(nextWorktreeDiskRemindedLevel(2 * GB, 6, false, true)).toBe(6);
+    expect(nextWorktreeDiskRemindedLevel(0, 6, true, true)).toBe(6);
+    expect(nextWorktreeDiskRemindedLevel(2 * GB, 6, false)).toBe(0);
+  });
 });
