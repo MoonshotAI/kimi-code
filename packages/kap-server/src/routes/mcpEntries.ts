@@ -1,5 +1,3 @@
-import type { ServerResponse } from 'node:http';
-
 import {
   ErrorCodes,
   IMcpConfigEditor,
@@ -15,6 +13,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -165,19 +164,16 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       operationId: 'testMcpEntry',
     },
     async (req, reply) => {
-      const { raw } = reply as unknown as { raw: ServerResponse };
-      const disconnect = new AbortController();
-      const onClose = (): void => {
-        if (raw.writableFinished) return;
-        disconnect.abort();
-      };
-      raw.once('close', onClose);
+      let disconnected: AbortSignal | undefined;
       try {
         const cwd = req.body.project_id === undefined ? undefined : (await resolveProject(req.body.project_id)).root;
-        const result = await editor().test(
-          { name: req.body.name, entry: req.body.entry, ...(cwd === undefined ? {} : { cwd }) },
-          { signal: disconnect.signal },
-        );
+        const result = await withClientDisconnectSignal(reply, (signal) => {
+          disconnected = signal;
+          return editor().test(
+            { name: req.body.name, entry: req.body.entry, ...(cwd === undefined ? {} : { cwd }) },
+            { signal },
+          );
+        });
         reply.send(
           okEnvelope(
             {
@@ -189,10 +185,8 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
           ),
         );
       } catch (error) {
-        if (disconnect.signal.aborted) return;
+        if (disconnected?.aborted === true) return;
         sendMappedError(reply, req.id, error);
-      } finally {
-        raw.off('close', onClose);
       }
     },
   );

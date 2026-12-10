@@ -1,5 +1,3 @@
-import type { ServerResponse } from 'node:http';
-
 import {
   ErrorCodes,
   IMcpManagementService,
@@ -18,6 +16,7 @@ import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/con
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 
@@ -653,23 +652,16 @@ export function registerMcpRoutes(app: McpRouteHost, core: Scope): void {
       tags: ['mcp'],
     },
     async (req, reply) => {
-      const { raw } = reply as unknown as { raw: ServerResponse };
-      const disconnect = new AbortController();
-      const onClose = (): void => {
-        if (raw.writableFinished) return;
-        disconnect.abort();
-      };
-      raw.once('close', onClose);
       try {
-        await management().completeServerAuth(
-          { flowId: req.body.flow_id, timeoutMs: req.body.timeout_ms },
-          { signal: disconnect.signal },
+        await withClientDisconnectSignal(reply, (signal) =>
+          management().completeServerAuth(
+            { flowId: req.body.flow_id, timeoutMs: req.body.timeout_ms },
+            { signal },
+          ),
         );
         reply.send(okEnvelope(null, req.id));
       } catch (error) {
         sendMappedError(reply, req.id, error);
-      } finally {
-        raw.off('close', onClose);
       }
     },
   );
