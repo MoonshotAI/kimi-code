@@ -12,6 +12,7 @@ import {
   isModelAcceptedImageMime,
   normalizeImageMime,
   parseImageDataUrl,
+  providerImagePolicy,
   resolveEffectiveImageMime,
   unsupportedImageMimeFromUrl,
 } from './image-format-policy';
@@ -23,11 +24,17 @@ export const IMAGE_BYTE_BUDGET = DEFAULT_INLINE_IMAGE_BYTE_BUDGET;
 
 export const READ_IMAGE_BYTE_BUDGET = 256 * 1024;
 
-const JPEG_QUALITY_STEPS = [80, 60, 40, 20] as const;
+const JPEG_MAX_QUALITY = 90;
 
-const FALLBACK_EDGES_PX = [2000, 1000, 768, 512, 384, 256] as const;
+const JPEG_MIN_QUALITY = 1;
 
-const PNG_RESCALE_FLOOR_PX = 1000;
+const DOWNSCALE_RATIO = 0.75;
+
+const MIN_DOWNSCALE_EDGE_PX = 256;
+
+const PNG_COLOR_TYPE_RGB = 2;
+
+const PNG_COLOR_TYPE_RGBA = 6;
 
 const MAX_DECODE_PIXELS = 100_000_000;
 
@@ -45,9 +52,13 @@ export interface CompressImageOptions {
   readonly maxEdge?: number;
   readonly byteBudget?: number;
   readonly maxDecodeBytes?: number;
+  readonly providerType?: string;
+  readonly signal?: AbortSignal;
   readonly telemetry?: ITelemetryService;
   readonly telemetrySource?: string;
 }
+
+export type ImageTransformKind = 'untouched' | 'lossless' | 'reencoded' | 'downsampled';
 
 type CompressOutcome =
   | 'compressed'
@@ -65,8 +76,52 @@ export interface CompressImageResult {
   readonly originalWidth: number;
   readonly originalHeight: number;
   readonly changed: boolean;
+  readonly kind: ImageTransformKind;
   readonly originalByteLength: number;
   readonly finalByteLength: number;
+}
+
+export async function verifyImageDecodable(
+  bytes: Uint8Array,
+  mimeType: string,
+  signal?: AbortSignal,
+): Promise<{ readonly width: number; readonly height: number } | null> {
+  signal?.throwIfAborted();
+  const normalizedMime = normalizeImageMime(mimeType);
+  if (bytes.length === 0 || bytes.length > MAX_IMAGE_DECODE_BYTES || !isRecodableImage(bytes, normalizedMime)) {
+    return null;
+  }
+  const dims = sniffImageDimensions(bytes);
+  if (dims && dims.width * dims.height > MAX_DECODE_PIXELS) return null;
+  try {
+    const image = await decodeToJimp(bytes, normalizedMime);
+    signal?.throwIfAborted();
+    return { width: image.width, height: image.height };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return null;
+  }
+}
+
+interface PreparedCompressOptions {
+  readonly signal?: AbortSignal;
+  readonly startedAt: number;
+  readonly maxEdge: number;
+  readonly byteBudget: number;
+  readonly maxDecodeBytes: number;
+  readonly normalizedMime: string;
+}
+
+function prepareCompressOptions(mimeType: string, options: CompressImageOptions): PreparedCompressOptions {
+  options.signal?.throwIfAborted();
+  return {
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+    startedAt: Date.now(),
+    maxEdge: options.maxEdge ?? MAX_IMAGE_EDGE_PX,
+    byteBudget: options.byteBudget ?? providerImagePolicy(options.providerType).inlineByteBudget,
+    maxDecodeBytes: options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES,
+    normalizedMime: normalizeImageMime(mimeType),
+  };
 }
 
 export async function compressImageForModel(
@@ -74,11 +129,10 @@ export async function compressImageForModel(
   mimeType: string,
   options: CompressImageOptions = {},
 ): Promise<CompressImageResult> {
-  const startedAt = Date.now();
-  const maxEdge = options.maxEdge ?? MAX_IMAGE_EDGE_PX;
-  const byteBudget = options.byteBudget ?? IMAGE_BYTE_BUDGET;
-  const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
-  const normalizedMime = normalizeImageMime(mimeType);
+  const { signal, startedAt, maxEdge, byteBudget, maxDecodeBytes, normalizedMime } = prepareCompressOptions(
+    mimeType,
+    options,
+  );
   const dims = sniffImageDimensions(bytes);
 
   const passthrough = (): CompressImageResult => ({
@@ -89,15 +143,21 @@ export async function compressImageForModel(
     originalWidth: dims?.width ?? 0,
     originalHeight: dims?.height ?? 0,
     changed: false,
+    kind: 'untouched',
     originalByteLength: bytes.length,
     finalByteLength: bytes.length,
   });
-  const finish = (outcome: CompressOutcome, result: CompressImageResult): CompressImageResult => {
+  const finish = (
+    outcome: CompressOutcome,
+    result: CompressImageResult,
+    jpegQuality?: number,
+  ): CompressImageResult => {
     reportCompressEvent(options.telemetry, options.telemetrySource, {
       outcome,
       startedAt,
       inputMime: normalizedMime,
       exifTransposed: dims?.transposed === true,
+      jpegQuality,
       result,
     });
     return result;
@@ -121,6 +181,7 @@ export async function compressImageForModel(
 
   try {
     const image = await decodeToJimp(bytes, normalizedMime);
+    signal?.throwIfAborted();
     const preferLossless = normalizedMime !== 'image/jpeg';
     const decodedWidth = image.width;
     const decodedHeight = image.height;
@@ -130,7 +191,7 @@ export async function compressImageForModel(
     const encoded = await encodeWithinBudget(image, {
       preferLossless,
       byteBudget,
-      fallbackEdges: FALLBACK_EDGES_PX,
+      signal,
     });
 
     const originalPixels = decodedWidth * decodedHeight;
@@ -139,18 +200,31 @@ export async function compressImageForModel(
     const shrankPixels = finalPixels < originalPixels;
     if (!shrankBytes && !shrankPixels) return finish('passthrough_unhelpful', passthrough());
 
-    return finish('compressed', {
-      data: encoded.data,
-      mimeType: encoded.mimeType,
-      width: encoded.width,
-      height: encoded.height,
-      originalWidth: decodedWidth,
-      originalHeight: decodedHeight,
-      changed: true,
-      originalByteLength: bytes.length,
-      finalByteLength: encoded.data.length,
-    });
-  } catch {
+    const keptResolution = encoded.width === decodedWidth && encoded.height === decodedHeight;
+    const kind: ImageTransformKind = !keptResolution
+      ? 'downsampled'
+      : encoded.mimeType === 'image/png'
+        ? 'lossless'
+        : 'reencoded';
+
+    return finish(
+      'compressed',
+      {
+        data: encoded.data,
+        mimeType: encoded.mimeType,
+        width: encoded.width,
+        height: encoded.height,
+        originalWidth: decodedWidth,
+        originalHeight: decodedHeight,
+        changed: true,
+        kind,
+        originalByteLength: bytes.length,
+        finalByteLength: encoded.data.length,
+      },
+      encoded.jpegQuality,
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
     return finish('passthrough_error', passthrough());
   }
 }
@@ -163,6 +237,7 @@ export interface CompressBase64Result {
   readonly originalWidth: number;
   readonly originalHeight: number;
   readonly changed: boolean;
+  readonly kind: ImageTransformKind;
   readonly originalByteLength: number;
   readonly finalByteLength: number;
 }
@@ -172,6 +247,7 @@ export async function compressBase64ForModel(
   mimeType: string,
   options: CompressImageOptions = {},
 ): Promise<CompressBase64Result> {
+  options.signal?.throwIfAborted();
   const startedAt = Date.now();
   const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
   const approxBytes = Math.floor((base64.length * 3) / 4);
@@ -184,6 +260,7 @@ export async function compressBase64ForModel(
       originalWidth: 0,
       originalHeight: 0,
       changed: false,
+      kind: 'untouched',
       originalByteLength: approxBytes,
       finalByteLength: approxBytes,
     };
@@ -208,6 +285,7 @@ export async function compressBase64ForModel(
       originalWidth: 0,
       originalHeight: 0,
       changed: false,
+      kind: 'untouched',
       originalByteLength: 0,
       finalByteLength: 0,
     };
@@ -230,6 +308,7 @@ export async function compressBase64ForModel(
       originalWidth: result.originalWidth,
       originalHeight: result.originalHeight,
       changed: false,
+      kind: result.kind,
       originalByteLength: result.originalByteLength,
       finalByteLength: result.finalByteLength,
     };
@@ -242,6 +321,7 @@ export async function compressBase64ForModel(
     originalWidth: result.originalWidth,
     originalHeight: result.originalHeight,
     changed: true,
+    kind: result.kind,
     originalByteLength: result.originalByteLength,
     finalByteLength: result.finalByteLength,
   };
@@ -306,7 +386,8 @@ export async function compressImageContentParts(
     readonly signal?: AbortSignal;
   } = {},
 ): Promise<CompressedContentParts> {
-  const { annotate, providerType, signal, ...compressOptions } = options;
+  const { annotate, ...compressOptions } = options;
+  const { providerType, signal } = compressOptions;
   signal?.throwIfAborted();
   const out: ContentPart[] = [];
   const captions: string[] = [];
@@ -388,11 +469,10 @@ export async function cropImageForModel(
   region: ImageCropRegion,
   options: CropImageOptions = {},
 ): Promise<CropImageOutcome> {
-  const startedAt = Date.now();
-  const maxEdge = options.maxEdge ?? MAX_IMAGE_EDGE_PX;
-  const byteBudget = options.byteBudget ?? IMAGE_BYTE_BUDGET;
-  const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
-  const normalizedMime = normalizeImageMime(mimeType);
+  const { signal, startedAt, maxEdge, byteBudget, maxDecodeBytes, normalizedMime } = prepareCompressOptions(
+    mimeType,
+    options,
+  );
 
   const fail = (errorKind: CropErrorKind, error: string): CropImageFailure => {
     reportCropEvent(options.telemetry, options.telemetrySource, { startedAt, ok: false, errorKind });
@@ -437,6 +517,7 @@ export async function cropImageForModel(
 
   try {
     const image = await decodeToJimp(bytes, normalizedMime);
+    signal?.throwIfAborted();
     const originalWidth = image.width;
     const originalHeight = image.height;
 
@@ -487,7 +568,7 @@ export async function cropImageForModel(
     const encoded = await encodeWithinBudget(image, {
       preferLossless,
       byteBudget,
-      fallbackEdges: FALLBACK_EDGES_PX,
+      signal,
     });
     return succeed({
       ok: true,
@@ -503,6 +584,7 @@ export async function cropImageForModel(
       finalByteLength: encoded.data.length,
     });
   } catch (error) {
+    if (signal?.aborted) throw error;
     return fail(
       'decode_failed',
       `Failed to decode the image for cropping: ${error instanceof Error ? error.message : String(error)}`,
@@ -568,7 +650,11 @@ export function buildCompressedImageCaption(
   });
 }
 
-const CAPTION_PATTERN = new RegExp(String.raw`<system>(${IMAGE_COMPRESSION_CAPTION_LEAD}[\s\S]*?)</system>`, 'g');
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const CAPTION_PATTERN = new RegExp(String.raw`<system>(${escapeRegExp(IMAGE_COMPRESSION_CAPTION_LEAD)}[\s\S]*?)</system>`, 'g');
 
 export interface ImageCompressionCaptionExtraction {
   readonly captions: readonly string[];
@@ -606,12 +692,13 @@ interface EncodedImage {
   readonly mimeType: string;
   readonly width: number;
   readonly height: number;
+  readonly jpegQuality?: number;
 }
 
 interface EncodeOptions {
   readonly preferLossless: boolean;
   readonly byteBudget: number;
-  readonly fallbackEdges: readonly number[];
+  readonly signal?: AbortSignal;
 }
 
 async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<JimpImage> {
@@ -628,59 +715,103 @@ async function decodeToJimp(bytes: Uint8Array, normalizedMime: string): Promise<
 }
 
 async function encodeWithinBudget(image: JimpImage, opts: EncodeOptions): Promise<EncodedImage> {
-  const { preferLossless, byteBudget, fallbackEdges } = opts;
+  const { preferLossless, byteBudget, signal } = opts;
   let smallest: EncodedImage | null = null;
 
-  const consider = (data: Buffer, mimeType: string): EncodedImage => {
-    const candidate: EncodedImage = { data, mimeType, width: image.width, height: image.height };
+  const consider = (candidate: EncodedImage): EncodedImage | null => {
     if (smallest === null || candidate.data.length < smallest.data.length) {
       smallest = candidate;
     }
-    return candidate;
-  };
-
-  const jpegLadder = async (): Promise<EncodedImage | null> => {
-    for (const quality of JPEG_QUALITY_STEPS) {
-      const jpeg = await image.getBuffer('image/jpeg', { quality });
-      if (jpeg.length <= byteBudget) return consider(jpeg, 'image/jpeg');
-      consider(jpeg, 'image/jpeg');
-    }
-    return null;
+    return candidate.data.length <= byteBudget ? candidate : null;
   };
 
   if (preferLossless) {
-    const png = await image.getBuffer('image/png', { deflateLevel: 9 });
-    if (png.length <= byteBudget) return consider(png, 'image/png');
-    consider(png, 'image/png');
-
-    for (const edge of fallbackEdges) {
-      if (edge < PNG_RESCALE_FLOOR_PX) break;
-      if (!fitWithinEdge(image, edge)) continue;
-      const smallerPng = await image.getBuffer('image/png', { deflateLevel: 9 });
-      if (smallerPng.length <= byteBudget) return consider(smallerPng, 'image/png');
-      consider(smallerPng, 'image/png');
-    }
-
-    const atFloor = await jpegLadder();
-    if (atFloor !== null) return atFloor;
-    for (const edge of fallbackEdges) {
-      if (edge >= PNG_RESCALE_FLOOR_PX) continue;
-      if (!fitWithinEdge(image, edge)) continue;
-      const atEdge = await jpegLadder();
-      if (atEdge !== null) return atEdge;
-    }
-    return smallest!;
+    signal?.throwIfAborted();
+    const png = consider({
+      data: await image.getBuffer('image/png', {
+        deflateLevel: 9,
+        colorType: image.hasAlpha() ? PNG_COLOR_TYPE_RGBA : PNG_COLOR_TYPE_RGB,
+      }),
+      mimeType: 'image/png',
+      width: image.width,
+      height: image.height,
+    });
+    if (png !== null) return png;
   }
 
-  const atFitted = await jpegLadder();
-  if (atFitted !== null) return atFitted;
-  for (const edge of fallbackEdges) {
-    if (!fitWithinEdge(image, edge)) continue;
-    const atEdge = await jpegLadder();
-    if (atEdge !== null) return atEdge;
+  signal?.throwIfAborted();
+  const opaque = image.hasAlpha() ? flattenOntoWhite(image) : image;
+  for (const edge of downscaleEdges(Math.max(opaque.width, opaque.height))) {
+    signal?.throwIfAborted();
+    const jpeg = await searchJpegQuality(scaledToEdge(opaque, edge), consider, signal);
+    if (jpeg !== null) return jpeg;
   }
 
   return smallest!;
+}
+
+async function searchJpegQuality(
+  image: JimpImage,
+  consider: (candidate: EncodedImage) => EncodedImage | null,
+  signal?: AbortSignal,
+): Promise<EncodedImage | null> {
+  const encodeAt = async (quality: number): Promise<EncodedImage | null> => {
+    signal?.throwIfAborted();
+    return consider({
+      data: await image.getBuffer('image/jpeg', { quality }),
+      mimeType: 'image/jpeg',
+      width: image.width,
+      height: image.height,
+      jpegQuality: quality,
+    });
+  };
+
+  const top = await encodeAt(JPEG_MAX_QUALITY);
+  if (top !== null) return top;
+  let best: EncodedImage | null = null;
+  let low = JPEG_MIN_QUALITY;
+  let high = JPEG_MAX_QUALITY - 1;
+  while (low <= high) {
+    const quality = Math.floor((low + high) / 2);
+    const fitted = await encodeAt(quality);
+    if (fitted === null) {
+      high = quality - 1;
+    } else {
+      best = fitted;
+      low = quality + 1;
+    }
+  }
+  return best;
+}
+
+function flattenOntoWhite(image: JimpImage): JimpImage {
+  const flattened = image.clone();
+  const data = flattened.bitmap.data;
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const alpha = data[offset + 3]! / 255;
+    for (let channel = offset; channel < offset + 3; channel++) {
+      data[channel] = Math.round(data[channel]! * alpha + 255 * (1 - alpha));
+    }
+    data[offset + 3] = 255;
+  }
+  return flattened;
+}
+
+function downscaleEdges(longest: number): number[] {
+  const edges = [longest];
+  let edge = longest;
+  while (edge > MIN_DOWNSCALE_EDGE_PX) {
+    edge = Math.max(MIN_DOWNSCALE_EDGE_PX, Math.floor(edge * DOWNSCALE_RATIO));
+    edges.push(edge);
+  }
+  return edges;
+}
+
+function scaledToEdge(image: JimpImage, edge: number): JimpImage {
+  if (Math.max(image.width, image.height) <= edge) return image;
+  const scaled = image.clone();
+  fitWithinEdge(scaled, edge);
+  return scaled;
 }
 
 function fitWithinEdge(image: JimpImage, edge: number): boolean {
@@ -721,6 +852,7 @@ function reportCompressEvent(
     readonly startedAt: number;
     readonly inputMime: string;
     readonly exifTransposed: boolean;
+    readonly jpegQuality?: number;
     readonly result: CompressEventResult;
   },
 ): void {
@@ -738,6 +870,7 @@ function reportCompressEvent(
       final_width: input.result.width,
       final_height: input.result.height,
       exif_transposed: input.exifTransposed,
+      jpeg_quality: input.jpegQuality,
       duration_ms: Date.now() - input.startedAt,
     };
     telemetry.track2('image_compress', event);

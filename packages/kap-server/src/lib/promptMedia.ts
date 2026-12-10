@@ -313,6 +313,7 @@ export async function resolvePromptMediaFiles(
         const canonicalMime = normalizeImageMime(effectiveMime);
         const compressed = await compressBase64ForModel(part.source.data, canonicalMime, {
           maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_inline',
         });
@@ -417,6 +418,7 @@ export async function resolvePromptMediaFiles(
         mediaType = normalizeImageMime(mediaType);
         const compressed = await compressImageForModel(data, mediaType, {
           maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
         });
@@ -502,6 +504,7 @@ export async function resolvePromptMediaFiles(
         mediaType = normalizeImageMime(mediaType);
         const compressed = await compressImageForModel(data, mediaType, {
           maxEdge: options.maxImageEdgePx,
+          providerType: options.providerType,
           telemetry: options.telemetry,
           telemetrySource: 'prompt_file',
         });
