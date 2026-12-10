@@ -99,16 +99,25 @@ async function writeText(path: string, text: string): Promise<void> {
 
 describe('McpConfigEditor.parse', () => {
   it.each([
-    ['an mcpServers object', '{ "mcpServers": { "linear": { "type": "sse", "url": "https://example.com/sse" } } }'],
-    ['a map of servers', '{ "linear": { "type": "sse", "url": "https://example.com/sse" } }'],
-    ['a single named fragment', '"linear": { "type": "sse", "url": "https://example.com/sse" },'],
+    ['an mcpServers object', '{ "mcpServers": { "linear": { "type": "http", "url": "https://example.com/mcp" } } }'],
+    ['a map of servers', '{ "linear": { "type": "http", "url": "https://example.com/mcp" } }'],
+    ['a single named fragment', '"linear": { "type": "http", "url": "https://example.com/mcp" },'],
   ])('accepts %s', (_label, text) => {
     expect(createEditor().parse(text)).toEqual({
       servers: [
-        { name: 'linear', transport: 'sse', entry: { type: 'sse', url: 'https://example.com/sse' } },
+        { name: 'linear', transport: 'http', entry: { type: 'http', url: 'https://example.com/mcp' } },
       ],
       errors: [],
     });
+  });
+
+  it.each([
+    [{ type: 'streamable-http', url: 'https://example.com/mcp' }, 'http'],
+    [{ type: 'stdio', command: 'npx' }, 'stdio'],
+    [{ transport: 'sse', url: 'https://example.com/sse' }, 'sse'],
+    [{ url: 'https://example.com/mcp' }, 'http'],
+  ])('reads %j as %s, the transport the runtime infers', (entry, transport) => {
+    expect(createEditor().parse(JSON.stringify({ x: entry })).servers).toEqual([{ name: 'x', transport, entry }]);
   });
 
   it.each([
@@ -116,7 +125,9 @@ describe('McpConfigEditor.parse', () => {
     ['{ "linear": ', { code: 'invalid-json' }],
     ['{ "command": "npx" }', { code: 'missing-name' }],
     ['{ "linear": { "type": "websocket", "url": "https://example.com" } }', { code: 'unknown-type', field: 'type', server: 'linear' }],
-    ['{ "linear": { "type": "sse" } }', { code: 'missing-field', field: 'url', server: 'linear' }],
+    ['{ "linear": { "type": "sse", "url": "https://example.com/sse" } }', { code: 'unsupported-type', field: 'type', server: 'linear' }],
+    ['{ "linear": { "type": "http" } }', { code: 'missing-field', field: 'url', server: 'linear' }],
+    ['{ "linear": { "type": "http", "command": "npx" } }', { code: 'invalid-value', field: 'type', server: 'linear' }],
     ['{ "linear": { "args": ["-y"] } }', { code: 'missing-field', field: 'command', server: 'linear' }],
     ['{ "linear": { "url": "not a url" } }', { code: 'invalid-value', field: 'url', server: 'linear' }],
   ])('reports %j as %j', (text, expected) => {
@@ -127,7 +138,7 @@ describe('McpConfigEditor.parse', () => {
 
   it('keeps valid servers next to invalid ones', () => {
     const result = createEditor().parse(
-      '{ "ok": { "command": "npx" }, "bad": { "type": "sse" } }',
+      '{ "ok": { "command": "npx" }, "bad": { "type": "http" } }',
     );
     expect(result.servers.map((server) => server.name)).toEqual(['ok']);
     expect(result.errors).toEqual([expect.objectContaining({ server: 'bad', code: 'missing-field' })]);
@@ -215,17 +226,17 @@ describe('McpConfigEditor.save', () => {
     await seedGlobal('{\r\n    "theme": "dark",\r\n    "mcpServers": {\r\n        "old": {\r\n            "command": "old"\r\n        }\r\n    }\r\n}\r\n');
 
     const saved = await createEditor().save({ scope: 'global' }, 'create', [
-      { name: 'linear', entry: { type: 'sse', url: 'https://example.com/sse' } },
+      { name: 'linear', entry: { type: 'http', url: 'https://example.com/mcp' } },
       { name: 'local', entry: { command: 'npx', args: ['-y', 'local-mcp'] } },
     ]);
 
     expect(saved.map((entry) => [entry.name, entry.source, entry.scope, entry.transport])).toEqual([
-      ['linear', 'custom', 'global', 'sse'],
+      ['linear', 'custom', 'global', 'http'],
       ['local', 'custom', 'global', 'stdio'],
     ]);
     expect(await readGlobal()).toBe(
       '{\r\n    "theme": "dark",\r\n    "mcpServers": {\r\n        "old": {\r\n            "command": "old"\r\n        },\r\n' +
-        '        "linear": {\r\n            "type": "sse",\r\n            "url": "https://example.com/sse"\r\n        },\r\n' +
+        '        "linear": {\r\n            "type": "http",\r\n            "url": "https://example.com/mcp"\r\n        },\r\n' +
         '        "local": {\r\n            "command": "npx",\r\n            "args": [\r\n                "-y",\r\n                "local-mcp"\r\n            ]\r\n        }\r\n    }\r\n}\r\n',
     );
   });
@@ -301,7 +312,7 @@ describe('McpConfigEditor.save', () => {
 
   it('rejects invalid entries before writing', async () => {
     await expect(
-      createEditor().save({ scope: 'global' }, 'create', [{ name: 'bad', entry: { type: 'sse' } }]),
+      createEditor().save({ scope: 'global' }, 'create', [{ name: 'bad', entry: { type: 'http' } }]),
     ).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
     expect(await storage.read('', 'mcp.json')).toBeUndefined();
   });
@@ -367,7 +378,7 @@ describe('McpConfigEditor.read and test', () => {
 
     expect(
       await editor.test(
-        { name: 'linear', entry: { type: 'sse', url: 'https://example.com/sse' }, cwd: root },
+        { name: 'linear', entry: { transport: 'sse', url: 'https://example.com/sse' }, cwd: root },
         { signal: controller.signal },
       ),
     ).toMatchObject({ status: 'needs-auth' });

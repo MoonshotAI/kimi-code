@@ -18,12 +18,7 @@ import {
   McpServerConfigEntrySchema,
   type McpServerConfigEntry,
 } from '#/mcpCore/config-override';
-import {
-  mcpTransportForType,
-  McpServerConfigSchema,
-  type McpServerConfig,
-  type McpServerTransport,
-} from '#/mcpCore/config-schema';
+import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
@@ -62,6 +57,8 @@ export interface McpEntry {
 
 export type McpEntryConfig = Readonly<Record<string, unknown>>;
 
+export type McpServerTransport = McpServerConfig['transport'];
+
 export interface McpParsedServer {
   readonly name: string;
   readonly transport: McpServerTransport;
@@ -74,6 +71,7 @@ export type McpParseErrorCode =
   | 'missing-name'
   | 'missing-field'
   | 'unknown-type'
+  | 'unsupported-type'
   | 'invalid-value';
 
 export interface McpParseError {
@@ -731,21 +729,54 @@ function resolveTransport(
     if (explicit === 'stdio' || explicit === 'http' || explicit === 'sse') return { value: explicit };
     return unknownType(name, 'transport', explicit);
   }
+  const inferred = entry['command'] !== undefined ? 'stdio' : entry['url'] !== undefined ? 'http' : undefined;
   const type = entry['type'];
-  if (type !== undefined) {
-    const mapped = typeof type === 'string' ? mcpTransportForType(type) : undefined;
-    return mapped === undefined ? unknownType(name, 'type', type) : { value: mapped };
+  if (type !== undefined) return transportForType(name, type, inferred);
+  if (inferred !== undefined) return { value: inferred };
+  return missingField(name, 'command', `MCP server "${name}" needs a "command" or a "url"`);
+}
+
+const TRANSPORT_BY_TYPE: Readonly<Record<string, 'stdio' | 'http'>> = {
+  stdio: 'stdio',
+  http: 'http',
+  'streamable-http': 'http',
+};
+
+function transportForType(
+  name: string,
+  type: unknown,
+  inferred: 'stdio' | 'http' | undefined,
+): { readonly value: McpServerTransport } | { readonly error: McpParseError } {
+  if (type === 'sse') {
+    return {
+      error: {
+        server: name,
+        code: 'unsupported-type',
+        field: 'type',
+        message: `MCP server "${name}" declares the legacy SSE transport with "type"; use an HTTP URL or set "transport": "sse"`,
+      },
+    };
   }
-  if (entry['command'] !== undefined) return { value: 'stdio' };
-  if (entry['url'] !== undefined) return { value: 'http' };
-  return {
-    error: {
-      server: name,
-      code: 'missing-field',
-      field: 'command',
-      message: `MCP server "${name}" needs a "command" or a "url"`,
-    },
-  };
+  const wanted = typeof type === 'string' && Object.hasOwn(TRANSPORT_BY_TYPE, type) ? TRANSPORT_BY_TYPE[type] : undefined;
+  if (wanted === undefined) return unknownType(name, 'type', type);
+  const required = wanted === 'stdio' ? 'command' : 'url';
+  if (inferred !== wanted) {
+    return inferred === undefined
+      ? missingField(name, required, `MCP server "${name}" with type ${JSON.stringify(type)} needs a "${required}"`)
+      : {
+          error: {
+            server: name,
+            code: 'invalid-value',
+            field: 'type',
+            message: `MCP server "${name}" has type ${JSON.stringify(type)} but is configured as ${inferred}`,
+          },
+        };
+  }
+  return { value: wanted };
+}
+
+function missingField(name: string, field: string, message: string): { readonly error: McpParseError } {
+  return { error: { server: name, code: 'missing-field', field, message } };
 }
 
 function unknownType(name: string, field: string, value: unknown): { readonly error: McpParseError } {
