@@ -2420,6 +2420,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.sidebar().locator(`[${PROJECT_ID}]`).filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
+  projectWithActiveSession(name: string): Locator {
+    return this.projectGroup(name).filter({ has: this.page.locator(`[${SESSION_ID}].on`) });
+  }
+
   private sessionRow(id: string): Locator {
     return this.sidebar().locator(`[${SESSION_ID}=${quoted(id)}]`);
   }

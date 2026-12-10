@@ -70,7 +70,7 @@ jobs:
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
         run: |
-          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 --project=tui --project=web --project=desktop --project=acp an-older-release-session-can)
+          command=(pnpm --filter @moonshot-ai/e2e exec playwright test --workers=1 --project=tui --project=web --project=desktop --project=acp 'an-older-release-session-can|conversation/chinese-prompt-and-reply')
           if [[ "$RUNNER_OS" == Linux ]]; then
             xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" "${command[@]}"
           else
