@@ -21,10 +21,10 @@ function createControl(readStored: () => boolean) {
         return () => { listeners.delete(listener); };
       },
     } satisfies DesktopBrowserAgentControl,
-    setStored(value: boolean) {
+    setStored: (value: boolean): void => {
       update(() => { stored = value; });
     },
-    setPolicy(value: boolean | undefined) {
+    setPolicy: (value: boolean | undefined): void => {
       if (policyOverride === value) return;
       update(() => { policyOverride = value; });
     },
