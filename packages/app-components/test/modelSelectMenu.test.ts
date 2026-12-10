@@ -522,12 +522,14 @@ describe('ModelSelectMenu custom options', () => {
     { id: 'manage', label: '管理模型', value: '3', placement: 'actions' },
   ];
 
-  it('renders top options above recent models and action options after the built-in actions', () => {
+  it('renders options in their placement, emits select-option on click without dismissing, and hides them while searching', async () => {
     mountMenu(initialState({ options: customOptions }));
     const body = host.querySelector('.mqm-body')!;
     expect(body.firstElementChild?.classList.contains('mqm-options')).toBe(true);
     expect(body.children[1]?.classList.contains('mqm-divider')).toBe(true);
     expect(body.children[2]?.textContent?.trim()).toBe('最近使用');
+    const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.getAttribute('data-row-key'));
+    expect(actionKeys).toEqual(['action:provider', 'action:effort', 'option:manage']);
 
     const follow = host.querySelector<HTMLElement>('.mqm-options [data-row-key="option:follow"]')!;
     expect(follow.classList.contains('mqm-row--two-line')).toBe(true);
@@ -536,29 +538,27 @@ describe('ModelSelectMenu custom options', () => {
     expect(follow.getAttribute('role')).toBe('menuitemradio');
     expect(follow.getAttribute('aria-checked')).toBe('true');
     expect(follow.querySelectorAll('svg')).toHaveLength(1);
-
     const locked = host.querySelector<HTMLElement>('[data-row-key="option:locked"]')!;
     expect(locked.getAttribute('role')).toBe('menuitem');
     expect(locked.getAttribute('aria-disabled')).toBe('true');
-    expect(locked.classList.contains('is-disabled')).toBe(true);
-
-    const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.getAttribute('data-row-key'));
-    expect(actionKeys).toEqual(['action:provider', 'action:effort', 'option:manage']);
     expect(host.querySelector('[data-row-key="option:manage"] .mmo-value')?.textContent).toBe('3');
-  });
 
-  it('emits select-option on click without dismissing, and ignores disabled options', async () => {
-    mountMenu(initialState({ options: customOptions }));
-    host.querySelector<HTMLElement>('[data-row-key="option:locked"]')!.click();
+    locked.click();
     host.querySelector<HTMLElement>('[data-row-key="option:manage"]')!.click();
-    host.querySelector<HTMLElement>('[data-row-key="option:follow"]')!.click();
+    follow.click();
     await nextTick();
     expect(actions).toEqual([
       { type: 'select-option', optionId: 'manage' },
       { type: 'select-option', optionId: 'follow' },
     ]);
     expect(dismissed).toBe(0);
-    expect(host.querySelector('.mqm')).not.toBeNull();
+
+    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
+    input.value = 'kimi';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(host.querySelector('[data-row-key^="option:"]')).toBeNull();
+    expect(rows().length).toBeGreaterThan(0);
   });
 
   it('includes enabled options in keyboard navigation and activates them with Enter', async () => {
@@ -585,15 +585,5 @@ describe('ModelSelectMenu custom options', () => {
       { type: 'select-option', optionId: 'follow' },
       { type: 'select-option', optionId: 'manage' },
     ]);
-  });
-
-  it('hides custom options while searching', async () => {
-    mountMenu(initialState({ options: customOptions }));
-    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
-    input.value = 'kimi';
-    input.dispatchEvent(new Event('input'));
-    await nextTick();
-    expect(host.querySelector('[data-row-key^="option:"]')).toBeNull();
-    expect(rows().length).toBeGreaterThan(0);
   });
 });

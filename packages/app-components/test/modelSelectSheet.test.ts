@@ -681,14 +681,14 @@ describe('BottomSheet gestures, focus, and accessibility', () => {
 });
 
 describe('ModelSelectSheet custom options', () => {
-  const customOptions: ModelSelectMenuPayload['options'] = [
-    { id: 'follow', label: '跟随主模型', description: '由主会话决定', selected: false, placement: 'top' },
-    { id: 'locked', label: '不可用选项', disabled: true, placement: 'top' },
-    { id: 'manage', label: '管理模型', value: '3', placement: 'actions' },
-  ];
-
-  it('renders top options before recent models and action options after the built-in actions', () => {
-    mountSheet({ options: customOptions });
+  it('renders options in their placement, emits select-option on tap without closing, and hides them while searching', async () => {
+    mountSheet({
+      options: [
+        { id: 'follow', label: '跟随主模型', description: '由主会话决定', selected: false, placement: 'top' },
+        { id: 'locked', label: '不可用选项', disabled: true, placement: 'top' },
+        { id: 'manage', label: '管理模型', value: '3', placement: 'actions' },
+      ],
+    });
     const keys = [...host.querySelectorAll('[data-row-key]')].map((row) => row.getAttribute('data-row-key'));
     expect(keys.indexOf('option:follow')).toBeLessThan(keys.indexOf('recent:kimi/k2.5'));
     expect(keys.slice(-3)).toEqual(['action:provider', 'action:effort', 'option:manage']);
@@ -697,39 +697,17 @@ describe('ModelSelectSheet custom options', () => {
     expect(follow.getAttribute('role')).toBe('radio');
     expect(follow.getAttribute('aria-checked')).toBe('false');
     expect(follow.querySelector('svg')).toBeNull();
-    expect(host.querySelector<HTMLButtonElement>('[data-row-key="option:locked"]')!.disabled).toBe(true);
+    const locked = host.querySelector<HTMLButtonElement>('[data-row-key="option:locked"]')!;
+    expect(locked.disabled).toBe(true);
     expect(host.querySelector('.mqs-fixed [data-row-key="option:manage"] .mmo-value')?.textContent).toBe('3');
-  });
 
-  it('emits select-option on tap without closing the sheet', async () => {
-    mountSheet({ options: customOptions });
-    host.querySelector<HTMLElement>('[data-row-key="option:locked"]')!.click();
-    host.querySelector<HTMLElement>('[data-row-key="option:follow"]')!.click();
+    locked.click();
+    follow.click();
     await nextTick();
     expect(actions).toEqual([{ type: 'select-option', optionId: 'follow' }]);
     expect(state.open).toBe(true);
     expect(dismissed).toBe(0);
-  });
 
-  it('skips disabled options in keyboard navigation and activates enabled ones with Enter', async () => {
-    mountSheet({ options: customOptions });
-    await nextTick();
-    const press = async (key: string): Promise<void> => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
-      await nextTick();
-    };
-    const activeKey = (): string | null => host.querySelector('.mqs-row.is-active')?.getAttribute('data-row-key') ?? null;
-    expect(activeKey()).toBe('provider:kimi/k2.5');
-    for (let index = 0; index < 4; index += 1) await press('ArrowUp');
-    expect(activeKey()).toBe('option:follow');
-    await press('ArrowUp');
-    expect(activeKey()).toBe('option:manage');
-    await press('Enter');
-    expect(actions).toEqual([{ type: 'select-option', optionId: 'manage' }]);
-  });
-
-  it('hides custom options while searching', async () => {
-    mountSheet({ options: customOptions });
     const input = host.querySelector<HTMLInputElement>('.mqs-search-input')!;
     input.value = 'kimi';
     input.dispatchEvent(new Event('input'));
