@@ -56,40 +56,13 @@ const McpServerConfigDiscriminatedSchema = z.discriminatedUnion('transport', [
   McpServerSseConfigSchema,
 ]);
 
-export type McpServerTransport = 'stdio' | 'http' | 'sse';
-
-const TRANSPORT_BY_TYPE: Readonly<Record<string, McpServerTransport>> = {
-  sse: 'sse',
-  http: 'http',
-  'streamable-http': 'http',
-  stdio: 'stdio',
-};
-
-export function mcpTransportForType(type: string): McpServerTransport | undefined {
-  return Object.hasOwn(TRANSPORT_BY_TYPE, type) ? TRANSPORT_BY_TYPE[type] : undefined;
-}
-
-function transportFromType(obj: Record<string, unknown>): McpServerTransport | undefined {
-  const type = obj['type'];
-  if (typeof type !== 'string') return undefined;
-  const transport = mcpTransportForType(type);
-  if (transport === undefined) return undefined;
-  const requiredField = transport === 'stdio' ? 'command' : 'url';
-  return typeof obj[requiredField] === 'string' ? transport : undefined;
-}
-
-function inferTransport(obj: Record<string, unknown>): McpServerTransport | undefined {
-  if (typeof obj['command'] === 'string') return 'stdio';
-  if (typeof obj['url'] === 'string') return 'http';
-  return undefined;
-}
-
 export const McpServerConfigSchema = z.preprocess((raw) => {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return raw;
   const obj = raw as Record<string, unknown>;
   if ('transport' in obj) return obj;
-  const transport = transportFromType(obj) ?? inferTransport(obj);
-  return transport === undefined ? obj : { ...obj, transport };
+  if (typeof obj['command'] === 'string') return { ...obj, transport: 'stdio' };
+  if (typeof obj['url'] === 'string') return { ...obj, transport: 'http' };
+  return obj;
 }, McpServerConfigDiscriminatedSchema);
 
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
