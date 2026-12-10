@@ -1,3 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { resolve as resolvePath } from 'node:path';
+import { rootCertificates } from 'node:tls';
 import { Agent, EnvHttpProxyAgent, type Dispatcher } from 'undici';
 
 import { log } from '#/utils/log';
@@ -73,21 +77,120 @@ let warnedSocksProxy = false;
 let warnedInvalidProxy = false;
 let cached: { readonly key: string; readonly dispatcher: Dispatcher | undefined } | undefined;
 
-export function createLlmHeadersTimeoutFetch(env: Env = process.env): typeof fetch {
+const TLS_CERTIFICATE_ERROR_CODES = new Set([
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REVOKED',
+  'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+export interface LlmTransportOptions {
+  readonly caCert?: string;
+}
+
+export function resolveCaCertPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed === '~') return homedir();
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return resolvePath(homedir(), trimmed.slice(2));
+  }
+  return resolvePath(trimmed);
+}
+
+export function loadCaBundle(caCert: string): { resolvedPath: string; pem: string; ca: string[] } {
+  const resolvedPath = resolveCaCertPath(caCert);
+  let pem: string;
+  try {
+    pem = readFileSync(resolvedPath, 'utf8');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to read CA certificate file "${resolvedPath}": ${reason}`, {
+      cause: error,
+    });
+  }
+  if (pem.trim() === '') {
+    throw new Error(`CA certificate file "${resolvedPath}" is empty.`);
+  }
+  return { resolvedPath, pem, ca: [...rootCertificates, pem] };
+}
+
+export function findTlsCertificateError(error: unknown): { code: string; message?: string } | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== null && typeof current === 'object'; depth += 1) {
+    const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+    if (
+      typeof record.code === 'string' &&
+      (TLS_CERTIFICATE_ERROR_CODES.has(record.code) || record.code.startsWith('ERR_OSSL_X509'))
+    ) {
+      return {
+        code: record.code,
+        message:
+          typeof record.message === 'string' && record.message !== ''
+            ? record.message
+            : undefined,
+      };
+    }
+    if (typeof record.message === 'string') {
+      const match = /(ERR_CERT_[A-Z0-9_]+|CERT_[A-Z0-9_]+)/.exec(record.message);
+      if (match?.[1] !== undefined) {
+        return { code: match[1], message: record.message };
+      }
+    }
+    current = record.cause;
+  }
+  return undefined;
+}
+
+function enrichTlsFetchError(error: unknown): unknown {
+  const tls = findTlsCertificateError(error);
+  if (tls === undefined) return error;
+  const detail = tls.message !== undefined && !tls.message.includes(tls.code) ? `: ${tls.message}` : '';
+  return new TypeError(
+    `TLS certificate verification failed (${tls.code}${detail}). Configure ca_cert for this provider or set NODE_EXTRA_CA_CERTS.`,
+    { cause: error },
+  );
+}
+
+export function createLlmHeadersTimeoutFetch(
+  env: Env = process.env,
+  options?: LlmTransportOptions,
+): typeof fetch {
   const timeoutMs = resolveLlmHeadersTimeoutMs(env);
-  const dispatcher =
-    timeoutMs === undefined ? undefined : getLlmHeadersTimeoutDispatcher(timeoutMs, env);
-  if (dispatcher === undefined) return fetch;
-  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
-    fetch(input, { ...init, dispatcher } as unknown as Parameters<typeof fetch>[1])) as typeof fetch;
+  const caCert = options?.caCert?.trim();
+  const normalizedCaCert = caCert !== undefined && caCert !== '' ? caCert : undefined;
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const dispatcher =
+      timeoutMs === undefined && normalizedCaCert === undefined
+        ? undefined
+        : getLlmHeadersTimeoutDispatcher(timeoutMs, env, normalizedCaCert);
+    try {
+      return dispatcher === undefined
+        ? await fetch(input, init)
+        : await fetch(input, { ...init, dispatcher } as unknown as Parameters<typeof fetch>[1]);
+    } catch (error) {
+      throw enrichTlsFetchError(error);
+    }
+  }) as typeof fetch;
 }
 
 export function getLlmHeadersTimeoutDispatcher(
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   env: Env = process.env,
+  caCert?: string,
 ): Dispatcher | undefined {
+  const trimmedCaCert = caCert?.trim();
+  const caBundle =
+    trimmedCaCert !== undefined && trimmedCaCert !== '' ? loadCaBundle(trimmedCaCert) : undefined;
   const key = JSON.stringify([
-    timeoutMs,
+    timeoutMs ?? null,
+    caBundle?.resolvedPath ?? null,
+    caBundle?.pem ?? null,
     env['http_proxy'],
     env['HTTP_PROXY'],
     env['https_proxy'],
@@ -100,13 +203,15 @@ export function getLlmHeadersTimeoutDispatcher(
   if (cached?.key === key) return cached.dispatcher;
   let dispatcher: Dispatcher | undefined;
   const httpProxyUrls = resolveHttpProxyUrls(env);
+  const tlsOptions = caBundle !== undefined ? { ca: caBundle.ca } : undefined;
   if (httpProxyUrls !== undefined) {
     try {
       dispatcher = new EnvHttpProxyAgent({
         httpProxy: httpProxyUrls.httpProxy ?? '',
         httpsProxy: httpProxyUrls.httpsProxy ?? '',
         noProxy: resolveNoProxy(env),
-        headersTimeout: timeoutMs,
+        ...(timeoutMs !== undefined ? { headersTimeout: timeoutMs } : {}),
+        ...(tlsOptions !== undefined ? { requestTls: tlsOptions, proxyTls: tlsOptions } : {}),
       });
     } catch (error) {
       if (!warnedInvalidProxy) {
@@ -117,7 +222,12 @@ export function getLlmHeadersTimeoutDispatcher(
           'ignoring invalid proxy configuration; requests keep the default headers timeout',
         );
       }
-      dispatcher = undefined;
+      dispatcher = caBundle !== undefined
+        ? new Agent({
+            ...(timeoutMs !== undefined ? { headersTimeout: timeoutMs } : {}),
+            connect: tlsOptions,
+          })
+        : undefined;
     }
   } else if (hasSocksProxy(env)) {
     if (!warnedSocksProxy) {
@@ -127,9 +237,17 @@ export function getLlmHeadersTimeoutDispatcher(
         'SOCKS proxies do not support the headers timeout; requests keep the default headers timeout',
       );
     }
-    dispatcher = undefined;
+    dispatcher = caBundle !== undefined
+      ? new Agent({
+          ...(timeoutMs !== undefined ? { headersTimeout: timeoutMs } : {}),
+          connect: tlsOptions,
+        })
+      : undefined;
   } else {
-    dispatcher = new Agent({ headersTimeout: timeoutMs });
+    dispatcher = new Agent({
+      ...(timeoutMs !== undefined ? { headersTimeout: timeoutMs } : {}),
+      ...(tlsOptions !== undefined ? { connect: tlsOptions } : {}),
+    });
   }
   cached = { key, dispatcher };
   return dispatcher;

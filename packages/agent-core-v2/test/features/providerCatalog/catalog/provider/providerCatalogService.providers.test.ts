@@ -59,6 +59,27 @@ describe('providers TOML transforms', () => {
     expect(back['acme']).toEqual({ type: 'openai', api_key_env: 'ACME_API_KEY' });
   });
 
+  it('round-trips ca_cert between TOML and camelCase', () => {
+    const from = providersFromToml({
+      corp: { type: 'openai', base_url: 'https://llm.corp.internal/v1', ca_cert: '/etc/ssl/corp-ca.pem' },
+    }) as Record<string, Record<string, unknown>>;
+    expect(from['corp']).toEqual({
+      type: 'openai',
+      baseUrl: 'https://llm.corp.internal/v1',
+      caCert: '/etc/ssl/corp-ca.pem',
+    });
+
+    const parsed = ProvidersSectionSchema.parse(from);
+    expect(parsed['corp']?.caCert).toBe('/etc/ssl/corp-ca.pem');
+
+    const back = providersToToml(from, undefined) as Record<string, Record<string, unknown>>;
+    expect(back['corp']).toEqual({
+      type: 'openai',
+      base_url: 'https://llm.corp.internal/v1',
+      ca_cert: '/etc/ssl/corp-ca.pem',
+    });
+  });
+
   it('drops a stale api_key_env and oauth when the provider is replaced with an inline api_key', () => {
     const raw = {
       acme: {

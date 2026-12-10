@@ -44,6 +44,7 @@ export const ProviderConfigSchema = z.object({
   apiKey: z.string().optional(),
   apiKeyEnv: z.string().optional(),
   baseUrl: z.string().optional(),
+  caCert: z.string().optional(),
   searchUrl: z.string().optional(),
   feedbackUrl: z.string().optional(),
   defaultModel: z.string().optional(),

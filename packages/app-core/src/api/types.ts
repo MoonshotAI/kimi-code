@@ -934,6 +934,7 @@ export interface AppProvider {
   displayName?: string;
   type: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
@@ -974,6 +975,7 @@ export interface AddProviderInput {
   type: string;
   apiKey?: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   models?: AddProviderModelInput[];
 }
@@ -987,6 +989,7 @@ export interface UpdateProviderInput {
   type: string;
   apiKey?: string;
   baseUrl?: string;
+  caCert?: string;
   defaultModel?: string;
   models: AddProviderModelInput[];
 }
@@ -1400,6 +1403,17 @@ export type PromptPredictionCancelReason =
   | 'visibility'
   | 'shutdown';
 
+export interface ProviderModelsFetchInput {
+  url: string;
+  headers: Record<string, string>;
+  timeoutMs: number;
+  caCert?: string;
+}
+
+export type ProviderModelsFetchResult =
+  | { ok: true; status: number; body: string }
+  | { ok: false; kind: 'timeout' | 'network'; detail?: string };
+
 export interface KimiWebApi {
   dispose(): void;
   getHealth(): Promise<{ status: 'ok'; uptimeSec: number }>;
@@ -1554,6 +1568,7 @@ export interface KimiWebApi {
   importCustomRegistry(input: ImportCustomRegistryInput): Promise<ImportCustomRegistryResult>;
 
   uploadFile(input: { file: Blob; name?: string; hostId?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }>;
+  fetchProviderModels(input: ProviderModelsFetchInput): Promise<ProviderModelsFetchResult>;
   getFileUrl(fileId: string): string;
   getFileBlob(fileId: string, options?: MediaBlobOptions): Promise<Blob>;
   getSessionMediaUrl(sessionId: string, fileId: string): string;
