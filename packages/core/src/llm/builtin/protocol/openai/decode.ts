@@ -288,6 +288,7 @@ export function createDecoder(
   const bufferedToolCalls = new Map<number | string, BufferedStreamToolCall>();
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
+  let selectedReasoningKey = reasoningKey;
   let seenReasoningContent = false;
 
   const closeActiveToolCall = (): void => {
@@ -387,14 +388,16 @@ export function createDecoder(
         const reasoningDetails =
           reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
-        const detected = reasoningStrings[0];
-        if (reasoningKey === undefined && detected !== undefined) {
-          onReasoningKey?.(detected.key);
+        const reasoning =
+          reasoningStrings.find((candidate) => candidate.key === selectedReasoningKey) ?? reasoningStrings[0];
+        if (reasoningKey === undefined && selectedReasoningKey === undefined && reasoning !== undefined) {
+          selectedReasoningKey = reasoning.key;
+          onReasoningKey?.(reasoning.key);
         }
-        for (const reasoning of reasoningStrings) {
-          if (reasoning.key === 'reasoning_content') {
-            seenReasoningContent = true;
-          }
+        if (reasoningStrings.some((candidate) => candidate.key === 'reasoning_content')) {
+          seenReasoningContent = true;
+        }
+        if (reasoning !== undefined) {
           sink.onDelta({
             type: 'think',
             think: reasoning.value,
