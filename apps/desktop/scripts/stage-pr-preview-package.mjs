@@ -1,12 +1,19 @@
-import { chmod, cp, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { builtinModules } from 'node:module';
+import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computeHostCompat } from './pr-preview-compat.mjs';
 
 const DEFAULT_DESKTOP_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PREVIEW_PACKAGE_NAME = '@moonshot-ai/kimi-code-desktop-preview';
 const REPOSITORY_FULL_NAME = 'MoonshotAI/kimi-code';
+const RUNTIME_PROVIDED_MODULES = new Set([
+  ...builtinModules,
+  ...builtinModules.map((name) => `node:${name}`),
+  'electron',
+]);
+const DYNAMIC_IMPORT_PATTERN = /(?<![.\w$])import\(\s*([`'"])([^`'"]+)\1\s*\)/g;
 
 function parseCliArgs(argv) {
   const options = {};
@@ -50,6 +57,28 @@ async function copyNativeTargets(nativeArtifactsDir, targetNativeRoot) {
   return platforms;
 }
 
+function packageNameOf(specifier) {
+  const segments = specifier.split('/');
+  return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0];
+}
+
+async function findHostModuleDynamicImports(mainBundleDir) {
+  const findings = [];
+  const entries = await readdir(mainBundleDir, { recursive: true, withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.cjs')) continue;
+    const file = join(entry.parentPath, entry.name);
+    const text = await readFile(file, 'utf8');
+    for (const match of text.matchAll(DYNAMIC_IMPORT_PATTERN)) {
+      const specifier = match[2];
+      if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
+      if (RUNTIME_PROVIDED_MODULES.has(specifier) || RUNTIME_PROVIDED_MODULES.has(packageNameOf(specifier))) continue;
+      findings.push(`${relative(mainBundleDir, file)}: ${specifier}`);
+    }
+  }
+  return findings.toSorted();
+}
+
 export async function stagePrPreviewPackage(options) {
   const desktopRoot = resolve(options.desktopRoot ?? DEFAULT_DESKTOP_ROOT);
   const outDir = resolve(options.outDir ?? join(desktopRoot, 'dist-app', 'pr-preview-pkg'));
@@ -81,6 +110,13 @@ export async function stagePrPreviewPackage(options) {
     if (!info?.isFile()) {
       throw new Error(`Missing required build output: ${requiredFile}`);
     }
+  }
+
+  const hostModuleImports = await findHostModuleDynamicImports(mainBundleDir);
+  if (hostModuleImports.length > 0) {
+    throw new Error(
+      `PR preview bundle loads host-provided modules with import(), which cannot resolve them from the bundle directory: ${hostModuleImports.join(', ')}. Load them with require(), or keep dynamicImportInCjs disabled for preview bundle builds in tsdown.config.ts.`,
+    );
   }
 
   await rm(outDir, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
-import { buildCompactionSummaryText, buildContextCompactionShape, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
+import { buildCompactionSummaryText, buildContextCompactionShape, compactionProtectedTailStart, isRealUserInput } from '#/agent/contextMemory/compactionHandoff';
 import { ContextApplyCompaction } from '#/agent/contextMemory/contextEvents';
 import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import type { ContextMessage } from '#/agent/contextMemory/types';
@@ -299,6 +299,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       tools: this.toolSelect.defaultTools().filter((tool) => tool.deferred !== true),
       messages,
     });
+  }
+
+  private postCompactionOverheadTokens(): number {
+    const preview = this.loopService.previewRequestContent();
+    const previewOverhead = this.tokenCounting.requestSize({
+      systemPrompt: preview.systemPrompt,
+      tools: preview.tools.filter((tool) => tool.deferred !== true),
+      messages: [],
+    });
+    return Math.max(this.requestTokens([]), previewOverhead);
   }
 
   private shouldRecoverFromContextOverflow(
@@ -814,17 +824,23 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         throw this.discardForChangedHistory(active);
       }
       const currentHistory = currentRaw.map((entry) => contextFromHistoryEntry(entry));
+      const protectedTailStart = compactionProtectedTailStart(currentHistory, originalRaw.length);
+      const budget = this.strategy.postCompactionMessageBudget(this.postCompactionOverheadTokens());
+      const postCompactionBudget = Number.isFinite(budget) ? budget : undefined;
       const compacted = buildContextCompactionShape(currentHistory, {
         summary,
         contextSummary,
         compactedCount,
         tokensBefore,
         droppedCount: dropped,
+        postCompactionBudget,
+        protectedTailStart,
+        retentionStrategy: this.strategy.retentionStrategy.id,
       }, {
         text: (text) => this.tokenCounting.estimateText(text),
         message: (message) => this.tokenCounting.estimateMessage(message),
         messages: (messages) => this.tokenCounting.estimateMessages(messages),
-      });
+      }, this.strategy.retentionStrategy);
       let tokensAfter = compacted.tokensAfter;
       if (!this.loopService.replaceHistory(historyFromContextPreservingToolNotes(compacted.messages), 'compaction', () => {
         tokensAfter = this.tokenCounting.statusSize(agentContextOfScope(this.agent));
@@ -840,6 +856,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           keptHeadUserMessageCount: compacted.keptHeadUserMessageCount,
           appendedInjectionCount: compacted.appendedInjectionCount,
           droppedCount: dropped,
+          postCompactionBudget: compacted.postCompactionBudget,
+          protectedTailStart: compacted.protectedTailStart,
+          retentionStrategy: compacted.retentionStrategy,
           wireLines,
         }));
         void this.dispatcher.dispatch(

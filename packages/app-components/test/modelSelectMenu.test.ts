@@ -2,11 +2,11 @@
 import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import ModelQuickMenu from '../src/composer/ModelQuickMenu.vue';
+import ModelSelectMenu from '../src/composer/ModelSelectMenu.vue';
 
 const kimiModels: AppModel[] = [
   { id: 'kimi/k2.5', provider: 'managed:kimi-code', model: 'k2.5', displayName: 'Kimi K2.5', maxContextSize: 262144, capabilities: ['thinking', 'tool_use', 'image_in'], supportEfforts: ['low', 'high'], defaultEffort: 'high' },
@@ -22,11 +22,11 @@ const otherModels: AppModel[] = [
 
 let app: App | undefined;
 let host: HTMLDivElement;
-let actions: QuickModelMenuAction[];
+let actions: ModelSelectMenuAction[];
 let dismissed = 0;
-let menuProps: { state: QuickModelMenuPayload; maxHeight: number };
+let menuProps: { state: ModelSelectMenuPayload; maxHeight: number };
 
-function initialState(overrides: Partial<QuickModelMenuPayload> = {}): QuickModelMenuPayload {
+function initialState(overrides: Partial<ModelSelectMenuPayload> = {}): ModelSelectMenuPayload {
   return {
     models: [...kimiModels, ...otherModels],
     recentModels: [kimiModels[0]!, otherModels[0]!, otherModels[1]!],
@@ -43,25 +43,15 @@ function initialState(overrides: Partial<QuickModelMenuPayload> = {}): QuickMode
   };
 }
 
-function mountMenu(state: QuickModelMenuPayload, maxHeight = 480): void {
+function mountMenu(state: ModelSelectMenuPayload, maxHeight = 480): void {
   const props = reactive({ state, maxHeight });
   menuProps = props;
   app = createApp({
     render: () =>
-      h(ModelQuickMenu, {
-        models: props.state.models,
-        recentModels: props.state.recentModels,
-        providerModels: props.state.providerModels,
-        providers: props.state.providers,
-        activeProvider: props.state.activeProvider,
-        activeProviderLabel: props.state.activeProviderLabel,
-        currentModelId: props.state.currentModelId,
-        currentEffort: props.state.currentEffort,
-        effortDescriptions: props.state.effortDescriptions,
+      h(ModelSelectMenu, {
+        payload: props.state,
         maxHeight: props.maxHeight,
-        onSelectModel: (modelId, effort, fromSearch) => actions.push({ type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) }),
-        onSelectEffort: (effort) => actions.push({ type: 'select-effort', effort }),
-        onSelectProvider: (providerId) => actions.push({ type: 'select-provider', providerId }),
+        onAction: (action: ModelSelectMenuAction) => actions.push(action),
         onDismiss: () => { dismissed += 1; },
       }),
   });
@@ -91,7 +81,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('ModelQuickMenu states', () => {
+describe('ModelSelectMenu states', () => {
   it('renders recent models as two-line rows and repeats the current provider group as single-line rows', () => {
     mountMenu(initialState());
     const labels = [...host.querySelectorAll('.mqm-body > .mqm-label')].map((el) => el.textContent?.trim());
@@ -522,5 +512,78 @@ describe('ModelQuickMenu states', () => {
     expect(body.querySelectorAll('[data-row-key^="provider:"]')).toHaveLength(3);
     expect(menu.querySelector(':scope > .mqm-actions [data-row-key="action:provider"]')).not.toBeNull();
     expect(menu.querySelector(':scope > .mqm-search input')).not.toBeNull();
+  });
+});
+
+describe('ModelSelectMenu custom options', () => {
+  const customOptions: ModelSelectMenuPayload['options'] = [
+    { id: 'follow', label: '跟随主模型', description: '由主会话决定', selected: true, placement: 'top' },
+    { id: 'locked', label: '不可用选项', disabled: true, placement: 'top' },
+    { id: 'manage', label: '管理模型', value: '3', placement: 'actions' },
+  ];
+
+  it('renders options in their placement, emits select-option on click without dismissing, and hides them while searching', async () => {
+    mountMenu(initialState({ options: customOptions }));
+    const body = host.querySelector('.mqm-body')!;
+    expect(body.firstElementChild?.classList.contains('mqm-options')).toBe(true);
+    expect(body.children[1]?.classList.contains('mqm-divider')).toBe(true);
+    expect(body.children[2]?.textContent?.trim()).toBe('最近使用');
+    const actionKeys = [...host.querySelectorAll('.mqm-actions .mqm-row')].map((row) => row.getAttribute('data-row-key'));
+    expect(actionKeys).toEqual(['action:provider', 'action:effort', 'option:manage']);
+
+    const follow = host.querySelector<HTMLElement>('.mqm-options [data-row-key="option:follow"]')!;
+    expect(follow.classList.contains('mqm-row--two-line')).toBe(true);
+    expect(follow.querySelector('.mmo-label')?.textContent).toBe('跟随主模型');
+    expect(follow.querySelector('.mmo-description')?.textContent).toBe('由主会话决定');
+    expect(follow.getAttribute('role')).toBe('menuitemradio');
+    expect(follow.getAttribute('aria-checked')).toBe('true');
+    expect(follow.querySelectorAll('svg')).toHaveLength(1);
+    const locked = host.querySelector<HTMLElement>('[data-row-key="option:locked"]')!;
+    expect(locked.getAttribute('role')).toBe('menuitem');
+    expect(locked.getAttribute('aria-disabled')).toBe('true');
+    expect(host.querySelector('[data-row-key="option:manage"] .mmo-value')?.textContent).toBe('3');
+
+    locked.click();
+    host.querySelector<HTMLElement>('[data-row-key="option:manage"]')!.click();
+    follow.click();
+    await nextTick();
+    expect(actions).toEqual([
+      { type: 'select-option', optionId: 'manage' },
+      { type: 'select-option', optionId: 'follow' },
+    ]);
+    expect(dismissed).toBe(0);
+
+    const input = host.querySelector<HTMLInputElement>('.mqm-search__input')!;
+    input.value = 'kimi';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    expect(host.querySelector('[data-row-key^="option:"]')).toBeNull();
+    expect(rows().length).toBeGreaterThan(0);
+  });
+
+  it('includes enabled options in keyboard navigation and activates them with Enter', async () => {
+    mountMenu(initialState({ options: customOptions }));
+    const root = host.querySelector<HTMLElement>('.mqm')!;
+    const press = async (key: string): Promise<void> => {
+      root.dispatchEvent(new KeyboardEvent('keydown', { key }));
+      await nextTick();
+    };
+    const activeKey = (): string | null => host.querySelector('.mqm-row.is-active')?.getAttribute('data-row-key') ?? null;
+    await nextTick();
+    expect(activeKey()).toBe('recent:kimi/k2.5');
+
+    await press('ArrowUp');
+    expect(activeKey()).toBe('option:follow');
+    await press('ArrowDown');
+    expect(activeKey()).toBe('recent:kimi/k2.5');
+    await press('ArrowUp');
+    await press('Enter');
+    await press('ArrowUp');
+    expect(activeKey()).toBe('option:manage');
+    await press('Enter');
+    expect(actions).toEqual([
+      { type: 'select-option', optionId: 'follow' },
+      { type: 'select-option', optionId: 'manage' },
+    ]);
   });
 });

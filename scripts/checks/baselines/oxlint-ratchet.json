@@ -111,7 +111,6 @@
     "packages/agent-core-v2/test/agent/contextProjector/projector-tool-exchanges.test.ts": 2,
     "packages/agent-core-v2/test/agent/environmentBinding/environmentBindingService.test.ts": 5,
     "packages/agent-core-v2/test/agent/fullCompaction/fullCompaction.test.ts": 2,
-    "packages/agent-core-v2/test/agent/fullCompaction/strategy.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 1,
     "packages/agent-core-v2/test/agent/loop/stubs.ts": 4,
     "packages/agent-core-v2/test/agent/mcp/mcp.test.ts": 2,
