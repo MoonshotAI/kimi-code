@@ -139,7 +139,7 @@ interface ResolvedCommands {
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
   | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
-  | { readonly kind: 'interaction'; readonly dispatch: () => void };
+  | { readonly kind: 'unscoped'; readonly dispatch: () => void };
 
 interface TurnDriver {
   resolve(response: PromptResponse): void;
@@ -194,7 +194,7 @@ export class AcpSession {
     this.session = klient.session(sessionId);
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
-      this.dispatchInteraction(dispatch);
+      this.dispatchUnscoped(dispatch);
     });
   }
 
@@ -289,7 +289,9 @@ export class AcpSession {
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
+      this.dispatchUnscoped(() => {
+        this.onTerminalCreated(event);
+      });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     try {
@@ -582,13 +584,13 @@ export class AcpSession {
     if (driver.turnId === turnId) dispatch();
   }
 
-  private dispatchInteraction(dispatch: () => void): void {
+  private dispatchUnscoped(dispatch: () => void): void {
     const driver = this.driver;
     if (driver === undefined || driver.settled || driver.turnId !== undefined) {
       dispatch();
       return;
     }
-    driver.early.push({ kind: 'interaction', dispatch });
+    driver.early.push({ kind: 'unscoped', dispatch });
   }
 
   private settleDriver(driver: TurnDriver, action: () => void): void {
