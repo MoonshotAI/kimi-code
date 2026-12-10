@@ -389,7 +389,12 @@ export function createDecoder(
           reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
         const reasoning =
-          reasoningStrings.find((candidate) => candidate.key === selectedReasoningKey) ?? reasoningStrings[0];
+          reasoningStrings.find(
+            (candidate) => candidate.key === selectedReasoningKey && candidate.value.length > 0,
+          ) ??
+          reasoningStrings.find((candidate) => candidate.value.length > 0) ??
+          reasoningStrings.find((candidate) => candidate.key === selectedReasoningKey) ??
+          reasoningStrings[0];
         if (reasoningKey === undefined && selectedReasoningKey === undefined && reasoning !== undefined) {
           selectedReasoningKey = reasoning.key;
           onReasoningKey?.(reasoning.key);

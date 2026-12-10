@@ -71,3 +71,23 @@ export const configuredReasoningAlias = {
     { type: 'part', part: { type: 'think', think: 'reason', reasoningKey: 'reasoning' } },
   ],
 } satisfies OpenAIDecodeFixture;
+
+export const emptyReasoningAlias = {
+  name: 'empty-reasoning-alias',
+  chunks: [
+    { choices: [{ delta: { reasoning_content: 'reason', reasoning: 'reason' } }] },
+    { choices: [{ delta: { reasoning_content: '', reasoning: ' again' } }] },
+  ],
+  expected: [
+    { type: 'part', part: { type: 'think', think: 'reason', reasoningKey: 'reasoning_content' } },
+    { type: 'part', part: { type: 'think', think: ' again', reasoningKey: 'reasoning' } },
+  ],
+  replay: {
+    response: {
+      choices: [{ message: { reasoning_content: '', reasoning: 'reason' } }],
+    },
+    expected: [
+      { type: 'part', part: { type: 'think', think: 'reason', reasoningKey: 'reasoning' } },
+    ],
+  },
+} satisfies OpenAIDecodeFixture;
