@@ -998,12 +998,12 @@ describe('useSlashMenu — skill order', () => {
   ];
 
   const EMPTY_QUERY_ORDER = [
-    '/home/.kimi-code/skills/agent-browser/SKILL.md',
-    '/home/.kimi-code/skills/brainstorm/SKILL.md',
     '/work/main/.agents/skills/gen-changesets/SKILL.md',
     '/work/alpha/.agents/skills/lint/SKILL.md',
     '/work/alpha/.agents/skills/review/SKILL.md',
     '/work/zeta/.agents/skills/review/SKILL.md',
+    '/home/.kimi-code/skills/agent-browser/SKILL.md',
+    '/home/.kimi-code/skills/brainstorm/SKILL.md',
     '/plugins/ship/skills/deploy/SKILL.md',
     'builtin://check-docs',
     'builtin://write-goal',

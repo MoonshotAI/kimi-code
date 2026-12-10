@@ -1150,11 +1150,11 @@ describe('FileMentionProvider', () => {
 
     function emptyQueryOrder(): string[] {
       return [
-        '/extra/agent-browser/SKILL.md',
-        '/home/skills/brainstorm/SKILL.md',
         `${workDir}/lint/SKILL.md`,
         '/work/alpha/review/SKILL.md',
         '/work/zeta/review/SKILL.md',
+        '/extra/agent-browser/SKILL.md',
+        '/home/skills/brainstorm/SKILL.md',
         'builtin://check-docs',
       ];
     }

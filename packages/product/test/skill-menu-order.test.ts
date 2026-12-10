@@ -9,7 +9,7 @@ function order(skills: readonly SkillMenuOrderEntry[], currentDir?: string): str
 }
 
 describe('sortSkillsForMenu', () => {
-  it('lists global, project, plugin, then built-in skills, each group alphabetically', () => {
+  it('lists project, global, plugin, then built-in skills, each group alphabetically', () => {
     expect(order([
       { name: 'agent-browser', source: 'user' },
       { name: 'check-docs', source: 'builtin' },
@@ -20,11 +20,11 @@ describe('sortSkillsForMenu', () => {
       { name: 'extra-skill', source: 'extra' },
       { name: 'commit', source: 'project' },
     ])).toEqual([
+      'commit',
+      'gen-changesets',
       'agent-browser',
       'brainstorm',
       'extra-skill',
-      'commit',
-      'gen-changesets',
       'deploy',
       'check-docs',
       'write-goal',

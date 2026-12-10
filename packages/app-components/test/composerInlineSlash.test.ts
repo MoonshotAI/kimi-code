@@ -67,8 +67,8 @@ import { liveComposerEditorFor, runComposerMenuEdit, type ComposerEditorApi } fr
 import Composer from '../src/composer/Composer.vue';
 
 const SKILLS: AppSkill[] = [
-  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'user' },
-  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'project' },
+  { name: 'review', description: 'Review code changes', path: '/skills/review/SKILL.md', source: 'project' },
+  { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'user' },
 ];
 
 let app: App | undefined;

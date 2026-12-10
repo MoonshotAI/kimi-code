@@ -5,9 +5,9 @@ export interface SkillMenuOrderEntry {
 }
 
 const SOURCE_RANKS: ReadonlyMap<string, number> = new Map([
-  ['user', 0],
-  ['extra', 0],
-  ['project', 1],
+  ['project', 0],
+  ['user', 1],
+  ['extra', 1],
   ['plugin', 2],
   ['builtin', 3],
 ]);
