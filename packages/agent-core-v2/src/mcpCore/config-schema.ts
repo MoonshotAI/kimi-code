@@ -56,7 +56,7 @@ const McpServerConfigDiscriminatedSchema = z.discriminatedUnion('transport', [
   McpServerSseConfigSchema,
 ]);
 
-type McpServerTransport = 'stdio' | 'http' | 'sse';
+export type McpServerTransport = 'stdio' | 'http' | 'sse';
 
 const TRANSPORT_BY_TYPE: Readonly<Record<string, McpServerTransport>> = {
   sse: 'sse',
@@ -65,10 +65,14 @@ const TRANSPORT_BY_TYPE: Readonly<Record<string, McpServerTransport>> = {
   stdio: 'stdio',
 };
 
+export function mcpTransportForType(type: string): McpServerTransport | undefined {
+  return Object.hasOwn(TRANSPORT_BY_TYPE, type) ? TRANSPORT_BY_TYPE[type] : undefined;
+}
+
 function transportFromType(obj: Record<string, unknown>): McpServerTransport | undefined {
   const type = obj['type'];
   if (typeof type !== 'string') return undefined;
-  const transport = TRANSPORT_BY_TYPE[type];
+  const transport = mcpTransportForType(type);
   if (transport === undefined) return undefined;
   const requiredField = transport === 'stdio' ? 'command' : 'url';
   return typeof obj[requiredField] === 'string' ? transport : undefined;
