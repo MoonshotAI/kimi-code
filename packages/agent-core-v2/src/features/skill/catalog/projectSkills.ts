@@ -38,6 +38,7 @@ export interface DiscoveredSkillSources {
 export async function discoverSkillSources(
   accessor: ServicesAccessor,
   projectDirs: readonly (readonly string[])[],
+  configuredBaseDirs: readonly (readonly string[])[] = projectDirs,
 ): Promise<DiscoveredSkillSources> {
   const discovery = accessor.get(ISkillDiscovery);
   const bootstrap = accessor.get(IBootstrapService);
@@ -51,7 +52,7 @@ export async function discoverSkillSources(
   const explicitDirs = bootstrap.args.skillDirs ?? [];
   const useExplicitDirs = explicitDirs.length > 0;
   const rootOptions = { mergeAllAvailableSkills };
-  const baseDirs = projectDirs.length === 0 ? [[bootstrap.osHomeDir]] : projectDirs;
+  const baseDirs = configuredBaseDirs.length === 0 ? [[bootstrap.osHomeDir]] : configuredBaseDirs;
 
   const [userRootList, projectRootLists, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
     useExplicitDirs ? Promise.resolve([]) : userRoots(bootstrap.homeDir, bootstrap.osHomeDir, rootOptions),

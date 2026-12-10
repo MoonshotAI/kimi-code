@@ -79,15 +79,12 @@ export class SkillManager implements ISkillManager {
   ) {}
 
   async list(query: SkillListQuery = {}): Promise<readonly SkillEntry[]> {
-    const scanned = includes(query.sources, 'custom') && includes(query.scopes, 'project')
-      ? await this.projectsFor(query.projectId)
-      : [];
+    const wantsCustom = includes(query.sources, 'custom');
+    const scanned = wantsCustom && includes(query.scopes, 'project') ? await this.projectsFor(query.projectId) : [];
+    const configuredBase = wantsCustom && includes(query.scopes, 'global') ? await this.projects.list() : scanned;
     const [sources, managed, pluginSummaries] = await Promise.all([
       this.instantiation.invokeFunction((accessor) =>
-        discoverSkillSources(
-          accessor,
-          scanned.map((project) => [project.root, ...project.additionalDirs]),
-        ),
+        discoverSkillSources(accessor, scanned.map(projectDirs), configuredBase.map(projectDirs)),
       ),
       this.plugins.managedPluginSkillRoots().then((roots) => this.discovery.discover(roots)),
       this.plugins.listPlugins(),
@@ -208,6 +205,10 @@ export class SkillManager implements ISkillManager {
   private async pathKey(path: string): Promise<string> {
     return normalizeSkillConfigPath(await realpathOrSelf(this.hostFs, path));
   }
+}
+
+function projectDirs(project: ScannedProject): readonly string[] {
+  return [project.root, ...project.additionalDirs];
 }
 
 function includes<T>(wanted: readonly T[] | undefined, value: T): boolean {

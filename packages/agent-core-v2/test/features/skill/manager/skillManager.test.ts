@@ -191,6 +191,22 @@ describe('SkillManager.list', () => {
     ]);
   });
 
+  it('resolves relative extra skill dirs against every project for the global view, whatever the filters', async () => {
+    const project = await makeProject('p_1', 'repo');
+    await makeProject('p_2', 'other');
+    await writeSkill(join(project.root, 'team-skills'), 'team');
+    await seedConfig('extra_skill_dirs = ["team-skills"]\n');
+    const manager = createManager();
+    const globalCustom = (entries: readonly { name: string; source: string; scope: string; path?: string }[]) =>
+      entries
+        .filter((entry) => entry.source === 'custom' && entry.scope === 'global')
+        .map((entry) => [entry.name, entry.path?.endsWith('/repo/team-skills/team/SKILL.md')]);
+
+    expect(globalCustom(await manager.list())).toEqual([['team', true]]);
+    expect(globalCustom(await manager.list({ sources: ['custom'], scopes: ['global'] }))).toEqual([['team', true]]);
+    expect(globalCustom(await manager.list({ projectId: 'p_2' }))).toEqual([['team', true]]);
+  });
+
   it('rejects an unknown project id', async () => {
     await expect(createManager().list({ projectId: 'missing' })).rejects.toMatchObject({
       code: ErrorCodes.WORKSPACE_NOT_FOUND,
