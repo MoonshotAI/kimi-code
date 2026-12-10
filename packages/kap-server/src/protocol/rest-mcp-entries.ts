@@ -60,7 +60,7 @@ export const parseMcpEntriesRequestSchema = z.object({
 
 export const mcpParseErrorSchema = z.object({
   server: z.string().optional(),
-  code: z.enum(['invalid-json', 'empty', 'missing-name', 'missing-field', 'unknown-type', 'invalid-value']),
+  code: z.enum(['invalid-json', 'empty', 'missing-name', 'missing-field', 'unknown-type', 'unsupported-type', 'invalid-value']),
   field: z.string().optional(),
   message: z.string(),
 });

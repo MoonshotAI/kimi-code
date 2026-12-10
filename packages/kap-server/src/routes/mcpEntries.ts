@@ -131,7 +131,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       success: { data: parseMcpEntriesResponseSchema },
       errors: { [ErrorCode.VALIDATION_FAILED]: { detailsSchema: validationDetailsSchema } },
       description:
-        'Validate pasted MCP JSON (`{"mcpServers":{…}}`, `{"<name>":{…}}`, or a single `"<name>": {…}` fragment) without saving. Problems come back in `errors` with a stable `code` and optional `field`.',
+        'Validate pasted MCP JSON (`{"mcpServers":{…}}`, `{"<name>":{…}}`, or a single `"<name>": {…}` fragment) without saving. Problems come back in `errors` with a stable `code` and optional `field`. A Claude Code style `type` is accepted only when it matches the transport inferred from `url` (`http`, `streamable-http`) or `command` (`stdio`); `"type": "sse"` is rejected with `unsupported-type` (set `"transport": "sse"` for a legacy SSE server).',
       tags: ['mcp'],
       operationId: 'parseMcpEntries',
     },

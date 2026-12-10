@@ -2082,7 +2082,7 @@ POST /api/v1/mcp/entries:parse request: object
 POST /api/v1/mcp/entries:parse response 200: oneOf
 POST /api/v1/mcp/entries:parse response 200<code=0>.code: enum 0
 POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors: array
-POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].code: enum "empty"|"invalid-json"|"invalid-value"|"missing-field"|"missing-name"|"unknown-type"
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].code: enum "empty"|"invalid-json"|"invalid-value"|"missing-field"|"missing-name"|"unknown-type"|"unsupported-type"
 POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].field: string optional
 POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].message: string
 POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].server: string optional

@@ -86,7 +86,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     const created = await postJson<unknown>('/api/v1/mcp/entries:save', {
       target: { scope: 'global' },
       mode: 'create',
-      servers: [{ name: 'shared-global', entry: { type: 'sse', url: 'https://example.com/sse?api_key=secret-value' } }],
+      servers: [{ name: 'shared-global', entry: { transport: 'sse', url: 'https://example.com/sse?api_key=secret-value' } }],
     });
     expect(created.code).toBe(0);
 
@@ -135,12 +135,12 @@ describe('server-v2 /api/v1/mcp/entries', () => {
 
   it('parses pasted JSON into servers and coded errors', async () => {
     const parsed = await postJson<unknown>('/api/v1/mcp/entries:parse', {
-      text: '{ "mcpServers": { "ok": { "command": "npx" }, "bad": { "type": "sse" } } }',
+      text: '{ "mcpServers": { "ok": { "command": "npx" }, "legacy": { "type": "sse", "url": "https://example.com/sse" } } }',
     });
     expect(parsed.code).toBe(0);
     expect(parseMcpEntriesResponseSchema.parse(parsed.data)).toEqual({
       servers: [{ name: 'ok', transport: 'stdio', entry: { command: 'npx' } }],
-      errors: [expect.objectContaining({ server: 'bad', code: 'missing-field', field: 'url' })],
+      errors: [expect.objectContaining({ server: 'legacy', code: 'unsupported-type', field: 'type' })],
     });
   });
 
