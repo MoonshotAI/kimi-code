@@ -6,7 +6,7 @@ import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
 import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
-import { bootActivePrPreview } from '../release/pr-preview-boot';
+import { bootActivePrPreview, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
@@ -46,6 +46,7 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     initMainLogging();
     logRuntimeEnvironmentBootIssue(log);
     logLaunchBanner();
+    logPrPreviewBootOutcome(log);
     startCrashReporter();
     if (isCanaryVersion(app.getVersion())) {
       try {

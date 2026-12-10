@@ -14,6 +14,7 @@ const { appMock, ipcMainMock, menuMock } = vi.hoisted(() => ({
     whenReady: vi.fn(() => Promise.resolve()),
     relaunch: vi.fn(),
     exit: vi.fn(),
+    requestSingleInstanceLock: vi.fn(() => true),
     dock: { setMenu: vi.fn() },
   },
   ipcMainMock: { on: vi.fn() },
@@ -56,7 +57,7 @@ import {
   readPersistedPrPreviewState,
   writePersistedPrPreviewState,
 } from '../../../src/main/release/pr-preview-state';
-import { bootActivePrPreview } from '../../../src/main/release/pr-preview-boot';
+import { bootActivePrPreview, logPrPreviewBootOutcome } from '../../../src/main/release/pr-preview-boot';
 import { exitPrPreview, getPrPreviewState, startPrPreview } from '../../../src/main/release/pr-preview';
 
 const SHA_A = '90c8b741228f670ec739a902b9c2f4d7c094391c';
@@ -336,9 +337,65 @@ describe('bootActivePrPreview', () => {
     expect(getPrPreviewRuntimeContext()?.active.pr).toBe(5970);
     expect(resolvePrPreviewRendererDistRoot()).toBe(join(bundleDir, 'desktop-dist'));
     expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(1);
+
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith('[pr-preview] running PR #5970 (90c8b74) on host 1.6.0-canary.42');
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves the boot counter and the active preview alone when another instance holds the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    const active = seedActiveState(tempRoot, 1);
+    const loadSpy = vi.fn();
+    const deps = {
+      userDataDir: tempRoot,
+      argv: ['electron'],
+      env: {},
+      hostVersion: '1.6.0-canary.42',
+      isPackaged: true,
+      hostCompat: BASE_COMPAT,
+      installHooks: () => undefined,
+      loadBundleMain: loadSpy,
+    };
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => false })).toBe(false);
+    }
+    expect(loadSpy).not.toHaveBeenCalled();
+    expect(readPersistedPrPreviewState(tempRoot)).toMatchObject({ active, bootFailures: 1, lastRollback: null });
+    const logger = { info: vi.fn(), warn: vi.fn() };
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).not.toHaveBeenCalled();
+    expect(logger.warn).not.toHaveBeenCalled();
+
+    expect(bootActivePrPreview({ ...deps, acquireSingleInstanceLock: () => true })).toBe(true);
+    expect(loadSpy).toHaveBeenCalledOnce();
+    expect(readPersistedPrPreviewState(tempRoot).bootFailures).toBe(2);
+  });
+
+  it('boots a screenshot-diagnostics launch without taking the single-instance lock', () => {
+    writeBundleOnDisk(tempRoot);
+    seedActiveState(tempRoot);
+    const acquireLock = vi.fn(() => false);
+    expect(
+      bootActivePrPreview({
+        userDataDir: tempRoot,
+        argv: ['electron', '--screenshot-diagnostics'],
+        env: {},
+        hostVersion: '1.6.0-canary.42',
+        isPackaged: true,
+        hostCompat: BASE_COMPAT,
+        installHooks: () => undefined,
+        loadBundleMain: () => undefined,
+        acquireSingleInstanceLock: acquireLock,
+      }),
+    ).toBe(true);
+    expect(acquireLock).not.toHaveBeenCalled();
   });
 
   it('rolls back on crash-loop threshold, synchronous boot-error, and --no-pr-preview', () => {
+    const logger = { info: vi.fn(), warn: vi.fn() };
     writeBundleOnDisk(tempRoot);
     seedActiveState(tempRoot, 2, 'ReferenceError: boom');
     const loadSpy = vi.fn();
@@ -356,6 +413,10 @@ describe('bootActivePrPreview', () => {
     ).toBe(false);
     expect(loadSpy).not.toHaveBeenCalled();
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'crash-loop', detail: 'ReferenceError: boom' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=crash-loop boot_failures=2 detail="ReferenceError: boom"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -373,6 +434,10 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback).toMatchObject({ reason: 'boot-error', detail: 'SyntaxError in bundle' });
+    logPrPreviewBootOutcome(logger);
+    expect(logger.warn).toHaveBeenLastCalledWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=boot-error boot_failures=1 detail="SyntaxError in bundle"',
+    );
 
     seedActiveState(tempRoot);
     expect(
@@ -386,6 +451,11 @@ describe('bootActivePrPreview', () => {
       }),
     ).toBe(false);
     expect(readPersistedPrPreviewState(tempRoot).lastRollback?.reason).toBe('disabled-by-flag');
+    logPrPreviewBootOutcome(logger);
+    expect(logger.info).toHaveBeenCalledExactlyOnceWith(
+      '[pr-preview] rolled back PR #5970 (90c8b74) to the host build reason=disabled-by-flag boot_failures=0',
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 });
 
