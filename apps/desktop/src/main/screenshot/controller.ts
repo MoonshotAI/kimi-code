@@ -12,6 +12,7 @@ import { fakeCandidatesByDisplay, listScreenshotWindows, type ScreenshotWindowCa
 import { focusedWindowWebContents, getMainWindow } from '../window/window-registry';
 import { showMainWindow } from '../window/main-window';
 import { log } from '../diagnostics/log';
+import { relaunchDesktop } from '../app/relaunch';
 import { captureNativeScreenshotFrames, configureScreenshotOverlay } from './screenshot-native';
 import { findSingleDisplaySourceFallback } from './screenshot-source';
 
@@ -837,7 +838,7 @@ export function initScreenshot(): void {
       shell.showItemInFolder(dirname(dirname(dirname(app.getPath('exe')))));
     } else if (action === 'restart' && process.platform === 'darwin' && guide.kind !== 'restricted' && !guide.canRequest) {
       settle(session, { status: 'cancelled' });
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
     }
   });

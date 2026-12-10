@@ -32,6 +32,7 @@ import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
+import { relaunchDesktop } from './relaunch';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
@@ -124,7 +125,7 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
       return;
     case 'restart-app':
       markQuitting();
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
       return;
   }

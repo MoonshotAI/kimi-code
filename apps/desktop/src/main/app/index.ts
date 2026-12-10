@@ -10,6 +10,7 @@ import { bootActivePrPreview } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
 import {
   applyRuntimeEnvironmentOverrides,
+  captureOriginalRuntimeEnvironment,
   logRuntimeEnvironmentBootIssue,
 } from './runtime-environment';
 
@@ -39,6 +40,7 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
     .catch(() => app.exit(1));
 } else {
+  captureOriginalRuntimeEnvironment();
   if (!bootActivePrPreview()) {
     applyRuntimeEnvironmentOverrides();
     initMainLogging();
