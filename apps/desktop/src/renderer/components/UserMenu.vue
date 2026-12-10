@@ -60,6 +60,11 @@ const agentRunsDisplayName = computed(
 const agentRunsTenantName = computed(() => agentRunsUserInfo.value?.tenantName?.trim() ?? '');
 
 const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
+const menuAccount = computed(() => {
+  if (signedIn.value) return 'kimi';
+  if (agentRunsSsoEnabled.value && agentRunsSignedIn.value) return 'agentruns';
+  return null;
+});
 const rcMode = isRcLocation(window.location);
 const userInfo = client.managedUserInfo;
 const membership = client.managedMembership;
@@ -504,13 +509,25 @@ function onOpenFeedback(): void {
 }
 
 async function onLogout(): Promise<void> {
+  const account = menuAccount.value;
+  if (!account) return;
+  const logout = account === 'kimi' ? () => client.logout() : () => agentRunsSso.logout();
   closeMenu();
-  await confirm({
-    title: t('sidebar.logoutConfirmTitle'),
-    message: t('sidebar.logoutConfirmMessage'),
-    variant: 'danger',
-    action: () => client.logout(),
-  });
+  try {
+    await confirm({
+      title: t('sidebar.logoutConfirmTitle'),
+      message: t('sidebar.logoutConfirmMessage'),
+      variant: 'danger',
+      action: logout,
+    });
+  } catch (error) {
+    toast({
+      variant: 'danger',
+      position: 'bottom-right',
+      title: t('account.signOutFailed'),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 </script>
 
@@ -523,12 +540,12 @@ async function onLogout(): Promise<void> {
     :aria-expanded="menuOpen"
     @click.stop="toggleMenu"
   >
-    <template v-if="signedIn">
+    <template v-if="menuAccount === 'kimi'">
       <Avatar :src="userInfo?.avatar" size="sm" shape="circle" aria-hidden="true" />
       <span class="user-menu-name">{{ nickname }}</span>
       <Badge v-if="accountLevel" variant="neutral" size="sm">{{ accountLevel }}</Badge>
     </template>
-    <template v-else-if="agentRunsSsoEnabled && agentRunsSignedIn">
+    <template v-else-if="menuAccount === 'agentruns'">
       <Avatar size="sm" shape="circle" aria-hidden="true" />
       <span class="user-menu-name">{{ agentRunsDisplayName }}</span>
       <Badge v-if="agentRunsTenantName" variant="neutral" size="sm">{{ agentRunsTenantName }}</Badge>
@@ -618,7 +635,7 @@ async function onLogout(): Promise<void> {
           <MenuItem separator />
         </template>
 
-        <template v-if="agentRunsSsoEnabled && agentRunsSignedIn">
+        <template v-if="menuAccount === 'agentruns'">
           <div class="user-menu-section-title">{{ t('sidebar.agentRunsAccount') }}</div>
           <div class="user-menu-ws-inline-state">
             <span>{{ agentRunsDisplayName }}</span>
@@ -668,14 +685,14 @@ async function onLogout(): Promise<void> {
           <FeedbackIcon aria-hidden="true" />
           <span class="user-menu-item-label">{{ t('feedback.menuLabel') }}</span>
         </MenuItem>
-        <template v-if="signedIn && !rcMode">
+        <template v-if="menuAccount && !rcMode">
           <MenuItem separator />
-          <MenuItem :disabled="isSwitchingWorkspace" @click="void onLogout()" @mouseenter="scheduleSubmenuClose">
+          <MenuItem :disabled="menuAccount === 'kimi' && isSwitchingWorkspace" @click="void onLogout()" @mouseenter="scheduleSubmenuClose">
             <Icon name="log-out" size="sm" />
             {{ t('sidebar.signOut') }}
           </MenuItem>
         </template>
-        <template v-else-if="!signedIn">
+        <template v-else-if="!menuAccount">
           <MenuItem separator />
           <MenuItem class="user-menu-login" @click="onLogin" @mouseenter="scheduleSubmenuClose">
             <Icon name="log-in" size="sm" />

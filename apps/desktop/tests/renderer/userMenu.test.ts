@@ -3,9 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
 import { agentRunsSsoStore, configStore } from '@moonshot-ai/app-client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE, type AgentRunsUserInfo } from '@moonshot-ai/app-core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 
 const mockManagedProviderStatus = ref<string | null>('authenticated');
@@ -34,8 +37,10 @@ const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: [] });
 const mockSetColorScheme = vi.fn();
 const mockNotify = vi.fn();
 const mockLogout = vi.fn().mockResolvedValue(undefined);
+const mockAgentRunsLogout = vi.fn().mockResolvedValue({ loggedOut: true });
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@moonshot-ai/app-client/client')>(),
   toast: (...args: unknown[]) => mockToast(...args),
   useKimiWebClient: () => ({
     managedProviderStatus: mockManagedProviderStatus,
@@ -59,14 +64,6 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn() }),
-  };
-});
-
 vi.mock('@moonshot-ai/app-client/contracts', () => ({
   track: vi.fn(),
 }));
@@ -86,6 +83,19 @@ const baseUserInfo: ManagedUserInfo = {
   domain: 1,
   domainName: 'DOMAIN_EXAMPLE',
   avatar: 'https://example.com/avatar.png',
+};
+
+const agentRunsUserInfo: AgentRunsUserInfo = {
+  sub: 'sso-example',
+  preferredUsername: 'example-user',
+  username: 'example-user',
+  name: 'SSO Example',
+  displayName: 'SSO Example',
+  tenantId: 'example-tenant',
+  tenantCode: 'example',
+  tenantName: 'Example Team',
+  isPlatformAdmin: false,
+  roles: ['member'],
 };
 
 const personalWorkspace: ManagedWorkspace = {
@@ -137,6 +147,13 @@ async function openMenu(el: HTMLElement): Promise<HTMLElement> {
   return menu;
 }
 
+function menuItem(menu: HTMLElement, label: string): HTMLElement {
+  const item = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((entry) => entry.textContent?.trim() === label);
+  if (!item) throw new Error(`Expected a ${label} menu item`);
+  return item;
+}
+
 beforeEach(() => {
   configStore().experimentalFlags = {};
   agentRunsSsoStore().reset();
@@ -163,6 +180,12 @@ beforeEach(() => {
   mockReloadManagedWorkspaces.mockClear();
   mockSwitchManagedWorkspace.mockReset();
   mockGetUsage.mockClear();
+  mockLogout.mockReset().mockImplementation(async () => {
+    mockManagedProviderStatus.value = null;
+    mockManagedUserInfo.value = null;
+  });
+  mockAgentRunsLogout.mockReset().mockResolvedValue({ loggedOut: true });
+  initClientApi(createFakeKimiWebApi({ logoutAgentRunsSso: mockAgentRunsLogout }));
 });
 
 describe('UserMenu AgentRuns SSO experiment', () => {
@@ -193,25 +216,165 @@ describe('UserMenu AgentRuns SSO experiment', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('keeps the AgentRuns account visible without dedicated sign-in or sign-out actions', async () => {
+  it.each([
+    { state: 'Kimi only', kimi: true, sso: false, displayName: 'Alice' },
+    { state: 'AgentRuns only', kimi: false, sso: true, displayName: 'SSO Example' },
+    { state: 'both accounts', kimi: true, sso: true, displayName: 'Alice' },
+  ])('shows and signs out the current account when signed in with $state', async ({ kimi, sso: ssoSignedIn, displayName }) => {
     configStore().experimentalFlags = { agentruns_sso: true };
-    mockManagedProviderStatus.value = null;
+    mockManagedProviderStatus.value = kimi ? 'authenticated' : null;
     const sso = agentRunsSsoStore();
-    sso.signedIn = true;
+    sso.signedIn = ssoSignedIn;
+    sso.userInfo = ssoSignedIn ? agentRunsUserInfo : null;
     vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
-    const { el } = mountUserMenu('en');
+    const onLogin = vi.fn();
+    const { el } = mountUserMenu('en', { onLogin });
     const menu = await openMenu(el);
 
     expect(menu.textContent).not.toContain('Sign in with AgentRuns');
     expect(menu.textContent).not.toContain('Sign out of AgentRuns');
-    expect(menu.textContent).toContain('AgentRuns account');
-    expect(menu.querySelector('.user-menu-login')?.textContent).toContain('Sign in');
-    expect(el.querySelector('.user-menu-trigger')?.textContent).toContain('AgentRuns account');
-    expect(sso.signedIn).toBe(true);
+    expect(menu.textContent?.includes('AgentRuns account')).toBe(!kimi && ssoSignedIn);
+    expect(menu.textContent?.includes('SSO Example')).toBe(!kimi && ssoSignedIn);
+    expect(menu.textContent?.includes('Example Team')).toBe(!kimi && ssoSignedIn);
+    expect(el.querySelector('.user-menu-name')?.textContent).toBe(displayName);
+    expect(menu.querySelector('.user-menu-login')).toBeNull();
+    menuItem(menu, 'Sign out').click();
+    await nextTick();
+    const dialog = useConfirmDialog();
+    expect(dialog.current.value).toMatchObject({
+      title: 'Sign out', message: 'Are you sure you want to sign out?', variant: 'danger',
+    });
+    expect(mockLogout).not.toHaveBeenCalled();
+    expect(mockAgentRunsLogout).not.toHaveBeenCalled();
+
+    await dialog.runAction();
+    await nextTick();
+
+    expect(dialog.current.value).toBeNull();
+    expect(mockLogout).toHaveBeenCalledTimes(kimi ? 1 : 0);
+    expect(mockAgentRunsLogout).toHaveBeenCalledTimes(kimi ? 0 : 1);
+    expect(mockManagedProviderStatus.value).toBeNull();
+    expect(sso.signedIn).toBe(kimi && ssoSignedIn);
+    expect(sso.userInfo).toEqual(kimi && ssoSignedIn ? agentRunsUserInfo : null);
+    expect(onLogin).not.toHaveBeenCalled();
+  });
+
+  it('offers sign-in when neither account is signed in', async () => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = null;
+    vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const onLogin = vi.fn();
+    const { el } = mountUserMenu('en', { onLogin });
+    const menu = await openMenu(el);
+
+    expect(el.querySelector('.user-menu-name')?.textContent).toBe('Not signed in');
+    expect(menu.textContent).not.toContain('AgentRuns account');
+    expect(menu.textContent).not.toContain('Sign out');
+    menuItem(menu, 'Sign in').click();
+    expect(onLogin).toHaveBeenCalledTimes(1);
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(mockLogout).not.toHaveBeenCalled();
+    expect(mockAgentRunsLogout).not.toHaveBeenCalled();
+  });
+
+  it.each(['Kimi', 'AgentRuns'])('keeps the %s account signed in when confirmation is cancelled', async (provider) => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = provider === 'Kimi' ? 'authenticated' : null;
+    const sso = agentRunsSsoStore();
+    sso.signedIn = provider === 'AgentRuns';
+    sso.userInfo = sso.signedIn ? agentRunsUserInfo : null;
+    vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    menuItem(await openMenu(el), 'Sign out').click();
+    expect(useConfirmDialog().current.value).not.toBeNull();
+
+    useConfirmDialog().settle(false);
+    await nextTick();
+
+    expect(mockLogout).not.toHaveBeenCalled();
+    expect(mockAgentRunsLogout).not.toHaveBeenCalled();
+    expect(mockManagedProviderStatus.value).toBe(provider === 'Kimi' ? 'authenticated' : null);
+    expect(sso.signedIn).toBe(provider === 'AgentRuns');
+    expect(sso.userInfo).toEqual(provider === 'AgentRuns' ? agentRunsUserInfo : null);
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it.each(['Kimi', 'AgentRuns'])('retains the %s account and reports a failed confirmed sign-out', async (provider) => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = provider === 'Kimi' ? 'authenticated' : null;
+    const sso = agentRunsSsoStore();
+    sso.signedIn = provider === 'AgentRuns';
+    sso.userInfo = sso.signedIn ? agentRunsUserInfo : null;
+    vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
+    const logout = provider === 'Kimi' ? mockLogout : mockAgentRunsLogout;
+    logout.mockRejectedValueOnce(new Error('Account service unavailable'));
+    const { el } = mountUserMenu('en');
+    menuItem(await openMenu(el), 'Sign out').click();
+    expect(useConfirmDialog().current.value).not.toBeNull();
+
+    await useConfirmDialog().runAction();
+    await nextTick();
+
+    expect(useConfirmDialog().current.value).toBeNull();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(provider === 'Kimi' ? mockAgentRunsLogout : mockLogout).not.toHaveBeenCalled();
+    expect(mockManagedProviderStatus.value).toBe(provider === 'Kimi' ? 'authenticated' : null);
+    expect(sso.signedIn).toBe(provider === 'AgentRuns');
+    expect(sso.userInfo).toEqual(provider === 'AgentRuns' ? agentRunsUserInfo : null);
+    expect(mockToast).toHaveBeenCalledExactlyOnceWith({
+      variant: 'danger',
+      position: 'bottom-right',
+      title: 'Log out failed. Check your connection and try again',
+      message: 'Account service unavailable',
+    });
+  });
+
+  it('keeps the selected AgentRuns sign-out target when Kimi signs in during confirmation', async () => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = null;
+    const sso = agentRunsSsoStore();
+    sso.signedIn = true;
+    sso.userInfo = agentRunsUserInfo;
+    vi.spyOn(sso, 'refreshStatus').mockResolvedValue(undefined);
+    const { el } = mountUserMenu('en');
+    menuItem(await openMenu(el), 'Sign out').click();
+    expect(useConfirmDialog().current.value).not.toBeNull();
+    mockManagedProviderStatus.value = 'authenticated';
+    await nextTick();
+
+    await useConfirmDialog().runAction();
+    await nextTick();
+
+    expect(mockLogout).not.toHaveBeenCalled();
+    expect(mockAgentRunsLogout).toHaveBeenCalledTimes(1);
+    expect(mockManagedProviderStatus.value).toBe('authenticated');
+    expect(sso.signedIn).toBe(false);
+    expect(sso.userInfo).toBeNull();
+  });
+
+  it('keeps sign-out hidden for an AgentRuns account in Remote Control mode', async () => {
+    configStore().experimentalFlags = { agentruns_sso: true };
+    mockManagedProviderStatus.value = null;
+    agentRunsSsoStore().signedIn = true;
+    vi.spyOn(agentRunsSsoStore(), 'refreshStatus').mockResolvedValue(undefined);
+    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    window.history.replaceState({}, '', '/devices/device-example/?rc=1');
+    try {
+      const { el } = mountUserMenu('en');
+      const menu = await openMenu(el);
+
+      expect(el.querySelector('.user-menu-name')?.textContent).toBe('AgentRuns account');
+      expect(menu.textContent).not.toContain('Sign out');
+      expect(menu.querySelector('.user-menu-login')).toBeNull();
+    } finally {
+      window.history.replaceState({}, '', previousUrl);
+    }
   });
 });
 
 afterEach(() => {
+  useConfirmDialog().settle(false);
+  resetClientApi();
   app?.unmount();
   host?.remove();
   app = undefined;
