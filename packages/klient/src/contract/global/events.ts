@@ -8,6 +8,7 @@ import type { IProviderDiscoveryService } from '@moonshot-ai/agent-core-v2/featu
 
 import { stringDeltaSchema } from '../helpers.js';
 import { configDiagnosticSchema } from './config.js';
+import { refreshProviderModelsResponseSchema } from './providerDiscovery.js';
 import type { EventRegistration } from '../types.js';
 
 export interface SessionArchivedPayload {
@@ -72,25 +73,7 @@ const sessionMetaUpdatedSchema = z.object({
   }),
 }) satisfies z.ZodType<SessionMetaUpdatedPayload>;
 
-export const catalogChangedSchema = z.object({
-  changed: z.array(
-    z.object({
-      provider_id: z.string(),
-      provider_name: z.string(),
-      added: z.number(),
-      removed: z.number(),
-    }),
-  ),
-  unchanged: z.array(z.string()),
-  failed: z.array(z.object({ provider: z.string(), reason: z.string() })),
-  retired_default: z
-    .object({
-      from: z.string(),
-      to: z.string(),
-      from_display_name: z.string(),
-    })
-    .optional(),
-});
+export const catalogChangedSchema = refreshProviderModelsResponseSchema;
 
 export const globalEvents = {
   'config.changed': {

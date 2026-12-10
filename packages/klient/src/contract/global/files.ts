@@ -1,16 +1,21 @@
+import type { FileMeta as KapFileMeta } from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import { noResult } from '../helpers.js';
 import type { ServiceContract } from '../types.js';
 
-export const fileMetaSchema = z.object({
+const fileDescriptorFields = {
   id: z.string().min(1),
   name: z.string().min(1),
   media_type: z.string().min(1),
   size: z.number().int().nonnegative(),
+} as const;
+
+export const fileMetaSchema = z.object({
+  ...fileDescriptorFields,
   created_at: z.string(),
   expires_at: z.string().optional(),
-});
+}) satisfies z.ZodType<KapFileMeta>;
 
 export const fileSaveOptionsSchema = z.object({
   name: z.string().optional(),

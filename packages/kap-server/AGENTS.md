@@ -10,6 +10,11 @@
   - 需要调用方主动启用的新行为，通过可选参数或新的 `:action` 后缀提供。如果 agent 或客户端需要在运行时探测新的对外能力，就在 `GET /api/v1/meta` 的 `data.capabilities` 里声明。
 - **第一方宿主管理接口可以随产品演进。** `/config`、`/providers`、`/models`、`/oauth/*`、`/mcp/*`、`/plugins/*`、`/capabilities/*`、`/hosts*`、`/remote-control*`、`/workspaces*`、`/skills`、`/skills:*`、`/fs:*` 供第一方桌面端和 Web 端使用。修改时同步更新本仓桌面端与 Web 端受影响的调用方（协议适配在 `packages/app-core/src/api/daemon`），并用 `pnpm qa:refresh schema` 刷新 `packages/kap-server/schema/` 下的契约文档，不要为外部调用方加兼容层。
 
+## 协议 DTO 单一事实源
+
+- KAP REST / WebSocket 的 DTO zod schema 统一放在 `src/protocol/`（纯契约目录，只允许导入 `zod`、`@moonshot-ai/kimi-code-product/ui-preferences` 与目录内相对路径；服务端适配器不放这里），经 `src/contract.ts`（`@moonshot-ai/kap-server/contract`）统一导出。引擎服务只持有纯 TS 类型，由 `test/contract-parity.ts` 在 `tsc` 时与 schema 做双向赋值对齐。
+- `app-core`、`klient`、`node-sdk` 只能通过 `import type` 消费 `@moonshot-ai/kap-server/contract`（`devDependencies`），不得引入运行时依赖；由 `scripts/checks/contract-boundaries.mjs` 检查。
+
 ## 协议字段与内置文档
 
 - **公开协议的字段名使用 `snake_case`。** 这条约定适用于请求体、查询字符串、响应的 `data` 载荷和 WebSocket 帧。文档明确标注为透传的载荷除外。
