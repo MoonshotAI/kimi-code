@@ -7,7 +7,7 @@
     "apps/desktop/tests/main/browser/browser-data.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-page.test.ts": 3,
     "apps/desktop/tests/main/browser/browser-receipts.test.ts": 4,
-    "apps/desktop/tests/main/browser/browser-view.test.ts": 23,
+    "apps/desktop/tests/main/browser/browser-view.test.ts": 16,
     "apps/desktop/tests/main/fixtures/screenshot-pin-window.cjs": 7,
     "apps/desktop/tests/main/ipc/register.test.ts": 6,
     "apps/desktop/tests/main/release/updater.test.ts": 1,
