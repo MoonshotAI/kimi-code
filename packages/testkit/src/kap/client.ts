@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { TestkitError, WaitTimeoutError } from '#/errors';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { sleep } from '#/fixtures/wait';
@@ -108,7 +110,9 @@ export class KapClient {
   }
 
   prompt(sessionId: string, input: string | readonly KapContentPart[], options: PromptOptions = {}): Promise<KapPromptItem> {
-    return this.rest.post<KapPromptItem>(`${sessionPath(sessionId)}/prompts`, promptBody(input, options));
+    const promptId = options.promptId ?? `prompt_${randomUUID()}`;
+    const { prompt_id: _promptId, ...body } = promptBody(input, { ...options, promptId });
+    return this.rest.put<KapPromptItem>(`${sessionPath(sessionId)}/prompts/${encodeURIComponent(promptId)}`, body);
   }
 
   steer(sessionId: string, input: string | readonly KapContentPart[], options: PromptOptions = {}): Promise<KapPromptItem> {
@@ -149,7 +153,7 @@ export class KapClient {
     return session;
   }
 
-  compact(sessionId: string, instruction?: string): Promise<Record<string, never>> {
+  compact(sessionId: string, instruction?: string): Promise<{ readonly accepted_as: 'compact' | 'queue'; readonly prompt_id: string }> {
     return this.rest.post(`${sessionPath(sessionId)}:compact`, { instruction });
   }
 

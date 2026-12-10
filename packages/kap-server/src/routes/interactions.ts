@@ -13,7 +13,7 @@ import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   interactionRespondParamsSchema,
@@ -28,24 +28,7 @@ import { listPendingInteractions } from '../services/conversation/interactionWir
 import { type QuestionItem } from '../protocol/question';
 import { toWireQuestion } from '../services/conversation/questionWire';
 
-interface InteractionRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type InteractionRouteHost = GetRouteHost & PostRouteHost;
 
 const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }));
 

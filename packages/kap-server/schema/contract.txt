@@ -2872,6 +2872,26 @@ POST /api/v1/sessions response 200<code=40920>.msg: string
 POST /api/v1/sessions response 200<code=40920>.request_id: string
 POST /api/v1/sessions response 200<code=40920>: object closed
 POST /api/v1/sessions response 200<code=40938>: shape 3a0bc7bd
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} param path:agent_id: string minLength=1
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} param path:tail: string minLength=1
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} request.before_prompt_id: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} request: object default={}
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200: oneOf
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.data.aborted: boolean optional
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.data: object closed
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.details: any optional
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.msg: string
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>.request_id: string
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=0>: object closed
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40001>: shape a642160a
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40401>: shape 2bda561c
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40402>: shape 4d08220b
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40930>: shape 9d70335c
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40931>: shape 212b52bd
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail} response 200<code=40932>: shape e9b3b59d
+POST /api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail}: operation
 POST /api/v1/sessions/{session_id}/agents/{agent_id}:close param path:agent_id: string minLength=1
 POST /api/v1/sessions/{session_id}/agents/{agent_id}:close param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}/agents/{agent_id}:close response 200: oneOf
@@ -2979,6 +2999,9 @@ POST /api/v1/sessions/{session_id}/profile response 200<code=0>.code: enum 0
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.compacting: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.missing_model: string optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.model: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction.instruction: string optional
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction.prompt_id: string minLength=1
+POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.pending_compaction: object closed optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.permission_mode: enum "auto"|"manual"|"yolo" optional
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.plan_mode: boolean
 POST /api/v1/sessions/{session_id}/profile response 200<code=0>.data.agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
@@ -3057,20 +3080,9 @@ POST /api/v1/sessions/{session_id}/prompts request.content[]<image>: shape 7f82b
 POST /api/v1/sessions/{session_id}/prompts request.content[]<text>.text: string
 POST /api/v1/sessions/{session_id}/prompts request.content[]<text>.type: enum "text"
 POST /api/v1/sessions/{session_id}/prompts request.content[]<text>: object
-POST /api/v1/sessions/{session_id}/prompts request.content[]<thinking>.signature: string optional
-POST /api/v1/sessions/{session_id}/prompts request.content[]<thinking>.thinking: string
-POST /api/v1/sessions/{session_id}/prompts request.content[]<thinking>.type: enum "thinking"
-POST /api/v1/sessions/{session_id}/prompts request.content[]<thinking>: object
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>.is_error: boolean optional
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>.output: any
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>.tool_call_id: string minLength=1
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>.type: enum "tool_result"
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>: object
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>.input: any
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>.tool_call_id: string minLength=1
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>.tool_name: string minLength=1
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>.type: enum "tool_use"
-POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>: object
+POST /api/v1/sessions/{session_id}/prompts request.content[]<thinking>: shape f4c8ee1b
+POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_result>: shape 5d55ce77
+POST /api/v1/sessions/{session_id}/prompts request.content[]<tool_use>: shape fa525054
 POST /api/v1/sessions/{session_id}/prompts request.content[]<video>: shape 23333c2a
 POST /api/v1/sessions/{session_id}/prompts request.disabled_tools: array optional
 POST /api/v1/sessions/{session_id}/prompts request.disabled_tools[]: string
@@ -3120,12 +3132,7 @@ POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=0>.request_i
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40401>: shape 2bda561c
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>.code: enum 40402
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>.data: enum null nullable
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>.details: any optional
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>.msg: string
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>.request_id: string
-POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>: object closed
+POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40402>: shape 4d08220b
 POST /api/v1/sessions/{session_id}/prompts/{tail} response 200<code=40930>: shape 9d70335c
 POST /api/v1/sessions/{session_id}/prompts/{tail}: operation
 POST /api/v1/sessions/{session_id}/prompts: operation
@@ -3145,12 +3152,7 @@ POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=0>.request_id
 POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=0>: object closed
 POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40001>: shape a642160a
 POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40401>: shape 2bda561c
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>.code: enum 40402
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>.data: enum null nullable
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>.details: any optional
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>.msg: string
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>.request_id: string
-POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>: object closed
+POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40402>: shape 4d08220b
 POST /api/v1/sessions/{session_id}/prompts:steer response 200<code=40930>: shape 9d70335c
 POST /api/v1/sessions/{session_id}/prompts:steer: operation
 POST /api/v1/sessions/{session_id}/rating param path:session_id: string minLength=1
@@ -3229,20 +3231,9 @@ POST /api/v1/sessions/{session_id}/steer request.content[]<image>: shape 7f82b9f
 POST /api/v1/sessions/{session_id}/steer request.content[]<text>.text: string
 POST /api/v1/sessions/{session_id}/steer request.content[]<text>.type: enum "text"
 POST /api/v1/sessions/{session_id}/steer request.content[]<text>: object
-POST /api/v1/sessions/{session_id}/steer request.content[]<thinking>.signature: string optional
-POST /api/v1/sessions/{session_id}/steer request.content[]<thinking>.thinking: string
-POST /api/v1/sessions/{session_id}/steer request.content[]<thinking>.type: enum "thinking"
-POST /api/v1/sessions/{session_id}/steer request.content[]<thinking>: object
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>.is_error: boolean optional
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>.output: any
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>.tool_call_id: string minLength=1
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>.type: enum "tool_result"
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>: object
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>.input: any
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>.tool_call_id: string minLength=1
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>.tool_name: string minLength=1
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>.type: enum "tool_use"
-POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>: object
+POST /api/v1/sessions/{session_id}/steer request.content[]<thinking>: shape f4c8ee1b
+POST /api/v1/sessions/{session_id}/steer request.content[]<tool_result>: shape 5d55ce77
+POST /api/v1/sessions/{session_id}/steer request.content[]<tool_use>: shape fa525054
 POST /api/v1/sessions/{session_id}/steer request.content[]<video>: shape 23333c2a
 POST /api/v1/sessions/{session_id}/steer request.disabled_tools: array optional
 POST /api/v1/sessions/{session_id}/steer request.disabled_tools[]: string
@@ -3666,9 +3657,12 @@ POST /api/v1/sessions/{session_id}:cancel response 200<code=40943>: shape 43377f
 POST /api/v1/sessions/{session_id}:cancel: operation
 POST /api/v1/sessions/{session_id}:compact param path:session_id: string minLength=1
 POST /api/v1/sessions/{session_id}:compact request.instruction: string optional
+POST /api/v1/sessions/{session_id}:compact request.prompt_id: string minLength=1 maxLength=128 pattern="^[A-Za-z0-9_-]+$" optional
 POST /api/v1/sessions/{session_id}:compact request: object optional
 POST /api/v1/sessions/{session_id}:compact response 200: oneOf
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.code: enum 0
+POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data.accepted_as: enum "compact"|"queue"
+POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data.prompt_id: string minLength=1
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}:compact response 200<code=0>.msg: string
@@ -4379,6 +4373,76 @@ PUT /api/v1/providers/{provider_id} response 200<code=40921>.msg: string
 PUT /api/v1/providers/{provider_id} response 200<code=40921>.request_id: string
 PUT /api/v1/providers/{provider_id} response 200<code=40921>: object closed
 PUT /api/v1/providers/{provider_id}: operation
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} param path:prompt_id: string minLength=1 maxLength=128 pattern="^[A-Za-z0-9_-]+$"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} param path:session_id: string minLength=1
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.agent_id: string minLength=1 optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content: array minItems=1
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]: oneOf
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<file>: shape d7619c7e
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<image>: shape 7f82b9f5
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<text>.text: string
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<text>.type: enum "text"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<text>: object
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<thinking>: shape f4c8ee1b
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<tool_result>: shape 5d55ce77
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<tool_use>: shape fa525054
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.content[]<video>: shape 23333c2a
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.delivery: enum "queue"|"steer" optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.disabled_tools: array optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.disabled_tools[]: string
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.goal_control: enum "cancel"|"pause"|"resume" optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.goal_objective: string optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.metadata: object optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.metadata{*}: any optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.model: string minLength=1 optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.permission_mode: enum "auto"|"manual"|"yolo" optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.plan_mode: boolean optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.profile: any optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.skills: array minItems=1 optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.skills[]: shape abe2bf45
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.swarm_mode: boolean optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request.thinking: string minLength=1 optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} request: object
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200: oneOf
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.code: enum 0
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.accepted_as: enum "queue"|"steer"|"turn"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content: array
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]: oneOf
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<file>: shape 89bafe20
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<image>: shape 0631faa8
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<text>.text: string
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<text>.type: enum "text"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<text>: object closed
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<thinking>: shape 5cd46836
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<tool_result>: shape b29a9b49
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<tool_use>: shape 2a2cb87a
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.content[]<video>: shape e66636c8
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.created_at: any
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata: object optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.metadata{*}: any optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.prompt_id: string minLength=1
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.status: enum "blocked"|"failed"|"queued"|"running"
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.turn_id: string optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data.user_message_id: string minLength=1
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.data: object closed
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.details: any optional
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.msg: string
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>.request_id: string
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=0>: object closed
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40001>: shape d4845858
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40113>: shape ffc7e294
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40401>: shape 2bda561c
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40407>: shape b7b0ee06
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40415>: shape eb0e2a5b
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40420>: shape b64f394d
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40912>: shape c3b3188f
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40926>: shape 6367494b
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40927>: shape 73b4450c
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40930>: shape 9d70335c
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40931>: shape 212b52bd
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40932>: shape e9b3b59d
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id} response 200<code=40943>: shape 43377fc6
+PUT /api/v1/sessions/{session_id}/prompts/{prompt_id}: operation
 ws client message pong.type: const "pong"
 ws client message pong: object
 ws client message subscribe.agent_ids: array minItems=1 optional
@@ -4424,6 +4488,9 @@ ws server message agent.compacting: boolean
 ws server message agent.event_created_at: string
 ws server message agent.missing_model: string optional
 ws server message agent.model: string optional
+ws server message agent.pending_compaction.instruction: string optional
+ws server message agent.pending_compaction.prompt_id: string minLength=1
+ws server message agent.pending_compaction: object optional
 ws server message agent.permission_mode: enum "auto"|"manual"|"yolo" optional
 ws server message agent.plan_mode: boolean
 ws server message agent.profile_revision: integer minimum=0 maximum=9007199254740991 optional
@@ -4733,6 +4800,78 @@ ws server message notice.type: const "notice"
 ws server message notice: object
 ws server message ping.type: const "ping"
 ws server message ping: object
+ws server message queue.agent_id: string minLength=1
+ws server message queue.canceled_prompt_ids: array optional
+ws server message queue.canceled_prompt_ids[]: string minLength=1
+ws server message queue.event_created_at: string
+ws server message queue.inputs: array
+ws server message queue.inputs[].client_metadata: object optional
+ws server message queue.inputs[].client_metadata{*}: any optional
+ws server message queue.inputs[].content: array optional
+ws server message queue.inputs[].content[]: oneOf
+ws server message queue.inputs[].content[]<file>.file_id: string minLength=1 optional
+ws server message queue.inputs[].content[]<file>.media_type: string minLength=1 optional
+ws server message queue.inputs[].content[]<file>.name: string optional
+ws server message queue.inputs[].content[]<file>.path: string minLength=1 optional
+ws server message queue.inputs[].content[]<file>.size: integer minimum=0 maximum=9007199254740991 optional
+ws server message queue.inputs[].content[]<file>.type: const "file"
+ws server message queue.inputs[].content[]<file>: object
+ws server message queue.inputs[].content[]<image>.name: string minLength=1 optional
+ws server message queue.inputs[].content[]<image>.source: oneOf
+ws server message queue.inputs[].content[]<image>.source<#0>: shape 66f6d26f
+ws server message queue.inputs[].content[]<image>.source<#1>: shape 044701ab
+ws server message queue.inputs[].content[]<image>.source<#2>.file_id: string minLength=1
+ws server message queue.inputs[].content[]<image>.source<#2>.kind: const "file"
+ws server message queue.inputs[].content[]<image>.source<#2>: object
+ws server message queue.inputs[].content[]<image>.source<#3>.file_id: string minLength=1
+ws server message queue.inputs[].content[]<image>.source<#3>.kind: const "session_media"
+ws server message queue.inputs[].content[]<image>.source<#3>: object
+ws server message queue.inputs[].content[]<image>.source<#4>.kind: const "path"
+ws server message queue.inputs[].content[]<image>.source<#4>.path: string minLength=1
+ws server message queue.inputs[].content[]<image>.source<#4>: object
+ws server message queue.inputs[].content[]<image>.type: const "image"
+ws server message queue.inputs[].content[]<image>: object
+ws server message queue.inputs[].content[]<text>.text: string
+ws server message queue.inputs[].content[]<text>.type: const "text"
+ws server message queue.inputs[].content[]<text>: object
+ws server message queue.inputs[].content[]<thinking>.signature: string optional
+ws server message queue.inputs[].content[]<thinking>.thinking: string
+ws server message queue.inputs[].content[]<thinking>.type: const "thinking"
+ws server message queue.inputs[].content[]<thinking>: object
+ws server message queue.inputs[].content[]<tool_result>.is_error: boolean optional
+ws server message queue.inputs[].content[]<tool_result>.output: any
+ws server message queue.inputs[].content[]<tool_result>.tool_call_id: string minLength=1
+ws server message queue.inputs[].content[]<tool_result>.type: const "tool_result"
+ws server message queue.inputs[].content[]<tool_result>: object
+ws server message queue.inputs[].content[]<tool_use>.input: any
+ws server message queue.inputs[].content[]<tool_use>.tool_call_id: string minLength=1
+ws server message queue.inputs[].content[]<tool_use>.tool_name: string minLength=1
+ws server message queue.inputs[].content[]<tool_use>.type: const "tool_use"
+ws server message queue.inputs[].content[]<tool_use>: object
+ws server message queue.inputs[].content[]<video>.name: string minLength=1 optional
+ws server message queue.inputs[].content[]<video>.source: oneOf
+ws server message queue.inputs[].content[]<video>.source<#0>: shape 66f6d26f
+ws server message queue.inputs[].content[]<video>.source<#1>: shape 044701ab
+ws server message queue.inputs[].content[]<video>.source<#2>.file_id: string minLength=1
+ws server message queue.inputs[].content[]<video>.source<#2>.kind: const "file"
+ws server message queue.inputs[].content[]<video>.source<#2>: object
+ws server message queue.inputs[].content[]<video>.source<#3>.file_id: string minLength=1
+ws server message queue.inputs[].content[]<video>.source<#3>.kind: const "session_media"
+ws server message queue.inputs[].content[]<video>.source<#3>: object
+ws server message queue.inputs[].content[]<video>.source<#4>.kind: const "path"
+ws server message queue.inputs[].content[]<video>.source<#4>.path: string minLength=1
+ws server message queue.inputs[].content[]<video>.source<#4>: object
+ws server message queue.inputs[].content[]<video>.type: const "video"
+ws server message queue.inputs[].content[]<video>: object
+ws server message queue.inputs[].created_at: string
+ws server message queue.inputs[].prompt_id: string minLength=1
+ws server message queue.inputs[].skills: array optional
+ws server message queue.inputs[].skills[]: shape abe2bf45
+ws server message queue.inputs[].user_message_id: string minLength=1 optional
+ws server message queue.inputs[]: object
+ws server message queue.session_id: string minLength=1
+ws server message queue.type: const "queue"
+ws server message queue: object
 ws server message response.code: integer minimum=-9007199254740991 maximum=9007199254740991
 ws server message response.msg: string optional
 ws server message response.request_id: string
@@ -4883,14 +5022,8 @@ ws server message session_event<session>.session.worktree.held_prompt.content[]<
 ws server message session_event<session>.session.worktree.held_prompt.content[]<file>: object
 ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.name: string minLength=1 optional
 ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source: oneOf
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#0>.id: string minLength=1 optional
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#0>.kind: const "url"
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#0>.url: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#0>: object
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#1>.data: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#1>.kind: const "base64"
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#1>.media_type: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#1>: object
+ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#0>: shape 66f6d26f
+ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#1>: shape 044701ab
 ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#2>.file_id: string minLength=1
 ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#2>.kind: const "file"
 ws server message session_event<session>.session.worktree.held_prompt.content[]<image>.source<#2>: object
@@ -4921,14 +5054,8 @@ ws server message session_event<session>.session.worktree.held_prompt.content[]<
 ws server message session_event<session>.session.worktree.held_prompt.content[]<tool_use>: object
 ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.name: string minLength=1 optional
 ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source: oneOf
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#0>.id: string minLength=1 optional
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#0>.kind: const "url"
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#0>.url: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#0>: object
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#1>.data: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#1>.kind: const "base64"
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#1>.media_type: string minLength=1
-ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#1>: object
+ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#0>: shape 66f6d26f
+ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#1>: shape 044701ab
 ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#2>.file_id: string minLength=1
 ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#2>.kind: const "file"
 ws server message session_event<session>.session.worktree.held_prompt.content[]<video>.source<#2>: object
@@ -5306,6 +5433,9 @@ shape 00776ba9.data: enum null nullable
 shape 00776ba9.details: any optional
 shape 00776ba9.msg: string
 shape 00776ba9.request_id: string
+shape 044701ab.data: string minLength=1
+shape 044701ab.kind: const "base64"
+shape 044701ab.media_type: string minLength=1
 shape 0631faa8.name: string minLength=1 optional
 shape 0631faa8.source: oneOf
 shape 0631faa8.source<#0>: shape 2128f315
@@ -5481,6 +5611,11 @@ shape 4c937256.data: enum null nullable
 shape 4c937256.details: any optional
 shape 4c937256.msg: string
 shape 4c937256.request_id: string
+shape 4d08220b.code: enum 40402
+shape 4d08220b.data: enum null nullable
+shape 4d08220b.details: any optional
+shape 4d08220b.msg: string
+shape 4d08220b.request_id: string
 shape 54fae70b.id: string minLength=1 optional
 shape 54fae70b.kind: enum "url"
 shape 54fae70b.url: string minLength=1
@@ -5492,6 +5627,10 @@ shape 5a5da7e1.request_id: string
 shape 5cd46836.signature: string optional
 shape 5cd46836.thinking: string
 shape 5cd46836.type: enum "thinking"
+shape 5d55ce77.is_error: boolean optional
+shape 5d55ce77.output: any
+shape 5d55ce77.tool_call_id: string minLength=1
+shape 5d55ce77.type: enum "tool_result"
 shape 6367494b.code: enum 40926
 shape 6367494b.data: enum null nullable
 shape 6367494b.details: any optional
@@ -5502,6 +5641,9 @@ shape 647cc887.data: enum null nullable
 shape 647cc887.details: any optional
 shape 647cc887.msg: string
 shape 647cc887.request_id: string
+shape 66f6d26f.id: string minLength=1 optional
+shape 66f6d26f.kind: const "url"
+shape 66f6d26f.url: string minLength=1
 shape 6c14572c.code: enum 40408
 shape 6c14572c.data: enum null nullable
 shape 6c14572c.details: any optional
@@ -5927,6 +6069,9 @@ shape f48e15d7.prompt_id: string minLength=1
 shape f48e15d7.skill: shape cae788de optional
 shape f48e15d7.skills: array optional
 shape f48e15d7.skills[]: shape cae788de
+shape f4c8ee1b.signature: string optional
+shape f4c8ee1b.thinking: string
+shape f4c8ee1b.type: enum "thinking"
 shape f5fb0373.code: enum 40946
 shape f5fb0373.data: enum null nullable
 shape f5fb0373.details: any optional
@@ -5949,6 +6094,10 @@ shape f9df043a.root: string minLength=1
 shape f9df043a.session_count: integer minimum=0 maximum=9007199254740991
 shape f9df043a.visibility: array optional
 shape f9df043a.visibility[]: enum "acp"|"cli"|"desktop"|"vscode"
+shape fa525054.input: any
+shape fa525054.tool_call_id: string minLength=1
+shape fa525054.tool_name: string minLength=1
+shape fa525054.type: enum "tool_use"
 shape fa735462.code: enum 40112
 shape fa735462.data: enum null nullable
 shape fa735462.details: any optional

@@ -20,6 +20,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   CreateGoalInput,
   EditGoalObjectiveInput,
   GetCronTasksResult,
@@ -459,12 +460,13 @@ export class Session {
     await this.rpc.clearPlan({ sessionId: this.id });
   }
 
-  async compact(options: CompactOptions = {}): Promise<void> {
+  async compact(options: CompactOptions = {}): Promise<CompactResult> {
     this.ensureOpen();
     const instruction = normalizeOptionalString(options.instruction);
-    await this.rpc.compact({
+    return this.rpc.compact({
       sessionId: this.id,
       ...(instruction !== undefined ? { instruction } : {}),
+      ...(options.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 

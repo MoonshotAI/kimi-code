@@ -5820,11 +5820,7 @@
             "type": "string"
           },
           "content": {
-            "items": {
-              "$ref": "#/components/schemas/MessageContentInput"
-            },
-            "minItems": 1,
-            "type": "array"
+            "$ref": "#/components/schemas/PutSessionsPromptsRequestContent"
           },
           "disabled_tools": {
             "items": {
@@ -5878,26 +5874,7 @@
             "type": "string"
           },
           "skills": {
-            "items": {
-              "properties": {
-                "args": {
-                  "type": "string"
-                },
-                "name": {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                "path": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name"
-              ],
-              "type": "object"
-            },
-            "minItems": 1,
-            "type": "array"
+            "$ref": "#/components/schemas/PutSessionsPromptsRequestSkills"
           },
           "swarm_mode": {
             "deprecated": true,
@@ -6742,6 +6719,35 @@
             "$ref": "#/components/schemas/ErrorMcpServerNotFound"
           }
         ]
+      },
+      "PutSessionsPromptsRequestContent": {
+        "items": {
+          "$ref": "#/components/schemas/MessageContentInput"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "PutSessionsPromptsRequestSkills": {
+        "items": {
+          "properties": {
+            "args": {
+              "type": "string"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
       },
       "Session": {
         "additionalProperties": false,
@@ -15666,6 +15672,126 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail}": {
+      "post": {
+        "description": "Move or abort a queued prompt by prompt_id",
+        "operationId": "queueAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tail",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": {},
+                "properties": {
+                  "before_prompt_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "aborted": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/agents/{agent_id}/turns": {
       "get": {
         "description": "One page of an agent's turns, oldest first: the latest page, or the turns whose ordinal is below before_ordinal. A page stays within 1 MiB, so it can hold fewer than page_size turns",
@@ -18340,6 +18466,22 @@
                                 "model": {
                                   "type": "string"
                                 },
+                                "pending_compaction": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "instruction": {
+                                      "type": "string"
+                                    },
+                                    "prompt_id": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "prompt_id"
+                                  ],
+                                  "type": "object"
+                                },
                                 "permission_mode": {
                                   "enum": [
                                     "manual",
@@ -18582,7 +18724,8 @@
         ]
       },
       "post": {
-        "description": "Submit a prompt to a session",
+        "deprecated": true,
+        "description": "Submit a prompt to a session (deprecated: use PUT /sessions/{session_id}/prompts/{prompt_id} instead)",
         "operationId": "submitPrompt",
         "parameters": [
           {
@@ -18613,6 +18756,252 @@
                   "oneOf": [
                     {
                       "$ref": "#/components/schemas/PostSessionsPromptsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotActivatable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptIdConflict"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorktreeStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "prompts"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/prompts/{prompt_id}": {
+      "put": {
+        "description": "Submit a prompt to a session with a caller-chosen prompt_id",
+        "operationId": "putPrompt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prompt_id",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "agent_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "content": {
+                    "$ref": "#/components/schemas/PutSessionsPromptsRequestContent"
+                  },
+                  "delivery": {
+                    "enum": [
+                      "queue",
+                      "steer"
+                    ],
+                    "type": "string"
+                  },
+                  "disabled_tools": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "goal_control": {
+                    "deprecated": true,
+                    "enum": [
+                      "pause",
+                      "resume",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "goal_objective": {
+                    "deprecated": true,
+                    "type": "string"
+                  },
+                  "metadata": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "model": {
+                    "deprecated": true,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "permission_mode": {
+                    "deprecated": true,
+                    "enum": [
+                      "manual",
+                      "yolo",
+                      "auto"
+                    ],
+                    "type": "string"
+                  },
+                  "plan_mode": {
+                    "deprecated": true,
+                    "type": "boolean"
+                  },
+                  "profile": {
+                    "not": {}
+                  },
+                  "skills": {
+                    "$ref": "#/components/schemas/PutSessionsPromptsRequestSkills"
+                  },
+                  "swarm_mode": {
+                    "deprecated": true,
+                    "type": "boolean"
+                  },
+                  "thinking": {
+                    "deprecated": true,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "content"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "accepted_as": {
+                              "enum": [
+                                "turn",
+                                "steer",
+                                "queue"
+                              ],
+                              "type": "string"
+                            },
+                            "content": {
+                              "$ref": "#/components/schemas/GetSessionsPromptsResponseOkActiveContent"
+                            },
+                            "created_at": {},
+                            "metadata": {
+                              "additionalProperties": {},
+                              "type": "object"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "running",
+                                "queued",
+                                "blocked",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "turn_id": {
+                              "type": "string"
+                            },
+                            "user_message_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "prompt_id",
+                            "user_message_id",
+                            "status",
+                            "content",
+                            "created_at",
+                            "accepted_as"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
@@ -21098,6 +21487,12 @@
                 "properties": {
                   "instruction": {
                     "type": "string"
+                  },
+                  "prompt_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
                   }
                 },
                 "type": "object"
@@ -21123,7 +21518,23 @@
                         },
                         "data": {
                           "additionalProperties": false,
-                          "properties": {},
+                          "properties": {
+                            "accepted_as": {
+                              "enum": [
+                                "compact",
+                                "queue"
+                              ],
+                              "type": "string"
+                            },
+                            "prompt_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "accepted_as",
+                            "prompt_id"
+                          ],
                           "type": "object"
                         },
                         "details": {},

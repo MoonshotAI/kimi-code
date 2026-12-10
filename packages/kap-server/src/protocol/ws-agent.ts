@@ -2,15 +2,25 @@ import { z } from 'zod';
 
 import { isoDateTimeSchema } from './primitives';
 
+import { messageContentSchema } from './message';
+import { promptSkillActivationSchema } from './rest-prompt';
+
 const agentFrameFields = {
   session_id: z.string().min(1),
   agent_id: z.string().min(1),
   event_created_at: isoDateTimeSchema,
 };
 
+export const pendingCompactionSchema = z.object({
+  prompt_id: z.string().min(1),
+  instruction: z.string().optional(),
+});
+export type PendingCompactionState = z.infer<typeof pendingCompactionSchema>;
+
 export const agentStateSchema = z.object({
   status: z.enum(['idle', 'running', 'ended']),
   compacting: z.boolean(),
+  pending_compaction: pendingCompactionSchema.optional(),
   model: z.string().optional(),
   missing_model: z.string().optional(),
   thinking: z.string().optional(),
@@ -70,8 +80,27 @@ export const todoEventMessageSchema = z.object({
 });
 export type TodoEventMessage = z.infer<typeof todoEventMessageSchema>;
 
+export const queuedInputSchema = z.object({
+  prompt_id: z.string().min(1),
+  user_message_id: z.string().min(1).optional(),
+  content: z.array(messageContentSchema).optional(),
+  skills: z.array(promptSkillActivationSchema).optional(),
+  client_metadata: z.record(z.string(), z.unknown()).optional(),
+  created_at: isoDateTimeSchema,
+});
+export type QueuedInput = z.infer<typeof queuedInputSchema>;
+
+export const queueEventMessageSchema = z.object({
+  type: z.literal('queue'),
+  ...agentFrameFields,
+  inputs: z.array(queuedInputSchema),
+  canceled_prompt_ids: z.array(z.string().min(1)).optional(),
+});
+export type QueueEventMessage = z.infer<typeof queueEventMessageSchema>;
+
 export type AgentFeedMessage =
   | AgentEventMessage
   | ContextEventMessage
   | GoalEventMessage
-  | TodoEventMessage;
+  | TodoEventMessage
+  | QueueEventMessage;
