@@ -103,6 +103,8 @@ export default {
     tower: 'Tower 多 Agent 协作模式',
     towerHint: '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
     towerPendingRestart: '重启 Kimi Code 后生效',
+    quotaAutoResume: '额度恢复后自动继续',
+    quotaAutoResumeHint: '仅支持 Kimi 订阅：打开后，额度用尽报错后 24 小时内恢复额度会自动继续；超过 24 小时则不再自动继续。',
   },
   plugins: {
     localOnlyHint: '插件和 MCP 服务器仅对本机项目生效，SSH 主机上的项目使用各主机自己的配置',

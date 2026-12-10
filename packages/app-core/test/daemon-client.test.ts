@@ -1432,6 +1432,17 @@ const BACKGROUND_READS: Array<{
   body?: unknown;
 }> = [
   { name: 'warnings', call: (api, options) => api.getSessionWarnings('sess/1', options), data: { warnings: [] }, path: '/sessions/sess%2F1/warnings' },
+  {
+    name: 'session profile',
+    call: (api, options) => api.getSessionProfile('sess/1', options),
+    data: {
+      session: WIRE_SESSION,
+      agent: { status: 'idle', compacting: false, model: 'custom-m', plan_mode: false, swarm_mode: false, tower_mode: false },
+    },
+    path: '/sessions/sess%2F1/profile',
+    method: 'POST',
+    body: {},
+  },
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
   { name: 'skills', call: (api, options) => api.listSkills('sess/1', options), data: { skills: [] }, path: '/sessions/sess%2F1/skills' },
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },
@@ -1537,6 +1548,31 @@ describe('DaemonKimiWebApi background admission', () => {
     await Promise.all([first, second, defaultRequest]);
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(vi.mocked(fetch).mock.calls[3]?.[0]).toBe(`http://daemon.test/api/v1${path}`);
+  });
+
+  it('reads the authoritative main-agent model and missing alias from the session profile snapshot', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      envelope({
+        session: WIRE_SESSION,
+        agent: {
+          status: 'idle',
+          compacting: false,
+          model: '',
+          missing_model: 'custom-removed',
+          plan_mode: false,
+          swarm_mode: false,
+          tower_mode: false,
+          profile_revision: 7,
+        },
+      }),
+    ));
+    try {
+      const profile = await createApi().getSessionProfile('sess/1');
+      expect(profile.session.model).toBe('');
+      expect(profile.agent).toMatchObject({ status: 'idle', model: '', missingModel: 'custom-removed' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it.each(MIXED_READS)('keeps $name foreground unless explicitly marked background', async ({ call, data, url }) => {

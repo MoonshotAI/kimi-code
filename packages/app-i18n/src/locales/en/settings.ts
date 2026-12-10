@@ -103,6 +103,8 @@ export default {
     tower: 'Tower multi-agent mode',
     towerHint: 'Coordinate multiple agents on a shared objective with /tower. Takes effect after restarting Kimi Code.',
     towerPendingRestart: 'Restart Kimi Code to apply changes.',
+    quotaAutoResume: 'Auto-continue when credits reset',
+    quotaAutoResumeHint: 'Only for Kimi subscriptions. Automatically continue sessions interrupted by usage limits if credits reset within 24 hours of the error. Sessions are not resumed after 24 hours.',
   },
   plugins: {
     localOnlyHint: 'Plugins and MCP servers apply to projects on this machine only. Projects on SSH hosts use what is set up on each host',

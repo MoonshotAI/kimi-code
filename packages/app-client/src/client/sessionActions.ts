@@ -26,6 +26,8 @@ export interface SessionActionsDeps {
   promptBacklog: (sessionId: string) => 'busy' | 'lined-up' | 'clear';
   isCompactionRunning: (sessionId: string) => boolean;
   flushQueue: (sessionId: string) => void;
+  onUndoInitiated?: (sessionId: string) => void;
+  onCompactInitiated?: (sessionId: string) => void;
 }
 
 export function createSessionActions(deps: SessionActionsDeps) {
@@ -119,10 +121,12 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (backlog !== 'clear') {
       const store = promptStore();
       if (store.hasQueuedCompact(sid)) return 'duplicate';
+      deps.onCompactInitiated?.(sid);
       store.enqueueCompactForSession(sid, instruction);
       if (backlog === 'lined-up') deps.flushQueue(sid);
       return 'queued';
     }
+    deps.onCompactInitiated?.(sid);
     const store = promptStore();
     store.beginCompactStart(sid);
     void retryWhileOccupied(sid, () => getClientApi().compactSession(sid, instruction)).then(
@@ -166,6 +170,7 @@ export function createSessionActions(deps: SessionActionsDeps) {
     if (!sid) return null;
     const target = deps.mainUndoTarget(sid, turnId);
     if (target === null) return null;
+    deps.onUndoInitiated?.(sid);
     try {
       sessionRatingStore().endSession(sid);
       await retryWhileOccupied(sid, () => getClientApi().undoSession(sid, target.turnId));

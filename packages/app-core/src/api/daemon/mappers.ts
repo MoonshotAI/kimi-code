@@ -654,6 +654,7 @@ export function toAppAgentState(state: WireAgentState): AppAgentState {
     status: state.status,
     compacting: state.compacting,
     model: state.model,
+    ...(state.missing_model !== undefined ? { missingModel: state.missing_model } : {}),
     thinking: state.thinking,
     permissionMode: state.permission_mode,
     planMode: state.plan_mode,

@@ -27,6 +27,10 @@ function toWorkspaceTrustError(operation: 'read' | 'write', error: unknown): Wor
   return result;
 }
 
+export interface WorkspaceTrustReadOptions extends ReadRequestOptions {
+  refresh?: boolean;
+}
+
 export function useWorkspaceTrustActions(t: Translator) {
   const store = workspacesStore();
   const hosts = hostsStore();
@@ -48,7 +52,7 @@ export function useWorkspaceTrustActions(t: Translator) {
     store.markTrustErrorNotified(workspaceId, error);
   }
 
-  function ensureWorkspaceTrust(workspaceId: string, options?: ReadRequestOptions): Promise<WorkspaceTrustResult> {
+  function ensureWorkspaceTrust(workspaceId: string, options?: WorkspaceTrustReadOptions): Promise<WorkspaceTrustResult> {
     if (
       options?.signal?.aborted ||
       hosts.blocked(store.mergedWorkspaces.find((w) => w.id === workspaceId)?.hostId)
@@ -56,11 +60,20 @@ export function useWorkspaceTrustActions(t: Translator) {
       return Promise.resolve({ status: 'aborted' });
     }
     const trusted = store.trustByWorkspaceId[workspaceId];
-    if (trusted !== undefined) return Promise.resolve({ status: 'success', trusted });
+    if (options?.refresh !== true && trusted !== undefined) {
+      return Promise.resolve({ status: 'success', trusted });
+    }
     const existing = store.trustRequest(workspaceId);
     if (existing && !existing.signal?.aborted && (!existing.signal || existing.signal === options?.signal)) {
       return existing.promise;
     }
+    const readOptions: ReadRequestOptions | undefined =
+      options === undefined
+        ? undefined
+        : {
+            ...(options.background !== undefined ? { background: options.background } : {}),
+            ...(options.signal !== undefined ? { signal: options.signal } : {}),
+          };
     const request: WorkspaceTrustRequest = {
       signal: options?.signal,
       promise: Promise.resolve<WorkspaceTrustResult>({ status: 'aborted' }),
@@ -69,9 +82,9 @@ export function useWorkspaceTrustActions(t: Translator) {
     request.promise = (async (): Promise<WorkspaceTrustResult> => {
       try {
         const api = getClientApi();
-        const { trusted } = options === undefined
+        const { trusted } = readOptions === undefined
           ? await api.getWorkspaceTrust(workspaceId)
-          : await api.getWorkspaceTrust(workspaceId, options);
+          : await api.getWorkspaceTrust(workspaceId, readOptions);
         if (request.signal?.aborted || store.trustRequest(workspaceId) !== request) {
           return { status: 'aborted' };
         }

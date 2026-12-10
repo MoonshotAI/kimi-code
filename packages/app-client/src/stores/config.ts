@@ -3,6 +3,7 @@ import { nextTick, ref } from 'vue';
 import { defineStore } from 'pinia';
 import {
   setContextInspectorEnabled,
+  setQuotaAutoResumeEnabled,
   setServerHostProfile,
   setSessionMentions,
   setSidebarTabs,
@@ -51,6 +52,11 @@ const LEGACY_LOCAL_EXPERIMENTAL_ENTRIES = [
     id: 'sidebar_multi_tab',
     storageKey: STORAGE_KEYS.sidebarMultiTab,
     trueLiteral: '1',
+  },
+  {
+    id: 'quota_auto_resume',
+    storageKey: STORAGE_KEYS.quotaAutoResume,
+    trueLiteral: 'true',
   },
 ] as const;
 
@@ -173,6 +179,16 @@ export const useConfigStore = defineStore('kimi.config', () => {
         : experimentalFlags.value['sidebar_multi_tab'] === true ||
           safeGetString(STORAGE_KEYS.sidebarMultiTab) === '1';
     setSidebarTabs(sidebarTabsEnabled);
+
+    const quotaAutoResumeFeature = experimentalFeatures.value.find(
+      (feature) => feature.id === 'quota_auto_resume',
+    );
+    const quotaAutoResumeEnabled =
+      quotaAutoResumeFeature !== undefined
+        ? quotaAutoResumeFeature.enabled
+        : experimentalFlags.value['quota_auto_resume'] === true ||
+          safeGetJson<boolean>(STORAGE_KEYS.quotaAutoResume) === true;
+    setQuotaAutoResumeEnabled(quotaAutoResumeEnabled);
   }
 
   function noteConfigWrite(): void {

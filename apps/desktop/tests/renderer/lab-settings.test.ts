@@ -43,7 +43,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-    const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
+    const { useContextInspector, useQuotaAutoResume, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
@@ -147,6 +147,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
         configValue: true,
       },
       {
+        id: 'quota_auto_resume',
+        title: 'Auto-continue when credits reset',
+        description: 'Resume after quota reset',
+        env: 'KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
+      {
         id: 'read_media_merged',
         title: 'Merged Read tool',
         description: 'Merged Read tool',
@@ -167,6 +178,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
+      quota_auto_resume: false,
     };
 
     const host = document.createElement('div');
@@ -227,7 +239,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(7);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -256,6 +268,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const towerSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
+    const quotaAutoResumeSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="额度恢复后自动继续"]',
+    )!;
 
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
@@ -265,6 +280,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(quotaAutoResumeSwitch.getAttribute('aria-checked')).toBe('false');
 
     betaMasterSwitch.click();
     await flush();
@@ -290,6 +306,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.disabled).toBe(false);
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
     expect(promptPredictionSwitch.disabled).toBe(false);
+    expect(document.body.textContent).not.toContain('已随「开启全部 Beta 功能」开启');
+    expect(quotaAutoResumeSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(quotaAutoResumeSwitch.disabled).toBe(false);
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.disabled).toBe(false);
     expect(localStorage.getItem(STORAGE_KEYS.contextInspector)).toBeNull();
@@ -364,8 +383,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
     });
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('true');
 
+    quotaAutoResumeSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { quota_auto_resume: true } },
+    });
+    expect(quotaAutoResumeSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(useQuotaAutoResume().quotaAutoResumeEnabled.value).toBe(true);
+    expect(localStorage.getItem(STORAGE_KEYS.quotaAutoResume)).toBeNull();
+
     configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
-      feature.id === 'prompt_prediction' || feature.id === 'wait_for'
+      feature.id === 'prompt_prediction' || feature.id === 'wait_for' || feature.id === 'quota_auto_resume'
         ? { ...feature, enabled: true, active: true, source: 'env' }
         : feature,
     );
@@ -373,8 +401,10 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
     expect(promptPredictionSwitch.disabled).toBe(true);
     expect(waitForSwitch.disabled).toBe(true);
+    expect(quotaAutoResumeSwitch.disabled).toBe(true);
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION');
     expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_WAIT_FOR');
+    expect(document.body.textContent).toContain('KIMI_CODE_EXPERIMENTAL_QUOTA_AUTO_RESUME');
 
     configStore().experimentalBeta = { ...configStore().experimentalBeta!, enabled: true, source: 'env' };
     await flush();
@@ -393,6 +423,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
+    expect(quotaAutoResumeSwitch.disabled).toBe(true);
   }, 60_000);
 });
 
