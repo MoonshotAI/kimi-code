@@ -6148,8 +6148,9 @@ describe('KimiTUI work location', () => {
       panel.handleInput(ENTER);
 
       await vi.waitFor(() => {
-        expect(driver.state.appState.workDir).toBe(worktree);
+        expect(transcriptText(driver)).toContain('Now working in worktree fix-login');
       });
+      expect(driver.state.appState.workDir).toBe(worktree);
       expect(harness.createSession).toHaveBeenLastCalledWith(
         expect.objectContaining({ workDir: worktree, environmentId: 'local' }),
       );
