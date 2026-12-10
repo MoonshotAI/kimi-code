@@ -5,6 +5,7 @@ import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
+import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
@@ -138,7 +139,8 @@ export function main(): void {
     );
   }
 
-  if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  if (app.isPackaged && !acquireSingleInstanceLock()) {
+    log.info('[launch] another instance holds the single-instance lock; handed off to it and quitting');
     app.quit();
     return;
   }
