@@ -1349,6 +1349,9 @@ export interface AgentStateSnapshot {
           readonly kind?: string;
           [key: string]: unknown;
         };
+        passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+          [key: string]: Record<string, unknown>;
+        };
       }[];
     }[];
     readonly callDecisions: Readonly<Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
