@@ -116,17 +116,16 @@ interface ReleasedWriterOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
-async function prepareReleasedWriter(work: TestHome, model: FakeModel): Promise<string> {
+async function prepareReleasedWriter(work: TestHome, model: FakeModel, workspace: string): Promise<void> {
   await model.listen();
   await writeKimiConfig(work.dataDir, fakeModelConfig(model, { type: 'openai' }));
-  const workspace = join(work.root, RELEASED_WORKSPACE);
-  await mkdir(workspace);
+  await mkdir(workspace, { recursive: true });
   await mkdir(writerEnv(work).TMPDIR);
-  return workspace;
 }
 
 export async function writeInteractiveSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
-  const workspace = await prepareReleasedWriter(work, model);
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
   model.script(say(RELEASED_ANSWER));
   const server = await KapProcess.start({ home: work, command: { entry }, env: { ...writerEnv(work), ...env } });
   let id: string;
@@ -141,14 +140,15 @@ export async function writeInteractiveSession({ spec, entry, work, model, env }:
     await server.close();
   }
   model.verify();
-  const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), name => name.startsWith(`wd_${RELEASED_WORKSPACE}_`));
+  const workspaceKey = await onlyEntry(join(work.dataDir, 'sessions'), name => name.startsWith('wd_'));
   const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string };
   if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
   return { session: { workspaceKey, id }, workspace };
 }
 
 export async function writeRichSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
-  const workspace = await prepareReleasedWriter(work, model);
+  const workspace = join(work.root, RELEASED_WORKSPACE);
+  await prepareReleasedWriter(work, model, workspace);
   scriptRichSession(model);
   await writeFile(join(workspace, 'a.log'), `${Array.from({ length: 20 }, (_, index) => `line ${index}`).join('\n')}\n`);
 

@@ -7,44 +7,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: old-session-e2e-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-      - uses: actions/upload-artifact@v7
-        with:
-          name: old-session-cli
-          path: |
-            apps/kimi-code/dist/
-            apps/kimi-code/web-dist/
-            apps/kimi-code/native/
-          if-no-files-found: error
-          retention-days: 1
-      - uses: actions/upload-artifact@v7
-        with:
-          name: old-session-desktop
-          path: |
-            apps/desktop/out/
-            apps/desktop/desktop-dist/
-          if-no-files-found: error
-          retention-days: 1
-
   verify:
-    needs: build
     name: Old session E2E (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -64,10 +34,14 @@ jobs:
         with:
           name: old-session-cli
           path: apps/kimi-code
+          run-id: 48563651185
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: old-session-desktop
           path: apps/desktop
+          run-id: 48563651185
+          github-token: ${{ github.token }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
