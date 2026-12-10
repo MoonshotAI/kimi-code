@@ -8,12 +8,12 @@
     {
       "run": "node scripts/check-comments.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
+      "why": "Reject new JS/TS comments outside the permitted syntax and ignored paths."
     },
     {
       "run": "node packages/agent-core-v2/scripts/check-import-boundaries.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
+      "why": "Protect the agent-core-v2 import boundaries, including the lightweight remote executor."
     },
     {
       "run": "node scripts/checks/ratchet.mjs",
@@ -38,7 +38,7 @@
     {
       "run": "node scripts/checks/fixed-waits.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
+      "why": "Freeze existing fixed waits per test file so new tests synchronize on observable signals."
     },
     {
       "run": "node scripts/checks/process-env-writes.mjs",
@@ -53,7 +53,7 @@
     {
       "run": "node scripts/checks/instructions.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on a dead reference and keeps the root file within its byte budget."
+      "why": "Keep the root instructions present and reject broken local references or stale exceptions in contributor guides."
     },
     {
       "run": "node scripts/checks/e2e-boundary.mjs",
@@ -96,9 +96,9 @@
       "why": "The guards are code too. Their tests keep a broken guard from silently passing everything."
     },
     {
-      "run": "node --test scripts/check-comments.test.mjs",
+      "run": "node --test 'scripts/check-*.test.mjs'",
       "in": ".github/workflows/ci.yml#jobs.lint",
-      "why": "The comment check is code too. Its tests keep a broken check from silently passing every file."
+      "why": "Discover regression tests next to root check scripts, including the comment checker. A new check test must run without a separate workflow edit."
     },
     {
       "run": "pnpm run sherif",
