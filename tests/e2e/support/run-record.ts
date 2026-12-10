@@ -1,5 +1,7 @@
 import type { Metric } from './metrics';
 import { CLOSING_TITLE, type DiskChange, type RecordData, type ReplySummary } from './record-data';
+import { logExcerpt, logTimeline, markerProblems, replayMarkers, SECOND_TERMINAL_CAST, type LogLine, type LogSpan } from './replay';
+import { SECOND_TERMINAL_VERBS, VERB_NAMES } from './verbs';
 
 export const RECORD_SCHEMA = 1;
 
@@ -79,6 +81,28 @@ export interface MediaFile {
   readonly contentType: string;
   readonly sha256: string;
   readonly bytes: number;
+  readonly startMs?: number;
+  readonly file?: string;
+}
+
+export interface RecordLog {
+  readonly name: string;
+  readonly sha256: string;
+  readonly lines: number;
+  readonly timed: number;
+  readonly steps: readonly LogSpan[];
+}
+
+export interface LogText {
+  readonly name: string;
+  readonly sha256: string;
+  readonly text: string;
+}
+
+export interface ReplayText {
+  readonly name: string;
+  readonly contentType: string;
+  readonly text: string;
 }
 
 export interface RecordStep {
@@ -88,6 +112,7 @@ export interface RecordStep {
   readonly startMs: number;
   readonly endMs: number;
   readonly status: 'passed' | 'failed';
+  readonly interrupted?: true;
   readonly location: string | null;
   readonly params?: Readonly<Record<string, unknown>>;
   readonly requests?: readonly number[];
@@ -117,6 +142,7 @@ export interface RecordFailure {
   readonly actual: string | null;
   readonly stack: string | null;
   readonly frame: MediaFile | null;
+  readonly log: readonly string[];
 }
 
 export interface RunRecord {
@@ -131,6 +157,7 @@ export interface RunRecord {
   readonly closing: { readonly ran: boolean; readonly problems: readonly string[] } | null;
   readonly failure: RecordFailure | null;
   readonly media: readonly MediaFile[];
+  readonly logs: readonly RecordLog[];
   readonly metrics: readonly Metric[];
   readonly problems: readonly string[];
 }
@@ -144,6 +171,8 @@ export interface RecordInput {
   readonly errors: readonly ReportedError[];
   readonly data: RecordData | undefined;
   readonly media: readonly MediaFile[];
+  readonly replays: readonly ReplayText[];
+  readonly logs: readonly LogText[];
   readonly metrics: readonly Metric[];
   readonly problems: readonly string[];
   readonly fileOf: (attachment: ReportedAttachment) => MediaFile | undefined;
@@ -160,6 +189,8 @@ const SETTLED: ReadonlySet<string> = new Set(['finished', 'aborted', 'cut', 'fai
 const PLAYING: ReadonlySet<string> = new Set(['streaming', 'held']);
 const CASES_HEADING = '## 用例';
 const LONGEST_MESSAGE = 4000;
+const ACTIONS: ReadonlySet<string> = new Set(VERB_NAMES);
+const SECOND_TERMINAL_ACTIONS: ReadonlySet<string> = new Set(SECOND_TERMINAL_VERBS.map((verb) => `secondTerminal.${verb}`));
 const SCENARIO_NAME = /^`([a-z0-9][a-z0-9-]*)`$/;
 
 export function plain(text: string): string {
@@ -270,7 +301,7 @@ function modelOf(data: RecordData | undefined, startTime: Date): RecordRequest[]
   }));
 }
 
-function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: MediaFile | null): RecordFailure | null {
+function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: MediaFile | null, logs: readonly { readonly name: string; readonly entries: readonly LogLine[] }[]): RecordFailure | null {
   if (!FAILED.has(input.attempt.status)) return null;
   const error = input.errors[0];
   const message = plain(error?.message ?? '').trim();
@@ -283,13 +314,36 @@ function failureOf(input: RecordInput, steps: readonly RecordStep[], frame: Medi
     actual: RECEIVED.exec(message)?.[1]?.trim() ?? null,
     stack: error?.stack === undefined ? null : plain(error.stack),
     frame,
+    log: logExcerpt(logs, failed?.endMs ?? input.attempt.durationMs),
   };
+}
+
+function actionTitles(steps: readonly ReportedStep[], actions: ReadonlySet<string>): string[] {
+  return steps.flatMap((step) => {
+    const action = step.params?.['action'];
+    const own = step.category === 'test.step' && typeof action === 'string' && actions.has(action) ? [step.title] : [];
+    return [...own, ...actionTitles(step.steps, actions)];
+  });
+}
+
+function replayProblems(replays: readonly ReplayText[], steps: readonly ReportedStep[], actions: ReadonlySet<string>): string[] {
+  if (replays.length === 0) return [];
+  const markers: string[] = [];
+  for (const replay of replays) {
+    try {
+      markers.push(...(replayMarkers(replay.contentType, replay.text) ?? []));
+    } catch (error) {
+      return [`the replay ${replay.name} could not be read: ${error instanceof Error ? error.message : String(error)}`];
+    }
+  }
+  return markerProblems(actionTitles(steps, actions), markers);
 }
 
 export function buildRecord(input: RecordInput): RunRecord {
   const start = input.startTime.getTime();
   let failureFrame: MediaFile | null = null;
-  const steps = mainSteps(input.steps).map((step, offset): RecordStep => {
+  const reported = mainSteps(input.steps);
+  const steps = reported.map((step, offset): RecordStep => {
     const frames = attachmentsUnder(step).filter((attachment) => FRAME.test(attachment.name));
     const frame = frames.find((attachment) => !FAILURE_FRAME.test(attachment.name));
     const shown = frame === undefined ? undefined : input.fileOf(frame);
@@ -297,24 +351,31 @@ export function buildRecord(input: RecordInput): RunRecord {
     const params = paramsOf(step);
     const requests = requestsOf(step, input.data);
     const startMs = Math.round(step.startTime.getTime() - start);
+    const interrupted = step.duration === -1 && FAILED.has(input.attempt.status);
+    const next = reported[offset + 1]?.startTime.getTime();
+    const endMs = interrupted
+      ? Math.max(startMs, next === undefined ? input.attempt.durationMs : Math.round(next - start))
+      : startMs + Math.round(step.duration);
     return {
       index: offset + 1,
       title: step.title,
       action: actionOf(step),
       startMs,
-      endMs: startMs + Math.round(step.duration),
-      status: error === undefined ? 'passed' : 'failed',
+      endMs,
+      status: error === undefined && !interrupted ? 'passed' : 'failed',
       location: step.location === undefined ? null : `${relativePath(step.location.file)}:${step.location.line}`,
       ...(params === undefined ? {} : { params }),
       ...(requests === undefined ? {} : { requests }),
       ...(shown === undefined ? {} : { frame: shown }),
       ...(error === undefined ? {} : { error }),
+      ...(interrupted ? { interrupted: true } : {}),
     };
   });
   for (const attachment of input.steps.flatMap(attachmentsUnder)) {
     if (FAILURE_FRAME.test(attachment.name)) failureFrame = input.fileOf(attachment) ?? failureFrame;
   }
   const { data } = input;
+  const timelines = input.logs.map((log) => ({ ...log, ...logTimeline(log.text, start, steps) }));
   return {
     schema: RECORD_SCHEMA,
     case: input.case,
@@ -325,10 +386,16 @@ export function buildRecord(input: RecordInput): RunRecord {
     setup: data?.setup ?? null,
     disk: data?.disk ?? null,
     closing: data?.closing ?? null,
-    failure: failureOf(input, steps, failureFrame),
+    failure: failureOf(input, steps, failureFrame, timelines),
     media: input.media,
+    logs: timelines.map(({ name, sha256, lines, timed, steps: spans }) => ({ name, sha256, lines, timed, steps: spans })),
     metrics: input.metrics,
-    problems: [...input.problems, ...(data === undefined && input.case.file.startsWith('scenarios/') ? ['the scenario attached no record data, so the model requests, setup and disk changes are missing'] : [])],
+    problems: [
+      ...input.problems,
+      ...(data === undefined && input.case.file.startsWith('scenarios/') ? ['the scenario attached no record data, so the model requests, setup and disk changes are missing'] : []),
+      ...replayProblems(input.replays.filter((replay) => replay.name !== SECOND_TERMINAL_CAST), input.steps, ACTIONS),
+      ...replayProblems(input.replays.filter((replay) => replay.name === SECOND_TERMINAL_CAST), input.steps, SECOND_TERMINAL_ACTIONS),
+    ],
   };
 }
 
@@ -384,7 +451,7 @@ export function renderMarkdown(record: RunRecord): string {
     '|---|---|---|---|---|---|',
     ...record.steps.map(
       (step) =>
-        `| ${step.index} | ${cell(step.title)} | ${step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
+        `| ${step.index} | ${cell(step.title)} | ${step.interrupted ? '中断' : step.status === 'passed' ? '✅' : '❌'} | ${seconds(step.startMs)} | ${step.interrupted ? '—' : seconds(step.endMs - step.startMs)} | ${step.requests === undefined ? '' : step.requests.map((index) => `#${index}`).join(' ')} |`,
     ),
   ];
   if (failure !== null) {
@@ -394,6 +461,7 @@ export function renderMarkdown(record: RunRecord): string {
     if (failure.actual !== null) lines.push(`- 实际：${failure.actual}`);
     const message = failure.message.length > LONGEST_MESSAGE ? `${failure.message.slice(0, LONGEST_MESSAGE)}\n…（完整报错在 JSON 记录的 failure.message 里）` : failure.message;
     lines.push('', '```', message, '```');
+    if (failure.log.length > 0) lines.push('', '失败前后的产品日志：', '', '```', ...failure.log, '```');
   }
   if (record.closing !== null && record.closing.problems.length > 0) {
     lines.push('', '## 收尾检查发现的问题', '', ...record.closing.problems.map((problem) => `- ${cell(problem)}`));
@@ -415,7 +483,12 @@ export function renderMarkdown(record: RunRecord): string {
     lines.push('', '## 工作区的变化', '', ...record.disk.map((change) => `- ${DISK_WORDS[change.kind]} \`${change.path}\`${change.declared ? '' : '（场景没有声明）'}`));
   }
   if (record.media.length > 0) {
-    lines.push('', '## 附件', '', ...record.media.map((file) => `- ${file.name}（${file.contentType}，${file.bytes} 字节）`));
+    lines.push(
+      '',
+      '## 附件',
+      '',
+      ...record.media.map((file) => `- ${file.name}（${file.contentType}，${file.bytes} 字节${file.startMs === undefined ? '' : `，从 ${seconds(file.startMs)} 开始录`}）${file.file === undefined ? '' : `：\`${file.file}\``}`),
+    );
   }
   if (record.problems.length > 0) {
     lines.push('', '## 记录本身的问题', '', ...record.problems.map((problem) => `- ${problem}`));

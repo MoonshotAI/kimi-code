@@ -24,6 +24,7 @@ export default {
     selectNextSibling: { label: 'Next Item', desc: 'Select the next chat / project in the current tab' },
     navigateBack: { label: 'Back', desc: 'Go back to the previously viewed chat' },
     navigateForward: { label: 'Forward', desc: 'Go forward to the next chat in your history' },
+    toggleDebugContext: { label: 'Toggle Debug Context', desc: 'Show or hide inline hidden model context in chat while debug mode is enabled' },
     send: { label: 'Send Message', desc: 'Send the composer input' },
     newline: { label: 'Newline', desc: 'Insert a newline in the composer' },
   },

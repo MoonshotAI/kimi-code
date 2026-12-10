@@ -760,6 +760,54 @@ export interface SessionIndexMirrorGiveUpEvent {
   consecutive_failures: number;
 }
 
+export interface SessionIndexPrepareFinishedEvent {
+  outcome: 'ready_fresh' | 'ready_reconciled' | 'ready_projected' | 'degraded' | 'timeout';
+  duration_ms: number;
+  deadline_ms?: number;
+}
+
+export interface SessionIndexReadFallbackEvent {
+  operation: 'get' | 'list' | 'list_directory' | 'count';
+  fallback_reason:
+    | 'uninitialized'
+    | 'preparing'
+    | 'degraded'
+    | 'schema_mismatch'
+    | 'checkpoint_missing'
+    | 'checkpoint_timeout'
+    | 'read_error';
+  duration_ms: number;
+}
+
+export interface SessionIndexReconciledEvent {
+  trigger: 'startup' | 'interval' | 'manual' | 'remove';
+  duration_ms: number;
+  scanned_sessions: number;
+  upserted: number;
+  removed: number;
+}
+
+export interface SessionIndexSqliteBusyEvent {
+  operation: string;
+  retries: number;
+  duration_ms: number;
+  exhausted: boolean;
+}
+
+export interface SessionIndexSqliteQuarantinedEvent {
+  operation: string;
+  duration_ms: number;
+}
+
+export interface SessionIndexSqliteSlowEvent {
+  operation: string;
+  duration_ms: number;
+}
+
+export interface SessionIndexMirrorOverflowEvent {
+  pending_count: number;
+}
+
 export interface ProjectLocateDegradedEvent {
   reason: DegradedLocation['reason'];
 }
@@ -1791,6 +1839,68 @@ export const telemetryEventDefinitions = {
     properties: {
       pending_count: 'Number of queued mirror writes left pending',
       consecutive_failures: 'Number of consecutive write failures that triggered the give-up',
+    },
+  }),
+  session_index_prepare_finished: defineTelemetryEvent<SessionIndexPrepareFinishedEvent>({
+    owner: 'kimi-code',
+    comment: 'A session index prepare run settles or exceeds the caller deadline.',
+    properties: {
+      outcome: 'How prepare settled: reused a fresh generation, reconciled, projected from scratch, degraded, or exceeded the deadline',
+      duration_ms: 'Wall-clock time spent in prepare in milliseconds',
+      deadline_ms: 'Caller deadline in milliseconds when one was supplied',
+    },
+  }),
+  session_index_read_fallback: defineTelemetryEvent<SessionIndexReadFallbackEvent>({
+    owner: 'kimi-code',
+    comment: 'A session index read falls back to scanning authoritative session files, reported once per fallback episode and at most once per minute per reason.',
+    properties: {
+      operation: 'Read operation that fell back: get, list, list_directory, or count',
+      fallback_reason: 'Why the read model could not serve this read',
+      duration_ms: 'Wall-clock time spent serving this fallback read in milliseconds',
+    },
+  }),
+  session_index_reconciled: defineTelemetryEvent<SessionIndexReconciledEvent>({
+    owner: 'kimi-code',
+    comment: 'The session index finishes an incremental reconciliation against authoritative session files.',
+    properties: {
+      trigger: 'What scheduled the reconciliation: startup, interval, manual, or remove',
+      duration_ms: 'Reconciliation wall-clock time in milliseconds',
+      scanned_sessions: 'Number of authoritative sessions discovered during reconciliation',
+      upserted: 'Number of session rows inserted or updated',
+      removed: 'Number of stale session rows deleted',
+    },
+  }),
+  session_index_sqlite_busy: defineTelemetryEvent<SessionIndexSqliteBusyEvent>({
+    owner: 'kimi-code',
+    comment: 'A SQLite operation hits repeated lock contention (at least 3 retries) or exhausts its busy retry budget.',
+    properties: {
+      operation: 'SQLite operation that contended on a lock',
+      retries: 'Number of busy retries performed',
+      duration_ms: 'Wall-clock time including retry backoff in milliseconds',
+      exhausted: 'Whether the operation still failed with SQLITE_BUSY after all retries',
+    },
+  }),
+  session_index_sqlite_quarantined: defineTelemetryEvent<SessionIndexSqliteQuarantinedEvent>({
+    owner: 'kimi-code',
+    comment: 'A confirmed corrupt SQLite session index is quarantined and reopened fresh for rebuild.',
+    properties: {
+      operation: 'SQLite operation that encountered the corruption',
+      duration_ms: 'Wall-clock time to confirm corruption, quarantine, and reopen in milliseconds',
+    },
+  }),
+  session_index_sqlite_slow: defineTelemetryEvent<SessionIndexSqliteSlowEvent>({
+    owner: 'kimi-code',
+    comment: 'A synchronous SQLite call on the event-loop thread takes at least 200ms to return, reported at most once per minute per operation.',
+    properties: {
+      operation: 'SQLite operation that ran slowly',
+      duration_ms: 'Synchronous call wall-clock duration in milliseconds',
+    },
+  }),
+  session_index_mirror_overflow: defineTelemetryEvent<SessionIndexMirrorOverflowEvent>({
+    owner: 'kimi-code',
+    comment: 'The session index mirror queue reaches capacity and drops summaries until it drains.',
+    properties: {
+      pending_count: 'Number of queued mirror summaries at capacity',
     },
   }),
   project_locate_degraded: defineTelemetryEvent<ProjectLocateDegradedEvent>({

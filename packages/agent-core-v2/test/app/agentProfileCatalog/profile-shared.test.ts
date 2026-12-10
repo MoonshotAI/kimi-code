@@ -322,6 +322,25 @@ describe('renderSystemPromptResult', () => {
     expect(overridden).toContain('GUI_STYLE');
     expect(overridden).not.toContain('Kimi Code CLI');
   });
+
+  it('places the writing rules in the communication section for full and read-only profiles', () => {
+    const communicationSection = (prompt: string) =>
+      prompt.slice(prompt.indexOf('# Communicating with the user'), prompt.indexOf('# Tool use'));
+    const full = communicationSection(renderSystemPromptResult('', {}, { skillActive: true }).text);
+    const readOnly = communicationSection(
+      renderSystemPromptResult('', {}, { skillActive: true, readOnly: true }).text,
+    );
+
+    for (const section of [full, readOnly]) {
+      expect(section).toContain(
+        'Follow these rules in all user-facing responses, progress notes and final answers alike:\n1. State what you did',
+      );
+      expect(section).toContain('NEVER use defensive contrastive framing');
+      expect(section).toContain(
+        'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
+      );
+    }
+  });
 });
 
 describe('normalizeAgentProfile', () => {

@@ -5,6 +5,7 @@ import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
+import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
@@ -32,6 +33,7 @@ import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
+import { relaunchDesktop } from './relaunch';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
@@ -124,7 +126,7 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
       return;
     case 'restart-app':
       markQuitting();
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
       return;
   }
@@ -137,7 +139,8 @@ export function main(): void {
     );
   }
 
-  if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  if (app.isPackaged && !acquireSingleInstanceLock()) {
+    log.info('[launch] another instance holds the single-instance lock; handed off to it and quitting');
     app.quit();
     return;
   }

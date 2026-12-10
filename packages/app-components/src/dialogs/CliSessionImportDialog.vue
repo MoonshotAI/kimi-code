@@ -367,8 +367,7 @@ async function submit(): Promise<void> {
 .cli-import-dialog__list {
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
-  min-height: 120px;
-  max-height: min(360px, 50vh);
+  height: min(360px, 50vh);
   overflow-y: auto;
   padding: var(--space-2);
 }

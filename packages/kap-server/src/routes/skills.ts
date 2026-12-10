@@ -11,6 +11,7 @@ import {
   IConfigService,
   IFileService,
   IFlagService,
+  IHostFileSystem,
   IPluginService,
   ISessionContext,
   ISessionIndex,
@@ -25,8 +26,11 @@ import {
   resumeSessionById,
   MERGE_ALL_AVAILABLE_SKILLS_SECTION,
   SKILL_SOURCE_PRIORITY,
+  SKILLS_SECTION,
+  SkillDisablePolicy,
   configuredRoots,
   projectRootsForDirs,
+  realpathOrSelf,
   sessionMediaOriginalsDir,
   userRoots,
   type ISessionScopeHandle,
@@ -34,6 +38,7 @@ import {
   type SkillDefinition,
   type ExtraSkillDirsConfig,
   type MergeAllAvailableSkillsConfig,
+  type SkillsConfig,
   IAgentLoopService,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
@@ -307,6 +312,9 @@ export async function runSkillActivation(
         await catalog.ready;
         const skill = catalog.catalog.getSkill(skillId, body.path);
         if (skill === undefined) {
+          if (catalog.catalog.isDisabled(skillId, body.path)) {
+            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" is disabled`);
+          }
           throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" was not found`);
         }
         if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -415,7 +423,6 @@ async function listWorkspaceSkillsForRoots(
     discovery.discover(pluginRootList),
   ]);
 
-  const catalog = new InMemorySkillCatalog();
   const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
   const ordered = [
     {
@@ -429,10 +436,19 @@ async function listWorkspaceSkillsForRoots(
     { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
     { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
   ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills, variants } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
-    catalog.registerVariants(variants, { replace: true });
-  }
+  const knownPaths = ordered.flatMap((group) => [
+    ...group.skills.map((skill) => skill.path),
+    ...(group.variants ?? []).map((skill) => skill.path),
+  ]);
+  const hostFs = core.accessor.get(IHostFileSystem);
+  const catalog = new InMemorySkillCatalog(
+    await SkillDisablePolicy.create(
+      config.get<SkillsConfig>(SKILLS_SECTION),
+      (path) => realpathOrSelf(hostFs, path),
+      knownPaths,
+    ),
+  );
+  for (const group of ordered) catalog.applyContribution(group);
   return catalog.listSkills();
 }
 

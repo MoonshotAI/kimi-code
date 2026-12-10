@@ -1645,7 +1645,7 @@ export class WorktreeInventory {
     const primaryStamp = await this.primaryRootsStamp(filter);
     const page = await this.core.accessor.get(ISessionIndex).listRecent({
       includeArchived: true,
-      workspaceIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
+      projectIds: filter?.visibleWorkspaceIds === undefined ? undefined : [...filter.visibleWorkspaceIds],
       visibility: filter?.clientKind,
     });
     const summaries = page.items.filter((summary) => summary.cwd !== undefined);
@@ -1657,7 +1657,7 @@ export class WorktreeInventory {
       const key = canonicalByCwd.get(summary.cwd!)!;
       const entry: IndexedSession = {
         id: summary.id,
-        workspaceId: summary.workspaceId,
+        workspaceId: summary.projectId,
         title: summary.title ?? '',
         archived: summary.archived,
         settingUp: storedSessionWorktree(summary.custom)?.setup.status === 'running',

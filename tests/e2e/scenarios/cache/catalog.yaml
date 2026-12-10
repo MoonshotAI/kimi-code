@@ -847,26 +847,6 @@ sources:
     entries: [D8]
 
   - kind: record
-    name: token_counting.measured
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.rebased
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.truncated
-    affects: request
-    entries: [A4]
-
-  - kind: record
-    name: token_counting.turn_recorded
-    affects: request
-    entries: [A4]
-
-  - kind: record
     name: tool_select.initialized
     affects: request
     entries: [C3]
@@ -1320,6 +1300,11 @@ sources:
     name: services
     affects: nothing
     reason: Endpoints and credentials of the sign-in services; they decide where to sign in and go in request headers.
+
+  - kind: config
+    name: skills
+    affects: request
+    entries: [C4]
 
   - kind: config
     name: subagent

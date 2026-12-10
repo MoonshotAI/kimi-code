@@ -33,7 +33,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "从 kimi-cli 迁移 `~/.kimi` 后第一次启动没有 E2E，迁移只有 packages/migration-legacy 的单测；带着旧版本数据第一次启动、打开旧会话接着聊见 J3 的 old-session"
+          "scenarios": [
+            "startup/kimi-cli-session-carries-on-after-migration.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
@@ -50,12 +52,13 @@
           "dimension": "cancel-undo-compact",
           "scenarios": [
             "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts",
-            "account/cancelled-sign-in-never-completes-later.spec.ts"
+            "account/cancelled-sign-in-never-completes-later.spec.ts",
+            "account/first-message-waits-in-the-input-while-the-user-signs-in.spec.ts"
           ]
         },
         {
           "dimension": "two-clients",
-          "notApplicable": "新装后的第一个会话只有一个客户端；两个客户端连着同一个会话在 J3、J5 里看"
+          "notApplicable": "新装后的第一个会话只有一个客户端；两个客户端连着同一个会话在 J2、J3、J5 里看"
         },
         {
           "dimension": "windows-text",
@@ -134,7 +137,9 @@
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "scenarios": [
+            "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
@@ -204,7 +209,9 @@
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "scenarios": [
+            "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
+          ]
         },
         {
           "dimension": "windows-text",
@@ -429,7 +436,9 @@
         },
         {
           "dimension": "windows-text",
-          "gap": "Windows 上用 npx 这类 .cmd 脚本启动的 stdio MCP 服务（#4804）没有场景：testkit 的假 MCP 服务只走 HTTP"
+          "scenarios": [
+            "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts"
+          ]
         },
         {
           "dimension": "bad-config",
@@ -437,8 +446,7 @@
             "config/invalid-config-sections-are-shown.spec.ts"
           ]
         }
-      ],
-      "note": "要 OAuth 授权的 MCP 服务（#5197、#5246）没有场景：testkit 的假 MCP 服务不带授权"
+      ]
     },
     {
       "id": "J8",
@@ -545,6 +553,7 @@
         {
           "dimension": "mid-turn-event",
           "scenarios": [
+            "agents/swarm-card-shows-each-member-while-it-runs.spec.ts",
             "turn/background-subagent-notification-keeps-the-earlier-reply.spec.ts",
             "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
           ]
@@ -555,8 +564,7 @@
             "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
           ]
         }
-      ],
-      "note": "Swarm 面板（#4922 漏到用户手里的情形）没有场景"
+      ]
     },
     {
       "id": "J11",

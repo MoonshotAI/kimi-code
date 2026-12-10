@@ -3,7 +3,7 @@ import { createBrowserFocusRequest } from './browserFocusRequest';
 import { onScopeDispose, readonly, ref, watch, type Ref } from 'vue';
 import { openDialogCount, registerExternalMenuSurface } from '@moonshot-ai/app-ui';
 import type { AppModel } from '@moonshot-ai/app-core/api';
-import type { QuickModelMenuAction, QuickModelMenuPayload } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
 import type {
   BrowserOverlayAction,
   BrowserOverlayAnchor,
@@ -25,11 +25,11 @@ interface BrowserOverlayHostBridge {
 export interface BrowserOverlayMenuRegistration {
   id: string;
   items: () => BrowserOverlayMenuItem[];
-  modelMenu?: () => QuickModelMenuPayload;
+  modelMenu?: () => ModelSelectMenuPayload;
   footerStart?: () => number;
   highlightQuery?: () => string;
   onSelect: (itemId: string) => void;
-  onModelAction?: (action: QuickModelMenuAction) => void;
+  onModelAction?: (action: ModelSelectMenuAction) => void;
   onClose?: (payload: BrowserOverlayClosed) => void;
   onDismiss?: () => void;
   width?: number;
@@ -85,7 +85,7 @@ function browserOverlayBridge(): BrowserOverlayHostBridge | null {
 
 const registeredIds = new Set<string>();
 
-export function toPlainModelMenuPayload(payload: QuickModelMenuPayload): QuickModelMenuPayload {
+export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelSelectMenuPayload {
   const copyModel = (model: AppModel): AppModel => ({
     id: model.id,
     provider: model.provider,
@@ -106,6 +106,17 @@ export function toPlainModelMenuPayload(payload: QuickModelMenuPayload): QuickMo
     ...(payload.currentModelId === undefined ? {} : { currentModelId: payload.currentModelId }),
     ...(payload.currentEffort === undefined ? {} : { currentEffort: payload.currentEffort }),
     ...(payload.effortDescriptions === undefined ? {} : { effortDescriptions: { ...payload.effortDescriptions } }),
+    ...(payload.options === undefined ? {} : {
+      options: payload.options.map((option) => ({
+        id: option.id,
+        label: option.label,
+        ...(option.description === undefined ? {} : { description: option.description }),
+        ...(option.value === undefined ? {} : { value: option.value }),
+        ...(option.selected === undefined ? {} : { selected: option.selected }),
+        ...(option.disabled === undefined ? {} : { disabled: option.disabled }),
+        placement: option.placement,
+      })),
+    }),
   };
 }
 

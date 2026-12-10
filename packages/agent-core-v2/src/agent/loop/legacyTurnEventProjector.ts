@@ -1,6 +1,11 @@
 import type { AssistantMessage, UserMessage } from '@moonshot-ai/core/llm/message';
 import type { FinishReason, LlmTiming } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, mergeUsagePatch, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  emptyUsage,
+  mergeUsagePatch,
+  toPublicUsage,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import type { LoopEmitted, StepOutcome, TurnOutcome, TurnTrigger } from '@moonshot-ai/core/loop/index';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -294,7 +299,7 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.delta.usage': {
         if (activeTurnId !== event.turnId || current === undefined) return;
-        current.usage = mergeUsagePatch(current.usage, event.usage);
+        current.usage = toPublicUsage(mergeUsagePatch(current.usage, event.usage));
         return;
       }
       case 'llm.delta.finish': {
@@ -305,7 +310,10 @@ export function subscribeLegacyTurnEvents(
       }
       case 'llm.ended': {
         if (activeTurnId !== event.turnId || current === undefined) return;
-        if (event.outcome.type === 'done') current.timing = event.outcome.timing;
+        if (event.outcome.type === 'done') {
+          current.timing = event.outcome.timing;
+          current.usage = toPublicUsage(event.outcome.usage);
+        }
         return;
       }
       case 'llm.retry': {

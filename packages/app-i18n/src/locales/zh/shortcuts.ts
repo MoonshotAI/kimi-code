@@ -24,6 +24,7 @@ export default {
     selectNextSibling: { label: '下一条', desc: '在当前标签页中选中下一条会话 / 下一个项目' },
     navigateBack: { label: '后退', desc: '回到上一个查看的会话' },
     navigateForward: { label: '前进', desc: '前往浏览历史中的下一个会话' },
+    toggleDebugContext: { label: '显示/隐藏调试上下文', desc: '在调试模式下切换对话流中隐藏模型上下文的显示与隐藏' },
     send: { label: '发送消息', desc: '发送输入框中的内容' },
     newline: { label: '换行', desc: '在输入框中插入换行' },
   },

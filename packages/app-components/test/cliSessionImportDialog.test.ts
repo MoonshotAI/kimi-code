@@ -458,4 +458,69 @@ describe('CliSessionImportDialog', () => {
     expect(document.querySelector('.cli-import-dialog__more-button')).toBeNull();
     expect(document.body.textContent).toContain('已选 1 项');
   });
+
+  it.each(['succeeds', 'fails'] as const)(
+    'pages through search results after a load more for the previous query %s late',
+    async (outcome) => {
+      const mira = '/Users/test/dev/mira';
+      const kimi = '/Users/test/dev/kimi-code';
+      const matches = Array.from({ length: 55 }, (_, i) => candidate(`m${i + 1}`, `match ${i + 1}`, kimi, i + 1));
+      const obsolete = deferred<{ total: number; groups: AppImportableSessionGroup[]; nextCursor?: string }>();
+      const listImportableSessions = vi
+        .fn()
+        .mockResolvedValueOnce({
+          total: 100,
+          groups: [groupOf(mira, [candidate('o1', '原列表第一条', mira, 1)], 100)],
+          nextCursor: 'orig-1',
+        })
+        .mockImplementationOnce(() => obsolete.promise)
+        .mockResolvedValueOnce({ total: 55, groups: [groupOf(kimi, matches.slice(0, 50), 55)], nextCursor: 'match-1' })
+        .mockResolvedValueOnce({ total: 55, groups: [groupOf(kimi, matches.slice(50), 55)] });
+      mountDialog([], { listImportableSessions });
+
+      await store.openDialog();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(1));
+      document.querySelector<HTMLButtonElement>('.cli-import-dialog__more-button')!.click();
+      await nextTick();
+      expect(store.loadingMore).toBe(true);
+
+      vi.useFakeTimers();
+      const searchInput = document.querySelector<HTMLInputElement>('.cli-import-dialog__search-input')!;
+      searchInput.value = 'match';
+      searchInput.dispatchEvent(new Event('input'));
+      await vi.advanceTimersByTimeAsync(200);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(50));
+
+      if (outcome === 'succeeds') {
+        obsolete.resolve({
+          total: 100,
+          groups: [groupOf(mira, [candidate('o2', '原列表第二页', mira, 2)], 100)],
+          nextCursor: 'orig-2',
+        });
+      } else {
+        obsolete.reject(new Error('load more failed'));
+      }
+      await obsolete.promise.catch(() => undefined);
+      await nextTick();
+
+      expect(store.loadingMore).toBe(false);
+      expect(store.loadMoreError).toBe(false);
+      expect(store.nextCursor).toBe('match-1');
+      const moreButton = document.querySelector<HTMLButtonElement>('.cli-import-dialog__more-button')!;
+      expect(moreButton.textContent?.trim()).toBe('加载更多');
+
+      moreButton.click();
+      await vi.waitFor(() => expect(sessionRows()).toHaveLength(55));
+      expect(listImportableSessions).toHaveBeenLastCalledWith({
+        target: 'desktop',
+        clientKinds: ['cli'],
+        q: 'match',
+        limit: 50,
+        cursor: 'match-1',
+      });
+      expect(sessionRows().map((row) => row.dataset['sessionId'])).toEqual(matches.map((item) => item.id));
+      expect(document.querySelector('.cli-import-dialog__more-button')).toBeNull();
+    },
+  );
 });

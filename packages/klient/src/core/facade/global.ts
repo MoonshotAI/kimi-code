@@ -110,7 +110,7 @@ export type ImportCustomRegistryResult = Awaited<
 export interface GlobalSessionsFacade {
   list(query: SessionListQuery): Promise<Page<SessionSummary>>;
   get(id: string): Promise<SessionSummary | undefined>;
-  countActive(workspaceIds: readonly string[]): Promise<number>;
+  countActive(projectIds: readonly string[]): Promise<number>;
   create(input: {
     workDir: string;
     additionalDirs?: readonly string[];
@@ -327,8 +327,8 @@ export function createGlobalFacade(scoped: ScopedCaller, scopedStream: ScopedStr
       list: (query) =>
         call('sessionIndex', 'listRecent', [query]) as Promise<Page<SessionSummary>>,
       get: (id) => call('sessionIndex', 'get', [id]) as Promise<SessionSummary | undefined>,
-      countActive: (workspaceIds) =>
-        call('sessionIndex', 'count', [{ workspaceIds }]) as Promise<number>,
+      countActive: (projectIds) =>
+        call('sessionIndex', 'count', [{ projectIds }]) as Promise<number>,
       create: async ({ workDir, additionalDirs, title, mcpServers, environmentId }) => {
         const handle = (await scoped({}, 'sessionManager', 'create', [
           { workDir, additionalDirs, mcpServers, environmentId },
