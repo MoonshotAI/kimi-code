@@ -157,6 +157,7 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
@@ -194,6 +195,10 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolea
   if (!composerRef.value) return false;
   composerRef.value.loadForEdit(value, snapshot);
   return true;
+}
+
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
+  composerRef.value?.rememberInHistory?.(text, snapshot);
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
@@ -421,7 +426,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>

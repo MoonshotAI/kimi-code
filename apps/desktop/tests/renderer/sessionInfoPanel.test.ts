@@ -996,6 +996,7 @@ describe('SessionInfoPanel', () => {
   it('keeps compact clickable while a turn is running and reflects queued and compacting phases', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
+    const cancelCompact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -1017,7 +1018,7 @@ describe('SessionInfoPanel', () => {
     });
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact }) });
+    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact, onCancelCompact: cancelCompact }) });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -1029,12 +1030,15 @@ describe('SessionInfoPanel', () => {
     btn().click();
     expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase(null, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase(null, { promptId: 'p_compact' });
     await nextTick();
-    expect(btn().disabled).toBe(true);
-    expect(btn().textContent?.trim()).toBe('等待压缩');
+    expect(btn().disabled).toBe(false);
+    expect(btn().textContent?.trim()).toBe('本轮结束后压缩');
+    btn().click();
+    expect(cancelCompact).toHaveBeenCalledOnce();
+    expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase({ status: 'running' }, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase({ status: 'running' }, { promptId: 'p_compact' });
     await nextTick();
     expect(btn().disabled).toBe(true);
     expect(btn().getAttribute('aria-busy')).toBe('true');

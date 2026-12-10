@@ -1,3 +1,4 @@
+import { sessionWorktreeBlocksSend, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { GOAL_OBJECTIVE_MAX_LENGTH, isDaemonApiError } from '@moonshot-ai/app-core/api';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { getClientApi } from '../client/api';
@@ -38,14 +39,16 @@ export interface GoalPromptPipeline {
     editText?: string,
     opts?: { recoverConflicts?: boolean; forceQueue?: boolean },
   ) => Promise<'ok' | 'rejected' | 'queued'>;
-  steerPromptDirect: (
+  steerPrompt: (
     prompt: PromptEnvelope,
+    editText?: string,
     targetSid?: string,
-  ) => Promise<'ok' | 'rejected' | 'noop'>;
+  ) => Promise<'ok' | 'rejected' | 'queued'>;
   submitPromptInternal: (
     sessionId: string,
     prompt: PromptEnvelope,
-  ) => Promise<'ok' | 'rejected'>;
+    opts?: { delivery?: 'queue' | 'steer'; editText?: string },
+  ) => Promise<'ok' | 'rejected' | 'queued'>;
   flushQueueHead: (sessionId: string) => void;
 }
 
@@ -182,7 +185,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
       skills: input.skills ?? [],
     };
     if (opts?.delivery === 'steer') {
-      const outcome = await promptPipeline.steerPromptDirect(prompt, sid);
+      const outcome = await promptPipeline.steerPrompt(prompt, opts?.editText, sid);
       return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
     }
     if (sessionsStore().activeSessionId === sid) {
@@ -193,19 +196,13 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
       );
       return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
     }
-    const turnActive = sessionsStore().sessions.find((s) => s.id === sid)?.mainTurnActive === true;
-    if (
-      promptStore().inFlightBySession[sid] === true ||
-      turnActive ||
-      (promptStore().queuedBySession[sid]?.length ?? 0) > 0
-    ) {
+    const target = sessionsStore().sessions.find((s) => s.id === sid);
+    if (target !== undefined && (sessionWorktreeBlocksSend(target) || sessionWorktreeHoldsPrompts(target) || target.worktree?.heldPrompt !== undefined)) {
+      if (sessionWorktreeBlocksSend(target)) return { sessionId: createdId ?? sid, promptRejected: true };
       promptStore().enqueueForSession(sid, prompt, opts?.editText);
-      if (promptStore().inFlightBySession[sid] !== true && !turnActive) {
-        promptPipeline.flushQueueHead(sid);
-      }
       return { sessionId: createdId ?? sid, promptRejected: false };
     }
-    const outcome = await promptPipeline.submitPromptInternal(sid, prompt);
+    const outcome = await promptPipeline.submitPromptInternal(sid, prompt, { delivery: 'queue', editText: opts?.editText });
     return { sessionId: createdId ?? sid, promptRejected: outcome === 'rejected' };
   }
 

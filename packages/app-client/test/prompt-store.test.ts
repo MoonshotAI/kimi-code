@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AppMessage } from '@moonshot-ai/app-core/api';
+import type { AppMessage, AppQueuedInput } from '@moonshot-ai/app-core/api';
 import type { PromptEnvelope } from '../src/client/types';
 import { sessionsStore } from '../src/stores/sessions';
-import { chainSteer, promptStore } from '../src/stores/prompt';
+import { movedQueue, promptStore } from '../src/stores/prompt';
 
 const memStorage = new Map<string, string>();
 beforeEach(() => {
@@ -41,6 +41,8 @@ beforeEach(() => {
   sessionsStore().setActiveSessionId(undefined);
   const store = promptStore();
   store.queuedBySession = {};
+  store.queueBySession = {};
+  store.pendingCompactionBySession = {};
   store.inFlightBySession = {};
   store.optimisticMessagesBySession = {};
   store.setDraftEntry('newChat');
@@ -110,51 +112,8 @@ describe('queue actions', () => {
     expect((promptStore().queuedBySession[s] ?? []).map((q) => q.text)).toEqual(['a', 'b']);
   });
 
-  it('enqueueCompactForSession appends a compact entry and hasQueuedCompact detects it', () => {
-    const s = sid();
-    expect(promptStore().hasQueuedCompact(s)).toBe(false);
-    promptStore().enqueueForSession(s, envelope('note'));
-    expect(promptStore().hasQueuedCompact(s)).toBe(false);
-    promptStore().enqueueCompactForSession(s, 'focus on tools');
-    expect(promptStore().hasQueuedCompact(s)).toBe(true);
-    const queued = promptStore().queuedBySession[s] ?? [];
-    expect(queued.map((q) => q.kind ?? 'prompt')).toEqual(['prompt', 'compact']);
-    const compact = queued[1]!;
-    expect(compact.text).toBe('/compact focus on tools');
-    expect(compact.instruction).toBe('focus on tools');
-    expect(compact.enqueuedAt).toBeTypeOf('number');
-    expect(compact.id).toBeTruthy();
-    promptStore().removeQueuedAt(s, 1);
-    expect(promptStore().hasQueuedCompact(s)).toBe(false);
-  });
-
-  it('enqueueCompactForSession without instruction stores the bare command', () => {
-    const s = sid();
-    promptStore().enqueueCompactForSession(s);
-    const compact = (promptStore().queuedBySession[s] ?? [])[0]!;
-    expect(compact.text).toBe('/compact');
-    expect(compact.instruction).toBeUndefined();
-  });
 });
 
-describe('compact flush hold', () => {
-  it('holds, releases once, and reports whether it was held', () => {
-    const s = sid();
-    expect(promptStore().isCompactFlushHeld(s)).toBe(false);
-    promptStore().holdCompactFlush(s);
-    expect(promptStore().isCompactFlushHeld(s)).toBe(true);
-    expect(promptStore().releaseCompactFlush(s)).toBe(true);
-    expect(promptStore().isCompactFlushHeld(s)).toBe(false);
-    expect(promptStore().releaseCompactFlush(s)).toBe(false);
-  });
-
-  it('forgetPromptState drops the hold', () => {
-    const s = sid();
-    promptStore().holdCompactFlush(s);
-    promptStore().forgetPromptState(s);
-    expect(promptStore().isCompactFlushHeld(s)).toBe(false);
-  });
-});
 
 describe('unsettled compaction tracking', () => {
   it('notes started and settled markers and forgets them with prompt state', () => {
@@ -181,52 +140,6 @@ describe('flush failure budget', () => {
   });
 });
 
-describe('steer holds and serialization', () => {
-  it('holds stack and release one at a time', () => {
-    const s = sid();
-    expect(promptStore().isSteerInFlight(s)).toBe(false);
-    promptStore().noteSteerStart(s);
-    promptStore().noteSteerStart(s);
-    expect(promptStore().isSteerInFlight(s)).toBe(true);
-    promptStore().noteSteerSettled(s);
-    expect(promptStore().isSteerInFlight(s)).toBe(true);
-    promptStore().noteSteerSettled(s);
-    expect(promptStore().isSteerInFlight(s)).toBe(false);
-  });
-
-  it('chainSteer runs overlapping calls in click order', async () => {
-    const s = sid();
-    const order: string[] = [];
-    const first = chainSteer(s, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      order.push('first');
-      return 'first';
-    });
-    const second = chainSteer(s, async () => {
-      order.push('second');
-      return 'second';
-    });
-    await expect(first).resolves.toBe('first');
-    await expect(second).resolves.toBe('second');
-    expect(order).toEqual(['first', 'second']);
-  });
-
-  it('chainSteer rides over a rejected predecessor', async () => {
-    const s = sid();
-    const order: string[] = [];
-    const first = chainSteer(s, async () => {
-      order.push('first');
-      throw new Error('boom');
-    });
-    const second = chainSteer(s, async () => {
-      order.push('second');
-      return 'second';
-    });
-    await expect(first).rejects.toThrow('boom');
-    await expect(second).resolves.toBe('second');
-    expect(order).toEqual(['first', 'second']);
-  });
-});
 
 describe('in-flight', () => {
   it('setInFlight writes the flag per session', () => {
@@ -299,15 +212,10 @@ describe('forgetPromptState', () => {
     promptStore().restoreQueueEntry(other, { ...envelope('x'), id: 'x' });
     promptStore().setInFlight(s, true);
     promptStore().addOptimisticMessage(s, bubble('m1'));
-    promptStore().noteAutoCompacted(s);
-    promptStore().noteSteerStart(s);
     promptStore().noteQueueFlushFailure(s, 'k', 1);
-    void chainSteer(s, async () => 'done');
 
     promptStore().forgetPromptState(s);
 
-    expect(promptStore().autoCompactedAt(s)).toBeUndefined();
-    expect(promptStore().isSteerInFlight(s)).toBe(false);
     expect(promptStore().queueFlushFailureFor(s)).toBeUndefined();
     expect(promptStore().queuedBySession[s]).toHaveLength(1);
     expect(promptStore().inFlightBySession[s]).toBe(true);
@@ -323,5 +231,113 @@ describe('forgetPromptState', () => {
     promptStore().clearInFlight(s);
     expect(promptStore().queuedBySession[s]).toBeUndefined();
     expect(promptStore().inFlightBySession[s]).toBeUndefined();
+  });
+});
+
+function queuedInput(promptId: string): AppQueuedInput {
+  return {
+    promptId,
+    content: [{ type: 'text', text: `text of ${promptId}` }],
+    createdAt: '2026-12-05T00:00:00.000Z',
+  };
+}
+
+describe('server queue mirror', () => {
+  it('movedQueue reorders prompt entries by prompt id', () => {
+    const entries = [queuedInput('a'), queuedInput('c'), queuedInput('b')];
+    expect(movedQueue(entries, 'b', 'a')?.map((e) => e.promptId)).toEqual(['b', 'a', 'c']);
+    expect(movedQueue(entries, 'a')?.map((e) => e.promptId)).toEqual(['c', 'b', 'a']);
+    expect(movedQueue(entries, 'missing', 'a')).toBeUndefined();
+    expect(movedQueue(entries, 'a', 'missing')).toBeUndefined();
+    expect(movedQueue(entries, 'a', 'a')).toBeUndefined();
+  });
+
+  it('tracks confirmed snapshots across optimistic moves and restores on failure', () => {
+    const s = sid();
+    promptStore().setQueue(s, [queuedInput('a'), queuedInput('b'), queuedInput('c')]);
+    promptStore().showQueue(s, movedQueue(promptStore().queueBySession[s] ?? [], 'c', 'a')!);
+    promptStore().confirmQueueMove(s, 'c', 'a');
+    promptStore().showQueue(s, movedQueue(promptStore().queueBySession[s] ?? [], 'b', 'c')!);
+    expect((promptStore().queueBySession[s] ?? []).map((e) => e.promptId)).toEqual(['b', 'c', 'a']);
+    promptStore().restoreConfirmedQueue(s);
+    expect((promptStore().queueBySession[s] ?? []).map((e) => e.promptId)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('keeps listed optimistic bubbles until echoed and only prunes withdrawn ones on reconnect', () => {
+    const s = sid();
+    promptStore().addOptimisticMessage(s, bubble('m1', { 'kimiWeb.promptId': 'p1', 'kimiWeb.queued': true }));
+    promptStore().setQueue(s, [queuedInput('p1')]);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m1']);
+
+    promptStore().setQueue(s, []);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m1']);
+
+    promptStore().addOptimisticMessage(s, bubble('m2', { 'kimiWeb.promptId': 'p2', 'kimiWeb.queued': true }));
+    promptStore().awaitQueueSnapshots();
+    promptStore().setQueue(s, [queuedInput('p2')]);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m2']);
+  });
+
+  it('drops optimistic bubbles for withdrawn prompt ids while keeping normal dequeues and same-tick requeues', () => {
+    const s = sid();
+    promptStore().addOptimisticMessage(s, bubble('m1', { 'kimiWeb.promptId': 'p1', 'kimiWeb.queued': true }));
+    promptStore().addOptimisticMessage(s, bubble('m2', { 'kimiWeb.promptId': 'p2', 'kimiWeb.queued': true }));
+    promptStore().setQueue(s, [queuedInput('p1'), queuedInput('p2')]);
+
+    promptStore().setQueue(s, [queuedInput('p2')]);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m1', 'm2']);
+
+    promptStore().setQueue(s, [queuedInput('p2')], ['p1']);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m2']);
+
+    promptStore().setQueue(s, [queuedInput('p2')], ['p2']);
+    expect((promptStore().optimisticMessagesBySession[s] ?? []).map((m) => m.id)).toEqual(['m2']);
+
+    promptStore().setQueue(s, [], ['p2']);
+    expect(promptStore().optimisticMessagesBySession[s]).toBeUndefined();
+  });
+
+  it('marks a queued optimistic bubble as dequeued only after it leaves the server queue without being canceled', () => {
+    const s = sid();
+    promptStore().setQueue(s, [queuedInput('p1')]);
+    promptStore().addOptimisticMessage(s, bubble('m2', { 'kimiWeb.promptId': 'p2', 'kimiWeb.queued': true }));
+
+    promptStore().setQueue(s, [queuedInput('p1')]);
+    expect(promptStore().optimisticMessagesBySession[s]?.[0]?.metadata?.['kimiWeb.dequeued']).toBeUndefined();
+
+    promptStore().setQueue(s, [queuedInput('p1'), queuedInput('p2')]);
+    expect(promptStore().optimisticMessagesBySession[s]?.[0]?.metadata?.['kimiWeb.dequeued']).toBeUndefined();
+
+    promptStore().setQueue(s, [queuedInput('p2')]);
+    promptStore().setQueue(s, []);
+    expect(promptStore().optimisticMessagesBySession[s]?.[0]?.metadata?.['kimiWeb.queued']).toBe(true);
+    expect(promptStore().optimisticMessagesBySession[s]?.[0]?.metadata?.['kimiWeb.dequeued']).toBe(true);
+  });
+
+  it('dropQueueEntry and clearQueue remove mirrored entries', () => {
+    const s = sid();
+    promptStore().setQueue(s, [queuedInput('a'), queuedInput('b')]);
+    promptStore().dropQueueEntry(s, 'a');
+    expect((promptStore().queueBySession[s] ?? []).map((e) => e.promptId)).toEqual(['b']);
+    promptStore().clearQueue(s);
+    expect(promptStore().queueBySession[s]).toBeUndefined();
+  });
+
+  it('tracks a scheduled compaction separately from the prompt queue and forgets it with prompt state', () => {
+    const s = sid();
+    promptStore().setQueue(s, [queuedInput('p1')]);
+    promptStore().setPendingCompaction(s, { promptId: 'c1', instruction: 'keep decisions' });
+    expect(promptStore().pendingCompactionBySession[s]).toEqual({ promptId: 'c1', instruction: 'keep decisions' });
+    expect((promptStore().queueBySession[s] ?? []).map((e) => e.promptId)).toEqual(['p1']);
+
+    promptStore().clearQueue(s);
+    expect(promptStore().pendingCompactionBySession[s]).toEqual({ promptId: 'c1', instruction: 'keep decisions' });
+
+    promptStore().setPendingCompaction(s, undefined);
+    expect(promptStore().pendingCompactionBySession[s]).toBeUndefined();
+
+    promptStore().setPendingCompaction(s, { promptId: 'c2' });
+    promptStore().forgetPromptState(s);
+    expect(promptStore().pendingCompactionBySession[s]).toBeUndefined();
   });
 });

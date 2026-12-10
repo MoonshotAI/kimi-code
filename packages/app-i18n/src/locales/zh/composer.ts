@@ -20,6 +20,8 @@ export default {
   queueSteerMobile: '立即发送到当前回合',
   queueDragTitle: '拖拽排序',
   editQueued: '编辑（载入到输入框）',
+  compactScheduled: '本轮结束后压缩上下文',
+  cancelScheduledCompact: '取消压缩预约',
   queuedAttachments: '附件 ×{n}',
   attachmentImage: '图片',
   attachmentVideo: '视频',
