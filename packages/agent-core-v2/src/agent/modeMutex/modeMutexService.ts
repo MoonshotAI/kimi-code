@@ -40,12 +40,6 @@ export class AgentModeMutexService extends Disposable implements IAgentModeMutex
         void this.tower.exit('mode-mutex');
       }),
     );
-    this._register(
-      this.dispatcher.hooks.onDidRestore.register('modeMutex', async (_ctx, next) => {
-        if (this.tower.isActive) await this.beforeTowerEnter();
-        await next();
-      }),
-    );
   }
 
   async beforePlanEnter(): Promise<void> {

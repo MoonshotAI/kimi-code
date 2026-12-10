@@ -1,10 +1,11 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -32,14 +33,25 @@ function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>):
   return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
+function pageName(url: string): string {
+  const path = URL.canParse(url) ? new URL(url).pathname : '';
+  const last = path.split('/').findLast((part) => part !== '');
+  return last === undefined ? 'page' : last.replace(/\.html$/, '').replaceAll(/[^\w.-]+/g, '_');
+}
+
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected readonly beyond: string[] = [];
   protected readonly trace: string;
   protected readonly context: BrowserContext;
   private readonly pageErrors: string[] = [];
   private readonly name: string;
+  private readonly root: string;
+  private readonly launch: number;
   private tracing = false;
+  private traceStartedAt: number | undefined;
+  private grouped = false;
   private traceProblem: string | undefined;
+  private readonly opened: { readonly page: Page; readonly startedAt: number }[] = [];
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
@@ -50,6 +62,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
     this.context = context;
     this.name = name;
+    this.root = root;
+    this.launch = launch;
     this.signInAccount = account;
     this.localHosts = localHosts;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
@@ -61,9 +75,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       this.pageErrors.push(error.stack ?? error.message);
     });
     context.on('page', (page) => {
+      this.opened.push({ page, startedAt: performance.now() });
       this.watchSockets(page);
     });
-    for (const page of context.pages()) this.watchSockets(page);
+    for (const page of context.pages()) {
+      this.opened.push({ page, startedAt: performance.now() });
+      this.watchSockets(page);
+    }
   }
 
   abstract close(): Promise<void>;
@@ -86,8 +104,9 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
 
-  async signIn(): Promise<void> {
-    await this.window().signIn();
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    await this.window().signIn(ending);
+    if (ending !== 'signed-in') return;
     const finish = this.unfinishedSetup;
     this.unfinishedSetup = undefined;
     if (finish !== undefined) await finish();
@@ -487,8 +506,42 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected async startTrace(): Promise<void> {
+    this.traceStartedAt = performance.now();
     await this.context.tracing.start({ screenshots: true, snapshots: true });
     this.tracing = true;
+  }
+
+  async mark(label: string): Promise<void> {
+    if (!this.tracing) return;
+    try {
+      if (this.grouped) await this.context.tracing.groupEnd();
+      await this.context.tracing.group(label);
+      this.grouped = true;
+    } catch (error) {
+      this.traceProblem ??= `The trace could not group the step ${JSON.stringify(label)}: ${reasonOf(error)}`;
+    }
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const found: Recording[] = [];
+    if (this.traceStartedAt !== undefined && existsSync(this.trace)) found.push({ name: TRACE, path: this.trace, contentType: REPLAY_TYPES.trace, startedAt: this.traceStartedAt });
+    const names = new Set<string>();
+    for (const { page, startedAt } of this.opened) {
+      const video = page.video();
+      if (video === null || page.url() === 'about:blank') continue;
+      const base = page === this.page ? `${this.name}-${this.launch}` : `${this.name}-${this.launch}-${pageName(page.url())}`;
+      let name = `${base}.webm`;
+      for (let copy = 2; names.has(name); copy += 1) name = `${base}-${copy}.webm`;
+      const target = join(this.root, name);
+      const path = await video.saveAs(target).then(
+        () => target,
+        () => video.path().catch(() => undefined),
+      );
+      if (path === undefined || !existsSync(path) || statSync(path).size === 0) continue;
+      names.add(name);
+      found.push({ name, path, contentType: REPLAY_TYPES.video, startedAt });
+    }
+    return found;
   }
 
   async frame(): Promise<Frame> {
@@ -530,6 +583,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected async saveTrace(): Promise<void> {
     if (!this.tracing) return;
     this.tracing = false;
+    if (this.grouped) {
+      this.grouped = false;
+      await this.context.tracing.groupEnd().catch(() => undefined);
+    }
     try {
       await this.context.tracing.stop({ path: this.trace });
     } catch (error) {
@@ -538,7 +595,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [...(existsSync(this.trace) ? [{ name: `${this.name}-trace`, path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
+    return [{ name: `${this.name}-page`, body: this.lastPage }];
   }
 
   protected pageProblems(): readonly string[] {

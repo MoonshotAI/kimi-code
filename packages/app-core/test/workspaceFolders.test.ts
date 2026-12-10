@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { workspaceFolders } from '../src/client/workspaceFolders';
-import { loadSessionInfoPanelEnabled, saveSessionInfoPanelEnabled, STORAGE_KEYS } from '../src/lib/storage';
+import { loadSessionInfoBesidePanel, loadSessionInfoPanelEnabled, saveSessionInfoBesidePanel, saveSessionInfoPanelEnabled, STORAGE_KEYS } from '../src/lib/storage';
 
 describe('workspaceFolders', () => {
   it('puts the primary root first and preserves additional directory order', () => {
@@ -35,5 +35,15 @@ describe('session info panel preference', () => {
     expect(loadSessionInfoPanelEnabled()).toBe(false);
     saveSessionInfoPanelEnabled(true);
     expect(loadSessionInfoPanelEnabled()).toBe(true);
+  });
+
+  it('keeps session info off beside the right panel until the user turns it on there', () => {
+    expect(loadSessionInfoBesidePanel()).toBe(false);
+    localStorage.setItem(STORAGE_KEYS.sessionInfoBesidePanel, '"unexpected"');
+    expect(loadSessionInfoBesidePanel()).toBe(false);
+    saveSessionInfoBesidePanel(true);
+    expect(loadSessionInfoBesidePanel()).toBe(true);
+    saveSessionInfoBesidePanel(false);
+    expect(loadSessionInfoBesidePanel()).toBe(false);
   });
 });

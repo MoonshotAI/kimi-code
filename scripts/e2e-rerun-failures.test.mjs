@@ -63,7 +63,7 @@ await test('reruns one case in its own project and file, five times, within its 
     `--grep=${titleGrep(flaky)}`,
     '--repeat-each=5',
     '--global-timeout=200000',
-    '--reporter=list,json',
+    '--reporter=./support/run-records.ts,list,json',
     '--output=/tmp/e2e-rerun-1/test-results',
   ]);
   assert.equal(new RegExp(args[1], 'gi').test('/home/runner/work/kimi-code/kimi-code/tests/e2e/scenarios/question/answer.spec.ts'), true);

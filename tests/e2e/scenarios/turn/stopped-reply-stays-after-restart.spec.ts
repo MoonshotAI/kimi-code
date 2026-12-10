@@ -33,8 +33,8 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Five minutes.');
     const requests = model.requests('main');
-    expect(requests.map((request) => request.state)).toEqual(['aborted', 'finished']);
-    expect(requests[1]?.texts('user').filter((text) => text.includes(prompt))).toHaveLength(1);
-    expect(requests[1]?.userTextsSinceReply.at(-1)).toBe(followUp);
+    expect(requests.map((request) => request.state), '被停止的请求被产品取消，重启后的追问正常完成').toEqual(['aborted', 'finished']);
+    expect(requests[1]?.texts('user').filter((text) => text.includes(prompt)), '重启后的上下文只保留一次被停止回合的提示').toHaveLength(1);
+    expect(requests[1]?.userTextsSinceReply.at(-1), '重启后新问题作为最新提示交给模型').toBe(followUp);
   },
 );

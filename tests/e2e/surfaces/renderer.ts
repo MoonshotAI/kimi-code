@@ -37,6 +37,7 @@ import {
   type DriverActionsOn,
   type KimiAccount,
   type KimiSignIn,
+  type SignInEnding,
   type PermissionMode,
   type GoalAction,
   type GoalState,
@@ -205,6 +206,7 @@ const STOP_MARK_QUIET_MS = 200;
 const CONTINUE = 'Continue';
 const QUEUE_WAITING = /\d+ waiting to send$/;
 const STEER_RECEIPT = /^(?:Unread|Read)$/;
+const SENDING_BUBBLE = '[data-turn-id^="msg_opt_"]';
 const RUNNING_STEER_TIP = 'Messages sent while running now steer into the current turn by default.';
 const QUESTION_MAIN = /^(?:Submit|Next question)$/;
 const QUESTION_STEPS = /^(?:Next question|Back)$/;
@@ -325,10 +327,13 @@ const CANCEL = 'Cancel';
 export type MenuPage = () => Promise<Page>;
 
 export const WELCOME_DIALOG = 'Welcome to Kimi Code';
+const MODEL_UNAVAILABLE_DIALOG = 'Session model unavailable';
+const CHANGE_MODEL = 'Change model';
 const WIZARD_CONTINUE = 'Continue';
 const ACCOUNT_SIGN_IN_CARD = /^(?:Sign in with Kimi|Kimi Code)\b/;
 const SIGN_IN_FAILURES = ['Sign-in cancelled', 'Device code expired', 'Sign-in failed', 'Lost connection'];
 const SIGN_IN_RETRY = 'Retry';
+const SIGN_IN_CLOSE = 'Close';
 const SIGN_IN_ITEM = 'Sign in';
 const SIGN_OUT_ITEM = 'Sign out';
 const SIGN_OUT_DIALOG = 'Sign out';
@@ -520,7 +525,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     this.kimi = kimi;
   }
 
-  async signIn(): Promise<void> {
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
     const signIn = this.kimi;
     if (signIn === undefined) throw new Error('signIn() needs the fake Kimi account; give the scenario the kimiAccount option.');
     const wizard = this.page.getByRole('dialog', { name: WELCOME_DIALOG });
@@ -528,6 +533,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const issued = signIn.account.signIns().length;
     let flow: Locator;
     if (await wizard.isVisible()) {
+      if (ending === 'cancelled') throw new Error(`signIn('cancelled') is only supported from the sign-in dialog; use kimiAccount: true to skip the welcome wizard.\n${await this.describe()}`);
       flow = wizard;
       if (!(await this.signInRetry(flow).isVisible())) {
         await this.press('signIn()', `the ${WIZARD_CONTINUE} button`, wizard.getByRole('button', { name: WIZARD_CONTINUE, exact: true }));
@@ -556,6 +562,16 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     await this.wait(`the product to open the verification page for ${login.userCode} in the browser`, () =>
       Promise.resolve(signIn.opened().some((url) => opensVerification(url, login)) ? true : undefined),
     );
+    if (ending === 'cancelled') {
+      await this.press('signIn()', 'the sign-in dialog close button', dialog.getByRole('button', { name: SIGN_IN_CLOSE, exact: true }));
+      await this.wait('the sign-in dialog to close', async () => ((await dialog.isVisible()) ? undefined : true));
+      const menu = await this.userMenuState(signIn.account);
+      const state = signIn.account.signIns()[issued]?.state;
+      if (menu !== 'signed-out' || state !== 'pending') {
+        throw new Error(`signIn() expected the cancelled sign-in to leave the user menu showing ${NOT_SIGNED_IN} and the account pending without visiting the verification page, but the menu was ${menu} and the account recorded ${String(state)}.\n${await this.describe()}`);
+      }
+      return;
+    }
     await signIn.visit(login.verificationUrl);
     await this.wait(`the verification page for ${login.userCode} to reach the account`, () => Promise.resolve(signIn.account.signIns()[issued]?.state === 'pending' ? undefined : true));
     await signIn.leave(login.verificationUrl);
@@ -565,6 +581,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       for (const failure of SIGN_IN_FAILURES) if (await flow.getByText(failure, { exact: true }).isVisible()) return failure;
       return undefined;
     });
+    if (ending === 'declined') {
+      const state = signIn.account.signIns()[issued]?.state;
+      if (outcome !== 'Sign-in cancelled' || state !== 'denied') {
+        throw new Error(`signIn() expected the sign-in to be declined, but the product showed ${outcome === 'finished' ? 'a completed sign-in' : JSON.stringify(outcome)} and the account recorded ${String(state)}.\n${await this.describe()}`);
+      }
+      await this.wait(`the sign-in flow to offer ${SIGN_IN_RETRY}`, async () => ((await this.signInRetry(flow).isVisible()) ? true : undefined));
+      return;
+    }
     if (outcome !== 'finished') throw new Error(`signIn() saw the product report that the sign-in did not finish: ${outcome}.\n${await this.describe()}`);
     await this.wait(`the user menu to show ${signIn.account.nickname}`, async () => ((await this.userMenuState(signIn.account)) === 'signed-in' ? true : undefined));
   }
@@ -746,7 +770,8 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
       if ((await message.count()) === 0 || (await this.queuedMessage(text).count()) > 0) return false;
       const receipt = message.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: STEER_RECEIPT });
       const continuation = message.locator('xpath=following-sibling::*[@role="listitem"]');
-      return (await receipt.count()) > 0 || (await continuation.count()) > 0;
+      if ((await receipt.count()) > 0 || (await continuation.count()) > 0) return true;
+      return (await message.locator(SENDING_BUBBLE).count()) === 0 && (await message.locator('.u-steer-receipt').count()) === 0;
     };
     if ((await this.settle(`the message ${JSON.stringify(text)} to reach the running turn`, reached)) === 'over') {
       throw new Error(`steer() did not see ${JSON.stringify(text)} reach the turn before it ended.\n${await this.describe()}`);
@@ -2094,17 +2119,14 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
 
   async expectSessions(titles: readonly string[]): Promise<void> {
     const wanted = titles.toSorted();
-    let previous: string | undefined;
-    const shown = await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
-      const listed = (await this.sessionRows()).map((row) => row.title).toSorted();
-      const reading = JSON.stringify(listed);
-      if (reading === JSON.stringify(wanted)) return listed;
-      const settled = reading === previous && (await this.idle());
-      previous = reading;
-      return settled ? listed : undefined;
-    });
-    if (JSON.stringify(shown) !== JSON.stringify(wanted)) {
-      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${await this.describe()}`);
+    let shown: readonly string[] = [];
+    try {
+      await this.wait(`the sidebar to list the sessions ${JSON.stringify(titles)}`, async () => {
+        shown = (await this.sessionRows()).map((row) => row.title).toSorted();
+        return JSON.stringify(shown) === JSON.stringify(wanted) ? true : undefined;
+      });
+    } catch (cause) {
+      throw new Error(`expectSessions() wanted the sidebar to list ${JSON.stringify(wanted)}, but it lists ${JSON.stringify(shown)}.\n${reasonOf(cause)}`, { cause });
     }
   }
 
@@ -3137,7 +3159,9 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
   }
 
   private async openModelMenu(verb: string): Promise<Page> {
-    await this.press(verb, 'the model button', this.modelPill());
+    const unavailable = this.page.getByRole('dialog', { name: MODEL_UNAVAILABLE_DIALOG, exact: true });
+    if (await unavailable.isVisible()) await this.press(verb, `the ${JSON.stringify(CHANGE_MODEL)} button the product offers for a session whose model is gone`, unavailable.getByRole('button', { name: CHANGE_MODEL, exact: true }));
+    else await this.press(verb, 'the model button', this.modelPill());
     const menu = await this.menus();
     await this.wait('the model menu to open', async () => ((await this.thinkingRow(menu).isVisible()) ? true : undefined));
     return menu;

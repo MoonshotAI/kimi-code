@@ -143,11 +143,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     this.agentState.contributeState(towerKey);
     this.agentState.contributeState(towerOwnerKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('tower', async (_ctx, next) => {
+      this.dispatcher.afterRestore('tower', async () => {
         await this.reconcileForeignTower();
         this.restoreTowerTools();
+        if (this.isActive) {
+          await this.modeMutex.current?.beforeTowerEnter();
+        }
         this.reconcileTowerProjection();
-        await next();
       }),
     );
     if (featureManager !== undefined) {

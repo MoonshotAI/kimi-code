@@ -4,9 +4,10 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { loadFeatureMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
-import { readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
 const MOST_CASES = 15;
 const MOST_COMMITS = 20;
@@ -34,6 +35,7 @@ const PARTS = [
   { key: 'repeat', title: '每条用例重复跑三遍（找竞态，每晚轮到七分之一的场景文件）', fullResults: '运行页的摘要里', candidates: false },
   { key: 'unit', title: '单元测试', fullResults: '各片作业的日志里', candidates: true },
   { key: 'artifacts', title: '发布产物', fullResults: '各作业的日志里', candidates: true },
+  { key: 'perf', title: '性能（和上一个发布版比、长会话）', fullResults: '作业的日志里', candidates: true },
 ];
 const MARK_ORDER = ['new', 'persistent', 'flaky', 'gap', 'unknown'];
 const MARK_NAMES = { new: '新出现', persistent: '连红', flaky: '偶发', gap: '中间缺记录', unknown: '之前几晚没有记录' };
@@ -237,6 +239,7 @@ function triageRequest(user, url) {
 function partOf(name) {
   if ([...UNIT_JOBS, COVERAGE_JOB].some(job => name.startsWith(`${job} / `))) return 'unit';
   if (name.startsWith(`${ARTIFACT_JOB} (`)) return 'artifacts';
+  if (name.startsWith(PERF_JOB)) return 'perf';
   return name.startsWith(REPEAT_JOB) ? 'repeat' : 'e2e';
 }
 
@@ -382,7 +385,7 @@ async function earlierNights(loadHistory, run) {
   }
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, write = () => {} }) {
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, write = () => {} }) {
   let card;
   try {
     const run = await github.run(runId);
@@ -390,7 +393,7 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
     const record = nightRecord({ run, jobs, results });
     const { history, problems } = await earlierNights(loadHistory, run);
-    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems] });
+    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap });
     write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return 'passed';
     card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
@@ -469,7 +472,7 @@ async function main() {
     if (summary !== undefined && summary !== '') appendFileSync(summary, scorecardMarkdown(card));
     console.log(card.headline);
   };
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, write });
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, featureMap: loadFeatureMap(), write });
   if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }

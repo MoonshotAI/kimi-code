@@ -65,6 +65,6 @@ registerScopedService(
   LifecycleScope.App,
   IMcpOAuthStore,
   McpOAuthStoreAdapter,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'mcpConfig',
 );

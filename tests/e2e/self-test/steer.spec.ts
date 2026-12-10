@@ -23,6 +23,23 @@ selfTest('steer', {
         await product.expectReply('Drafting them with the release profile.');
       },
     },
+    'returns once the model writing its reply takes the steer, before the next reply writes anything': {
+      run: async ({ product, model }) => {
+        model.script(
+          held('drafting', say(['Drafting the ', 'notes now.']), 1),
+          held('answering', say('Drafting them with the release profile.'), 0),
+        );
+        await product.send(PROMPT);
+        await model.hold('drafting').reached();
+        await product.steer(STEERED);
+        const answering = await model.hold('answering').reached();
+        expect(answering.userTextsSinceReply.at(-1)).toBe(STEERED);
+        model.hold('answering').release();
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.state)).toEqual(['aborted', 'finished']);
+        await product.expectReply('Drafting them with the release profile.');
+      },
+    },
     'steers the same words again after a long answer pushed the first steer off the screen': {
       run: async ({ product, model }) => {
         model.script(

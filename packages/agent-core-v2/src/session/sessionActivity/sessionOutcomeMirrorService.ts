@@ -66,10 +66,7 @@ export class SessionOutcomeMirror extends Disposable implements ISessionOutcomeM
     const agentStates = handle?.accessor.get(IAgentStateService) as IAgentStateService | undefined;
     if (dispatcher !== undefined && agentStates !== undefined) {
       subscription.add(
-        dispatcher.hooks.onDidRestore.register('session-outcome-mirror', async (_ctx, next) => {
-          await next();
-          await this.reconcileAfterRestore(agentStates);
-        }),
+        dispatcher.afterRestore('session-outcome-mirror', () => this.reconcileAfterRestore(agentStates)),
       );
     }
     subscription.add(

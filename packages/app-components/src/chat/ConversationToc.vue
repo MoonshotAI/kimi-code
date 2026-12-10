@@ -18,7 +18,6 @@ const props = defineProps<{
   activeTurnId: string | null;
   mobile?: boolean;
   sessionLoading?: boolean;
-  tableExpanded?: boolean;
   windowHistory?: boolean;
 }>();
 
@@ -38,11 +37,9 @@ const RAIL_ROW_HEIGHT = 8;
 const DIRECTORY_ROW_HEIGHT = 36;
 const DIRECTORY_ROW_GAP = 4;
 const EXPANDED_WIDTH = 260;
-const MIN_EXPANDED_WIDTH = 160;
 const RIGHT_INSET = 12;
 
 const navRef = ref<HTMLElement | null>(null);
-const fits = ref(true);
 const expandedWidth = ref(EXPANDED_WIDTH);
 const expanded = ref(false);
 const hoveredId = ref<string | null>(null);
@@ -132,7 +129,7 @@ async function scrollFromRail(event: WheelEvent): Promise<void> {
   list.scrollTop += event.deltaY * unit;
   syncRail();
 }
-const panelVisible = computed(() => expanded.value && visible.value && fits.value && !props.tableExpanded);
+const panelVisible = computed(() => expanded.value && visible.value);
 const itemIndices = computed(() => new Map(props.items.map((item, index) => [item.id, index])));
 const hoveredIndex = computed(() => hoveredId.value === null ? -1 : itemIndices.value.get(hoveredId.value) ?? -1);
 const wavePosition = computed(() => railWavePosition.value ?? (hoveredIndex.value < 0 ? null : hoveredIndex.value));
@@ -211,9 +208,6 @@ function measure(): void {
   const parentRight = parent.getBoundingClientRect().right;
   const availableWidth = parentRight - navLeft - 44 - RIGHT_INSET;
   expandedWidth.value = Math.max(0, Math.min(EXPANDED_WIDTH, availableWidth));
-  const chat = parent.querySelector<HTMLElement>('.content-wrap .chat');
-  const contentLeft = chat ? chat.getBoundingClientRect().left + (parseFloat(getComputedStyle(chat).paddingLeft) || 0) : parentRight;
-  fits.value = availableWidth >= MIN_EXPANDED_WIDTH && navLeft + 44 <= contentLeft;
   const parentHeight = parent.getBoundingClientRect().height;
   panelHeight.value = Math.max(80, Math.min(360, parentHeight - 160, parentHeight * 0.7));
 }
@@ -269,10 +263,9 @@ onBeforeUnmount(() => {
     v-if="visible"
     ref="navRef"
     class="conversation-toc"
-    :class="{ 'toc-clipped': !fits || tableExpanded, expanded: panelVisible }"
+    :class="{ expanded: panelVisible }"
     :style="{ '--toc-rail-step': `${RAIL_ROW_HEIGHT}px`, '--toc-expanded-width': `${expandedWidth}px`, '--toc-panel-height': `${panelHeight}px` }"
     :aria-label="t('conversation.toc')"
-    :aria-hidden="fits && !tableExpanded ? undefined : true"
     @mouseenter="openDirectory"
     @mouseleave="closeDirectory"
     @focusout="clearPreviewOnBlur"
@@ -476,9 +469,5 @@ onBeforeUnmount(() => {
   .toc-directory::before,
   .toc-directory::after { transition: none; }
   .toc-directory { animation: none; }
-}
-.conversation-toc.toc-clipped {
-  visibility: hidden;
-  pointer-events: none;
 }
 </style>

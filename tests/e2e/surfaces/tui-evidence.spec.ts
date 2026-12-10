@@ -1,9 +1,23 @@
 import { expect, test } from '@playwright/test';
 
-import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince } from './tui-evidence';
+import { lastEntryStopsTheTurn, pinnedProvesSent, rowsSince, worktreeForm, worktreeLayer, worktreePanel } from './tui-evidence';
 
 const LONG_PROMPT = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
 const PINNED_LONG_PROMPT = 'Answer me, and take your time over every part of it, take your time over every part of it, take…';
+const RULE = '─'.repeat(72);
+const WELCOME = [`╭${'─'.repeat(70)}╮`, `│  Directory: /tmp/e2e-tui/workspace${' '.repeat(35)}│`, `╰${'─'.repeat(70)}╯`, '  No session yet — one will be created on your first message.'];
+const COMPOSER = [`╭${'─'.repeat(70)}╮`, `│ >${' '.repeat(68)}│`, `╰${'─'.repeat(70)}╯`];
+const FOOTER = [' testkit-model  /tmp/e2e-tui/workspace  main', `${' '.repeat(50)}context: 0% (0/256k)`];
+const PANEL_HEAD = [RULE, ' Worktrees  workspace  (type to search)', ' ↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel'];
+const SOURCE_ROW = '  ❯ workspace   main ← current';
+const WORKTREE_ROW = '    feature-x   kimi/feature-x';
+const FORM_TOP = [`╭─ New worktree ${'─'.repeat(55)}╮`, `│ Name     generated if empty${' '.repeat(42)}│`, `│ Base     HEAD${' '.repeat(56)}│`];
+const SESSION_FIELD = `│ Session  [ Move this session ]  Start new${' '.repeat(28)}│`;
+const FORM_BOTTOM = [`╰${'─'.repeat(70)}╯`, ' Tab next field · Enter create · Esc cancel', ' Leave Name empty for a generated name. Base takes a branch, tag, or commit.'];
+
+function panelScreen(rows: readonly string[], notice?: string): readonly string[] {
+  return [...WELCOME, ...PANEL_HEAD, ...(notice === undefined ? [] : [` ${notice}`]), '', ...rows, '', ' /tmp/e2e-tui/workspace', RULE, ...FOOTER];
+}
 
 test('returns the rows that came after the earlier screen, once it scrolled up', () => {
   const before = ['❯ Draft the notes.', '', '● Drafting now.', '', 'Approved: Running: true'];
@@ -63,4 +77,47 @@ test('takes a stopped turn as stopped when the one-time fullscreen notice lands 
   expect(lastEntryStopsTheTurn(transcript)).toBe(true);
   expect(lastEntryStopsTheTurn(transcript.slice(0, 5))).toBe(false);
   expect(lastEntryStopsTheTurn([...transcript, '● The log watcher was stopped.'])).toBe(false);
+});
+
+test('reads the rows of the worktree panel only once it is drawn down to its bottom rule', () => {
+  expect(worktreePanel(panelScreen([SOURCE_ROW, WORKTREE_ROW]))).toEqual({
+    rows: [
+      { name: 'workspace', selected: true },
+      { name: 'feature-x', selected: false },
+    ],
+    notice: undefined,
+  });
+  expect(worktreePanel([...WELCOME, ...PANEL_HEAD, '', ...COMPOSER, ...FOOTER])).toBeUndefined();
+  expect(worktreePanel([...WELCOME, ...PANEL_HEAD, '', SOURCE_ROW, ...COMPOSER, ...FOOTER])).toBeUndefined();
+});
+
+test('does not read a worktree panel caught halfway through moving the selection', () => {
+  expect(worktreePanel(panelScreen(['    workspace   main ← current', WORKTREE_ROW]))).toBeUndefined();
+  expect(worktreePanel(panelScreen([SOURCE_ROW, '  ❯ feature-x   kimi/feature-x']))).toBeUndefined();
+});
+
+test('reads a worktree panel with no checkout to list as having no rows', () => {
+  expect(worktreePanel(panelScreen(['  No worktrees yet.', '', '  ❯ + Create new worktree  from HEAD']))).toEqual({ rows: [], notice: undefined });
+});
+
+test('reads the notice under the hint of the worktree panel', () => {
+  expect(worktreePanel(panelScreen([SOURCE_ROW, WORKTREE_ROW], 'Checking feature-x…'))?.notice).toBe('Checking feature-x…');
+});
+
+test('tells which worktree layer is on top, and takes a half-drawn panel for the panel', () => {
+  const confirmation = [...WELCOME, RULE, ' Delete worktree feature-x?', ' ↑↓ navigate · Enter select · Esc cancel', '', ' /tmp/e2e-tui/worktrees/feature-x', '', '  ❯ Keep it', '    Delete worktree', RULE, ...FOOTER];
+  const form = [...WELCOME, ...FORM_TOP, ...FORM_BOTTOM, ...FOOTER];
+  expect(worktreeLayer(confirmation)).toBe('confirmation');
+  expect(worktreeLayer(form)).toBe('form');
+  expect(worktreeLayer(panelScreen([SOURCE_ROW, WORKTREE_ROW]))).toBe('panel');
+  expect(worktreeLayer([...WELCOME, ...PANEL_HEAD, '', ...COMPOSER, ...FOOTER])).toBe('panel');
+  expect(worktreeLayer([...WELCOME, ...PANEL_HEAD, '', '  ❯ Keep it', '    Delete worktree', RULE, ...FOOTER])).toBe('panel');
+  expect(worktreeLayer([...WELCOME, ...COMPOSER, ...FOOTER])).toBeUndefined();
+});
+
+test('reads the New worktree form only once it is drawn down to its hint', () => {
+  expect(worktreeForm([...WELCOME, ...FORM_TOP, SESSION_FIELD, ...FORM_BOTTOM, ...FOOTER])).toEqual({ sessionField: true });
+  expect(worktreeForm([...WELCOME, ...FORM_TOP, ...FORM_BOTTOM, ...FOOTER])).toEqual({ sessionField: false });
+  expect(worktreeForm([...WELCOME, ...FORM_TOP, SOURCE_ROW, '', ' /tmp/e2e-tui/workspace', RULE, ...FOOTER])).toBeUndefined();
+  expect(worktreeForm([...WELCOME, ...FORM_TOP, SESSION_FIELD, ...COMPOSER, ...FOOTER])).toBeUndefined();
 });

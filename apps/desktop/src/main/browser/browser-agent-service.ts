@@ -113,6 +113,11 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
         if (!context.isNewTurn) return undefined;
         return host.dialogReminder(sessionId);
       }));
+      this._register(onCoreTurnLifecycle(eventBus, {
+        onStarted: (turnId) => {
+          host.observeMainTurn(sessionId, turnId);
+        },
+      }));
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;

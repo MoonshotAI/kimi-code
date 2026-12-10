@@ -26,7 +26,7 @@ scenario(
     await product.expectReply('The long job finished.');
     await product.expectTaskPanel({ description, output: ['step-one', 'step-two', 'step-three', 'step-four'] });
     await product.expectTask({ description, status: 'done' });
-    expect(model.requests('main')).toHaveLength(3);
+    expect(model.requests('main'), '命令转后台及完成汇报各请求模型一次').toHaveLength(3);
 
     await product.restart();
     await product.expectReply('The long job finished.');
@@ -35,6 +35,6 @@ scenario(
 
     await product.send('Did every step run?');
     await product.expectReply('All four steps ran.');
-    expect(model.requests('main')).toHaveLength(4);
+    expect(model.requests('main'), '重启后追问只增加一次模型请求').toHaveLength(4);
   },
 );

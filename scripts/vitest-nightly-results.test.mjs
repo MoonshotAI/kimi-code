@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { failureCard, readResults } from './e2e-nightly-notify.mjs';
-import { nightlyResults, RESULTS_FILE, runEnvironment } from './vitest-nightly-results.mjs';
+import { resultPart } from './nightly-history.mjs';
+import { nightlyResults, RESULTS_FILE, RESULTS_SUITE, runEnvironment } from './vitest-nightly-results.mjs';
 
 const REPORTER = fileURLToPath(new URL('./vitest-nightly-results.mjs', import.meta.url));
 const VITEST = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
@@ -34,13 +35,13 @@ const run = {
   repository: { html_url: 'https://github.com/example/repo' },
 };
 
-function vitestRun(args) {
+function vitestRun(args, env = {}) {
   const root = mkdtempSync(join(tmpdir(), 'vitest-nightly-results-'));
   try {
     for (const [name, content] of Object.entries(FIXTURE)) writeFileSync(join(root, name), content);
     const results = join(root, 'results', 'windows-1.json');
     const child = spawnSync(process.execPath, [VITEST, 'run', '--root', root, '--config', join(root, 'vitest.config.mjs'), `--reporter=${REPORTER}`, ...args], {
-      env: { ...process.env, [RESULTS_FILE]: results },
+      env: { ...process.env, [RESULTS_FILE]: results, ...env },
       encoding: 'utf8',
     });
     assert.equal(child.status, 1, child.stdout + child.stderr);
@@ -81,6 +82,14 @@ await test('records a run of one shard as not split, and an interrupted run as a
   const environment = { node: 'v24.16.0', arch: 'x64', image: 'win25 20251201.1' };
   const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'interrupted', shard: { index: 1, count: 1 }, platform: 'win32', environment });
   assert.deepEqual(results, { schema: 2, suite: 'unit', platform: 'win32', shard: null, status: 'failed', environment, errors: ['运行被中断，有些用例可能没跑'], failures: [], files: [] });
+});
+
+await test('names the suite the job sets, so the card puts the performance tests apart from the unit tests, and refuses a suite it does not know', () => {
+  assert.equal(vitestRun([], { [RESULTS_SUITE]: 'perf' }).written.suite, 'perf');
+  const environment = { node: 'v24.16.0', arch: 'x64', image: null };
+  const results = nightlyResults({ modules: [], unhandledErrors: [], reason: 'passed', shard: undefined, suite: 'perf', platform: 'linux', environment });
+  assert.equal(resultPart(results), 'perf');
+  assert.throws(() => nightlyResults({ modules: [], unhandledErrors: [], reason: 'passed', shard: undefined, suite: 'perff', platform: 'linux', environment }), /NIGHTLY_RESULTS_SUITE must be one of unit, perf, not perff/);
 });
 
 await test('names the runner image only when GitHub sets both of its variables, and the Node version and architecture always', () => {

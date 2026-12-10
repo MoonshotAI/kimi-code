@@ -69,6 +69,51 @@ function contentOf(chunks: readonly ChatCompletionChunk[]): string {
 }
 
 describe('replies', () => {
+  it('records when each complete request starts being handled', async () => {
+    const model = fakeModel();
+    model.script(say('first'), say('second'));
+    const messages: ChatCompletionMessageParam[] = [];
+    const before = performance.now();
+    for (const prompt of ['first', 'second']) {
+      messages.push({ role: 'user', content: prompt });
+      const response = await model.fetch('http://testkit.invalid/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'testkit-model', messages, tools: TOOLS }),
+      });
+      await response.text();
+      messages.push({ role: 'assistant', content: prompt });
+    }
+    const after = performance.now();
+    const first = model.request(0);
+    const second = model.request(1);
+    expect(first.receivedAt).toBeGreaterThanOrEqual(before);
+    expect(second.receivedAt).toBeGreaterThanOrEqual(first.receivedAt);
+    expect(after).toBeGreaterThanOrEqual(second.receivedAt);
+    model.verify();
+  });
+
+  it('records when the reply to a request starts and when the request settles, on the same clock', async () => {
+    const model = fakeModel();
+    model.script(say('done'), held('wait', say('late')));
+    await collect(clientOf(model));
+    const finished = model.request(0);
+    expect(finished.replyStartedAt).toBeGreaterThanOrEqual(finished.receivedAt);
+    expect(finished.settledAt).toBeGreaterThanOrEqual(finished.replyStartedAt ?? Number.POSITIVE_INFINITY);
+    const controller = new AbortController();
+    const reading = collect(clientOf(model), undefined, { signal: controller.signal });
+    await model.hold('wait').reached();
+    const waiting = model.request(1);
+    expect(waiting.replyStartedAt).toBeGreaterThanOrEqual(waiting.receivedAt);
+    expect(waiting.settledAt).toBeUndefined();
+    const aborted = performance.now();
+    controller.abort();
+    await expect(reading).rejects.toThrow();
+    await expect.poll(() => model.request(1).state).toBe('aborted');
+    expect(model.request(1).settledAt).toBeGreaterThanOrEqual(aborted);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));

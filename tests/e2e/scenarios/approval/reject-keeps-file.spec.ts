@@ -14,8 +14,8 @@ scenario(
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.firstUserText)).toEqual([prompt, prompt]);
-    expect(requests[1]?.texts('tool').join('\n')).toContain('was not run because the user rejected the approval request.');
+    expect(requests.map((request) => request.firstUserText), '拒绝编辑后仍在原请求的对话中继续').toEqual([prompt, prompt]);
+    expect(requests[1]?.texts('tool').join('\n'), '模型知道编辑因用户拒绝而未执行').toContain('was not run because the user rejected the approval request.');
     await product.expectTool({ name: 'Edit', target: 'b.txt', status: 'rejected' });
     await product.expectReply('Okay, I left b.txt unchanged.');
     await workspace.expectFile('b.txt', 'old\n');

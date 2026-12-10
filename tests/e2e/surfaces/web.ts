@@ -4,7 +4,8 @@ import { basename, join } from 'node:path';
 import { kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
-import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
+import { recordMode } from '../support/replay';
+import { StartupFailure, type Diagnostic, type KimiAccount, type ReopenState, type SignInEnding, type SurfaceDriver, type SurfaceLaunch, type WindowSize } from '../support/verbs';
 import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
@@ -123,6 +124,15 @@ class WebDriver extends PageDriver {
     return this.sendUnanswered(text);
   }
 
+  override async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    if (ending === 'cancelled') {
+      throw new Error(
+        "signIn('cancelled') cannot run on web: the browser that shows kimi web opens the verification page itself, and the fake account approves the sign-in as soon as the page loads, so the user never gets to close the dialog first. Leave web out of this scenario with except.",
+      );
+    }
+    await super.signIn(ending);
+  }
+
 
   reopenState(): ReopenState {
     this.assertKeepablePort('restart() would reopen the web UI');
@@ -167,7 +177,7 @@ class WebDriver extends PageDriver {
     const diagnostics = await this.diagnostics();
     const state = this.describe();
     await this.kill();
-    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'));
+    return new StartupFailure(error, diagnostics, [`The Web interface did not become ready: ${reasonOf(error)}`, page, state].join('\n'), await this.recordings());
   }
 
   async close(): Promise<void> {
@@ -341,6 +351,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       timeout: TIMEOUTS.server,
       locale: 'en-US',
       viewport: VIEWPORTS[size],
+      ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
     driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan });
     await driver.ready(overLan ? onLanHost(address) : address);

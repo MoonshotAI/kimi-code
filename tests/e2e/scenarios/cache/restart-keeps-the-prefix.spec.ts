@@ -27,14 +27,14 @@ scenario(
     await product.expectReply('The notes still say launch on friday.');
 
     const requests = model.requests('main');
-    expect(requests[1]?.texts('tool').join('\n')).toContain('launch on friday');
-    expect(requests[3]?.texts('tool').join('\n')).toContain('checked');
+    expect(requests[1]?.texts('tool').join('\n'), '读取后，模型收到文件中的发布日期').toContain('launch on friday');
+    expect(requests[3]?.texts('tool').join('\n'), '批准命令后，模型收到命令打印的 checked').toContain('checked');
     const main = model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected);
-    expect(main).toHaveLength(6);
-    expect(new Set(main.map((entry) => entry.cacheKey)).size).toBe(1);
-    expect(main.slice(1).map((entry) => entry.baseline)).toEqual(main.slice(0, -1).map((entry) => entry.request));
-    expect(main.slice(1).every((entry) => entry.reusedTokens > 0)).toBe(true);
-    expect(model.promptCacheProblems()).toEqual([]);
+    expect(main, '工具、审批及重启前后共六次被接受的主通道请求').toHaveLength(6);
+    expect(new Set(main.map((entry) => entry.cacheKey)).size, '工具、审批及重启前后始终使用同一个缓存键').toBe(1);
+    expect(main.slice(1).map((entry) => entry.baseline), '工具、审批及重启后，主通道逐次接续缓存前缀').toEqual(main.slice(0, -1).map((entry) => entry.request));
+    expect(main.slice(1).every((entry) => entry.reusedTokens > 0), '除首个请求外，每次主通道请求都复用了缓存').toBe(true);
+    expect(model.promptCacheProblems(), '提示词缓存账本没有发现工具、审批或重启造成的异常').toEqual([]);
     await workspace.expectFile('notes.txt', 'launch on friday\n');
     await workspace.expectFile('check.txt', 'checked\n');
   },

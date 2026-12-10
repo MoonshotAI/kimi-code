@@ -339,6 +339,6 @@ registerScopedService(
   LifecycleScope.App,
   IPluginMarketplaceService,
   PluginMarketplaceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'plugin',
 );

@@ -22,6 +22,6 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still the large model.');
 
-    expect(model.requests('main').map((request) => request.view.model)).toEqual(['testkit-large', 'testkit-large']);
+    expect(model.requests('main').map((request) => request.view.model), '重启前后都使用 -m 指定的模型').toEqual(['testkit-large', 'testkit-large']);
   },
 );

@@ -44,6 +44,6 @@ scenario(
     await product.waitIdle();
     await product.expectReply('The release is out again.');
     await product.expectTodos(FINISHED);
-    expect(model.requests('main')).toHaveLength(6);
+    expect(model.requests('main'), '撤销并重发待办后各次更新只回传一次结果').toHaveLength(6);
   },
 );
