@@ -1488,7 +1488,6 @@ function stubAgentLifecycle(agents: readonly IAgentScopeHandle[]): IAgentLifecyc
       agents.some((agent) => agent.id === agentId) ? stubAgentContext(agentId, 1) : undefined,
     list: () => agents.map((agent) => stubAgentContext(agent.id, 1)),
     remove: async () => {},
-    broadcastPermissionMode: () => {},
     handleOf: (agentId: string) => agents.find((agent) => agent.id === agentId),
     adopt: (handle: IAgentScopeHandle) => stubAgentContext(handle.id, 1),
   };

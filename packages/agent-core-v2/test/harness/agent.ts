@@ -2831,6 +2831,7 @@ function createPermissionModeService(initialMode: PermissionMode): IAgentPermiss
     get mode() {
       return mode;
     },
+    applyStartupDefault: () => {},
     setMode: (nextMode) => {
       mode = nextMode;
     },

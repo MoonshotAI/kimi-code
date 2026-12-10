@@ -465,6 +465,8 @@ export * from '#/session/agentLifecycle/agentLifecycleService';
 export * from '#/session/agentLifecycle/getOrRestoreAgent';
 export * from '#/session/agentLifecycle/forked';
 export * from '#/session/agentLifecycle/mainAgent';
+export * from '#/session/permissionMode/sessionPermissionModeCoordinator';
+export * from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 export * from '#/session/mcp/sessionMcpHandle';
 export * from '#/session/mcp/mcpSource';
 export * from '#/session/mcp/sessionMcpService';

@@ -16,7 +16,8 @@ import { ISessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapsh
 import { SessionSnapshotService } from '#/session/sessionSnapshot/sessionSnapshotService';
 import { ProfileBind } from '#/agent/profile/profileOps';
 import type { ProfileBindingSnapshot } from '#/agent/profile/profile';
-import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { IAgentAgentsMdReminderService } from '#/agent/agentsMdReminder/agentsMdReminder';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { IAgentMcpService } from '#/agent/mcp/mcp';
@@ -223,7 +224,6 @@ describe('AgentLifecycleService', () => {
   let ix: TestInstantiationService;
   let registerAgent: ReturnType<typeof vi.fn<ISessionMetadata['registerAgent']>>;
   let atomicDocs: Map<string, unknown>;
-  let permissionModeSetMode: ReturnType<typeof vi.fn>;
   let stopAllOnExit: ReturnType<typeof vi.fn>;
   let suppressAllTerminalNotifications: ReturnType<typeof vi.fn>;
   let loopActiveTurnId: number | undefined;
@@ -326,6 +326,7 @@ describe('AgentLifecycleService', () => {
       registerAgent,
     });
     ix.set(ISessionSnapshotService, new SyncDescriptor(SessionSnapshotService));
+    ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.stub(IBootstrapService, {
       _serviceBrand: undefined,
       homeDir: '/tmp/kimi-agentLifecycle-home',
@@ -594,11 +595,11 @@ describe('AgentLifecycleService', () => {
       disabledTools: [],
       onDidChange: Event.None as Event<void>,
     } satisfies ISessionToolPolicyGate);
-    permissionModeSetMode = vi.fn();
     ix.stub(IAgentPermissionModeService, {
       _serviceBrand: undefined,
       mode: 'manual',
-      setMode: permissionModeSetMode,
+      applyStartupDefault: () => {},
+      setMode: () => {},
       onDidChangeMode: Event.None,
     } as unknown as IAgentPermissionModeService);
     ix.stub(ISessionInstructionsProvider, {
@@ -1205,7 +1206,7 @@ describe('AgentLifecycleService', () => {
     const svc = ix.get(IAgentLifecycleService);
 
     await svc.create({ agentId: 'child' });
-    expect(permissionModeSetMode).not.toHaveBeenCalled();
+    expect(svc.handleOf('child')!.accessor.get(IAgentPermissionModeService).mode).toBe('manual');
   });
 
   it('applies the configured permission mode when the Agent has no persisted mode', async () => {
@@ -1286,9 +1287,10 @@ describe('AgentLifecycleService', () => {
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
-    await ix.get(IAgentLifecycleService).create({ agentId: 'main' });
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
 
-    expect(permissionModeSetMode).not.toHaveBeenCalled();
+    expect(svc.handleOf('main')!.accessor.get(IAgentPermissionModeService).mode).toBe('manual');
   });
 
   it('restores the environment binding without persisting a generation', async () => {
@@ -1496,49 +1498,6 @@ describe('AgentLifecycleService', () => {
 
     expect(created).toBe(true);
     expect(svc.handleOf('main')!.accessor.get(IAgentCronService).isDisabled()).toBe(false);
-  });
-
-  it('broadcastPermissionMode sets the mode on every live agent', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    await svc.create({ agentId: 'child' });
-
-    svc.broadcastPermissionMode('yolo');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-    expect(svc.handleOf('child')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-  });
-
-  it('broadcastPermissionMode skips agents that have been removed', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    const child = await svc.create({ agentId: 'child' });
-    await svc.remove(child);
-
-    svc.broadcastPermissionMode('auto');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('auto');
-  });
-
-  it('broadcastPermissionMode leaves tower-worker agents pinned to their spawned mode', async () => {
-    const svc = ix.get(IAgentLifecycleService);
-    await svc.create({ agentId: 'main' });
-    await svc.create({ agentId: 'worker-1' });
-    await svc.handleOf('worker-1')!.accessor.get(IAgentLoopService).setProfile({
-      profileName: TOWER_WORKER_PROFILE,
-      thinkingLevel: 'off',
-      systemPrompt: '',
-      disallowedTools: [],
-    });
-    loopProfileSequence = [
-      { thinkingLevel: 'off', systemPrompt: '' },
-      { profileName: TOWER_WORKER_PROFILE, thinkingLevel: 'off', systemPrompt: '' },
-    ];
-
-    svc.broadcastPermissionMode('yolo');
-
-    expect(svc.handleOf('main')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('yolo');
-    expect(svc.handleOf('worker-1')!.accessor.get(IAgentStateService).get(permissionModeKey)).toBe('manual');
   });
 
   it('wires MCP OAuth credentials through the session atomic document store', async () => {

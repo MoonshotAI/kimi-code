@@ -432,7 +432,6 @@ function createAgentLifecycleStub(options: AgentLifecycleStubOptions = {}): Agen
       handles.set(adoptedHandle.id, adoptedHandle);
       return agentContextOf(adoptedHandle);
     }),
-    broadcastPermissionMode: vi.fn(),
     remove: vi.fn(async (agent) => {
       handles.delete(agent.agentId);
     }),
