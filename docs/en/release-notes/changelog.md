@@ -11,7 +11,6 @@ This page documents the changes in each Kimi Code CLI release.
 ### Polish
 
 - Experimental: improve task orchestration in the experimental Tower mode (enable the `tower` experiment and run `/tower on`).
-- Save both the selected model and thinking effort when setting defaults via `/model` or `/effort`.
 - Improve execution ordering for parallel tool calls.
 - Apply changes to `hooks` in `config.toml` automatically in the current session without manual reloading.
 - Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
