@@ -7,6 +7,7 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
+import { IConfigService } from '#/app/config/config';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog, type ISkillCatalogSink } from '#/features/skill/session/skillCatalog';
@@ -64,6 +65,7 @@ describe('SessionSkillCatalogService (seed view)', () => {
     const session = host.child(LifecycleScope.Session, 's1', [
       stubPair(ISessionSkillCatalogData, data),
       stubPair(IProjectStateService, new ProjectStateService()),
+      stubPair(IConfigService, { get: () => undefined } as unknown as IConfigService),
     ]);
     return { host, catalog: session.accessor.get(ISessionSkillCatalog) };
   }

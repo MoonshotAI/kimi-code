@@ -121,6 +121,13 @@ In the desktop and web UI composer, you can also type `/` after a space or newli
 
 The model can also invoke a Skill automatically based on `description` and `whenToUse` (unless `disableModelInvocation` is `true` or `type` is `flow`).
 
+## Disabling a Skill
+
+Choose between two approaches depending on whether you want to keep manual invocation:
+
+- **Block automatic model invocation only**: set `disableModelInvocation: true` in the `SKILL.md` frontmatter. The model will no longer invoke the Skill on its own, but you can still invoke it manually with `/skill:<name>`.
+- **Disable completely**: add an entry under [`[[skills.config]]`](../configuration/config-files.md#skills) in `~/.kimi-code/config.toml` with `enabled = false`, matching by name or absolute path. Disabled Skills are hidden from the model context, slash completion, and client Skill lists, and both manual and API invocations fail with `Skill "<name>" is disabled`. This leaves `SKILL.md` untouched, which is useful for turning off a built-in Skill or a Skill from a shared repository; set `enabled = true` or remove the entry to re-enable it.
+
 ## Complete Example
 
 ```markdown
