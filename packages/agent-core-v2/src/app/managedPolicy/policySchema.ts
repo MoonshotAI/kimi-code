@@ -27,7 +27,7 @@ const PolicyFileSchema = z.object({
     .optional(),
   permission: z
     .object({
-      allowed_modes: z.array(DefaultPermissionModeSchema).optional(),
+      allowed_modes: z.array(DefaultPermissionModeSchema).min(1).optional(),
       allow_managed_rules_only: z.boolean().optional(),
     })
     .optional(),

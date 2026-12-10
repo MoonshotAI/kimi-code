@@ -7,7 +7,7 @@ import { retryErrorFields } from '#/_base/utils/retry';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { cacheProbeUsage } from '#/agent/usage/cacheProbe';
+import { cacheProbeUsage } from '#/features/usage/agent/cacheProbe';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ApiErrorEvent, CacheBreakDetectedEvent } from '#/app/telemetry/events';
 import { unwrapErrorCause } from '#/errors';
@@ -16,25 +16,30 @@ import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/mes
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  grandTotal,
+  inputTotal,
+  isCacheReported,
+  usageSourceOf,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
   errorDiagnostics,
   isLlmErrorMessage,
   isRetryableGenerateError,
-} from '#/provider-catalog/errors';
+} from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
 import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
 import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
-import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/agent/usage/usage';
+import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LoopLlmRunObservation, LoopLlmRunObserver, LoopRequestRuntime } from '@moonshot-ai/core/loop/index';
-import { requestModelOf, type RequestModel } from '#/provider-catalog/requester';
+import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
 import {
   agentLLMRequestLogFields,
   requestSourceOf,
@@ -131,7 +136,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ISessionUsageService private readonly usage: ISessionUsageService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
@@ -277,15 +281,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       }
       return;
     }
-    if (event.reason === 'invalid_tool_arguments') {
-      this.log.warn('tool call arguments invalid; requesting a corrected tool call', {
-        model: request.model.spec.name,
-        ...request.logFields,
-        attempt: event.failedAttempt,
-        ...retryErrorFields(event.error),
-      });
-      return;
-    }
     if (event.reason !== 'recovery') return;
     if (event.strategy === 'structure') {
       this.log.warn('provider rejected request structure; resending with strict projection', {
@@ -327,14 +322,14 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
-    const { message, usage, timing } = outcome;
+    const { usage, timing } = outcome;
     if (request.promptCacheProbe === 'compaction') {
       this.telemetry.track2('prompt_cache_probe', {
         source: 'compaction',
         turn_id: request.source.turnId,
         provider_type: request.model.providerType ?? request.model.protocol,
         protocol: request.model.protocol,
-        ...cacheProbeUsage(usage),
+        ...cacheProbeUsage(usageSourceOf(usage) === 'remote' ? usage : undefined),
       });
     }
     const inputTokens = usage === undefined ? undefined : inputTotal(usage);
@@ -360,19 +355,14 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       this.trackCacheBreak(measured, recorded.messages);
       this.states.set(llmRequesterLastMeasuredRequestKey, measured);
     }
-    void this.usage.record(this.scopeContext.agentContext, request.modelAlias, usage, request.source);
-    if (usage !== undefined) {
-      const { attributes: _attributes, ...responseMessage } = message;
-      this.tokenCounting.measured(
-        this.scopeContext.agentContext,
-        observation.media.previousMediaRecovery === undefined
-          ? request.messages
-          : (recorded?.messages ?? request.messages),
-        [responseMessage],
-        usage,
-      );
-    }
-    this.logResponse(request.logFields, usage ?? emptyUsage(), timing);
+    void this.usage.record(
+      this.scopeContext.agentContext,
+      request.modelAlias,
+      usage,
+      request.source,
+      observation.startedAt,
+    );
+    this.logResponse(request.logFields, usage, timing);
   }
 
   failRequest(
@@ -535,10 +525,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
     const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
     if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
+    if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
     const currRead = curr.usage.inputCacheRead;
     const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined || prevTotal === undefined) return;
+    if (prevRead === undefined || currRead === undefined) return;
     const readDrop = prevRead - currRead;
     const reusableDrop = prevTotal - currRead;
     const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;

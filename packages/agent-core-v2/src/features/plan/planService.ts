@@ -33,7 +33,7 @@ import { realpathExistingPrefix } from '#/environment/environment';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { ContextUndone } from '#/agent/undo/undoService';
 import type { ToolFileAccess } from '#/tool/toolContract';
 import {
@@ -77,9 +77,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     this.review = new ExitPlanModeReview(this, this.toolApproval, telemetry);
 
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('plan', async (_ctx, next) => {
+      this.dispatcher.afterRestore('plan', () => {
         this.restoreTelemetryMode();
-        await next();
       }),
     );
     this._register(

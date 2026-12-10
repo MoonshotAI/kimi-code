@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   call,
   createFakeModel,
@@ -95,7 +95,7 @@ describe('worktree session move & KV prefix cache', () => {
     } finally {
       await model.close();
       for (const dir of tempDirs.splice(0)) {
-        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+        await removeDirectory(dir);
       }
     }
   });
@@ -126,6 +126,37 @@ describe('worktree session move & KV prefix cache', () => {
     await configureFakeProvider(harness);
     return { harness, homeDir, repo };
   }
+
+  it('preserves clientKind and visibility in session_index.jsonl across worktree session moves', async () => {
+    const homeDir = await realpath(await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-home-')));
+    const repoDir = await mkdtemp(join(tmpdir(), 'kimi-wt-move-tags-repo-'));
+    tempDirs.push(homeDir, repoDir);
+    await git(repoDir, 'init', '-q', '-b', 'main');
+    await git(repoDir, 'config', 'user.email', 'test@example.com');
+    await git(repoDir, 'config', 'user.name', 'Test');
+    await git(repoDir, 'config', 'commit.gpgsign', 'false');
+    await writeFile(join(repoDir, 'README.md'), 'hello\n');
+    await git(repoDir, 'add', '.');
+    await git(repoDir, 'commit', '-q', '-m', 'init');
+    const repo = await realpath(repoDir);
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY, clientKind: 'cli' });
+    try {
+      const session = await harness.createSession({ workDir: repo });
+      const created = await harness.createWorktree({ cwd: repo, name: 'feat-tags' });
+      await session.moveSession(created.cwd);
+
+      const raw = await readFile(join(homeDir, 'session_index.jsonl'), 'utf8');
+      const lines = raw.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(lines.at(-1)).toMatchObject({
+        sessionId: session.id,
+        workDir: created.cwd,
+        clientKind: 'cli',
+        visibility: ['cli'],
+      });
+    } finally {
+      await harness.close();
+    }
+  });
 
   it('moves an active session into a new worktree, executes tools in the new cwd, and preserves the KV prefix cache across compaction', async () => {
     const { harness, repo } = await makeRepoHarness('Always follow repo rules v1.\n');
@@ -161,7 +192,7 @@ describe('worktree session move & KV prefix cache', () => {
         await session.prompt(promptText);
         expect(await done).toMatchObject({ reason: 'completed' });
       }
-      expect(toolResults[0]).toContain(slashPathOf(repo));
+      expect(toolResults[0]).toContain(bashPathOf(repo));
 
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-move' });
       const requestCountBeforeMove = model.requests('main').length;
@@ -183,7 +214,7 @@ describe('worktree session move & KV prefix cache', () => {
       const turn3Done = waitForEvent(session, (event) => event.type === 'turn.ended');
       await session.prompt('Read README and check pwd.');
       expect(await turn3Done).toMatchObject({ reason: 'completed' });
-      expect(toolResults.at(-1)).toContain(created.cwd);
+      expect(toolResults.at(-1)).toContain(bashPathOf(created.cwd));
 
       const mainRequests = model.requests('main');
       const firstBody = mainRequests[0]!.body as {
@@ -393,13 +424,13 @@ describe('worktree session move & KV prefix cache', () => {
       await sessionA.prompt('Hello from A.');
       await turn1;
 
+      await writeFile(globalAgentsMd, 'Global instructions v2 changed right before move.\n');
       const sessionB = await harnessB.resumeSession({ id: sessionA.id });
       let workDirDuringStaleHandler: string | undefined;
       sessionB.setStaleReloadHandler(async () => {
         workDirDuringStaleHandler = sessionB.workDir;
       });
 
-      await writeFile(globalAgentsMd, 'Global instructions v2 changed right before move.\n');
       const wt = await harnessA.createWorktree({ cwd: repo, name: 'wt-stale-sync' });
       await sessionA.moveSession(wt.cwd);
       await sessionA.close();

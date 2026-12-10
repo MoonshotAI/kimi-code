@@ -16,6 +16,10 @@ The config file path then becomes `$KIMI_CODE_HOME/config.toml`. Regardless of w
 TOML field names always use snake_case, for example `default_model` and `max_context_size`. If a key contains `.`, you must quote it (for example `[models."gpt-4.1"]`); otherwise TOML treats `.` as a nested table separator.
 :::
 
+### When a section is invalid
+
+If a section fails validation, for example `rules` under `[permission]` is a string instead of a list of rules, Kimi Code ignores what that whole section now says and keeps running. Which values apply depends on when the section broke: if it was already invalid at startup, the section uses its defaults; if you break a section that was valid while Kimi Code is running, it keeps using the last valid version of that section until you fix the file. After a restart, a section that is still invalid uses its defaults. A warning names the section and the key at fault, such as `Ignored invalid config section [permission]: rules[0]: Invalid input: expected object, received string`. The terminal UI prints it in the conversation at startup and when you break the file while it is running; the desktop app and the web UI show it as a notice that stays until you close it.
+
 ## Complete example
 
 The following example covers the most commonly used configuration fields. You can copy it and adjust as needed:
@@ -104,12 +108,14 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |
+| `update_channel` | `"latest" \| "canary" \| "stable"` | — | Update channel; `stable` receives verified releases on a slower cadence and never downgrades automatically when the installed version is newer |
 | [`providers`](#providers) | `table` | `{}` | API provider table |
 | [`models`](#models) | `table` | — | Model alias table |
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
+| [`skills`](#skills) | `table` | — | Disable Skills by name or path |
 | [`image`](#image) | `table` | — | Image compression parameters |
 | [`workspace`](#workspace-trust) | `table` | — | Workspace settings, including the trust gate |
 | [`services`](#services) | `table` | — | Built-in external service configuration |
@@ -225,7 +231,7 @@ Pool aliases reference the current `[models]` table: if a provider is later dele
 
 In the interactive TUI, the [`/secondary-model`](../reference/slash-commands.md) command (alias `/subagent-model`) opens a model selector: the choice is written to `default_model` (when a models table exists and the picked alias is not in it, an entry with an empty description is added), and newly spawned subagents pick up the new default immediately, no session restart needed.
 
-When `[secondary_model]` is configured, subagents only run on models listed in the pool. A lone `default_model` or a `models` table with a single entry pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. A pool with two or more entries lets the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and `TowerSpawn`. The available models, with the default marked `[default]`, are injected into context via a system reminder, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
+When `[secondary_model]` is configured, subagents only run on models listed in the pool. A lone `default_model` or a `models` table with a single entry pins every subagent to that model. Tower reviewers instead inherit Tower's current model by default; passing the pool alias explicitly keeps the pool model. A pool with two or more entries lets the main agent choose per spawn via the `model` parameter on `Agent`, `AgentSwarm`, and Tower's `tower.spawn` (inside `TowerExec`). The available models, with the default marked `[default]`, are injected into context via a system reminder, keeping tool definitions static when `[secondary_model]` changes mid-session. Pool keys can only reference configured [`[models]`](#models) entries. The `kimi-code/*` aliases below are provisioned by `/login`:
 
 ```toml
 [secondary_model]
@@ -384,12 +390,34 @@ In print mode (`kimi -p "<prompt>"`), Kimi Code stays alive after the main agent
 | `startup_wait_ms` | `integer` | `2000` (2 seconds) | How long session initialization waits in milliseconds for initial MCP discovery before starting with the tools already available; pending servers keep connecting in the background without being terminated. `0` skips the wait; accepts `0` to `2147483647` |
 | `tool_timeout_ms` | `integer` | `60000` (60 seconds) | Global default single tool-call timeout in milliseconds for all MCP servers; a per-server `toolTimeoutMs` in `mcp.json` wins |
 | `default_deferred` | `boolean` | `true` | Global default for [loading tools on demand](../customization/mcp.md#loading-tools-on-demand): every MCP server's tools load on demand unless the server sets `deferred: false` in `mcp.json`, which always wins |
-| `reconnect_initial_delay_ms` | `integer` | `5000` (5 seconds) | Initial delay in milliseconds before the first automatic reconnect attempt for an MCP server that is retrying a connection; the delay doubles after each failed attempt |
+| `reconnect_initial_delay_ms` | `integer` | `5000` (5 seconds) | Initial delay in milliseconds before the first automatic reconnect attempt for an MCP server that is retrying a connection; the delay doubles after each failed attempt and starts over from this value only after a connection stays up for 60 seconds |
 | `reconnect_max_delay_ms` | `integer` | `300000` (5 minutes) | Cap in milliseconds for the automatic reconnect backoff delay of MCP servers |
 
 `startup_timeout_ms`, `startup_wait_ms`, and `tool_timeout_ms` can be overridden by the `KIMI_MCP_STARTUP_TIMEOUT_MS`, `KIMI_MCP_STARTUP_WAIT_MS`, and `KIMI_MCP_TOOL_TIMEOUT_MS` environment variables respectively, which take higher priority than `config.toml`. See [MCP](../customization/mcp.md) for the full MCP server configuration.
 
 `reconnect_initial_delay_ms` and `reconnect_max_delay_ms` can likewise be overridden by the `KIMI_MCP_RECONNECT_INITIAL_DELAY_MS` and `KIMI_MCP_RECONNECT_MAX_DELAY_MS` environment variables. Automatic reconnect applies to HTTP/SSE startup failures and to unexpected drops of established connections; stdio servers that fail their initial startup stay `failed` until manually reconnected. See [MCP](../customization/mcp.md).
+
+## `skills`
+
+Use `skills` to disable discovered Skills without editing or deleting their `SKILL.md` files. Declare one rule per `[[skills.config]]` entry:
+
+```toml
+[[skills.config]]
+name = "review-pr"
+enabled = false
+
+[[skills.config]]
+path = "/Users/me/.agents/skills/deploy/SKILL.md"
+enabled = false
+```
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `name` | `string` | Either `name` or `path` | Matches by Skill name (case-insensitive) and disables every Skill with that name; plugin Skills can be written as `plugin:skill` |
+| `path` | `string` | Either `name` or `path` | Matches a single Skill file by the absolute path to its `SKILL.md` (or flat `.md` file) |
+| `enabled` | `boolean` | Yes | Set to `false` to disable; when multiple rules match the same Skill, the last matching rule wins |
+
+Disabled Skills are omitted from the model context, slash-command completion, and client Skill lists, and cannot be invoked via `/skill:<name>` or the API. Changes take effect in the current session immediately; content already loaded into the conversation history is not removed. To only block automatic model invocation while keeping manual invocation, set `disableModelInvocation: true` in the `SKILL.md` frontmatter instead — see [Agent Skills](../customization/skills.md#disabling-a-skill).
 
 ## `identity`
 
@@ -464,15 +492,15 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `database`
 
-`database` controls the embedded storage engines behind session indexing and global search. Session indexing is on by default; the global full-text search index is off by default and, once enabled, scans past sessions in the background and serves `POST /api/v1/search`.
+`database` controls the embedded storage engine behind session indexing. Session indexing uses a single SQLite backend built on Node.js `node:sqlite` (stored at `database/session-index-v5.sqlite`) and is on by default. If the index is unavailable, Kimi Code automatically falls back to reading session files directly.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `base` | `boolean` | `true` | Use the minidb-backed read model for session indexing; `false` falls back to reading session metadata directly |
-| `global_search` | `boolean` | `false` | Build the global full-text search index and serve `POST /api/v1/search`; when off, no sessions are scanned, no search worker starts, and the search endpoint reports the index as unavailable |
-| `search` | `boolean` | `true` | With global search enabled, run the index in a dedicated worker thread; `false` runs it in the server process |
+| `base` | `boolean` | `true` | Use the built-in `node:sqlite` derived read model for session indexing; `false` reads session metadata files directly |
 
-`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, `global_search` by `KIMI_CODE_GLOBAL_SEARCH`, and `search` by `KIMI_CODE_SEARCH_WORKER`; all take higher priority than `config.toml`.
+`base` can be overridden by the `KIMI_CODE_PERSISTENCE_MINIDB_READMODEL` environment variable, which takes higher priority than `config.toml`. Set `KIMI_CODE_SESSION_INDEX_WAL=0` to disable SQLite WAL mode (for example on network filesystems) and use rollback-journal mode with full synchronization instead.
+
+The removed global-search keys `global_search`, `search`, `search_sync_session_cap`, and `search_sync_debounce_ms` are ignored with a warning. The same applies to `KIMI_CODE_GLOBAL_SEARCH`, `KIMI_CODE_SEARCH_WORKER`, `KIMI_CODE_SEARCH_SYNC_SESSION_CAP`, and `KIMI_CODE_SEARCH_SYNC_DEBOUNCE_MS` in the environment.
 
 ## `watch`
 
@@ -668,7 +696,7 @@ Alongside `config.toml`, the CLI keeps terminal-UI and client preferences in a c
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `theme` | `string` | `auto` | Color theme: `auto`, `dark`, `light`, or the name of a [custom theme](../customization/themes.md) |
-| `tui_mode` | `string` | `regular` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` (experimental) makes parts of the UI mouse-interactive for a smoother experience |
+| `tui_mode` | `string` | `fullscreen` | UI layout: `regular` renders into the terminal scrollback; `fullscreen` makes parts of the UI mouse-interactive for a smoother experience |
 | `copy_on_select` | `boolean` | `true` | Fullscreen mode only: copy text as soon as you select it; you can also press `Ctrl-C` to copy |
 | `wheel_scroll_lines` | `"auto" \| integer` | `"auto"` | Fullscreen mode only: lines scrolled per mouse-wheel event (`"auto"` or a positive integer); `"auto"` speeds up automatically when scrolling fast |
 | `render_latex` | `boolean` | `true` | Render LaTeX math expressions in Markdown messages as Unicode text; `false` keeps the raw source |
@@ -695,7 +723,7 @@ Model, cwd, git branch, permission mode, plan mode, context usage, session id, v
 ```toml
 # ~/.kimi-code/tui.toml
 theme = "auto" # "auto" | "dark" | "light" | custom theme name
-# tui_mode = "regular" # "regular" | "fullscreen" ("fullscreen" is experimental)
+# tui_mode = "fullscreen" # "fullscreen" | "regular"
 copy_on_select = true # fullscreen only: false copies only when you press Ctrl-C
 # wheel_scroll_lines = "auto" # fullscreen only: "auto" or lines per wheel event (e.g. 1, 2, 3, 5, 10)
 render_latex = true # false keeps LaTeX math in messages as raw source
@@ -758,7 +786,7 @@ The managed root directory depends on the platform:
 | --- | --- |
 | macOS | `/Library/Application Support/Kimi/Code/` |
 | Linux | `/etc/kimi/code/` |
-| Windows | `%ProgramData%\Kimi\Code\` |
+| Windows | `C:\Program Files\Kimi\Code\` |
 
 This path is fixed per operating system and cannot be changed through environment variables or user configuration, preventing regular users from redirecting lookups to an empty directory to bypass enforcement. When the directory does not exist, Kimi Code behaves exactly as before.
 

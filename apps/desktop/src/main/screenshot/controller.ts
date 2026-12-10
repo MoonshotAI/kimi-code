@@ -9,9 +9,11 @@ import { screenshotBitmapFrame, screenshotRgbaFrame } from './screenshot-frame';
 import { grabStreamFrames, resetCaptureStreamsForDisplayChange, shutdownCaptureStreams } from './screenshot-capture-stream';
 import { copyScreenshot, createPinnedScreenshot, initPinnedScreenshotIpc, pinnedScreenshotBuffer, saveScreenshot } from './screenshot-output';
 import { fakeCandidatesByDisplay, listScreenshotWindows, type ScreenshotWindowCandidate } from './screenshot-windows';
-import { focusedWindowWebContents, getMainWindow } from '../window/window-registry';
+import { focusedWindowWebContents, getMainWindow, markQuitting } from '../window/window-registry';
 import { showMainWindow } from '../window/main-window';
 import { log } from '../diagnostics/log';
+import { relaunchDesktop } from '../app/relaunch';
+import { shouldBlockQuit } from '../app/quit-confirm';
 import { captureNativeScreenshotFrames, configureScreenshotOverlay } from './screenshot-native';
 import { findSingleDisplaySourceFallback } from './screenshot-source';
 
@@ -56,23 +58,6 @@ export function matchFramesToDisplays<T extends FrameSourceLike, D extends Displ
     else matched.push({ display, source });
   }
   return { matched, skipped };
-}
-
-export function cropRegionPixels(
-  rect: RegionRect,
-  source: Pick<FrameSourceLike, 'thumbnailSize'>,
-  display: DisplayLike,
-): RegionRect {
-  const ratioX = source.thumbnailSize.width / display.bounds.width;
-  const ratioY = source.thumbnailSize.height / display.bounds.height;
-  const x = Math.max(0, Math.min(Math.round(rect.x * ratioX), source.thumbnailSize.width - 1));
-  const y = Math.max(0, Math.min(Math.round(rect.y * ratioY), source.thumbnailSize.height - 1));
-  return {
-    x,
-    y,
-    width: Math.max(1, Math.min(Math.round(rect.width * ratioX), source.thumbnailSize.width - x)),
-    height: Math.max(1, Math.min(Math.round(rect.height * ratioY), source.thumbnailSize.height - y)),
-  };
 }
 
 type Locale = 'en' | 'zh';
@@ -854,7 +839,9 @@ export function initScreenshot(): void {
       shell.showItemInFolder(dirname(dirname(dirname(app.getPath('exe')))));
     } else if (action === 'restart' && process.platform === 'darwin' && guide.kind !== 'restricted' && !guide.canRequest) {
       settle(session, { status: 'cancelled' });
-      app.relaunch();
+      if (await shouldBlockQuit(getMainWindow(), { interceptWindowClose: false })) return;
+      markQuitting();
+      relaunchDesktop();
       app.quit();
     }
   });

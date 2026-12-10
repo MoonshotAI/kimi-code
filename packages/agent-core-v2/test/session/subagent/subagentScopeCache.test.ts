@@ -44,7 +44,7 @@ import { IFlagService } from '#/app/flag/flag';
 import { createMcpOAuthStore } from '#/app/mcpConfig/oauthStore';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IPluginService } from '#/app/plugin/plugin';
-import { IProviderDiscoveryService } from '#/app/kosongConfig/discovery';
+import { IProviderDiscoveryService } from '#/features/providerCatalog/config/discovery';
 import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
@@ -73,6 +73,8 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import '#/agent/toolActivation/toolActivationService';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -93,7 +95,7 @@ import {
   SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV,
 } from '#/session/subagent/subagentScopeCache';
 import { SessionSubagentScopeCacheService } from '#/session/subagent/subagentScopeCacheService';
-import { ISessionTokenCountingService } from '#/session/tokenCounting/sessionTokenCounting';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -104,7 +106,7 @@ import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
 import { stubProviderDiscovery } from '../../stubs';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const noopLog = {
   _serviceBrand: undefined,
@@ -280,6 +282,7 @@ describe('SessionSubagentScopeCacheService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.set(ISessionStateService, new SessionStateService());
+    ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(ISessionEventBus, new SyncDescriptor(EventBusService));
     ix.get(IAgentStateService).contributeState(permissionModeKey);
@@ -417,7 +420,7 @@ describe('SessionSubagentScopeCacheService', () => {
         onDidFinishStep: { register: () => ({ dispose: () => {} }) },
       },
       registerLoopErrorHandler: () => ({ dispose: () => {} }),
-      start: async () => {},
+      ready: async () => {},
       snapshot: () => ({
         state: 'idle',
         queue: [],
@@ -427,8 +430,12 @@ describe('SessionSubagentScopeCacheService', () => {
       }),
       cancel: () => true,
       settled: async () => {},
-      tryAcquireQuiescence: () => ({ dispose: () => {} }),
+      loop: { tryAcquireHold: () => ({ dispose: () => {} }) },
+      tryAcquireHold: () => ({ dispose: () => {} }),
       close: async () => {
+        await Promise.all(ix.get(IAgentToolExecutorService).handlers().map(async (handler) => handler.stop()));
+      },
+      quiesceAndClose: async () => {
         await Promise.all(ix.get(IAgentToolExecutorService).handlers().map(async (handler) => handler.stop()));
       },
     } as unknown as IAgentLoopService);
@@ -496,6 +503,7 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IAgentPermissionModeService, {
       _serviceBrand: undefined,
       mode: 'manual',
+      applyStartupDefault: () => {},
       setMode: () => {},
       onDidChangeMode: Event.None,
     } as unknown as IAgentPermissionModeService);
@@ -546,7 +554,6 @@ describe('SessionSubagentScopeCacheService', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -894,7 +901,6 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
         closingAgents.has(agentId) ? undefined : handles.get(agentId),
       list: () => [],
       remove: removeAgent,
-      broadcastPermissionMode: () => {},
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionEventBus, bus);
@@ -904,7 +910,6 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
 
   afterEach(() => {
     disposables.dispose();
-    vi.unstubAllEnvs();
   });
 
   function startCache(env: Record<string, string> = {}): void {

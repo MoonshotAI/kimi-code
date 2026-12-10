@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { applyCopyOnSelectChoice, applyTuiModeChoice } from '#/tui/commands/config';
 import { TUI_MODE_SWITCH_BLOCKED_NOTICE } from '#/tui/constant/kimi-tui';
@@ -54,14 +54,9 @@ function makeHost(
 describe('tui mode preference commands', () => {
   beforeEach(() => {
     vi.stubEnv('KIMI_CODE_TUI_FULL_SCREEN', '');
-    vi.stubEnv('KIMI_CODE_EXPERIMENTAL_FLAG', '');
     vi.stubEnv('TERM', 'xterm-256color');
     vi.stubEnv('TERMUX_VERSION', '');
     vi.stubEnv('TMUX', '');
-  });
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
   });
 
   it('saves fullscreen to tui.toml, mirrors appState, tracks switch, and switches live without restart notice', async () => {

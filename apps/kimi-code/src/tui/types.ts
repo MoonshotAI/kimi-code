@@ -39,6 +39,13 @@ export interface EnvironmentSlotState {
   readonly connectError?: string;
 }
 
+export interface ManagedWorkspaceSummary {
+  readonly hasBusinessWorkspace: boolean;
+  readonly workspaceName?: string;
+  readonly statusWorkspaceLine?: string;
+  readonly planLabel?: string;
+}
+
 export interface AppState {
   model: string;
   workDir: string;
@@ -91,6 +98,7 @@ export interface AppState {
   mcpServersSummary: string | null;
   banner?: BannerState | null;
   environment?: EnvironmentSlotState;
+  managedWorkspace?: ManagedWorkspaceSummary | null;
 }
 
 export function sumTokenUsage(total: TokenUsage): number | undefined {
@@ -201,7 +209,7 @@ export type TranscriptEntryKind =
   | 'cron'
   | 'goal';
 
-export type SkillActivationTrigger = 'user-slash' | 'model-tool' | 'nested-skill';
+export type SkillActivationTrigger = 'user-slash' | 'model-tool';
 
 export interface PluginCommandTranscriptData {
   readonly activationId: string;
@@ -267,7 +275,7 @@ export interface InlineSkillActivation {
   readonly occurrences?: readonly { commandName: string; start: number }[];
 }
 
-export type ModelSwitchPersistence = 'session' | 'model' | 'model-and-effort';
+export type ModelSwitchPersistence = 'session' | 'model';
 
 interface QueuedEntryBase {
   readonly text: string;

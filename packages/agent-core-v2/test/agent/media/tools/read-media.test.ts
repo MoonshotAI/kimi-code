@@ -8,13 +8,13 @@ import { Jimp } from 'jimp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { Emitter, Event } from '#/_base/event';
-import { OrderedHookSlot } from '#/hooks';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { LOCAL_ENVIRONMENT_ID, type Environment } from '#/environment/environment';
 import type { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
 import { stubAgentEnvironment } from '../../../environment/stubs';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
 import {
@@ -22,7 +22,7 @@ import {
   type ReadMediaFileInput,
 } from '#/agent/tools/read-media-file/read-media-file';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
-import type { VideoUploader } from '#/provider-catalog/model/media';
+import type { VideoUploader } from '#/features/providerCatalog/catalog/model/media';
 import {
   MAX_IMAGE_DECODE_BYTES,
   setConfiguredReadImageByteBudget,
@@ -47,13 +47,14 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { EventBusService } from '#/app/event/eventBusService';
-import { AgentStatusUpdated } from '#/agent/usage/usageEvents';
-import type { Model } from '#/provider-catalog/model/catalog';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
+import type { Model } from '#/features/providerCatalog/catalog/model/catalog';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import type { WorkspaceConfig } from '#/tool/path-access';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import { stubAgentContext } from '../../agentContext/stubs';
-import { ProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { stubFlag } from '../../../app/flag/stubs';
+import { ProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const WORKSPACE: WorkspaceConfig = { workspaceDir: '/workspace', additionalDirs: [] };
 
@@ -369,8 +370,9 @@ describe('ReadMediaFileTool', () => {
     expect(systemText).toContain('2200x2200');
     expect(systemText).toContain(`${String(big.length)} bytes`);
     expect(systemText).toMatch(/The attached image was downsampled to 2000x2000/);
-    expect(systemText).toMatch(/fine detail/i);
-    expect(systemText).toContain('region');
+    expect(systemText).toMatch(/fine detail may be lost/i);
+    expect(systemText).not.toContain('region');
+    expect(systemText).not.toContain('ReadMediaFile');
 
     const stored = await store.get(mediaUrl(outputParts(result)[1]));
     expect(stored?.mimeType).toMatch(/^image\//);
@@ -392,7 +394,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (262168 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -408,7 +410,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (24 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
   });
 
@@ -426,7 +428,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to send safely after compression (67108865 bytes; limit 262144 bytes and 2000px on the longest edge). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy within both limits, ' +
-        'then call ReadMediaFile on the smaller copy.',
+        'then read the smaller copy.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -463,7 +465,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -530,7 +532,33 @@ describe('ReadMediaFileTool', () => {
     expect(noteText(result)).toMatch(/native resolution/);
   });
 
-  it('returns the configured full_resolution limit error before loading an over-budget image', async () => {
+  it('serves full_resolution above the read byte budget without compressing it', async () => {
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/screenshot.png': { data } }, undefined, store),
+      { path: '/workspace/screenshot.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+    expect(noteText(result)).toMatch(/native resolution/);
+  });
+
+  it('serves full_resolution up to a read byte budget configured above the per-image limit', async () => {
+    setConfiguredReadImageByteBudget(8 * 1024 * 1024);
+    const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
+    const store = testMediaStore();
+    const result = await execute(
+      makeTool({ '/workspace/huge.png': { data } }, undefined, store),
+      { path: '/workspace/huge.png', full_resolution: true },
+    );
+
+    const stored = await store.get(mediaUrl(outputParts(result)[1]));
+    expect(Buffer.from(stored!.bytes).equals(data)).toBe(true);
+  });
+
+  it('returns the per-image full_resolution limit error before loading an over-budget image', async () => {
     const data = Buffer.concat([pngBuffer(), Buffer.alloc(4 * 1024 * 1024, 1)]);
     const fs = createTestFs({ '/workspace/huge.png': { data } });
     const tool = new ReadMediaFileTool(environmentFor(fs), WORKSPACE, testMediaStore());
@@ -542,7 +570,7 @@ describe('ReadMediaFileTool', () => {
     expect(result).toEqual({
       isError: true,
       output:
-        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 262144-byte (256 KB) ' +
+        '"/workspace/huge.png" is 4194328 bytes (4.0 MB), over the 3932160-byte (3.8 MB) ' +
         'per-image limit, so full_resolution cannot be honored. ' +
         'Use region to view a crop at full fidelity instead.',
     });
@@ -567,7 +595,7 @@ describe('ReadMediaFileTool', () => {
         'Image is too large to process safely for region or full_resolution (67108865 bytes; safe decode limit 67108864 bytes). ' +
         'The original image was not sent to the model. Do not retry the same file unchanged. ' +
         'Use Bash or an available image-processing tool to create a smaller copy or crop the needed ' +
-        'region into a separate image, then call ReadMediaFile on the resulting file.',
+        'region into a separate image, then read the resulting file.',
     });
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledOnce();
     expect(vi.mocked(fs.readBytes)).toHaveBeenCalledWith('/workspace/huge.png', 512);
@@ -805,6 +833,10 @@ describe('ReadMediaFileTool', () => {
           throw new Error('unused');
         },
       } as IAgentEnvironmentBindingService,
+      new AgentBlobServiceImpl(
+        { get: async () => undefined, put: async () => {}, has: async () => false } as unknown as IBlobStore,
+        makeAgentScopeContext({ agentId: 'main', agentScope: '' }),
+      ),
     );
     const resolved = await resolver.resolve(
       [{ role: 'tool', toolCallId: 'call_media', content: outputParts(result) }],
@@ -918,8 +950,13 @@ describe('AgentMediaToolsRegistrar', () => {
   ) {
     const registry = new AgentToolRegistryService();
     const eventBus = new EventBusService();
-    const onDidRestore = new OrderedHookSlot();
-    const dispatcher = { hooks: { onDidRestore } } as unknown as IEventDispatcher;
+    let runAfterRestore = (): void | Promise<void> => {};
+    const dispatcher = {
+      afterRestore: (_id: string, task: () => void | Promise<void>) => {
+        runAfterRestore = task;
+        return { dispose: () => {} };
+      },
+    } as unknown as IEventDispatcher;
     const agentContext = stubAgentContext('main', 1);
     eventBus.activateAgent(agentContext);
     const state: ProfileState = {
@@ -954,6 +991,8 @@ describe('AgentMediaToolsRegistrar', () => {
       recordingTelemetry([]),
       new AgentStateService(),
       attachmentStore ?? testMediaStore(),
+      { _serviceBrand: undefined, merged: () => false },
+      stubFlag(),
       undefined,
     );
     const bindModel = (alias: string, caps: ModelCapability | undefined): void => {
@@ -972,7 +1011,7 @@ describe('AgentMediaToolsRegistrar', () => {
       environmentAvailable = available;
       environmentChanges.fire();
     };
-    return { registry, registrar, state, onDidRestore, bindModel, setEnvironmentAvailable };
+    return { registry, registrar, state, runAfterRestore: () => runAfterRestore(), bindModel, setEnvironmentAvailable };
   }
 
   it('registers before model binding and keeps the same tool across model updates', () => {
@@ -987,13 +1026,13 @@ describe('AgentMediaToolsRegistrar', () => {
   });
 
   it('keeps ReadMediaFile registered after a silent profile restore', async () => {
-    const { registry, state, onDidRestore } = createRegistrarHarness();
+    const { registry, state, runAfterRestore } = createRegistrarHarness();
     state.alias = 'vision-model';
     state.capabilities = capabilities({ image_in: true, video_in: false });
     const first = registry.resolve('ReadMediaFile');
     expect(first).toBeInstanceOf(ReadMediaFileTool);
 
-    await onDidRestore.run({});
+    await runAfterRestore();
 
     expect(registry.resolve('ReadMediaFile')).toBe(first);
   });

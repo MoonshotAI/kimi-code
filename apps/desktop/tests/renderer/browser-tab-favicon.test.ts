@@ -1,6 +1,6 @@
 vi.mock('@moonshot-ai/app-components', async () => ({ PanelContextMenu: (await import('../../../../packages/app-components/src/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../../../packages/app-components/src/panel/PanelTabLabel.vue')).default }));
 import { createRenderer, defineComponent, nextTick, reactive, ref, ssrContextKey } from 'vue';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import PanelTabBar from '../../src/renderer/components/panel/PanelTabBar.vue';
 
 vi.mock('@moonshot-ai/app-client/composables', async () => ({ useIsMobile: () => ref(false), usePanelTabDrag: (await import('../../../../packages/app-client/src/composables/usePanelTabDrag')).usePanelTabDrag }));
@@ -8,7 +8,6 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({ resolvedBindingKeys: () => [] }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({ registerBrowserOverlayMenu: () => ({ open: ref(false), show: vi.fn(), close: vi.fn(), dispose: vi.fn() }) }));
 const renderer = createRenderer<any, any>({ patchProp() {}, insert() {}, remove() {}, createElement: () => ({}), createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {}, parentNode: () => null, nextSibling: () => null });
-afterEach(() => vi.unstubAllGlobals());
 
 it('isolates favicon failures by tab and retries them after a reload', async () => {
   class Image { getAttribute() { return 'https://example.com/icon.ico'; } }

@@ -78,6 +78,7 @@ describe('product entry points', () => {
     ['client-configs/node', 'client-configs/node/index.ts'],
     ['session-rating', 'session-rating/common/index.ts'],
     ['session-rating/node', 'session-rating/node/index.ts'],
+    ['skill-menu', 'skill-menu/common/index.ts'],
   ])('resolves the %s public entry', (subpath, source) => {
     expect(resolve(`@moonshot-ai/kimi-code-product/${subpath}`)).toBe(join(sourceRoot, source));
   });
@@ -98,13 +99,16 @@ describe('product entry points', () => {
     `);
     const configPath = writeConfig('tsconfig.contract.json', [
       ...sourceFiles(join(sourceRoot, 'session-rating/common')),
+      ...sourceFiles(join(sourceRoot, 'skill-menu/common')),
       consumerPath,
     ], []);
     const { diagnostics, files } = runTsc(configPath);
 
     expect(diagnostics).toEqual([]);
     expect(productSources(files).filter((path) =>
-      !path.startsWith('session-rating/common/') && !path.startsWith('shared/common/'),
+      !path.startsWith('session-rating/common/') &&
+      !path.startsWith('skill-menu/common/') &&
+      !path.startsWith('shared/common/'),
     )).toEqual([]);
     expect(files.filter((file) => file.replaceAll('\\', '/').includes('/@types/node/'))).toEqual([]);
   });

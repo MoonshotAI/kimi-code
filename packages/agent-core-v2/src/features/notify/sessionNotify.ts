@@ -61,6 +61,6 @@ registerScopedService(
   LifecycleScope.Session,
   ISessionNotify,
   SessionNotify,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'notify',
 );

@@ -22,6 +22,10 @@ import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { isToolActive } from '#/agent/toolPolicy/evaluate';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
 import {
   BuiltinToolAssemblyService,
   IBuiltinToolAssemblyService,
@@ -34,29 +38,23 @@ import {
 } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import {
-  IAgentToolSelectService,
-  SELECT_TOOLS_TOOL_NAME,
-} from '#/agent/toolSelect/toolSelect';
+import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
+import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
 import type { AgentTool, ToolExecution } from '#/tool/toolContract';
 import '#/agent/tools/agent/agentTool';
-import '#/agent/tools/ask-user-question/askUserQuestionTool';
 import '#/agent/tools/edit/editTool';
-import '#/agent/tools/fetch-url/fetchUrlTool';
 import '#/agent/tools/os/bash/bashTool';
 import '#/agent/tools/os/glob/globTool';
 import '#/agent/tools/os/grep/grepTool';
 import '#/agent/tools/os/read/readTool';
 import '#/agent/tools/os/write/writeTool';
-import '#/agent/tools/select-tools/selectToolsTool';
 import '#/features/skill/tools/skillTool';
 import '#/agent/tools/task/task-list/taskListTool';
 import '#/agent/tools/task/task-output/taskOutputTool';
 import '#/agent/tools/task/task-stop/taskStopTool';
 import '#/features/todo/tools/todo-list/todoListTool';
-import '#/agent/tools/web-search/webSearchTool';
 
 class StubTool implements AgentTool {
   declare readonly _serviceBrand: undefined;
@@ -188,6 +186,20 @@ describe('AgentToolActivationService', () => {
           },
           onDidChange: Event.None as Event<void>,
         } satisfies ISessionToolPolicyGate);
+        reg.defineInstance(IAgentStateService, (() => {
+          const states = new AgentStateService();
+          states.contributeState(toolSelectKey);
+          return states;
+        })());
+        reg.definePartialInstance(IAgentToolPolicyService, {
+          isToolActive: (name, source = 'builtin') =>
+            isToolActive({ disallowedTools: gateData.disabledTools }, name, source) &&
+            (name === SELECT_TOOLS_TOOL_NAME
+              ? isToolActive({ disallowedTools: profileData.disallowedTools }, name, source)
+              : isToolActive({ tools: profileData.activeToolNames, disallowedTools: profileData.disallowedTools }, name, source)),
+          isToolActiveForDisclosure: (name, source = 'builtin') =>
+            isToolActive({ disallowedTools: [...gateData.disabledTools, ...(profileData.disallowedTools ?? [])] }, name, source),
+        });
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.define(IAgentToolActivationService, AgentToolActivationService);
         reg.define(IAlphaTool, AlphaTool);
@@ -492,6 +504,49 @@ describe('AgentToolActivationService', () => {
     expect(registry.resolve('Beta')).toBeInstanceOf(BetaTool);
   });
 
+  it('describes active registered tools with policy filtering, deferred flags, and cloned parameters', async () => {
+    profileData.activeToolNames = ['Beta', 'Alpha', SELECT_TOOLS_TOOL_NAME];
+    gateData.disabledTools = ['Alpha'];
+    registerAgentToolService(IAlphaTool, AlphaTool, { name: 'Alpha' });
+    registerAgentToolService(IBetaTool, BetaTool, { name: 'Beta', disclosure: 'deferred' });
+    registerAgentToolService(ISelectToolsStub, SelectToolsStub, { name: SELECT_TOOLS_TOOL_NAME });
+    const ix = createActivationHost();
+    const activation = ix.get(IAgentToolActivationService);
+    await activation.activate();
+
+    const described = activation.activeToolDescriptions();
+    expect(described.map((tool) => tool.name)).toEqual(['Beta', SELECT_TOOLS_TOOL_NAME]);
+    expect(described[0]).toMatchObject({ name: 'Beta', description: 'stub', deferred: true });
+    const betaParameters = described[0]!.parameters as Record<string, unknown>;
+    betaParameters['injected'] = true;
+    expect(ix.get(IAgentToolRegistryService).resolve('Beta')?.parameters).toEqual({});
+  });
+
+  it('derives active descriptions from the replayed initial catalog when present', () => {
+    const ix = createActivationHost();
+    const states = ix.get(IAgentStateService);
+    states.set(toolSelectKey, {
+      initial: [{
+        name: 'Alpha',
+        description: 'persisted v1',
+        parameters: { type: 'object', properties: { q: { type: 'string' } } },
+        source: 'mcp',
+        disclosure: 'deferred',
+        origin: 'initial',
+      }],
+      current: [],
+      changes: [],
+    });
+    ix.get(IAgentToolRegistryService).register(new AlphaTool(), { source: 'mcp', disclosure: 'inline' });
+
+    expect(ix.get(IAgentToolActivationService).activeToolDescriptions()).toEqual([{
+      name: 'Alpha',
+      description: 'persisted v1',
+      parameters: { type: 'object', properties: { q: { type: 'string' } } },
+      deferred: true,
+    }]);
+  });
+
   describe('collection fold (scoped tree)', () => {
     beforeEach(() => {
       _clearScopedRegistryForTests();
@@ -537,6 +592,16 @@ describe('AgentToolActivationService', () => {
         [IAgentLoopService, { data: () => profileData as ProfileData }],
         [IEventBus, { subscribe: () => toDisposable(() => {}) }],
         [IAgentEnvironmentService, { _serviceBrand: undefined, ...environmentStub }],
+        [IAgentStateService, new AgentStateService()],
+        [IAgentToolPolicyService, {
+          isToolActive: (name: string, source = 'builtin' as const) =>
+            isToolActive({ disallowedTools: gateData.disabledTools }, name, source) &&
+            (name === SELECT_TOOLS_TOOL_NAME
+              ? isToolActive({ disallowedTools: profileData.disallowedTools }, name, source)
+              : isToolActive({ tools: profileData.activeToolNames, disallowedTools: profileData.disallowedTools }, name, source)),
+          isToolActiveForDisclosure: (name: string, source = 'builtin' as const) =>
+            isToolActive({ disallowedTools: [...gateData.disabledTools, ...(profileData.disallowedTools ?? [])] }, name, source),
+        }],
         ...extra,
       ];
     }
@@ -605,14 +670,12 @@ describe('AgentToolActivationService', () => {
     });
 
     it('feeds every built-in contribution through the App-scope assembly unchanged', async () => {
-      expect(savedContributions).toHaveLength(14);
+      expect(savedContributions).toHaveLength(10);
       for (const contribution of savedContributions) {
         registerAgentToolService(contribution.id, contribution.ctor, contribution.options);
       }
       profileData.activeToolNames = [];
-      const { app, agent } = createScopeTree([
-        [IAgentToolSelectService, {} as IAgentToolSelectService],
-      ]);
+      const { app, agent } = createScopeTree();
 
       const probe = app.accessor.get(ICollectionProbe);
       expect(probe.view.items).toHaveLength(savedContributions.length);
@@ -626,7 +689,7 @@ describe('AgentToolActivationService', () => {
 
       await agent.accessor.get(IAgentToolActivationService).activate();
       const registered = agent.accessor.get(IAgentToolRegistryService).list();
-      expect(registered.map((tool) => tool.name)).toEqual([SELECT_TOOLS_TOOL_NAME]);
+      expect(registered).toEqual([]);
       app.dispose();
     });
 

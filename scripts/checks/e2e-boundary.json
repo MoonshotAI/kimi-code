@@ -5,6 +5,18 @@
       "rule": "no-flake-masking",
       "pattern": ".skip(",
       "reason": "scenario() reports a surface that a scenario declares as not applicable (except / onlyOn, each with a mandatory reason) as skipped with that reason. Scenarios, self-tests and drivers still cannot skip."
+    },
+    {
+      "file": "tests/e2e/surfaces/system-browser.ts",
+      "rule": "backdoor",
+      "pattern": "fetch(",
+      "reason": "loadSignInPage(), authorizationPageTitle() and approveAuthorizationPage() do what the user's browser does with a page the product opened. loadSignInPage() loads the verification page of the testkit Kimi services, which stands for the user approving the sign-in; the drivers pass it only the verification URL of a sign-in that the fake services issued. authorizationPageTitle() loads the authorization page of a testkit OAuth MCP server to read its title, and approveAuthorizationPage() submits its Approve form and follows the redirect to the callback address the product put in that page's URL, as the browser does after the user clicks Approve; the drivers pass them only URLs the product opened in the stand-in browser. They are needed because nothing else loads those pages: the TUI and ACP open them through a stand-in on PATH that only records them (open, xdg-open, or on Windows a powershell.exe that records what Start-Process would open), and Desktop through a shell.openExternal that only records them. They never call the product's HTTP or WebSocket API; the only product address they reach is the OAuth callback listener, which exists to be reached by the user's browser."
+    },
+    {
+      "file": "tests/e2e/surfaces/terminal-lag.ts",
+      "rule": "no-flake-masking",
+      "pattern": "setTimeout(",
+      "reason": "lagged() postpones what the TUI driver reads from the terminal, its output and its exit alike, by the terminalLagMs a scenario gives, the way a terminal on a loaded machine shows the CLI late. Nothing waits on the timer and the product gets every key at once: the delay only makes a driver wait that leans on timing instead of on what the screen shows fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to the TUI can set the option."
     }
   ],
   "testSwitches": [

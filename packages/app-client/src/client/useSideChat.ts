@@ -21,6 +21,7 @@ import type { PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { permissionsStore } from '../stores/permissions';
 import { agentStatesStore } from '../stores/agentStates';
 import { buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
+import { hasUnresolvedSessionReferences, resolveSessionReferences } from '../lib/sessionReferences';
 import type { ExtendedState, PromptEnvelopeContent, SideChatTurnError } from './types';
 import type { ChatGateVerdict } from '../lib/chatGate';
 import { sideChatDrafts } from './sideChatDrafts';
@@ -189,7 +190,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     if (parentId === undefined) return undefined;
     const entry = conversations.getEntry(parentId, agentId);
     if (entry === undefined) return undefined;
-    void entry.version.value;
+    const _trackedVersion = entry.version.value;
     return entry.view.turns;
   }
 
@@ -318,7 +319,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     }
     if (sideChatDraftBySession.value[sessionId] === undefined) return;
     const { [sessionId]: _removed, ...rest } = sideChatDraftBySession.value;
-    void _removed;
     sideChatDraftBySession.value = rest;
   }
 
@@ -329,7 +329,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
   function clearSideChatDraftIfUnchanged(sessionId: string, snapshot: string): void {
     if (sideChatDraftBySession.value[sessionId] !== snapshot) return;
     const { [sessionId]: _removed, ...rest } = sideChatDraftBySession.value;
-    void _removed;
     sideChatDraftBySession.value = rest;
   }
 
@@ -381,6 +380,7 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     const prompt = { ...source, text: source.text.trim(), attachments: source.attachments ?? opts?.attachments ?? [] };
     if (!prompt.text && prompt.attachments.length === 0) return false;
     if (refusedWhileWorktreeHeld(parent, 'sendSideChatPrompt')) return false;
+    if (hasUnresolvedSessionReferences(prompt.text)) await resolveSessionReferences(prompt.text);
     let content: AppMessageContent[];
     let metadata: Record<string, unknown> | undefined;
     try {
@@ -449,7 +449,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     persistComposerDraftSnapshot(`sidechat:${agentId}`, '', []);
     forgetInputHistory(`sidechat:${agentId}`);
     const { [sideAgentKey(sessionId, agentId)]: _pending, ...restPending } = pendingMessagesByAgent.value;
-    void _pending;
     pendingMessagesByAgent.value = restPending;
   }
 
@@ -577,7 +576,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
       requestDaemonClose(sid, target.agentId, 'closeSideChats');
     }
     const { [sid]: _removed, ...rest } = sideChatTargetBySession.value;
-    void _removed;
     sideChatTargetBySession.value = rest;
   }
 
@@ -632,7 +630,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     delete sideChatSeqBySession[sessionId];
     if (sideChatDraftBySession.value[sessionId] !== undefined) {
       const { [sessionId]: _draft, ...restDrafts } = sideChatDraftBySession.value;
-      void _draft;
       sideChatDraftBySession.value = restDrafts;
     }
 
@@ -652,7 +649,6 @@ export function useSideChat(rawState: ExtendedState, deps: UseSideChatDeps) {
     }
     removePendingCloses(removedKeys);
     const { [sessionId]: _removed, ...rest } = sideChatTargetBySession.value;
-    void _removed;
     sideChatTargetBySession.value = rest;
   }
 

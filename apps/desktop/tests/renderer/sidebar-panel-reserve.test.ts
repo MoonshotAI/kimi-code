@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp, ref } from 'vue';
 import { usePanelTabs, useSidebarLayout } from '@moonshot-ai/app-client/composables';
 
 const SIDEBAR = 300;
 const TRANSCRIPT_MIN = 320;
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('panel width bound', () => {
   it.each([
@@ -41,6 +37,13 @@ describe('panel width bound', () => {
     app.mount(document.createElement('div'));
 
     expect(panel.previewMax.value).toBe(window.innerWidth - reserved - TRANSCRIPT_MIN);
+    expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved);
+    panel.openFilesPanel();
+    expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved - panel.previewPanelWidth.value);
+    panel.toggleExpanded();
+    expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved);
+    panel.hidePanel();
+    expect(panel.conversationWidth.value).toBe(window.innerWidth - reserved);
     app.unmount();
   });
 });

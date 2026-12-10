@@ -5,10 +5,11 @@ import { log, logStartup } from '../diagnostics/log';
 import { installAppDiagnostics } from '../diagnostics/collector';
 import { exportDiagnostics, openLogsFolder } from '../diagnostics/diagnostics-export';
 import { markQuitStarted, startLaunchTracking } from './launch-state';
+import { acquireSingleInstanceLock } from './single-instance';
 import { installUncaughtErrorNotice } from './uncaught-error-notice';
 import { IPC } from '../ipc/ipc-channels';
 import { registerRendererProtocol } from './protocol';
-import { connect, rendererDistRoot, closeServerHandle, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
+import { connect, rendererDistRoot, closeServerHandle, killServerChildProcessesSync, recoverServerHosts, shutdownServerTelemetry } from '../server/connect';
 import { prepareSessionContinue } from '../server/session-continue';
 import { screenLocale, type ScreenAction } from './screens';
 import { getColorScheme } from './ui-state';
@@ -32,9 +33,31 @@ import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';
+import { relaunchDesktop } from './relaunch';
 import { applyPreventSleepOnLaunch, restorePreventSleepBeforeQuit } from '../system/prevent-lid-sleep';
 
 const TERMINAL_EXIT_WAIT_MS = 5_000;
+const SERVER_CLOSE_WAIT_MS = 5_000;
+
+async function closeServerBeforeQuit(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const closed = await Promise.race([
+    closeServerHandle().then(
+      () => true,
+      (error: unknown) => {
+        log.error('[kimi-desktop] shutdown step failed', error);
+        return true;
+      },
+    ),
+    new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), SERVER_CLOSE_WAIT_MS);
+    }),
+  ]);
+  clearTimeout(timer);
+  if (closed) return;
+  log.warn(`[kimi-desktop] embedded server still closing after ${SERVER_CLOSE_WAIT_MS} ms; killing its child processes`);
+  killServerChildProcessesSync();
+}
 
 function forwardLaunchArgs(argv: readonly string[]): void {
   const launch = parseLaunchArgs(argv);
@@ -58,8 +81,19 @@ function openDeepLinkSession(sessionId: string): void {
   sendLaunchAction({ action: 'open-session', sessionId });
 }
 
+function openDeepLinkPrPreview(pr: number): void {
+  sendLaunchAction({ action: 'pr-preview', pr });
+}
+
 function routeDeepLink(url: string): void {
-  handleDeepLink(url, showMainWindow, notifyDeepLinkAuth, openDeepLinkWorkspace, openDeepLinkSession);
+  handleDeepLink(
+    url,
+    showMainWindow,
+    notifyDeepLinkAuth,
+    openDeepLinkWorkspace,
+    openDeepLinkSession,
+    openDeepLinkPrPreview,
+  );
 }
 
 function handleSecondInstanceArgv(argv: readonly string[]): void {
@@ -92,7 +126,7 @@ export function runScreenAction(action: ScreenAction, win: MainWindow): void {
       return;
     case 'restart-app':
       markQuitting();
-      app.relaunch();
+      relaunchDesktop();
       app.quit();
       return;
   }
@@ -105,7 +139,8 @@ export function main(): void {
     );
   }
 
-  if (app.isPackaged && !app.requestSingleInstanceLock()) {
+  if (app.isPackaged && !acquireSingleInstanceLock()) {
+    log.info('[launch] another instance holds the single-instance lock; handed off to it and quitting');
     app.quit();
     return;
   }
@@ -140,6 +175,7 @@ export function main(): void {
 
   let telemetryFlushArmed = true;
   let terminalExitWaitArmed = true;
+  let serverCloseWaitArmed = true;
   let quitConfirmState: 'idle' | 'checking' | 'confirmed' = 'idle';
   app.on('before-quit', (event) => {
     if (quitConfirmState !== 'confirmed' && !isQuitConfirmSkipped()) {
@@ -188,7 +224,6 @@ export function main(): void {
         powerMonitor.off('resume', recoverServerHosts);
         powerMonitor.off('unlock-screen', recoverServerHosts);
       },
-      closeServerHandle,
     ]) {
       try {
         void Promise.resolve(cleanup()).catch((error: unknown) => {
@@ -199,6 +234,10 @@ export function main(): void {
       }
     }
     const pendingShutdown: Promise<unknown>[] = [];
+    if (serverCloseWaitArmed) {
+      serverCloseWaitArmed = false;
+      pendingShutdown.push(closeServerBeforeQuit());
+    }
     if (telemetryFlushArmed) {
       const flush = shutdownServerTelemetry();
       if (flush !== null) {

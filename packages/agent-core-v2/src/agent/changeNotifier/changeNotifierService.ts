@@ -37,7 +37,7 @@ import {
 import {
   globalAgentsMdPaths,
   isGlobalAgentsMdPath,
-} from '#/agent/workdirMove/workdirMoveReminder';
+} from '#/features/worktree/agent/workdirMoveReminder';
 import { isToolActiveComposed } from '#/agent/toolPolicy/evaluate';
 import { TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
@@ -116,8 +116,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     super();
     this.states.contributeState(changeNotifierSnapshotKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('changeNotifier', async (_ctx, next) => {
-        await next();
+      this.dispatcher.afterRestore('changeNotifier', () => {
         this.armRestoredChangesCheck();
       }),
     );

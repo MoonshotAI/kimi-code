@@ -326,7 +326,6 @@ describe('ready banner reflects the bind class', () => {
 
 describe('`kimi web` opens the browser', () => {
   afterEach(() => {
-    vi.unstubAllEnvs();
     resetCapabilitiesCache();
   });
 
@@ -368,6 +367,26 @@ describe('`kimi web` opens the browser', () => {
     );
 
     expect(openUrl).toHaveBeenCalledWith('http://127.0.0.1:58627');
+  });
+
+  it('opens the page locked into debug mode when KIMI_CODE_DEBUG=1 is set, keeping the token in the fragment', async () => {
+    vi.stubEnv('KIMI_CODE_DEBUG', '1');
+    const { handleWebCommand } = await import('#/cli/sub/web/run');
+    const { stdout, stderr } = makeIo();
+    const withToken = vi.fn();
+    const withoutToken = vi.fn();
+
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => 'tok-xyz', openUrl: withToken, stdout, stderr },
+    );
+    await handleWebCommand(
+      { port: '58627', open: true },
+      { startServerForeground: makeRunner().runner, resolveToken: () => undefined, openUrl: withoutToken, stdout, stderr },
+    );
+
+    expect(withToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1#token=tok-xyz');
+    expect(withoutToken).toHaveBeenCalledWith('http://127.0.0.1:58627/?kimi_debug=1');
   });
 
   it('opens localhost rather than the wildcard bind address', async () => {
@@ -549,10 +568,6 @@ describe('`kimi web` opens the browser', () => {
 });
 
 describe('kimi rc', () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-  });
-
   it('registers `rc` with the `remote` alias and the web server options, without a --remote-control flag', () => {
     const program = makeProgram();
     const rc = program.commands.find((c) => c.name() === 'rc');
@@ -1266,21 +1281,14 @@ describe('`kimi server ensure-daemon`', () => {
 
 describe('`kimi web rotate-token`', () => {
   let dir: string;
-  let prevHome: string | undefined;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'kimi-rotate-'));
-    prevHome = process.env['KIMI_CODE_HOME'];
-    process.env['KIMI_CODE_HOME'] = dir;
+    vi.stubEnv('KIMI_CODE_HOME', dir);
     vi.resetModules();
   });
 
   afterEach(() => {
-    if (prevHome === undefined) {
-      delete process.env['KIMI_CODE_HOME'];
-    } else {
-      process.env['KIMI_CODE_HOME'] = prevHome;
-    }
     rmSync(dir, { recursive: true, force: true });
   });
 

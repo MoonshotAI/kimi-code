@@ -18,7 +18,7 @@ scenario(
     await product.waitIdle();
     await product.expectTool({ name: 'Bash', target: command, status: 'done', output: 'ready' });
     await product.expectReply('The command printed ready.');
-    expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('ready');
+    expect(model.requests('main')[1]?.texts('tool').join('\n'), '含切屏序列的命令仍把正常输出交给模型').toContain('ready');
 
     await product.exit();
     await product.expectTerminalRestored();

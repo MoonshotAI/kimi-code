@@ -3,7 +3,8 @@ import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
+import { clientPinia, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import SessionRow from '../src/SessionRow.vue';
 import { cleanup, msg, render, screen, within, type Rendered } from './helpers/dom';
 
@@ -22,9 +23,9 @@ function session(overrides: Partial<Session> = {}): Session {
   } as Session;
 }
 
-function mountRow(row: Session, openInApp?: (url: string) => void): void {
+function mountRow(row: Session, openInApp?: (url: string) => void, compactPinned = false): void {
   const state = reactive({ row });
-  rendered = render(SessionRow, () => ({ session: state.row, active: false }), {
+  rendered = render(SessionRow, () => ({ session: state.row, active: false, compactPinned }), {
     plugins: [clientPinia],
     provide: openInApp === undefined ? [] : [[OpenSidebarBrowserUrlKey, () => openInApp]],
   });
@@ -154,21 +155,75 @@ describe('SessionRow pull request tag', () => {
   const pullRequest = { number: 12, state: 'open' as const, url: 'https://github.com/acme/repo/pull/12' };
   const tag = () => view().getByRole('button', { name: 'PR #12' });
 
-  it('opens the pull request in the built-in browser when one is available', () => {
+  it.each([false, true])('opens the pull request in the system browser when built-in browser is available (compactPinned=%s)', (compactPinned) => {
     const openInApp = vi.fn();
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    mountRow(session({ pullRequest, cwdLabel: 'project' }), openInApp);
-
-    tag().click();
-    expect(openInApp).toHaveBeenCalledExactlyOnceWith(pullRequest.url);
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it('falls back to a new window without a built-in browser', () => {
-    const open = vi.spyOn(window, 'open').mockReturnValue(null);
-    mountRow(session({ pullRequest, cwdLabel: 'project' }));
+    mountRow(session({ pullRequest, cwdLabel: 'project' }), openInApp, compactPinned);
 
     tag().click();
     expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+    expect(openInApp).not.toHaveBeenCalled();
+  });
+
+  it('opens the pull request in the system browser without a built-in browser', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      mountRow(session({ pullRequest, cwdLabel: 'project' }));
+
+      tag().click();
+      expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks pull request clicks on worktree session rows without leaking the URL or branch', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      sessionsStore().setSessions([
+        {
+          id: 's1',
+          title: 'Fix login redirect',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          busy: false,
+          archived: false,
+          cwd: '/Users/me/project',
+          model: 'kimi',
+          messageCount: 1,
+          worktree: {
+            path: '/Users/me/.kimi-code/worktrees/wd/secret-wt',
+            branch: 'kimi/secret-branch',
+            setup: {
+              status: 'ready',
+              purpose: 'create',
+              request: { sourceBranch: 'main' },
+              steps: [],
+              commandsRan: 1,
+              startedAt: '2026-01-01T00:00:00.000Z',
+            },
+          },
+        } as never,
+      ]);
+      mountRow(session({ pullRequest, cwdLabel: 'project' }));
+
+      tag().click();
+      expect(open).toHaveBeenCalledExactlyOnceWith(pullRequest.url, '_blank', 'noopener');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('worktree_artifact_opened', {
+        target: 'pr',
+        source: 'session_row',
+        outcome: 'ok',
+      });
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('secret-branch');
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('github.com');
+    } finally {
+      sessionsStore().setSessions([]);
+      setProductTracker(noopProductTracker);
+    }
   });
 });

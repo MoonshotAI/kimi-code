@@ -9,7 +9,6 @@ import {
   createKimiDeviceHeaders,
   createKimiDeviceId,
   createKimiUserAgent,
-  KIMI_CODE_PLATFORM,
   readKimiDeviceId,
 } from '../src/identity';
 
@@ -65,10 +64,10 @@ describe('Kimi identity factories', () => {
     const headers = createKimiDeviceHeaders({
       homeDir: tempHome(),
       version: '1.2.3-test',
-      platform: KIMI_CODE_PLATFORM,
+      platform: 'kimi_code_cli',
     });
 
-    expect(headers['X-Msh-Platform']).toBe(KIMI_CODE_PLATFORM);
+    expect(headers['X-Msh-Platform']).toBe('kimi_code_cli');
     expect(headers['X-Msh-Version']).toBe('1.2.3-test');
     expect(headers['X-Msh-Device-Name']).toBeTruthy();
     expect(headers['X-Msh-Device-Model']).toBeTruthy();

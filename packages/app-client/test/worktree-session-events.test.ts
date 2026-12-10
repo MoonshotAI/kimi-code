@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import type {
   AppSession,
   KimiEventConnection,
@@ -36,11 +37,10 @@ function session(overrides: Partial<AppSession> = {}): AppSession {
 
 afterEach(() => {
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('useKimiWebClient worktree session', () => {
-  it('shows the prompt the server holds until the session update reports a ready worktree', { timeout: 30_000 }, async () => {
+  it('shows the prompt the server holds until the session update reports a ready worktree', async () => {
     vi.stubGlobal('WebSocket', class { close(): void {} });
     vi.stubGlobal('localStorage', memoryStorage());
     vi.resetModules();
@@ -104,7 +104,7 @@ describe('useKimiWebClient worktree session', () => {
       }),
     };
     const fresh = await import('../src/client/api');
-    fresh.initClientApi(api as KimiWebApi);
+    fresh.initClientApi(createFakeKimiWebApi(api as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
 
     const { useKimiWebClient } = await import('../src/client/useKimiWebClient');

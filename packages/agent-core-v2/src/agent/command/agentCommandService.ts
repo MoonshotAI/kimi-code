@@ -61,6 +61,6 @@ registerScopedService(
   LifecycleScope.Agent,
   IAgentCommandService,
   AgentCommandService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'command',
 );

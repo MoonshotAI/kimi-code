@@ -4,11 +4,32 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
-import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/app/auth/feedback/upload';
+import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import { classifyFeedbackUploadError, FeedbackError, FeedbackGateway, feedbackSizeBucket, readFeedbackFile } from '../src/services/feedback/feedbackService';
+
+vi.mock('node:timers/promises', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:timers/promises')>()),
+  setTimeout: (ms: number, value?: unknown, options?: { signal?: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      const signal = options?.signal;
+      if (signal?.aborted) {
+        reject(signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+        return;
+      }
+      const abort = () => {
+        clearTimeout(timer);
+        reject(signal?.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', abort);
+        resolve(value);
+      }, ms);
+      signal?.addEventListener('abort', abort, { once: true });
+    }),
+}));
 
 describe('feedback upload telemetry classification', () => {
   it('maps feedback errors to bounded categories while keeping upstream HTTP status', () => {
@@ -175,7 +196,6 @@ describe('feedback upload telemetry classification', () => {
       }
       return Promise.resolve(new Response('', { status: 200 }));
     });
-    onTestFinished(() => { vi.unstubAllGlobals(); });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
 

@@ -37,7 +37,6 @@ export { default as AgentPanel } from './chat/AgentPanel.vue';
 export { default as AuthMedia } from './chat/AuthMedia.vue';
 export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
-export { isWideTableLayoutActive, useWideTableToc, WIDE_TABLE_MIN_WIDTH, type WideTableToc } from './chat/useWideTableToc';
 export { default as CronNotice } from './chat/CronNotice.vue';
 export { default as DiffView } from './chat/DiffView.vue';
 export { default as MediaLightbox } from './chat/MediaLightbox.vue';
@@ -109,6 +108,7 @@ export { default as AddWorkspaceDialog } from './dialogs/AddWorkspaceDialog.vue'
 export { default as BottomSheet } from './dialogs/BottomSheet.vue';
 export { default as ConfirmDialog } from './dialogs/ConfirmDialog.vue';
 export { default as ConfirmDialogHost } from './dialogs/ConfirmDialogHost.vue';
+export { default as CliSessionImportDialog, type CliSessionImportDialogTrack } from './dialogs/CliSessionImportDialog.vue';
 export type { ConfirmDialogCancelSource, ConfirmDialogRow, ConfirmDialogRowTone } from './dialogs/confirmDialogRow';
 export { default as PastedTextDialog } from './dialogs/PastedTextDialog.vue';
 export { default as LinkCardHost } from './composer/LinkCardHost.vue';
@@ -138,8 +138,8 @@ export {
 } from './settings/fontPreviewChrome';
 export { default as ManagedProviderView } from './settings/ManagedProviderView.vue';
 export { ComposerNativeMenuHostKey } from './composer/nativeMenus';
-export { default as ModelQuickMenu } from './composer/ModelQuickMenu.vue';
-export { default as ModelQuickSheet } from './composer/ModelQuickSheet.vue';
+export { default as ModelSelectMenu } from './composer/ModelSelectMenu.vue';
+export { default as ModelSelectSheet } from './composer/ModelSelectSheet.vue';
 export { default as PlanUpgradeCard } from './settings/PlanUpgradeCard.vue';
 export { default as ProviderBrandIcon } from './settings/ProviderBrandIcon.vue';
 export { default as ProviderForm } from './settings/ProviderForm.vue';
@@ -169,7 +169,6 @@ export { useFileStaleness, type FileStalenessTracker } from './composables/useFi
 export { useFileTreePosition, type FileTreePosition } from './composables/useFileTreePosition';
 export {
   useSessionDrag,
-  usePinnedDropTarget,
   usePinnedListDrag,
   usePinnedReturnTarget,
   useWorkspaceReorder,

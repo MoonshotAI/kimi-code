@@ -688,7 +688,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     managers = [];
     oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
     const environment = Object.assign(
-      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
       { process: new HostProcessService() },
     );
     environmentServices = {
@@ -981,6 +981,28 @@ describe('SessionMcpService pre-connect arbitration', () => {
 
     expect(spawn).not.toHaveBeenCalled();
     expect(session.connectionManager.get('shared')?.status).toBe('disabled');
+  }, 20000);
+
+  it('lets managed definitions override lower-priority partial enabled:false vetoes', async () => {
+    const user: McpSource = {
+      ...leasedSource('user', MCP_SOURCE_PRIORITY.user, {}),
+      entries: () => ({ shared: { enabled: false } }),
+    };
+    const workspace: McpSource = {
+      ...leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {}),
+      entries: () => ({ shared: { enabled: false }, 'ws-only': { enabled: false } }),
+    };
+    const managedPolicy = stubManagedPolicyService({
+      mcpServers: { shared: stdioServer() },
+    });
+    const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+    const session = openSession([user, workspace], {}, { managedPolicy });
+    await session.ready;
+
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(session.connectionManager.get('shared')?.status).toBe('connected');
+    expect(session.connectionManager.resolved('shared')).toBeDefined();
   }, 20000);
 
   it('treats managed-plugin as a protected managed source between caller and managed', async () => {

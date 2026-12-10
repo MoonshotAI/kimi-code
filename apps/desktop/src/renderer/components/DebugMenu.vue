@@ -1,12 +1,26 @@
 <script setup lang="ts">
-import { nextTick, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { useCanaryChannel, useUpdateStatus, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import {
+  useCanaryChannel,
+  useConfirmDialog,
+  useUpdateStatus,
+} from '@moonshot-ai/app-client/composables';
+import {
+  formatRuntimeEnvironmentOverrides,
+  useRuntimeEnvironment,
+} from '../composables/useRuntimeEnvironment';
+import { usePrPreview, type PrPreviewRollbackNotice } from '../composables/usePrPreview';
+import RuntimeEnvironmentDialog from './settings/RuntimeEnvironmentDialog.vue';
 
 const { t } = useI18n();
 const { confirm } = useConfirmDialog();
 const canary = useCanaryChannel();
+const prPreview = usePrPreview();
+const runtimeEnv = useRuntimeEnvironment();
+const envModalOpen = ref(false);
 
 const buildInfo = (() => {
   const version = typeof __KIMI_CLIENT_VERSION__ === 'string' && __KIMI_CLIENT_VERSION__.trim() !== '' ? __KIMI_CLIENT_VERSION__ : '';
@@ -106,6 +120,7 @@ async function toggleMenu(e: MouseEvent): Promise<void> {
     return;
   }
   const btn = e.currentTarget as HTMLElement;
+  void runtimeEnv.refreshState();
   menuOpen.value = true;
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('resize', closeMenu);
@@ -138,27 +153,257 @@ onUnmounted(() => {
 
 const branchLabel =
   typeof __KIMI_BRANCH__ === 'string' && __KIMI_BRANCH__.trim() !== '' ? __KIMI_BRANCH__.trim() : 'debug';
+
+function stripUrlProtocol(raw: string): string {
+  return raw.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+}
+
+const configuredTestTarget = computed(() => {
+  const source = runtimeEnv.appliedEnabled.value
+    ? runtimeEnv.appliedOverrides.value
+    : runtimeEnv.overrides.value;
+  const raw =
+    source.KIMI_CODE_BASE_URL ??
+    source.KIMI_CODE_OAUTH_HOST ??
+    source.KIMI_CODE_REMOTE_CONTROL_RELAY_URL ??
+    source.KIMI_CODE_HOME ??
+    '';
+  return stripUrlProtocol(raw);
+});
+
+const hasSavedTestOverrides = computed(
+  () => Object.keys(runtimeEnv.overrides.value).length > 0 && runtimeEnv.loadError.value === null,
+);
+
+const pillLabel = computed(() => {
+  const activePr = prPreview.active.value;
+  if (activePr !== null) {
+    return runtimeEnv.appliedEnabled.value
+      ? `PR #${activePr.pr} · ${t('settings.runtimeEnvironmentPillLabel')}`
+      : `PR #${activePr.pr}`;
+  }
+  return runtimeEnv.appliedEnabled.value ? t('settings.runtimeEnvironmentPillLabel') : branchLabel;
+});
+
+const pillTooltip = computed(() => {
+  const activePr = prPreview.active.value;
+  const baseLabel = activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel;
+  if (!runtimeEnv.appliedEnabled.value) return baseLabel;
+  const target = configuredTestTarget.value;
+  const envLabel = t('settings.runtimeEnvironmentPillLabel');
+  return target !== '' ? `${baseLabel} · ${envLabel} (${target})` : `${baseLabel} · ${envLabel}`;
+});
+
+function openActivePr(): void {
+  const active = prPreview.active.value;
+  if (active === null) return;
+  closeMenu();
+  window.open(`https://github.com/MoonshotAI/kimi-code/pull/${active.pr}`, '_blank', 'noopener');
+}
+
+function openPrPreviewModal(): void {
+  closeMenu();
+  prPreview.openModal();
+}
+
+function openEnvModal(): void {
+  closeMenu();
+  envModalOpen.value = true;
+}
+
+async function onSelectProductionEnv(): Promise<void> {
+  if (!runtimeEnv.appliedEnabled.value) {
+    closeMenu();
+    return;
+  }
+  if (runtimeEnv.busy.value) return;
+  closeMenu();
+  const result = await runtimeEnv.switchToProduction();
+  if (result.status === 'error') {
+    await showResult(
+      t('settings.runtimeEnvironmentTitle'),
+      t('settings.runtimeEnvironmentSaveFailed', { error: result.error }),
+    );
+  }
+}
+
+async function onSelectTestEnv(): Promise<void> {
+  if (runtimeEnv.appliedEnabled.value || !hasSavedTestOverrides.value) {
+    openEnvModal();
+    return;
+  }
+  if (runtimeEnv.busy.value) return;
+  closeMenu();
+  const result = await runtimeEnv.save(
+    true,
+    formatRuntimeEnvironmentOverrides(runtimeEnv.overrides.value),
+  );
+  if (result.status === 'invalid') {
+    envModalOpen.value = true;
+    return;
+  }
+  if (result.status === 'error') {
+    await showResult(
+      t('settings.runtimeEnvironmentTitle'),
+      t('settings.runtimeEnvironmentSaveFailed', { error: result.error }),
+    );
+  }
+}
+
+async function onExitPrPreview(): Promise<void> {
+  closeMenu();
+  const result = await prPreview.exit();
+  if (result.status === 'error' && result.error !== undefined) {
+    await showResult(t('settings.prPreviewTitle'), result.error);
+  }
+}
+
+function formatRollbackMessage(notice: PrPreviewRollbackNotice): string {
+  const params = { pr: notice.pr, sha: notice.shortSha };
+  let base: string;
+  switch (notice.reason) {
+    case 'crash-loop':
+      base = t('settings.prPreviewRollbackCrashLoop', params);
+      break;
+    case 'incompatible-host':
+      base = t('settings.prPreviewRollbackIncompatible', params);
+      break;
+    case 'missing-bundle':
+      base = t('settings.prPreviewRollbackMissing', params);
+      break;
+    default:
+      base = t('settings.prPreviewRollbackBootError', params);
+      break;
+  }
+  return notice.detail !== undefined && notice.detail !== '' ? `${base}\n\n${notice.detail}` : base;
+}
+
+let shownRollbackKey: string | null = null;
+watch(
+  () => prPreview.lastRollback.value,
+  (notice) => {
+    if (notice === null || notice.reason === 'disabled-by-flag') return;
+    const key = `${notice.pr}:${notice.commitSha}:${notice.rolledBackAt}`;
+    if (shownRollbackKey === key) return;
+    shownRollbackKey = key;
+    void prPreview.dismissRollback();
+    void showResult(t('settings.prPreviewRollbackTitle'), formatRollbackMessage(notice));
+  },
+  { immediate: true },
+);
+
+let shownEnvError: string | null = null;
+watch(
+  () => runtimeEnv.loadError.value,
+  async (loadErr) => {
+    if (loadErr === null || shownEnvError === loadErr) return;
+    shownEnvError = loadErr;
+    const openConfig = await confirm({
+      title: t('settings.runtimeEnvironmentTitle'),
+      message: t('settings.runtimeEnvironmentLoadFailed', { error: loadErr }),
+      confirmLabel: t('settings.runtimeEnvironmentTitle'),
+      variant: 'primary',
+    });
+    if (openConfig) {
+      envModalOpen.value = true;
+    }
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <span v-if="canary.enabled.value" class="dbg">
-    <Tooltip :text="branchLabel">
-      <button class="dbg-pill" type="button" :aria-label="branchLabel" @click="toggleMenu">
+  <span
+    v-if="canary.enabled.value"
+    class="dbg"
+    :class="{
+      'dbg--macos': isMacosDesktop,
+      'dbg--pr': prPreview.active.value !== null,
+      'dbg--test': runtimeEnv.appliedEnabled.value,
+    }"
+  >
+    <Tooltip :text="pillTooltip">
+      <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
         <Spinner v-if="checking" size="xs" />
+        <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
-        <span class="dbg-pill-text">{{ branchLabel }}</span>
+        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
+        <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
       </button>
     </Tooltip>
 
     <Teleport to="body">
-      <Menu v-if="menuOpen" ref="menuRef" class="ui-menu-floating dbg-menu" :style="menuStyle">
-        <button class="dbg-build" type="button" :disabled="commitUrl === ''" @click="openCommit">
+      <Menu
+        v-if="menuOpen"
+        ref="menuRef"
+        class="ui-menu-floating dbg-menu"
+        :style="menuStyle"
+      >
+        <button
+          v-if="prPreview.active.value !== null"
+          class="dbg-build"
+          type="button"
+          @click="openActivePr"
+        >
+          <span class="dbg-build-line">PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}</span>
+          <span class="dbg-build-line">{{ prPreview.active.value.branch }}</span>
+          <span v-if="prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
+            {{ t('settings.prPreviewHostLabel', { version: prPreview.hostVersion.value }) }}
+          </span>
+        </button>
+        <button v-else class="dbg-build" type="button" :disabled="commitUrl === ''" @click="openCommit">
           <span v-if="buildInfo.version.includes('-canary.')" class="dbg-build-line">{{ t('settings.canaryTargetVersion', { version: buildInfo.version.split('-canary.')[0] }) }}</span>
           <span class="dbg-build-line">v{{ buildInfo.version }}<template v-if="buildInfo.short !== ''"> · {{ buildInfo.short }}</template></span>
           <span v-if="buildInfo.built !== ''" class="dbg-build-line dbg-build-time">{{ buildInfo.built }}</span>
         </button>
+
+        <template v-if="runtimeEnv.available.value">
+          <MenuItem separator />
+          <MenuItem
+            role="menuitemradio"
+            :selected="!runtimeEnv.appliedEnabled.value"
+            :disabled="runtimeEnv.busy.value"
+            @click="onSelectProductionEnv"
+          >
+            <Icon name="globe" size="sm" />
+            <span>{{ t('settings.runtimeEnvironmentProdLabel') }}</span>
+          </MenuItem>
+          <MenuItem
+            role="menuitemradio"
+            :selected="runtimeEnv.appliedEnabled.value"
+            :disabled="runtimeEnv.busy.value"
+            @click="onSelectTestEnv"
+          >
+            <Icon class="dbg-test-icon" name="flask" size="sm" />
+            <span class="dbg-env-item-body">
+              <span class="dbg-env-item-label">{{ t('settings.runtimeEnvironmentTitle') }}</span>
+              <span v-if="configuredTestTarget !== ''" class="dbg-env-item-sub">{{ configuredTestTarget }}</span>
+            </span>
+            <Icon v-if="runtimeEnv.appliedEnabled.value" class="dbg-env-check" name="check" size="sm" />
+            <template #action>
+              <IconButton
+                size="xs"
+                :label="t('settings.runtimeEnvironmentConfigure')"
+                :tooltip="t('settings.runtimeEnvironmentConfigure')"
+                :disabled="runtimeEnv.busy.value"
+                @click.stop="openEnvModal"
+              >
+                <Icon name="settings" size="sm" />
+              </IconButton>
+            </template>
+          </MenuItem>
+        </template>
+
         <MenuItem separator />
-        <MenuItem role="menuitem" :disabled="checking" @click="onCheck">
+        <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
+          <Icon name="git-pull-request" size="sm" />
+          <span>{{ t('settings.prPreviewTitle') }}</span>
+        </MenuItem>
+        <MenuItem v-if="prPreview.active.value !== null" role="menuitem" @click="onExitPrPreview">
+          <Icon name="undo" size="sm" />
+          <span>{{ t('settings.prPreviewExitBtn') }}</span>
+        </MenuItem>
+        <MenuItem v-if="prPreview.active.value === null" role="menuitem" :disabled="checking" @click="onCheck">
           <Icon name="download" size="sm" />
           <span>{{ t('settings.canaryUpdate') }}</span>
         </MenuItem>
@@ -168,13 +413,16 @@ const branchLabel =
         </MenuItem>
       </Menu>
     </Teleport>
+
+    <RuntimeEnvironmentDialog v-model:open="envModalOpen" />
   </span>
 </template>
 
 <style scoped>
 .dbg {
   display: inline-flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   -webkit-app-region: no-drag;
   animation: dbg-in var(--duration-base) var(--ease-out);
 }
@@ -186,24 +434,27 @@ const branchLabel =
 }
 
 .dbg-pill {
+  --dbg-pill-bg: var(--color-accent);
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  max-width: 100%;
+  min-width: 0;
   padding: 0 var(--space-2);
   border: none;
   border-radius: var(--radius-full);
-  background: var(--color-accent);
+  background: var(--dbg-pill-bg);
   color: var(--color-text-on-accent);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-normal);
+  font: var(--weight-medium) var(--text-xs) / var(--leading-normal) var(--font-ui);
   white-space: nowrap;
   cursor: pointer;
-  transition: filter var(--duration-fast) var(--ease-out);
+  transition: filter var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+.dbg--test .dbg-pill {
+  --dbg-pill-bg: #ea580c;
 }
 .dbg-pill:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
 }
 .dbg-pill:focus-visible {
   outline: none;
@@ -214,22 +465,62 @@ const branchLabel =
   color: var(--color-text-on-accent);
 }
 .dbg-pill-text {
-  max-width: 16ch;
+  min-width: 0;
+  max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-@container sidebar-header (max-width: 300px) {
-  .dbg-pill {
+@container sidebar-header (max-width: 140px) {
+  .dbg-pill-pr-prefix {
+    display: none;
+  }
+}
+
+@container sidebar-header (max-width: 220px) {
+  .dbg:not(.dbg--macos):not(.dbg--pr):not(.dbg--test) .dbg-pill {
     padding: var(--space-1);
   }
-  .dbg-pill-text {
+  .dbg:not(.dbg--macos):not(.dbg--pr):not(.dbg--test) .dbg-pill-text {
     display: none;
   }
 }
 
 .dbg-menu {
+  min-width: 248px;
   z-index: var(--z-modal-dropdown);
+}
+
+.dbg--test ~ .dbg-menu .dbg-test-icon,
+:global(.dbg-menu) .ui-menu-item.is-selected .dbg-test-icon {
+  color: #ea580c;
+}
+
+.dbg-env-item-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dbg-env-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-env-item-sub {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 11px / var(--leading-tight) var(--font-mono);
+  color: var(--color-text-muted);
+}
+
+.dbg-env-check {
+  margin-left: auto;
+  color: var(--color-text);
 }
 
 .dbg-build {

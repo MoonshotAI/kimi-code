@@ -21,7 +21,7 @@ const props = withDefaults(
   { interactive: true },
 );
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 
 const { t } = useI18n();
 const interactive = computed(() => props.interactive !== false);
@@ -99,7 +99,7 @@ function rowStats(change: TurnFileChange): { added: number; removed: number } | 
 function openChange(change: TurnFileChange): void {
   panelApi?.openTurnDiff({
     turnId: props.turnId,
-    daemonTurnId: props.daemonTurnId,
+    daemonTurnId: change.daemonTurnId ?? props.daemonTurnId,
     sessionId: props.sessionId,
     cwd: props.cwd,
     change,

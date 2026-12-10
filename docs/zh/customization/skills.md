@@ -96,7 +96,7 @@ Kimi 专属用户级 Skill 目录会随 `KIMI_CODE_HOME` 移动，隔离数据�
 - `.kimi-code/skills/`
 - `.agents/skills/`
 
-当工作区包含多个已配置的源目录时，Kimi Code CLI 会按上述项目根规则发现每个源目录的项目级 Skills，并合并到同一个 Skill 列表中。源目录位于某个 Git 仓库的子目录时，同样按该仓库的根目录查找，不读取子目录自身的 `.kimi-code/skills/` 或 `.agents/skills/`。同名 Skill 会作为不同变体全部保留。仅按名称调用时，仍优先使用主目录，其后按工作区中的目录顺序确定默认项；菜单会显示各来源目录的最后一级名称，便于选择指定变体。无所属目录的 Skill 会在右侧显示「全局」，内置 Skill 则显示「内置」。斜杠补全中，普通命令位于前面，所有 Skill 连续归入同一个 "Skills" 分组。任意源目录中的 Skill 发生变化时，列表都会自动刷新。仅当前会话临时添加的目录不参与合并；如需使用其中的 Skills，请将该目录记住到工作区。
+当工作区包含多个已配置的源目录时，Kimi Code CLI 会按上述项目根规则发现每个源目录的项目级 Skills，并合并到同一个 Skill 列表中。源目录位于某个 Git 仓库的子目录时，同样按该仓库的根目录查找，不读取子目录自身的 `.kimi-code/skills/` 或 `.agents/skills/`。同名 Skill 会作为不同变体全部保留。仅按名称调用时，仍优先使用主目录，其后按工作区中的目录顺序确定默认项；菜单中项目 Skill 的右侧只显示所在来源目录的最后一级名称（只有一个来源目录时也是如此），便于选择指定变体。无所属目录的 Skill 会在右侧显示「全局」，内置 Skill 则显示「内置」。斜杠补全中，普通命令位于前面，所有 Skill 连续归入同一个 "Skills" 分组。尚未输入名称时，Skill 按来源分组排列（依次为项目、全局、插件、内置），组内按名称字母顺序排列；项目 Skill 来自多个源目录时，当前工作目录所在的目录排在最前，其余目录按目录名排列。输入名称后，结果改为按匹配程度排序。任意源目录中的 Skill 发生变化时，列表都会自动刷新。仅当前会话临时添加的目录不参与合并；如需使用其中的 Skills，请将该目录记住到工作区。
 
 **额外目录**：通过 `config.toml` 顶层的 `extra_skill_dirs` 声明：
 
@@ -119,7 +119,14 @@ extra_skill_dirs = ["~/team-skills", ".agents/team-skills"]
 
 在桌面端和 Web UI 的输入框中，除了在开头输入斜杠命令，还可以在已有文字的空格或换行后输入 `/` 打开 Skill 列表；选中后会在光标处插入 Skill 标签，并保留前后文字。正文中的 `、` 仅作为普通标点输入，不会唤起菜单。此行为默认开启，可在「设置 → 智能体与会话 → 输入框」中关闭「正文中使用 / 唤起技能」；关闭后仍可在输入框开头输入 `/` 或 `、` 使用斜杠命令。
 
-模型也可以根据 `description` 和 `whenToUse` 自动调用 Skill。`disableModelInvocation` 设为 true 或 `type` 设为 flow 时不自动调用。Skill 调用最多允许嵌套 3 层，超过后会被终止。
+模型也可以根据 `description` 和 `whenToUse` 自动调用 Skill。`disableModelInvocation` 设为 true 或 `type` 设为 flow 时不自动调用。
+
+## 禁用 Skill
+
+根据是否要保留手动调用，有两种方式：
+
+- **只禁止模型自动调用**：在 `SKILL.md` 的 frontmatter 中设置 `disableModelInvocation: true`。模型不会再自动触发该 Skill，但你仍可通过 `/skill:<name>` 手动调用。
+- **彻底禁用**：在 `~/.kimi-code/config.toml` 的 [`[[skills.config]]`](../configuration/config-files.md#skills) 中按名称或绝对路径将 `enabled` 设为 `false`。被禁用的 Skill 会从模型上下文、斜杠补全和客户端 Skill 列表中隐藏，手动调用和 API 调用也会返回 `Skill "<name>" is disabled`。无需修改 `SKILL.md` 文件本身，适合关闭内置 Skill 或共享仓库中的某个 Skill；把同一条目改为 `enabled = true` 或删除该条目即可恢复。
 
 ## 完整示例
 

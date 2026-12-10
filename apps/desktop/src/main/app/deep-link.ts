@@ -4,24 +4,64 @@ import { app } from 'electron';
 
 import { e2eWindowMode } from './e2e-mode';
 import { log, redactUrlForLog } from '../diagnostics/log';
-import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
+import {
+  isCanaryChannelEnabled,
+  isCanaryDisplay,
+  isCanaryVersion,
+  isPreviewVersion,
+} from '../release/release-channel';
 
 export const DEEP_LINK_SCHEME = 'kimi-code';
+export const CANARY_DEEP_LINK_SCHEME = 'kimi-code-canary';
 
 const SESSION_PATH = /^\/([A-Za-z0-9_-]{1,128})$/;
+const PR_PATH = /^\/([1-9]\d{0,8})$/;
+const PR_PARAM = /^[1-9]\d{0,8}$/;
+const DEEP_LINK_PREFIXES = [`${DEEP_LINK_SCHEME}://`, `${CANARY_DEEP_LINK_SCHEME}://`];
 
 function deepLinkSessionId(parsed: URL): string | null {
   if (parsed.search !== '' || parsed.hash !== '' || parsed.username !== '' || parsed.password !== '') return null;
   return SESSION_PATH.exec(parsed.pathname)?.[1] ?? null;
 }
 
+function deepLinkPrPreviewNumber(parsed: URL): number | null {
+  if (parsed.host.toLowerCase() !== 'pr-preview') return null;
+  if (parsed.username !== '' || parsed.password !== '' || parsed.hash !== '') return null;
+  if (parsed.search === '') {
+    const match = PR_PATH.exec(parsed.pathname);
+    return match === null ? null : Number(match[1]);
+  }
+  if (parsed.pathname !== '' && parsed.pathname !== '/') return null;
+  const keys = [...parsed.searchParams.keys()];
+  if (keys.length !== 1 || keys[0] !== 'pr' || parsed.searchParams.getAll('pr').length !== 1) return null;
+  const raw = parsed.searchParams.get('pr') ?? '';
+  return PR_PARAM.test(raw) ? Number(raw) : null;
+}
+
+function stableDeepLinkAllowed(): boolean {
+  const version = app.getVersion();
+  return !isCanaryVersion(version) && !isPreviewVersion(version);
+}
+
+function canaryDeepLinkAllowed(): boolean {
+  const version = app.getVersion();
+  return e2eWindowMode() === null && !isPreviewVersion(version) && isCanaryChannelEnabled(version, app.isPackaged);
+}
+
 export function isKnownDeepLink(url: string): boolean {
   try {
     const parsed = new URL(url);
-    if (parsed.protocol === `${DEEP_LINK_SCHEME}:` && parsed.host.toLowerCase() === 'sessions') {
+    if (parsed.protocol === `${CANARY_DEEP_LINK_SCHEME}:`) {
+      return canaryDeepLinkAllowed() && deepLinkPrPreviewNumber(parsed) !== null;
+    }
+    if (parsed.protocol !== `${DEEP_LINK_SCHEME}:` || !stableDeepLinkAllowed()) {
+      return false;
+    }
+    const host = parsed.host.toLowerCase();
+    if (host === 'sessions') {
       return deepLinkSessionId(parsed) !== null;
     }
-    if (parsed.protocol === `${DEEP_LINK_SCHEME}:` && parsed.host.toLowerCase() === 'open') {
+    if (host === 'open') {
       const root = parsed.searchParams.get('root');
       return (
         root !== null &&
@@ -36,8 +76,7 @@ export function isKnownDeepLink(url: string): boolean {
       );
     }
     return (
-      parsed.protocol === `${DEEP_LINK_SCHEME}:` &&
-      parsed.host.toLowerCase() === 'auth' &&
+      host === 'auth' &&
       parsed.pathname === '/success' &&
       parsed.search === '' &&
       parsed.hash === ''
@@ -48,25 +87,33 @@ export function isKnownDeepLink(url: string): boolean {
 }
 
 export function extractDeepLink(argv: readonly string[]): string | undefined {
-  const prefix = `${DEEP_LINK_SCHEME}://`;
-  return argv.find((arg) => arg.toLowerCase().startsWith(prefix));
+  return argv.find((arg) => {
+    const lower = arg.toLowerCase();
+    return DEEP_LINK_PREFIXES.some((prefix) => lower.startsWith(prefix));
+  });
+}
+
+function activeProtocolScheme(): string | null {
+  if (e2eWindowMode() !== null) return null;
+  const version = app.getVersion();
+  if (isPreviewVersion(version)) return null;
+  if (!app.isPackaged && process.platform === 'darwin') return null;
+  return isCanaryDisplay(version, app.isPackaged) ? CANARY_DEEP_LINK_SCHEME : DEEP_LINK_SCHEME;
 }
 
 export function deepLinkSchemeAvailable(): boolean {
-  const version = app.getVersion();
-  if (isCanaryVersion(version) || isPreviewVersion(version) || e2eWindowMode() !== null) return false;
-  return app.isPackaged || process.platform !== 'darwin';
+  return activeProtocolScheme() === DEEP_LINK_SCHEME;
 }
 
 export function registerDeepLinkScheme(): void {
-  if (!deepLinkSchemeAvailable() || process.platform === 'darwin') return;
-  const isWindows = process.platform === 'win32';
-  if (!isWindows && app.isPackaged) return;
+  const scheme = activeProtocolScheme();
+  if (scheme === null || process.platform === 'darwin') return;
+  if (process.platform !== 'win32' && app.isPackaged) return;
   try {
     if (app.isPackaged) {
-      app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME);
+      app.setAsDefaultProtocolClient(scheme);
     } else {
-      app.setAsDefaultProtocolClient(DEEP_LINK_SCHEME, process.execPath, [
+      app.setAsDefaultProtocolClient(scheme, process.execPath, [
         process.argv[1] ?? '.',
       ]);
     }
@@ -81,6 +128,7 @@ export function handleDeepLink(
   notifyAuth?: () => void,
   openWorkspace?: (root: string) => void,
   openSession?: (sessionId: string) => void,
+  openPrPreview?: (pr: number) => void,
 ): void {
   if (!isKnownDeepLink(url)) {
     log.warn(`[kimi-desktop] ignoring unknown deep link: ${redactUrlForLog(url)}`);
@@ -88,6 +136,10 @@ export function handleDeepLink(
   }
   showMainWindow();
   const parsed = new URL(url);
+  if (parsed.protocol === `${CANARY_DEEP_LINK_SCHEME}:`) {
+    openPrPreview?.(deepLinkPrPreviewNumber(parsed)!);
+    return;
+  }
   const host = parsed.host.toLowerCase();
   if (host === 'sessions') {
     openSession?.(deepLinkSessionId(parsed)!);

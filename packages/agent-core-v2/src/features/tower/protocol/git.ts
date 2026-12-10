@@ -3,6 +3,7 @@ import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
 const GIT_TIMEOUT_MS = 60_000;
+export const GIT_SLOW_TIMEOUT_MS = 300_000;
 
 export class GitError extends Error {
   constructor(
@@ -19,6 +20,15 @@ export interface GitOptions {
   readonly env?: Readonly<Record<string, string>>;
   readonly input?: string;
   readonly trimEnd?: boolean;
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}
+
+function signalReason(signal: AbortSignal): string {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason.message;
+  if (typeof reason === 'string') return reason;
+  return 'git operation aborted';
 }
 
 export async function git(
@@ -26,22 +36,30 @@ export async function git(
   args: readonly string[],
   options: GitOptions = {},
 ): Promise<string> {
+  if (options.signal?.aborted === true) {
+    throw new GitError(args, signalReason(options.signal));
+  }
   return new Promise((resolve, reject) => {
     const child = execFile(
       'git',
       [...args],
       {
         cwd,
-        timeout: GIT_TIMEOUT_MS,
+        timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
         maxBuffer: 16 * 1024 * 1024,
         env: options.env === undefined ? process.env : { ...process.env, ...options.env },
+        ...(options.signal === undefined ? {} : { signal: options.signal }),
       },
       (error, stdout, stderr) => {
         if (error !== null) {
+          const message =
+            options.signal?.aborted === true
+              ? signalReason(options.signal)
+              : stderr || error.message;
           reject(
             new GitError(
               args,
-              stderr || error.message,
+              message,
               typeof error.code === 'number' ? error.code : undefined,
             ),
           );
@@ -54,9 +72,13 @@ export async function git(
   });
 }
 
-export async function tryGit(cwd: string, args: readonly string[]): Promise<string | null> {
+export async function tryGit(
+  cwd: string,
+  args: readonly string[],
+  options: GitOptions = {},
+): Promise<string | null> {
   try {
-    return await git(cwd, args);
+    return await git(cwd, args, options);
   } catch {
     return null;
   }
@@ -142,8 +164,16 @@ export async function isAncestor(cwd: string, ancestor: string, ref: string): Pr
   }
 }
 
-export async function worktreeAdd(cwd: string, path: string, branch: string): Promise<void> {
-  await git(cwd, ['worktree', 'add', path, branch]);
+export async function worktreeAdd(
+  cwd: string,
+  path: string,
+  branch: string,
+  options: GitOptions = {},
+): Promise<void> {
+  await git(cwd, ['worktree', 'add', path, branch], {
+    timeoutMs: GIT_SLOW_TIMEOUT_MS,
+    ...options,
+  });
 }
 
 export async function worktreeAddNewBranch(
@@ -151,12 +181,23 @@ export async function worktreeAddNewBranch(
   path: string,
   branch: string,
   base: string,
+  options: GitOptions = {},
 ): Promise<void> {
-  await git(cwd, ['worktree', 'add', path, '-b', branch, base]);
+  await git(cwd, ['worktree', 'add', path, '-b', branch, base], {
+    timeoutMs: GIT_SLOW_TIMEOUT_MS,
+    ...options,
+  });
 }
 
-export async function worktreeRemove(cwd: string, path: string): Promise<void> {
-  await git(cwd, ['worktree', 'remove', '--force', path]);
+export async function worktreeRemove(
+  cwd: string,
+  path: string,
+  options: GitOptions = {},
+): Promise<void> {
+  await git(cwd, ['worktree', 'remove', '--force', path], {
+    timeoutMs: GIT_SLOW_TIMEOUT_MS,
+    ...options,
+  });
 }
 
 export async function isRegisteredWorktree(repoRoot: string, path: string): Promise<boolean> {

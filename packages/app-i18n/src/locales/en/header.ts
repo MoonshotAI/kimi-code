@@ -29,7 +29,6 @@ export default {
   sessionInfo: 'Session info',
   showSessionInfo: 'Show session info',
   hideSessionInfo: 'Hide session info',
-  sessionInfoWideTable: 'Restore the default table width to show session info',
   sessionInfoLoadFailed: 'Couldn’t load folder info',
   sessionInfoNonGit: 'Not a Git repository',
   sessionInfoPrimary: 'Primary',
@@ -39,4 +38,5 @@ export default {
   sessionInfoOpenedTabs: 'Open tabs',
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
+  debugContextMenu: 'Show hidden context',
 };

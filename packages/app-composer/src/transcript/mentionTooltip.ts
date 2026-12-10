@@ -21,9 +21,7 @@ import {
 
 export {
   consumeSelectedMediaEscape,
-  isBubbleInternalScroll,
   isPointInTooltipHoverRegion,
-  isSameTooltipPill,
   mediaProgressRingDash,
   pillAttachment,
   type TooltipHoverRect,

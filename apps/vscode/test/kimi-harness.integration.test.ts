@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeDirectory, slashPathOf } from "@moonshot-ai/testkit/fixtures";
 
 import {
   createKimiHarness,
@@ -124,7 +125,7 @@ async function createRuntimeRig(extraAliases: readonly string[] = []): Promise<R
         try {
           await closeProvider();
         } finally {
-          await rm(rootDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+          await removeDirectory(rootDir);
         }
       }
     }
@@ -154,7 +155,7 @@ async function createPlainHarness(homeDir: string): Promise<KimiHarness> {
 
 async function createMcpHandlerRig(): Promise<McpHandlerRig> {
   const homeDir = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-handler-"));
-  cleanups.push(() => rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  cleanups.push(() => removeDirectory(homeDir));
   const harness = await createPlainHarness(homeDir);
   const broadcasts: BroadcastRecord[] = [];
   const logs: LogRecord[] = [];
@@ -477,7 +478,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
         transport: "http",
         url: "https://example.test/mcp",
         source: "global",
-        origin: join(rig.homeDir, "mcp.json"),
+        origin: slashPathOf(join(rig.homeDir, "mcp.json")),
         mutable: true,
       },
     ]);
@@ -486,7 +487,7 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
   it("keeps project-layer servers in the list refreshed after every mutation", async () => {
     const rig = await createMcpHandlerRig();
     const project = await mkdtemp(join(tmpdir(), "kimi-vscode-mcp-project-"));
-    cleanups.push(() => rm(project, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+    cleanups.push(() => removeDirectory(project));
     await mkdir(join(project, ".git"), { recursive: true });
     await writeFile(
       join(project, ".mcp.json"),
@@ -1163,11 +1164,13 @@ describe("VS Code Kimi harness integration (shares one in-process SDK home)", ()
     const runtime = await openRuntimeSession(rig);
 
     await expect(runSlash(runtime, `/add-dir "${additionalDir}"`)).resolves.toBe(true);
+    expect(runtime.session.summary?.additionalDirs).toContain(slashPathOf(additionalDir));
     const sessionId = runtime.id;
     await rig.runtime.detachView("view-1");
     const resumed = await openRuntimeSession(rig, sessionId);
 
-    expect(resumed.session.summary?.additionalDirs).not.toContain(additionalDir);
+    expect(resumed.session.summary?.additionalDirs).toBeDefined();
+    expect(resumed.session.summary?.additionalDirs).not.toContain(slashPathOf(additionalDir));
   });
 
   it("rejects an invalid plan subcommand without leaving the runtime busy", async () => {

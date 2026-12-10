@@ -30,9 +30,9 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
-  type ConfigDiagnostic,
   type Scope,
   type ScopeSeed,
+  type ClientKind,
 } from '@moonshot-ai/agent-core-v2';
 import {
   createKimiDefaultHeaders,
@@ -45,6 +45,7 @@ import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import { installErrorHandler } from './error-handler';
+import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
 import { transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
@@ -66,8 +67,7 @@ import {
   type IConnectionRegistry,
 } from './transport/ws/connectionRegistry';
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
-import { SessionEventBroadcaster } from './transport/ws/v1/sessionEventBroadcaster';
-import type { ConfigWarningItem } from './transport/ws/v1/events';
+import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
 import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
@@ -110,8 +110,6 @@ import { createCredentialValidator } from './services/auth/credentials';
 import { resolvePasswordHash } from './services/auth/password';
 import { createTokenStore } from './services/auth/tokenStore';
 
-import { drainGlobalSearchDisposals, IGlobalSearchService } from './search/searchService';
-
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
   readonly replyStyleGuide?: string;
@@ -142,6 +140,7 @@ export interface ServerStartOptions {
   readonly seeds?: ScopeSeed;
   readonly features?: readonly ServiceClassRecipe[];
   readonly hostIdentity: ServerHostIdentity;
+  readonly clientKind?: ClientKind;
   readonly skillDirs?: readonly string[];
   readonly webAssetsDir?: string;
   readonly serverVersion?: string;
@@ -251,6 +250,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
         experimentalProfile,
+        clientKind: opts.clientKind,
       },
     },
     [...logSeed(logging), ...(opts.seeds ?? [])],
@@ -340,7 +340,18 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
 
   try {
-    await core.accessor.get(ISessionIndex).prepare();
+    const startedAt = Date.now();
+    const indexStatus = await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
+    if (indexStatus.state === 'preparing' || indexStatus.state === 'degraded') {
+      logger.warn(
+        {
+          state: indexStatus.state,
+          reason: indexStatus.reason,
+          elapsedMs: Date.now() - startedAt,
+        },
+        'session index not ready within startup budget; serving authoritative reads until ready',
+      );
+    }
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
@@ -364,6 +375,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
+  const httpConnections = trackHttpConnections(app.server);
   registerRequestLogging(app);
   app.setValidatorCompiler(() => () => true);
   app.setSerializerCompiler(() => (data) => JSON.stringify(data));
@@ -393,6 +405,9 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   let rpcServer: { close(): Promise<void> } | undefined;
   let remoteEnvironmentProvider: { dispose(): Promise<void> } | undefined;
+  const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
+  const mcpOAuth = core.accessor.get(IMcpOAuthService);
+  const appendLogStore = core.accessor.get(IAppendLogStore);
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();
@@ -427,16 +442,14 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
     try {
       await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      await core.accessor.get(IMcpOAuthService).shutdown();
-      const appendLogStore = core.accessor.get(IAppendLogStore);
+      await sessionIndexMirror.drain();
+      await mcpOAuth.shutdown();
       legacyAcpBindingSubscription?.dispose();
       await remoteEnvironmentProvider?.dispose();
       core.dispose();
       await core.instantiation.disposeAsync();
       await appendLogStore.drainRetirements();
       await drainSessionIndexMirror();
-      await drainGlobalSearchDisposals();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
       await drainLogCloses();
@@ -474,7 +487,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         );
   const conversations = new ConversationService(core);
   const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
-  core.accessor.get(IGlobalSearchService);
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -499,15 +511,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
 
   const configService = core.accessor.get(IConfigService);
-  const publishConfigWarnings = (diagnostics: readonly ConfigDiagnostic[]): void => {
-    const warnings: ConfigWarningItem[] = diagnostics.map((diagnostic) =>
-      diagnostic.domain === undefined
-        ? { message: diagnostic.message }
-        : { domain: diagnostic.domain, message: diagnostic.message },
-    );
-    core.accessor.get(IEventService).publish(new ConfigWarning({ payload: { warnings } }));
-  };
-  const configWarningSubscription = configService.onDidChangeDiagnostics(publishConfigWarnings);
+  const configWarningSubscription = configService.onDidChangeDiagnostics((diagnostics) => {
+    core.accessor
+      .get(IEventService)
+      .publish(new ConfigWarning({ payload: { warnings: toConfigWarningItems(diagnostics) } }));
+  });
   const configChangedPublisher = startConfigChangedPublisher(core);
 
   const pluginService = core.accessor.get(IPluginService);
@@ -522,14 +530,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       }),
     );
   });
-  void configService.ready
-    .then(() => {
-      if (configService.diagnostics().length > 0) {
-        publishConfigWarnings(configService.diagnostics());
-      }
-    })
-    .catch(() => {
-    });
 
   async function registerOpenApi(): Promise<void> {
     const { default: swagger } = await import('@fastify/swagger');
@@ -550,7 +550,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           { name: 'workspaces', description: 'Workspace registry + folder picker' },
           { name: 'worktrees', description: 'Git worktrees for sessions' },
           { name: 'messages', description: 'Message history' },
-          { name: 'search', description: 'Global message search' },
           { name: 'prompts', description: 'Prompt submission & abort' },
           { name: 'interactions', description: 'Approval and question responses' },
           { name: 'tools', description: 'Tool listing' },
@@ -649,7 +648,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     (socket as Socket).setNoDelay(true);
     if (wss === undefined) {
-      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head);
+      await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
     if (isV1) hostBridges.activate();
@@ -661,10 +660,13 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     );
   });
 
-  app.addHook('onClose', async () => {
+  app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
     wssDebug?.close();
+    httpConnections.closeWhenIdle();
+  });
+  app.addHook('onClose', async () => {
     await broadcaster.close();
   });
 
@@ -709,7 +711,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       feedbackProxy: opts.feedbackProxy,
     });
 
-    registerHostProxyRoutes(app, hostBridges);
+    registerHostProxyRoutes(app, hostBridges, opts.clientKind);
 
     app.get('/asyncapi.json', async (_req, reply) => {
       return reply

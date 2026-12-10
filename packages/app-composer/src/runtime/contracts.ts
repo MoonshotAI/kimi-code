@@ -23,6 +23,11 @@ export interface ComposerEditorOptions {
   onCompositionEnd?: () => void;
   pastedTextMeta?: PastedTextMeta;
   resolveLinkTitle?: LinkTitleResolver;
+  sessionLinks?: {
+    enabled?: () => boolean;
+    title: (sessionId: string) => string | undefined;
+    loadTitle?: (sessionId: string) => Promise<string | undefined>;
+  };
   recognizeSlashCommands?: boolean;
   slashCommands?: ReadonlyArray<SlashCommand>;
   attachments?: {

@@ -28,7 +28,7 @@ import {
 } from './marketplace';
 import { resolveInstallSource } from './source';
 import type { PluginOrigin } from './types';
-import { IProviderCatalogService } from '#/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const MARKETPLACE_FETCH_TIMEOUT_MS = 10_000;
 
@@ -339,6 +339,6 @@ registerScopedService(
   LifecycleScope.App,
   IPluginMarketplaceService,
   PluginMarketplaceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'plugin',
 );

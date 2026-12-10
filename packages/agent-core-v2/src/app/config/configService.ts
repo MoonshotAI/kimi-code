@@ -50,6 +50,7 @@ import {
   applySectionToToml,
   camelToSnake,
   cloneRecord,
+  describeInvalidSection,
   describeTomlSyntaxError,
   TomlError,
   transformTomlData,
@@ -480,6 +481,7 @@ export class ConfigService extends Disposable implements IConfigService {
       ...Object.keys(this.effective),
       ...Object.keys(this.memory),
       ...Object.keys(this.delivered),
+      ...Object.keys(this.managedPolicy?.managedConfig ?? {}),
     ]);
     this.commit('reload', [...domains]);
     this.emitDiagnosticsIfChanged();
@@ -746,12 +748,14 @@ export class ConfigService extends Disposable implements IConfigService {
     for (const section of this.registry.listSections()) {
       if (section.collectDiagnostics === undefined) continue;
       const rawSection = nextRawSnake[camelToSnake(section.domain)];
-      for (const diagnostic of section.collectDiagnostics(rawSection)) {
+      for (const diagnostic of section.collectDiagnostics(rawSection, (name) =>
+        this.bootstrap.getEnv(name),
+      )) {
         this.pushDiagnostic(diagnostic);
       }
     }
     if (source !== 'load' && JSON.stringify(nextRawSnake) === JSON.stringify(this.rawSnake)) {
-      const scratch = { ...this.validated };
+      const scratch = this.buildValidated(this.raw, this.validated);
       this.applySectionEnvBindings(scratch, true);
       this.applyEnvOverlay(scratch);
       this.emitDiagnosticsIfChanged();
@@ -816,7 +820,7 @@ export class ConfigService extends Disposable implements IConfigService {
         this.pushDiagnostic({
           domain,
           severity: 'warning',
-          message: `Ignored invalid config section '${domain}': ${describeUnknownError(error)}`,
+          message: describeInvalidSection(domain, this.rawSnake[camelToSnake(domain)], error),
         });
       }
     }
@@ -1070,6 +1074,11 @@ export class ConfigService extends Disposable implements IConfigService {
             stagedRawSnake,
           );
     if (plannedText === undefined) {
+      this.log.warn('config local writeback unavailable; falling back to full-file serialization', {
+        domains: [...domains],
+        reason: onDiskText === undefined ? 'missing_on_disk_text' : 'plan_or_verify_failed',
+        hadComments: onDiskText?.includes('#') ?? false,
+      });
       await this.documentStore.set(CONFIG_SCOPE, this.configKey, stagedRawSnake);
     } else if (plannedText !== onDiskText) {
       await this.documentStore.setText(CONFIG_SCOPE, this.configKey, plannedText);

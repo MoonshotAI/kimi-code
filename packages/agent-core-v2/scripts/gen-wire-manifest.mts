@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { EVENT2_REGISTRY } from '#/app/event/event2';
+import { EVENT2_REGISTRY, registerEvent2Class } from '#/app/event/event2';
 
 import {
   asJsonSchema,
@@ -49,7 +49,7 @@ function scanEventDeclarations(): {
     for (const [i, match] of matches.entries()) {
       const type = match[1];
       if (type === undefined) continue;
-      owners.set(type, relative(PKG, file));
+      owners.set(type, relative(PKG, file).split('\\').join('/'));
       const windowEnd = i + 1 < matches.length ? matches[i + 1]!.index : source.length;
       if (DURABLE_DECL_RE.test(source.slice(match.index, windowEnd))) durableTypes.add(type);
     }
@@ -94,7 +94,6 @@ interface ReplayableStateScan {
 
 const ON_FOLD_RE = /\.on\(\s*([A-Za-z_$][\w$]*)/g;
 const KEY_ON_RE = /\b([A-Za-z_$][\w$]*)\.on\(\s*([A-Za-z_$][\w$]*)/g;
-const PROTOCOL_EVENT_RE = /(?:appendLoopEvent|turnPrompt|turnSteer|turnEnded|applyCompaction|clear|undo):\s*([A-Za-z_$][\w$]*)/g;
 
 function readCallArguments(text: string, parenIndex: number): string {
   let depth = 0;
@@ -177,28 +176,6 @@ function scanReplayableStates(): ReplayableStateScan[] {
     }
   }
   return states;
-}
-
-function scanUndoableProtocolTypes(classTypes: ReadonlyMap<string, string>): string[] {
-  for (const file of walk(SRC)) {
-    const source = readFileSync(file, 'utf-8');
-    const index = source.indexOf('registerUndoableProtocol(');
-    if (index === -1) continue;
-    const window = readChain(source, index);
-    const types: string[] = [];
-    for (const match of window.matchAll(PROTOCOL_EVENT_RE)) {
-      const cls = match[1]!;
-      const type = classTypes.get(cls);
-      if (type === undefined) {
-        throw new Error(
-          `[gen-wire-manifest] undoable protocol event class '${cls}' has no resolved type`,
-        );
-      }
-      types.push(type);
-    }
-    return types;
-  }
-  throw new Error('[gen-wire-manifest] registerUndoableProtocol call not found under src/');
 }
 
 type SketchDict = { [key: string]: Sketch };
@@ -899,9 +876,13 @@ export async function buildWireManifest(): Promise<string> {
     WIRE_PROTOCOL_VERSION: string;
   };
 
-  const protocolTypes = scanUndoableProtocolTypes(classTypes);
+  const { UNDO_PROTOCOL_EVENTS } = await import('#/agent/undo/turnUndo');
+  for (const cls of UNDO_PROTOCOL_EVENTS) {
+    registerEvent2Class(cls);
+  }
+  const protocolTypes = UNDO_PROTOCOL_EVENTS.map((cls) => cls.type);
   const entries = [...EVENT2_REGISTRY.values()]
-    .filter((cls) => cls.durable || protocolTypes.includes(cls.type))
+    .filter((cls) => cls.durable)
     .toSorted((a, b) => a.type.localeCompare(b.type));
   const migrationChain = scanMigrationChain();
 

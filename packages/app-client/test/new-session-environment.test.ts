@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { clientNewSessionEnvironmentHost } from '../src/composables/useNewSessionEnvironment';
 import { useNewSessionEnvironmentStore } from '../src/stores/newSessionEnvironment';
@@ -26,7 +27,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage(storage));
   getWorkspaceGitBranches.mockReset();
   getWorkspaceGitBranches.mockResolvedValue(repo());
-  initClientApi({ getWorkspaceGitBranches } as never);
+  initClientApi(createFakeKimiWebApi({ getWorkspaceGitBranches } as never));
   setKimiClientDeps({
     t: (key) => key,
   });
@@ -41,7 +42,6 @@ afterEach(() => {
   workspacesStore().storedActiveWorkspaceId = null;
   resetClientApi();
   resetKimiClientDeps();
-  vi.unstubAllGlobals();
 });
 
 describe('new session environment', () => {
@@ -104,9 +104,12 @@ describe('new session environment', () => {
     await store.ensureBranches('git');
     expect(store.availability('git')).toBe('failed');
     expect(store.effectiveEnvironment('git')).toBe('local');
+    expect(store.branchesByWorkspace.git).toEqual({ status: 'failed', info: undefined, errorKind: 'request_failed' });
+    expect(store.view('git')).toMatchObject({ unavailableReason: 'request_failed', hasCachedCheck: false });
 
     await store.refreshBranches('git');
     expect(store.availability('git')).toBe('available');
+    expect(store.view('git')).toMatchObject({ unavailableReason: undefined, hasCachedCheck: true });
   });
 
   it('loads branches once per project and keeps them visible while refreshing', async () => {

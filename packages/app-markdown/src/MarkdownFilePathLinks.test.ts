@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
+import { OpenMarkdownImageKey, OpenSessionLinkKey, ResolveImageKey, type OpenMarkdownImagePayload, type ResolveOpenSessionLink } from '@moonshot-ai/app-core/contracts';
 import Markdown from './Markdown.vue';
 
 vi.mock('markstream-vue', async (importOriginal) => ({
@@ -26,7 +26,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 type Target = { path: string; line?: number; assumed?: boolean };
@@ -284,6 +283,27 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(first).toHaveBeenCalledTimes(1);
   });
 
+  it('hands the source path of a local image to the image opener', async () => {
+    const open = vi.fn<(payload: OpenMarkdownImagePayload) => void>();
+    const text = '![cat](images/My%20Cat.png)\n\n![web](https://example.com/web.png)';
+    app = createApp({ render: () => h(Markdown, { text, resolveImage: async () => 'data:image/png;base64,iVBORw0KGgo=' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(OpenMarkdownImageKey, open);
+    app.mount(host);
+    await vi.waitFor(async () => {
+      await nextTick();
+      expect(host.querySelector('img[src^="data:"]')).not.toBeNull();
+    });
+    const images = [...host.querySelectorAll('img')];
+    for (const img of images) img.dispatchEvent(new Event('load'));
+    await nextTick();
+    for (const img of images) img.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(open.mock.calls.map(([payload]) => [payload.src.slice(0, 22), payload.path])).toEqual([
+      ['data:image/png;base64,', 'images/My Cat.png'],
+      ['https://example.com/we', undefined],
+    ]);
+  });
+
   it('decodes URL-encoded image sources before resolving', async () => {
     const prop = vi.fn(async (src: string) => `data:image/png;base64,iVBORw0KGgo=`);
     app = createApp({ render: () => h(Markdown, { text: '![logo](assets/My%20Logo.png)', resolveImage: prop }) });
@@ -306,21 +326,50 @@ describe('Markdown file path links with resolveFilePath', () => {
     expect(link.dataset.mentionPath).toBe('/work/B/review/SKILL.md');
   });
 
-  it('renders a session link as an inert session pill without a navigable href', async () => {
-    app = createApp({ render: () => h(Markdown, { text: 'see [Fix login](kimi-code://session/wd_app_0123456789ab/session_1)' }) });
+  async function renderSessionLink(resolveOpenSessionLink?: ResolveOpenSessionLink, text = 'see [Fix login](kimi-code://sessions/session_1)'): Promise<HTMLAnchorElement> {
+    app = createApp({ render: () => h(Markdown, { text }) });
     app.use(createKimiI18n({ locale: 'en' }));
+    if (resolveOpenSessionLink !== undefined) app.provide(OpenSessionLinkKey, resolveOpenSessionLink);
     app.mount(host);
     await vi.waitFor(async () => {
       await nextTick();
       expect(host.querySelector('a.mention-session')).not.toBeNull();
     });
+    return host.querySelector<HTMLAnchorElement>('a.mention-session')!;
+  }
 
-    const link = host.querySelector<HTMLAnchorElement>('a.mention-session')!;
+  it.each([
+    ['nothing can open sessions', undefined],
+    ['the host has session opening switched off', () => undefined],
+  ])('renders a session link as an inert session pill when %s', async (_name, resolveOpenSessionLink) => {
+    const link = await renderSessionLink(resolveOpenSessionLink);
     expect(link.hasAttribute('href')).toBe(false);
     expect(link.getAttribute('role')).toBeNull();
+    expect(link.hasAttribute('tabindex')).toBe(false);
     expect(link.dataset.mentionName).toBe('Fix login');
-    expect(link.dataset.mentionPath).toBe('wd_app_0123456789ab/session_1');
+    expect(link.dataset.mentionPath).toBe('session_1');
     expect(link.dataset.mentionActionPath).toBeUndefined();
+  });
+
+  it('opens the referenced session from a session pill by click or keyboard', async () => {
+    const openSessionLink = vi.fn();
+    const link = await renderSessionLink(() => openSessionLink);
+    expect(link.hasAttribute('href')).toBe(false);
+    expect(link.getAttribute('role')).toBe('button');
+    expect(link.tabIndex).toBe(0);
+
+    click(link);
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
+    expect(openSessionLink.mock.calls).toEqual([['session_1'], ['session_1']]);
+  });
+
+  it('opens sessions from links written in the earlier <workspaceId>/<sessionId> form', async () => {
+    const openSessionLink = vi.fn();
+    const link = await renderSessionLink(() => openSessionLink, 'see [Fix login](kimi-code://session/wd_app_0123456789ab/session_1)');
+    expect(link.dataset.mentionPath).toBe('session_1');
+    click(link);
+    expect(openSessionLink).toHaveBeenCalledExactlyOnceWith('session_1');
   });
 
   it('resolves angle-bracketed image sources containing spaces', async () => {

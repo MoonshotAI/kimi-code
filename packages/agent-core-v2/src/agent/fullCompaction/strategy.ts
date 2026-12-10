@@ -1,7 +1,10 @@
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import {
+  defaultCompactionRetention,
+  type CompactionRetentionStrategy,
+} from '#/agent/contextMemory/compactionRetention';
 import type { ProfileModelContext } from '#/agent/profile/profile';
-import type { CompactionSource } from './types';
-import { estimateTokensForMessage } from '#/session/tokenCounting/tokens';
 
 export interface CompactionConfig {
   triggerRatio: number;
@@ -9,10 +12,6 @@ export interface CompactionConfig {
   reservedContextSize: number;
   maxCompactionPerTurn: number;
   maxOverflowCompactionAttempts: number;
-  maxRecentMessages: number;
-  maxRecentUserMessages: number;
-  maxRecentSizeRatio: number;
-  minOverflowReductionRatio: number;
 }
 
 export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
@@ -21,17 +20,13 @@ export const DEFAULT_COMPACTION_CONFIG: CompactionConfig = {
   reservedContextSize: 50_000,
   maxCompactionPerTurn: Infinity,
   maxOverflowCompactionAttempts: 3,
-  maxRecentMessages: 4,
-  maxRecentUserMessages: Infinity,
-  maxRecentSizeRatio: 0.2,
-  minOverflowReductionRatio: 0.05,
 };
 
 export interface CompactionStrategy {
   shouldCompact(usedSize: number): boolean;
   shouldBlock(usedSize: number): boolean;
-  computeCompactCount(messages: readonly Message[], source: CompactionSource): number;
-  reduceCompactOnOverflow(messages: readonly Message[]): number;
+  postCompactionMessageBudget(baseOverheadTokens: number): number;
+  readonly retentionStrategy: CompactionRetentionStrategy;
   readonly checkAfterStep: boolean;
   readonly maxCompactionPerTurn: number;
   readonly maxOverflowCompactionAttempts: number;
@@ -40,7 +35,8 @@ export interface CompactionStrategy {
 export class RuntimeCompactionStrategy implements CompactionStrategy {
   constructor(
     private readonly context: () => ProfileModelContext,
-    private readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    private readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
+    readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
   ) { }
 
   shouldCompact(usedSize: number): boolean {
@@ -51,12 +47,8 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
     return this.delegate().shouldBlock(usedSize);
   }
 
-  computeCompactCount(messages: readonly Message[], source: CompactionSource): number {
-    return this.windowDelegate().computeCompactCount(messages, source);
-  }
-
-  reduceCompactOnOverflow(messages: readonly Message[]): number {
-    return this.windowDelegate().reduceCompactOnOverflow(messages);
+  postCompactionMessageBudget(baseOverheadTokens: number): number {
+    return this.delegate().postCompactionMessageBudget(baseOverheadTokens);
   }
 
   get checkAfterStep(): boolean {
@@ -80,14 +72,6 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
     );
   }
 
-  private windowDelegate(): DefaultCompactionStrategy {
-    return new DefaultCompactionStrategy(
-      () => this.context().model.maxInputSize ?? this.context().model.maxContextSize ?? 0,
-      DEFAULT_COMPACTION_CONFIG,
-      this.estimateMessage,
-    );
-  }
-
   private config(model: ProfileModelContext = this.context()): CompactionConfig {
     const triggerRatio = model.compactionTriggerRatio ?? DEFAULT_COMPACTION_CONFIG.triggerRatio;
     const blockRatio = Math.max(triggerRatio, DEFAULT_COMPACTION_CONFIG.blockRatio);
@@ -101,12 +85,12 @@ export class RuntimeCompactionStrategy implements CompactionStrategy {
   }
 }
 
-
 export class DefaultCompactionStrategy implements CompactionStrategy {
   constructor(
     protected readonly maxSizeProvider: () => number,
     protected readonly config: CompactionConfig = DEFAULT_COMPACTION_CONFIG,
-    protected readonly estimateMessage: (message: Message) => number = estimateTokensForMessage,
+    protected readonly estimateMessage: (message: Message) => number = estimateMessageTokens,
+    readonly retentionStrategy: CompactionRetentionStrategy = defaultCompactionRetention,
   ) { }
 
   protected get maxSize(): number {
@@ -116,7 +100,7 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   shouldCompact(usedSize: number): boolean {
     if (this.maxSize <= 0) return false;
     return (
-      usedSize >= this.maxSize * this.config.triggerRatio ||
+      usedSize >= this.ratioThreshold() ||
       this.shouldUseReservedContext(usedSize)
     );
   }
@@ -129,101 +113,18 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
     );
   }
 
-  private shouldUseReservedContext(usedSize: number): boolean {
+  postCompactionMessageBudget(baseOverheadTokens: number): number {
+    if (!Number.isFinite(this.maxSize) || this.maxSize <= 0) return Number.POSITIVE_INFINITY;
     const reservedSize = this.config.reservedContextSize;
-    return reservedSize > 0 && reservedSize < this.maxSize && usedSize + reservedSize >= this.maxSize;
-  }
-
-  computeCompactCount(messages: readonly Message[], source: CompactionSource): number {
-
-    if (source === 'manual') {
-      for (let i = messages.length - 1; i > 0; i--) {
-        if (canSplitAfter(messages, i)) {
-          return this.fitCompactCountToWindow(messages, i + 1);
-        }
-      }
-      return 0;
-    }
-
-
-    let recentMessages = 1;
-    let recentUserMessages = 0;
-    let recentSize = 0;
-    let bestN: number | undefined;
-
-    for (; recentMessages < messages.length; recentMessages++) {
-      const splitIndex = messages.length - recentMessages - 1;
-      const m2 = messages[messages.length - recentMessages]!;
-
-      if (m2.role === 'user') {
-        recentUserMessages++;
-      }
-      recentSize += this.estimateMessage(m2);
-
-      if (canSplitAfter(messages, splitIndex)) {
-        bestN = splitIndex + 1;
-      }
-
-      const reachesMax = recentMessages >= this.config.maxRecentMessages
-        || recentUserMessages >= this.config.maxRecentUserMessages
-        || recentSize >= this.maxSize * this.config.maxRecentSizeRatio;
-      if (reachesMax && bestN !== undefined) {
-        break;
-      }
-    }
-
-    return this.fitCompactCountToWindow(messages, bestN ?? 0);
-  }
-
-  reduceCompactOnOverflow(messages: readonly Message[]): number {
-    const minReducedSize = Math.max(
-      1,
-      Math.ceil(this.maxSize * this.config.minOverflowReductionRatio),
-    );
-    let reducedSize = 0;
-    let bestN: number | undefined;
-
-    for (let i = messages.length - 2; i > 0; i--) {
-      reducedSize += this.estimateMessage(messages[i + 1]!);
-      if (canSplitAfter(messages, i)) {
-        bestN = i + 1;
-        if (reducedSize >= minReducedSize) {
-          return i + 1;
-        }
-      }
-    }
-    return bestN ?? messages.length;
-  }
-
-  private fitCompactCountToWindow(
-    messages: readonly Message[],
-    compactedCount: number,
-  ): number {
-    if (this.maxSize <= 0 || compactedCount <= 0) {
-      return compactedCount;
-    }
-
-    let compactedSize = 0;
-    for (let i = 0; i < compactedCount; i++) {
-      compactedSize += this.estimateMessage(messages[i]!);
-    }
-    if (compactedSize <= this.maxSize) {
-      return compactedCount;
-    }
-
-    let bestN: number | undefined;
-    for (let n = compactedCount - 1; n > 0; n--) {
-      compactedSize -= this.estimateMessage(messages[n]!);
-      if (!canSplitAfter(messages, n - 1)) {
-        continue;
-      }
-      bestN = n;
-      if (compactedSize <= this.maxSize) {
-        return n;
-      }
-    }
-
-    return bestN ?? compactedCount;
+    const softTarget = reservedSize > 0 && reservedSize < this.maxSize
+      ? Math.min(this.ratioThreshold(), this.maxSize - reservedSize)
+      : this.ratioThreshold();
+    const overhead = Math.max(0, baseOverheadTokens);
+    const outputReserve = Math.min(2_048, Math.floor(this.maxSize * 0.05));
+    const hardBudget = Math.max(0, this.maxSize - outputReserve - overhead);
+    const softBudget = Math.max(0, softTarget - overhead);
+    const viableFloor = Math.min(hardBudget, 4_096);
+    return Math.floor(Math.max(softBudget, viableFloor));
   }
 
   get checkAfterStep(): boolean {
@@ -237,30 +138,13 @@ export class DefaultCompactionStrategy implements CompactionStrategy {
   get maxOverflowCompactionAttempts(): number {
     return this.config.maxOverflowCompactionAttempts;
   }
-}
 
-function canSplitAfter(messages: readonly Message[], index: number): boolean {
-  const m = messages[index];
-  if (m === undefined) return false;
-  if (m.role === 'user') return false;
-  if (m.role === 'assistant' && m.toolCalls.length > 0) return false;
-  if (messages[index + 1]?.role === 'tool') return false;
-  if (prefixEndsWithOpenToolExchange(messages, index)) return false;
-  return true;
-}
-
-function prefixEndsWithOpenToolExchange(messages: readonly Message[], index: number): boolean {
-  if (messages[index]?.role !== 'tool') return false;
-
-  let toolResultCount = 0;
-  for (let i = index; i >= 0; i--) {
-    const message = messages[i];
-    if (message === undefined) return false;
-    if (message.role === 'tool') {
-      toolResultCount++;
-      continue;
-    }
-    return message.role === 'assistant' && message.toolCalls.length > toolResultCount;
+  private ratioThreshold(): number {
+    return this.maxSize * this.config.triggerRatio;
   }
-  return false;
+
+  private shouldUseReservedContext(usedSize: number): boolean {
+    const reservedSize = this.config.reservedContextSize;
+    return reservedSize > 0 && reservedSize < this.maxSize && usedSize + reservedSize >= this.maxSize;
+  }
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import type {
   AgentContext,
+  ClientKind,
   IScopeHandle,
   Scope,
   SessionActivityCause,
@@ -11,8 +12,10 @@ import type {
   SessionActivityState,
 } from '@moonshot-ai/agent-core-v2';
 import {
+  CoreLoopEvent,
   Error2,
   ErrorCodes,
+  IBootstrapService,
   INTERACTION_TAG_SESSION_ID,
   LifecycleScope,
   ManagedPolicyErrors,
@@ -28,6 +31,7 @@ import {
   IEventService,
   IConfigService,
   ISessionActivityView,
+  ISessionContext,
   ISessionMetadata,
   ISessionLifecycleService,
   ISessionIndex,
@@ -35,6 +39,7 @@ import {
   ISessionTokenCountingService,
   ISessionUsageService,
   IProjectInstanceManager,
+  IProjectAliases,
   IProjectService,
   IProjectSessions,
   MAIN_AGENT_ID,
@@ -57,7 +62,8 @@ import {
   type InteractionEventMessage,
 } from '../src/protocol/interaction';
 import { sessionEventMessageSchema } from '../src/protocol/ws-control';
-import type { ConversationEvent, ConversationFeed } from '../src/services/conversation/conversationFeed';
+import type { ConversationEvent, ConversationFeed, ConversationPageOptions, FeedEvent } from '../src/services/conversation/conversationFeed';
+import type { ModelContextSnapshot } from '../src/services/conversation/modelContext';
 import type {
   ConversationFeedCreated,
   ConversationService,
@@ -66,11 +72,12 @@ import { mapError } from '../src/transport/errors';
 import {
   type BroadcastDelivery,
   type BroadcastFrame,
+  type BroadcastLogger,
   type BroadcastTarget,
   SessionEventBroadcaster,
 } from '../src/transport/ws/v1/sessionEventBroadcaster';
-import { USAGE_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { CONTEXT_FRAME_INTERVAL_MS } from '../src/transport/ws/v1/sessionAgentFeed';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type FakeBusEvent = { type: string };
 
@@ -174,6 +181,12 @@ class FakeManagerEvents {
     for (const handler of [...this.didCreateHandlers]) handler({ sessionId, handle });
   }
 
+  fireWillDelete(sessionId: string): void {
+    for (const handler of [...this.willDeleteHandlers]) {
+      handler({ sessionId, signal: new AbortController().signal, waitUntil: () => {} });
+    }
+  }
+
   fireDidClose(sessionId: string): void {
     for (const handler of [...this.didCloseHandlers]) handler({ sessionId });
   }
@@ -248,9 +261,17 @@ class FakeAgentHandle {
   dispose(): void {}
 }
 
+interface FakeLiveSessionMeta {
+  readonly workspaceId: string;
+  readonly cwd: string;
+  readonly fields: Record<string, unknown>;
+}
+
 class FakeLifecycle {
   readonly handles: FakeAgentHandle[] = [];
   readonly workView: FakeSessionActivityView;
+  visibility?: readonly ClientKind[];
+  meta?: FakeLiveSessionMeta;
 
   constructor(readonly sessionId = 's1') {
     this.workView = new FakeSessionActivityView(this);
@@ -286,10 +307,12 @@ class FakeLifecycle {
   addAgent(id: string): FakeAgentHandle {
     const handle = new FakeAgentHandle(id);
     const onTurnStarted = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.started') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'step.started' && inner.type !== 'turn.resumed' && !(inner.type === 'turn.started' && inner.promptOnly === true)) return;
       handle.activity = {
         turn: {
-          turnId: (e as { turnId?: number }).turnId ?? 0,
+          turnId: inner.turnId,
           phase: 'running',
           step: 1,
           ending: false,
@@ -299,7 +322,9 @@ class FakeLifecycle {
       };
     });
     const onTurnEnded = handle.bus.subscribe((e) => {
-      if (e.type !== 'turn.ended') return;
+      if (e.type !== 'core.loop.event') return;
+      const inner = (e as unknown as CoreLoopEvent).event;
+      if (inner.type !== 'turn.ended') return;
       handle.activity = {};
     });
     this.turnCounters.set(id, {
@@ -483,6 +508,7 @@ function makeCore(
   eventBus = new FakeEventBus(),
   metaAgents: Record<string, { type?: string; parentAgentId?: string }> = {},
   managerEvents?: FakeManagerEvents,
+  clientKind?: ClientKind,
 ): Scope {
   const handles = new WeakMap<FakeLifecycle, IScopeHandle>();
   const sessionFor = (sid: string) => {
@@ -494,7 +520,15 @@ function makeCore(
       get: (t: unknown) => {
         if (t === IAgentLifecycleService) return lifecycle;
         if (t === ISessionActivityView) return lifecycle.workView;
-        if (t === ISessionMetadata) return { read: async () => ({ agents: metaAgents }) };
+        if (t === ISessionMetadata) {
+          return {
+            read: async () => ({ agents: metaAgents, ...lifecycle.meta?.fields }),
+            effectiveCwd: lifecycle.meta?.cwd,
+          };
+        }
+        if (t === ISessionContext && lifecycle.meta !== undefined) {
+          return { workspaceId: lifecycle.meta.workspaceId };
+        }
         return undefined;
       },
     };
@@ -535,23 +569,32 @@ function makeCore(
           onDidChange: () => ({ dispose: () => {} }),
         };
       }
+      if (token === IBootstrapService) {
+        return { clientKind };
+      }
       if (token === ISessionIndex) {
         return {
           get: async (sessionId: string) => ({
             id: sessionId,
-            workspaceId: 'wd_aaa_000000000000',
+            projectId: 'wd_aaa_000000000000',
             cwd: '/repo/a',
             createdAt: 1,
             updatedAt: 2,
             archived: false,
+            visibility: sessions.get(sessionId)?.visibility,
           }),
+          listRecent: async () => ({ items: [] }),
+          count: async () => 3,
         };
+      }
+      if (token === IProjectAliases) {
+        return { resolveAliasIds: async (id: string) => [id] };
       }
       if (token === IProjectService) {
         return { get: async () => ({ root: '/repo/a' }) };
       }
       if (token === IConfigService) {
-        return { ready: Promise.resolve(), getAll: () => ({}) };
+        return { ready: Promise.resolve(), getAll: () => ({}), diagnostics: () => [] };
       }
       if (token === IProjectSessions) {
         return { listRecent: async () => [], count: async () => 3 };
@@ -564,6 +607,15 @@ function makeCore(
 
 function agentEvent(type: string, extra: Record<string, unknown> = {}): FakeBusEvent {
   return { type, ...extra };
+}
+
+function turnBoundaryEvent(agentId: string, kind: 'started' | 'ended', turnId: number): FakeBusEvent {
+  return agentEvent('core.loop.event', {
+    agentId,
+    event: kind === 'started'
+      ? { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` }
+      : { type: 'turn.ended', turnId, outcome: { type: 'done' } },
+  });
 }
 
 function settle(): Promise<void> {
@@ -622,9 +674,12 @@ function collectingTarget(): {
 
 class FakeFeed {
   readonly listeners = new Set<(event: ConversationEvent) => void>();
+  readonly debugListeners = new Set<(event: FeedEvent) => void>();
   turns: ConversationTurn[] = [];
+  snapshot: ModelContextSnapshot = {};
   pages = 0;
   limits: number[] = [];
+  pageOptions: (ConversationPageOptions | undefined)[] = [];
   private gate: Promise<void> = Promise.resolve();
 
   holdPages(): () => void {
@@ -640,9 +695,23 @@ class FakeFeed {
     return { dispose: () => this.listeners.delete(listener) };
   }
 
-  async page(_before: number | undefined, limit: number): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
+  subscribeWithModelContext(listener: (event: FeedEvent) => void): { dispose(): void } {
+    this.debugListeners.add(listener);
+    return { dispose: () => this.debugListeners.delete(listener) };
+  }
+
+  modelContextSnapshot(): ModelContextSnapshot {
+    return this.snapshot;
+  }
+
+  async page(
+    _before: number | undefined,
+    limit: number,
+    options?: ConversationPageOptions,
+  ): Promise<{ turns: ConversationTurn[]; has_more: boolean }> {
     this.pages += 1;
     this.limits.push(limit);
+    this.pageOptions.push(options);
     const turns = this.turns.slice(-limit);
     await this.gate;
     return { turns, has_more: false };
@@ -862,6 +931,40 @@ describe('SessionEventBroadcaster', () => {
     });
   });
 
+  it('reports the outcome of the last turn when a session is archived while still live', async () => {
+    const lifecycle = openSession('s1');
+    lifecycle.addAgent('main');
+    lifecycle.meta = {
+      workspaceId: 'wd_aaa_000000000000',
+      cwd: '/repo/a',
+      fields: {
+        id: 's1',
+        lastPrompt: 'Hello.',
+        createdAt: 1,
+        updatedAt: 2,
+        archived: true,
+        archivedAt: 3,
+        lastTurnReason: 'completed',
+      },
+    };
+    const globalView = collectingTarget();
+    bc.addGlobalTarget(globalView.target);
+    await settle();
+    globalView.envelopes.length = 0;
+
+    eventBus.emit({
+      type: 'event.session.archived',
+      payload: { sessionId: 's1', workspaceId: 'wd_aaa_000000000000' },
+    });
+
+    await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+    expect(globalView.envelopes[0]).toMatchObject({
+      type: 'session',
+      change: 'archived',
+      session: { id: 's1', archived: true, last_prompt: 'Hello.', last_turn_outcome: 'completed' },
+    });
+  });
+
   it('fans out event.session.restored to every connection, including for cold sessions', async () => {
     const globalView = collectingTarget();
     bc.addGlobalTarget(globalView.target);
@@ -976,6 +1079,174 @@ describe('SessionEventBroadcaster', () => {
       expect(globalView.deliveries).toEqual(['immediate']);
     });
 
+    it('suppresses hidden session and workspace events for unrelated global targets and delivers deletion only to subscribers', async () => {
+      const hidden = new FakeLifecycle('s-hidden');
+      hidden.visibility = ['cli'];
+      sessions.set('s-hidden', hidden);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalOnly = collectingTarget();
+      const subscribed = collectingTarget();
+      desktopBc.addGlobalTarget(globalOnly.target);
+      desktopBc.addGlobalTarget(subscribed.target);
+      await desktopBc.subscribe('s-hidden', subscribed.target, ['main']);
+      subscribed.envelopes.length = 0;
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'cli' as const,
+        visibility: ['cli'] as const,
+      };
+
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-hidden',
+            session: { ...sessionInfo('s-hidden'), client_kind: 'cli', visibility: ['cli'] },
+          },
+        });
+        eventBus.emit({
+          type: 'session.meta.updated',
+          payload: { agentId: 'main', sessionId: 's-hidden', patch: { title: 'renamed' } },
+        });
+        eventBus.emit({ type: 'event.workspace.created', payload: { workspace: hiddenWorkspace } });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        eventBus.emit({
+          type: 'event.workspace.deleted',
+          payload: { workspaceId: hiddenWorkspace.id, root: hiddenWorkspace.root, workspace: hiddenWorkspace },
+        });
+        await settle();
+        expect(globalOnly.envelopes).toEqual([]);
+        expect(subscribed.envelopes.filter((e) => e['type'] === 'session' || e['type'] === 'workspace')).toEqual([]);
+
+        managerEvents.fireWillDelete('s-hidden');
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-hidden',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-hidden'), visibility: ['cli'] },
+          },
+        });
+        await vi.waitFor(() =>
+          expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+        expect(globalOnly.envelopes).toEqual([]);
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers the deletion of a visible subscribed session to every global target', async () => {
+      const visible = new FakeLifecycle('s-visible');
+      visible.visibility = ['desktop', 'cli'];
+      sessions.set('s-visible', visible);
+      const desktopBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'desktop'),
+        conversations: conversationService(conversations),
+      });
+      const globalOnly = collectingTarget();
+      const subscribed = collectingTarget();
+      desktopBc.addGlobalTarget(globalOnly.target);
+      desktopBc.addGlobalTarget(subscribed.target);
+      await desktopBc.subscribe('s-visible', subscribed.target, ['main']);
+
+      try {
+        managerEvents.fireWillDelete('s-visible');
+        eventBus.emit({
+          type: 'event.session.deleted',
+          payload: {
+            sessionId: 's-visible',
+            workspaceId: 'wd_aaa_000000000000',
+            session: { ...sessionInfo('s-visible'), visibility: ['desktop', 'cli'] },
+          },
+        });
+        await vi.waitFor(() =>
+          expect(subscribed.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+        await vi.waitFor(() =>
+          expect(globalOnly.envelopes.some((e) => e['type'] === 'session' && e['change'] === 'deleted')).toBe(true),
+        );
+      } finally {
+        await desktopBc.close();
+      }
+    });
+
+    it('delivers hidden-to-desktop sessions to a cli web host global target', async () => {
+      sessions.set('s1', new FakeLifecycle('s1'));
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const globalView = collectingTarget();
+      cliBc.addGlobalTarget(globalView.target);
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's1',
+            session: { ...sessionInfo('s1'), client_kind: 'cli', visibility: ['cli', 'vscode', 'acp'] },
+          },
+        });
+        await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+        expect(globalView.envelopes[0]).toMatchObject({ type: 'session', change: 'created' });
+      } finally {
+        await cliBc.close();
+      }
+    });
+
+    it('leaves visibility filtering of host-bridged connections to the proxying host', async () => {
+      const widened = new FakeLifecycle('s-widened');
+      widened.visibility = ['vscode', 'desktop'];
+      sessions.set('s-widened', widened);
+      const cliBc = new SessionEventBroadcaster({
+        core: makeCore(sessions, eventBus, {}, managerEvents, 'cli'),
+        conversations: conversationService(conversations),
+      });
+      const local = collectingTarget();
+      const bridged = collectingTarget();
+      cliBc.addGlobalTarget(local.target);
+      cliBc.addGlobalTarget({ ...bridged.target, viaHostBridge: true });
+      const hiddenWorkspace = {
+        id: 'wd_aaa_000000000000',
+        root: '/repo/a',
+        name: 'a',
+        kind: 'implicit' as const,
+        additionalDirs: [],
+        createdAt: 1,
+        lastOpenedAt: 1,
+        clientKind: 'vscode' as const,
+        visibility: ['vscode', 'desktop'] as const,
+      };
+      try {
+        eventBus.emit({
+          type: 'event.session.created',
+          payload: {
+            agentId: 'main',
+            sessionId: 's-widened',
+            session: { ...sessionInfo('s-widened'), client_kind: 'vscode', visibility: ['vscode', 'desktop'] },
+          },
+        });
+        eventBus.emit({ type: 'event.workspace.updated', payload: { workspace: hiddenWorkspace } });
+        await vi.waitFor(() =>
+          expect(bridged.envelopes.map((e) => e['type']).toSorted()).toEqual(['session', 'workspace']),
+        );
+        expect(local.envelopes).toEqual([]);
+      } finally {
+        await cliBc.close();
+      }
+    });
+
     it('stops delivering after removeGlobalTarget', async () => {
       sessions.set('s1', new FakeLifecycle());
 
@@ -1031,6 +1302,55 @@ describe('SessionEventBroadcaster', () => {
         warnings,
       });
       expect(globalView.deliveries).toEqual(['immediate']);
+    });
+
+    it('replays the current config warnings only to the target that just connected', async () => {
+      const brokenConfigCore = {
+        accessor: {
+          get: (token: unknown) =>
+            token === IConfigService
+              ? {
+                  ready: Promise.resolve(),
+                  getAll: () => ({}),
+                  diagnostics: () => [
+                    { domain: 'permission', severity: 'warning', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+                    { severity: 'warning', message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+                  ],
+                }
+              : core.accessor.get(token as Parameters<Scope['accessor']['get']>[0]),
+        },
+      } as unknown as Scope;
+      const broadcaster = new SessionEventBroadcaster({ core: brokenConfigCore, conversations: conversationService() });
+      const first = collectingTarget();
+      broadcaster.addGlobalTarget(first.target);
+      await vi.waitFor(() => expect(first.envelopes).toHaveLength(1));
+
+      const second = collectingTarget();
+      broadcaster.addGlobalTarget(second.target);
+      await vi.waitFor(() => expect(second.envelopes).toHaveLength(1));
+      await settle();
+
+      expect(first.envelopes).toHaveLength(1);
+      expect(second.envelopes[0]).toMatchObject({
+        type: 'config',
+        config: { providers: {} },
+        warnings: [
+          { domain: 'permission', message: 'Ignored invalid config section [permission]: rules[0]: bad rule' },
+          { message: 'Environment variable OLD_VAR is deprecated; use NEW_VAR instead.' },
+        ],
+      });
+      expect(second.deliveries).toEqual(['immediate']);
+      await broadcaster.close();
+    });
+
+    it('replays nothing to a connecting target while the config has no warnings', async () => {
+      const globalView = collectingTarget();
+      bc.addGlobalTarget(globalView.target);
+
+      eventBus.emit({ type: 'event.plugin.changed', payload: {} });
+
+      await vi.waitFor(() => expect(globalView.envelopes).toHaveLength(1));
+      expect(globalView.envelopes[0]).toMatchObject({ type: 'invalidated', kind: 'plugins' });
     });
 
     it('fans out event.plugin.changed and event.capability.changed to global targets', async () => {
@@ -1939,6 +2259,35 @@ describe('SessionEventBroadcaster', () => {
       expect(feed.listeners.size).toBe(1);
     });
 
+    it('moves a subscription between the chat view and the debug view when debug_context changes', async () => {
+      openMainAgent();
+      const feed = new FakeFeed();
+      feed.turns = [endedTurn('t0', 0)];
+      feed.snapshot = { system_prompt: 'You are helpful.' };
+      conversations.serve('s1', 'main', feed);
+      const { target, frames } = recordingTarget();
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(1));
+      expect(types(frames)).not.toContain('model_context.snapshot');
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(2));
+      expect(feed.pageOptions).toEqual([undefined, { debugContext: true }]);
+      expect(types(frames).slice(-2)).toEqual(['turns', 'model_context.snapshot']);
+      expect(frames.at(-1)).toMatchObject({ session_id: 's1', agent_id: 'main', system_prompt: 'You are helpful.' });
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([0, 1]);
+
+      await bc.subscribe('s1', target, ['main'], undefined, { debugContext: true });
+      await settle();
+      expect(pagesOf(frames)).toHaveLength(2);
+
+      await bc.subscribe('s1', target, ['main']);
+      await vi.waitFor(() => expect(pagesOf(frames)).toHaveLength(3));
+      expect(types(frames).at(-1)).toBe('turns');
+      expect([feed.listeners.size, feed.debugListeners.size]).toEqual([1, 0]);
+    });
+
     it('follows the replacement feed of a recreated agent and reports one that fails to load', async () => {
       openMainAgent();
       const first = new FakeFeed();
@@ -1973,8 +2322,9 @@ describe('SessionEventBroadcaster', () => {
   describe('agent frames', () => {
     function makeBroadcasterForAgents(
       metaAgents?: Record<string, { type?: string; parentAgentId?: string }>,
+      logger?: BroadcastLogger,
     ): SessionEventBroadcaster {
-      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService() });
+      return new SessionEventBroadcaster({ core: makeCore(sessions, eventBus, metaAgents), conversations: conversationService(), logger });
     }
 
     function shellTask(taskId: string, status: AgentTaskInfo['status'], detached = true): AgentTaskInfo {
@@ -2304,6 +2654,159 @@ describe('SessionEventBroadcaster', () => {
       expect(agentFrames[1]).toMatchObject({ model: 'k3' });
     });
 
+    it('pushes fallback context state when a subagent or side-chat model is retired by a catalog refresh', async () => {
+      const lc = new FakeLifecycle();
+      lc.addAgent('main');
+      const sub = lc.addAgent('agent-1');
+      const btw = lc.addAgent('btw-1');
+      let retired = false;
+      for (const handle of [sub, btw]) {
+        withAgentState(handle);
+        Object.assign(handle.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+          getModel: () => 'legacy-provider/retired-model',
+          resolveModelContext: () => {
+            if (retired) {
+              throw new Error2(
+                ErrorCodes.CONFIG_INVALID,
+                'Model "legacy-provider/retired-model" is not configured in config.toml.',
+                { details: { model: 'legacy-provider/retired-model' } },
+              );
+            }
+            return { model: { maxContextSize: 65_536 } };
+          },
+        });
+        handle.set(IProviderCatalogService, {
+          getDefaultModelId: () => 'k2',
+          get: () => ({ spec: { maxContextSize: 1000 } }),
+        });
+      }
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'agent-1', 'btw-1']);
+      expect(stateFramesOf(view)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 65_536 }),
+          expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 65_536 }),
+        ]),
+      );
+      const subscribed = stateFramesOf(view).length;
+
+      retired = true;
+      eventBus.emit({
+        type: 'event.model_catalog.changed',
+        payload: {
+          changed: [{ provider_id: 'legacy-provider', provider_name: 'Legacy Provider', added: 0, removed: 1 }],
+          unchanged: [],
+          failed: [],
+        },
+      });
+
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view).slice(subscribed)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ type: 'context', agent_id: 'agent-1', max_context_tokens: 1000 }),
+            expect.objectContaining({ type: 'context', agent_id: 'btw-1', max_context_tokens: 1000 }),
+          ]),
+        );
+      });
+    });
+
+    it('logs and skips unexpected agent state read failures instead of throwing from background pushes', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      let failure: Error2 | undefined = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'broken' },
+      });
+      sub.set(ISessionUsageService, { status: () => undefined });
+      sub.set(ISessionTokenCountingService, { statusSize: () => 10 });
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'broken',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['agent-1']);
+      expect(logger.warn).toHaveBeenCalledTimes(2);
+      expect(stateFramesOf(view)).toEqual([
+        expect.objectContaining({ type: 'agent', agent_id: 'agent-1', model: 'broken', status: 'idle' }),
+        expect.objectContaining({ type: 'todo', agent_id: 'agent-1', items: [] }),
+      ]);
+
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => expect(logger.warn).toHaveBeenCalledTimes(3));
+      expect(logger.warn).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sessionId: 's1', agentId: 'agent-1', err: failure }),
+        expect.stringContaining('agent state'),
+      );
+
+      failure = undefined;
+      sub.bus.emit(agentEvent('agent.status.updated', { contextTokens: 10 }));
+      await vi.waitFor(() => {
+        expect(stateFramesOf(view)).toContainEqual(
+          expect.objectContaining({ type: 'context', agent_id: 'agent-1', context_tokens: 10, max_context_tokens: 1000 }),
+        );
+      });
+      expect(stateFramesOf(view).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      expect(logger.warn).toHaveBeenCalledTimes(3);
+    });
+
+    it('delivers the agent and todo baseline to a subscriber that joins during a context read failure', async () => {
+      const lc = new FakeLifecycle();
+      const sub = lc.addAgent('agent-1');
+      const state = withAgentState(sub);
+      state.setTodos([{ title: 'inspect logs', status: 'pending' }]);
+      let failure: Error2 | undefined;
+      Object.assign(sub.accessor.get(IAgentLoopService) as Record<string, unknown>, {
+        getModel: () => 'legacy-provider/retired-model',
+        resolveModelContext: () => {
+          if (failure !== undefined) throw failure;
+          return { model: { maxContextSize: 1000 } };
+        },
+      });
+      sessions.set('s1', lc);
+      const logger = { warn: vi.fn() };
+      bc = makeBroadcasterForAgents(undefined, logger);
+
+      const firstView = collectingTarget();
+      await bc.subscribe('s1', firstView.target, ['agent-1']);
+      expect(stateFramesOf(firstView).map((frame) => frame.type)).toEqual(['agent', 'context', 'todo']);
+
+      failure = new Error2(ErrorCodes.CONFIG_INVALID, 'provider settings are invalid', {
+        details: { model: 'legacy-provider/retired-model' },
+      });
+      const lateView = collectingTarget();
+      await bc.subscribe('s1', lateView.target, ['agent-1']);
+      expect(stateFramesOf(lateView)).toEqual([
+        expect.objectContaining({
+          type: 'agent',
+          agent_id: 'agent-1',
+          model: 'legacy-provider/retired-model',
+          status: 'idle',
+        }),
+        expect.objectContaining({
+          type: 'todo',
+          agent_id: 'agent-1',
+          items: [{ title: 'inspect logs', status: 'pending' }],
+        }),
+      ]);
+
+      failure = undefined;
+      state.setContextTokens(0);
+      await vi.waitFor(() => {
+        expect(stateFramesOf(lateView).map((frame) => frame.type)).toEqual(['agent', 'todo', 'context']);
+      });
+      expect(stateFramesOf(lateView)[2]).toMatchObject({ context_tokens: 0, max_context_tokens: 1000 });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
     it('pushes todo, goal and permission changes and stays quiet when nothing changed', async () => {
       const lc = new FakeLifecycle();
       const main = lc.addAgent('main');
@@ -2402,7 +2905,7 @@ describe('SessionEventBroadcaster', () => {
       state.setContextTokens(200);
       await settle();
       state.setContextTokens(300);
-      await settle(USAGE_FRAME_INTERVAL_MS + 50);
+      await settle(CONTEXT_FRAME_INTERVAL_MS + 50);
 
       expect(stateFramesOf(view).slice(subscribed)).toEqual([
         expect.objectContaining({ type: 'context', context_tokens: 300, max_context_tokens: 1000 }),
@@ -2443,14 +2946,14 @@ describe('SessionEventBroadcaster', () => {
 
       bc.unsubscribe('s1', view.target, ['main']);
       expect(bc.sessionsOf(view.target)).toEqual(['s1']);
-      main.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
-      sub.bus.emit(agentEvent('turn.started', { turnId: 2, origin: { kind: 'user' } }));
+      main.bus.emit(turnBoundaryEvent('main', 'started', 2));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'started', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
       bc.unsubscribe('s1', view.target, ['agent-0']);
       expect(bc.sessionsOf(view.target)).toEqual([]);
-      sub.bus.emit(agentEvent('turn.ended', { turnId: 2, reason: 'completed' }));
+      sub.bus.emit(turnBoundaryEvent('agent-0', 'ended', 2));
       await settle();
       expect(agentFrames()).toEqual(['main', 'agent-0', 'agent-0']);
 
@@ -2474,13 +2977,38 @@ describe('SessionEventBroadcaster', () => {
       managerEvents.fireDidCreate('s1', sessionHandle(core, 's1'));
       await settle();
 
-      reopenedMain.bus.emit(agentEvent('turn.started', { turnId: 5, origin: { kind: 'user' } }));
+      reopenedMain.bus.emit(turnBoundaryEvent('main', 'started', 5));
       await settle();
 
       const afterEnded = stateFramesOf(view).filter(
         (frame) => frame.type === 'agent' && frame.agent_id === 'main' && frame['status'] === 'running',
       );
       expect(afterEnded.length).toBeGreaterThan(0);
+    });
+
+    it('pushes idle when subscribing mid-turn and the in-flight turn ends', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const state = withAgentState(main);
+      sessions.set('s1', lc);
+      main.bus.emit(turnBoundaryEvent('main', 'started', 1));
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      const statuses = (): unknown[] =>
+        stateFramesOf(view)
+          .filter((frame) => frame.type === 'agent' && frame.agent_id === 'main')
+          .map((frame) => frame['status']);
+      expect(statuses()).toEqual(['running']);
+      const attached = statuses().length;
+
+      main.bus.emit(turnBoundaryEvent('main', 'ended', 1));
+      await settle();
+      state.setPermission('auto');
+      await settle();
+
+      expect(statuses().slice(attached)).toEqual(['idle', 'idle']);
     });
   });
 });

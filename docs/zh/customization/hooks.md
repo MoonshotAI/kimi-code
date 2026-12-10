@@ -35,7 +35,7 @@ matcher = "task\\.completed"     # 只关心"已完成"的通知
 command = "terminal-notifier -title Kimi -message 'Task done'"
 ```
 
-保存配置、重开会话，下次后台任务完成时就会弹出通知。
+保存配置后，运行中的会话也会自动加载新规则（需保持文件监听开启），下次后台任务完成时就会弹出通知。
 
 ## 配置
 
@@ -53,6 +53,8 @@ command = "terminal-notifier -title Kimi -message 'Task done'"
 **同一事件匹配多条规则时**，所有命中的 hook 并行运行；`command` 完全相同的多条规则只运行一次。
 
 Hook 规则只存在于用户级 `config.toml` 和本地插件中，没有项目级 hook 文件，因此远程目标上检出的内容永远无法向你的会话注入 hook 定义。
+
+开启文件监听（默认开启）时，修改 `config.toml` 的 `[[hooks]]` 保存后即对运行中的会话生效，无需运行 `/reload` 或 `/plugins reload`。如果通过 `[watch] enabled = false` 或 `KIMI_CODE_WATCH=false` 关闭了文件监听，外部修改 `config.toml` 后需运行 `/reload` 重新加载。
 
 Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前会话的**本地**项目目录。会话绑定 [远程环境](../guides/remote-environment.md) 时，引用项目路径的 hook 操作的是这个本地目录（绑定的载体），而不是目标环境；暂不支持在目标环境上运行 hook，这仍是未来才可能设计的能力。
 
@@ -110,7 +112,7 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 | 字段 | 适用事件 | 作用 |
 | --- | --- | --- |
 | `permissionDecision` / `permissionDecisionReason` | 可阻断事件 | `"deny"` 等价于退出码 `2` 的阻断 |
-| `additionalContext` | `SessionStart` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
+| `additionalContext` | `SessionStart`、`UserPromptSubmit` | 把一段文本注入模型上下文；模型可见，但不会作为消息显示在界面里 |
 | `updatedInput` | `PreToolUse` | 完整替换本次工具调用的入参对象（不是合并）；schema 校验、路径/计划守卫与权限审批都基于替换后的入参 |
 | `updatedToolOutput` | `PostToolUse` | 替换工具结果，取字符串或内容块数组；模型和界面看到的都是替换后的内容 |
 

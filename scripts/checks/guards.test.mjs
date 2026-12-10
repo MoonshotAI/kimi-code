@@ -347,6 +347,6 @@ await test('the pre-commit lint command accepts a commit whose staged code is al
   const lintStaged = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))['lint-staged'];
   const command = Object.values(lintStaged).flat().find((line) => line.startsWith('oxlint '));
   const args = command.split(/\s+/).slice(1);
-  const result = spawnSync(process.execPath, [join(ROOT, 'node_modules/oxlint/bin/oxlint'), ...args, 'apps/desktop/scripts/ci/select-e2e-specs.mjs'], { cwd: ROOT, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [join(ROOT, 'node_modules/oxlint/bin/oxlint'), ...args, 'apps/desktop/scripts/dev.mjs'], { cwd: ROOT, encoding: 'utf8' });
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
 });

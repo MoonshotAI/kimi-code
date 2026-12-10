@@ -1,3 +1,4 @@
+import { anthropicRequestProblems } from '#/model/acceptance/anthropic';
 import { emissionsOf, type Emission } from '#/model/emission';
 import { jsonResponse, objectArguments, SSE_HEADERS, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
@@ -9,6 +10,7 @@ export const anthropicCodec: ProtocolCodec = {
   name: 'anthropic',
   matches: (path) => path.endsWith('/messages') && !path.endsWith('/chat/completions'),
   parseRequest,
+  requestProblems: anthropicRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -176,9 +178,12 @@ function promptPrefix(body: unknown): PromptPrefix {
       ...asArray(record['messages']).flatMap((raw, index) => {
         const message = asRecord(raw);
         const label = `messages[${index}] ${stringOf(message['role'])}`;
+        const fromModel = message['role'] === 'assistant';
         return [
-          promptSegment('messages', label, { ...message, content: undefined }),
-          ...contentBlocks(message['content']).map((block, position) => promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block))),
+          promptSegment('messages', label, { ...message, content: undefined }, fromModel),
+          ...contentBlocks(message['content']).map((block, position) =>
+            promptSegment('messages', `${label} content[${position}]`, blockWithoutCacheMarkers(block), fromModel),
+          ),
         ];
       }),
     ],

@@ -7,9 +7,9 @@ import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionsStore } from '../stores/sessions';
-import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
 import { useConfirmDialog } from './useConfirmDialog';
+import { useWarningActions } from './useWarningActions';
 
 const GOAL_ERROR_KEYS: Record<number, string> = {
   40913: 'warnings.goal.alreadyExists',
@@ -56,6 +56,7 @@ export interface UseGoalActionsOptions {
 
 export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
   const { confirm } = useConfirmDialog();
+  const { pushOperationFailure } = useWarningActions();
 
   async function createGoalObjective(sessionId: string, objective: string): Promise<boolean> {
     try {
@@ -70,7 +71,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         modeStore().saveTowerModeToStorage();
       }
     } catch (err) {
-      warningsStore().pushOperationFailure('createGoal', err, {
+      pushOperationFailure('createGoal', err, {
         sessionId,
         message: goalErrorMessage(t, err),
       });
@@ -99,7 +100,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         }
       })
       .catch((err: unknown) => {
-        warningsStore().pushOperationFailure('controlGoal', err, {
+        pushOperationFailure('controlGoal', err, {
           sessionId: sid,
           message: goalErrorMessage(t, err),
         });
@@ -114,7 +115,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
     try {
       await getClientApi().updateSession(sid, { goalControl: 'edit', goalObjective: trimmed });
     } catch (err) {
-      warningsStore().pushOperationFailure('editGoal', err, {
+      pushOperationFailure('editGoal', err, {
         sessionId: sid,
         message: goalErrorMessage(t, err, GOAL_EDIT_ERROR_KEYS),
       });
@@ -167,7 +168,7 @@ export function useGoalActions({ t, promptPipeline }: UseGoalActionsOptions) {
         sid = (await promptPipeline.createDraftSession(wsId)) ?? undefined;
         createdId = sid ?? null;
       } catch (err) {
-        warningsStore().pushOperationFailure('createGoal', err);
+        pushOperationFailure('createGoal', err);
         return { sessionId: null, promptRejected: false };
       }
       if (!sid) return { sessionId: null, promptRejected: false };

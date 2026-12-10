@@ -1,5 +1,5 @@
-import { isolateProcessEnv } from '@moonshot-ai/testkit/fixtures';
-import { useNetworkGuard } from '@moonshot-ai/testkit/vitest';
+import { useIsolatedTestProcess } from '@moonshot-ai/testkit/vitest/preset';
 
-isolateProcessEnv();
-useNetworkGuard();
+import { PRODUCT_DEFAULT_READ_MODEL } from './helpers/readModel';
+
+useIsolatedTestProcess({ set: PRODUCT_DEFAULT_READ_MODEL });

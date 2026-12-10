@@ -8,6 +8,7 @@ import {
   type UseModelProviderStateDeps,
 } from '../src/client/useModelProviderState';
 import { initClientApi, resetClientApi } from '../src/client/api';
+import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { hostsStore } from '../src/stores/hosts';
 import { modelsStore } from '../src/stores/models';
@@ -32,6 +33,7 @@ import {
   thinkingLevelForModelSwitch,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
+  thinkingLevelToPersist,
 } from '@moonshot-ai/app-core/lib';
 import type { ModelThinkingInfo } from '@moonshot-ai/app-core/lib';
 
@@ -190,18 +192,6 @@ describe('modelThinking', () => {
       expect(thinkingLevelForModelSwitch(undefined, 'max', true)).toBe('max');
       expect(thinkingLevelForModelSwitch(undefined, undefined, true)).toBeUndefined();
     });
-
-    it('prefers the daemon-wide config default over the catalog default on a switch', () => {
-      expect(
-        thinkingLevelForModelSwitch(effortModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('low');
-    });
-
-    it('falls back to the catalog default when the target model does not declare the config level', () => {
-      expect(
-        thinkingLevelForModelSwitch(booleanModel, 'off', true, { enabled: true, effort: 'low' }),
-      ).toBe('on');
-    });
   });
 
   describe('effectiveThinkingLevel', () => {
@@ -264,6 +254,42 @@ describe('modelThinking', () => {
 
     it('passes concrete efforts through', () => {
       expect(commitLevel(effortModel, 'max')).toBe('max');
+    });
+  });
+
+  describe('thinkingLevelToPersist', () => {
+    const subscription = (partial: ModelThinkingInfo) => ({ ...partial, provider: 'managed:kimi-code' });
+    const fiveEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+    it.each([
+      ['low', 'low'],
+      ['medium', 'medium'],
+      ['high', 'high'],
+      ['xhigh', 'high'],
+      ['max', 'high'],
+      ['off', 'off'],
+    ])('persists %s as %s for a Kimi subscription model whose default is high', (level, expected) => {
+      const target = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'high' });
+      expect(thinkingLevelToPersist(target, level)).toBe(expected);
+    });
+
+    it('keeps the top effort when it is the declared default', () => {
+      const target = subscription({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
+      expect(thinkingLevelToPersist(target, 'max')).toBe('max');
+    });
+
+    it('uses the middle effort as the ceiling when the default is missing or not listed', () => {
+      const missing = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts });
+      const unlisted = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'ultra' });
+      expect(thinkingLevelToPersist(missing, 'max')).toBe('high');
+      expect(thinkingLevelToPersist(missing, 'medium')).toBe('medium');
+      expect(thinkingLevelToPersist(unlisted, 'xhigh')).toBe('high');
+    });
+
+    it('persists the pick unchanged for boolean thinking and other providers', () => {
+      expect(thinkingLevelToPersist(subscription({ capabilities: ['thinking'] }), 'on')).toBe('on');
+      const other = { capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'high', provider: 'openai' };
+      expect(thinkingLevelToPersist(other, 'max')).toBe('max');
     });
   });
 
@@ -454,7 +480,7 @@ describe('useModelProviderState thinking on model selection', () => {
     expect(state.thinking).toBe('high');
   });
 
-  it('prefers the daemon-wide config default over the catalog default when switching the draft model', async () => {
+  it('uses the target model own default, not the config default, when switching the draft model', async () => {
     const state = createState({
       defaultModel: booleanAppModel.id,
       configThinking: { enabled: true, effort: 'low' },
@@ -463,7 +489,43 @@ describe('useModelProviderState thinking on model selection', () => {
 
     await provider.setModel(effortAppModel.id);
 
-    expect(state.thinking).toBe('low');
+    expect(state.thinking).toBe('high');
+    expect(state.draftThinkingExplicit).toBe(true);
+  });
+
+  it('uses the model own default, not the config default, when switching the draft back to the global default model', async () => {
+    const state = createState({
+      defaultModel: effortAppModel.id,
+      configThinking: { enabled: true, effort: 'low' },
+    });
+    const provider = createModelProvider(state);
+
+    await provider.setModel(booleanAppModel.id);
+    expect(state.thinking).toBe('on');
+
+    await provider.setModel(effortAppModel.id);
+    expect(state.thinking).toBe('high');
+  });
+
+  it('keeps the picked model own default after the pick becomes the global default model', async () => {
+    const state = reactive(
+      createState({
+        defaultModel: booleanAppModel.id,
+        configThinking: { enabled: true, effort: 'max' },
+      }),
+    ) as ExtendedState;
+    const provider = createModelProvider(state);
+
+    await provider.setModel(effortAppModel.id);
+    await nextTick();
+    expect(state.thinking).toBe('high');
+
+    modelsStore().setDefaultModel(effortAppModel.id);
+    state.config = { thinking: { enabled: true, effort: 'max' } } as ExtendedState['config'];
+    await nextTick();
+
+    expect(state.thinking).toBe('high');
+    expect(state.draftThinkingExplicit).toBe(true);
   });
 
   it('uses the target model catalog default, not the config default, when switching models in an active session', async () => {
@@ -1225,7 +1287,7 @@ describe('useModelProviderState provider refresh failures', () => {
       })),
     };
     const deviceApi = vi.fn(() => remoteApi);
-    initClientApi({ deviceApi } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi } as never));
     setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'ready' }]);
     modelsStore().setActiveHost('dev');
@@ -1243,7 +1305,7 @@ describe('useModelProviderState provider refresh failures', () => {
 
   it('skips refreshing either catalog while the active SSH host is not ready', async () => {
     const deviceApi = vi.fn();
-    initClientApi({ deviceApi } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi } as never));
     setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([{ id: 'dev', host: 'dev.example.test', status: 'failed' }]);
     modelsStore().setActiveHost('dev');
@@ -1271,7 +1333,7 @@ describe('useModelProviderState provider refresh failures', () => {
     const hostA = makeHostApi();
     const hostB = makeHostApi();
     const deviceApi = vi.fn((id: string) => (id === 'host-a' ? hostA : hostB));
-    initClientApi({ deviceApi } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi } as never));
     setKimiClientDeps({ t: (key) => key });
     hostsStore().applySnapshot([
       { id: 'host-a', host: 'a.example.test', status: 'ready' },

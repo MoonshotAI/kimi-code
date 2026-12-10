@@ -16,12 +16,13 @@ import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, type ResolvedConfig } from '#/app/config/config';
 import { deepMerge, describeUnknownError, isPlainObject } from '#/app/config/configPure';
 import { cloneRecord, describeTomlSyntaxError, transformTomlData } from '#/app/config/toml';
-import {
-  PERMISSION_SECTION,
-  PermissionRuleSchema,
-} from '#/agent/permissionRules/configSection';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import { PermissionRuleSchema } from '#/agent/permissionRules/permissionRuleSchema';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { HOOKS_SECTION, HooksConfigSchema, type HookDefConfig } from '#/features/externalHooks/configSection';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import { type HookDefConfig, HooksConfigSchema } from '#/features/externalHooks/hookConfig';
 import { watch } from '#/human/utils/watch';
 import {
   isMcpServerConfig,
@@ -71,14 +72,9 @@ const EMPTY_SNAPSHOT: ManagedSnapshot = {
   diagnostics: [],
 };
 
-export function resolveManagedRoot(
-  platform: NodeJS.Platform,
-  getEnv: (name: string) => string | undefined,
-): string {
+export function resolveManagedRoot(platform: NodeJS.Platform): string {
   if (platform === 'darwin') return '/Library/Application Support/Kimi/Code';
-  if (platform === 'win32') {
-    return normalize(join(getEnv('ProgramData') ?? 'C:\\ProgramData', 'Kimi', 'Code'));
-  }
+  if (platform === 'win32') return normalize(join('C:\\Program Files', 'Kimi', 'Code'));
   return '/etc/kimi/code';
 }
 
@@ -125,6 +121,31 @@ function collectPinnedKeys(value: unknown, prefix = ''): string[] {
   );
 }
 
+function asUnknownArray(value: unknown): readonly unknown[] | undefined {
+  return Array.isArray(value) ? (value as readonly unknown[]) : undefined;
+}
+
+function mergeManagedToml(base: ResolvedConfig, patch: ResolvedConfig): ResolvedConfig {
+  const merged = deepMerge(base, patch);
+  const baseHooks = asUnknownArray(base[HOOKS_SECTION]);
+  const patchHooks = asUnknownArray(patch[HOOKS_SECTION]);
+  if (baseHooks !== undefined && patchHooks !== undefined) {
+    merged[HOOKS_SECTION] = [...baseHooks, ...patchHooks];
+  }
+  const basePermission = base[PERMISSION_SECTION];
+  const patchPermission = patch[PERMISSION_SECTION];
+  if (!isPlainObject(basePermission) || !isPlainObject(patchPermission)) return merged;
+  const baseRules = asUnknownArray(basePermission['rules']);
+  const patchRules = asUnknownArray(patchPermission['rules']);
+  if (baseRules === undefined || patchRules === undefined) return merged;
+  const mergedPermission = merged[PERMISSION_SECTION];
+  merged[PERMISSION_SECTION] = {
+    ...(isPlainObject(mergedPermission) ? mergedPermission : {}),
+    rules: [...baseRules, ...patchRules],
+  };
+  return merged;
+}
+
 export class ManagedPolicyService extends Disposable implements IManagedPolicyService {
   declare readonly _serviceBrand: undefined;
 
@@ -144,8 +165,7 @@ export class ManagedPolicyService extends Disposable implements IManagedPolicySe
     @IManagedPolicyOptions options: IManagedPolicyOptions,
   ) {
     super();
-    this.rootDir =
-      options.rootDir ?? resolveManagedRoot(bootstrap.platform, (name) => bootstrap.getEnv(name));
+    this.rootDir = options.rootDir ?? resolveManagedRoot(bootstrap.platform);
     this.applySnapshot(this.loadSnapshot());
     this.ready = Promise.resolve();
     if (!existsSync(this.rootDir)) return;
@@ -292,7 +312,7 @@ export class ManagedPolicyService extends Disposable implements IManagedPolicySe
     for (const path of [mainConfig, ...fragmentFiles]) {
       if (!trusted.has(path)) continue;
       const data = this.readToml(path);
-      mergedToml = deepMerge(mergedToml, data);
+      mergedToml = mergeManagedToml(mergedToml, data);
       loadedFiles.push(path);
     }
 
@@ -343,6 +363,20 @@ export class ManagedPolicyService extends Disposable implements IManagedPolicySe
         throw invalidManagedFile(policyFile, describeUnknownError(error), error);
       }
       loadedFiles.push(policyFile);
+    }
+
+    const pinnedMode = managedConfig[DEFAULT_PERMISSION_MODE_SECTION];
+    const allowedModes = policy.permission.allowedModes;
+    if (
+      typeof pinnedMode === 'string' &&
+      allowedModes !== undefined &&
+      !allowedModes.includes(pinnedMode as PermissionMode)
+    ) {
+      diagnostics.push({
+        severity: 'warning',
+        path: policyFile,
+        message: `Managed default_permission_mode "${pinnedMode}" conflicts with policy.toml allowed_modes [${allowedModes.join(', ')}]; using "${allowedModes[0] ?? 'manual'}".`,
+      });
     }
 
     let mcpPath: string | undefined;
@@ -479,7 +513,7 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyOptions,
   DefaultManagedPolicyOptions,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );
 
@@ -487,6 +521,6 @@ registerScopedService(
   LifecycleScope.App,
   IManagedPolicyService,
   ManagedPolicyService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'managedPolicy',
 );

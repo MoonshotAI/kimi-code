@@ -6,7 +6,6 @@ import { keymap } from 'prosemirror-keymap';
 import { baseKeymap, selectTextblockEnd, selectTextblockStart } from 'prosemirror-commands';
 import { analyzeLeadingSlashCommand, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { composerSchema, docText, extendToTextblock, mayStartWithSlashCommand, normalizedDocText, textOffsetToPos, type AttachmentAttrs, type PastedTextAttrs, type QuoteAttrs } from '../model';
-import { attachmentRegistryKey } from '../features/attachment/registry';
 import { buildComposerClipboardCopy, COMPOSER_CLIPBOARD_MIME, stashComposerFlavor } from '../features/attachment/clipboard';
 import type { AttachmentEntry } from '../features/attachment/entry';
 import { createAttachmentInventoryPlugin } from '../features/attachment/inventory';
@@ -47,29 +46,6 @@ const trailingPillCaretAnchor = new Plugin({
   },
 });
 
-export const attachmentErrorDecorations = new Plugin({
-  props: {
-    decorations(state) {
-      const entries = attachmentRegistryKey.getState(state);
-      if (!entries) return null;
-      const decos: Decoration[] = [];
-      state.doc.descendants((node, pos) => {
-        if (node.type !== composerSchema.nodes.attachment) return true;
-        const entry = entries.get((node.attrs as AttachmentAttrs).attId);
-        if (entry === undefined) {
-          decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'attachment-missing' }));
-          return false;
-        }
-        if (entry.error !== undefined) {
-          decos.push(Decoration.node(pos, pos + node.nodeSize, { class: 'attachment-error' }));
-        }
-        return false;
-      });
-      return decos.length === 0 ? null : DecorationSet.create(state.doc, decos);
-    },
-  },
-});
-
 export function createLeadingSlashCommandDecorations(
   slashCommands?: () => ReadonlyArray<SlashCommand> | undefined,
 ): Plugin {
@@ -90,8 +66,6 @@ export function createLeadingSlashCommandDecorations(
     },
   });
 }
-
-export const leadingSlashCommandDecorations = createLeadingSlashCommandDecorations();
 
 export function createAttachmentErrorDecorations(
   lookupEntry: (attId: string) => AttachmentEntry | undefined,
@@ -138,8 +112,7 @@ export const composerClipboardSerializer = new DOMSerializer(
 export function writeComposerClipboard(
   view: EditorView,
   event: ClipboardEvent,
-  lookupEntry: (attId: string) => AttachmentEntry | undefined =
-    (attId) => attachmentRegistryKey.getState(view.state)?.get(attId),
+  lookupEntry: (attId: string) => AttachmentEntry | undefined,
 ): boolean {
   const { selection } = view.state;
   if (selection.empty || !event.clipboardData) return false;
@@ -162,8 +135,8 @@ export function writeComposerClipboard(
 }
 
 export function composerPlugins(
-  initialEntries?: AttachmentEntry[],
-  lookupEntry?: (attId: string) => AttachmentEntry | undefined,
+  initialEntries: AttachmentEntry[] | undefined,
+  lookupEntry: (attId: string) => AttachmentEntry | undefined,
   attachmentOrder?: readonly string[],
   browser?: BrowserReferenceInitialState,
   recognizeSlashCommands = true,
@@ -183,7 +156,7 @@ export function composerPlugins(
     keymap(baseKeymap),
     trailingPillCaretAnchor,
     ...(recognizeSlashCommands ? [createLeadingSlashCommandDecorations(slashCommands)] : []),
-    lookupEntry === undefined ? attachmentErrorDecorations : createAttachmentErrorDecorations(lookupEntry),
+    createAttachmentErrorDecorations(lookupEntry),
     createAttachmentInventoryPlugin(attachmentOrder ?? initialEntries?.map((entry) => entry.attId)),
     createBrowserReferencePlugin(browser),
     createPendingLinkTextPlugin(),

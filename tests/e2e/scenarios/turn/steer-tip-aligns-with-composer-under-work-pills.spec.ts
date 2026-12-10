@@ -27,12 +27,14 @@ scenario(
     await product.approve();
     await product.approve();
     await product.expectTool({ name: 'Bash', target: build, status: 'running', output: 'ready' });
+    await product.expectComposerLayout();
     await product.steer(steered);
+    await product.expectComposerLayout();
 
     await workspace.write('fg-gate.txt', '');
     const answered = await model.hold('answered').reached();
-    expect(answered.userTextsSinceReply.at(-1)).toBe(steered);
-    expect(answered.texts('tool').join('\n')).toMatch(/(^|\n)built(\n|$)/);
+    expect(answered.userTextsSinceReply.at(-1), '有后台任务栏时，插话仍作为最新提示交给模型').toBe(steered);
+    expect(answered.texts('tool').join('\n'), '插话后模型仍收到前台命令的 built 输出').toMatch(/(^|\n)built(\n|$)/);
     model.hold('answered').release();
     await product.waitIdle();
     await product.expectReply('Built with the release profile.');
@@ -44,6 +46,6 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Build logs finished.');
     await product.expectTask({ description: 'Watch build logs', status: 'done', output: 'logdone' });
-    expect(logs.texts('user').join('\n')).toContain('Watch build logs completed.');
+    expect(logs.texts('user').join('\n'), '后台日志任务完成后，模型收到对应的完成通知').toContain('Watch build logs completed.');
   },
 );

@@ -27,7 +27,6 @@ export const NO_VITEST = [
   /^\.changeset\//,
   /^\.github\//,
   /^\.husky\//,
-  /^KIMI CODE LOGO\//,
   /^release-notes\//,
   /^scripts\//,
   /^skills\//,
@@ -43,6 +42,7 @@ export const UNDECLARED_READS = [
   { from: /^tests\/scenarios\/capabilities\//, tests: 'packages/acp-server/test/kap-parity.test.ts' },
   { from: /^packages\/agent-core-v2\/docs\//, tests: 'apps/vis/web/test/renderers.test.ts' },
   { from: /^packages\/kap-server\/src\//, tests: 'packages/agent-core-v2/test/environment/architectureBoundaries.test.ts' },
+  { from: /^packages\/kap-server\/schema\/asyncapi\.json$/, tests: 'packages/app-core/test/api.test.ts' },
 ];
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];

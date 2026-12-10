@@ -7,6 +7,7 @@ import { ILogService } from '#/_base/log/log';
 import {
   encodeWorkDirKey,
   isWorkDirKey,
+  normalizeDir,
   workspaceRootKey,
   type AbsoluteDir,
 } from '#/_base/utils/workdir-slug';
@@ -15,6 +16,7 @@ import { IEventService } from '#/app/event/event';
 import { isDegradedLocation, locateCheckout, type CheckoutLocation } from '#/app/git/workTree';
 import { IProjectLocalConfigService } from '#/app/projectLocalConfig/projectLocalConfig';
 import { listSessionIds, readSessionSummary } from '#/app/sessionIndex/sessionIndexSource';
+import { initialVisibility, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ErrorCodes, Error2, unwrapErrorCause } from '#/errors';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
@@ -86,13 +88,14 @@ export class ProjectService implements IProjectService {
     });
   }
 
-  resolveImplicit(dir: string): Promise<Project> {
+  resolveImplicit(dir: string, clientKind?: ClientKind): Promise<Project> {
     return this.runExclusive(async () => {
       if (await isNonDirectory(this.hostFs, dir)) {
         throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, `workspace root ${dir} is not a directory`);
       }
       await this.ensureMerged();
       const homeDirs = await this.homeDirs();
+      const effectiveClientKind = clientKind ?? this.bootstrap.clientKind;
       let ws!: Project;
       let existing: Project | undefined;
       await this.store.update(async (catalog) => {
@@ -104,7 +107,13 @@ export class ProjectService implements IProjectService {
         ws =
           existing !== undefined
             ? { ...existing, lastOpenedAt: now }
-            : implicitEntry(decision.id, decision.root, now);
+            : implicitEntry(
+                decision.id,
+                decision.root,
+                now,
+                effectiveClientKind,
+                initialVisibility(effectiveClientKind),
+              );
         byId.set(ws.id, ws);
         deletedIds.delete(ws.id);
         return {
@@ -140,11 +149,12 @@ export class ProjectService implements IProjectService {
           revived = existing;
           return catalog;
         }
+        const bucket = !isWorkDirKey(id) ? undefined : (await this.bucketRoots()).get(id);
         const root = !isWorkDirKey(id)
           ? undefined
           : encodeWorkDirKey(workDir) === id
             ? workDir
-            : (await this.bucketRoots()).get(id);
+            : bucket?.root;
         if (root === undefined) {
           throw new Error2(
             ErrorCodes.WORKSPACE_NOT_FOUND,
@@ -154,7 +164,7 @@ export class ProjectService implements IProjectService {
           );
         }
         const now = Date.now();
-        revived = implicitEntry(id, root, now);
+        revived = implicitEntry(id, root, now, bucket?.clientKind, bucket?.visibility);
         created = true;
         return {
           workspaces: [...catalog.workspaces, revived],
@@ -183,6 +193,8 @@ export class ProjectService implements IProjectService {
         input.additionalDirs ?? [],
       );
       await this.ensureMerged();
+      const clientKind = input.clientKind ?? this.bootstrap.clientKind;
+      const visibility = initialVisibility(clientKind);
       let ws!: Project;
       let reused = false;
       await this.store.update((catalog) => {
@@ -201,12 +213,14 @@ export class ProjectService implements IProjectService {
         const now = Date.now();
         ws = {
           id: `wm_${randomUUID()}`,
-          root: input.root,
+          root: normalizeDir(input.root),
           name: input.name ?? basename(input.root),
           kind: 'managed',
           additionalDirs,
           createdAt: now,
           lastOpenedAt: now,
+          clientKind,
+          visibility,
         };
         const idempotencyKeys = { ...catalog.idempotencyKeys };
         if (input.idempotencyKey !== undefined) idempotencyKeys[input.idempotencyKey] = ws.id;
@@ -301,7 +315,7 @@ export class ProjectService implements IProjectService {
             `project ${id} is implicit; its primary directory is the directory it was opened from and cannot change`,
           );
         }
-        const resolved = (await this.localConfig.resolveAdditionalDirs(existing.root, [path]))[0];
+        const resolved = (await this.localConfig.resolveAdditionalDirs(existing.root, [path])).map(normalizeDir)[0];
         if (resolved === undefined) {
           throw new Error2(ErrorCodes.FS_PATH_NOT_FOUND, `primary ${path} does not exist`);
         }
@@ -343,6 +357,27 @@ export class ProjectService implements IProjectService {
     });
   }
 
+  addVisibleClients(id: string, clientKinds: readonly VisibilityClientKind[] | undefined): Promise<Project | undefined> {
+    return this.runExclusive(async () => {
+      await this.ensureMerged();
+      let updated: Project | undefined;
+      await this.store.update((catalog) => {
+        const existing = catalog.workspaces.find((ws) => ws.id === id);
+        if (existing === undefined || existing.visibility === undefined) return catalog;
+        const visibility =
+          clientKinds === undefined ? undefined : [...new Set([...existing.visibility, ...clientKinds])];
+        if (visibility !== undefined && visibility.length === existing.visibility.length) return catalog;
+        const widened: Project = { ...existing, visibility };
+        updated = widened;
+        return { ...catalog, workspaces: catalog.workspaces.map((ws) => (ws.id === id ? widened : ws)) };
+      });
+      if (updated !== undefined) {
+        this.event.publish(new ProjectUpdated({ payload: { workspace: updated } }));
+      }
+      return updated;
+    });
+  }
+
   delete(id: string): Promise<void> {
     return this.runExclusive(async () => {
       await this.ensureMerged();
@@ -367,7 +402,7 @@ export class ProjectService implements IProjectService {
           ? collectAliasIds(catalog.workspaces, await readSessionIndexEntries(this.storage), root)
           : [];
         const removedIds = new Set([id, ...aliasIds]);
-        deletedRoot = root;
+        deletedRoot = normalizeDir(root);
         return {
           workspaces: catalog.workspaces.filter((ws) => !removedIds.has(ws.id)),
           deletedIds: [...new Set([...catalog.deletedIds, ...removedIds])],
@@ -451,10 +486,25 @@ export class ProjectService implements IProjectService {
   ): Promise<boolean> {
     let changed = false;
     const now = Date.now();
-    for (const [id, root] of await this.bucketRoots()) {
-      if (byId.has(id) || deletedIds.has(id)) continue;
-      byId.set(id, implicitEntry(id, root, now));
-      changed = true;
+    for (const [id, bucket] of await this.bucketRoots()) {
+      if (deletedIds.has(id)) continue;
+      const existing = byId.get(id);
+      if (existing === undefined) {
+        byId.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
+        changed = true;
+        continue;
+      }
+      if (existing.kind !== 'implicit' || existing.visibility === undefined) continue;
+      if (bucket.visibility === undefined) {
+        byId.set(id, { ...existing, visibility: undefined });
+        changed = true;
+        continue;
+      }
+      const merged = [...new Set([...existing.visibility, ...bucket.visibility])];
+      if (merged.length !== existing.visibility.length) {
+        byId.set(id, { ...existing, visibility: merged });
+        changed = true;
+      }
     }
     return changed;
   }
@@ -463,27 +513,42 @@ export class ProjectService implements IProjectService {
     const result = new Map<string, Project>();
     const now = Date.now();
     const seenRootKeys = new Set<string>();
-    for (const [id, root] of await this.bucketRoots()) {
-      const rootKey = workspaceRootKey(root);
+    for (const [id, bucket] of await this.bucketRoots()) {
+      const rootKey = workspaceRootKey(bucket.root);
       if (seenRootKeys.has(rootKey)) continue;
       seenRootKeys.add(rootKey);
-      result.set(id, implicitEntry(id, root, now));
+      result.set(id, implicitEntry(id, bucket.root, now, bucket.clientKind, bucket.visibility));
     }
     return result;
   }
 
-  private async bucketRoots(): Promise<Map<string, string>> {
-    const roots = new Map<string, string>();
+  private async bucketRoots(): Promise<
+    Map<string, { readonly root: string; readonly clientKind?: ClientKind; readonly visibility?: readonly VisibilityClientKind[] }>
+  > {
+    const roots = new Map<
+      string,
+      { root: string; clientKind?: ClientKind; visibility?: readonly VisibilityClientKind[]; unrestricted?: boolean }
+    >();
     for (const entry of await readSessionIndexEntries(this.storage)) {
       if (!isImplicitBucketSessionLine(entry)) continue;
       const bucket = sessionBucketOf(entry);
-      if (roots.has(bucket)) continue;
       const root = [entry.projectRoot, entry.workDir].find(
         (dir) => dir !== undefined && isAbsolute(dir) && encodeWorkDirKey(dir) === bucket,
       );
-      if (root !== undefined) roots.set(bucket, root);
+      if (root === undefined) continue;
+      const existing = roots.get(bucket) ?? { root };
+      existing.clientKind ??= entry.clientKind;
+      if (entry.visibility === undefined) {
+        existing.unrestricted = true;
+        existing.visibility = undefined;
+      } else if (existing.unrestricted !== true) {
+        existing.visibility = [...new Set([...(existing.visibility ?? []), ...entry.visibility])];
+      }
+      roots.set(bucket, existing);
     }
-    return roots;
+    return new Map(
+      [...roots].map(([bucket, { root, clientKind, visibility }]) => [bucket, { root, clientKind, visibility }]),
+    );
   }
 
   private decide(
@@ -566,7 +631,7 @@ export class ProjectService implements IProjectService {
     root: string,
     dirs: readonly string[],
   ): Promise<readonly string[]> {
-    const resolved = await this.localConfig.resolveAdditionalDirs(root, dirs);
+    const resolved = (await this.localConfig.resolveAdditionalDirs(root, dirs)).map(normalizeDir);
     const rootKey = workspaceRootKey(root);
     const result: string[] = [];
     for (const dir of resolved) {
@@ -597,15 +662,23 @@ export class ProjectService implements IProjectService {
   }
 }
 
-function implicitEntry(id: string, root: string, now: number): Project {
+function implicitEntry(
+  id: string,
+  root: string,
+  now: number,
+  clientKind?: ClientKind,
+  visibility?: readonly VisibilityClientKind[],
+): Project {
   return {
     id,
-    root,
+    root: normalizeDir(root),
     name: basename(root),
     kind: 'implicit',
     additionalDirs: [],
     createdAt: now,
     lastOpenedAt: now,
+    clientKind,
+    visibility,
   };
 }
 

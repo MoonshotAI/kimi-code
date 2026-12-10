@@ -1,3 +1,4 @@
+import { googleRequestProblems } from '#/model/acceptance/google';
 import { emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
@@ -17,6 +18,7 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
+  requestProblems: googleRequestProblems,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -150,9 +152,10 @@ function promptPrefix(body: unknown, path: string): PromptPrefix {
       ...asArray(record['contents']).flatMap((raw, index) => {
         const content = asRecord(raw);
         const label = `contents[${index}] ${stringOf(content['role'])}`;
+        const fromModel = content['role'] === 'model';
         return [
-          promptSegment('messages', label, { ...content, parts: undefined }),
-          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part)),
+          promptSegment('messages', label, { ...content, parts: undefined }, fromModel),
+          ...asArray(content['parts']).map((part, position) => promptSegment('messages', `${label} parts[${position}]`, part, fromModel)),
         ];
       }),
     ],
@@ -190,7 +193,13 @@ function parseRequest(body: unknown, path: string): RequestView {
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {
-        parts.push(viewPartOf(part));
+        const viewPart = viewPartOf(part);
+        const result = contentMessages.at(-1);
+        if (role === 'user' && parts.length === 0 && result?.role === 'tool' && (viewPart.type === 'image' || viewPart.type === 'video')) {
+          contentMessages[contentMessages.length - 1] = { ...result, parts: [...result.parts, viewPart] };
+        } else {
+          parts.push(viewPart);
+        }
       }
     }
     if (role === 'assistant') {

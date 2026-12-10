@@ -1,6 +1,11 @@
 {
   "unresolved": [
     {
+      "file": "tests/e2e/AGENTS.md",
+      "reference": "tests/e2e/run-records",
+      "why": "Where the run-records reporter writes when E2E_RECORDS_DIR is unset; it exists only after a local E2E run and is gitignored."
+    },
+    {
       "file": "AGENTS.md",
       "reference": "packages/tui",
       "why": "A path in the upstream earendil-works/pi repository that pi-tui is forked from, not in this one."
