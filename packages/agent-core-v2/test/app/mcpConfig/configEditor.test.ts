@@ -62,7 +62,10 @@ function createEditor(): IMcpConfigEditor {
           },
         ],
       });
-      reg.definePartialInstance(IProjectService, { list: async () => registered as never });
+      reg.definePartialInstance(IProjectService, {
+        list: async () => registered as never,
+        get: async (id: string) => registered.find((project) => project.id === id) as never,
+      });
       reg.definePartialInstance(IProjectTrustStore, {
         forProject: (project) => ({ get: async () => trusted.has(project.root) }) as never,
       });
@@ -132,7 +135,7 @@ describe('McpConfigEditor.parse', () => {
 });
 
 describe('McpConfigEditor.list', () => {
-  it('lists global, project, and plugin servers without merging across scopes', async () => {
+  it('lists global, project, and plugin servers with source and scope, without merging across scopes', async () => {
     await seedGlobal(JSON.stringify({ mcpServers: { github: { command: 'gh-mcp' } } }));
     const project = await makeProject('repo');
     await writeText(
@@ -144,12 +147,13 @@ describe('McpConfigEditor.list', () => {
       JSON.stringify({ mcpServers: { github: { url: 'https://example.com/mcp?token=abc123&team=core' }, pg: { enabled: false } } }),
     );
 
-    const entries = await createEditor().list([project]);
+    const entries = await createEditor().list();
 
     expect(entries).toEqual([
-      expect.objectContaining({ name: 'github', scope: 'global', summary: 'gh-mcp', editable: true }),
+      expect.objectContaining({ name: 'github', source: 'custom', scope: 'global', summary: 'gh-mcp', editable: true }),
       expect.objectContaining({
         name: 'github',
+        source: 'custom',
         scope: 'project',
         projectId: 'repo',
         projectDir: project.root,
@@ -159,28 +163,50 @@ describe('McpConfigEditor.list', () => {
       }),
       expect.objectContaining({
         name: 'pg',
+        source: 'custom',
         scope: 'project',
         configPath: join(project.root, '.mcp.json'),
         enabled: false,
       }),
       expect.objectContaining({
         name: 'acme-db',
-        scope: 'plugin',
+        source: 'plugin',
+        scope: 'global',
         plugin: { id: 'acme', name: 'Acme Tools' },
         editable: false,
       }),
     ]);
   });
 
+  it('filters by source and scope, and narrows project entries by project id', async () => {
+    await seedGlobal(JSON.stringify({ mcpServers: { gh: { command: 'gh' } } }));
+    const first = await makeProject('first');
+    const second = await makeProject('second');
+    await writeText(join(first.root, '.mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
+    await writeText(join(second.root, '.mcp.json'), JSON.stringify({ mcpServers: { b: { command: 'b' } } }));
+    const editor = createEditor();
+    const names = async (query: Parameters<IMcpConfigEditor['list']>[0]) =>
+      (await editor.list(query)).map((entry) => entry.name);
+
+    expect(await names({ sources: ['custom'], scopes: ['global'] })).toEqual(['gh']);
+    expect(await names({ sources: ['custom'], scopes: ['project'], projectId: 'first' })).toEqual(['a']);
+    expect(await names({ sources: ['custom'], scopes: ['project'] })).toEqual(['a', 'b']);
+    expect(await names({ projectId: 'first' })).toEqual(['gh', 'a', 'acme-db']);
+    expect(await names({ sources: ['plugin', 'managed'] })).toEqual(['acme-db']);
+    await expect(editor.list({ projectId: 'missing' })).rejects.toMatchObject({
+      code: ErrorCodes.WORKSPACE_NOT_FOUND,
+    });
+  });
+
   it('skips untrusted projects and fails on an invalid project file', async () => {
     const untrusted = await makeProject('untrusted', { trusted: false });
     await writeText(join(untrusted.root, '.mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
     const editor = createEditor();
-    expect((await editor.list([untrusted])).some((entry) => entry.scope === 'project')).toBe(false);
+    expect((await editor.list({ projectId: 'untrusted' })).some((entry) => entry.scope === 'project')).toBe(false);
 
     const broken = await makeProject('broken');
     await writeText(join(broken.root, '.mcp.json'), '{ not json');
-    await expect(editor.list([broken])).rejects.toMatchObject({ code: ErrorCodes.CONFIG_INVALID });
+    await expect(editor.list({ projectId: 'broken' })).rejects.toMatchObject({ code: ErrorCodes.CONFIG_INVALID });
   });
 });
 
@@ -193,9 +219,9 @@ describe('McpConfigEditor.save', () => {
       { name: 'local', entry: { command: 'npx', args: ['-y', 'local-mcp'] } },
     ]);
 
-    expect(saved.map((entry) => [entry.name, entry.scope, entry.transport])).toEqual([
-      ['linear', 'global', 'sse'],
-      ['local', 'global', 'stdio'],
+    expect(saved.map((entry) => [entry.name, entry.source, entry.scope, entry.transport])).toEqual([
+      ['linear', 'custom', 'global', 'sse'],
+      ['local', 'custom', 'global', 'stdio'],
     ]);
     expect(await readGlobal()).toBe(
       '{\r\n    "theme": "dark",\r\n    "mcpServers": {\r\n        "old": {\r\n            "command": "old"\r\n        },\r\n' +
@@ -219,8 +245,8 @@ describe('McpConfigEditor.save', () => {
       code: ErrorCodes.MCP_SERVER_CONFLICT,
       details: {
         conflicts: [
-          { name: 'pg', scope: 'project', configPath: join(project.root, '.mcp.json'), projectId: 'repo' },
-          { name: 'acme-db', scope: 'plugin' },
+          { name: 'pg', source: 'custom', scope: 'project', configPath: join(project.root, '.mcp.json'), projectId: 'repo' },
+          { name: 'acme-db', source: 'plugin', scope: 'global' },
         ],
       },
     });
@@ -275,7 +301,7 @@ describe('McpConfigEditor.setEnabled', () => {
     const editor = createEditor();
 
     const disabled = await editor.setEnabled({ scope: 'project', project }, 'pg', false);
-    expect(disabled).toMatchObject({ name: 'pg', scope: 'project', enabled: false });
+    expect(disabled).toMatchObject({ name: 'pg', source: 'custom', scope: 'project', enabled: false });
     expect(await readFile(rootFile, 'utf8')).toBe(
       '{\n  "mcpServers": {\n    "pg": {\n      "command": "pg",\n      "enabled": false\n    }\n  }\n}\n',
     );

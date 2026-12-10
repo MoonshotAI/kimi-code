@@ -32,7 +32,8 @@ import { readMcpJson, resolveMcpJsonPaths } from './configLoader';
 import { IMcpConfigStore } from './configStore';
 import { McpJsonFile, type McpJsonFileIo } from './mcpJsonFile';
 
-export type McpServerScope = 'global' | 'project' | 'plugin' | 'managed';
+export type McpEntrySource = 'custom' | 'plugin' | 'managed';
+export type McpEntryScope = 'global' | 'project';
 
 export interface McpConfigProject {
   readonly id: string;
@@ -46,7 +47,8 @@ export type McpEditTarget =
 
 export interface McpEntry {
   readonly name: string;
-  readonly scope: McpServerScope;
+  readonly source: McpEntrySource;
+  readonly scope: McpEntryScope;
   readonly configPath?: string;
   readonly projectId?: string;
   readonly projectDir?: string;
@@ -101,14 +103,21 @@ export interface McpEntryContent {
 
 export interface McpServerConflict {
   readonly name: string;
-  readonly scope: McpServerScope;
+  readonly source: McpEntrySource;
+  readonly scope: McpEntryScope;
   readonly configPath?: string;
+  readonly projectId?: string;
+}
+
+export interface McpListQuery {
+  readonly sources?: readonly McpEntrySource[];
+  readonly scopes?: readonly McpEntryScope[];
   readonly projectId?: string;
 }
 
 export interface IMcpConfigEditor {
   readonly _serviceBrand: undefined;
-  list(projects: readonly McpConfigProject[]): Promise<readonly McpEntry[]>;
+  list(query?: McpListQuery): Promise<readonly McpEntry[]>;
   read(target: McpEditTarget, name: string): Promise<McpEntryContent>;
   parse(text: string): McpParseResult;
   test(
@@ -147,7 +156,34 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     super();
   }
 
-  async list(projects: readonly McpConfigProject[]): Promise<readonly McpEntry[]> {
+  async list(query: McpListQuery = {}): Promise<readonly McpEntry[]> {
+    const projects =
+      includes(query.sources, 'custom') && includes(query.scopes, 'project')
+        ? await this.projectsFor(query.projectId)
+        : [];
+    return (await this.collect(projects)).filter(
+      (entry) => includes(query.sources, entry.source) && includes(query.scopes, entry.scope),
+    );
+  }
+
+  private async projectsFor(projectId: string | undefined): Promise<readonly McpConfigProject[]> {
+    if (projectId === undefined) return this.registeredProjects();
+    const project = await this.projects.get(projectId);
+    if (project === undefined) {
+      throw new Error2(ErrorCodes.WORKSPACE_NOT_FOUND, `project ${projectId} does not exist`);
+    }
+    return [{ id: project.id, root: project.root, additionalDirs: project.additionalDirs }];
+  }
+
+  private async registeredProjects(): Promise<readonly McpConfigProject[]> {
+    return (await this.projects.list()).map((project) => ({
+      id: project.id,
+      root: project.root,
+      additionalDirs: project.additionalDirs,
+    }));
+  }
+
+  private async collect(projects: readonly McpConfigProject[]): Promise<readonly McpEntry[]> {
     const policy = this.managedPolicy?.policy.mcp ?? {};
     const entries: McpEntry[] = [];
 
@@ -156,6 +192,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       const { name, ...config } = server;
       entries.push(
         toEntry(name, config, {
+          source: 'custom',
           scope: 'global',
           configPath: this.store.path,
           editable: true,
@@ -172,6 +209,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
         if (!isMcpServerAllowedByPolicy(policy, name, false)) continue;
         entries.push(
           toEntry(name, config, {
+            source: 'custom',
             scope: 'project',
             configPath: definedIn,
             projectId: project.id,
@@ -190,7 +228,8 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       if (!isMcpServerAllowedByPolicy(policy, server.name, server.managed === true)) continue;
       entries.push(
         toEntry(server.name, server.config, {
-          scope: 'plugin',
+          source: 'plugin',
+          scope: 'global',
           plugin: { id: server.pluginId, name: pluginNames.get(server.pluginId) ?? server.pluginId },
           editable: false,
           managed: server.managed === true,
@@ -201,7 +240,9 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     for (const [name, entry] of Object.entries(this.managedPolicy?.mcpServers ?? {})) {
       if (!isMcpServerConfig(entry)) continue;
       if (!isMcpServerAllowedByPolicy(policy, name, true)) continue;
-      entries.push(toEntry(name, entry, { scope: 'managed', editable: false, managed: true }));
+      entries.push(
+        toEntry(name, entry, { source: 'managed', scope: 'global', editable: false, managed: true }),
+      );
     }
 
     return entries;
@@ -326,7 +367,9 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
         const existing = validated.find((server) => Object.hasOwn(document.rawServers, server.name));
         if (existing !== undefined) {
           throw new Error2(ErrorCodes.MCP_SERVER_CONFLICT, `MCP server "${existing.name}" already exists`, {
-            details: { conflicts: [{ name: existing.name, scope: target.scope, configPath: file.path }] },
+            details: {
+              conflicts: [{ name: existing.name, source: 'custom', scope: target.scope, configPath: file.path }],
+            },
           });
         }
         const added = Object.fromEntries(validated.map((server) => [server.name, server.entry]));
@@ -343,21 +386,21 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       });
     }
 
-    const saved = await this.list(target.scope === 'project' ? [target.project] : []);
+    const saved = await this.collect(target.scope === 'project' ? [target.project] : []);
     return names.map((name) => findEntry(saved, target, name));
   }
 
   async setEnabled(target: McpEditTarget, name: string, enabled: boolean): Promise<McpEntry> {
     if (target.scope === 'global') {
       await this.toggleIn(this.store.file, name, enabled);
-      return findEntry(await this.list([]), target, name);
+      return findEntry(await this.collect([]), target, name);
     }
     await this.assertTrusted(target.project);
     const local = this.localFile(target.project);
     const defining = await this.definingFile(target.project, name);
     await this.toggleIn(defining, name, enabled);
     if (enabled && defining !== local) await this.clearLocalDisable(local, name);
-    return findEntry(await this.list([target.project]), target, name);
+    return findEntry(await this.collect([target.project]), target, name);
   }
 
   private async toggleIn(file: McpJsonFile, name: string, enabled: boolean): Promise<void> {
@@ -385,24 +428,22 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
 
   private async conflicts(names: readonly string[]): Promise<readonly McpServerConflict[]> {
     const wanted = new Set(names);
-    const registered = (await this.projects.list()).map((project) => ({
-      id: project.id,
-      root: project.root,
-      additionalDirs: project.additionalDirs,
-    }));
     const conflicts: McpServerConflict[] = [];
     const known = new Set<string>();
     const document = await this.store.file.read();
     for (const name of Object.keys(document.rawServers)) {
-      if (wanted.has(name)) conflicts.push({ name, scope: 'global', configPath: this.store.path });
+      if (wanted.has(name)) {
+        conflicts.push({ name, source: 'custom', scope: 'global', configPath: this.store.path });
+      }
     }
-    for (const entry of await this.list(registered)) {
-      if (!wanted.has(entry.name) || entry.scope === 'global') continue;
-      const key = `${entry.scope}\0${entry.name}\0${entry.configPath ?? ''}\0${entry.projectId ?? ''}`;
+    for (const entry of await this.collect(await this.registeredProjects())) {
+      if (!wanted.has(entry.name) || (entry.source === 'custom' && entry.scope === 'global')) continue;
+      const key = `${entry.source}\0${entry.scope}\0${entry.name}\0${entry.configPath ?? ''}\0${entry.projectId ?? ''}`;
       if (known.has(key)) continue;
       known.add(key);
       conflicts.push({
         name: entry.name,
+        source: entry.source,
         scope: entry.scope,
         ...(entry.configPath === undefined ? {} : { configPath: entry.configPath }),
         ...(entry.projectId === undefined ? {} : { projectId: entry.projectId }),
@@ -601,11 +642,16 @@ function findEntry(entries: readonly McpEntry[], target: McpEditTarget, name: st
   const entry = entries.find(
     (candidate) =>
       candidate.name === name &&
+      candidate.source === 'custom' &&
       candidate.scope === target.scope &&
       (target.scope === 'global' || candidate.projectId === target.project.id),
   );
   if (entry !== undefined) return entry;
   throw new Error2(ErrorCodes.MCP_SERVER_NOT_FOUND, `MCP server "${name}" was not found`);
+}
+
+function includes<T>(wanted: readonly T[] | undefined, value: T): boolean {
+  return wanted === undefined || wanted.length === 0 || wanted.includes(value);
 }
 
 function isFullEntry(value: unknown): boolean {
