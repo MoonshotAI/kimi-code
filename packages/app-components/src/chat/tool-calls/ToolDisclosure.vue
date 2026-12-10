@@ -266,11 +266,11 @@ const chevronLabel = computed(() =>
   box-shadow: var(--p-focus-ring);
 }
 .tl-lead :slotted(.tl-add) {
-  color: var(--color-diff-add-fg);
+  color: var(--color-success);
   flex: none;
 }
 .tl-lead :slotted(.tl-del) {
-  color: var(--color-diff-del-fg);
+  color: var(--color-danger);
   flex: none;
 }
 .tl-lead :slotted(.tl-chip) {
@@ -293,12 +293,12 @@ const chevronLabel = computed(() =>
   white-space: nowrap;
 }
 .tl-tail :slotted(.tl-add) {
-  color: var(--color-diff-add-fg);
+  color: var(--color-success);
   font-size: var(--text-xs);
   flex: none;
 }
 .tl-tail :slotted(.tl-del) {
-  color: var(--color-diff-del-fg);
+  color: var(--color-danger);
   font-size: var(--text-xs);
   flex: none;
 }

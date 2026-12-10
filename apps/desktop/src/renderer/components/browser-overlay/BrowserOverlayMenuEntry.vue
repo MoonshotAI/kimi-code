@@ -35,7 +35,7 @@ function segments(text: string, ranges?: readonly BrowserTextRange[]) {
       <ProgressBar v-if="item.progress" class="overlay-menu-progress" :class="{ 'is-paused': item.progress.paused }" :value="item.progress.value" :label="item.progress.label" />
     </span>
     <span v-if="item.detail" class="overlay-menu-detail">{{ item.detail }}</span>
-    <Icon v-if="item.starred" name="star" size="sm" class="overlay-menu-star" style="color: var(--star)" />
+    <Icon v-if="item.starred" name="star" size="sm" class="overlay-menu-star" />
     <Icon v-if="item.selected && !listbox" name="check" size="sm" class="overlay-menu-check" style="color: var(--color-accent)" />
     <Kbd v-if="item.shortcut?.length" :keys="item.shortcut" />
   </MenuItem>
@@ -66,7 +66,7 @@ function segments(text: string, ranges?: readonly BrowserTextRange[]) {
 .overlay-menu-row[data-tone='warning'] { --overlay-menu-tone: var(--color-warning); }
 .overlay-menu-row[data-tone='danger'] { --overlay-menu-tone: var(--color-danger); }
 .overlay-menu-detail { color: var(--color-text-muted); font-size: var(--text-sm); flex-shrink: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.overlay-menu-star { color: var(--star); flex-shrink: 0; }
+.overlay-menu-star { color: var(--color-warning); flex-shrink: 0; }
 .overlay-menu-check { color: var(--color-accent); flex-shrink: 0; }
 .overlay-menu-copy { padding: var(--space-2) var(--menu-item-padding-inline); color: var(--color-text-muted); font-size: var(--text-sm); line-height: var(--leading-normal); white-space: normal; }
 .overlay-menu-copy.is-note { width: 0; min-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }

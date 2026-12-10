@@ -86,6 +86,11 @@
       "why": "Every Vitest project must load useIsolatedTestProcess() from @moonshot-ai/testkit/vitest/preset, which gives each test file an empty home, strips the developer's KIMI_*, GIT_*, credential and proxy variables, blocks connections that leave the machine and fails tests that only pass on retry; this check asks Vitest for every project, including packages without a config of their own, and fails on one whose setup files skip the preset unless test-preset.json lists it with a reason, or whose setup files import the full @moonshot-ai/testkit/vitest entry, which would load the KAP harness and the fake model into every test file."
     },
     {
+      "run": "node scripts/checks/ui-colors.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Desktop and Web UI chrome uses the tuned semantic status ramp (--color-danger, --color-warning, --color-accent / --color-info, --color-success); this check rejects raw neon red, yellow, blue and green hexes, rgb() values and Tailwind primary utilities in UI sources."
+    },
+    {
       "run": "pnpm run lint",
       "in": ".github/workflows/ci.yml#jobs.lint",
       "why": "CI is the only place where lint blocks a merge; local runs and git hooks can be skipped."
@@ -119,6 +124,11 @@
       "run": "oxlint --type-aware --deny-warnings --no-error-on-unmatched-pattern",
       "in": "package.json#lint-staged",
       "why": "The pre-commit hook lints staged files with the same rules CI enforces."
+    },
+    {
+      "run": "node scripts/checks/ui-colors.mjs",
+      "in": "package.json#lint-staged",
+      "why": "The pre-commit hook checks staged UI files for neon primary colors before CI does."
     },
     {
       "run": "node scripts/check-nix-workspace.mjs",

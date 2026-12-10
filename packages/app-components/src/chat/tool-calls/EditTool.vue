@@ -142,9 +142,9 @@ function openFile(): void {
   flex: none;
 }
 .ed-add {
-  color: var(--color-diff-add-fg);
+  color: var(--color-success);
 }
 .ed-del {
-  color: var(--color-diff-del-fg);
+  color: var(--color-danger);
 }
 </style>

@@ -653,8 +653,8 @@ describe('SessionInfoPanel', () => {
     expect(lineStyle).toContain('color: var(--color-text-muted)');
     expect(changesStyle).toBeDefined();
     expect(changesStyle).not.toMatch(/color:\s*var\(--color-text\)/);
-    expect(addStyle).toContain('color: var(--color-diff-add-fg)');
-    expect(delStyle).toContain('color: var(--color-diff-del-fg)');
+    expect(addStyle).toContain('color: var(--color-success)');
+    expect(delStyle).toContain('color: var(--color-danger)');
   });
 
   it('uses the UI font for branch, PR number and counts while keeping diff numbers tabular', () => {

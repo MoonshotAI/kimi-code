@@ -29,7 +29,7 @@
 }
 
 .global-feedback-form {
-  --feedback-red: light-dark(#ff3849, #ff4756);
+  --feedback-red: var(--color-danger);
   --feedback-blue-wash: color-mix(in srgb, var(--color-accent) 10%, transparent);
   --feedback-label-height: round(calc(var(--ui-b2) * 1.42), 1px);
   --feedback-caption-height: round(calc(var(--ui-c1) * 1.5), 1px);

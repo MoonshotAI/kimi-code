@@ -285,8 +285,8 @@ function openPr(url: string): void {
 .sif-changes { flex: 1; }
 .sif-diff { flex: none; display: inline-flex; gap: var(--space-2); font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
 .sif-changes-loading { flex: none; color: var(--color-text-faint); }
-.sif-add { color: var(--color-diff-add-fg); }
-.sif-del { color: var(--color-diff-del-fg); }
+.sif-add { color: var(--color-success); }
+.sif-del { color: var(--color-danger); }
 .sif-pr-number { flex: 1; font-family: var(--font-ui); }
 .sif-pr-state { flex: none; padding: 0 var(--space-1-5); border: var(--p-hairline) solid transparent; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; }
 .sif-pr-state.pr-open { color: var(--color-success); background: var(--color-success-soft); border-color: var(--color-success-bd); }
