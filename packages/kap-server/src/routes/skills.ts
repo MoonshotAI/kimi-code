@@ -64,7 +64,7 @@ import {
 import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { beginPromptAttempt, type PromptAttempt } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,

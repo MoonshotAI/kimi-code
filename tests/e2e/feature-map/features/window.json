@@ -1,6 +1,6 @@
 {
   "features": [
-    {"id": "01", "feature": "首次启动选择语言、外观，配置模型或跳过引导", "surfaces": ["desktop", "web"], "risk": "P0", "tests": ["packages/app-client/test/app-dialogs.test.ts"]},
+    {"id": "01", "feature": "首次启动选择语言、外观，配置模型或跳过引导", "surfaces": ["desktop", "web"], "risk": "P0", "tests": ["packages/app-client/test/app-dialogs.test.ts"], "note": "E2E 走的是跳过引导（每个 Desktop、Web 场景首次启动）和在引导里登录（J1 金路径）；在引导里选语言、外观和配模型只在低层测"},
     {"id": "02", "feature": "登录、查看验证码、取消或重试登录、退出账户", "surfaces": ["desktop", "web"], "risk": "P0", "sources": ["app-command:login", "settings-tab:account"], "tests": ["packages/app-client/test/useOAuthLoginFlow.test.ts", "packages/app-client/test/auth-store.test.ts"]},
     {"id": "03", "feature": "切换个人／企业账户空间，处理成员资格撤销", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/userMenu.test.ts", "packages/app-client/test/auth-store.test.ts"], "blocked": "完整企业空间切换和成员资格撤销需要账户工作区服务，现有假服务未提供。"},
     {"id": "04", "feature": "查看套餐、用量、重置时间，打开升级入口", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/kap-server/test/oauthUsage.test.ts", "packages/app-core/test/planUsage.test.ts"], "blocked": "真实套餐额度、重置和购买需要外部账户及支付服务。"},
@@ -97,7 +97,7 @@
     {"id": "95", "feature": "回答网页 alert／confirm／prompt，查看已处理记录和不支持请求提示", "surfaces": ["desktop"], "risk": "P2", "tests": ["apps/desktop/tests/main/browser/browser-page-dialogs.test.ts", "apps/desktop/tests/main/browser/browser-dialog-reminder.test.ts"]},
     {"id": "96", "feature": "查看下载进度，暂停／恢复／重试／取消，打开、移动或移除下载记录", "surfaces": ["desktop"], "risk": "P2", "tests": ["apps/desktop/tests/renderer/browser-settings-downloads.test.ts", "apps/desktop/tests/main/browser/downloads.test.ts"], "note": "原生另存为和打开下载文件需要系统对话框及默认应用。"},
     {"id": "97", "feature": "为 agent 上传工作区外文件批准或拒绝，接管后自行选择文件", "surfaces": ["desktop"], "risk": "P0", "tests": ["apps/desktop/tests/main/browser/browser-upload-policy.test.ts", "apps/desktop/tests/renderer/browser-page-dialog-agent.test.ts"], "note": "接管后的原生文件选择需要系统对话框；批准和拒绝可确定验证。"},
-    {"id": "98", "feature": "在内置浏览器打开本地 HTML，控制 agent 对本地文件的访问", "surfaces": ["desktop"], "risk": "P0", "tests": ["apps/desktop/tests/main/browser/browser-local-file.test.ts", "apps/desktop/tests/renderer/local-html-files.test.ts"]},
+    {"id": "98", "feature": "在内置浏览器打开本地 HTML，控制 agent 对本地文件的访问", "surfaces": ["desktop"], "risk": "P0", "tests": ["apps/desktop/tests/main/browser/browser-local-file.test.ts", "apps/desktop/tests/renderer/local-html-files.test.ts"], "lowerLayer": "47 号定的分层：本地 HTML 的打开和访问控制在 Desktop 主进程和渲染层的单测里逐条测，E2E 只放一个代表 `browser/outside-workspace-uploads-need-user-approval`，它登记在上传审批的功能下"},
     {"id": "99", "feature": "打开终端、运行命令、多标签切换、重启 shell、调整大小和确认关闭", "surfaces": ["desktop"], "risk": "P1", "tests": ["apps/desktop/tests/main/terminal/manager.test.ts", "apps/desktop/tests/renderer/terminal-close-guard.test.ts"]},
     {"id": "100", "feature": "选中终端输出加入聊天，终端跟随草稿和会话", "surfaces": ["desktop"], "risk": "P1", "tests": ["apps/desktop/tests/renderer/useTerminalSelectionQuote.test.ts", "apps/desktop/tests/renderer/useNativeTerminal.test.ts"]},
     {"id": "101", "feature": "用快捷键截图，选择区域、标注、撤销／重做和处理权限失败", "surfaces": ["desktop"], "risk": "P2", "tests": ["apps/desktop/tests/main/screenshot/controller.test.ts", "apps/desktop/tests/renderer/screenshot-editor.browser.ts"], "blocked": "原生屏幕采集、多屏和截图权限需要真实桌面。"},

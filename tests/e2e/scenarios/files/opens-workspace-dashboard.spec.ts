@@ -14,13 +14,13 @@ scenario(
     await product.openDashboard('empty');
     await product.openSession(prompt);
     await product.expectReply('Workspace ready.');
-    expect(model.requests('main')).toHaveLength(1);
-    expect(model.requests('main')[0]?.texts('user').join('\n')).toContain(prompt);
+    expect(model.requests('main'), '打开看板再返回会话没有重复发送消息').toHaveLength(1);
+    expect(model.requests('main')[0]?.texts('user').join('\n'), '模型收到用户最初发给这个工作区的消息').toContain(prompt);
     await product.send('Confirm that our conversation resumed.');
     await product.waitIdle();
     await product.expectReply('Welcome back.');
-    expect(model.requests('main')).toHaveLength(2);
-    expect(model.requests('main')[1]?.texts('assistant').join('\n')).toContain('Workspace ready.');
+    expect(model.requests('main'), '返回会话后的追问只发送一次').toHaveLength(2);
+    expect(model.requests('main')[1]?.texts('assistant').join('\n'), '从看板返回会话后模型仍收到此前的回答').toContain('Workspace ready.');
     await workspace.expectMissing('.kimi/market-cards');
   },
 );

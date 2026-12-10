@@ -13,7 +13,7 @@ scenario(
     await product.send('Are you there?');
     await product.waitIdle();
     await product.expectReply('Answered without the docs server.');
-    expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([['Are you there?']]);
-    await expect.poll(() => mcp('docs').unansweredInitializes()).toBeGreaterThan(0);
+    expect(model.requests('main').map((request) => request.userTextsSinceReply), 'MCP 启动卡住时首条问题仍正常发给模型').toEqual([['Are you there?']]);
+    await expect.poll(() => mcp('docs').unansweredInitializes(), { message: '产品确实连接了尚未答复初始化的 MCP 服务' }).toBeGreaterThan(0);
   },
 );

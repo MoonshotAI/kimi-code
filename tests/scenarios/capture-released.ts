@@ -5,19 +5,19 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { createTestHome } from '@moonshot-ai/testkit/fixtures';
-import { createFakeModel } from '@moonshot-ai/testkit/model';
-
 import {
-  contextOf,
   corpusDirectory,
+  createTestHome,
   RELEASED_PACKAGE,
   RELEASED_WORKSPACE,
   sha256,
   templateOf,
   type CapturedPaths,
   type CorpusManifest,
-} from './support/released-corpus';
+} from '@moonshot-ai/testkit/fixtures';
+import { createFakeModel } from '@moonshot-ai/testkit/model';
+
+import { contextOf } from './support/released-corpus';
 import { describeStep, firstSentForms, RICH_STEPS, writeRichSession, writerTurns } from './support/released-writer';
 
 const SESSION_FOLDERS_LEFT_OUT = new Set(['logs', 'presence']);

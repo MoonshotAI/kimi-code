@@ -22,15 +22,15 @@ scenario(
     model.hold('location-asked').release();
 
     const waiting = lastBrowserText(await model.hold('waiting-for-user').reached());
-    expect(waiting).toContain('operation: page.element.hover');
-    expect(waiting).toContain('WAITING_FOR_USER');
-    expect(waiting).toContain('site permission prompt (location)');
-    expect(site.decisions).toEqual([]);
+    expect(waiting, '等待定位授权的结果对应 agent 的悬停操作').toContain('operation: page.element.hover');
+    expect(waiting, '定位权限未答时，模型得知必须等待用户').toContain('WAITING_FOR_USER');
+    expect(waiting, '等待提示说明卡住的是网站定位权限').toContain('site permission prompt (location)');
+    expect(site.decisions, '用户未回答前，页面没有收到权限决定').toEqual([]);
     await product.answerPageDialog(prompt, 'Block');
-    await expect.poll(() => site.decisions).toEqual(['Location error 1']);
+    await expect.poll(() => site.decisions, { message: '用户阻止定位后，页面收到权限拒绝错误' }).toEqual(['Location error 1']);
     model.hold('waiting-for-user').release();
     await product.waitIdle();
-    expect(lastBrowserText(model.requests('main').at(-1)!)).toMatch(/^ok: true\r?$/m);
+    expect(lastBrowserText(model.requests('main').at(-1)!), '用户拒绝定位后，读取页面快照仍然成功').toMatch(/^ok: true\r?$/m);
     await product.expectReply('You blocked the location request, so I cannot find the nearest store.');
   },
 );

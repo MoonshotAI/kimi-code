@@ -10,7 +10,7 @@ function canonicalTarget(raw: string): string | null {
   const url = new URL(raw, 'http://media-preview.invalid');
   const path = url.pathname.replace(/^\/api\/v1\/hosts\/[^/]+\/proxy(?=\/api\/v1\/)/, '');
   const allowed = path === '/api/v1/fs:content'
-    ? new Set(['path', 'environment_id'])
+    ? new Set(['path'])
     : /^\/api\/v1\/sessions\/[^/]+\/fs\/.+:download$/.test(path)
       ? new Set(['allow_external_symlinks'])
       : null;

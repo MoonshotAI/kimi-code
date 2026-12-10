@@ -1603,15 +1603,15 @@ function whenMainConversationLoaded(sessionId: string): Promise<void> {
   return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
 }
 
-function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>): void {
+function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, before: AppSession | undefined): void {
   updateSession(sessionId, (s) => ({
     ...s,
-    title: row.title ?? s.title,
+    title: s.title === before?.title ? (row.title ?? s.title) : s.title,
     archived: row.archived ?? s.archived,
     archivedAt: row.archivedAt ?? s.archivedAt,
     updatedAt:
       row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-    lastPrompt: row.lastPrompt ?? s.lastPrompt,
+    lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
     messageCount: row.messageCount ?? s.messageCount,
   }));
 }
@@ -1622,8 +1622,9 @@ function scheduleSessionRowRefresh(sessionId: string): void {
   if (sessionRowRefreshBySession.has(sessionId)) return;
   const task = (async () => {
     try {
+      const before = rawState.sessions.find((s) => s.id === sessionId);
       const row: Partial<AppSession> | undefined = await getClientApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row);
+      if (row != null) mergeSessionRowDurable(sessionId, row, before);
     } catch {} finally {
       sessionRowRefreshBySession.delete(sessionId);
     }

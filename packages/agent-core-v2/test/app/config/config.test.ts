@@ -1667,6 +1667,25 @@ describe('invalid config section warnings', () => {
     disposables.dispose();
   });
 
+  it('ignores a whole [background] or [task] section whose kill_grace_period_ms is not a whole number of milliseconds and names it', async () => {
+    for (const value of ['-5', '2.5', '"5s"']) {
+      const { config, disposables } = await createConfig(`[background]\nkill_grace_period_ms = ${value}\nbash_task_timeout_s = 3\n`);
+
+      expect(resolveAgentTaskConfig(config)?.killGracePeriodMs).toBeUndefined();
+      expect(resolveAgentTaskConfig(config)?.bashTaskTimeoutS).toBeUndefined();
+      expect(config.diagnostics()).toEqual([
+        expect.objectContaining({ domain: 'background', severity: 'warning', message: expect.stringMatching(/^Ignored invalid config section \[background\]: kill_grace_period_ms: /) }),
+      ]);
+
+      disposables.dispose();
+    }
+
+    const { config, disposables } = await createConfig('[background]\nkill_grace_period_ms = 25\n\n[task]\nkill_grace_period_ms = -1\n');
+    expect(resolveAgentTaskConfig(config)?.killGracePeriodMs).toBe(25);
+    expect(config.diagnostics().map((diagnostic) => diagnostic.domain)).toEqual(['task']);
+    disposables.dispose();
+  });
+
   it('keeps the last valid section when a reload finds it broken, and uses defaults when it is broken from the start', async () => {
     const valid = '[[permission.rules]]\ndecision = "deny"\npattern = "Bash(rm *)"\n';
     const { config, disposables, storage } = await createConfig(valid);

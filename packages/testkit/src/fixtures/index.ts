@@ -2,6 +2,7 @@ export { TestkitError, WaitTimeoutError } from '#/errors';
 export { startBrowserSite, type BrowserSite } from '#/fixtures/browser-site';
 export {
   kimiConfigToml,
+  type KimiConfigFileFormat,
   mergeKimiConfig,
   writeKimiConfig,
   type KimiConfig,
@@ -106,6 +107,31 @@ export {
   type ProcessEntry,
 } from '#/fixtures/process-tree';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export {
+  corpusDirectory,
+  corpusProblems,
+  installCorpus,
+  installedCorpusPath,
+  installedCorpusText,
+  latestRichCorpus,
+  recipeOf,
+  releasedCorpora,
+  releasedCorpus,
+  RELEASED_ANSWER,
+  RELEASED_PACKAGE,
+  RELEASED_PROMPT,
+  RELEASED_WORKSPACE,
+  RICH_CONTINUE_ANSWER,
+  RICH_CONTINUE_PROMPT,
+  RICH_FINAL_ANSWER,
+  RICH_FIRST_PROMPT,
+  sha256,
+  templateOf,
+  type CapturedPaths,
+  type CorpusManifest,
+  type CorpusRecipe,
+  type ReleasedCorpus,
+} from '#/fixtures/released-corpus';
 export { repoPath } from '#/fixtures/repo';
 export { createNormalizer, FIXED_TIME, normalize, slashPathOf, type NormalizeOptions, type Normalizer } from '#/fixtures/normalize';
 export { contentDigest, directoryChanges, snapshotDirectory, type DirectoryChange, type DirectorySnapshot } from '#/fixtures/snapshot';

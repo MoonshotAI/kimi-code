@@ -1,7 +1,7 @@
 {
   "scenarios": [
     {"file": "account/refreshes-an-expired-access-token.spec.ts", "features": ["121", "A29", "T63"]},
-    {"file": "account/signs-in-and-chats-with-the-account-model.spec.ts", "features": ["02", "38", "A02", "A08", "C02", "C12", "K020", "K032", "K046", "K091", "T38"]},
+    {"file": "account/signs-in-and-chats-with-the-account-model.spec.ts", "features": ["02", "38", "A02", "A08", "C02", "C12", "K020", "K032", "K046", "K091", "T38", "01", "C03", "C05"]},
     {"file": "account/signs-out-and-back-in-and-keeps-the-conversation.spec.ts", "features": ["02", "K020", "K091", "K092", "T37", "T38"]},
     {"file": "agents/background-agent-conversations-open-from-the-dock-and-after-restart.spec.ts", "features": ["38", "47", "K032", "K046", "K152", "L18"]},
     {"file": "agents/background-agents-run-side-by-side-and-report-back.spec.ts", "features": ["32", "47", "125", "K104", "L06", "L18", "T57", "T67"]},
@@ -37,7 +37,7 @@
     {"file": "cache/going-back-to-an-earlier-session-keeps-its-prefix.spec.ts", "features": ["55", "56", "123", "A01", "A02", "A31", "T15", "T16", "T65"]},
     {"file": "cache/init-keeps-the-prefix.spec.ts", "features": ["L02", "T27", "T65"]},
     {"file": "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts", "features": ["38", "40", "123", "A02", "A20", "A31", "C12", "K032", "K046", "K121", "T25", "T65"]},
-    {"file": "cache/mcp-reconnect-keeps-the-prefix.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66"]},
+    {"file": "cache/mcp-reconnect-keeps-the-prefix.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66", "G05"]},
     {"file": "cache/mcp-tool-change-keeps-the-tool-list.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66"]},
     {"file": "cache/mcp-tool-change-with-on-demand-loading-keeps-the-prefix.spec.ts", "features": ["123", "124", "A31", "A32", "T65", "T66"]},
     {"file": "cache/page-refresh-keeps-the-prefix.spec.ts", "features": ["08", "31", "123", "K105"]},
@@ -61,7 +61,7 @@
     {"file": "config/invalid-config-sections-are-shown.spec.ts", "features": ["63", "116", "G15", "G20", "K006", "K045", "K125", "T23"]},
     {"file": "config/invalid-config-sections-do-not-block-sessions.spec.ts", "features": ["38", "A02", "C12", "G07", "G20", "K032", "K046"]},
     {"file": "config/permission-rules-from-the-config-file-apply.spec.ts", "features": ["32", "A14", "G20", "K104", "L06", "T57"]},
-    {"file": "config/session-whose-model-was-removed-reopens.spec.ts", "features": ["38", "A02", "C12", "G19", "K032", "K046"]},
+    {"file": "config/session-whose-model-was-removed-reopens.spec.ts", "features": ["38", "A02", "C12", "G19", "K032", "K046", "T08", "K105"]},
     {"file": "config/slow-mcp-server-tools-reach-the-first-request.spec.ts", "features": ["129", "A33", "G16", "T70"]},
     {"file": "config/stop-hook-continuation-reaches-acp-editor.spec.ts", "features": ["A27", "G11"]},
     {"file": "config/stop-hook-continues-each-turn-once.spec.ts", "features": ["128", "G11", "T69"]},
@@ -167,6 +167,11 @@
     {"file": "turn/stopped-reply-stays-after-restart.spec.ts", "features": ["34", "38", "C12", "K032", "K046", "K120", "T55"]},
     {"file": "workspace/exits-without-trusting-folder.spec.ts", "features": ["C01", "G33"]},
     {"file": "workspace/trusts-folder-before-using-instructions.spec.ts", "features": ["72", "C01", "G33", "K054", "K140"]},
-    {"file": "worktrees/deleting-a-worktree-with-uncommitted-work-asks-first-and-cancelling-keeps-it.spec.ts", "features": ["73", "76", "K143", "K145", "L02", "T59", "T60"]}
+    {"file": "worktrees/deleting-a-worktree-with-uncommitted-work-asks-first-and-cancelling-keeps-it.spec.ts", "features": ["73", "76", "K143", "K145", "L02", "T59", "T60"]},
+    {"file": "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts", "features": ["02", "A08", "K020", "K091", "T38"]},
+    {"file": "account/cancelled-sign-in-never-completes-later.spec.ts", "features": ["02", "K062", "K091", "T38"]},
+    {"file": "account/signed-in-session-is-named-after-its-first-turn.spec.ts", "features": ["57", "K112"]},
+    {"file": "sessions/session-an-older-release-wrote-carries-on.spec.ts", "features": ["T16"]},
+    {"file": "config/config-saved-by-windows-notepad-is-read.spec.ts", "features": ["G19"]}
   ]
 }

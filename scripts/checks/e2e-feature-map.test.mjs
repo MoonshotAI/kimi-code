@@ -212,7 +212,22 @@ await test('rejects fields the map does not define and a flag that is not regist
   map.features[3].feature.owner = 'someone';
   assert.deepEqual(problemsOf(map), [
     'X01: flag towers is not a registered experimental flag',
-    'X02: unknown field owner (allowed: id, feature, surfaces, risk, sources, tests, flag, blocked, note)',
+    'X02: unknown field owner (allowed: id, feature, surfaces, risk, sources, tests, flag, blocked, lowerLayer, note)',
+  ]);
+});
+
+await test('accepts lowerLayer only on a feature that names its lower-layer tests, is not blocked and no scenario covers', () => {
+  const map = validMap();
+  map.features.push(feature('T03', { tests: ['apps/kimi-code/test/model.test.ts'], lowerLayer: '外部客户端才调这个路由，由协议层测试守' }));
+  assert.deepEqual(problemsOf(map), []);
+  map.features.push(feature('T04', { lowerLayer: '低层就够' }), feature('T05', { tests: ['apps/kimi-code/test/model.test.ts'], blocked: '要系统辅助技术', lowerLayer: '低层就够' }), feature('T06', { lowerLayer: ' ' }));
+  map.features[0].feature.lowerLayer = '低层就够';
+  assert.deepEqual(problemsOf(map), [
+    'T01: has lowerLayer, but a scenario in tests/e2e/feature-map/scenarios.json covers it; drop lowerLayer',
+    'T04: lowerLayer says the lower layer is enough, so tests must list the lower-layer tests that guard it',
+    'T05: has both blocked and lowerLayer; blocked means E2E cannot build it, lowerLayer means E2E is not the right layer, so keep the one that holds',
+    'T06: lowerLayer must be a non-empty string when present',
+    'T06: lowerLayer says the lower layer is enough, so tests must list the lower-layer tests that guard it',
   ]);
 });
 

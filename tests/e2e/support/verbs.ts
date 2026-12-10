@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import type { TestHome } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, TodoItem } from '@moonshot-ai/testkit/model';
 
+import type { Recording } from './replay';
+
 export const SURFACES = ['tui', 'acp', 'desktop', 'web'] as const;
 
 export type Surface = (typeof SURFACES)[number];
@@ -522,6 +524,8 @@ export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
 export type TerminalCloseAnswer = 'cancel' | 'terminate';
 
+export type SignInEnding = 'signed-in' | 'declined' | 'cancelled';
+
 export type { TodoItem };
 
 export type TodoStatus = TodoItem['status'];
@@ -664,7 +668,7 @@ interface VerbSignatures {
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
-  signIn(): Promise<void>;
+  signIn(ending?: SignInEnding): Promise<void>;
   signOut(): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
@@ -680,10 +684,12 @@ export type Diagnostic = { readonly name: string; readonly body: string } | { re
 
 export class StartupFailure extends Error {
   readonly diagnostics: readonly Diagnostic[];
+  readonly recordings: readonly Recording[];
 
-  constructor(cause: unknown, diagnostics: readonly Diagnostic[], message = cause instanceof Error ? cause.message : String(cause)) {
+  constructor(cause: unknown, diagnostics: readonly Diagnostic[], message = cause instanceof Error ? cause.message : String(cause), recordings: readonly Recording[] = []) {
     super(message, { cause });
     this.diagnostics = diagnostics;
+    this.recordings = recordings;
   }
 }
 
@@ -715,6 +721,8 @@ export interface SurfaceControls {
   processId(): number | undefined;
   networkViolations(): Promise<readonly string[]>;
   diagnostics(): Promise<readonly Diagnostic[]>;
+  mark(label: string): Promise<void>;
+  recordings(): Promise<readonly Recording[]>;
 }
 
 export type DriverActionsOn<S extends Surface> = Omit<ProductOn<S>, SessionVerb>;
@@ -768,4 +776,5 @@ export interface SurfaceLaunch {
   readonly variant?: Variant;
   readonly editorMcpServers?: readonly EditorMcpServer[];
   readonly terminalLagMs?: number;
+  readonly configuredModel?: string;
 }

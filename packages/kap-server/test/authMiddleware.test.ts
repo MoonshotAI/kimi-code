@@ -74,7 +74,7 @@ describe('server-v2 /api/v1 bearer auth', () => {
   it('streams an authorized file by range and revokes its scoped media URL', async () => {
     const path = join(home!, 'sample #1.mp4');
     await writeFile(path, Buffer.from([0, 1, 2, 3, 4, 5, 6, 7]));
-    const target = `/api/v1/fs:content?${new URLSearchParams({ path, environment_id: 'local' }).toString()}`;
+    const target = `/api/v1/fs:content?${new URLSearchParams({ path }).toString()}`;
     const headers = { authorization: `Bearer ${server!.authTokenService.getToken()}` };
     const unauthenticated = await server!.app.inject({ method: 'POST', url: '/api/v1/media-preview-grants', payload: { target } });
     expect(unauthenticated.statusCode).toBe(401);
@@ -95,7 +95,7 @@ describe('server-v2 /api/v1 bearer auth', () => {
     expect(redactMediaPreviewToken(url)).not.toContain(grant.token);
 
     for (const changed of [
-      url.replace('environment_id=local', 'environment_id=other'),
+      `${url}&environment_id=other`,
       url.replace('sample', 'different'),
       `${url}&path=${encodeURIComponent(path)}`,
       `${url}&media_preview_token=${grant.token}`,
@@ -108,6 +108,16 @@ describe('server-v2 /api/v1 bearer auth', () => {
     expect((await server!.app.inject({ method: 'POST', url: '/api/v1/media-preview-grants/revoke', payload: { token: grant.token } })).statusCode).toBe(401);
     expect((await server!.app.inject({ method: 'POST', url: '/api/v1/media-preview-grants/revoke', headers, payload: { token: grant.token } })).statusCode).toBe(200);
     expect((await server!.app.inject({ method: 'GET', url })).statusCode).toBe(401);
+  });
+
+  it.each(['local', 'other'])('rejects retired environment selector %s when granting host media access', async (environmentId) => {
+    const path = join(home!, 'environment-selector.mp4');
+    await writeFile(path, Buffer.from([0, 1, 2, 3]));
+    const target = `/api/v1/fs:content?${new URLSearchParams({ path, environment_id: environmentId }).toString()}`;
+    const headers = { authorization: `Bearer ${server!.authTokenService.getToken()}` };
+    const result = await server!.app.inject({ method: 'POST', url: '/api/v1/media-preview-grants', headers, payload: { target } });
+    expect(result.statusCode).toBe(400);
+    expect(result.json().code).toBe(40001);
   });
 
   it.each(['host', 'session'])('creates a %s media grant without reading the file beyond its MIME sample', async (source) => {

@@ -8,9 +8,9 @@ const DEPLOY = { question: 'Should we deploy today?', header: 'Deploy', options:
 function lastTwoMainRequestsShareTheirPrefix(entries: readonly PromptCacheEntry[]): void {
   const main = entries.filter((entry) => entry.role === 'main' && !entry.rejected);
   const [before, after] = main.slice(-2);
-  expect(after?.baseline).toBe(before?.request);
-  expect(after?.break).toBeUndefined();
-  expect(after?.reusedTokens).toBeGreaterThanOrEqual(before?.totalTokens ?? Number.POSITIVE_INFINITY);
+  expect(after?.baseline, '重建工具历史后，接续重建前最后一次主通道请求').toBe(before?.request);
+  expect(after?.break, '重建工具历史后，没有打断提示词缓存').toBeUndefined();
+  expect(after?.reusedTokens, '重建工具历史后，完整复用重建前的缓存前缀').toBeGreaterThanOrEqual(before?.totalTokens ?? Number.POSITIVE_INFINITY);
 }
 
 scenario(
@@ -52,9 +52,9 @@ scenario(
     await product.expectReply('Still here after the restart.');
 
     const tools = model.requests('main').at(-1)?.texts('tool').join('\n') ?? '';
-    expect(tools).toContain('Wrote 8 bytes to out.txt');
-    expect(tools).toContain('Replaced 1 occurrence in notes.txt');
-    expect(tools).toContain('Hello from the helper.');
+    expect(tools, '重启后，模型仍收到 out.txt 写入成功的结果').toContain('Wrote 8 bytes to out.txt');
+    expect(tools, '重启后，模型仍收到 notes.txt 修改成功的结果').toContain('Replaced 1 occurrence in notes.txt');
+    expect(tools, '重启后，模型仍收到子 agent 的回答').toContain('Hello from the helper.');
     lastTwoMainRequestsShareTheirPrefix(model.promptCache());
   },
 );
@@ -81,7 +81,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still here after the reload.');
 
-    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('Wrote 8 bytes to out.txt');
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n'), '重新加载后，模型仍收到 out.txt 写入成功的结果').toContain('Wrote 8 bytes to out.txt');
     lastTwoMainRequestsShareTheirPrefix(model.promptCache());
   },
 );
@@ -103,7 +103,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still here after the restart.');
 
-    expect(model.requests('main').at(-1)?.texts('user')).toContain('Create never.txt.');
+    expect(model.requests('main').at(-1)?.texts('user'), '审批时停止再重启，模型仍收到原来的建文件请求').toContain('Create never.txt.');
     lastTwoMainRequestsShareTheirPrefix(model.promptCache());
   },
 );
@@ -127,7 +127,7 @@ scenario(
     await product.waitIdle();
     await product.expectReply('Still here after the restart.');
 
-    expect(model.requests('main').at(-1)?.texts('tool').join('\n')).toContain('was denied by permission rule');
+    expect(model.requests('main').at(-1)?.texts('tool').join('\n'), '重启后，模型仍收到并行命令被权限规则拒绝的结果').toContain('was denied by permission rule');
     lastTwoMainRequestsShareTheirPrefix(model.promptCache());
   },
 );

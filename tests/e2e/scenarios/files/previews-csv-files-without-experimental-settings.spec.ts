@@ -18,8 +18,8 @@ scenario(
     await product.waitIdle();
     await product.expectTool({ name: 'Read', target: 'records.csv', status: 'done' });
     await product.expectReply('Open');
-    expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('Read the records and show links to both CSV files.');
-    expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('First line, with comma');
+    expect(model.requests('main')[0]?.texts('user').join('\n'), '读取 CSV 并显示两个文件链接的请求到达模型').toContain('Read the records and show links to both CSV files.');
+    expect(model.requests('main')[1]?.texts('tool').join('\n'), '模型读到 CSV 中带逗号的单元格内容').toContain('First line, with comma');
 
     await product.openFile('records.csv');
     await product.expectFilePreview({ path: 'records.csv', cells: ['Example', 'First line, with comma\nSecond "line"'], tabs: ['records.csv'] });
@@ -28,7 +28,7 @@ scenario(
     await product.openFile('records.csv');
     await product.expectFilePreview({ path: 'records.csv', cells: ['First line, with comma\nSecond "line"'], tabs: ['records.csv', 'totals.csv'] });
 
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main'), '打开和切换 CSV 预览没有额外请求模型').toHaveLength(2);
     await workspace.expectFile('records.csv', RECORDS);
     await workspace.expectFile('totals.csv', TOTALS);
   },

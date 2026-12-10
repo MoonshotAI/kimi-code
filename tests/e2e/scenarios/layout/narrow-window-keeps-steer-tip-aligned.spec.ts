@@ -34,8 +34,8 @@ scenario(
 
     await workspace.write('fg-gate.txt', '');
     const answered = await model.hold('answered').reached();
-    expect(answered.userTextsSinceReply.at(-1)).toBe(steered);
-    expect(answered.texts('tool').join('\n')).toMatch(/(^|\n)built(\n|$)/);
+    expect(answered.userTextsSinceReply.at(-1), '窄窗口里用户插话原样交给模型').toBe(steered);
+    expect(answered.texts('tool').join('\n'), '插话后的请求仍带着构建命令的输出').toMatch(/(^|\n)built(\n|$)/);
     model.hold('answered').release();
     await product.waitIdle();
     await product.expectReply('Built with the release profile.');

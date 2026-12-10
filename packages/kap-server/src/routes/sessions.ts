@@ -109,7 +109,7 @@ import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middlewar
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -196,8 +196,6 @@ export function registerSessionsRoutes(
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
         [ErrorCode.WORKTREE_UNSUPPORTED]: {},
         ...agentConfigErrors,
       },
@@ -305,10 +303,8 @@ export function registerSessionsRoutes(
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: planned?.workspaceId ?? workspaceId,
           workDir,
-          environmentId: planned === undefined ? body.environment_id : LOCAL_ENVIRONMENT_ID,
-          environmentCwd: body.environment_cwd,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
-          ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
           clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
@@ -1340,8 +1336,6 @@ export function toWireSession(
     workspace_id: fields.workspaceId,
     workspace_root: fields.workspaceRoot,
     cwd,
-    environment_id: fields.environmentId ?? LOCAL_ENVIRONMENT_ID,
-    environment_cwd: fields.environmentCwd,
     title: fields.title ?? '',
     created_at: new Date(fields.createdAt).toISOString(),
     updated_at: new Date(fields.updatedAt).toISOString(),
