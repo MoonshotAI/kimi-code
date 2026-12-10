@@ -336,7 +336,7 @@ jobs:
     name: ACP (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 15 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 20 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
