@@ -87,8 +87,30 @@ export const defaultCompactionRetention: CompactionRetentionStrategy = {
   retain: retainHeadTail,
 };
 
+const legacyUnversionedRetention: CompactionRetentionStrategy = {
+  id: 'legacy-unversioned',
+  retain(input) {
+    const selection = selectLegacyTruncatedUserMessages(
+      collectCompactableUserMessages(input.history.slice(0, input.compactedCount)),
+      COMPACT_USER_MESSAGE_MAX_TOKENS,
+      COMPACT_USER_MESSAGE_HEAD_TOKENS,
+      input.estimate.message,
+    );
+    const elision = selection.elided ? createCompactionElisionMessage(selection.omittedTokens) : undefined;
+    return {
+      beforeSummary: elision === undefined
+        ? [...selection.head, ...selection.tail]
+        : [...selection.head, elision, ...selection.tail],
+      afterSummary: input.history.slice(input.compactedCount),
+      keptUserMessageCount: selection.head.length + selection.tail.length,
+      keptHeadUserMessageCount: selection.elided ? selection.head.length : undefined,
+    };
+  },
+};
+
 export function resolveCompactionRetentionStrategy(id?: string): CompactionRetentionStrategy {
-  if (id === undefined || id === HEAD_TAIL_RETENTION_STRATEGY_ID) return defaultCompactionRetention;
+  if (id === HEAD_TAIL_RETENTION_STRATEGY_ID) return defaultCompactionRetention;
+  if (id === undefined) return legacyUnversionedRetention;
   throw new Error2(ErrorCodes.STORAGE_DECODE_FAILED, `Unknown compaction retention strategy: ${id}`, {
     details: { retentionStrategy: id },
   });
@@ -118,7 +140,7 @@ function retainHeadTail(input: CompactionRetentionInput): CompactionRetentionRes
     };
   }
 
-  const unsummarized = takePinnedLeadingMessages(
+  const unsummarized = takeUnsummarizedLeadingMessages(
     collectCompactableUserMessages(prefix.slice(0, droppedCount)),
     available,
     input.estimate.message,
@@ -214,6 +236,20 @@ function takeLeadingMessages<T extends ContextMessage>(
     omittedTokens: sumTokens(messages.slice(index), estimateMessage),
     omittedCount: messages.length - index,
   };
+}
+
+function takeUnsummarizedLeadingMessages(
+  users: readonly ContextMessage[],
+  available: number,
+  estimateMessage: (message: ContextMessage) => number,
+): MessageSpan {
+  const first = users[0];
+  if (first === undefined) return { messages: [], usedTokens: 0, omittedTokens: 0, omittedCount: 0 };
+  const firstTokens = estimateMessage(first);
+  const budget = firstTokens <= COMPACT_USER_MESSAGE_HEAD_TOKENS
+    ? Math.max(available, firstTokens)
+    : available;
+  return takeLeadingMessages(users, budget, estimateMessage);
 }
 
 function takePinnedLeadingMessages(
@@ -426,13 +462,18 @@ export function truncatePendingUserMessage(
   estimate: TokenEstimate = defaultTokenEstimate,
 ): ContextMessage | undefined {
   if (maxTokens < MIN_TRUNCATED_INPUT_BUDGET_TOKENS) return undefined;
-  const fullText = extractText(message.content);
+  const isPreservedPart = (part: ContentPart): boolean => isUserPromptSubmitHookPart(part) || isSkillActivationPart(part);
+  const fullText = extractText(message.content.filter((part) => !isPreservedPart(part)));
   const fixedParts: ContentPart[] = [
-    ...message.content.filter((part) => isUserPromptSubmitHookPart(part) || isSkillActivationPart(part)),
+    ...message.content.filter(isPreservedPart),
     ...message.content
       .filter((part) => isMediaPart(part))
       .map((part): ContentPart => ({ type: 'text', text: mediaPlaceholderText(mediaKindOfPart(part), 'budget') })),
   ];
+  if (fullText.length === 0) {
+    const fixedOnly: ContextMessage = { ...message, content: fixedParts };
+    return estimate.message(fixedOnly) <= maxTokens ? fixedOnly : undefined;
+  }
   const marker = buildTruncatedInputNotice(0, fullText.length);
   const envelope = fixedParts.length === 0 ? USER_TOOL_MESSAGE_ENVELOPE_TOKENS : 0;
   const overhead = estimate.messages([{ ...message, content: [...fixedParts, { type: 'text', text: marker }] }]) +
@@ -461,6 +502,74 @@ function buildTruncatedInputNotice(omittedTokens: number, omittedChars: number):
   return wrapSystemReminder(
     `User input trimmed to fit context after compaction: ~${String(omittedTokens)} tokens (${String(omittedChars)} chars) omitted from the middle; media replaced by placeholders. Treat this as an excerpt, not the complete input; full input is in the session transcript.`,
   );
+}
+
+function replaceMessageText(message: ContextMessage, text: string): ContextMessage {
+  return {
+    ...message,
+    content: [
+      ...message.content.filter((part) => isUserPromptSubmitHookPart(part) || isSkillActivationPart(part)),
+      { type: 'text', text },
+    ],
+  };
+}
+
+function selectLegacyTruncatedUserMessages(
+  messages: readonly ContextMessage[],
+  maxTokens: number,
+  headTokens: number,
+  estimateMessage: (message: ContextMessage) => number,
+): CompactionUserSelection<ContextMessage> {
+  const totalTokens = sumTokens(messages, estimateMessage);
+  if (totalTokens <= maxTokens) {
+    return { head: [], tail: [...messages], elided: false, omittedTokens: 0 };
+  }
+
+  const headBudget = Math.min(Math.max(headTokens, 0), maxTokens);
+  const tailBudget = maxTokens - headBudget;
+  const tail: ContextMessage[] = [];
+  let tailRemaining = tailBudget;
+  let headEndExclusive = messages.length;
+  let tailBoundaryDroppedPrefix: ContextMessage | null = null;
+  for (let i = messages.length - 1; i >= 0 && tailRemaining > 0; i--) {
+    const message = messages[i]!;
+    const tokens = estimateMessage(message);
+    if (tokens <= tailRemaining) {
+      tail.push(message);
+      tailRemaining -= tokens;
+      headEndExclusive = i;
+      continue;
+    }
+    const fullText = extractText(message.content);
+    const keptSuffix = truncateTextToTokens(fullText, tailRemaining, true);
+    tail.push(replaceMessageText(message, keptSuffix));
+    headEndExclusive = i;
+    const droppedPrefix = fullText.slice(0, fullText.length - keptSuffix.length);
+    if (droppedPrefix.length > 0) {
+      tailBoundaryDroppedPrefix = replaceMessageText(message, droppedPrefix);
+    }
+    break;
+  }
+  tail.reverse();
+
+  const headCandidates = messages.slice(0, headEndExclusive);
+  if (tailBoundaryDroppedPrefix !== null) headCandidates.push(tailBoundaryDroppedPrefix);
+  const head: ContextMessage[] = [];
+  let headRemaining = headBudget;
+  for (const message of headCandidates) {
+    if (headRemaining <= 0) break;
+    const tokens = estimateMessage(message);
+    if (tokens <= headRemaining) {
+      head.push(message);
+      headRemaining -= tokens;
+      continue;
+    }
+    head.push(replaceMessageText(message, truncateTextToTokens(extractText(message.content), headRemaining)));
+    break;
+  }
+
+  const keptTokens = sumTokens(head, estimateMessage) + sumTokens(tail, estimateMessage);
+  return { head, tail, elided: true, omittedTokens: Math.max(0, totalTokens - keptTokens) };
 }
 
 function extractText(content: readonly ContentPart[]): string {

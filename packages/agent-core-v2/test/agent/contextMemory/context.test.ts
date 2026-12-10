@@ -1,4 +1,5 @@
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,7 @@ import {
   type TokenEstimate,
 } from '#/agent/contextMemory/compactionHandoff';
 import { ErrorCodes, isError2 } from '#/errors';
+import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import {
   applyContextCompactionRecord,
   readContextCompactionShapeInput,
@@ -1134,6 +1136,7 @@ describe('Agent context', () => {
         tokensBefore: 60_000,
         postCompactionBudget: budget,
         protectedTailStart: history.length,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       expect(shape.messages[0]).toBe(first);
@@ -1154,6 +1157,7 @@ describe('Agent context', () => {
         compactedCount: 4,
         tokensBefore: 40_000,
         postCompactionBudget: 5_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       expect(shape.messages.map(textOf).join('\n')).not.toContain('huge-first-marker');
@@ -1173,6 +1177,7 @@ describe('Agent context', () => {
         droppedCount: 2,
         tokensBefore: 30_000,
         postCompactionBudget: 3_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       expect(shape.messages[0]).toBe(unsummarizedFirst);
@@ -1199,6 +1204,7 @@ describe('Agent context', () => {
         compactedCount: 2,
         tokensBefore: 50_000,
         postCompactionBudget: 3_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       expect(shape.messages[0]).toBe(first);
@@ -1218,6 +1224,7 @@ describe('Agent context', () => {
         compactedCount: 2,
         tokensBefore: 50_000,
         postCompactionBudget: 2_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       expect(shape.messages[0]).toBe(first);
@@ -1242,6 +1249,7 @@ describe('Agent context', () => {
         compactedCount: 2,
         tokensBefore: 80_000,
         postCompactionBudget: 3_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
       const trimmed = shape.messages.at(-1)!;
@@ -1317,6 +1325,88 @@ describe('Agent context', () => {
       expect(seen?.droppedCount).toBe(1);
       expect(seen?.maxTokens).toBe(1_234);
       expect(shape.messages.map((message) => message.origin?.kind)).toEqual(['compaction_summary', 'injection']);
+    });
+
+    it('replays unversioned pre-strategy records with the original truncated fragments so later cut points stay aligned', () => {
+      const first = userMessage(`FIRST ${'a'.repeat(4_000)}`, { kind: 'user' });
+      const middle = userMessage('b'.repeat(88_000), { kind: 'user' });
+      const last = userMessage(`LAST ${'c'.repeat(4_000)}`, { kind: 'user' });
+      const history = [first, middle, last];
+      const unversionedRecord = {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: 'sum',
+        compactedCount: 3,
+        tokensBefore: 40_000,
+        tokensAfter: 20_000,
+        keptUserMessageCount: 4,
+        keptHeadUserMessageCount: 2,
+      };
+
+      const replayed = applyContextCompactionRecord(history, unversionedRecord);
+      const texts = replayed.map(textOf);
+      expect(replayed).toHaveLength(7);
+      expect(texts[0]).toBe(textOf(first));
+      expect(/^b+$/.test(texts[1]!)).toBe(true);
+      expect(textOf(middle).startsWith(texts[1]!)).toBe(true);
+      expect(replayed[2]?.origin).toEqual({ kind: 'injection', variant: COMPACTION_ELISION_VARIANT });
+      expect(/^b+$/.test(texts[3]!)).toBe(true);
+      expect(textOf(middle).endsWith(texts[3]!)).toBe(true);
+      expect(texts[4]).toBe(textOf(last));
+      expect(replayed[5]?.origin?.kind).toBe('compaction_summary');
+
+      const laterUser = userMessage('follow-up after upgrade', { kind: 'user' });
+      const laterAnchor = anchor(25_000);
+      const afterSecond = applyContextCompactionRecord([...replayed, laterUser, laterAnchor], {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: 'second sum',
+        compactedCount: replayed.length + 2,
+        keptUserMessageCount: 2,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+      });
+      expect(afterSecond.map(textOf)).toContain('follow-up after upgrade');
+      expect(afterSecond.some((message) => message.role === 'assistant')).toBe(false);
+    });
+
+    it('retains unsummarized user messages above the 2k head cap when they fit the available budget', () => {
+      const originalTask = userMessage(`original-task ${'t'.repeat(8_000)}`, { kind: 'user' });
+      expect(estimateMessageTokens(originalTask)).toBeGreaterThan(COMPACT_USER_MESSAGE_HEAD_TOKENS);
+      const later = userMessage('later summarized question', { kind: 'user' });
+      const shape = buildContextCompactionShape([originalTask, anchor(10_000), later, anchor(20_000)], {
+        summary,
+        compactedCount: 4,
+        droppedCount: 2,
+        tokensBefore: 20_000,
+        postCompactionBudget: 20_000,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+      });
+
+      expect(shape.messages[0]).toBe(originalTask);
+      expect(shape.messages.some((message) => message.origin?.kind === 'injection' && message.origin.variant === COMPACTION_ELISION_VARIANT)).toBe(false);
+    });
+
+    it('spends the pending-input excerpt budget on user text instead of repeating preserved hook and skill parts', () => {
+      const skill = skillActivationPart(`SKILL-BLOCK ${'s'.repeat(2_000)}`, 'act-1');
+      const hook = userPromptSubmitHookPart('<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>');
+      const pending: ContextMessage = {
+        role: 'user',
+        origin: { kind: 'user' },
+        content: [skill, hook, { type: 'text', text: `ACTUAL-QUESTION ${'q'.repeat(8_000)} QUESTION-END` }],
+      };
+
+      const truncated = truncatePendingUserMessage(pending, 1_200);
+      expect(truncated).toBeDefined();
+      expect(estimateMessageTokens(truncated!)).toBeLessThanOrEqual(1_200);
+      expect(truncated!.content[0]).toBe(skill);
+      expect(truncated!.content[1]).toBe(hook);
+      expect(truncated!.content).toHaveLength(3);
+      const excerptPart = truncated!.content[2]!;
+      const excerpt = excerptPart.type === 'text' ? excerptPart.text : '';
+      expect(excerpt).toContain('ACTUAL-QUESTION');
+      expect(excerpt).toContain('QUESTION-END');
+      expect(excerpt).not.toContain('SKILL-BLOCK');
+      expect(excerpt).not.toContain('hook note');
     });
 
     it('rejects unknown persisted retention strategies instead of silently diverging on replay', () => {

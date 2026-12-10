@@ -511,7 +511,7 @@ describe('context-projector', () => {
           message: { role: 'user' as const, content: [{ type: 'text' as const, text: last }], toolCalls: [], origin: { kind: 'user' as const } } }, raw: {} },
       { lineNo: 4, data: { type: 'context.apply_compaction' as const,
           summary: 'sum', compactedCount: 3, tokensBefore: 24_000, tokensAfter: 20_000,
-          keptUserMessageCount: 2, keptHeadUserMessageCount: 1 }, raw: {} },
+          keptUserMessageCount: 2, keptHeadUserMessageCount: 1, retentionStrategy: 'head-tail-v1' }, raw: {} },
     ];
 
     const proj = projectContext(entries as any);
