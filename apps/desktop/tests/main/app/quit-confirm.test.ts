@@ -70,6 +70,7 @@ vi.mock('../../../src/main/window/main-window', () => ({
 
 import {
   busySessionsUrl,
+  confirmRestart,
   confirmUpdateRestart,
   hasBusySession,
   parseRemoteControlEnabled,
@@ -805,5 +806,41 @@ describe('confirmUpdateRestart', () => {
       expect(await pending).toEqual({ proceed: true, continueSessionIds: ['s1'] });
       expect(mocks.showMessageBox).toHaveBeenCalledOnce();
     });
+  });
+});
+
+describe('confirmRestart', () => {
+  const running = (id: string, title: string): unknown => ({ id, title, activity: 'turn' });
+
+  it('uses restart copy and offers to continue running sessions', async () => {
+    setQuitConfirmLocale('zh');
+    stubQuitFetch([running('s1', '修复登录问题')]);
+    mocks.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: true });
+
+    expect(await confirmRestart(fakeWindow(true))).toEqual({ proceed: true, continueSessionIds: ['s1'] });
+
+    const options = mocks.showMessageBox.mock.calls[0]![1] as Record<string, unknown>;
+    expect(options).toMatchObject({
+      message: '重启 Kimi Code？',
+      detail: '以下会话正在进行，重启会中断它们：\n• 修复登录问题',
+      buttons: ['取消', '重启'],
+      checkboxLabel: '重启后继续这些会话',
+      checkboxChecked: true,
+    });
+  });
+
+  it('sends purpose restart to the in-app confirmation dialog and returns selected sessions', async () => {
+    mocks.isRendererReady.mockReturnValue(true);
+    stubQuitFetch([running('s1', 'Fix login bug')]);
+    const pending = confirmRestart(fakeWindow(true));
+    await vi.waitFor(() =>
+      expect(mocks.sendToRenderer).toHaveBeenCalledWith(IPC.quitConfirm, expect.any(Number), ['busy'], {
+        purpose: 'restart',
+        sessionTitles: ['Fix login bug'],
+      }),
+    );
+    const requestId = mocks.sendToRenderer.mock.calls[0]![1] as number;
+    resolveQuitConfirmResponse('quit', requestId, true);
+    expect(await pending).toEqual({ proceed: true, continueSessionIds: ['s1'] });
   });
 });

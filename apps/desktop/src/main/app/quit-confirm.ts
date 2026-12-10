@@ -9,6 +9,7 @@ import { log } from '../diagnostics/log';
 import { trackDesktopEvent } from '../diagnostics/track';
 import type { RestartDecision } from '../release/updater';
 import {
+  isRestartConfirmPurpose,
   updateRestartMessage,
   type QuitBlockReason,
   type QuitConfirmDetails,
@@ -45,6 +46,8 @@ interface QuitConfirmStrings {
   updateDetailRemoteControl: string;
   updateContinueSessions: string;
   updateConfirm: string;
+  restartTitle: string;
+  restartConfirm: string;
 }
 
 const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
@@ -62,6 +65,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     updateDetailRemoteControl: '远程控制正在运行，重启会中断远程控制',
     updateContinueSessions: '重启后继续这些会话',
     updateConfirm: '重启并更新',
+    restartTitle: '重启 Kimi Code？',
+    restartConfirm: '重启',
   },
   en: {
     title: 'Quit Kimi Code?',
@@ -78,6 +83,8 @@ const QUIT_CONFIRM_STRINGS: Record<TrayLocale, QuitConfirmStrings> = {
     updateDetailRemoteControl: 'Remote Control is running and will be interrupted by the restart',
     updateContinueSessions: 'Continue these sessions after restart',
     updateConfirm: 'Restart & Update',
+    restartTitle: 'Restart Kimi Code?',
+    restartConfirm: 'Restart',
   },
 };
 
@@ -164,7 +171,7 @@ async function queryBusySessions(
 ): Promise<{ busy: boolean; sessions: BusySession[] }> {
   const [payload, sessions] = await Promise.all([
     requestJson(busySessionsUrl(origin), token),
-    purpose === 'update' ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
+    isRestartConfirmPurpose(purpose) ? listSessionsToShow(origin, token) : Promise.resolve<BusySession[]>([]),
   ]);
   return { busy: hasBusySession(payload) || sessions.length > 0, sessions };
 }
@@ -204,7 +211,7 @@ async function queryQuitPrompt(
 }
 
 function offersSessionContinue(prompt: QuitConfirmPrompt): boolean {
-  return prompt.purpose === 'update' && prompt.runningSessionIds.length > 0;
+  return isRestartConfirmPurpose(prompt.purpose) && prompt.runningSessionIds.length > 0;
 }
 
 function sessionsToContinue(prompt: QuitConfirmPrompt, checked: boolean): readonly string[] {
@@ -305,13 +312,25 @@ function updateRestartDetail(locale: TrayLocale, prompt: QuitConfirmPrompt): str
 
 function quitConfirmDialogOptions(locale: TrayLocale, prompt: QuitConfirmPrompt): MessageBoxOptions {
   const strings = quitConfirmStrings(locale);
-  const update = prompt.purpose === 'update';
+  const restart = isRestartConfirmPurpose(prompt.purpose);
   const checkboxLabel = offersSessionContinue(prompt) ? strings.updateContinueSessions : undefined;
+  const message =
+    prompt.purpose === 'update'
+      ? strings.updateTitle
+      : prompt.purpose === 'restart'
+        ? strings.restartTitle
+        : strings.title;
+  const confirmButton =
+    prompt.purpose === 'update'
+      ? strings.updateConfirm
+      : prompt.purpose === 'restart'
+        ? strings.restartConfirm
+        : strings.quit;
   return {
     type: 'warning',
-    message: update ? strings.updateTitle : strings.title,
-    detail: update ? updateRestartDetail(locale, prompt) : quitConfirmDetail(locale, prompt.reasons),
-    buttons: [strings.cancel, update ? strings.updateConfirm : strings.quit],
+    message,
+    detail: restart ? updateRestartDetail(locale, prompt) : quitConfirmDetail(locale, prompt.reasons),
+    buttons: [strings.cancel, confirmButton],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -369,8 +388,23 @@ export async function shouldBlockQuit(
   return answer !== null && !answer.quit;
 }
 
-export async function confirmUpdateRestart(win: BaseWindow | null): Promise<RestartDecision> {
-  const answer = await runQuitConfirmation(win, 'update', true);
+async function confirmRestartFor(
+  win: BaseWindow | null,
+  purpose: 'update' | 'restart',
+  interceptWindowClose: boolean,
+): Promise<RestartDecision> {
+  const answer = await runQuitConfirmation(win, purpose, interceptWindowClose);
   if (answer === null) return { proceed: true, continueSessionIds: [] };
   return { proceed: answer.quit, continueSessionIds: answer.quit ? answer.continueSessionIds : [] };
+}
+
+export async function confirmUpdateRestart(win: BaseWindow | null): Promise<RestartDecision> {
+  return confirmRestartFor(win, 'update', true);
+}
+
+export async function confirmRestart(
+  win: BaseWindow | null,
+  options: { interceptWindowClose?: boolean } = {},
+): Promise<RestartDecision> {
+  return confirmRestartFor(win, 'restart', options.interceptWindowClose ?? false);
 }

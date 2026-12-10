@@ -36,4 +36,6 @@ export default {
   updateRestartMessageRemoteControl: '远程控制正在运行，重启会中断远程控制',
   updateRestartContinueSessions: '重启后继续这些会话',
   updateRestartConfirm: '重启并更新',
+  restartConfirmTitle: '重启 Kimi Code？',
+  restartConfirmConfirm: '重启',
 } as const;
