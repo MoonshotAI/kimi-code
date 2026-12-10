@@ -192,6 +192,7 @@ describe('runtime-environment persistence and process env management', () => {
       AGENTRUNS_OAUTH_CLIENT_ID: 'example-desktop',
     });
     writeRuntimeEnvironment(input, appMocks.userDataDir);
+    captureOriginalRuntimeEnvironment();
     applyRuntimeEnvironmentOverrides(appMocks.userDataDir, fakeHome);
     expect(process.env['AGENTRUNS_OAUTH_HOST']).toBe('https://sso.example.com');
     expect(process.env['AGENTRUNS_OAUTH_CLIENT_ID']).toBe('example-desktop');
