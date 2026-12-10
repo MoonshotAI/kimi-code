@@ -136,6 +136,24 @@ test('names the step that raised the error of the attempt, not an earlier step w
   expect(record.failure?.step).toBe(3);
 });
 
+test('records the pending step when the attempt fails before Playwright reports its duration', () => {
+  const message = 'Browser tool page.element.click → PAGE_NOT_READY';
+  const record = buildRecord(input({
+    attempt: { ...input().attempt, status: 'failed' },
+    errors: [{ message }],
+    steps: [
+      step('检查浏览器对话框', 'test.step', 150, -1),
+      step('After Hooks', 'hook', 200, 200, {
+        steps: [step('收尾检查', 'test.step', 215, 20, { params: { action: 'closing' } })],
+      }),
+    ],
+  }));
+  expect(record.steps[0]).toMatchObject({ startMs: 150, endMs: 215, status: 'failed', interrupted: true });
+  expect(record.failure).toMatchObject({ step: 1, message });
+  expect(recordProblems(record)).toEqual([]);
+  expect(renderMarkdown(record)).toContain('| 检查浏览器对话框 | 中断 | 0.1 秒 | — |');
+});
+
 test('names the closing checks as the failed step when only they fail', () => {
   const problems = ['The workspace differs from what the scenario declared:\n- added stray.txt'];
   const steps = [...input().steps];

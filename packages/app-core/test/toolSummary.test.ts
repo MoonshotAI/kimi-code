@@ -17,6 +17,12 @@ describe('toolSummary web fetch', () => {
   });
 });
 
+describe('toolSummary ReadMediaFile', () => {
+  it('shows the media path instead of raw JSON', () => {
+    expect(toolSummary(en, 'ReadMediaFile', '{"path":"/work/chart.png"}')).toBe('/work/chart.png');
+  });
+});
+
 describe('toolSummary cron tools', () => {
   it('summarizes CronCreate as only the human schedule, without the prompt or cron syntax', () => {
     const arg = '{"cron":"44 15 19 9 *","prompt":"check the deploy"}';

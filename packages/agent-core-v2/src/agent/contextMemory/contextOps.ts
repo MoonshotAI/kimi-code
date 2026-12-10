@@ -40,6 +40,9 @@ export function readContextCompactionShapeInput(
     keptHeadUserMessageCount: readOptionalNumber(fields, 'keptHeadUserMessageCount'),
     droppedCount: readOptionalNumber(fields, 'droppedCount'),
     legacyTail: readOptionalBoolean(fields, 'legacyTail') ?? keptUserMessageCount === undefined,
+    postCompactionBudget: readOptionalNumber(fields, 'postCompactionBudget'),
+    protectedTailStart: readOptionalNumber(fields, 'protectedTailStart'),
+    retentionStrategy: readOptionalString(fields, 'retentionStrategy'),
   };
 }
 

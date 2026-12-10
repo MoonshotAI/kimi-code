@@ -30,6 +30,7 @@ import {
   useShortcutOverrides,
 } from '../../composables/useShortcuts';
 import { track } from '../../lib/track';
+import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 
 const { t } = useI18n();
@@ -70,6 +71,7 @@ const filteredActions = computed(() => {
   const q = query.value.trim().toLowerCase();
   return SHORTCUT_ACTIONS.filter((action) =>
     (action.id !== 'captureScreenshot' || screenshotSupported) &&
+    (action.id !== 'toggleDebugContext' || isDebugModeEnabled()) &&
     (!isHistoryNavigationAction(action.id) || desktopBridge) &&
     matchesQuery(action, q));
 });

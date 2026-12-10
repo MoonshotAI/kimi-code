@@ -69,7 +69,7 @@ describe('importSessionsBatch', () => {
   async function readDiskMeta(sessionId: string): Promise<SessionMeta> {
     const summary = await accessor.get(ISessionIndex).get(sessionId);
     return JSON.parse(
-      await readFile(join(homeDir, 'sessions', summary!.workspaceId, sessionId, 'state.json'), 'utf8'),
+      await readFile(join(homeDir, 'sessions', summary!.projectId, sessionId, 'state.json'), 'utf8'),
     ) as SessionMeta;
   }
 
@@ -102,7 +102,7 @@ describe('importSessionsBatch', () => {
     expect(after.updatedAt).toBe(before.updatedAt);
 
     const summary = await accessor.get(ISessionIndex).get('cli-cold');
-    const project = await accessor.get(IProjectService).get(summary!.workspaceId);
+    const project = await accessor.get(IProjectService).get(summary!.projectId);
     expect(project?.visibility).toEqual(['cli', 'desktop']);
     expect(summary?.visibility).toEqual(['cli', 'desktop']);
     expect((await accessor.get(ISessionIndex).listByDirectory(importableQuery)).total).toBe(0);
