@@ -1,4 +1,4 @@
-import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, ContextCue, TaskNotification, ToolCall, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
 import { BROWSER_TOOL_NAME, isNotifyUserTool, normalizeToolName } from '@moonshot-ai/app-core/lib';
 import { stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -91,7 +91,8 @@ export function turnHasOutput(turn: ChatTurn): boolean {
       (b.kind === 'thinking' && b.thinking.trim().length > 0) ||
       (b.kind === 'text' && b.text.trim().length > 0) ||
       b.kind === 'tool' ||
-      b.kind === 'notification',
+      b.kind === 'notification' ||
+      b.kind === 'context',
   );
 }
 
@@ -127,7 +128,12 @@ export type AssistantRenderBlock =
   | ({ kind: 'text'; text: string; final?: boolean; sourceIndex: number } & RequestDebugs)
   | ({ kind: 'tool'; tool: ToolStackItem['tool']; sourceIndex: number } & RequestDebugs)
   | { kind: 'activity-run'; items: ActivityItem[] }
-  | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number };
+  | { kind: 'notification'; items: TaskNotification[]; sourceIndex: number }
+  | { kind: 'context'; cue: ContextCue; sourceIndex: number };
+
+export function toolNoteCue(tool: ToolCall): ContextCue | undefined {
+  return tool.note === undefined ? undefined : { id: `${tool.id}:note`, kind: 'note', name: tool.name, text: tool.note };
+}
 
 export function rendersToolCard(block: Extract<TurnBlock, { kind: 'tool' }>): boolean {
   if (block.tool.name === BROWSER_TOOL_NAME) return true;
@@ -211,6 +217,8 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       });
     } else if (block.kind === 'tool') {
       rendered.push({ kind: 'tool', tool: block.tool, sourceIndex, debug: block.debug });
+    } else if (block.kind === 'context') {
+      rendered.push({ kind: 'context', cue: block.cue, sourceIndex });
     }
   });
 
@@ -375,6 +383,7 @@ export function renderBlockKey(block: AssistantRenderBlock, index: number): stri
     return `activity-run-${block.items[0]?.sourceIndex ?? index}`;
   }
   if (block.kind === 'tool') return toolStackKey({ tool: block.tool, sourceIndex: block.sourceIndex });
+  if (block.kind === 'context') return block.cue.id;
   return `${block.kind}-${block.sourceIndex}`;
 }
 

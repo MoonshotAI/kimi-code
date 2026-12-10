@@ -8,7 +8,7 @@ import { useHistoryState } from './historyState';
 import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
-import ToolNoteRow from './ToolNoteRow.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
@@ -18,7 +18,7 @@ import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { toolStackKey, type ActivityItem } from '../chatTurnRendering';
+import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
@@ -238,12 +238,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
               @open-media="emit('openMedia', $event)"
               @detach="emit('detach', $event)"
             />
-            <ToolNoteRow
-              v-if="showDebugContext && item.tool.note"
-              :tool-id="item.tool.id"
-              :tool-name="item.tool.name"
-              :note="item.tool.note"
-            />
+            <ContextCueRow v-if="showDebugContext && item.tool.note" :cue="toolNoteCue(item.tool)!" />
           </template>
           <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>

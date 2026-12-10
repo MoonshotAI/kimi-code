@@ -9,12 +9,12 @@ import ThinkingBlock from './ThinkingBlock.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ActivityRun from './ActivityRun.vue';
 import ToolCall from './ToolCall.vue';
-import ToolNoteRow from './ToolNoteRow.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import NotificationCard from './NotificationCard.vue';
 import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { renderBlockKey, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
+import { renderBlockKey, toolNoteCue, turnWorkMs, type AssistantRenderBlock } from '../chatTurnRendering';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 
@@ -209,14 +209,10 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
               @open-media="emit('openMedia', $event)"
               @detach="emit('detach', $event)"
             />
-            <ToolNoteRow
-              v-if="showDebugContext && blk.tool.note"
-              :tool-id="blk.tool.id"
-              :tool-name="blk.tool.name"
-              :note="blk.tool.note"
-            />
+            <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
           </template>
           <NotificationCard v-else-if="blk.kind === 'notification'" :items="blk.items" />
+          <ContextCueRow v-else-if="blk.kind === 'context'" :cue="blk.cue" />
           <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
