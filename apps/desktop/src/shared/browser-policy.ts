@@ -27,10 +27,12 @@ export const DEFAULT_BROWSER_POLICY_SNAPSHOT: BrowserPolicySnapshot = {
   pinnedSubagentControl: false,
 };
 
-const browserPolicyValidator = defineBrowserValidator(BrowserPolicySnapshotSchema);
+export const browserValidators = {
+  BrowserPolicySnapshotSchema: defineBrowserValidator(BrowserPolicySnapshotSchema),
+};
 
 export function isBrowserPolicySnapshot(value: unknown): value is BrowserPolicySnapshot {
-  return browserPolicyValidator.Check(value);
+  return browserValidators.BrowserPolicySnapshotSchema.Check(value);
 }
 
 export interface BrowserPolicySectionInput {
@@ -63,13 +65,13 @@ export function resolveBrowserPolicySnapshot(input: ResolveBrowserPolicyInput): 
     mode !== 'disabled' &&
     (input.managed?.agentControl ?? input.config?.agentControl ?? input.userAgentControl);
   const subagentControl =
-    agentControl &&
+    mode !== 'disabled' &&
     (input.managed?.subagentControl ?? input.config?.subagentControl ?? input.userSubagentControl);
   const pinnedMode =
     input.managed?.mode !== undefined || cloudMode === 'agent_only' || cloudMode === 'disabled';
   const pinnedAgentControl = mode === 'disabled' || input.managed?.agentControl !== undefined;
   const pinnedSubagentControl =
-    pinnedAgentControl || !agentControl || input.managed?.subagentControl !== undefined;
+    pinnedAgentControl || input.managed?.subagentControl !== undefined;
   const managed =
     input.managed?.mode !== undefined ||
     input.managed?.agentControl !== undefined ||

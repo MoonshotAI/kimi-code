@@ -27,6 +27,7 @@ import {
   BROWSER_POLICY_PINNED_MESSAGE,
   assertManualBrowserAllowed,
   getBrowserPolicy,
+  getBrowserPolicyMode,
   refreshBrowserPolicyFromPreferences,
 } from '../../browser/browser-policy';
 import { isAgentBrowserTab } from '../../browser/browser-view';
@@ -171,7 +172,7 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-get-state: unknown sender');
     const id = asBrowserId(browserId);
     if (id === null) throw new Error('browser-get-state: invalid browser id');
-    if (getBrowserPolicy().mode !== 'enabled' && !isAgentBrowserTab(id)) return getBrowserState(id);
+    if (getBrowserPolicyMode() !== 'enabled' && !isAgentBrowserTab(id)) return getBrowserState(id);
     return restoreBrowser(id);
   });
   ipcMain.handle(IPC.browserTabCommand, (event, payload: unknown) => {
@@ -407,6 +408,8 @@ export function registerBrowserIpc(): void {
       throw new Error(BROWSER_POLICY_PINNED_MESSAGE);
     }
     const next = updateBrowserPreferences(raw);
+    if (raw.agentControl !== undefined) setBrowserAgentControl(next.preferences.agentControl);
+    if (raw.subagentControl !== undefined) setBrowserSubagentControl(next.preferences.subagentControl);
     if (raw.agentControl !== undefined || raw.subagentControl !== undefined) {
       refreshBrowserPolicyFromPreferences();
     }
@@ -568,7 +571,7 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) return;
     const request = asBrowserVisibilityRequest(payload);
     if (request === null) return;
-    if (request.visible && getBrowserPolicy().mode !== 'enabled' && !isAgentBrowserTab(request.browserId)) return;
+    if (request.visible && getBrowserPolicyMode() !== 'enabled' && !isAgentBrowserTab(request.browserId)) return;
     setBrowserVisible(request.browserId, request.visible);
   });
   ipcMain.on(IPC.browserClose, (event, browserId: unknown) => {

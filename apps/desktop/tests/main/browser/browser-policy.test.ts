@@ -84,7 +84,7 @@ describe('resolveBrowserPolicySnapshot', () => {
     expect(resolveBrowserPolicySnapshot({ userAgentControl: true, userSubagentControl: false }))
       .toEqual(DEFAULT_BROWSER_POLICY_SNAPSHOT);
     expect(resolveBrowserPolicySnapshot({ userAgentControl: false, userSubagentControl: true }))
-      .toMatchObject({ mode: 'enabled', agentControl: false, subagentControl: false, managed: false });
+      .toMatchObject({ mode: 'enabled', agentControl: false, subagentControl: true, managed: false });
   });
 
   it('lets user config.toml override UI preferences without pinning the switch', () => {
@@ -108,10 +108,23 @@ describe('resolveBrowserPolicySnapshot', () => {
     expect(snapshot).toMatchObject({
       mode: 'enabled',
       agentControl: false,
-      subagentControl: false,
+      subagentControl: true,
       managed: true,
       pinnedAgentControl: true,
       pinnedSubagentControl: true,
+    });
+  });
+
+  it('does not pin subagentControl when only the user turns off agentControl', () => {
+    const snapshot = resolveBrowserPolicySnapshot({
+      userAgentControl: false,
+      userSubagentControl: false,
+    });
+    expect(snapshot).toMatchObject({
+      mode: 'enabled',
+      managed: false,
+      pinnedAgentControl: false,
+      pinnedSubagentControl: false,
     });
   });
 

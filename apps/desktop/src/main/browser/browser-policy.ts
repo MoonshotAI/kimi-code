@@ -2,24 +2,23 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle'
 import type { Scope } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
 import type { CloudBrowserPolicy } from '@moonshot-ai/agent-core-v2/app/browserPolicy/browserPolicy';
-import {
-  BROWSER_SECTION,
-  type BrowserConfig,
-} from '@moonshot-ai/agent-core-v2/app/browserPolicy/configSection';
-import { IBusinessSystemPromptService } from '@moonshot-ai/agent-core-v2/app/businessSystemPrompt/businessSystemPrompt';
-import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
-
+import type { BrowserConfig } from '@moonshot-ai/agent-core-v2/app/browserPolicy/configSection';
 import {
   observeCoreBrowserPolicy,
   type CoreBrowserPolicyInputs,
 } from '../../engine/browser/browser-policy-source';
 import { DESKTOP_BROWSER_MANAGED_DISABLED_REASON } from '../../engine/browser/browser-tool-definition';
 import {
+  DEFAULT_BROWSER_POLICY_SNAPSHOT,
   resolveBrowserPolicySnapshot,
+  type BrowserPolicyMode,
   type BrowserPolicySnapshot,
 } from '../../shared/browser-policy';
 import { getBrowserPreferences } from '../app/ui-state';
-import { setBrowserAgentControl, setBrowserSubagentControl } from './browser-agent-control';
+import {
+  setBrowserAgentControlPolicy,
+  setBrowserSubagentControlPolicy,
+} from './browser-agent-control';
 
 export const BROWSER_POLICY_DISABLED_MESSAGE =
   'Blocked by managed policy: the built-in browser is disabled';
@@ -36,44 +35,63 @@ export const onDidChangeBrowserPolicy: Event<BrowserPolicySnapshot> = emitter.ev
 let configValue: BrowserConfig | undefined;
 let managedValue: BrowserConfig | undefined;
 let cloudValue: CloudBrowserPolicy | undefined;
-let currentSnapshot: BrowserPolicySnapshot = resolveBrowserPolicySnapshot({
-  userAgentControl: true,
-  userSubagentControl: false,
-});
+let currentSnapshot: BrowserPolicySnapshot = DEFAULT_BROWSER_POLICY_SNAPSHOT;
 
-export function getBrowserPolicy(): BrowserPolicySnapshot {
-  return currentSnapshot;
-}
-
-export function isBrowserAgentHardDisabled(): boolean {
-  return currentSnapshot.mode === 'disabled' || managedValue?.agentControl === false;
-}
-
-export function refreshBrowserPolicyFromPreferences(): BrowserPolicySnapshot {
+function computeSnapshot(): BrowserPolicySnapshot {
   const preferences = getBrowserPreferences();
-  const next = resolveBrowserPolicySnapshot({
+  return resolveBrowserPolicySnapshot({
     userAgentControl: preferences.agentControl,
     userSubagentControl: preferences.subagentControl,
     ...(configValue === undefined ? {} : { config: configValue }),
     ...(managedValue === undefined ? {} : { managed: managedValue }),
     ...(cloudValue === undefined ? {} : { cloud: cloudValue }),
   });
+}
+
+export function getBrowserPolicyMode(): BrowserPolicyMode {
+  const localMode = managedValue?.mode ?? configValue?.mode;
+  const cloudMode = cloudValue?.mode;
+  if (localMode === 'disabled' || cloudMode === 'disabled') return 'disabled';
+  if (localMode === 'agent_only' || cloudMode === 'agent_only') return 'agent_only';
+  return 'enabled';
+}
+
+export function getBrowserPolicy(): BrowserPolicySnapshot {
+  return computeSnapshot();
+}
+
+export function isBrowserAgentHardDisabled(): boolean {
+  return getBrowserPolicyMode() === 'disabled' || managedValue?.agentControl === false;
+}
+
+export function refreshBrowserPolicyFromPreferences(): BrowserPolicySnapshot {
+  const disabled = getBrowserPolicyMode() === 'disabled';
+  setBrowserAgentControlPolicy(
+    disabled ? false : (managedValue?.agentControl ?? configValue?.agentControl),
+  );
+  setBrowserSubagentControlPolicy(
+    disabled ? false : (managedValue?.subagentControl ?? configValue?.subagentControl),
+  );
+  const next =
+    configValue === undefined && managedValue === undefined && cloudValue === undefined
+      ? DEFAULT_BROWSER_POLICY_SNAPSHOT
+      : computeSnapshot();
   const changed = JSON.stringify(next) !== JSON.stringify(currentSnapshot);
   currentSnapshot = next;
-  setBrowserAgentControl(next.agentControl);
-  setBrowserSubagentControl(next.subagentControl);
   if (changed) emitter.fire(next);
   return next;
 }
 
 export function assertManualBrowserAllowed(): void {
-  if (currentSnapshot.mode === 'disabled') throw new Error(BROWSER_POLICY_DISABLED_MESSAGE);
-  if (currentSnapshot.mode === 'agent_only') throw new Error(BROWSER_POLICY_AGENT_ONLY_MESSAGE);
+  const mode = getBrowserPolicyMode();
+  if (mode === 'disabled') throw new Error(BROWSER_POLICY_DISABLED_MESSAGE);
+  if (mode === 'agent_only') throw new Error(BROWSER_POLICY_AGENT_ONLY_MESSAGE);
 }
 
 export function assertBrowserTabAllowed(agentTab: boolean): void {
-  if (currentSnapshot.mode === 'disabled') throw new Error(BROWSER_POLICY_DISABLED_MESSAGE);
-  if (currentSnapshot.mode === 'agent_only' && !agentTab) {
+  const mode = getBrowserPolicyMode();
+  if (mode === 'disabled') throw new Error(BROWSER_POLICY_DISABLED_MESSAGE);
+  if (mode === 'agent_only' && !agentTab) {
     throw new Error(BROWSER_POLICY_AGENT_ONLY_MESSAGE);
   }
 }
