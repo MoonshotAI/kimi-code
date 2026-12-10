@@ -1,21 +1,24 @@
-import { kimiCliCommand, kimiCliEnv, kimiServiceStubs, TestProcess, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import {
+  installCorpus,
+  kimiCliCommand,
+  kimiCliEnv,
+  kimiServiceStubs,
+  recipeOf,
+  releasedCorpora,
+  RICH_CONTINUE_ANSWER,
+  RICH_CONTINUE_PROMPT,
+  TestProcess,
+  writeKimiConfig,
+  type ReleasedCorpus,
+  type TestHome,
+} from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base } from 'vitest';
 
 import { expectContinuedContext } from './support/released-checks';
-import {
-  expectedOf,
-  installCorpus,
-  recipeOf,
-  releasedCorpora,
-  RICH_CONTINUE_ANSWER,
-  RICH_CONTINUE_PROMPT,
-  untilTurnEndedOnDisk,
-  type ContextMessage,
-  type ReleasedCorpus,
-} from './support/released-corpus';
+import { expectedOf, untilTurnEndedOnDisk, type ContextMessage } from './support/released-corpus';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 const corpora = (await releasedCorpora()).filter((corpus) => recipeOf(corpus) === 'rich');

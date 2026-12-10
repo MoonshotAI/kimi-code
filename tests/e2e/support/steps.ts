@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -23,6 +23,8 @@ const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
 };
 
 const TASK_STATUS_WORDS: { readonly [S in TaskStatus]: string } = { running: '正在跑', done: '已完成', failed: '失败了', stopped: '已停止' };
+
+const SWARM_MEMBER_WORDS: { readonly [S in SwarmMemberStatus]: string } = { running: '正在跑', finished: '已完成' };
 
 const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
 
@@ -72,6 +74,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     agents.length === 0
       ? '检查输入框上方没有后台子 agent 的按钮'
       : `打开后台子 agent 列表，检查只有${agents.map(({ description, status }) => `${quote(description)}${TASK_STATUS_WORDS[status]}`).join('、')}`,
+  setSwarmMode: (state) => (state === 'on' ? '用户在输入框的 Add 菜单里打开 Swarm 模式' : '用户关掉输入框上的 Swarm 模式'),
+  expectSwarm: (description, members) =>
+    `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
   expectSubagentConversation: (description, { from, replies }) =>
     `用户从${from === 'dock' ? '后台子 agent 列表' : '对话里的子 agent 卡片'}打开${quote(description)}的对话，检查它的回复依次是${replies.map(quote).join('、')}`,
   expectComposerLayout: () => '检查后台任务条下方的插话提示和输入框的间距',
@@ -112,6 +117,11 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   submit: (text) => `用户把输入框里的${quote(text)}发出去`,
   expectComposer: (text) => (text === '' ? '检查输入框是空的' : `检查输入框里是${quote(text)}`),
   reopenOnAnotherPort: () => '用户关掉 kimi web，换一个端口再打开，回到原来的会话',
+  reconnect: () => '编辑器重启 kimi acp，用 session/resume 接回原来的会话，自己留着已经显示的对话',
+  relaunch: (how) =>
+    how === 'printed-resume-command'
+      ? '用户退出 TUI，照着退出时打印的「To resume this session」命令重新打开'
+      : `用户退出 TUI，用 kimi -S${how.model === undefined ? '' : ` -m ${how.model}`} 打开会话选择器，选${quote(how.pick)}`,
   pinSession: () => '用户在对话标题栏的菜单里置顶这个会话',
   expectPinned: () => '检查这个会话已置顶',
   newSession: () => '用户新建一个会话',
@@ -133,6 +143,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   exit: () => '用户退出，回到原来的 shell',
   expectTerminalRestored: () => '检查终端回到了正常的输入模式',
   openSession: (title) => `用户回到之前标题为${quote(title)}的会话`,
+  openBrokenSession: (title, problem) => `用户点开这个版本读不了的会话${quote(title)}，产品告诉用户${quote(problem)}`,
   searchSession: (query, title) => `用户搜索${quote(query)}，打开标题为${quote(title)}的会话`,
   reload: () => '用户重新加载会话（/reload）',
   init: () => '用户用 /init 生成 AGENTS.md',
@@ -143,6 +154,9 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   installPlugin: (name) => `用户从插件市场安装插件${quote(name)}，被问到是否信任第三方来源时选信任`,
   setPluginEnabled: (name, enabled) => (enabled ? `用户在已安装的插件里重新打开${quote(name)}` : `用户在已安装的插件里关掉${quote(name)}`),
   uninstallPlugin: (name) => `用户卸载插件${quote(name)}，并在确认框里确认`,
+  authorizeMcp: (server) => `产品请用户授权 MCP 服务${quote(server)}，用户在浏览器打开的授权页里点 Approve，产品连上了它`,
+  closeAuthorizationPage: (app) => `浏览器打开了${quote(app)}的授权页，用户没有授权就关掉了`,
+  connectPluginApp: (plugin, app) => `用户在插件${quote(plugin)}的详情里给应用${quote(app)}点 Connect，在浏览器里授权，产品显示已连接`,
   addDir: (path) => `用户用 /add-dir 把${quote(path)}加进本会话的工作区`,
   setBrowserControl: (state) => (state === 'off' ? '用户在设置里关掉「让 agent 控制内置浏览器」' : '用户在设置里打开「让 agent 控制内置浏览器」'),
   takeOverBrowser: () => '用户接管内置浏览器，等控制工具栏消失',
@@ -167,6 +181,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   addProvider: (provider) => `用户在设置里添加 OpenAI 兼容的自定义服务商${quote(provider.name)}`,
   deleteProvider: (name) => `用户在设置里删除服务商${quote(name)}`,
   sendWithoutModel: (text) => `用户发送${quote(text)}，产品先要求选择模型、什么也没发`,
+  sendWithoutSignIn: (text) => `用户没登录时发送${quote(text)}，产品先要求登录；用户取消，文字一直留在输入框里`,
+  expectStartupFailure: (reason) => `查 Desktop 打开的是「本地服务起不来」的故障页，写明原因${quote(reason)}，并给出「Retry connection」`,
+  retryConnection: () => '用户在故障页上点「Retry connection」，Desktop 重新启动本地服务、进入主界面',
+  sendWhileInUse: (text, holder) => `用户发送${quote(text)}，产品说这个会话正被另一个 ${holder} 使用，没有发出去`,
+  retrySend: () => '用户在「Session in use」提示里选 Retry，消息发了出去',
+  sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉 kimi web，页面开着不关',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，页面不刷新，自己连回来',
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
@@ -194,6 +214,17 @@ export const DISK_TITLES = {
 export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quote(time)}`;
 
 export const CONFIG_TITLE = '用户编辑配置文件';
+
+export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登记目录位置的文件';
+
+export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
+
+export const SECOND_CLIENT_PREFIX = '另一个标签页里：';
+
+export const SECOND_TERMINAL_TITLE = '用户另开一个终端，在同一个工作区里运行 kimi';
+
+export const SECOND_TERMINAL_PREFIX = '另一个终端里：';
+
 export const GIT_TITLE = (args: readonly string[]): string => `用户在终端里运行${quote(['git', ...args].join(' '))}`;
 
 export const MCP_TITLES = {

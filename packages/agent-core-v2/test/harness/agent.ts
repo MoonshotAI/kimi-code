@@ -214,10 +214,10 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { IWireService } from '#/wire/wire';
 import { WireService } from '#/wire/wireService';
 import { flattenChain } from '#/wire/tree/fork';
-import { sliceMainRecordsForFork, type PendingMainWork } from '#/project/sessionLifecycle/internal/forkTurnSlice';
+import { sliceMainRecordsForFork, type PendingMainWork } from '#/wire/forkTurnSlice';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import { UsageRecord } from '#/features/usage/agent/usageOps';
-import { TokenCountingMeasured } from '#/features/tokenCounting/agent/tokenCountingOps';
+import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { type ModelsSection } from '#/features/providerCatalog/catalog/model/model';
 import {
   DEFAULT_MODEL_SECTION,
@@ -1660,11 +1660,6 @@ export class AgentTestContext {
         return service.strategy;
       },
       get: (start?: number, end?: number) => service.get(agent, start, end),
-      measured: (
-        input: readonly KosongMessage[],
-        output: readonly KosongMessage[],
-        usage: TokenUsage,
-      ) => service.measured(agent, input, output, usage),
       latestMeasured: () => service.latestMeasured(agent),
       statusSize: () => service.statusSize(agent),
       requestSize: (request: Parameters<ISessionTokenCountingService['requestSize']>[0]) =>
@@ -1985,7 +1980,7 @@ export class AgentTestContext {
     const tokenCounting = this.tokenCounting;
     return {
       history: context.history(),
-      tokenCount: tokenCounting.get().measured,
+      tokenCount: tokenCounting.get().size,
     };
   }
 
@@ -2056,11 +2051,9 @@ export class AgentTestContext {
     drainPrompts(loop);
     if (loop.history().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
-      this.get(ISessionTokenCountingService).rebase(this.agentContext, {
-        length: 0,
-        tokens: 0,
-        measured: true,
-      });
+      void this.dispatcher.dispatch(
+        new AgentStatusUpdated({ agentId: this.agentContext.agentId, contextTokens: 0 }),
+      );
     });
     if (!accepted) throw new Error('Loop rejected cleared history');
   }
@@ -2154,6 +2147,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text: assistantText }],
       toolCalls: [],
+      usage: usageForTotal(tokenTotal),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2164,6 +2158,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text: assistantText }],
       toolCalls: [],
+      ...(tokenTotal === undefined ? {} : { usage: usageForTotal(tokenTotal) }),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2178,6 +2173,7 @@ export class AgentTestContext {
       role: 'assistant',
       content: [{ type: 'text', text }],
       toolCalls: [],
+      ...(tokenTotal === undefined ? {} : { usage: usageForTotal(tokenTotal) }),
     });
     this.coverUsage(tokenTotal);
   }
@@ -2774,21 +2770,22 @@ export class AgentTestContext {
 
   private coverUsage(tokenTotal: number | undefined): void {
     if (tokenTotal === undefined) return;
-    const usage = {
-      inputOther: tokenTotal - 1,
-      output: 1,
-      inputCacheRead: 0,
-      inputCacheCreation: 0,
-    };
     const context = this.get(IAgentLoopService);
-    const tokenCounting = this.tokenCounting;
-    tokenCounting.measured(context.history(), [], usage);
     const profile = this.get(IAgentLoopService);
-    void this.usage.record(profile.data().modelAlias ?? 'mock-model', usage, {
+    void this.usage.record(profile.data().modelAlias ?? 'mock-model', usageForTotal(tokenTotal), {
       type: 'turn',
       turnId: context.history().length,
     });
   }
+}
+
+function usageForTotal(tokenTotal: number): TokenUsage {
+  return {
+    inputOther: tokenTotal - 1,
+    output: 1,
+    inputCacheRead: 0,
+    inputCacheCreation: 0,
+  };
 }
 
 function createWorkspaceContextStub(
@@ -2831,6 +2828,7 @@ function createPermissionModeService(initialMode: PermissionMode): IAgentPermiss
     get mode() {
       return mode;
     },
+    applyStartupDefault: () => {},
     setMode: (nextMode) => {
       mode = nextMode;
     },

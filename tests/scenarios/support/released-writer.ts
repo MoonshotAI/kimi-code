@@ -1,16 +1,16 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, kimiServiceStubs, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
 import { agent, batch, bash, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { contextOf, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, type ContextMessage } from './released-corpus';
+import { contextOf, type ContextMessage } from './released-corpus';
 
 type RichStep = { readonly prompt: string; readonly exitCode: number } | { readonly compact: true };
 
 export const RICH_STEPS: readonly RichStep[] = [
-  { prompt: 'Read a.log.', exitCode: 0 },
+  { prompt: RICH_FIRST_PROMPT, exitCode: 0 },
   { compact: true },
   { prompt: 'Write a note, check the workspace, edit the note and track the work.', exitCode: 0 },
   { prompt: 'Try the provider again.', exitCode: 1 },

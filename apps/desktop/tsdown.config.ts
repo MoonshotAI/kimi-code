@@ -28,7 +28,10 @@ export default defineConfig(Object.entries(entries).map(([name, entry]): UserCon
   dts: false,
   minify: !isDev,
   fixedExtension: true,
-  outputOptions: name === 'main' ? undefined : { codeSplitting: false },
+  outputOptions: {
+    ...(name === 'main' ? {} : { codeSplitting: false }),
+    ...(isPreviewBundle ? { dynamicImportInCjs: false } : {}),
+  },
   plugins: [rawTextPlugin(), ...(name.includes('preload') ? [browserAotPlugin()] : [])],
   define: {
     __KIMI_CORE_VERSION__: JSON.stringify(KIMI_CORE_VERSION),

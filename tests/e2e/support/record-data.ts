@@ -2,6 +2,8 @@ import type { DirectoryChange } from '@moonshot-ai/testkit/fixtures';
 import type { FakeModel, ModelRequest, ScriptedStep } from '@moonshot-ai/testkit/model';
 import { fileURLToPath } from 'node:url';
 
+import type { RecordingStart } from './replay';
+
 export const RECORD_DATA = 'e2e-record-data';
 export const CLOSING_TITLE = '收尾检查';
 export const DEFINED_AT = 'defined at';
@@ -76,6 +78,7 @@ export interface RecordData {
   readonly setup: Readonly<Record<string, unknown>>;
   readonly disk: readonly DiskChange[] | null;
   readonly closing: ClosingChecks;
+  readonly recordings: readonly RecordingStart[];
 }
 
 export function clipped(text: string): string {

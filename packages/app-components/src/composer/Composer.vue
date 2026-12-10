@@ -957,6 +957,7 @@ const {
   text,
   editorRef,
   skills: () => skills.value,
+  currentDir: () => status.value.cwd || client.visibleWorkspace.value?.root,
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),

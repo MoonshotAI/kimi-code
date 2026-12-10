@@ -141,6 +141,7 @@ import { IEventDispatcher } from '@moonshot-ai/agent-core-v2/state/eventDispatch
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { agentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/handler';
 import type { PromptPredictionCancelReason } from '@moonshot-ai/agent-core-v2/features/promptPrediction/promptPrediction';
+import { AgentStatusUpdated } from '@moonshot-ai/agent-core-v2/features/usage/agent/usageEvents';
 import { ITowerRateLimitService } from '@moonshot-ai/agent-core-v2/features/tower/towerRateLimit';
 import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/tower/sandbox/ops/statusReader';
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
@@ -2490,11 +2491,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (loop.history().length === 0) return;
     const accepted = loop.replaceHistory([], 'clear', () => {
       void agent.accessor.get(IEventDispatcher).dispatch(new ContextClear({ agentId: agentContextOf(agent).agentId }));
-      agent.accessor.get(ISessionTokenCountingService).rebase(agentContextOf(agent), {
-        length: 0,
-        tokens: 0,
-        measured: true,
-      });
+      void agent.accessor.get(IEventDispatcher).dispatch(
+        new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId, contextTokens: 0 }),
+      );
     });
     if (!accepted) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
   }
@@ -2533,6 +2532,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     await loop.ready();
     loop.remind(historyEntryFromContext(message));
     loop.flushReminders();
+    await agent.accessor.get(IEventDispatcher).dispatch(
+      new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId }),
+    );
   }
 
   /**

@@ -126,6 +126,10 @@ on:
         description: Also check the packed CLI, the VSIX and the Desktop canary as users install them
         type: boolean
         default: false
+      recordings:
+        description: Keep the terminal replays, ACP message logs, traces and videos of passing cases too
+        type: boolean
+        default: false
   schedule:
     - cron: '7 20 * * *'
   push:
@@ -139,16 +143,20 @@ permissions:
 # Each main commit gets its own group so every merge is tested, and so do
 # each nightly run and each test card, so a manual run on the same branch
 # cannot hold them up or push them out of the queue.
-# Adding a label other than e2e or e2e-macos gets a throwaway group so it
-# cannot cancel a running suite.
+# Adding a label other than e2e, e2e-macos or e2e-recordings gets a throwaway
+# group so it cannot cancel a running suite.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos') && github.run_id || '' }}
+  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Run records and the case catalog name the commit under test. On a pull
 # request that is its head, not the merge commit GitHub builds for the run.
+# Replays are kept for failed cases only, unless the e2e-recordings label or
+# the recordings input asks for every case. Keeping every case can double the
+# Web and Desktop job times, so those runs get the nightly time limits.
 env:
   E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+  E2E_RECORD: ${{ (contains(github.event.pull_request.labels.*.name, 'e2e-recordings') || inputs.recordings) && 'on' || 'failure' }}
 
 jobs:
   gate:
@@ -156,7 +164,7 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       (!github.event.pull_request.draft &&
-       (github.event.action != 'labeled' || github.event.label.name == 'e2e' || github.event.label.name == 'e2e-macos'))
+       (github.event.action != 'labeled' || github.event.label.name == 'e2e' || github.event.label.name == 'e2e-macos' || github.event.label.name == 'e2e-recordings'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -172,6 +180,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HAS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e') }}
           HAS_MACOS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-macos') }}
+          HAS_RECORDINGS_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'e2e-recordings') }}
           MACOS_INPUT: ${{ inputs.macos }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
@@ -189,7 +198,7 @@ jobs:
           else
             echo "macos=false" >> "$GITHUB_OUTPUT"
           fi
-          if [[ "$EVENT" != pull_request || "$HAS_LABEL" == true || "$HAS_MACOS_LABEL" == true ]]; then
+          if [[ "$EVENT" != pull_request || "$HAS_LABEL" == true || "$HAS_MACOS_LABEL" == true || "$HAS_RECORDINGS_LABEL" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -248,7 +257,7 @@ jobs:
     name: TUI${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -310,6 +319,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
           name: e2e-results-${{ matrix.artifact }}
@@ -320,7 +336,7 @@ jobs:
     name: ACP (optional)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 35 || 15 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 35 || 15 }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -374,6 +390,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-acp
+          path: ${{ runner.temp }}/e2e-records/recordings/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
           name: e2e-results-acp
@@ -386,7 +409,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -409,6 +432,9 @@ jobs:
           sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
       - name: Download the Electron binary before parallel cases start it
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      - name: Install the ffmpeg build Playwright records the Desktop videos with
+        if: ${{ env.E2E_RECORD == 'on' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
         run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/5
@@ -448,6 +474,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-desktop-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
           name: e2e-results-desktop-${{ matrix.shard }}
@@ -458,7 +491,7 @@ jobs:
     name: Web (optional, ${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -518,6 +551,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-web-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
           name: e2e-results-web-${{ matrix.shard }}
@@ -529,7 +569,7 @@ jobs:
     if: ${{ github.event_name != 'push' }}
     needs: build
     runs-on: windows-latest
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 60 || 40 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 60 || 40 }}
     env:
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
     strategy:
@@ -589,6 +629,9 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Install the ffmpeg build Playwright records the Desktop videos with
+        if: ${{ matrix.surface == 'desktop' && env.E2E_RECORD == 'on' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       # TEMP sits on C:, a managed cloud disk whose writes stall for seconds
       # under the suite's load. Each case keeps its home, workspace and
       # Chromium profile under TEMP. On C: a fresh profile has taken up to
@@ -641,6 +684,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.notify) }}
         with:
           name: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
@@ -652,7 +702,7 @@ jobs:
     needs: [gate, build]
     if: needs.gate.outputs.macos == 'true'
     runs-on: macos-15
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify) && 80 || 60 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 80 || 60 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
@@ -687,6 +737,9 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.surface == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Install the ffmpeg build Playwright records the Desktop videos with
+        if: ${{ matrix.surface == 'desktop' && env.E2E_RECORD == 'on' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on macOS
         id: suite
         run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
@@ -725,6 +778,13 @@ jobs:
         with:
           name: e2e-frames-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-macos-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7
@@ -999,6 +1059,9 @@ jobs:
       - name: Install the browser the Web scenarios run in
         if: ${{ matrix.name == 'web' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+      - name: Install the ffmpeg build Playwright records the Desktop videos with
+        if: ${{ matrix.name == 'desktop' && env.E2E_RECORD == 'on' }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run each case in tonight's seventh of the scenario files three times (${{ matrix.projects }})
         run: |
           slice=$(( $(date -u +%s) / 86400 % 7 ))
@@ -1046,6 +1109,13 @@ jobs:
         with:
           name: e2e-frames-${{ matrix.artifact }}
           path: ${{ runner.temp }}/e2e-records/frames/
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-recordings-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/e2e-records/recordings/
           if-no-files-found: ignore
           retention-days: 7
       - uses: actions/upload-artifact@v7

@@ -6,7 +6,7 @@ import {
   sliceMainRecordsAtTurn,
   sliceMainRecordsForRunningFork,
   sliceRecordsBeforePendingWork,
-} from '#/project/sessionLifecycle/internal/forkTurnSlice';
+} from '#/wire/forkTurnSlice';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import type { WireRecord } from '#/wire/record';
 import { parseTree, restorableChain } from '#/wire/tree/index';
@@ -164,7 +164,7 @@ describe('sliceMainRecordsAtTurn', () => {
     expect(types).toContain('metadata');
     expect(types).toContain('context.append_message');
     expect(slice.records.filter((record) => record.type === 'turn.prompt' || record.type === 'turn.steer')).toHaveLength(1);
-    expect(() => sliceMainRecordsAtTurn(records, 'ses_source', 4)).toThrowError(/not found/);
+    expect(() => sliceMainRecordsAtTurn(records, 'ses_source', 4)).toThrow(/not found/);
     expect(sliceMainRecordsAtTurn(records, 'ses_source', 5).lastPrompt).toBe('second turn');
 
     const mixed: WireRecord[] = [

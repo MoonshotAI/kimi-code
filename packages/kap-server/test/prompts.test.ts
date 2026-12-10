@@ -1877,18 +1877,20 @@ describe('server-v2 /api/v1 prompts', () => {
         return { dispose: () => registration.remove() };
       },
     });
-    const created = await call<{ id: string }>('POST', '/api/v1/sessions', {
-      metadata: { cwd: remoteRoot },
-      environment_id: 'remote-test',
-      environment_cwd: remoteRoot,
-    });
-    if (created.body.code !== 0) {
+    let handle;
+    try {
+      handle = await server!.core.accessor.get(ISessionManager).create({
+        workDir: remoteRoot,
+        environmentId: 'remote-test',
+        environmentCwd: remoteRoot,
+      });
+    } catch (error) {
       await provider.dispose();
       await rm(remoteRoot, { recursive: true, force: true });
+      throw error;
     }
-    expect(created.body.code).toBe(0);
     return {
-      id: created.body.data.id,
+      id: handle.accessor.get(ISessionContext).sessionId,
       remoteTempDir,
       dispose: async () => {
         await provider.dispose();

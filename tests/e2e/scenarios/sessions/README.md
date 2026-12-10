@@ -1,6 +1,6 @@
 # 多个会话
 
-对一个会话的操作（归档、删除、分叉、移除项目）只影响它自己，其他会话的历史和后续对话不受影响，重启之后结果仍然成立。后台会话的状态（有未读、等审批）在列表上看得到。
+对一个会话的操作（归档、删除、分叉、移除项目）只影响它自己，其他会话的历史和后续对话不受影响，重启之后结果仍然成立。后台会话的状态（有未读、等审批）在列表上看得到。同一个会话在两个标签页里打开时，一边的操作另一边跟得上；另一个终端里的 kimi 正在跑这个会话时，产品说清楚会话被谁占着，等它退出后重试，消息带着它写下的内容发出去。
 
 这组场景大多是 #5623 从旧 Desktop journey 迁来的，其中几条只有 Desktop、Web 有对应的操作；恢复归档、搜索打开和 Desktop 移除项目由 #6069 加入。
 
@@ -10,6 +10,8 @@
 
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
+| `approval-answered-in-another-tab-leaves-both-tabs-in-step` | 同一个会话在 Web 的两个标签页里打开：第一个标签页发消息、出现审批，第二个标签页打开时也看到这张审批卡，在第二个标签页批准后，第一个标签页的审批卡消失、看到命令跑完和回复；第二个标签页再发一条，第一个标签页看到这条消息和回复，模型只收到一次 | 两个客户端连着同一个会话此前只在 KAP 层有场景（`tests/scenarios/two-clients.test.ts`），页面对另一端事件的反应没有 E2E；#6201 补上旅程 J2 的「两个客户端」维度 | 契约：另一端答过的审批不能留在这一端（留着就卡住，用户无从知道已经批过）；另一端发的消息只出现一次。只在 Web 跑：只有 Web 能在一个运行中的产品上开两个标签页，Desktop 只有一个窗口，TUI 和 ACP 编辑器各自驱动自己的进程。造景：`secondClient()` 在同一个浏览器里另开标签页、打开第一个标签页当时的地址（等于用户复制地址或复制标签页）。回注：`packages/app-core/src/api/daemon/eventReducer.ts` 里两条移除审批的路径（`interactionEnded`、`pendingInteraction === 'none'`）都去掉，第一个标签页 `waitIdle` 报「found a pending approval」，单标签页的审批场景照样通过。在另一个标签页停止回合没收：找不到只影响跨标签页、又站得住的回注（停止标记和单标签页走同一条事件路径，KAP 层已覆盖另一端停止） |
+| `session-in-use-by-a-terminal-sends-once-the-terminal-exits` | 另一个终端里的 kimi 正在跑一个会话的回合（模型回复卡住），用户这时打开产品（`restart()` 后进入最近的会话，也就是这个会话）发一条消息：产品不发，弹出 `Session in use`，说会话正被另一个 Kimi Code CLI 实例使用；终端那边回合结束、用户退出它之后，用户选 Retry，消息发出去，产品载入终端那边后来写下的回答，模型收到的请求里有终端的两条提问和两条回答、这条新消息只有一次，对话里也看得到终端写完的回答 | #4910（会话在另一个客户端里开着时打不开）之后的整条路：占用时不许写、对方退出后接着写、写之前载入对方的改动。根因的各个分支在 `packages/agent-core-v2/test/session/sessionActivity/sessionRunGate.test.ts`、`tests/scenarios/two-clients.test.ts` 守着，E2E 补的是两个面各自的提示和重试 | 契约：占用时不发、说清楚占用方；重试后的请求和对话都带上对方写下的内容。造景：`secondTerminal()` 起另一个 `kimi` 进程；它先聊完一轮再发第二条，卡在回复前，这时它一直持有会话锁，产品打开会话只能只读，结果是确定的（引擎在回合结束后还要再持有锁 3 秒，所以不能让产品在终端空闲时去发）。只在 TUI 和 Web：Desktop 默认不显示终端里新建的会话，要先从侧栏导入；ACP 没有重试提示。回注：去掉 `sessionLockService.ts` 里「被占用就拒绝」那一句，TUI、Web 报没说会话正被使用；`sessionRunGateService.ts` 不检查会话被别的进程改过，两个面报对话里没有 `Build finished.`（产品照着打开时的旧内容接着写，模型也收不到终端写完的回答） |
 | `deleted-session-stays-gone-and-others-keep-theirs` | 删掉一个会话后，其他会话还在、能接着聊，模型收不到被删会话的内容；重启后被删的仍然不在 | #5623 | 契约：其他会话的历史不受影响 |
 | `archived-session-leaves-the-list-and-others-stay` | 归档一个会话后它离开列表，当前会话照常对话；重启后仍不在列表里；从设置里恢复后它回到列表，打开能接着聊，请求里有它原来的问答、没有别的会话的内容 | #5623、#6069 | 契约：归档不丢历史，恢复后接着原来的对话。只在 Desktop、Web 跑是现状：TUI 和 ACP 只能删除 |
 | `fork-and-source-continue-apart` | 分叉出的会话和原会话共享分叉前的历史，之后各说各的，互不出现对方的消息 | #5623 | 契约：两边的请求互不包含。列表里的 `Fork: <标题>` 命名是现状 |
@@ -17,6 +19,11 @@
 | `search-after-a-restart-opens-the-matching-session` | 重启之后用搜索找到更早的一个会话并打开，接着聊时请求里只有它自己的历史，三个会话都还在 | #6069 | 契约：搜索打开的就是结果里那个会话，不串到别的会话。现状：TUI 按标题模糊匹配，Desktop、Web 还匹配最后一条提示和项目名，所以搜索词取标题里独有的词。ACP 不跑：`session/list` 没有搜索 |
 | `removed-project-keeps-its-folder-and-comes-back-empty` | 从侧栏移除项目不动它的文件夹；再加回来时没有旧会话，和确认框里说的一致 | #5623 | 契约：文件夹不动（数据安全）。「加回来时没有旧会话」是现状，和确认框文案绑在一起，产品改了确认框的承诺就同步改。只在 Web 跑：Desktop 用系统的文件夹选择框 |
 | `removed-project-stays-away-after-a-desktop-restart` | Desktop 上从侧栏移除项目不动它的文件夹；重启之后项目不会被 Desktop 自己加回来 | #6069 | 契约：文件夹不动（数据安全），移除后不自己回来。只在 Desktop 跑：Desktop 启动时带着工作区、自己记着项目，加回来要走系统的文件夹选择框，所以重启后没有会话可接着聊（`noRequestAfterRebuild`） |
+| `session-an-older-release-wrote-carries-on` | 用户升级后打开上一个发布版本写下的会话：界面回放出它最后的回答，接着聊的请求带着旧版本留下的历史 | #6004 在 KAP 层回放旧版本会话，这里补用户界面一侧；旅程 J3（`feature-map/journeys.json`） | 契约：打开本身不发请求；接着聊的请求里有旧版本最后的回答和这次的消息。现状：只在 TUI 上跑。语料是 `kimi -p` 写的会话，没有标题和最后一条提示，TUI 的会话面板用会话 ID 当标题；Desktop、Web 的会话列表只列有提示的会话，ACP 给它空标题，写在 `except` 里。旧版本之后工具描述变了，产品会在请求里附一条提醒，所以只查这次的消息在不在。造景：场景选项 `releasedSession` 装入 testkit 里最新的旧版本语料，会话目录按测试工作区的路径改名 |
+| `editor-resumes-a-session-after-the-agent-restarts` | 编辑器在 `kimi acp` 重启后用 `session/resume` 接回会话：产品不把历史再发给编辑器，接着聊的请求带着之前的提问、读到的文件内容和回答 | `session/resume` 随 ACP 服务端在 #2571 加入；它的低层测试都在同一个进程里关掉再恢复，没跨过真进程重启（功能 A03） | 契约：`session/resume` 不回放历史（编辑器自己留着对话），恢复的上下文完整。只在 ACP 跑：别的面显示的是产品回放的历史 |
+| `session-reopened-from-the-command-line-carries-on` | 用户退出 TUI 后照着打印的「To resume this session」命令（`kimi -r <ID>`，和 `-S <ID>` 同一条路）回到退出前打开的会话，再用不带 ID 的 `kimi -S` 在选择器里选另一个会话；两次接着聊的请求都只带各自会话的历史 | 功能 C13；启动时重开会话的路由由 #5293 改过，之前 TUI 驱动重开只用 `--continue` | 契约：按 ID 重开的是那个会话，不是最近的会话；选择器选中的会话接着聊，不串历史。只在 TUI 跑：只有 TUI 从用户敲的命令启动。造景：退出前先回到较早的会话，按 ID 重开和 `--continue` 才会落在不同的会话上 |
+| `session-picked-with-a-model-flag-uses-that-model` | `kimi -S -m <模型>` 在选择器里选中会话后，接着聊的请求发给 `-m` 指定的模型，带着这个会话之前的历史 | 62 号写场景时发现选择器这条路不认 `-m`（`-S <ID>` 和 `--continue` 都认），修在同一个 PR，单测在 `apps/kimi-code/test/tui/kimi-tui-startup.test.ts`；选择器选中后应用启动选项的代码由 #5293 改过。功能 C13、C17 | 契约：`-m` 对这次启动打开的会话生效，不管会话是怎么选的。只在 TUI 跑。换了模型，下一个请求有自己的缓存，所以写了 `noRequestAfterRebuild` |
+| `session-a-newer-release-wrote-says-why-it-cannot-open` | 用户打开一条更新的版本写下的会话：产品说明这个版本读不了它、要升级，界面不卡住，开新会话照常聊；打不开的会话不发请求 | #4927（Web 打开加载失败的会话后界面失去响应，修在 code-app 并随 Web 产物同步）；同一契约在 TUI、ACP 上也查 | 契约：给出原因（`newerReleaseSession.problem`，要用户升级），之后能接着用；打不开的会话不发请求。造景：选项 `newerReleaseSession` 装入的会话 wire 文件头要求协议 99.0。Desktop 启动时自动打开最近的会话，也就是这一条，所以场景先开新会话；Desktop 那时也会弹出同样的提示，但几秒后消失，场景不查启动这一刻 |
 
 ## 不在这里
 

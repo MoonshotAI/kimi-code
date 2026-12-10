@@ -746,6 +746,23 @@ describe('conversationToTurns', () => {
     expect(reply).toMatchObject({ daemonTurnId: 1, forkTurnIndex: 2, daemonTurnState: 'running', sourceTurnId: 't1' });
   });
 
+  it('reads turn continuation from the last turn of each assistant reply', () => {
+    const turns = project([
+      turn(0, [opener('p0', 'first'), answer('a0', 'partial')], { continuation: 'turn' }),
+      turn(1, [opener('p1', 'redirect'), answer('a1', 'done')], { continuation: 'none' }),
+      turn(2, [opener('p2', 'wait for task'), answer('a2', 'waiting')], { continuation: 'background' }),
+      turn(3, [opener('p3', 'legacy'), answer('a3', 'legacy reply')]),
+      turn(4, [opener('p4', 'spanning'), tool('c0')], { continuation: 'turn' }),
+      turn(5, [answer('a5', 'after notification')], { continuation: 'none' }),
+    ]);
+
+    expect(turns[1]).toMatchObject({ daemonTurnId: 1, daemonTurnContinuation: 'turn' });
+    expect(turns[3]).toMatchObject({ daemonTurnId: 2, daemonTurnContinuation: 'none' });
+    expect(turns[5]).toMatchObject({ daemonTurnId: 3, daemonTurnContinuation: 'background' });
+    expect(turns[7]?.daemonTurnContinuation).toBeUndefined();
+    expect(turns[9]).toMatchObject({ daemonTurnId: 5, forkTurnIndex: 6, daemonTurnContinuation: 'none' });
+  });
+
   it('associates feedback with the body-producing turn when a later turn has only activity', () => {
     const [, reply] = project([
       turn(0, [opener('p0', 'go'), answer('a0', 'the answer')]),

@@ -246,6 +246,8 @@ export function createConversationPool(deps: {
       return entry;
     },
     prefetch(sessionId, agentId) {
+      const parked = entries.get(keyOf(sessionId, agentId));
+      if (parked?.loadError !== undefined && parked.holders === 0) drop(parked);
       const entry = ensure(sessionId, agentId);
       trim();
       return entry;

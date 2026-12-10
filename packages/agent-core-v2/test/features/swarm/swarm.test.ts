@@ -243,7 +243,6 @@ function realSubagents(
     handleOf: (agentId: string) => (agentId === callerHandle.id ? callerHandle : undefined),
     list: () => [stubAgentContext(callerHandle.id, 1)],
     remove: async () => {},
-    broadcastPermissionMode: () => {},
   } as unknown as IAgentLifecycleService;
   const modelCatalog = {
     _serviceBrand: undefined,

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { kimiCliEnv, UNIT_TEST_SWITCHES, type TestHome } from '@moonshot-ai/testkit/fixtures';
 
@@ -13,10 +13,25 @@ export function clockFileOf(home: TestHome): string {
   return join(home.root, 'clock.txt');
 }
 
+export function userBinOf(home: TestHome): string {
+  return join(home.root, 'user-bin');
+}
+
+export function pathKeyOf(env: Readonly<Record<string, string>>): string {
+  if (process.platform !== 'win32') return 'PATH';
+  return Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+}
+
 export function productEnv(home: TestHome, account: KimiAccount | undefined, set: Readonly<Record<string, string | undefined>> = {}): Record<string, string> {
   const clock = clockFileOf(home);
   const services = account === undefined ? {} : { KIMI_CODE_BASE_URL: account.baseUrl, KIMI_CODE_OAUTH_HOST: account.oauthHost };
-  return kimiCliEnv(home, { ...USER_DEFAULTS, ...codeCoverageEnv(), ...(existsSync(clock) ? { KIMI_CODE_CLOCK_FILE: clock } : {}), ...services, ...set });
+  const env = kimiCliEnv(home, { ...USER_DEFAULTS, ...codeCoverageEnv(), ...(existsSync(clock) ? { KIMI_CODE_CLOCK_FILE: clock } : {}), ...services, ...set });
+  const bin = userBinOf(home);
+  if (existsSync(bin)) {
+    const key = pathKeyOf(env);
+    env[key] = [bin, env[key] ?? ''].join(delimiter);
+  }
+  return env;
 }
 
 function codeCoverageEnv(): Record<string, string> {

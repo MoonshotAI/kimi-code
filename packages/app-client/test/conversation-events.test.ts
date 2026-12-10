@@ -101,7 +101,14 @@ function session(id: string): AppSession {
   };
 }
 
-async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptPrediction?: boolean } = {}) {
+async function boot(
+  opts: {
+    deferPages?: boolean;
+    sessionIds?: string[];
+    promptPrediction?: boolean;
+    loadFailures?: Record<string, { code: string; msg: string }>;
+  } = {},
+) {
   vi.stubGlobal('WebSocket', class {});
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
@@ -111,7 +118,9 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
   const connection: KimiEventConnection = {
     subscribeConversation: vi.fn((sid: string, agentId: string) => {
       queueMicrotask(() => {
-        if (opts.deferPages !== true) handlers?.onConversation?.(sid, agentId, { type: 'turns', turns: [], has_more: false });
+        const failure = opts.loadFailures?.[sid];
+        if (failure !== undefined) handlers?.onConversation?.(sid, agentId, { type: 'turns.failed', ...failure });
+        else if (opts.deferPages !== true) handlers?.onConversation?.(sid, agentId, { type: 'turns', turns: [], has_more: false });
       });
     }),
     unsubscribeConversation: vi.fn(),
@@ -458,6 +467,20 @@ describe('conversation events in the client', () => {
     h.agentStatus('s1', 'idle');
     await vi.waitFor(() => expect(h.client.working.value).toBe(false));
     expect(h.client.activity.value).toBe('idle');
+  });
+
+  it('loads a session that failed to load again when the user opens it again, and tells the user why again', async () => {
+    const problem = 'This session requires a newer version of Kimi Code.';
+    const h = await boot({ sessionIds: ['s1', 's2'], loadFailures: { s2: { code: 'wire.version_too_low', msg: problem } } });
+    const told = expect.objectContaining({ severity: 'error', message: problem });
+
+    await h.client.selectSession('s2');
+    await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
+    h.warningsStore().resetWarnings();
+
+    await h.client.selectSession('s1');
+    await h.client.selectSession('s2');
+    await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
   });
 
   it('holds a message queued while the echoed turn starts until the conversation shows the turn ended', async () => {

@@ -3,7 +3,13 @@ import { Emitter, type Event } from '#/_base/event';
 import { LifecycleScope } from '#/app/scopes';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
+import { IConfigService } from '#/app/config/config';
+import {
+  SKILLS_SECTION,
+  type SkillsConfig,
+} from '#/features/skill/catalog/configSection';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
+import { SkillDisablePolicy } from '#/features/skill/catalog/skillDisablePolicy';
 import type { SkillContribution } from '#/features/skill/catalog/skillSource';
 import { summarizeSkill, type SkillCatalog, type SkillSummary } from '#/features/skill/catalog/types';
 import { ISessionStateService } from '#/session/state/sessionState';
@@ -32,6 +38,7 @@ export class SessionSkillCatalogService
   constructor(
     @ISessionSkillCatalogData private readonly data: ISessionSkillCatalogData,
     @ISessionStateService private readonly states: ISessionStateService,
+    @IConfigService private readonly configService: IConfigService,
   ) {
     super();
     this.states.contributeState(skillCatalogContributionsKey);
@@ -93,19 +100,17 @@ export class SessionSkillCatalogService
   }
 
   private remerge(): void {
-    const m = new InMemorySkillCatalog();
     const base = this.data.catalog;
+    const disablePolicy =
+      this.data.disablePolicy ??
+      new SkillDisablePolicy(this.configService.get<SkillsConfig>(SKILLS_SECTION));
+    const m = new InMemorySkillCatalog(disablePolicy, base);
     for (const skill of base.listDefaultSkills()) m.register(skill, { replace: true });
     m.registerVariants(base.listSkills(), { replace: true });
     m.addRoots(base.getSkillRoots());
     m.recordSkipped(base.getSkippedByPolicy());
     const ordered = [...this.contributions.values()].toSorted((a, b) => a.priority - b.priority);
-    for (const { c } of ordered) {
-      for (const skill of c.skills) m.register(skill, { replace: true });
-      m.registerVariants(c.variants ?? c.skills, { replace: true });
-      m.addRoots(c.scannedRoots ?? []);
-      m.recordSkipped(c.skipped ?? []);
-    }
+    for (const { c } of ordered) m.applyContribution(c);
     this.merged = m;
   }
 }
