@@ -374,6 +374,7 @@ describe('loadMcpServers', () => {
 
   it.each([
     { type: 'websocket', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
+    { type: 'constructor', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
     { type: 'sse', entry: { command: 'npx' }, transport: 'stdio' },
     { type: 'stdio', entry: { url: 'https://mcp.example.com/mcp' }, transport: 'http' },
   ])(
