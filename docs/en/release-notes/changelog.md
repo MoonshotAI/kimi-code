@@ -10,23 +10,20 @@ This page documents the changes in each Kimi Code CLI release.
 
 ### Polish
 
-- Experimental: improve task orchestration in the experimental Tower mode (enable the `tower` experiment and run `/tower on`).
+- Experimental: batch-schedule Tower subagents via scripts to reduce token usage.
 - Improve execution ordering for parallel tool calls.
-- Apply changes to `hooks` in `config.toml` automatically in the current session without manual reloading.
+- Apply changes to `hooks` in `config.toml` automatically without manual reloading.
 - Make agent responses more direct, with fewer unnecessary disclaimers and redundant explanations.
+- Remove global full-text search (`/api/v1/search` and its configuration options are no longer available).
 
 ### Bug Fixes
 
 - Fix MCP servers and background command processes remaining running after exiting the CLI.
-- Fix tasks still starting when stopped immediately after approving a command or sending a message.
-- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and avoid removing other service configurations on sign-out.
-- Fix multiple Windows compatibility issues across sign-in, path completion, worktree cleanup, and status line commands.
-- Fix occasional failures when compacting long conversations and when resuming older sessions containing images, videos, or audio.
+- Fix tasks still running when stopped immediately after approving a command or sending a message.
+- Fix valid `config.toml` configurations causing errors during sign-in, sign-out, or workspace switching, and other service configurations being removed on sign-out.
+- Fix occasional failures when compacting long conversations and when resuming older sessions with images, videos, or audio.
+- Fix multiple Windows compatibility issues across sign-in, path completion, `worktree` cleanup, and status line commands.
 - Fix several known issues and make various refinements. See the [changelog on GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md) for more technical entries.
-
-### Other
-
-- Remove the global full-text search feature (`/api/v1/search` and its configuration options are no longer available).
 
 ## 2.9.1 (2026-12-07)
 
