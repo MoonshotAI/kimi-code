@@ -6,6 +6,32 @@ outline: 2
 
 本页记录 Kimi Code CLI 每个版本的变更内容。
 
+## 2.10.0（2026-12-10）
+
+### 新功能
+
+- Tower 模式新增 TowerExec JavaScript 沙盒（`tower.*`）作为统一编排工具，替代原有的独立 Tower 工具。开启 `tower` 实验后可通过 `/tower on` 启用。
+- 新增实验性 `read_media_merged` 选项，新会话可直接用 `Read` 读取图片和视频，无需单独的 `ReadMediaFile` 工具。可在 `/lab`、「设置 > 实验室」或设置 `KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED=1` 开启。
+
+### 优化
+
+- 使用 `/model` 或 `/effort` 保存默认模型或思考强度时，现会始终同时保存思考强度。对于 Kimi 订阅模型，不低于模型默认档位的思考强度会保存为该模型的默认档位；其他供应商保存所选档位。
+- 并行工具调用中的文件编辑与写入会先于依赖它们的 Shell 命令执行，只读 Shell 命令现可并发运行。
+- 开启文件监听时，保存到 `config.toml` 的 hooks 会在运行中的会话自动生效，无需再执行 `/plugins reload` 或 `/reload`。
+- Agent 汇报结果更直接，不再主动附加未要求的免责声明，或反驳你未提出的观点。
+
+### 修复
+
+- 修复关闭终端、二次 `Ctrl+C`、崩溃或收到终止信号退出 CLI、`kimi web` 或 `kimi acp` 时 MCP 服务器与后台命令进程残留的问题；刚批准命令或发送消息后立即停止时，会在启动前将其取消。
+- 修复 `config.toml` 包含新版 hooks 事件、`google-genai` 协议模型或省略 `max_context_size` 等合法配置时，登录、登出与切换工作区报配置无效错误的问题；登出时不再删除无关的 `[services.*]` 配置，也不再写入已废弃的 `max_steps_per_run`。
+- 修复 Windows 下的多项问题，包括 `kimi login` / `kimi acp --login` 登录崩溃、输入框与 `/add-dir` 的盘符路径补全、worktree 删除、并发写入文件以及含双引号的自定义状态栏命令。
+- 修复上下文用量被高估时对话压缩失败的问题，并确保恢复早期内联图片、视频或音频已落盘到本地存储的会话时正常运行。
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)。
+
+### 其他
+
+- 移除全局全文搜索（`/api/v1/search` 及其配置项不再可用），并将 minidb 会话索引替换为基于 Node.js `node:sqlite` 的单一后端，不可用时自动回退为直接读取会话文件。
+
 ## 2.9.1（2026-12-07）
 
 ### 修复
