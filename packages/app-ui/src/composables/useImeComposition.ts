@@ -1,4 +1,5 @@
-import { onUnmounted } from 'vue';
+import { watch } from 'vue';
+import { useUiDocument } from './uiDocument';
 
 const COMPOSITION_END_GUARD_MS = 100;
 
@@ -36,17 +37,18 @@ export function useImeComposition(): {
     );
   }
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('focusin', resetComposition, true);
-    window.addEventListener('focusout', resetComposition, true);
-  }
-
-  onUnmounted(() => {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('focusin', resetComposition, true);
-      window.removeEventListener('focusout', resetComposition, true);
-    }
-  });
+  const uiDocument = useUiDocument();
+  watch(() => typeof document === 'undefined' ? undefined : uiDocument.value, (eventDocument, _previous, onCleanup) => {
+    const eventWindow = eventDocument?.defaultView ?? (typeof window === 'undefined' ? undefined : window);
+    if (eventWindow === undefined) return;
+    resetComposition();
+    eventWindow.addEventListener('focusin', resetComposition, true);
+    eventWindow.addEventListener('focusout', resetComposition, true);
+    onCleanup(() => {
+      eventWindow.removeEventListener('focusin', resetComposition, true);
+      eventWindow.removeEventListener('focusout', resetComposition, true);
+    });
+  }, { immediate: true });
 
   return { handleCompositionStart, handleCompositionEnd, resetComposition, isComposingKeyEvent };
 }

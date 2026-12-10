@@ -50,6 +50,7 @@ export function dragOverlayScrollbarThumb(
   onStop: () => void,
 ): () => void {
   event.preventDefault();
+  const eventWindow = el.ownerDocument.defaultView ?? window;
   const dragPointerId = event.pointerId;
   (event.target as HTMLElement).setPointerCapture?.(event.pointerId);
   const trackRange = el.clientHeight - trackInset * 2 - thumbHeight;
@@ -65,14 +66,14 @@ export function dragOverlayScrollbarThumb(
     stop();
   };
   const stop = (): void => {
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointercancel', onUp);
+    eventWindow.removeEventListener('pointerup', onUp);
+    eventWindow.removeEventListener('pointermove', onMove);
+    eventWindow.removeEventListener('pointercancel', onUp);
     onStop();
   };
-  window.addEventListener('pointermove', onMove);
-  window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
+  eventWindow.addEventListener('pointermove', onMove);
+  eventWindow.addEventListener('pointerup', onUp);
+  eventWindow.addEventListener('pointercancel', onUp);
   return stop;
 }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, shallowRef, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@moonshot-ai/app-markdown', async () => {
@@ -14,7 +14,7 @@ vi.mock('@moonshot-ai/app-markdown', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey, UiDocumentKey } from '@moonshot-ai/app-ui';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 import QuestionCard from '../src/chat/QuestionCard.vue';
 
@@ -55,6 +55,56 @@ async function selectedLabels(input: UIQuestion): Promise<string[]> {
 }
 
 describe('QuestionCard recommended options', () => {
+  it('moves question keyboard controls with its floating document', async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const floating = frame.contentDocument!;
+    const uiDocument = shallowRef(document);
+    const answer = vi.fn();
+    const dismiss = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({ render: () => h(QuestionCard, {
+      question: question([{ label: 'First' }, { label: 'Second' }]),
+      onAnswer: answer,
+      onDismiss: dismiss,
+    }) });
+    app.provide(UiDocumentKey, uiDocument);
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    const press = (target: Document, key: string): void => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    };
+    try {
+      await nextTick();
+      floating.body.append(host);
+      uiDocument.value = floating;
+      await nextTick();
+      press(document, '2');
+      await nextTick();
+      expect(host.querySelector('.qopt.selected')).toBeNull();
+      press(floating, '2');
+      await nextTick();
+      expect(host.querySelector('.qopt.selected .qopt-label')?.textContent).toBe('Second');
+      press(floating, 'ArrowUp');
+      await nextTick();
+      expect(host.querySelector('.qopt.selected .qopt-label')?.textContent).toBe('First');
+      press(floating, 'Enter');
+      expect(answer).toHaveBeenCalledWith('q-1', expect.objectContaining({ answers: { q_0: { kind: 'single', optionId: 'opt_0_0' } } }));
+      press(floating, 'Escape');
+      expect(dismiss).toHaveBeenCalledWith('q-1');
+      document.body.append(host);
+      uiDocument.value = document;
+      await nextTick();
+      press(floating, 'Escape');
+      expect(dismiss).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.append(host);
+      uiDocument.value = document;
+      frame.remove();
+    }
+  });
+
   it('preselects only the option whose label ends with the recommended marker', async () => {
     const selected = await selectedLabels(
       question([

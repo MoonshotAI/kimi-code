@@ -1,30 +1,28 @@
-const subscribers = new Set<() => void>();
-let installed = false;
-
-function notify(): void {
-  for (const subscriber of subscribers) subscriber();
+interface ViewportSubscribers {
+  subscribers: Set<() => void>;
+  notify: () => void;
 }
 
-function install(): void {
-  if (installed || typeof window === 'undefined') return;
-  installed = true;
-  window.addEventListener('resize', notify);
-}
+const windows = new WeakMap<Window, ViewportSubscribers>();
 
-function uninstall(): void {
-  if (!installed) return;
-  installed = false;
-  window.removeEventListener('resize', notify);
-}
-
-export function subscribeViewportChange(subscriber: () => void): () => void {
-  subscribers.add(subscriber);
-  install();
+export function subscribeViewportChange(subscriber: () => void, eventWindow: Window = window): () => void {
+  let entry = windows.get(eventWindow);
+  if (entry === undefined) {
+    const subscribers = new Set<() => void>();
+    const notify = (): void => { for (const listener of subscribers) listener(); };
+    entry = { subscribers, notify };
+    windows.set(eventWindow, entry);
+    eventWindow.addEventListener('resize', notify);
+  }
+  entry.subscribers.add(subscriber);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    subscribers.delete(subscriber);
-    if (subscribers.size === 0) uninstall();
+    entry.subscribers.delete(subscriber);
+    if (entry.subscribers.size === 0) {
+      eventWindow.removeEventListener('resize', entry.notify);
+      windows.delete(eventWindow);
+    }
   };
 }

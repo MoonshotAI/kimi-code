@@ -830,6 +830,10 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.dom.setAttribute('aria-disabled', String(!next));
     },
 
+    updateRoot(): void {
+      view.updateRoot();
+    },
+
     stashState(sessionId: string): void {
       stashEditorState(sessionId, view.state);
     },

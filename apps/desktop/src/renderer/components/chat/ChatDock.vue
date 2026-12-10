@@ -19,7 +19,7 @@ import { SubagentGrid } from '@moonshot-ai/app-components';
 import { TodoCard } from '@moonshot-ai/app-components';
 import { WorkPill } from '@moonshot-ai/app-components';
 import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot, useUiDocument } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
@@ -90,6 +90,7 @@ const focusComposer = computed(
 );
 const panelExpanded = computed(() => !props.inline && panelApi?.isExpanded() === true);
 const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
+const uiDocument = useUiDocument();
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
@@ -281,15 +282,15 @@ function onWorkBodyScroll(e: Event): void {
 let workBodyResizeObserver: ResizeObserver | null = null;
 
 watch(
-  () => props.inactive ? null : props.dockPanel,
-  async (panel) => {
-    if (typeof document !== 'undefined') {
-      document.removeEventListener('mousedown', onDocumentMouseDown, true);
-      document.removeEventListener('keydown', onDocumentKeydown, true);
-      if (panel) {
-        document.addEventListener('mousedown', onDocumentMouseDown, true);
-        document.addEventListener('keydown', onDocumentKeydown, true);
-      }
+  [() => props.inactive ? null : props.dockPanel, uiDocument],
+  async ([panel, doc], _previous, onCleanup) => {
+    if (panel) {
+      doc.addEventListener('mousedown', onDocumentMouseDown, true);
+      doc.addEventListener('keydown', onDocumentKeydown, true);
+      onCleanup(() => {
+        doc.removeEventListener('mousedown', onDocumentMouseDown, true);
+        doc.removeEventListener('keydown', onDocumentKeydown, true);
+      });
     }
     workBodyResizeObserver?.disconnect();
     workBodyResizeObserver = null;
@@ -414,10 +415,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('mousedown', onDocumentMouseDown, true);
-    document.removeEventListener('keydown', onDocumentKeydown, true);
-  }
   dockResizeObserver?.disconnect();
   dockResizeObserver = null;
   workBodyResizeObserver?.disconnect();

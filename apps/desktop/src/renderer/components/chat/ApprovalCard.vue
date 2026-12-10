@@ -6,7 +6,7 @@ import type { ApprovalDecision } from '../../api/types';
 import { useAppearance } from '@moonshot-ai/app-core/composables';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, Spinner, Textarea, Tooltip, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon, IconButton, Spinner, Textarea, Tooltip, openDialogCount, useImeComposition, useUiDocument } from '@moonshot-ai/app-ui';
 import { browserApprovalPresentation, HighlightedCode, createCwdAssumedResolver } from '@moonshot-ai/app-components';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
@@ -29,6 +29,8 @@ const emit = defineEmits<{
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
+const uiDocument = useUiDocument();
+const active = ref(false);
 
 const client = useKimiWebClient();
 const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
@@ -302,7 +304,7 @@ function rejectAndExitPlan(via: ApprovalVia): void {
 
 
 function handleKeydown(e: KeyboardEvent): void {
-  const active = document.activeElement;
+  const active = uiDocument.value.activeElement;
   const tag = (active?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable)) return;
   if (e.altKey || e.shiftKey || e.repeat || isComposingKeyEvent(e)) return;
@@ -341,15 +343,19 @@ function handleKeydown(e: KeyboardEvent): void {
   else if (digit === '4') { e.preventDefault(); openFeedback(); }
 }
 
-onMounted(() => document.addEventListener('keydown', handleKeydown, true));
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown, true));
-onDeactivated(() => document.removeEventListener('keydown', handleKeydown, true));
+watch([uiDocument, active], ([doc, enabled], _previous, onCleanup) => {
+  if (!enabled) return;
+  doc.addEventListener('keydown', handleKeydown, true);
+  onCleanup(() => doc.removeEventListener('keydown', handleKeydown, true));
+}, { flush: 'post' });
+onMounted(() => { active.value = true; });
+onDeactivated(() => { active.value = false; });
 onActivated(() => {
-  document.addEventListener('keydown', handleKeydown, true);
+  active.value = true;
   if (!feedbackOpen.value) return;
   void nextTick(() => {
     fitFeedback();
-    if (document.activeElement === document.body) feedbackRef.value?.el?.focus({ preventScroll: true });
+    if (uiDocument.value.activeElement === uiDocument.value.body) feedbackRef.value?.el?.focus({ preventScroll: true });
   });
 });
 onUpdated(updateScrollSeams);

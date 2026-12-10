@@ -1,5 +1,5 @@
 
-export function startMentionSelectionSync(getRoot: () => ParentNode | null): () => void {
+export function startMentionSelectionSync(getRoot: () => ParentNode | null, eventDocument: Document = document): () => void {
   let marked = new Set<Element>();
   const sync = (): void => {
     const root = getRoot();
@@ -7,7 +7,7 @@ export function startMentionSelectionSync(getRoot: () => ParentNode | null): () 
     const selection = root.ownerDocument?.getSelection?.() ?? document.getSelection();
     const range = selection && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0) : null;
     let rootIntersected = false;
-    if (range && root instanceof Node) {
+    if (range && (root.nodeType !== undefined || root instanceof Node)) {
       try {
         rootIntersected = range.intersectsNode(root);
       } catch {
@@ -33,6 +33,6 @@ export function startMentionSelectionSync(getRoot: () => ParentNode | null): () 
     }
     marked = covered;
   };
-  document.addEventListener('selectionchange', sync);
-  return () => document.removeEventListener('selectionchange', sync);
+  eventDocument.addEventListener('selectionchange', sync);
+  return () => eventDocument.removeEventListener('selectionchange', sync);
 }

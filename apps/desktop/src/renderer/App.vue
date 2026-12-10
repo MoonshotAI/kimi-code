@@ -1330,7 +1330,7 @@ watch(
 const pastedTextStats = usePastedTextStats();
 
 onMounted(() => {
-  const stop = startMentionTooltip({
+  const start = (doc: Document): (() => void) => startMentionTooltip({
     resolveSkill: (name, path) => client.skills.value.find((s) => s.name === name && (path === undefined || s.path === path)) ?? null,
     openPath: (target) => void panel.openFilePreview(target),
     openAttachment: (target) => onAttachmentOpen(target),
@@ -1374,8 +1374,33 @@ onMounted(() => {
     probePath: (path, kind) => client.probeWorkspacePath(path, kind),
     skillsLoaded: () => client.skillsLoaded.value,
     probeScope: () => client.activeSessionId.value || client.activeWorkspaceId.value,
+  }, doc);
+  const stops = new Map<Document, () => void>();
+  const stopWatch = watch(() => panelTabsRef.value?.pfcHostEl?.ownerDocument ?? document, (doc) => {
+    const documents = new Set([document, doc]);
+    for (const [owner, stop] of stops) {
+      if (!documents.has(owner)) {
+        stop();
+        stops.delete(owner);
+      }
+    }
+    for (const owner of documents) {
+      if (stops.has(owner)) continue;
+      const stop = start(owner);
+      const child = owner === document ? null : owner.defaultView;
+      child?.addEventListener('keydown', onShortcutKeydown);
+      child?.addEventListener('mouseup', onHistoryMouseButton);
+      stops.set(owner, () => {
+        child?.removeEventListener('keydown', onShortcutKeydown);
+        child?.removeEventListener('mouseup', onHistoryMouseButton);
+        stop();
+      });
+    }
+  }, { immediate: true });
+  onUnmounted(() => {
+    stopWatch();
+    for (const stop of stops.values()) stop();
   });
-  onUnmounted(stop);
 });
 
 const mediaLightbox = ref<ToolMedia | null>(null);

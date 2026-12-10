@@ -86,7 +86,7 @@ Clicking a file in the file tree keeps a tab named after the file. Clicking the 
 
 Maximize a file, diff, dashboard, or other preview panel in the desktop app or Web UI, then click the "Tell Kimi what to do" capsule at the bottom to show the current main conversation's history and message box. Scroll up to read previous messages and load older history as needed. Switching between these preview tabs preserves your unsent draft and whether the overlay is expanded or collapsed; collapsing it also keeps your draft.
 
-Browser and terminal panels are available only in the desktop app and use the same capsule. In the browser panel, the webpage area adjusts its height as you expand or collapse the chat, so both the webpage and chat remain usable.
+Browser and terminal panels are available only in the desktop app and use the same capsule. Browser chat floats over the original webpage. Expanding or collapsing it preserves the webpage's dimensions and scroll position, and the webpage outside the overlay remains clickable, editable, and scrollable.
 
 You can send messages, stop the current response, and handle approvals in the overlay. Approval requests and questions that need your response open it automatically. Side chats keep their own message box. The overlay is not shown in the mobile layout.
 

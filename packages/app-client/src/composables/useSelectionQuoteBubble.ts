@@ -1,5 +1,5 @@
 import { onMounted, onUnmounted, ref, type Ref } from 'vue';
-import { SELECTION_QUOTE_ENABLED, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../lib/quoteSelection';
+import { retainSelectionPointer, SELECTION_QUOTE_ENABLED, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../lib/quoteSelection';
 
 export interface UseSelectionQuoteBubbleOptions {
   root: Ref<HTMLElement | null>;
@@ -28,18 +28,7 @@ export function useSelectionQuoteBubble(options: UseSelectionQuoteBubbleOptions)
     if (!SELECTION_QUOTE_ENABLED) return;
     setTimeout(() => {
       const anchor = dismissed ? null : selectionQuoteAnchor(window.getSelection(), options.containerSelector);
-      if (anchor !== null) {
-        const prev = selectionBubble.value;
-        const carry =
-          prev !== null && prev.quote === anchor.quote && prev.x === anchor.x && prev.y === anchor.y && prev.bottom === anchor.bottom ? prev : null;
-        const px = pointer?.x ?? carry?.px;
-        const py = pointer?.y ?? carry?.py;
-        if (px !== undefined && py !== undefined) {
-          anchor.px = px;
-          anchor.py = py;
-        }
-      }
-      selectionBubble.value = anchor;
+      selectionBubble.value = retainSelectionPointer(anchor, selectionBubble.value, pointer);
       quoteSource = anchor === null ? undefined : options.captureSource?.(window.getSelection());
     }, 0);
   }

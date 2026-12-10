@@ -1,4 +1,6 @@
 import { ipcRenderer } from 'electron';
+import { asBrowserBounds } from '../../../shared/browser-bounds';
+import type { PreviewChatBridge } from '../../../shared/preview-chat';
 import {
   asBrowserAnnotationPickOptions,
   asBrowserAnnotationPickRequest,
@@ -99,7 +101,7 @@ import {
   type BrowserUiResponse,
 } from '../../../shared/browser-automation-ui';
 
-export type BrowserBridge = {
+export type BrowserBridge = PreviewChatBridge & {
   browserOverlaySupported: boolean;
   getBrowserState: (browserId: BrowserId) => Promise<BrowserState>;
   browserNavigate: (browserId: BrowserId, address: string) => Promise<BrowserState>;
@@ -192,6 +194,18 @@ export type BrowserBridge = {
 
 export const browserBridge: BrowserBridge = {
   browserOverlaySupported: process.argv.includes('--kimi-native-overlay-host'),
+  previewChatSupported: process.argv.includes('--kimi-native-overlay-host'),
+  previewChatSetBounds: async (value) => {
+    const bounds = asBrowserBounds(value);
+    if (bounds === null) throw new Error('Invalid preview chat bounds');
+    await ipcRenderer.invoke('kimi:preview-chat-set-bounds', bounds);
+  },
+  previewChatSetVisible: async (visible) => {
+    if (typeof visible !== 'boolean') throw new Error('Invalid preview chat visibility');
+    await ipcRenderer.invoke('kimi:preview-chat-set-visible', visible);
+  },
+  previewChatFocus: async () => { await ipcRenderer.invoke('kimi:preview-chat-focus'); },
+  previewChatClose: async () => { await ipcRenderer.invoke('kimi:preview-chat-close'); },
   browserGetSessions: async () => {
     const sessions = asBrowserPanelSessions(await ipcRenderer.invoke('kimi:browser-get-sessions'));
     if (sessions === null) throw new Error('browser-get-sessions: invalid response');

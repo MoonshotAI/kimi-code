@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, shallowRef, Teleport, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { IconResolverKey, UiDocumentKey } from '@moonshot-ai/app-ui';
 
 vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
@@ -46,6 +46,7 @@ vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }
 
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
+import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 
 const FEEDBACK = 'Put it in the README instead';
 const approval = (approvalId: string) => ({
@@ -80,6 +81,37 @@ afterEach(() => {
 });
 
 describe('ChatDock pending approvals', () => {
+  it('moves approval shortcuts with the chat document and leaves the old document inactive', async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const childDocument = frame.contentDocument!;
+    const owner = shallowRef(document);
+    const decisions = vi.fn();
+    app = createApp({
+      render: () => h(Teleport, { to: owner.value.body }, h(ApprovalCard, {
+        block: approval('approval-1').block,
+        onDecide: decisions,
+      })),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(UiDocumentKey, owner);
+    app.mount(host);
+    await nextTick();
+    owner.value = childDocument;
+    await nextTick();
+    pressKey('1');
+    expect(decisions).not.toHaveBeenCalled();
+    childDocument.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+    expect(decisions).toHaveBeenCalledExactlyOnceWith({ decision: 'approved' });
+    owner.value = document;
+    await nextTick();
+    decisions.mockClear();
+    childDocument.dispatchEvent(new KeyboardEvent('keydown', { key: '3', bubbles: true, cancelable: true }));
+    expect(decisions).not.toHaveBeenCalled();
+    frame.remove();
+  });
+
   it('shows the requesting subagent beside its complete command and approves that request', async () => {
     const command = 'echo audited > audit.txt';
     const decisions = vi.fn();

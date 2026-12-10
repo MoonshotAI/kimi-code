@@ -25,7 +25,7 @@ import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-comp
 import TranscriptSearch from './TranscriptSearch.vue';
 import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
-import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, UiDocumentKey, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
 import { safeRemove, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -133,6 +133,8 @@ const previewChatActive = computed(() =>
   panelApi.activeTabType() !== 'btw',
 );
 const previewChatHost = computed(() => panelApi?.pfcHost() ?? null);
+const uiDocument = computed(() => previewChatActive.value ? previewChatHost.value?.ownerDocument ?? document : document);
+provide(UiDocumentKey, uiDocument);
 const previewChatRef = ref<InstanceType<typeof PreviewChatOverlay> | null>(null);
 
 const turns = client.turns;
@@ -261,7 +263,7 @@ function wsPanelItems(): HTMLElement[] {
 
 function focusWsItem(key: string, shiftKey = false): boolean {
   const items = wsPanelItems();
-  const current = items.indexOf(document.activeElement as HTMLElement);
+  const current = items.indexOf(uiDocument.value.activeElement as HTMLElement);
   const next = menuNavigationIndex(key, shiftKey, current, items.length);
   if (next === null || next < 0) return false;
   items[next]?.focus();
@@ -540,7 +542,7 @@ function openTranscriptSearch(): void {
     transcriptSearchRef.value?.focusInput();
     return;
   }
-  searchPreFocus = document.activeElement;
+  searchPreFocus = uiDocument.value.activeElement;
   transcriptSearchOpen.value = true;
   track('search_opened', {});
 }
@@ -780,12 +782,12 @@ function onDocumentPointerDown(event: PointerEvent): void {
 }
 
 function onTranscriptSelectionChange(): void {
-  const selection = document.getSelection();
+  const selection = uiDocument.value.getSelection();
   if (!selection || selection.isCollapsed) historySelection.value = false;
 }
 
 async function selectAllRegion(target: EventTarget | null): Promise<void> {
-  const attended = target instanceof Element && target !== document.body ? target : lastPointerTarget;
+  const attended = target instanceof Element && target !== uiDocument.value.body ? target : lastPointerTarget;
   const previewChat = closestRegion(attended, '[data-preview-chat-open="true"]');
   const panel = previewChat ? null : closestRegion(attended, '.global-preview');
   if (panel) {
@@ -794,7 +796,7 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
     const unmarkedContent = body === null ? panel : [...body.children].find(element => !element.closest('[aria-hidden="true"], [inert]'));
     const selectionTarget = content ?? unmarkedContent;
     if (selectionTarget) selectContentsOf(selectionTarget);
-    else document.getSelection()?.removeAllRanges();
+    else uiDocument.value.getSelection()?.removeAllRanges();
     return;
   }
   historySelection.value = true;
@@ -834,27 +836,20 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 }
 
-onMounted(() => {
-  document.addEventListener('selectionchange', onTranscriptSelectionChange);
-  nextTick(() => {
-    if (typeof document !== 'undefined') {
-      document.addEventListener('keydown', onKeyDown);
-      document.addEventListener('pointerdown', onDocumentPointerDown, true);
-      document.addEventListener('compositionstart', handleCompositionStart);
-      document.addEventListener('compositionend', handleCompositionEnd);
-    }
+watch(uiDocument, (doc, _previous, onCleanup) => {
+  doc.addEventListener('selectionchange', onTranscriptSelectionChange);
+  doc.addEventListener('keydown', onKeyDown);
+  doc.addEventListener('pointerdown', onDocumentPointerDown, true);
+  doc.addEventListener('compositionstart', handleCompositionStart);
+  doc.addEventListener('compositionend', handleCompositionEnd);
+  onCleanup(() => {
+    doc.removeEventListener('selectionchange', onTranscriptSelectionChange);
+    doc.removeEventListener('keydown', onKeyDown);
+    doc.removeEventListener('pointerdown', onDocumentPointerDown, true);
+    doc.removeEventListener('compositionstart', handleCompositionStart);
+    doc.removeEventListener('compositionend', handleCompositionEnd);
   });
-});
-
-onUnmounted(() => {
-  document.removeEventListener('selectionchange', onTranscriptSelectionChange);
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('keydown', onKeyDown);
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('compositionstart', handleCompositionStart);
-    document.removeEventListener('compositionend', handleCompositionEnd);
-  }
-});
+}, { immediate: true, flush: 'post' });
 
 async function locateTaskRecord(sessionId: string, target: { turnNumber?: number; toolId?: string }, current: () => boolean): Promise<boolean> {
   const turnId = await client.findTaskTurn(sessionId, target, current);
@@ -1288,8 +1283,8 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
 }
 .preview-chat-layout {
   --read-max: 760px;
-  height: min(520px, 60vh);
-  max-height: calc(100dvh - 180px);
+  height: min(520px, calc(var(--preview-chat-viewport-height, 100vh) * 0.6));
+  max-height: calc(var(--preview-chat-viewport-height, 100dvh) - 180px);
 }
 .preview-chat-layout .content-wrap {
   min-height: 0;

@@ -85,6 +85,7 @@ export interface ComposerEditorApi extends TextFieldLike {
   getOrderedAttachmentIds(): string[];
   textOffsetAtCoords(coords: { left: number; top: number }): number | null;
   setEditable(editable: boolean): void;
+  updateRoot(): void;
   stashState(sessionId: string): void;
   restoreState(sessionId: string): boolean;
   destroy(): void;

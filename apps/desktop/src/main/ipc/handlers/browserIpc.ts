@@ -1,4 +1,6 @@
 import { browserIdsForSite, clearBrowserSiteData } from '../../browser/browser-view';
+import { closePreviewChat, focusPreviewChat, setPreviewChatBounds, setPreviewChatVisible } from '../../browser/preview-chat';
+import { asBrowserBounds } from '../../../shared/browser-bounds';
 import { browserValidators as annotationValidators } from '../../../shared/browser-annotation';
 import { isBrowserTabCommand } from '../../../shared/browser';
 import { isBrowserControlConfig } from '../../../shared/browser-control';
@@ -107,6 +109,25 @@ import { browserValidators as receiptValidators } from '../../../shared/browser-
 import { copyBrowserReceipts, deleteBrowserReceipts, readBrowserReceipt } from '../../browser/browser-receipts';
 
 export function registerBrowserIpc(): void {
+  ipcMain.handle(IPC.previewChatSetBounds, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error('preview-chat-set-bounds: unknown sender');
+    const bounds = asBrowserBounds(payload);
+    if (bounds === null) throw new Error('preview-chat-set-bounds: invalid bounds');
+    setPreviewChatBounds(bounds);
+  });
+  ipcMain.handle(IPC.previewChatSetVisible, (event, visible: unknown) => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error('preview-chat-set-visible: unknown sender');
+    if (typeof visible !== 'boolean') throw new Error('preview-chat-set-visible: invalid visibility');
+    setPreviewChatVisible(visible);
+  });
+  ipcMain.handle(IPC.previewChatFocus, event => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error('preview-chat-focus: unknown sender');
+    focusPreviewChat();
+  });
+  ipcMain.handle(IPC.previewChatClose, event => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) throw new Error('preview-chat-close: unknown sender');
+    closePreviewChat();
+  });
   const localPagesAllowed = createLocalPagesPolicy({
     isPackaged: app.isPackaged,
     env: process.env,

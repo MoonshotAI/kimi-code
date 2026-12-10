@@ -42,6 +42,18 @@ export interface SelectionQuoteAnchor {
   py?: number;
 }
 
+export function retainSelectionPointer(anchor: SelectionQuoteAnchor | null, previous: SelectionQuoteAnchor | null, pointer?: { x: number; y: number }): SelectionQuoteAnchor | null {
+  if (anchor === null) return null;
+  const matching = previous !== null && previous.quote === anchor.quote && previous.x === anchor.x && previous.y === anchor.y && previous.bottom === anchor.bottom;
+  const px = pointer?.x ?? (matching ? previous.px : undefined);
+  const py = pointer?.y ?? (matching ? previous.py : undefined);
+  if (px !== undefined && py !== undefined) {
+    anchor.px = px;
+    anchor.py = py;
+  }
+  return anchor;
+}
+
 function reachesRoot(el: Element, root: Node): boolean {
   let current: Element | null = el;
   while (current !== null) {

@@ -164,8 +164,8 @@ function onPillKeydown(segment: InlineSegment, event: KeyboardEvent): void {
 }
 
 function onCopy(event: ClipboardEvent): void {
-  const selection = window.getSelection();
   const root = event.currentTarget as HTMLElement | null;
+  const selection = root?.ownerDocument.getSelection() ?? null;
   if (selection === null || root === null || event.clipboardData === null) return;
   const range = composerSelectionRange(root, selection);
   if (range === null) return;

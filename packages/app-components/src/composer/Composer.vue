@@ -145,6 +145,7 @@ import {
   Spinner,
   Tooltip,
   trackMenuSurface,
+  useUiDocument,
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
@@ -185,6 +186,9 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const panelApi = inject(panelApiKey, undefined);
+const uiDocument = useUiDocument();
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
+const nativeMenuDocument = computed(() => uiDocument.value === document);
 const client = useKimiWebClient();
 
 const sessionId = client.activeSessionId;
@@ -700,7 +704,7 @@ onMounted(() => {
   editor.refreshAttachmentLabels();
   editor.setEditable(!starting.value);
   editorRef.value = editor;
-  stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value);
+  stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value, uiDocument.value);
 
   watchEffect(() => {
     editor?.setWorkMode(
@@ -1100,22 +1104,22 @@ function onEditorSelectionChange(): void {
 watch(
   () => !isMobile.value && slashOpen.value,
   (open) => {
-    if (open) document.addEventListener('selectionchange', onEditorSelectionChange);
-    else document.removeEventListener('selectionchange', onEditorSelectionChange);
+    if (open) uiDocument.value.addEventListener('selectionchange', onEditorSelectionChange);
+    else uiDocument.value.removeEventListener('selectionchange', onEditorSelectionChange);
   },
 );
 
 watch(
   () => !isMobile.value && (slashOpen.value || mentionOpen.value),
   (open) => {
-    if (open) document.addEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
-    else document.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+    if (open) uiDocument.value.addEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+    else uiDocument.value.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
   },
 );
 
 onUnmounted(() => {
-  document.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
-  document.removeEventListener('selectionchange', onEditorSelectionChange);
+  uiDocument.value.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+  uiDocument.value.removeEventListener('selectionchange', onEditorSelectionChange);
 });
 
 watch(() => scopeId.value, () => {
@@ -1149,7 +1153,7 @@ function insertFolderPaths(paths: string[]): void {
     return;
   }
   let firstPos: number | undefined =
-    document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
+    uiDocument.value.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
   for (const path of paths) {
     const plan = planFolderAttachment(attachmentEntries.value, path);
     ed.insertAttachment({ attId: plan.attId, name: plan.name, kind: 'folder' }, firstPos);
@@ -1164,7 +1168,7 @@ function insertPathMention(path: string, kind: 'file' | 'folder'): void {
   const ed = editor;
   resetHistoryBrowse();
   if (!ed) return;
-  const pos = document.activeElement === ed.dom ? (ed.selectionStart ?? ed.getText().length) : ed.getText().length;
+  const pos = uiDocument.value.activeElement === ed.dom ? (ed.selectionStart ?? ed.getText().length) : ed.getText().length;
   ed.insertMention({ kind, name: basename(path) || path, path }, { start: pos, end: pos });
   closeSlashMenu();
   closeMentionMenu();
@@ -1254,7 +1258,7 @@ function insertFileAttachments(
         pos = ed.textOffsetAtCoords({ left: context.at.clientX, top: context.at.clientY }) ?? ed.getText().length;
         dropPointAvailable = false;
       } else if (!referenceTaken) {
-        pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
+        pos = uiDocument.value.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
       }
       referenceTaken = true;
     }
@@ -1346,7 +1350,7 @@ function insertScreenshotAnnotation(file: File, comment: string): boolean {
   const ed = editor;
   const upload = uploadImage;
   if (!ed || !upload) return false;
-  const pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
+  const pos = uiDocument.value.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
   const kind = attachmentKind(file.type);
   const plan = planFileAttachment(attachmentEntries.value, {
     name: file.name,
@@ -1604,7 +1608,7 @@ const {
   adoptFileAttachment,
   adoptMediaAttachment,
   pasteTarget: () => {
-    const active = document.activeElement;
+    const active = uiDocument.value.activeElement;
     if (active === editor?.dom) return 'editor';
     const composer = editorHostRef.value?.closest('.composer');
     return active instanceof Node && composer?.contains(active) ? 'composer' : 'ignore';
@@ -2393,6 +2397,22 @@ function closeOverlays(): void {
   browserDetails.close();
 }
 
+watch(uiDocument, async (_next, previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  previous.removeEventListener('selectionchange', onEditorSelectionChange);
+  previous.removeEventListener('pointerdown', onTokenMenuOutsidePointerDown, true);
+  previous.removeEventListener('click', onDocClick, true);
+  previous.defaultView?.removeEventListener('resize', onViewportResize);
+  previous.defaultView?.visualViewport?.removeEventListener('resize', onViewportResize);
+  closeOverlays();
+  stopMentionSelectionSync?.();
+  await nextTick();
+  if (!current) return;
+  editor?.updateRoot();
+  stopMentionSelectionSync = startMentionSelectionSync(() => editorHostRef.value, uiDocument.value);
+}, { flush: 'post' });
+
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
 
 defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
@@ -2404,7 +2424,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
   if (opening) void client.refreshAllProviders();
-  if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
+  if (nativeModelMenu?.available && nativeMenuDocument.value && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeCtxCard();
     closeAddMenu();
@@ -2417,13 +2437,13 @@ function toggleDropdown(targetSid?: string): void {
   if (opening) {
     if (!isMobile.value) {
       updateModelMenuPosition();
-      document.addEventListener('click', onDocClick, true);
+      uiDocument.value.addEventListener('click', onDocClick, true);
     }
     permDropdownOpen.value = false;
     ctxCardOpen.value = false;
     addMenuOpen.value = false;
   } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
@@ -2431,12 +2451,12 @@ function closeDropdown(): void {
   nativeModelMenu?.close();
   dropdownOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
 function togglePermDropdown(): void {
-  if (nativePermissionMenu?.available && !isMobile.value && permPillRef.value !== null) {
+  if (nativePermissionMenu?.available && nativeMenuDocument.value && !isMobile.value && permPillRef.value !== null) {
     closeDropdown();
     closeCtxCard();
     closeAddMenu();
@@ -2449,9 +2469,9 @@ function togglePermDropdown(): void {
     dropdownOpen.value = false;
     ctxCardOpen.value = false;
     addMenuOpen.value = false;
-    document.addEventListener('click', onDocClick, true);
+    uiDocument.value.addEventListener('click', onDocClick, true);
   } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
@@ -2459,7 +2479,7 @@ function closePermDropdown(): void {
   nativePermissionMenu?.close();
   permDropdownOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
@@ -2471,16 +2491,16 @@ function toggleCtxCard(): void {
     addMenuOpen.value = false;
     slashOpen.value = false;
     closeMentionMenu();
-    document.addEventListener('click', onDocClick, true);
+    uiDocument.value.addEventListener('click', onDocClick, true);
   } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
 function closeCtxCard(): void {
   ctxCardOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
@@ -2492,20 +2512,20 @@ function toggleAddMenu(): void {
     ctxCardOpen.value = false;
     closeSlashMenu();
     closeMentionMenu();
-    document.addEventListener('click', onDocClick, true);
+    uiDocument.value.addEventListener('click', onDocClick, true);
     void nextTick(() => {
       const root = isMobile.value ? addSheetRef.value : addMenuRef.value;
       root?.querySelector<HTMLElement>('.am-row')?.focus();
     });
   } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
 function closeAddMenu(): void {
   addMenuOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
+    uiDocument.value.removeEventListener('click', onDocClick, true);
   }
 }
 
@@ -2555,7 +2575,7 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
   const root = isMobile.value ? addSheetRef.value : addMenuRef.value;
   const items = Array.from(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
   if (items.length === 0) return;
-  const index = items.indexOf(document.activeElement as HTMLElement);
+  const index = items.indexOf(uiDocument.value.activeElement as HTMLElement);
   const next = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
   items[next]?.focus();
 }
@@ -2643,7 +2663,7 @@ function onDocClick(e: MouseEvent): void {
 }
 
 onUnmounted(() => {
-  document.removeEventListener('click', onDocClick, true);
+  uiDocument.value.removeEventListener('click', onDocClick, true);
 });
 
 const pct = computed(() => {
@@ -2815,7 +2835,7 @@ function updateModelMenuPosition(): void {
   }
   const anchorRect = anchor.getBoundingClientRect();
   modelMenuRight.value = `${Math.max(0, Math.round(toolbar.getBoundingClientRect().right - anchorRect.right))}px`;
-  const viewportTop = window.visualViewport?.offsetTop ?? 0;
+  const viewportTop = uiWindow.value.visualViewport?.offsetTop ?? 0;
   webModelMenuMaxHeight.value = clampModelMenuMaxHeight(anchorRect.top - viewportTop);
 }
 let menuMeasureFrame: number | null = null;
@@ -2876,7 +2896,7 @@ watch(
 
 onMounted(() => {
   scheduleMenuDescriptionMeasure();
-  void document.fonts?.ready.then(scheduleMenuDescriptionMeasure);
+  void uiDocument.value.fonts?.ready.then(scheduleMenuDescriptionMeasure);
 });
 
 onUnmounted(() => {
@@ -3079,7 +3099,7 @@ watch(
   },
 );
 onMounted(() => {
-  void document.fonts?.ready.then(measureToolbarCollapse);
+  void uiDocument.value.fonts?.ready.then(measureToolbarCollapse);
 });
 
 const menuProviders = computed(() =>
@@ -3250,13 +3270,13 @@ function clampToolbarPopupToViewport(options: {
   const style = getComputedStyle(menu);
   const gap = cssPx(style.getPropertyValue('--space-1')) || 4;
   const margin = cssPx(style.getPropertyValue('--space-2')) || 8;
-  const vv = window.visualViewport;
+  const vv = uiWindow.value.visualViewport;
   const viewportTop = vv?.offsetTop ?? 0;
-  const viewportBottom = viewportTop + (vv?.height ?? window.innerHeight);
+  const viewportBottom = viewportTop + (vv?.height ?? uiWindow.value.innerHeight);
   const rect = toolbar.getBoundingClientRect();
   if (rect.width > 0) {
     const viewportLeft = vv?.offsetLeft ?? 0;
-    const viewportRight = viewportLeft + (vv?.width ?? window.innerWidth);
+    const viewportRight = viewportLeft + (vv?.width ?? uiWindow.value.innerWidth);
     const minLeft = Math.min(rect.right, Math.max(rect.left, viewportLeft + margin));
     const maxRight = Math.max(minLeft, Math.min(rect.right, viewportRight - margin));
     const availableWidth = Math.max(0, Math.floor(maxRight - minLeft));
@@ -3341,13 +3361,13 @@ function onViewportResize(): void {
 }
 
 function addModelMenuViewportListeners(): void {
-  window.addEventListener('resize', onViewportResize);
-  window.visualViewport?.addEventListener('resize', onViewportResize);
+  uiWindow.value.addEventListener('resize', onViewportResize);
+  uiWindow.value.visualViewport?.addEventListener('resize', onViewportResize);
 }
 
 function removeModelMenuViewportListeners(): void {
-  window.removeEventListener('resize', onViewportResize);
-  window.visualViewport?.removeEventListener('resize', onViewportResize);
+  uiWindow.value.removeEventListener('resize', onViewportResize);
+  uiWindow.value.visualViewport?.removeEventListener('resize', onViewportResize);
 }
 
 watch([dropdownOpen, permDropdownOpen, ctxCardOpen], ([modelOpen, permOpen, ctxOpen]) => {
@@ -3427,7 +3447,7 @@ watch(permDropdownOpen, open => { if (!open) nativePermissionMenu?.close(); });
 watch(dropdownOpen, (open, wasOpen) => {
   if (open) return;
   nativeModelMenu?.close();
-  if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
+  if (wasOpen && (!nativeModelMenu?.available || !nativeMenuDocument.value || menuOpenedInSheet)) commitModelMenuDraft();
 });
 watch(() => status.value?.modelId, (modelId) => {
   if (!dropdownOpen.value) menuDraftModelId.value = modelId;
@@ -3614,7 +3634,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
           <Transition name="ui-menu-pop">
             <Menu
-              v-if="permDropdownOpen && status && (!nativePermissionMenu?.available || isMobile)"
+              v-if="permDropdownOpen && status && (!nativePermissionMenu?.available || !nativeMenuDocument || isMobile)"
               ref="permDropdownRef"
               class="perm-dropdown"
               :class="{ 'flip-down': permMenuDropDown }"
@@ -3818,7 +3838,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
         <Transition name="ui-menu-pop">
           <ModelQuickMenu
-            v-if="dropdownOpen && status && !nativeModelMenu?.available && !isMobile"
+            v-if="dropdownOpen && status && (!nativeModelMenu?.available || !nativeMenuDocument) && !isMobile"
             ref="modelDropdownRef"
             class="model-dropdown"
             :style="modelMenuStyle"
@@ -3904,7 +3924,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
     </div>
   </div>
 
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <ModelQuickSheet
       v-if="status && isMobile"
       :model-value="dropdownOpen"
@@ -3922,7 +3942,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
        container-type would otherwise capture the sheet's fixed positioning.
        Each sheet's search box edits the same /token or @token as the
        composer's text, so filtering and selection semantics are shared. -->
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <BottomSheet
       :model-value="isMobile && slashOpen"
       :title="t('composer.slashSheetTitle')"
@@ -3957,7 +3977,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
       />
     </BottomSheet>
   </Teleport>
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <BottomSheet
       :model-value="isMobile && mentionOpen"
       :title="t('composer.mentionSheetTitle')"
@@ -3994,7 +4014,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
       />
     </BottomSheet>
   </Teleport>
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <BottomSheet
       :model-value="isMobile && addMenuOpen"
       @update:model-value="onAddSheetClose"

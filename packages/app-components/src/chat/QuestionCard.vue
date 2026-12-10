@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { UIQuestion } from '@moonshot-ai/app-core/client/types';
 import type { QuestionAnswer, QuestionResponse } from '@moonshot-ai/app-core/api';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { Button, Icon, IconButton, openDialogCount, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, openDialogCount, useImeComposition, useUiDocument } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
   question: UIQuestion;
@@ -12,6 +12,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const uiDocument = useUiDocument();
 
 const emit = defineEmits<{
   answer: [questionId: string, response: QuestionResponse];
@@ -284,7 +285,7 @@ watch(step, () => {
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 
 function handleKeydown(e: KeyboardEvent): void {
-  const tag = (document.activeElement?.tagName ?? '').toLowerCase();
+  const tag = (uiDocument.value.activeElement?.tagName ?? '').toLowerCase();
   const inField = tag === 'input' || tag === 'textarea';
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (busy.value) return;
@@ -304,7 +305,7 @@ function handleKeydown(e: KeyboardEvent): void {
 
   if (e.key === 'Escape') {
     if (openDialogCount.value > 0 || e.defaultPrevented) return;
-    if (inField && !cardEl.value?.contains(document.activeElement)) return;
+    if (inField && !cardEl.value?.contains(uiDocument.value.activeElement)) return;
     e.preventDefault();
     dismiss();
     return;
@@ -367,10 +368,15 @@ function handleKeydown(e: KeyboardEvent): void {
   }
 }
 
-onMounted(() => document.addEventListener('keydown', handleKeydown));
-onActivated(() => document.addEventListener('keydown', handleKeydown));
-onDeactivated(() => document.removeEventListener('keydown', handleKeydown));
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
+const keyboardActive = ref(false);
+onMounted(() => { keyboardActive.value = true; });
+onActivated(() => { keyboardActive.value = true; });
+onDeactivated(() => { keyboardActive.value = false; });
+watch([uiDocument, keyboardActive], ([eventDocument, active], _previous, onCleanup) => {
+  if (!active) return;
+  eventDocument.addEventListener('keydown', handleKeydown);
+  onCleanup(() => eventDocument.removeEventListener('keydown', handleKeydown));
+}, { flush: 'sync' });
 </script>
 
 <template>

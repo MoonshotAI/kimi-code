@@ -1,40 +1,44 @@
-let prevX = -1;
-let prevY = -1;
-let curX = -1;
-let curY = -1;
-let armed = false;
-let installed = false;
-
-function invalidatePointerPosition(): void {
-  prevX = -1;
-  prevY = -1;
-  curX = -1;
-  curY = -1;
-  armed = false;
+interface PointerState {
+  previousX: number;
+  previousY: number;
+  x: number;
+  y: number;
+  armed: boolean;
 }
 
-function onMove(event: PointerEvent): void {
-  const hadBaseline = curX >= 0;
-  prevX = curX;
-  prevY = curY;
-  curX = event.clientX;
-  curY = event.clientY;
-  if (hadBaseline && (curX !== prevX || curY !== prevY)) armed = true;
-}
+const states = new WeakMap<Document, PointerState>();
 
-export function ensurePointerTracking(): void {
-  if (installed || typeof document === 'undefined') return;
-  installed = true;
-  document.addEventListener('pointermove', onMove, { capture: true, passive: true });
-  window.addEventListener('blur', invalidatePointerPosition);
-  document.documentElement.addEventListener('pointerleave', invalidatePointerPosition);
+export function ensurePointerTracking(eventDocument: Document | undefined = typeof document === 'undefined' ? undefined : document): void {
+  if (eventDocument === undefined || states.has(eventDocument)) return;
+  const state: PointerState = { previousX: -1, previousY: -1, x: -1, y: -1, armed: false };
+  states.set(eventDocument, state);
+  const invalidate = (): void => {
+    state.previousX = -1;
+    state.previousY = -1;
+    state.x = -1;
+    state.y = -1;
+    state.armed = false;
+  };
+  eventDocument.addEventListener('pointermove', (event: PointerEvent) => {
+    const hadBaseline = state.x >= 0;
+    state.previousX = state.x;
+    state.previousY = state.y;
+    state.x = event.clientX;
+    state.y = event.clientY;
+    if (hadBaseline && (state.x !== state.previousX || state.y !== state.previousY)) state.armed = true;
+  }, { capture: true, passive: true });
+  (eventDocument.defaultView ?? window).addEventListener('blur', invalidate);
+  eventDocument.documentElement.addEventListener('pointerleave', invalidate);
 }
 
 export function isSyntheticPointerMove(event: PointerEvent): boolean {
-  if (!armed) return true;
-  return event.clientX === prevX && event.clientY === prevY;
+  const eventDocument = (event.target as Node | null)?.ownerDocument ?? (typeof document === 'undefined' ? undefined : document);
+  const state = eventDocument === undefined ? undefined : states.get(eventDocument);
+  if (state?.armed !== true) return true;
+  return event.clientX === state.previousX && event.clientY === state.previousY;
 }
 
-export function lastPointerPosition(): { x: number; y: number } {
-  return { x: curX, y: curY };
+export function lastPointerPosition(eventDocument: Document | undefined = typeof document === 'undefined' ? undefined : document): { x: number; y: number } {
+  const state = eventDocument === undefined ? undefined : states.get(eventDocument);
+  return { x: state?.x ?? -1, y: state?.y ?? -1 };
 }

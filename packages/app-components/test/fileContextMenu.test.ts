@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const lib = vi.hoisted(() => ({ copy: vi.fn<(text: string) => Promise<boolean>>() }));
@@ -163,6 +163,71 @@ it('opens from a data-file-path element and prevents the default menu', () => {
   expect(state.cwd).toBe('/repo');
   expect(state.x).toBe(10);
   expect(state.y).toBe(20);
+});
+
+it('keeps file menus, focus, dismissal, and geometry in the originating document', async () => {
+  mountHost(vi.fn(async () => true));
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const child = frame.contentDocument!;
+  const childWindow = frame.contentWindow!;
+  Object.defineProperty(childWindow, 'innerWidth', { configurable: true, value: 320 });
+  Object.defineProperty(childWindow, 'innerHeight', { configurable: true, value: 240 });
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(180);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(100);
+  const link = child.createElement('button');
+  link.dataset.filePath = '/tmp/notes.txt';
+  child.body.append(link);
+  rightClickOn(link, '/repo', 290, 210);
+  await nextTick();
+  await nextTick();
+  const menu = child.querySelector<HTMLElement>('.file-context-menu')!;
+  expect(menu).not.toBeNull();
+  expect(menuEl()).toBeNull();
+  expect(state.ownerDocument).toBe(child);
+  await vi.waitFor(() => {
+    expect(menu.style.left).toBe('110px');
+    expect(menu.style.top).toBe('110px');
+  });
+  expect(child.activeElement?.textContent?.trim()).toBe('Reveal in folder');
+  menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  expect(child.activeElement?.textContent?.trim()).toBe('Copy path');
+  document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(state.open).toBe(true);
+  child.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(state.open).toBe(false);
+  expect(state.ownerDocument).toBeNull();
+  await nextTick();
+
+  const mainLink = document.createElement('button');
+  mainLink.dataset.filePath = '/tmp/notes.txt';
+  document.body.append(mainLink);
+  rightClickOn(mainLink);
+  await nextTick();
+  await nextTick();
+  expect(menuEl()).not.toBeNull();
+  expect(child.querySelector('.file-context-menu')).toBeNull();
+  childWindow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(state.open).toBe(true);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(state.open).toBe(false);
+});
+
+it('releases a child-document file menu when its document leaves', async () => {
+  mountHost();
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+  const child = frame.contentDocument!;
+  const link = child.createElement('button');
+  link.dataset.filePath = '/tmp/notes.txt';
+  child.body.append(link);
+  rightClickOn(link);
+  await nextTick();
+  frame.contentWindow!.dispatchEvent(new Event('pagehide'));
+  await nextTick();
+  expect(state.open).toBe(false);
+  expect(state.ownerDocument).toBeNull();
+  expect(child.querySelector('.file-context-menu')).toBeNull();
 });
 
 it('opens from a mention pill outside the editor', () => {

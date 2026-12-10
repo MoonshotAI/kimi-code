@@ -45,12 +45,12 @@ import WorkingIndicator from './WorkingIndicator.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
-import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Spinner, Button, Tooltip, useUiDocument } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
-import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
+import { retainSelectionPointer, SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '@moonshot-ai/app-composer/features/attachment';
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
@@ -227,13 +227,24 @@ onUnmounted(() => {
 });
 
 const chatRootRef = ref<HTMLElement | null>(null);
+const uiDocument = useUiDocument();
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
 let stopMentionSelectionSync: (() => void) | null = null;
 onMounted(() => {
-  stopMentionSelectionSync = startMentionSelectionSync(() => chatRootRef.value);
+  stopMentionSelectionSync = startMentionSelectionSync(() => chatRootRef.value, uiDocument.value);
 });
 onUnmounted(() => {
   stopMentionSelectionSync?.();
   stopMentionSelectionSync = null;
+});
+watch(uiDocument, async (_next, _previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  stopMentionSelectionSync?.();
+  await nextTick();
+  if (!current) return;
+  stopMentionSelectionSync = startMentionSelectionSync(() => chatRootRef.value, uiDocument.value);
+  observeTopSentinel();
 });
 watch(
   () => [props.hasMoreMessages, props.loadingMore, props.loadingMoreError],
@@ -592,19 +603,8 @@ let selectionDismissed = false;
 function refreshSelectionBubble(pointer?: { x: number; y: number }): void {
   if (!SELECTION_QUOTE_ENABLED) return;
   setTimeout(() => {
-    const anchor = selectionDismissed ? null : selectionQuoteAnchor(window.getSelection());
-    if (anchor !== null) {
-      const prev = selectionBubble.value;
-      const carry =
-        prev !== null && prev.quote === anchor.quote && prev.x === anchor.x && prev.y === anchor.y && prev.bottom === anchor.bottom ? prev : null;
-      const px = pointer?.x ?? carry?.px;
-      const py = pointer?.y ?? carry?.py;
-      if (px !== undefined && py !== undefined) {
-        anchor.px = px;
-        anchor.py = py;
-      }
-    }
-    selectionBubble.value = anchor;
+    const anchor = selectionDismissed ? null : selectionQuoteAnchor(uiDocument.value.getSelection());
+    selectionBubble.value = retainSelectionPointer(anchor, selectionBubble.value, pointer);
   }, 0);
 }
 
@@ -639,7 +639,7 @@ function onChatContextMenu(event: MouseEvent): void {
     }
   }
   if (selectionContextMenu === undefined) return;
-  const selection = window.getSelection();
+  const selection = uiDocument.value.getSelection();
   if (!selectionOwnedByRoot(selection, chatRootRef.value, event) || !selectionHitByPointer(selection, event)) return;
   event.preventDefault();
   selectionPointerDown = false;
@@ -668,9 +668,9 @@ function onDocSelectionChange(): void {
   if (selectionChangeTimer !== null) clearTimeout(selectionChangeTimer);
   selectionChangeTimer = setTimeout(() => {
     selectionChangeTimer = null;
-    const active = document.activeElement;
+    const active = uiDocument.value.activeElement;
     if (active instanceof Element && active.closest('.sab')) return;
-    const sel = window.getSelection();
+    const sel = uiDocument.value.getSelection();
     if (sel && !sel.isCollapsed && !selectionOwnedByRoot(sel, chatRootRef.value)) {
       selectionBubble.value = null;
       return;
@@ -680,17 +680,18 @@ function onDocSelectionChange(): void {
   }, SELECTION_CHANGE_DEBOUNCE_MS);
 }
 
-onMounted(() => {
-  if (selectionActionsOn.value) {
-    document.addEventListener('selectionchange', onDocSelectionChange);
-    document.addEventListener('pointerup', onDocPointerUp);
-    document.addEventListener('pointercancel', onDocPointerUp);
-  }
-});
+watch([uiDocument, selectionActionsOn], ([eventDocument, enabled], _previous, onCleanup) => {
+  if (!enabled) return;
+  eventDocument.addEventListener('selectionchange', onDocSelectionChange);
+  eventDocument.addEventListener('pointerup', onDocPointerUp);
+  eventDocument.addEventListener('pointercancel', onDocPointerUp);
+  onCleanup(() => {
+    eventDocument.removeEventListener('selectionchange', onDocSelectionChange);
+    eventDocument.removeEventListener('pointerup', onDocPointerUp);
+    eventDocument.removeEventListener('pointercancel', onDocPointerUp);
+  });
+}, { immediate: true });
 onUnmounted(() => {
-  document.removeEventListener('selectionchange', onDocSelectionChange);
-  document.removeEventListener('pointerup', onDocPointerUp);
-  document.removeEventListener('pointercancel', onDocPointerUp);
   if (selectionChangeTimer !== null) {
     clearTimeout(selectionChangeTimer);
     selectionChangeTimer = null;
@@ -708,7 +709,7 @@ function onSelectionBubbleClose(): void {
 
 function onSelectionAction(payload: SelectionActionPayload): void {
   selectionBubble.value = null;
-  window.getSelection()?.removeAllRanges();
+  uiDocument.value.getSelection()?.removeAllRanges();
   emit('quoteAction', payload);
 }
 
@@ -833,7 +834,7 @@ function onQueueEdit(index: number): void {
 }
 
 function onQueueBodyTap(index: number): void {
-  if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) return;
+  if (typeof window !== 'undefined' && uiWindow.value.matchMedia('(hover: none)').matches) return;
   onQueueEdit(index);
 }
 

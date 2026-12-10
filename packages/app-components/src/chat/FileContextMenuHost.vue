@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   InsertPathMentionKey,
@@ -11,7 +11,7 @@ import {
 import { useDeviceFs } from '@moonshot-ai/app-client/composables';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, UiDocumentKey } from '@moonshot-ai/app-ui';
 import {
   closeFileContextMenu,
   isAbsoluteFilePath,
@@ -29,6 +29,9 @@ const { getFsHome } = useDeviceFs();
 const localWorkspace = computed(() => workspacesStore().isLocalWorkspace);
 
 const state = useFileContextMenuState();
+const uiDocument = computed(() => state.ownerDocument ?? document);
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
+provide(UiDocumentKey, uiDocument);
 const homePath = ref('');
 const homePending = ref(false);
 let homeSeq = 0;
@@ -114,13 +117,13 @@ async function openOpenWithMenu(focusFirst = false): Promise<void> {
   const menuWidth = menu.offsetWidth;
   const menuHeight = menu.offsetHeight;
   let left = rect.right + gap;
-  if (left + menuWidth > window.innerWidth - margin) {
+  if (left + menuWidth > uiWindow.value.innerWidth - margin) {
     left = Math.max(margin, rect.left - menuWidth - gap);
   }
-  left = Math.min(left, Math.max(margin, window.innerWidth - menuWidth - margin));
+  left = Math.min(left, Math.max(margin, uiWindow.value.innerWidth - menuWidth - margin));
   let top = rect.top - gap;
-  if (top + menuHeight > window.innerHeight - margin) {
-    top = Math.max(margin, window.innerHeight - menuHeight - margin);
+  if (top + menuHeight > uiWindow.value.innerHeight - margin) {
+    top = Math.max(margin, uiWindow.value.innerHeight - menuHeight - margin);
   }
   subMenuStyle.value = { top: `${Math.round(top)}px`, left: `${Math.round(left)}px` };
   if (focusFirst) menu.querySelector<HTMLElement>('.ui-menu-item:not(:disabled)')?.focus();
@@ -150,7 +153,7 @@ function moveFocus(container: HTMLElement | undefined, event: KeyboardEvent): vo
   if (items.length === 0) return;
   event.preventDefault();
   event.stopPropagation();
-  const current = items.indexOf(document.activeElement as HTMLElement);
+  const current = items.indexOf(uiDocument.value.activeElement as HTMLElement);
   const next = event.key === 'Home'
     ? 0
     : event.key === 'End'
@@ -182,41 +185,43 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
   moveFocus(subMenuRef.value?.el, event);
 }
 
-function detach(): void {
-  document.removeEventListener('mousedown', onDocPointer);
-  window.removeEventListener('keydown', onDocKeydown, true);
-  window.removeEventListener('resize', closeFileContextMenu);
-  window.removeEventListener('blur', closeFileContextMenu);
-}
-
 watch(
-  () => [state.open, state.x, state.y, state.path, targetPath.value, canCopyPath.value] as const,
-  async ([open]) => {
-    detach();
+  () => [state.open, state.x, state.y, state.path, targetPath.value, canCopyPath.value, uiDocument.value] as const,
+  async ([open, _x, _y, _path, _targetPath, _canCopyPath, eventDocument], _previous, onCleanup) => {
     closeOpenWithMenu();
     if (!open) return;
-    document.addEventListener('mousedown', onDocPointer);
-    window.addEventListener('keydown', onDocKeydown, true);
-    window.addEventListener('resize', closeFileContextMenu);
-    window.addEventListener('blur', closeFileContextMenu);
+    const eventWindow = eventDocument.defaultView ?? window;
+    let current = true;
+    eventDocument.addEventListener('mousedown', onDocPointer);
+    eventWindow.addEventListener('keydown', onDocKeydown, true);
+    eventWindow.addEventListener('resize', closeFileContextMenu);
+    eventWindow.addEventListener('blur', closeFileContextMenu);
+    eventWindow.addEventListener('pagehide', closeFileContextMenu);
+    onCleanup(() => {
+      current = false;
+      eventDocument.removeEventListener('mousedown', onDocPointer);
+      eventWindow.removeEventListener('keydown', onDocKeydown, true);
+      eventWindow.removeEventListener('resize', closeFileContextMenu);
+      eventWindow.removeEventListener('blur', closeFileContextMenu);
+      eventWindow.removeEventListener('pagehide', closeFileContextMenu);
+    });
     await nextTick();
+    if (!current) return;
     const menu = menuRef.value?.el;
     if (!menu) return;
     const margin = 8;
     let top = state.y;
-    if (top + menu.offsetHeight > window.innerHeight - margin) {
+    if (top + menu.offsetHeight > eventWindow.innerHeight - margin) {
       top = Math.max(margin, state.y - menu.offsetHeight);
     }
     let left = state.x;
-    if (left + menu.offsetWidth > window.innerWidth - margin) {
+    if (left + menu.offsetWidth > eventWindow.innerWidth - margin) {
       left = Math.max(margin, state.x - menu.offsetWidth);
     }
     menuStyle.value = { top: `${Math.round(top)}px`, left: `${Math.round(left)}px` };
     menu.querySelector<HTMLElement>('.ui-menu-item:not(:disabled)')?.focus();
   },
 );
-
-onUnmounted(detach);
 
 async function reveal(): Promise<void> {
   closeFileContextMenu();
@@ -260,7 +265,7 @@ async function copyPath(): Promise<void> {
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <Menu
       v-if="state.open"
       ref="menuRef"

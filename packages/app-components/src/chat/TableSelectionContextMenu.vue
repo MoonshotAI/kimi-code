@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { selectEntireTable, tableSelectionText, type TableCopyFormat } from '@moonshot-ai/app-markdown';
-import { Icon, Menu, MenuItem, menuNavigationIndex } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem, menuNavigationIndex, useUiDocument } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
 withDefaults(defineProps<{ allowQuote?: boolean }>(), { allowQuote: true });
 const emit = defineEmits<{ quote: [markdown: string] }>();
 const { t } = useI18n();
+const uiDocument = useUiDocument();
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
 const warningsStore = useWarningsStore();
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const subMenuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -47,11 +49,11 @@ async function openFormats(focusFirst = false): Promise<void> {
   const width = submenu.offsetWidth;
   const height = submenu.offsetHeight;
   let left = rect.right + gap;
-  if (left + width > window.innerWidth - margin) left = Math.max(margin, rect.left - width - gap);
-  left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+  if (left + width > uiWindow.value.innerWidth - margin) left = Math.max(margin, rect.left - width - gap);
+  left = Math.max(margin, Math.min(left, uiWindow.value.innerWidth - width - margin));
   let top = rect.top - gap;
-  if (top + height > window.innerHeight - margin) top = Math.max(margin, window.innerHeight - height - margin);
-  top = Math.max(margin, Math.min(top, window.innerHeight - height - margin));
+  if (top + height > uiWindow.value.innerHeight - margin) top = Math.max(margin, uiWindow.value.innerHeight - height - margin);
+  top = Math.max(margin, Math.min(top, uiWindow.value.innerHeight - height - margin));
   subMenuStyle.value = { top: `${Math.round(top)}px`, left: `${Math.round(left)}px` };
   if (focusFirst) submenu.querySelector<HTMLElement>('.ui-menu-item:not(:disabled)')?.focus();
 }
@@ -62,7 +64,7 @@ function enabledItems(container: HTMLElement | undefined): HTMLElement[] {
 
 function moveFocus(container: HTMLElement | undefined, event: KeyboardEvent): void {
   const items = enabledItems(container);
-  const next = menuNavigationIndex(event.key, event.shiftKey, items.indexOf(document.activeElement as HTMLElement), items.length);
+  const next = menuNavigationIndex(event.key, event.shiftKey, items.indexOf(uiDocument.value.activeElement as HTMLElement), items.length);
   if (next === null) return;
   event.preventDefault();
   event.stopPropagation();
@@ -138,7 +140,7 @@ defineExpose({ show, close: menu.close });
 </script>
 
 <template>
-  <Teleport to="body">
+  <Teleport :to="uiDocument.body">
     <Menu
       v-if="menu.open.value"
       ref="menuRef"

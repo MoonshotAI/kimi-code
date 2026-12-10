@@ -37,6 +37,25 @@ afterEach(() => {
 });
 
 describe('installImeCompositionLatch / isImeKeyEvent', () => {
+  it('isolates composition latches between the main and floating documents', async () => {
+    const main = stubDocument();
+    const mainDocument = document;
+    const floating = stubDocument();
+    const floatingDocument = document;
+    const { installImeCompositionLatch, isImeKeyEvent } = await import('../src/composables/imeComposition');
+    installImeCompositionLatch(mainDocument);
+    installImeCompositionLatch(floatingDocument);
+    const mainKey = { isComposing: false, target: { ownerDocument: mainDocument } } as unknown as KeyboardEvent;
+    const floatingKey = { isComposing: false, target: { ownerDocument: floatingDocument } } as unknown as KeyboardEvent;
+    floating.fire('compositionstart');
+    expect(isImeKeyEvent(floatingKey)).toBe(true);
+    expect(isImeKeyEvent(mainKey)).toBe(false);
+    main.fire('focusout');
+    expect(isImeKeyEvent(floatingKey)).toBe(true);
+    floating.fire('focusout');
+    expect(isImeKeyEvent(floatingKey)).toBe(false);
+  });
+
   it('lets a plain Escape through when no IME composition is active', async () => {
     stubDocument();
     const { installImeCompositionLatch, isImeKeyEvent } = await import('../src/composables/imeComposition');

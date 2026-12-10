@@ -11,9 +11,10 @@ export interface FileContextMenuState {
   cwd?: string;
   deleted: boolean;
   symlink: boolean;
+  ownerDocument: Document | null;
 }
 
-const state = reactive<FileContextMenuState>({ open: false, x: 0, y: 0, path: '', kind: 'file', deleted: false, symlink: false });
+const state = reactive<FileContextMenuState>({ open: false, x: 0, y: 0, path: '', kind: 'file', deleted: false, symlink: false, ownerDocument: null });
 
 export function useFileContextMenuState(): FileContextMenuState {
   return state;
@@ -21,6 +22,7 @@ export function useFileContextMenuState(): FileContextMenuState {
 
 export function closeFileContextMenu(): void {
   state.open = false;
+  state.ownerDocument = null;
 }
 
 export function isAbsoluteFilePath(path: string): boolean {
@@ -52,8 +54,8 @@ function fileMenuTarget(el: Element): { path: string; kind: 'file' | 'folder'; s
 }
 
 export function openFileContextMenu(event: MouseEvent, cwd?: string): void {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
+  const target = event.target as Element | null;
+  if (target?.nodeType !== 1) return;
   const hit = fileMenuTarget(target);
   if (hit === null) return;
   event.preventDefault();
@@ -65,5 +67,6 @@ export function openFileContextMenu(event: MouseEvent, cwd?: string): void {
   state.cwd = cwd;
   state.deleted = target.closest('[data-file-deleted]') !== null;
   state.symlink = hit.symlink;
+  state.ownerDocument = target.ownerDocument;
   state.open = true;
 }

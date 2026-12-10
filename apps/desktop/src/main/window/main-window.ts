@@ -53,6 +53,7 @@ import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
 import { attachBrowserWindow, isBrowserOccluded } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
+import { attachPreviewChatWindow, previewChatWindowOpen } from '../browser/preview-chat';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
 
 export * from './window-registry';
@@ -517,6 +518,7 @@ export function createWindow(): void {
   attachBrowserAnnotationWindow(win);
   attachBrowserAutomationWindow(win);
   attachBrowserOverlayWindow(win);
+  attachPreviewChatWindow(win);
   if (process.platform === 'win32') {
     const details = windowsAppDetails(
       process.platform,
@@ -547,7 +549,8 @@ export function createWindow(): void {
   registerAppWebContents(win.webContents);
   attachWindowDiagnostics(win.webContents);
   attachWhiteScreenWatchdog(win.webContents, { isAppUrl: isAppRendererUrl, isQuitting: isMarkedQuitting });
-  installExternalLinkGuard(win.webContents, (url) => shell.openExternal(url), serverRequestTarget);
+  installExternalLinkGuard(win.webContents, (url) => shell.openExternal(url), serverRequestTarget, details =>
+    isAppRendererUrl(win.webContents.getURL()) ? previewChatWindowOpen(win, details) : undefined);
   installPermissionHandler(win.webContents.session);
   win.webContents.on('will-navigate', (event, url) => {
     const action = screenActionFromUrl(url);

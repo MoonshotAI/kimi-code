@@ -76,6 +76,35 @@ function escape(options: KeyboardEventInit = {}): KeyboardEvent {
 }
 
 describe('PreviewChatOverlay', () => {
+  it('keeps the same draft and history when the preview host moves to a native child document', async () => {
+    const state = mountOverlay();
+    await nextTick();
+    launcher().click();
+    await nextTick();
+    const originalEditor = editor();
+    originalEditor.value = '继续修改当前页面';
+    originalEditor.dispatchEvent(new Event('input', { bubbles: true }));
+    const child = document.createElement('iframe');
+    document.body.append(child);
+    const childHost = child.contentDocument!.createElement('div');
+    child.contentDocument!.body.append(childHost);
+    state.props.host = childHost;
+    await nextTick();
+    expect(childHost.querySelector('textarea')).toBe(originalEditor);
+    expect(originalEditor.ownerDocument).toBe(child.contentDocument);
+    expect(originalEditor.value).toBe('继续修改当前页面');
+    expect(childHost.querySelector('[data-preview-chat-open="true"]')).not.toBeNull();
+    originalEditor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(childHost.querySelector('[data-preview-chat-open="true"]')).toBeNull();
+    expect(child.contentDocument!.activeElement).toBe(childHost.querySelector('button[aria-label="继续聊天"]'));
+    state.props.host = previewHost;
+    await nextTick();
+    expect(editor()).toBe(originalEditor);
+    expect(editor().value).toBe('继续修改当前页面');
+    expect(state.mounted).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the chat and draft mounted through preview activation, collapse, and file-host changes', async () => {
     const state = mountOverlay(false);
     await nextTick();

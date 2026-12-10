@@ -8,6 +8,7 @@ import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client'
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { useNativePreviewChat } from '../../composables/useNativePreviewChat';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
 import { focusAfterTabClose } from './tabCloseFocus';
 import PanelTabBar from './PanelTabBar.vue';
@@ -385,11 +386,14 @@ async function browserShortcut(action: 'reload' | 'new-tab' | 'focus-address'): 
   return true;
 }
 
-const pfcHostEl = ref<HTMLElement | null>(null);
+const inlinePfcHostEl = ref<HTMLElement | null>(null);
+const nativeChatActive = computed(() => props.panel.panelVisible.value && props.panel.panelExpanded.value && props.panel.activeTab.value?.type === 'browser');
+const nativeChatHost = useNativePreviewChat(nativeChatActive, shellEl);
+const pfcHostEl = computed(() => nativeChatHost.value ?? inlinePfcHostEl.value);
 defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, rootEl, pfcHostEl, activeFile });
 const pfcHostH = ref(0);
 let pfcHostRO: ResizeObserver | null = null;
-watch(pfcHostEl, (el, prev) => {
+watch(inlinePfcHostEl, (el) => {
   pfcHostRO?.disconnect();
   pfcHostRO = null;
   if (el !== null && typeof ResizeObserver !== 'undefined') {
@@ -560,7 +564,7 @@ watch(
           @open="onAddTab"
         />
       </div>
-      <div ref="pfcHostEl" class="pfc-host" />
+      <div ref="inlinePfcHostEl" class="pfc-host" />
     </div>
   </aside>
 </template>

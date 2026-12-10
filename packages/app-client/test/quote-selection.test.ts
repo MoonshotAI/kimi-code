@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { serializeQuote } from '@moonshot-ai/app-composer/model';
-import { buildQuoteBlock, buildQuoteLines, buildQuotePrompt, captureQuoteSource, clampOverlayAxis, constrainOverlayViewport, nextMenuIndex, partitionPendingQuotes, rewriteQuoteLinks, selectionOwnedByRoot, selectionQuoteAnchor, sharedQuoteContainer, sweepPendingQuotes } from '../src/lib/quoteSelection';
+import { buildQuoteBlock, buildQuoteLines, buildQuotePrompt, captureQuoteSource, clampOverlayAxis, constrainOverlayViewport, nextMenuIndex, partitionPendingQuotes, retainSelectionPointer, rewriteQuoteLinks, selectionOwnedByRoot, selectionQuoteAnchor, sharedQuoteContainer, sweepPendingQuotes } from '../src/lib/quoteSelection';
 
 describe('quoteSelection', () => {
+  it('retains the pointer only for an unchanged quote and gives a new pointer precedence', () => {
+    const anchor = { x: 10, y: 20, bottom: 40, quote: 'Selected text' };
+    const previous = { ...anchor, px: 12, py: 24 };
+    expect(retainSelectionPointer({ ...anchor }, previous)).toEqual(previous);
+    expect(retainSelectionPointer({ ...anchor }, previous, { x: 15, y: 30 })).toEqual({ ...anchor, px: 15, py: 30 });
+    for (const change of [{ quote: 'Other text' }, { x: 11 }, { y: 21 }, { bottom: 41 }]) {
+      expect(retainSelectionPointer({ ...anchor, ...change }, previous)).toEqual({ ...anchor, ...change });
+    }
+    expect(retainSelectionPointer(null, previous)).toBeNull();
+  });
+
   it('prefixes every line of a multi-line quote with `> `', () => {
     expect(buildQuoteLines('one\ntwo\n\nthree')).toBe('> one\n> two\n> \n> three');
   });

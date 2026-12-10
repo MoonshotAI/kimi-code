@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron';
+import type { HandlerDetails, WebContents, WindowOpenHandlerResponse } from 'electron';
 import { log, redactUrlForLog } from '../diagnostics/log';
 import { showFailureFeedback } from '../app/failure-dialog';
 
@@ -70,6 +70,7 @@ export function installExternalLinkGuard(
   contents: WebContents,
   openExternal: (url: string) => Promise<void>,
   serverTarget?: () => ServerRequestTarget | null,
+  windowOpen?: (details: HandlerDetails) => WindowOpenHandlerResponse | undefined,
 ): void {
   const downloadFromServer = (url: string): boolean => {
     const target = serverTarget?.() ?? null;
@@ -80,7 +81,10 @@ export function installExternalLinkGuard(
     );
     return true;
   };
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler((details) => {
+    const handled = windowOpen?.(details);
+    if (handled !== undefined) return handled;
+    const { url } = details;
     const action = decideWindowOpen(url);
     if (action === 'open-external') {
       if (!downloadFromServer(url)) openExternalAndReport(openExternal, url);

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { anyMenuOpen, isInOpenMenuSurface } from '../../composables/menuStack';
 import { ensurePointerTracking, isSyntheticPointerMove } from '../../composables/pointerMovement';
 import { subscribeViewportChange } from '../../composables/viewportDismiss';
 import Kbd from './Kbd.vue';
+import { useUiDocument } from '../../composables/uiDocument';
 
 type Placement = 'top' | 'bottom' | 'left' | 'right';
 
@@ -32,6 +33,8 @@ const GAP = 6;
 const MARGIN = 8;
 const SHOW_DELAY = 150;
 
+const uiDocument = useUiDocument();
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
 const bubble = ref<HTMLElement>();
 const open = ref(false);
 const positioned = ref(false);
@@ -56,8 +59,8 @@ function position(anchorEl: HTMLElement): void {
   const r = anchorEl.getBoundingClientRect();
   const bw = bub.offsetWidth;
   const bh = bub.offsetHeight;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const vw = uiWindow.value.innerWidth;
+  const vh = uiWindow.value.innerHeight;
 
   let place = props.placement;
   const gap = props.arrow ? 4 : GAP;
@@ -127,7 +130,7 @@ function hide(): void {
 function hoverBlocked(event: PointerEvent): boolean {
   if (event.pointerType === 'touch') return true;
   if (event.pointerType === 'mouse') return false;
-  return window.matchMedia?.('(any-hover: none)').matches === true;
+  return uiWindow.value.matchMedia?.('(any-hover: none)').matches === true;
 }
 
 function onDirectPointerMove(event: PointerEvent): void {
@@ -231,6 +234,11 @@ watch(() => [props.target, props.delegate], () => {
   attach();
 });
 
+watch(uiDocument, () => {
+  hide();
+  ensurePointerTracking(uiDocument.value);
+});
+
 watch(anyMenuOpen, (menuOpen) => {
   if (menuOpen && !isInOpenMenuSurface(anchor())) hide();
 });
@@ -243,7 +251,7 @@ let unsubscribeViewport: (() => void) | null = null;
 
 watch(open, (isOpen) => {
   if (isOpen) {
-    unsubscribeViewport ??= subscribeViewportChange(hide);
+    unsubscribeViewport ??= subscribeViewportChange(hide, uiWindow.value);
     return;
   }
   unsubscribeViewport?.();
@@ -251,7 +259,7 @@ watch(open, (isOpen) => {
 });
 
 onMounted(() => {
-  ensurePointerTracking();
+  ensurePointerTracking(uiDocument.value);
   attach();
 });
 
@@ -265,7 +273,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Teleport v-if="open" to="body">
+  <Teleport v-if="open" :to="uiDocument.body">
     <div
       ref="bubble"
       class="ui-tip-surface ui-tip__bubble"

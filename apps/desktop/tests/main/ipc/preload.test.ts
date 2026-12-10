@@ -20,6 +20,11 @@ vi.mock('electron', () => ({
 
 const WHITELIST = [
   'browserOverlaySupported',
+  'previewChatSupported',
+  'previewChatSetBounds',
+  'previewChatSetVisible',
+  'previewChatFocus',
+  'previewChatClose',
   'sessionLinksSupported',
   'inspectNativeTerminals',
   'browserOverlayCloseMenu',
@@ -279,7 +284,7 @@ describe('kimiDesktop preload bridge', () => {
     expect(Object.keys(exposed)).not.toContain('node');
     expect(Object.keys(exposed)).not.toContain('require');
     for (const key of Object.keys(exposed)) {
-      expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' || key === 'sessionLinksSupported' ? 'boolean' : 'function');
+      expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' || key === 'previewChatSupported' || key === 'sessionLinksSupported' ? 'boolean' : 'function');
     }
   });
 
@@ -1286,11 +1291,27 @@ it('advertises native overlays only for a window explicitly created as an overla
     process.argv = previous.filter(value => value !== '--kimi-native-overlay-host');
     const preview = await import('../../../src/main/ipc/preload');
     expect(preview.api.browserOverlaySupported).toBe(false);
+    expect(preview.api.previewChatSupported).toBe(false);
     vi.resetModules();
     process.argv.push('--kimi-native-overlay-host');
     const host = await import('../../../src/main/ipc/preload');
     expect(host.api.browserOverlaySupported).toBe(true);
+    expect(host.api.previewChatSupported).toBe(true);
   } finally { process.argv = previous; }
+});
+
+it('validates native preview chat geometry and forwards lifecycle commands', async () => {
+  const { api } = await import('../../../src/main/ipc/preload');
+  await api.previewChatSetBounds({ x: 10.2, y: 30.8, width: 760, height: 400 });
+  expect(invoke).toHaveBeenLastCalledWith('kimi:preview-chat-set-bounds', { x: 10, y: 31, width: 760, height: 400 });
+  await expect(api.previewChatSetBounds({ x: -1, y: 0, width: 10, height: 10 })).rejects.toThrow('Invalid preview chat bounds');
+  await expect(api.previewChatSetVisible('true' as unknown as boolean)).rejects.toThrow('Invalid preview chat visibility');
+  await api.previewChatSetVisible(true);
+  expect(invoke).toHaveBeenLastCalledWith('kimi:preview-chat-set-visible', true);
+  await api.previewChatFocus();
+  expect(invoke).toHaveBeenLastCalledWith('kimi:preview-chat-focus');
+  await api.previewChatClose();
+  expect(invoke).toHaveBeenLastCalledWith('kimi:preview-chat-close');
 });
 
 it('advertises session links only when the main process passes the session link flag', async () => {

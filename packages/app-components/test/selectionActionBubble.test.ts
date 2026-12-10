@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, ref, type App } from 'vue';
+import { createApp, h, nextTick, ref, shallowRef, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { UiDocumentKey } from '@moonshot-ai/app-ui';
 import { useSelectionQuoteBubble } from '../../app-client/src/composables/useSelectionQuoteBubble';
 import SelectionActionBubble from '../src/chat/SelectionActionBubble.vue';
 
@@ -211,6 +212,48 @@ describe('selection bubble comment keeps the selection visible', () => {
     commentButton().click();
     await settle();
   }
+
+  it('registers and clears comment highlights in the floating document', async () => {
+    const mainApi = stubHighlightApi();
+    app.unmount();
+    host.replaceChildren();
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const floating = frame.contentDocument!;
+    const floatingWindow = frame.contentWindow as Window & typeof globalThis;
+    floatingWindow.matchMedia = window.matchMedia;
+    const set = vi.fn();
+    const del = vi.fn();
+    Object.defineProperty(floatingWindow, 'CSS', { configurable: true, value: { highlights: { set, delete: del } } });
+    Object.defineProperty(floatingWindow, 'Highlight', { configurable: true, value: class {
+      constructor(readonly range: Range) {}
+    } });
+    floating.body.append(host);
+    app = createApp({ render: () => [
+      h('p', 'Selected paragraph'),
+      h(SelectionActionBubble, { visible: true, x: 20, y: 40, bottom: 60, quote: 'Selected paragraph' }),
+    ] });
+    app.provide(UiDocumentKey, shallowRef(floating));
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    try {
+      await settle();
+      const range = floating.createRange();
+      range.selectNodeContents(host.querySelector('p')!);
+      floating.getSelection()!.addRange(range);
+      Array.from(floating.querySelectorAll<HTMLButtonElement>('.sab button')).find(button => button.textContent?.includes('Comment'))!.click();
+      await settle();
+      expect(set).toHaveBeenCalledWith(HIGHLIGHT_NAME, expect.anything());
+      expect(mainApi.set).not.toHaveBeenCalled();
+      Array.from(floating.querySelectorAll<HTMLButtonElement>('.sab-actions button')).find(button => button.textContent?.includes('Cancel'))!.click();
+      await settle();
+      expect(del).toHaveBeenCalledWith(HIGHLIGHT_NAME);
+      expect(mainApi.del).not.toHaveBeenCalled();
+    } finally {
+      document.body.append(host);
+      frame.remove();
+    }
+  });
 
   it('re-paints the quoted range through the Custom Highlight API on comment entry', async () => {
     const { set } = stubHighlightApi();

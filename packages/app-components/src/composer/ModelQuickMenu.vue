@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import { commitLevel, effectiveThinkingLevel, effortLabel, modelThinkingAvailability, providerDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { searchModelsForMenu } from '@moonshot-ai/app-client/lib';
-import { Icon, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, Tooltip, useImeComposition, useUiDocument } from '@moonshot-ai/app-ui';
 import ModelCapabilityInfo from './ModelCapabilityInfo.vue';
 import ModelMenuScrollThumb from './ModelMenuScrollThumb.vue';
 import './model-menu-caption.css';
@@ -35,6 +35,9 @@ interface NavRow {
   disabled?: boolean;
   hasSubmenu: boolean;
 }
+
+const uiDocument = useUiDocument();
+const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
 
 const props = defineProps<{
   models: AppModel[];
@@ -375,7 +378,7 @@ function onKeydown(event: KeyboardEvent): void {
     !event.metaKey &&
     !event.ctrlKey &&
     !event.altKey &&
-    document.activeElement !== searchInputEl.value
+    uiDocument.value.activeElement !== searchInputEl.value
   ) {
     searchInputEl.value?.focus();
   }
@@ -403,8 +406,8 @@ function syncFlyoutPosition(): void {
     flyoutWidth: flyoutRect.width || MODEL_MENU_FLYOUT_WIDTH,
     flyoutHeight: flyoutRect.height,
     firstOptionOffset,
-    viewportWidth: frame?.viewportWidth ?? window.innerWidth,
-    viewportHeight: frame?.viewportHeight ?? window.innerHeight,
+    viewportWidth: frame?.viewportWidth ?? uiWindow.value.innerWidth,
+    viewportHeight: frame?.viewportHeight ?? uiWindow.value.innerHeight,
   });
   flyoutStyle.value = {
     top: `${Math.round(position.top * 100) / 100}px`,

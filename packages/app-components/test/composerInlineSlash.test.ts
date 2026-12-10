@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type App, type Ref } from 'vue';
+import { createApp, h, nextTick, shallowRef, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UiDocumentKey } from '@moonshot-ai/app-ui';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 
 const clientState = vi.hoisted(() => ({
@@ -70,6 +71,7 @@ const SKILLS: AppSkill[] = [
   { name: 'release-notes', description: 'Draft release notes', path: '/skills/release-notes/SKILL.md', source: 'project' },
 ];
 
+const uiDocument = shallowRef<Document>();
 let app: App | undefined;
 let host: HTMLDivElement;
 let mobileViewport = false;
@@ -84,6 +86,8 @@ function mountComposer(): void {
       onSubmit: (payload: { text: string }) => { submitted.push(payload.text); },
     }),
   });
+  uiDocument.value = document;
+  app.provide(UiDocumentKey, uiDocument as Ref<Document>);
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
 }
@@ -170,6 +174,55 @@ afterEach(() => {
 });
 
 describe('Composer inline slash menu', () => {
+  it('keeps the same draft and binds selection and slash menus to the adopted document', async () => {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const targetDocument = frame.contentDocument!;
+    const targetWindow = frame.contentWindow as Window & typeof globalThis;
+    targetWindow.scrollBy = () => {};
+    Object.defineProperty(targetWindow.Range.prototype, 'getClientRects', {
+      configurable: true, value: () => [new DOMRect(0, 0, 10, 20)],
+    });
+    Object.defineProperty(targetWindow.Range.prototype, 'getBoundingClientRect', {
+      configurable: true, value: () => new DOMRect(0, 0, 10, 20),
+    });
+    const ed = editorApi();
+    ed.setText('existing draft');
+    await nextTick();
+    try {
+      targetDocument.body.append(host);
+      uiDocument.value = targetDocument;
+      await nextTick();
+      await nextTick();
+      expect(editorApi()).toBe(ed);
+      expect(ed.getText()).toBe('existing draft');
+      ed.focus();
+      ed.setSelectionRange(0, 8);
+      expect(targetDocument.activeElement).toBe(ed.dom);
+      expect(targetDocument.getSelection()?.toString()).toBe('existing');
+      ed.setSelectionRange(ed.getText().length, ed.getText().length);
+      ed.insertTextAt(ed.getText().length, ' /');
+      await nextTick();
+      expect(targetDocument.querySelector('#composer-slash-menu')).not.toBeNull();
+      expect(document.querySelector('#composer-slash-menu')).toBeNull();
+      ed.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(ed.dom.querySelector('.mention-skill')?.getAttribute('data-mention-name')).toBe('review');
+      document.body.append(host);
+      uiDocument.value = document;
+      await nextTick();
+      await nextTick();
+      ed.focus();
+      expect(editorApi()).toBe(ed);
+      expect(document.activeElement).toBe(ed.dom);
+      expect(ed.getText()).toContain('existing draft');
+    } finally {
+      document.body.append(host);
+      uiDocument.value = document;
+      frame.remove();
+    }
+  });
+
   it('opens a skills-only menu after a Chinese draft and / and inserts the pill mid-draft', async () => {
     const ed = editorApi();
     ed.replaceTextRange({ start: 0, end: 0 }, '帮我检查一下');

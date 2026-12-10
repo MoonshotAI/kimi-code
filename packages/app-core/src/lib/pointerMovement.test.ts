@@ -38,6 +38,27 @@ async function loadTracker(): Promise<{
 }
 
 describe('pointerMovement tracker', () => {
+  it('tracks each document independently when events cross a floating surface', async () => {
+    const main = await loadTracker();
+    main.fire(10, 10);
+    main.fire(20, 10);
+    const tracker = await import('./pointerMovement');
+    let move: ((event: PointerEvent) => void) | undefined;
+    const floatingDocument = {
+      addEventListener: (type: string, callback: (event: PointerEvent) => void) => { if (type === 'pointermove') move = callback; },
+      documentElement: { addEventListener: () => {} },
+      defaultView: { addEventListener: () => {} },
+    } as unknown as Document;
+    tracker.ensurePointerTracking(floatingDocument);
+    const event = (x: number): PointerEvent => ({ clientX: x, clientY: 5, target: { ownerDocument: floatingDocument } }) as unknown as PointerEvent;
+    move?.(event(30));
+    expect(tracker.isSyntheticPointerMove(event(30))).toBe(true);
+    move?.(event(40));
+    expect(tracker.isSyntheticPointerMove(event(40))).toBe(false);
+    expect(tracker.lastPointerPosition(floatingDocument)).toEqual({ x: 40, y: 5 });
+    expect(main.position()).toEqual({ x: 20, y: 10 });
+  });
+
   it('treats the first sample as baseline only — cold-start replays never pass', async () => {
     const { fire, isSynthetic } = await loadTracker();
     fire(100, 100);

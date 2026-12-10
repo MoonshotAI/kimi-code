@@ -1,4 +1,6 @@
-import { nextTick, onScopeDispose, ref, type Ref } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
+
+import { useUiDocument } from '@moonshot-ai/app-ui';
 
 interface AnchoredMenuEl {
   el?: HTMLElement | null;
@@ -8,22 +10,25 @@ const GAP = 4;
 const VIEWPORT_MARGIN = 8;
 
 export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>, additionalMenuRef?: Ref<AnchoredMenuEl | null | undefined>) {
+  const uiDocument = useUiDocument();
+  const uiWindow = computed(() => uiDocument.value.defaultView ?? window);
   const open = ref(false);
   const menuStyle = ref<Record<string, string>>({});
   let trigger: HTMLElement | null = null;
 
-  function removeListeners(): void {
-    document.removeEventListener('mousedown', onDocMouseDown);
-    document.removeEventListener('keydown', onDocKeyDown);
-    window.removeEventListener('resize', close);
-    window.removeEventListener('blur', close);
+  function removeListeners(eventDocument: Document = uiDocument.value): void {
+    const eventWindow = eventDocument.defaultView ?? window;
+    eventDocument.removeEventListener('mousedown', onDocMouseDown);
+    eventDocument.removeEventListener('keydown', onDocKeyDown);
+    eventWindow.removeEventListener('resize', close);
+    eventWindow.removeEventListener('blur', close);
   }
 
   function addListeners(): void {
-    document.addEventListener('mousedown', onDocMouseDown);
-    document.addEventListener('keydown', onDocKeyDown);
-    window.addEventListener('resize', close);
-    window.addEventListener('blur', close);
+    uiDocument.value.addEventListener('mousedown', onDocMouseDown);
+    uiDocument.value.addEventListener('keydown', onDocKeyDown);
+    uiWindow.value.addEventListener('resize', close);
+    uiWindow.value.addEventListener('blur', close);
   }
 
   function close(): void {
@@ -60,13 +65,13 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     const menuW = menu?.offsetWidth ?? 0;
     let top = y;
     let flipped = false;
-    if (top + menuH > window.innerHeight - VIEWPORT_MARGIN) {
+    if (top + menuH > uiWindow.value.innerHeight - VIEWPORT_MARGIN) {
       top = Math.max(VIEWPORT_MARGIN, y - menuH - (opts?.flipAboveGap ?? 0));
       flipped = true;
     }
     let left = opts?.alignRightTo !== undefined ? opts.alignRightTo - menuW : x;
-    if (left + menuW > window.innerWidth - VIEWPORT_MARGIN) {
-      left = Math.max(VIEWPORT_MARGIN, window.innerWidth - menuW - VIEWPORT_MARGIN);
+    if (left + menuW > uiWindow.value.innerWidth - VIEWPORT_MARGIN) {
+      left = Math.max(VIEWPORT_MARGIN, uiWindow.value.innerWidth - menuW - VIEWPORT_MARGIN);
     }
     if (left < VIEWPORT_MARGIN) {
       left = VIEWPORT_MARGIN;
@@ -116,6 +121,10 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     await place(x, y);
   }
 
+  watch(uiDocument, (_next, previous) => {
+    removeListeners(previous);
+    close();
+  });
   onScopeDispose(removeListeners);
 
   return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, openAt, close, place };

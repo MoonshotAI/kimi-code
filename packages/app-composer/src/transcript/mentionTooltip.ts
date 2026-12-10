@@ -479,7 +479,8 @@ function mediaUploadStateFor(info: AttachmentTooltipInfo | null): MediaUploadSta
   return { kind: 'uploaded' };
 }
 
-export function startMentionTooltip(host: MentionTooltipHost): () => void {
+export function startMentionTooltip(host: MentionTooltipHost, eventDocument: Document = document): () => void {
+  const eventWindow = eventDocument.defaultView ?? window;
   let bubble: HTMLElement | null = null;
   let caret: HTMLElement | null = null;
   let anchor: HTMLElement | null = null;
@@ -511,14 +512,14 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   }
 
   function markMissing(target: string, missing: boolean): void {
-    for (const pill of document.querySelectorAll<HTMLElement>('.mention-pill')) {
+    for (const pill of eventDocument.querySelectorAll<HTMLElement>('.mention-pill')) {
       const actionFor = pill.dataset.mentionActionPath ?? pill.dataset.mentionPath ?? '';
       if (actionFor === target) pill.classList.toggle('mention-missing', missing);
     }
   }
 
   function markAttachmentMissing(attId: string, missing: boolean): void {
-    for (const pill of document.querySelectorAll<HTMLElement>('.ProseMirror .attachment-pill')) {
+    for (const pill of eventDocument.querySelectorAll<HTMLElement>('.ProseMirror .attachment-pill')) {
       if (pill.dataset.attachmentId === attId) pill.classList.toggle('attachment-missing', missing);
     }
   }
@@ -734,11 +735,11 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     }
     top = Math.min(
       Math.max(top, margin),
-      Math.max(margin, window.innerHeight - margin - bh),
+      Math.max(margin, eventWindow.innerHeight - margin - bh),
     );
     const left = Math.min(
       Math.max(r.left + r.width / 2 - bw / 2, margin),
-      Math.max(margin, window.innerWidth - margin - bw),
+      Math.max(margin, eventWindow.innerWidth - margin - bw),
     );
     bubble.style.top = `${Math.round(top)}px`;
     bubble.style.left = `${Math.round(left)}px`;
@@ -753,7 +754,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   }
 
   function pointerWithinHoverRegion(): boolean {
-    const { x, y } = lastPointerPosition();
+    const { x, y } = lastPointerPosition(eventDocument);
     if (
       x < 0 ||
       y < 0 ||
@@ -776,18 +777,18 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
 
   function reanchorDetachedMediaPill(): boolean {
     const previous = anchor;
-    const { x, y } = lastPointerPosition();
+    const { x, y } = lastPointerPosition(eventDocument);
     if (
       previous === null ||
       !previous.classList.contains('attachment-pill') ||
       (previous.dataset.attachmentKind !== 'image' && previous.dataset.attachmentKind !== 'video') ||
       x < 0 ||
       y < 0 ||
-      typeof document.elementFromPoint !== 'function'
+      typeof eventDocument.elementFromPoint !== 'function'
     ) {
       return false;
     }
-    const replacement = closestPill(document.elementFromPoint(x, y));
+    const replacement = closestPill(eventDocument.elementFromPoint(x, y));
     if (replacement === null || anchorIdentity === null || tooltipPillIdentity(replacement) !== anchorIdentity) return false;
     previous.removeAttribute('aria-describedby');
     anchor = replacement;
@@ -800,17 +801,17 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
   }
 
   function clearShowTimer(): void {
-    window.clearTimeout(showTimer);
+    eventWindow.clearTimeout(showTimer);
     showTimer = undefined;
   }
 
   function clearHideTimer(): void {
-    window.clearTimeout(hideTimer);
+    eventWindow.clearTimeout(hideTimer);
     hideTimer = undefined;
   }
 
   function activeSelectedMediaPill(): HTMLElement | null {
-    const active = document.activeElement;
+    const active = eventDocument.activeElement;
     const editor = active instanceof Element ? active.closest<HTMLElement>('.ProseMirror') : null;
     if (editor === null || !editor.classList.contains('ProseMirror-focused')) return null;
     const selected = editor.querySelectorAll<HTMLElement>(
@@ -832,13 +833,13 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     }
     if (!pinnedBySelection) return;
     pinnedBySelection = false;
-    if (bubble !== null && document.activeElement instanceof Node && bubble.contains(document.activeElement)) return;
+    if (bubble !== null && eventDocument.activeElement instanceof Node && bubble.contains(eventDocument.activeElement)) return;
     if (!pointerWithinHoverRegion()) scheduleHide();
   }
 
   function show(pill: HTMLElement): void {
     if (!bubble) {
-      bubble = document.createElement('div');
+      bubble = eventDocument.createElement('div');
       bubble.classList.add('ui-tip-surface', 'mention-tip');
       bubble.id = 'mention-tip';
       bubble.setAttribute('role', 'tooltip');
@@ -850,8 +851,8 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
         if (to instanceof Node && (bubble?.contains(to) || anchor?.contains(to))) return;
         hide();
       });
-      document.body.append(bubble);
-      caret = document.createElement('span');
+      eventDocument.body.append(bubble);
+      caret = eventDocument.createElement('span');
       caret.className = 'mention-tip-caret';
       caret.setAttribute('aria-hidden', 'true');
     }
@@ -903,7 +904,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       const { path, kind, actionPath, strike } = probeRequest;
       const key = `${host.probeScope?.() ?? ''}|${actionPath ?? path}`;
       if (!probeCacheFresh(key)) {
-        const spinner = document.createElement('span');
+        const spinner = eventDocument.createElement('span');
         spinner.className = 'mention-tip-spinner';
         spinner.setAttribute('aria-hidden', 'true');
         const pathText = bubble.querySelector('.mention-tip-path-text');
@@ -915,7 +916,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       if (anchor && !anchor.isConnected && !reanchorDetachedMediaPill()) hide();
     });
     disconnectObserver.disconnect();
-    disconnectObserver.observe(document.body, { childList: true, subtree: true });
+    disconnectObserver.observe(eventDocument.body, { childList: true, subtree: true });
   }
 
   function hide(force = false): void {
@@ -953,7 +954,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     clearShowTimer();
     clearHideTimer();
     const delay = bubble?.classList.contains('positioned') ? 0 : SHOW_DELAY();
-    showTimer = window.setTimeout(() => {
+    showTimer = eventWindow.setTimeout(() => {
       showTimer = undefined;
       if (pill.isConnected) show(pill);
     }, delay);
@@ -963,7 +964,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     if (pinnedByClick) return;
     clearShowTimer();
     clearHideTimer();
-    hideTimer = window.setTimeout(() => {
+    hideTimer = eventWindow.setTimeout(() => {
       hideTimer = undefined;
       if (respectPointer && pointerWithinHoverRegion()) return;
       hide();
@@ -1063,7 +1064,7 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
       return;
     }
     if (bubble && event.target instanceof Node && bubble.contains(event.target)) return;
-    if (bubble?.contains(document.activeElement)) return;
+    if (bubble?.contains(eventDocument.activeElement)) return;
     hide();
   }
 
@@ -1160,17 +1161,17 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     activateAttachmentPill(pill, event);
   }
 
-  ensurePointerTracking();
-  document.addEventListener('pointermove', onPointerMove, { passive: true });
-  document.addEventListener('mouseout', onMouseOut);
-  document.addEventListener('focusin', onFocusIn);
-  document.addEventListener('focusout', onFocusOut);
-  document.addEventListener('keydown', onKeyDown, true);
-  document.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('click', onClickCapture, true);
-  window.addEventListener('resize', onResize);
-  window.addEventListener('blur', onWindowBlur);
-  document.documentElement.addEventListener('pointerleave', onDocumentPointerLeave);
+  ensurePointerTracking(eventDocument);
+  eventDocument.addEventListener('pointermove', onPointerMove, { passive: true });
+  eventDocument.addEventListener('mouseout', onMouseOut);
+  eventDocument.addEventListener('focusin', onFocusIn);
+  eventDocument.addEventListener('focusout', onFocusOut);
+  eventDocument.addEventListener('keydown', onKeyDown, true);
+  eventDocument.addEventListener('pointerdown', onPointerDown);
+  eventDocument.addEventListener('click', onClickCapture, true);
+  eventWindow.addEventListener('resize', onResize);
+  eventWindow.addEventListener('blur', onWindowBlur);
+  eventDocument.documentElement.addEventListener('pointerleave', onDocumentPointerLeave);
 
   const stopWatchingEntries = watchAttachmentEntries(() => {
     if (mediaPopoverCtl === null || anchor === null || !bubble?.classList.contains('positioned')) return;
@@ -1203,15 +1204,15 @@ export function startMentionTooltip(host: MentionTooltipHost): () => void {
     bubble?.remove();
     bubble = null;
     caret = null;
-    document.removeEventListener('pointermove', onPointerMove);
-    document.removeEventListener('mouseout', onMouseOut);
-    document.removeEventListener('focusin', onFocusIn);
-    document.removeEventListener('focusout', onFocusOut);
-    document.removeEventListener('keydown', onKeyDown, true);
-    document.removeEventListener('pointerdown', onPointerDown);
-    document.removeEventListener('click', onClickCapture, true);
-    window.removeEventListener('resize', onResize);
-    window.removeEventListener('blur', onWindowBlur);
-    document.documentElement.removeEventListener('pointerleave', onDocumentPointerLeave);
+    eventDocument.removeEventListener('pointermove', onPointerMove);
+    eventDocument.removeEventListener('mouseout', onMouseOut);
+    eventDocument.removeEventListener('focusin', onFocusIn);
+    eventDocument.removeEventListener('focusout', onFocusOut);
+    eventDocument.removeEventListener('keydown', onKeyDown, true);
+    eventDocument.removeEventListener('pointerdown', onPointerDown);
+    eventDocument.removeEventListener('click', onClickCapture, true);
+    eventWindow.removeEventListener('resize', onResize);
+    eventWindow.removeEventListener('blur', onWindowBlur);
+    eventDocument.documentElement.removeEventListener('pointerleave', onDocumentPointerLeave);
   };
 }
