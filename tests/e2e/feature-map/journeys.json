@@ -147,9 +147,7 @@
         },
         {
           "dimension": "bad-config",
-          "scenarios": [
-            "config/permission-rules-from-the-config-file-apply.spec.ts"
-          ]
+          "gap": "坏权限配置的告警和继续对话由 config/invalid-config-sections-are-shown.spec.ts 覆盖，合法权限规则有专用场景。缺在坏权限配置下实际读改文件并核对权限处理的组合。"
         }
       ]
     },
@@ -215,9 +213,7 @@
         },
         {
           "dimension": "windows-text",
-          "scenarios": [
-            "conversation/continues-after-restart.spec.ts"
-          ]
+          "gap": "重启续聊的金路径用普通 LF 文本，尚无用 Windows 文本边界数据恢复历史并续聊的专用验证。"
         },
         {
           "dimension": "bad-config",
@@ -334,7 +330,12 @@
         },
         {
           "dimension": "two-clients",
-          "gap": "两个客户端同时连着一个会话只在 KAP 层有场景（tests/scenarios/prompt-cache.test.ts），E2E 没有"
+          "lowerLayer": {
+            "reason": "第二个客户端停止回合、继续对话以及两个客户端同时发话的处理在 KAP 服务端。Web 的停止标记走已有的同一条回合事件路径。",
+            "tests": [
+              "tests/scenarios/two-clients.test.ts"
+            ]
+          }
         },
         {
           "dimension": "windows-text",
@@ -342,7 +343,13 @@
         },
         {
           "dimension": "bad-config",
-          "gap": "停止时等命令退出的 `[background]`/`[task]` 的 `kill_grace_period_ms` 写错时，整节被忽略并提示、回到默认 5 秒，由 `packages/agent-core-v2/test/app/config/config.test.ts` 和 `packages/agent-core-v2/test/agent/task/taskManager.test.ts` 守；E2E 看不到停止时等了多久，不写场景。坏配置的通用提示由 `config/invalid-config-sections-are-shown` 覆盖"
+          "lowerLayer": {
+            "reason": "非法 kill_grace_period_ms 的整节回退和警告由配置测试守，命令退出宽限由任务测试守。E2E 已验证通用告警和继续对话。",
+            "tests": [
+              "packages/agent-core-v2/test/app/config/config.test.ts",
+              "packages/agent-core-v2/test/agent/task/taskManager.test.ts"
+            ]
+          }
         }
       ],
       "note": "ACP 的编辑器在一个回合里只能发一个 session/prompt，插话和排队只在 TUI、Desktop、Web 上走；ACP 这一格看停止（turn/stop-mid-turn）"
@@ -525,7 +532,8 @@
       ],
       "golden": [
         "agents/background-agents-run-side-by-side-and-report-back.spec.ts",
-        "shell/backgrounded-command-reports-back-when-it-finishes.spec.ts"
+        "shell/backgrounded-command-reports-back-when-it-finishes.spec.ts",
+        "turn/background-task-reply-reaches-acp-editor.spec.ts"
       ],
       "features": [
         "46",
