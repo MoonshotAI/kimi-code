@@ -2,6 +2,7 @@ import { createDecorator, IInstantiationService, type ServiceIdentifier } from '
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IConfigService, ConfigTarget } from '#/app/config/config';
 import { IPluginService } from '#/app/plugin/plugin';
+import { IProjectService } from '#/app/project/project';
 import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
 import { SKILLS_SECTION, type SkillConfigEntry, type SkillsConfig } from '#/features/skill/catalog/configSection';
@@ -15,20 +16,16 @@ import { realpathOrSelf } from '#/features/skill/catalog/skillRoots';
 import type { SkillDefinition } from '#/features/skill/catalog/types';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 
-export type SkillEntryScope = 'global' | 'project' | 'plugin' | 'builtin';
-
-export interface SkillManagerProject {
-  readonly id: string;
-  readonly root: string;
-  readonly additionalDirs: readonly string[];
-}
+export type SkillEntrySource = 'custom' | 'plugin' | 'builtin';
+export type SkillEntryScope = 'global' | 'project';
 
 export interface SkillEntry {
   readonly name: string;
   readonly description: string;
+  readonly source: SkillEntrySource;
   readonly scope: SkillEntryScope;
   readonly path?: string;
-  readonly projectIds: readonly string[];
+  readonly projectId?: string;
   readonly projectDir?: string;
   readonly plugin?: { readonly id: string; readonly name: string };
   readonly enabled: boolean;
@@ -36,25 +33,35 @@ export interface SkillEntry {
   readonly type?: string;
 }
 
+export interface SkillListQuery {
+  readonly sources?: readonly SkillEntrySource[];
+  readonly scopes?: readonly SkillEntryScope[];
+  readonly projectId?: string;
+}
+
 export interface ISkillManager {
   readonly _serviceBrand: undefined;
-  list(projects: readonly SkillManagerProject[]): Promise<readonly SkillEntry[]>;
-  setEnabled(
-    path: string,
-    enabled: boolean,
-    projects: readonly SkillManagerProject[],
-  ): Promise<SkillEntry>;
+  list(query?: SkillListQuery): Promise<readonly SkillEntry[]>;
+  setEnabled(path: string, enabled: boolean): Promise<SkillEntry>;
 }
 
 export const ISkillManager: ServiceIdentifier<ISkillManager> =
   createDecorator<ISkillManager>('skillManager');
 
-const SCOPE_ORDER: readonly SkillEntryScope[] = ['global', 'project', 'plugin', 'builtin'];
+const SOURCE_ORDER: readonly SkillEntrySource[] = ['custom', 'plugin', 'builtin'];
+const SCOPE_ORDER: readonly SkillEntryScope[] = ['global', 'project'];
 
-interface ScopedSkill {
+interface ScannedProject {
+  readonly id: string;
+  readonly root: string;
+  readonly additionalDirs: readonly string[];
+}
+
+interface ClassifiedSkill {
   readonly skill: SkillDefinition;
+  readonly source: SkillEntrySource;
   readonly scope: SkillEntryScope;
-  readonly projectIds: readonly string[];
+  readonly projectId?: string;
 }
 
 export class SkillManager implements ISkillManager {
@@ -66,75 +73,87 @@ export class SkillManager implements ISkillManager {
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @ISkillDiscovery private readonly discovery: ISkillDiscovery,
     @IPluginService private readonly plugins: IPluginService,
+    @IProjectService private readonly projects: IProjectService,
     @IConfigService private readonly config: IConfigService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
   ) {}
 
-  async list(projects: readonly SkillManagerProject[]): Promise<readonly SkillEntry[]> {
+  async list(query: SkillListQuery = {}): Promise<readonly SkillEntry[]> {
+    const scanned = includes(query.sources, 'custom') && includes(query.scopes, 'project')
+      ? await this.projectsFor(query.projectId)
+      : [];
     const [sources, managed, pluginSummaries] = await Promise.all([
       this.instantiation.invokeFunction((accessor) =>
         discoverSkillSources(
           accessor,
-          projects.map((project) => [project.root, ...project.additionalDirs]),
+          scanned.map((project) => [project.root, ...project.additionalDirs]),
         ),
       ),
       this.plugins.managedPluginSkillRoots().then((roots) => this.discovery.discover(roots)),
       this.plugins.listPlugins(),
     ]);
-    const contributions = [
-      { skills: sources.builtin, variants: sources.builtin },
-      sources.plugin,
-      managed,
-      sources.extra,
-      sources.user,
-      sources.explicit,
-      ...sources.projects,
-    ];
     const policy = await this.instantiation.invokeFunction((accessor) =>
-      createSkillDisablePolicy(accessor, contributions),
+      createSkillDisablePolicy(accessor, [
+        { skills: sources.builtin, variants: sources.builtin },
+        sources.plugin,
+        managed,
+        sources.extra,
+        sources.user,
+        sources.explicit,
+        ...sources.projects,
+      ]),
     );
     const pluginNames = new Map(pluginSummaries.map((plugin) => [plugin.id, plugin.displayName]));
 
-    const scoped: ScopedSkill[] = [
-      ...sources.builtin.map((skill) => ({ skill, scope: 'builtin' as const, projectIds: [] })),
-      ...[sources.plugin, managed].flatMap((result) =>
-        allSkills(result).map((skill) => ({ skill, scope: 'plugin' as const, projectIds: [] })),
+    const classified: ClassifiedSkill[] = [
+      ...dedupe([sources.user, sources.explicit, sources.extra]).map((skill) => ({
+        skill,
+        source: 'custom' as const,
+        scope: 'global' as const,
+      })),
+      ...scanned.flatMap((project, index) =>
+        dedupe([sources.projects[index]!]).map((skill) => ({
+          skill,
+          source: 'custom' as const,
+          scope: 'project' as const,
+          projectId: project.id,
+        })),
       ),
-      ...[sources.user, sources.explicit, sources.extra].flatMap((result) =>
-        allSkills(result).map((skill) => ({ skill, scope: 'global' as const, projectIds: [] })),
-      ),
-      ...mergeProjectSkills(projects, sources.projects),
+      ...dedupe([sources.plugin, managed]).map((skill) => ({
+        skill,
+        source: 'plugin' as const,
+        scope: 'global' as const,
+      })),
+      ...sources.builtin.map((skill) => ({
+        skill,
+        source: 'builtin' as const,
+        scope: 'global' as const,
+      })),
     ];
 
-    const seen = new Set<string>();
-    const entries: SkillEntry[] = [];
-    for (const item of scoped) {
-      const key = `${item.scope}\0${item.skill.path}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      entries.push(toEntry(item, policy, pluginNames));
-    }
-    return entries.toSorted(
-      (a, b) =>
-        SCOPE_ORDER.indexOf(a.scope) - SCOPE_ORDER.indexOf(b.scope) || a.name.localeCompare(b.name),
-    );
+    return classified
+      .filter((item) => includes(query.sources, item.source) && includes(query.scopes, item.scope))
+      .map((item) => toEntry(item, policy, pluginNames))
+      .toSorted(
+        (a, b) =>
+          SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source) ||
+          SCOPE_ORDER.indexOf(a.scope) - SCOPE_ORDER.indexOf(b.scope) ||
+          a.name.localeCompare(b.name) ||
+          (a.projectId ?? '').localeCompare(b.projectId ?? ''),
+      );
   }
 
-  setEnabled(
-    path: string,
-    enabled: boolean,
-    projects: readonly SkillManagerProject[],
-  ): Promise<SkillEntry> {
+  setEnabled(path: string, enabled: boolean): Promise<SkillEntry> {
     const run = this.mutationTail.catch(() => undefined).then(async () => {
-      const target = await this.findEntry(path, projects);
+      const target = await this.findEntry(path);
       if (!target.toggleable || target.path === undefined) {
         throw new Error2(
           ErrorCodes.REQUEST_INVALID,
-          `Skill "${target.name}" is provided by ${target.scope === 'plugin' ? 'a plugin' : 'Kimi Code'} and cannot be enabled or disabled on its own`,
+          `Skill "${target.name}" is provided by ${target.source === 'plugin' ? 'a plugin' : 'Kimi Code'} and cannot be enabled or disabled on its own`,
         );
       }
       await this.writeRule({ name: target.name, path: target.path }, enabled);
-      return this.findEntry(target.path, projects);
+      return this.findEntry(target.path);
     });
     this.mutationTail = run.then(
       () => undefined,
@@ -143,9 +162,18 @@ export class SkillManager implements ISkillManager {
     return run;
   }
 
-  private async findEntry(path: string, projects: readonly SkillManagerProject[]): Promise<SkillEntry> {
+  private async projectsFor(projectId: string | undefined): Promise<readonly ScannedProject[]> {
+    if (projectId === undefined) return this.projects.list();
+    const project = await this.projects.get(projectId);
+    if (project === undefined) {
+      throw new Error2(ErrorCodes.WORKSPACE_NOT_FOUND, `project ${projectId} does not exist`);
+    }
+    return [project];
+  }
+
+  private async findEntry(path: string): Promise<SkillEntry> {
     const key = await this.pathKey(path);
-    for (const entry of await this.list(projects)) {
+    for (const entry of await this.list()) {
       if (entry.path !== undefined && (await this.pathKey(entry.path)) === key) return entry;
     }
     throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${path}" was not found`);
@@ -182,51 +210,34 @@ export class SkillManager implements ISkillManager {
   }
 }
 
-function allSkills(result: SkillDiscoveryResult): readonly SkillDefinition[] {
+function includes<T>(wanted: readonly T[] | undefined, value: T): boolean {
+  return wanted === undefined || wanted.length === 0 || wanted.includes(value);
+}
+
+function dedupe(results: readonly SkillDiscoveryResult[]): readonly SkillDefinition[] {
   const byPath = new Map<string, SkillDefinition>();
-  for (const skill of [...result.skills, ...result.variants]) {
-    if (!byPath.has(skill.path)) byPath.set(skill.path, skill);
+  for (const result of results) {
+    for (const skill of [...result.skills, ...result.variants]) {
+      if (!byPath.has(skill.path)) byPath.set(skill.path, skill);
+    }
   }
   return [...byPath.values()];
 }
 
-function mergeProjectSkills(
-  projects: readonly SkillManagerProject[],
-  results: readonly SkillDiscoveryResult[],
-): readonly ScopedSkill[] {
-  const byPath = new Map<string, { skill: SkillDefinition; projectIds: string[] }>();
-  results.forEach((result, index) => {
-    const projectId = projects[index]?.id;
-    if (projectId === undefined) return;
-    for (const skill of allSkills(result)) {
-      const existing = byPath.get(skill.path);
-      if (existing === undefined) {
-        byPath.set(skill.path, { skill, projectIds: [projectId] });
-      } else if (!existing.projectIds.includes(projectId)) {
-        existing.projectIds.push(projectId);
-      }
-    }
-  });
-  return [...byPath.values()].map(({ skill, projectIds }) => ({
-    skill,
-    scope: 'project' as const,
-    projectIds,
-  }));
-}
-
 function toEntry(
-  item: ScopedSkill,
+  item: ClassifiedSkill,
   policy: SkillDisablePolicy,
   pluginNames: ReadonlyMap<string, string>,
 ): SkillEntry {
-  const { skill, scope, projectIds } = item;
+  const { skill, source, scope, projectId } = item;
   const type = skill.metadata.type;
   return {
     name: skill.name,
     description: skill.description,
+    source,
     scope,
-    ...(scope === 'builtin' ? {} : { path: skill.path }),
-    projectIds,
+    ...(source === 'builtin' ? {} : { path: skill.path }),
+    ...(projectId === undefined ? {} : { projectId }),
     ...(scope === 'project' && skill.workspaceDir !== undefined
       ? { projectDir: skill.workspaceDir }
       : {}),
@@ -234,7 +245,7 @@ function toEntry(
       ? {}
       : { plugin: { id: skill.plugin.id, name: pluginNames.get(skill.plugin.id) ?? skill.plugin.id } }),
     enabled: !policy.isDisabled(skill),
-    toggleable: scope === 'global' || scope === 'project',
+    toggleable: source === 'custom',
     ...(type === undefined ? {} : { type }),
   };
 }

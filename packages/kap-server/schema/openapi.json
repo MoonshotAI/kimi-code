@@ -3814,22 +3814,6 @@
         },
         "type": "array"
       },
-      "GetSessionsParamWorkspaceId": {
-        "anyOf": [
-          {
-            "minLength": 1,
-            "type": "string"
-          },
-          {
-            "items": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "minItems": 1,
-            "type": "array"
-          }
-        ]
-      },
       "GetSessionsPromptsResponseOkActiveContent": {
         "items": {
           "$ref": "#/components/schemas/MessageContent"
@@ -4013,16 +3997,19 @@
           "project_dir": {
             "type": "string"
           },
-          "project_ids": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
+          "project_id": {
+            "type": "string"
           },
           "scope": {
             "enum": [
               "global",
-              "project",
+              "project"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "custom",
               "plugin",
               "builtin"
             ],
@@ -4038,8 +4025,8 @@
         "required": [
           "name",
           "description",
+          "source",
           "scope",
-          "project_ids",
           "enabled",
           "toggleable"
         ],
@@ -13951,7 +13938,20 @@
             "name": "workspace_id",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
             }
           },
           {
@@ -21320,15 +21320,72 @@
     },
     "/api/v1/skills": {
       "get": {
-        "description": "List every skill on this machine for skill management: global, plugin and built-in skills, plus the project skills of each `project_id` (repeatable; ids from `GET /workspaces`). Unlike `/workspaces/{workspace_id}/skills`, same-named skills from different scopes are all listed and disabled skills are included with `enabled: false`.",
+        "description": "List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project and does not filter global ones. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.",
         "operationId": "listSkillEntries",
         "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "custom",
+                    "plugin",
+                    "builtin"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "custom",
+                      "plugin",
+                      "builtin"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "global",
+                    "project"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "global",
+                      "project"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
           {
             "in": "query",
             "name": "project_id",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
+              "minLength": 1,
+              "type": "string"
             }
           }
         ],
@@ -21398,7 +21455,7 @@
     },
     "/api/v1/skills:set-enabled": {
       "post": {
-        "description": "Enable or disable one global or project skill by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry.",
+        "description": "Enable or disable one custom skill (global or project) by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry; when several local projects read the same skill, the first one is returned.",
         "operationId": "setSkillEnabled",
         "requestBody": {
           "content": {

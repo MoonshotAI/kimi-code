@@ -14,15 +14,12 @@ import { IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
 import { IFlagService } from '#/app/flag/flag';
 import { IPluginService } from '#/app/plugin/plugin';
+import { IProjectService } from '#/app/project/project';
 import { ErrorCodes } from '#/errors';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
-import {
-  ISkillManager,
-  SkillManager,
-  type SkillManagerProject,
-} from '#/features/skill/manager/skillManager';
+import { ISkillManager, SkillManager } from '#/features/skill/manager/skillManager';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -39,6 +36,13 @@ let homeDir: string;
 let osHomeDir: string;
 let storage: InMemoryStorageService;
 let disposables: DisposableStore;
+let projects: TestProject[];
+
+interface TestProject {
+  readonly id: string;
+  readonly root: string;
+  readonly additionalDirs: readonly string[];
+}
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'kimi-skill-manager-'));
@@ -48,6 +52,7 @@ beforeEach(async () => {
   await mkdir(osHomeDir, { recursive: true });
   storage = new InMemoryStorageService();
   disposables = new DisposableStore();
+  projects = [];
 });
 
 afterEach(async () => {
@@ -63,10 +68,12 @@ async function writeSkill(dir: string, name: string): Promise<string> {
   return path;
 }
 
-async function makeProject(id: string, name = id): Promise<SkillManagerProject> {
+async function makeProject(id: string, name = id): Promise<TestProject> {
   const projectRoot = join(root, name);
   await mkdir(join(projectRoot, '.git'), { recursive: true });
-  return { id, root: projectRoot, additionalDirs: [] };
+  const project = { id, root: projectRoot, additionalDirs: [] };
+  projects.push(project);
+  return project;
 }
 
 async function seedConfig(text: string): Promise<void> {
@@ -94,93 +101,117 @@ function createManager(pluginRoots: readonly SkillRoot[] = []): ISkillManager {
     managedPluginSkillRoots: async () => [],
     listPlugins: async () => [{ id: 'acme', displayName: 'Acme Tools' }],
   } as unknown as IPluginService);
+  ix.stub(IProjectService, {
+    list: async () => projects,
+    get: async (id: string) => projects.find((project) => project.id === id),
+  } as unknown as IProjectService);
   ix.set(ISkillManager, new SyncDescriptor(SkillManager));
   return ix.get(ISkillManager);
 }
 
 describe('SkillManager.list', () => {
-  it('lists same-named global and project skills separately, including disabled ones', async () => {
+  it('lists same-named global and project skills separately with source and scope, including disabled ones', async () => {
     const project = await makeProject('p_1');
-    const globalPath = await writeSkill(join(homeDir, 'skills'), 'deploy');
+    await writeSkill(join(homeDir, 'skills'), 'deploy');
     const projectPath = await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
     await seedConfig(`[[skills.config]]\npath = ${JSON.stringify(projectPath)}\nenabled = false\n`);
 
-    const entries = await createManager().list([project]);
+    const entries = await createManager().list();
 
-    const deploys = entries.filter((entry) => entry.name === 'deploy');
-    expect(deploys).toEqual([
+    expect(entries.filter((entry) => entry.name === 'deploy')).toEqual([
       expect.objectContaining({
+        source: 'custom',
         scope: 'global',
         path: expect.stringContaining('kimi-home/skills/deploy/SKILL.md'),
-        projectIds: [],
         enabled: true,
         toggleable: true,
       }),
       expect.objectContaining({
+        source: 'custom',
         scope: 'project',
+        projectId: 'p_1',
         path: expect.stringContaining('/.kimi-code/skills/deploy/SKILL.md'),
-        projectIds: ['p_1'],
         enabled: false,
         toggleable: true,
       }),
     ]);
-    expect(globalPath).not.toBe(projectPath);
   });
 
-  it('groups by scope and reports plugin and builtin skills as not toggleable', async () => {
+  it('filters by source and scope, and narrows project entries by project id', async () => {
+    const first = await makeProject('p_1');
+    const second = await makeProject('p_2');
     const pluginDir = join(root, 'plugins', 'acme', 'skills');
     await writeSkill(pluginDir, 'lint');
     await writeSkill(join(homeDir, 'skills'), 'notes');
+    await writeSkill(join(first.root, '.kimi-code', 'skills'), 'first-only');
+    await writeSkill(join(second.root, '.kimi-code', 'skills'), 'second-only');
+    const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
+    const names = (entries: readonly { name: string }[]) => entries.map((entry) => entry.name);
 
-    const entries = await createManager([
-      { path: pluginDir, source: 'extra', plugin: { id: 'acme' } },
-    ]).list([]);
+    expect(names(await manager.list({ sources: ['custom'], scopes: ['global'] }))).toEqual(['notes']);
+    expect(names(await manager.list({ sources: ['custom'], scopes: ['project'], projectId: 'p_1' }))).toEqual([
+      'first-only',
+    ]);
+    expect(names(await manager.list({ sources: ['custom'], scopes: ['project'] }))).toEqual([
+      'first-only',
+      'second-only',
+    ]);
+    const visibleInFirst = names(await manager.list({ projectId: 'p_1' }));
+    expect(visibleInFirst).toEqual(expect.arrayContaining(['notes', 'first-only', 'lint']));
+    expect(visibleInFirst).not.toContain('second-only');
 
-    const scopes = entries.map((entry) => entry.scope);
-    expect(scopes).toEqual([...scopes].toSorted((a, b) =>
-      ['global', 'project', 'plugin', 'builtin'].indexOf(a) - ['global', 'project', 'plugin', 'builtin'].indexOf(b),
-    ));
-    expect(entries.find((entry) => entry.name === 'notes')).toMatchObject({ scope: 'global' });
-    expect(entries.find((entry) => entry.scope === 'plugin')).toMatchObject({
+    const fixed = await manager.list({ sources: ['plugin', 'builtin'] });
+    expect(fixed.find((entry) => entry.source === 'plugin')).toMatchObject({
+      name: 'lint',
+      scope: 'global',
       plugin: { id: 'acme', name: 'Acme Tools' },
       toggleable: false,
     });
-    const builtin = entries.filter((entry) => entry.scope === 'builtin');
+    const builtin = fixed.filter((entry) => entry.source === 'builtin');
     expect(builtin.length).toBeGreaterThan(0);
     for (const entry of builtin) {
+      expect(entry).toMatchObject({ scope: 'global', toggleable: false });
       expect(entry.path).toBeUndefined();
-      expect(entry.toggleable).toBe(false);
     }
+    expect(fixed.every((entry) => entry.source !== 'custom')).toBe(true);
   });
 
-  it('lists a project skill once with every project that resolves to the same skill root', async () => {
+  it('lists a shared skill once per project that reads it', async () => {
     const project = await makeProject('p_1', 'repo');
     const nested = { id: 'p_2', root: join(project.root, 'packages', 'app'), additionalDirs: [] };
+    projects.push(nested);
     await mkdir(nested.root, { recursive: true });
     await writeSkill(join(project.root, '.agents', 'skills'), 'release');
 
-    const entries = await createManager().list([project, nested]);
+    const entries = await createManager().list({ scopes: ['project'] });
 
-    expect(entries.filter((entry) => entry.name === 'release')).toEqual([
-      expect.objectContaining({ scope: 'project', projectIds: ['p_1', 'p_2'] }),
+    expect(entries.filter((entry) => entry.name === 'release').map((entry) => entry.projectId)).toEqual([
+      'p_1',
+      'p_2',
     ]);
+  });
+
+  it('rejects an unknown project id', async () => {
+    await expect(createManager().list({ projectId: 'missing' })).rejects.toMatchObject({
+      code: ErrorCodes.WORKSPACE_NOT_FOUND,
+    });
   });
 });
 
 describe('SkillManager.setEnabled', () => {
-  it('disables by path, then enabling removes the rule again', async () => {
+  it('disables a project skill by path, then enabling removes the rule again', async () => {
     const project = await makeProject('p_1');
     const path = await writeSkill(join(project.root, '.kimi-code', 'skills'), 'deploy');
     await seedConfig('default_model = "example-model"\n');
     const manager = createManager();
 
-    const disabled = await manager.setEnabled(path, false, [project]);
+    const disabled = await manager.setEnabled(path, false);
 
-    expect(disabled).toMatchObject({ name: 'deploy', scope: 'project', enabled: false });
+    expect(disabled).toMatchObject({ name: 'deploy', source: 'custom', scope: 'project', projectId: 'p_1', enabled: false });
     expect((await readConfig())['skills']).toEqual({ config: [{ path: disabled.path, enabled: false }] });
     expect((await readConfig())['default_model']).toBe('example-model');
 
-    const enabled = await manager.setEnabled(path, true, [project]);
+    const enabled = await manager.setEnabled(path, true);
 
     expect(enabled).toMatchObject({ name: 'deploy', enabled: true });
     expect((await readConfig())['skills'] ?? {}).toEqual({});
@@ -192,7 +223,7 @@ describe('SkillManager.setEnabled', () => {
       `[[skills.config]]\nname = "other"\nenabled = false\n\n[[skills.config]]\npath = ${JSON.stringify(path)}\nenabled = true\n`,
     );
 
-    await createManager().setEnabled(path, false, []);
+    await createManager().setEnabled(path, false);
 
     expect((await readConfig())['skills']).toEqual({
       config: [
@@ -206,7 +237,7 @@ describe('SkillManager.setEnabled', () => {
     const path = await writeSkill(join(homeDir, 'skills'), 'notes');
     await seedConfig('[[skills.config]]\nname = "notes"\nenabled = false\n');
 
-    const entry = await createManager().setEnabled(path, true, []);
+    const entry = await createManager().setEnabled(path, true);
 
     expect(entry.enabled).toBe(true);
     expect((await readConfig())['skills']).toEqual({
@@ -223,10 +254,10 @@ describe('SkillManager.setEnabled', () => {
     await seedConfig('default_model = "example-model"\n');
     const manager = createManager([{ path: pluginDir, source: 'extra', plugin: { id: 'acme' } }]);
 
-    await expect(manager.setEnabled(pluginPath, false, [])).rejects.toMatchObject({
+    await expect(manager.setEnabled(pluginPath, false)).rejects.toMatchObject({
       code: ErrorCodes.REQUEST_INVALID,
     });
-    await expect(manager.setEnabled(join(root, 'missing', 'SKILL.md'), false, [])).rejects.toMatchObject({
+    await expect(manager.setEnabled(join(root, 'missing', 'SKILL.md'), false)).rejects.toMatchObject({
       code: ErrorCodes.SKILL_NOT_FOUND,
     });
     expect(await readConfig()).toEqual({ default_model: 'example-model' });

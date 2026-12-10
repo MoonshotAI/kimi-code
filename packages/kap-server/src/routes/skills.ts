@@ -22,7 +22,6 @@ import {
   type ISessionScopeHandle,
   type Scope,
   type SkillEntry,
-  type SkillManagerProject,
   IAgentLoopService,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
@@ -181,25 +180,25 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
       },
       description:
-        'List every skill on this machine for skill management: global, plugin and built-in skills, plus the project skills of each `project_id` (repeatable; ids from `GET /workspaces`). Unlike `/workspaces/{workspace_id}/skills`, same-named skills from different scopes are all listed and disabled skills are included with `enabled: false`.',
+        'List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project and does not filter global ones. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.',
       tags: ['skills'],
       operationId: 'listSkillEntries',
     },
     async (req, reply) => {
-      const projectService = core.accessor.get(IProjectService);
-      const projects: SkillManagerProject[] = [];
-      for (const projectId of [req.query.project_id ?? []].flat()) {
-        const project = await projectService.get(projectId);
-        if (project === undefined) {
-          reply.send(
-            errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, `project ${projectId} does not exist`, req.id),
-          );
+      try {
+        const entries = await core.accessor.get(ISkillManager).list({
+          ...(req.query.source === undefined ? {} : { sources: [req.query.source].flat() }),
+          ...(req.query.scope === undefined ? {} : { scopes: [req.query.scope].flat() }),
+          ...(req.query.project_id === undefined ? {} : { projectId: req.query.project_id }),
+        });
+        reply.send(okEnvelope({ skills: entries.map(toSkillEntryWire) }, req.id));
+      } catch (error) {
+        if (isError2(error) && error.code === ErrorCodes.WORKSPACE_NOT_FOUND) {
+          reply.send(errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, error.message, req.id));
           return;
         }
-        projects.push({ id: project.id, root: project.root, additionalDirs: project.additionalDirs });
+        throw error;
       }
-      const entries = await core.accessor.get(ISkillManager).list(projects);
-      reply.send(okEnvelope({ skills: entries.map(toSkillEntryWire) }, req.id));
     },
   );
   app.get(
@@ -219,20 +218,13 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         [ErrorCode.SKILL_NOT_FOUND]: {},
       },
       description:
-        'Enable or disable one global or project skill by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry.',
+        'Enable or disable one custom skill (global or project) by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry; when several local projects read the same skill, the first one is returned.',
       tags: ['skills'],
       operationId: 'setSkillEnabled',
     },
     async (req, reply) => {
       try {
-        const projects = (await core.accessor.get(IProjectService).list()).map((project) => ({
-          id: project.id,
-          root: project.root,
-          additionalDirs: project.additionalDirs,
-        }));
-        const entry = await core.accessor
-          .get(ISkillManager)
-          .setEnabled(req.body.path, req.body.enabled, projects);
+        const entry = await core.accessor.get(ISkillManager).setEnabled(req.body.path, req.body.enabled);
         reply.send(okEnvelope(toSkillEntryWire(entry), req.id));
       } catch (error) {
         if (isError2(error)) {
@@ -447,9 +439,10 @@ function toSkillEntryWire(entry: SkillEntry): SkillEntryWire {
   return {
     name: entry.name,
     description: entry.description,
+    source: entry.source,
     scope: entry.scope,
     ...(entry.path === undefined ? {} : { path: entry.path }),
-    project_ids: [...entry.projectIds],
+    ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
     ...(entry.projectDir === undefined ? {} : { project_dir: entry.projectDir }),
     ...(entry.plugin === undefined ? {} : { plugin: { ...entry.plugin } }),
     enabled: entry.enabled,

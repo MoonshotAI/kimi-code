@@ -619,25 +619,33 @@ describe('server-v2 /api/v1 skills', () => {
       return listSkillEntriesResponseSchema.parse(body.data).skills;
     }
 
-    it('lists same-named global and project skills for the requested projects', async () => {
+    it('filters by source, scope and project id', async () => {
       const workspaceDir = await makeWorkspaceDir();
       await seedGlobalSkill('e2e-entry-shared');
       await seedProjectSkill(workspaceDir, 'e2e-entry-shared');
       const wid = await registerWorkspace(workspaceDir);
+      const shared = (entries: SkillEntryWire[]) =>
+        entries
+          .filter((entry) => entry.name === 'e2e-entry-shared')
+          .map((entry) => [entry.source, entry.scope, entry.project_id ?? null, entry.enabled, entry.toggleable]);
 
-      const entries = await listEntries(`?project_id=${wid}`);
-
-      const shared = entries.filter((entry) => entry.name === 'e2e-entry-shared');
-      expect(shared.map((entry) => [entry.scope, entry.project_ids, entry.enabled, entry.toggleable])).toEqual([
-        ['global', [], true, true],
-        ['project', [wid], true, true],
+      expect(shared(await listEntries())).toEqual([
+        ['custom', 'global', null, true, true],
+        ['custom', 'project', wid, true, true],
       ]);
-      expect(entries.some((entry) => entry.scope === 'builtin' && entry.path === undefined)).toBe(true);
-
-      const withoutProject = await listEntries();
-      expect(withoutProject.filter((entry) => entry.name === 'e2e-entry-shared').map((entry) => entry.scope)).toEqual([
-        'global',
+      expect(shared(await listEntries('?source=custom&scope=global'))).toEqual([
+        ['custom', 'global', null, true, true],
       ]);
+      expect(shared(await listEntries(`?source=custom&scope=project&project_id=${wid}`))).toEqual([
+        ['custom', 'project', wid, true, true],
+      ]);
+
+      const fixed = await listEntries('?source=plugin&source=builtin');
+      expect(fixed.length).toBeGreaterThan(0);
+      expect(fixed.every((entry) => entry.source !== 'custom' && entry.scope === 'global')).toBe(true);
+      expect(fixed.some((entry) => entry.source === 'builtin' && entry.path === undefined)).toBe(true);
+
+      expect((await getJson<null>('/api/v1/skills?scope=everywhere')).body.code).toBe(40001);
     });
 
     it('returns 40410 for an unknown project id', async () => {
@@ -661,8 +669,9 @@ describe('server-v2 /api/v1 skills', () => {
         expect(disabled.body.code).toBe(0);
         expect(skillEntrySchema.parse(disabled.body.data)).toMatchObject({
           name: 'e2e-entry-toggle',
+          source: 'custom',
           scope: 'project',
-          project_ids: [wid],
+          project_id: wid,
           enabled: false,
         });
         expect(await readFile(join(home as string, 'config.toml'), 'utf8')).toContain('[[skills.config]]');

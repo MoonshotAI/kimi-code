@@ -33,15 +33,16 @@ export const activateSkillResultSchema = z.object({
 });
 export type ActivateSkillResult = z.infer<typeof activateSkillResultSchema>;
 
-export const skillEntryScopeSchema = z.enum(['global', 'project', 'plugin', 'builtin']);
-export type SkillEntryScope = z.infer<typeof skillEntryScopeSchema>;
+export const skillEntrySourceSchema = z.enum(['custom', 'plugin', 'builtin']);
+export const skillEntryScopeSchema = z.enum(['global', 'project']);
 
 export const skillEntrySchema = z.object({
   name: z.string().min(1),
   description: z.string(),
+  source: skillEntrySourceSchema,
   scope: skillEntryScopeSchema,
   path: z.string().optional(),
-  project_ids: z.array(z.string()),
+  project_id: z.string().optional(),
   project_dir: z.string().optional(),
   plugin: z.object({ id: z.string(), name: z.string() }).optional(),
   enabled: z.boolean(),
@@ -51,7 +52,9 @@ export const skillEntrySchema = z.object({
 export type SkillEntryWire = z.infer<typeof skillEntrySchema>;
 
 export const listSkillEntriesQuerySchema = z.object({
-  project_id: repeatedParam(z.string().min(1)),
+  source: repeatedParam(skillEntrySourceSchema),
+  scope: repeatedParam(skillEntryScopeSchema),
+  project_id: z.string().min(1).optional(),
 });
 export type ListSkillEntriesQuery = z.infer<typeof listSkillEntriesQuerySchema>;
 
