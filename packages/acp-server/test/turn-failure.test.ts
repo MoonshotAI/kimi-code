@@ -415,3 +415,133 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
   });
 });
+
+describe('a turn the agent starts before the editor prompt learns its turn', () => {
+  type SessionArgs = ConstructorParameters<typeof AcpSession>;
+
+  async function sessionWithHeldLaunch(): Promise<{
+    readonly session: AcpSession;
+    promptSent(): boolean;
+    launch(turnId: number): void;
+    rejectLaunch(error: unknown): void;
+    startTurn(turnId: number, origin: unknown): void;
+    say(turnId: number, text: string): void;
+    endTurn(turnId: number): void;
+    agentText(): string;
+  }> {
+    const updates: SessionNotification[] = [];
+    const agentListeners = new Map<string, (event: unknown) => void>();
+    const busListeners: Array<(envelope: { event: unknown }) => void> = [];
+    const unsubscribed = { dispose: () => {} };
+    let launch: ((launched: { turn_id: number }) => void) | undefined;
+    let rejectLaunch: ((error: unknown) => void) | undefined;
+    const agent = {
+      events: {
+        on: (name: string, listener: (event: unknown) => void) => {
+          agentListeners.set(name, listener);
+          return unsubscribed;
+        },
+      },
+      prompt: () =>
+        new Promise<{ turn_id: number }>((resolve, reject) => {
+          launch = resolve;
+          rejectLaunch = reject;
+        }),
+      cancel: async () => {},
+      getModel: async () => 'k2',
+      getThinking: async () => 'off',
+    };
+    const handle = {
+      agent: () => agent,
+      events: { on: () => unsubscribed },
+      interactions: { list: async () => [] },
+      skills: { list: async () => [] },
+    };
+    const session = new AcpSession(
+      { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
+      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      'session-test',
+      { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
+      false,
+      undefined,
+      () => ({
+        subscribe: (_event: unknown, listener: (envelope: { event: unknown }) => void) => {
+          busListeners.push(listener);
+          return unsubscribed;
+        },
+      }) as unknown as ReturnType<SessionArgs[6]>,
+    );
+    await session.init();
+    const agentEvent = (name: string, event: unknown) => {
+      agentListeners.get(name)?.(event);
+    };
+    return {
+      session,
+      promptSent: () => launch !== undefined,
+      launch: (turnId) => {
+        if (launch === undefined) throw new Error('the session has not launched a turn yet');
+        launch({ turn_id: turnId });
+      },
+      rejectLaunch: (error) => {
+        if (rejectLaunch === undefined) throw new Error('the session has not launched a turn yet');
+        rejectLaunch(error);
+      },
+      startTurn: (turnId, origin) => {
+        agentEvent('turn.started', { turnId, origin });
+      },
+      say: (turnId, text) => {
+        for (const listener of busListeners) {
+          listener({ event: { type: 'llm.delta.part', turnId, step: 1, block: 0, part: { type: 'text', text } } });
+        }
+      },
+      endTurn: (turnId) => {
+        agentEvent('turn.ended', { turnId, reason: 'completed' });
+      },
+      agentText: () =>
+        updates
+          .filter(({ update }) => update.sessionUpdate === 'agent_message_chunk')
+          .map(({ update }) => (update as { content: { text: string } }).content.text)
+          .join(''),
+    };
+  }
+
+  test('streams the Stop hook continuation after the answer of the prompt it follows', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.startTurn(1, { kind: 'user' });
+    editor.say(1, 'The parser reads tokens.');
+    editor.endTurn(1);
+    editor.startTurn(2, { kind: 'system_trigger', name: 'stop_hook' });
+    editor.say(2, 'I touched no files.');
+    expect(editor.agentText()).toBe('');
+
+    editor.launch(1);
+    await expect(answer).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files.');
+
+    editor.say(2, ' Done.');
+    editor.endTurn(2);
+    expect(editor.agentText()).toBe('The parser reads tokens.I touched no files. Done.');
+  });
+
+  test('still streams an agent turn queued behind an editor prompt that is rejected', async () => {
+    const editor = await sessionWithHeldLaunch();
+    const answer = editor.session.prompt([{ type: 'text', text: 'Describe the parser.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+
+    editor.say(2, 'The task ');
+    editor.startTurn(2, { kind: 'task' });
+    editor.say(2, 'finished.');
+    expect(editor.agentText()).toBe('');
+
+    editor.rejectLaunch(Object.assign(new Error('another turn is already in progress'), { code: 'turn.agent_busy' }));
+    await expect(answer).rejects.toMatchObject({ data: { code: 'turn.agent_busy' } });
+    expect(editor.agentText()).toContain('finished.');
+  });
+});

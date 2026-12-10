@@ -138,6 +138,7 @@ interface ResolvedCommands {
 
 type EarlyDispatch =
   | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
+  | { readonly kind: 'agentStartedTurnEvent'; readonly dispatch: () => void }
   | { readonly kind: 'interaction'; readonly dispatch: () => void };
 
 interface TurnDriver {
@@ -551,7 +552,7 @@ export class AcpSession {
             });
           }
           for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+            if (early.kind !== 'turnEvent' || early.turnId === driver.turnId) early.dispatch();
           }
         },
         (error) => {
@@ -564,11 +565,15 @@ export class AcpSession {
   }
 
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
+    const driver = this.driver;
     if (this.agentStartedTurnId === turnId) {
+      if (driver !== undefined && !driver.settled && driver.turnId === undefined && driver.early.length > 0) {
+        driver.early.push({ kind: 'agentStartedTurnEvent', dispatch });
+        return;
+      }
       dispatch();
       return;
     }
-    const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     if (driver.turnId === undefined) {
       driver.early.push({ kind: 'turnEvent', turnId, dispatch });
@@ -591,7 +596,7 @@ export class AcpSession {
     driver.settled = true;
     if (this.driver === driver) this.driver = undefined;
     for (const early of driver.early.splice(0)) {
-      if (early.kind === 'interaction') early.dispatch();
+      if (early.kind !== 'turnEvent') early.dispatch();
     }
     action();
   }
