@@ -208,7 +208,7 @@ export class WorktreeInventory {
       }
       entries.push({
         key,
-        workspaceId: summary.workspaceId,
+        workspaceId: summary.projectId,
         archived: summary.archived,
         ref: {
           id: summary.id,
