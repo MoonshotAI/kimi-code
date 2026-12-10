@@ -24,6 +24,7 @@ import {
   type ToolCall,
 } from '#/llm/message';
 import { createLlmRequesterExecution, type LlmRunControl } from '#/llm/policy/policy';
+import { emptyUsage, grandTotal } from '#/llm/usage';
 import type { LlmRecoveryRecord } from '#/llm/policy/recovery';
 import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 import type { Protocol } from '#/llm/protocol/protocol';
@@ -57,8 +58,21 @@ function fullRequester(generate: Generate, filled: LlmRequestPart = {}): FullLoo
   };
 }
 
-function done(text: string): LlmOutcome {
-  return { type: 'done', message: createAssistantMessage([{ type: 'text', text }]) };
+function done(
+  text: string,
+  extra: { finish?: Extract<LlmOutcome, { type: 'done' }>['finish']; toolCalls?: ToolCall[] } = {},
+): LlmOutcome {
+  const usage = emptyUsage();
+  return {
+    type: 'done',
+    message: createAssistantMessage(
+      text.length === 0 ? [] : [{ type: 'text', text }],
+      extra.toolCalls ?? [],
+      { usage },
+    ),
+    usage,
+    ...(extra.finish === undefined ? {} : { finish: extra.finish }),
+  };
 }
 
 const executor: LoopToolExecutor = {
@@ -384,12 +398,9 @@ describe('loop llm observer and policy merging', () => {
       seen.push({ base: 'first', request });
       firstCalls += 1;
       if (firstCalls === 1) {
-        return {
-          type: 'done',
-          message: createAssistantMessage([], [
-            { type: 'function', id: 'call-work', name: 'work', arguments: '{}' },
-          ]),
-        };
+        return done('', {
+          toolCalls: [{ type: 'function', id: 'call-work', name: 'work', arguments: '{}' }],
+        });
       }
       return done('first response');
     }, contentsOf(first));
@@ -746,6 +757,9 @@ describe('loop request history pairing', () => {
       role: 'assistant',
       toolCalls: [workCall('call_failed_stream_dangling')],
     });
+    if (durablePartial.role !== 'assistant') throw new Error('expected an assistant message');
+    expect(durablePartial.attributes?.usage?.source).toBe('estimated');
+    expect(grandTotal(durablePartial.attributes!.usage!)).toBeGreaterThan(0);
     expect(loop.state.messages).toHaveLength(2);
 
     expect((await loop.runTurn(createUserMessage('second'))).type).toBe('done');
@@ -779,13 +793,9 @@ describe('loop request history pairing', () => {
       seen.push(request);
       calls += 1;
       if (calls === 1) {
-        return {
-          type: 'done',
-          message: createAssistantMessage([{ type: 'text', text: 'running batch' }], [
-            workCall('call_batch_ok', 'okTool'),
-            workCall('call_batch_hook_failed', 'failTool'),
-          ]),
-        };
+        return done('running batch', {
+          toolCalls: [workCall('call_batch_ok', 'okTool'), workCall('call_batch_hook_failed', 'failTool')],
+        });
       }
       return done('after failed batch');
     });
@@ -856,10 +866,7 @@ describe('loop request history pairing', () => {
       seen.push(request);
       calls += 1;
       if (calls === 1) {
-        return {
-          type: 'done',
-          message: createAssistantMessage([], [workCall('call_live_answered')]),
-        };
+        return done('', { toolCalls: [workCall('call_live_answered')] });
       }
       return done('done');
     });
@@ -980,10 +987,7 @@ describe('loop terminal outcome convergence', () => {
   it('converges step.starting and step.stopping turnOutcome at the turn boundary while preserving step.ended', async () => {
     const startingError = new Error('before step failed');
     const startingLoop = createLoop({
-      requester: fullRequester(() => ({
-        type: 'done',
-        message: createAssistantMessage([{ type: 'text', text: 'unreached' }]),
-      })),
+      requester: fullRequester(() => done('unreached')),
       executor,
       hook: {
         'step.starting': () => ({
@@ -1008,9 +1012,7 @@ describe('loop terminal outcome convergence', () => {
 
     const abortReason = new Error('after step aborted');
     const stoppingLoop = createLoop({
-      requester: fullRequester(() => ({
-        type: 'done',
-        message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+      requester: fullRequester(() => done('partial', {
         finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
       })),
       executor,
@@ -1055,9 +1057,7 @@ describe('loop terminal outcome convergence', () => {
   });
 
   it('emits step.ended(done) and turn.ended(failed) for a filtered turn', async () => {
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+    const base = fullRequester(() => done('partial', {
       finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
     }));
     const loop = createLoop({ requester: base, executor });
@@ -1076,9 +1076,7 @@ describe('loop terminal outcome convergence', () => {
   });
 
   it('keeps a step.stopping done verdict ahead of a filtered finish', async () => {
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'partial' }]),
+    const base = fullRequester(() => done('partial', {
       finish: { finishReason: 'filtered', rawFinishReason: 'content_filter' },
     }));
     const loop = createLoop({
@@ -1098,10 +1096,7 @@ describe('loop terminal outcome convergence', () => {
 
   it('emits step.ended(blocked) and turn.ended(failed) with the triggering maxSteps', async () => {
     const call: ToolCall = { type: 'function', id: 'call_1', name: 'work', arguments: '{}' };
-    const base = fullRequester(() => ({
-      type: 'done',
-      message: createAssistantMessage([], [call]),
-    }));
+    const base = fullRequester(() => done('', { toolCalls: [call] }));
     let currentMaxSteps: number | undefined = 1;
     const registry = createLoopHookRegistry();
     registry.addLoopHook(createMaxStepsHook(() => currentMaxSteps));
@@ -1231,7 +1226,7 @@ describe('loop starting-window retraction', () => {
     const base = fullRequester((request) => {
       requestIndex += 1;
       seen.push(request.content.messages.map((message) => extractText(message)));
-      if (requestIndex === 1) return { type: 'done', message: createAssistantMessage([], [call]) };
+      if (requestIndex === 1) return done('', { toolCalls: [call] });
       if (requestIndex === 2) return done('seed reply');
       return done('notify reply');
     });

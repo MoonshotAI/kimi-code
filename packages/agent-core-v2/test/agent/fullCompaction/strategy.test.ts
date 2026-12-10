@@ -1,7 +1,7 @@
 import { type Message } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it } from 'vitest';
 
-import { estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import { estimateMessagesTokens as estimateTokensForMessages } from '@moonshot-ai/core/llm/context-usage';
 import { DefaultCompactionStrategy } from '#/agent/fullCompaction/strategy';
 
 describe('DefaultCompactionStrategy', () => {

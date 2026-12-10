@@ -1,6 +1,12 @@
-import { estimateTokens, estimateTokensForMessage, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateMessageTokens as estimateTokensForMessage,
+  estimateTextTokens as estimateTokens,
+  truncateTextToTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import summaryPrefixTemplate from './compaction-summary-prefix.md?raw';
@@ -40,8 +46,7 @@ export interface ContextCompactionShapeInput {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter?: number;
-  readonly summaryOutputTokens?: number;
-  readonly requestOverheadTokens?: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount?: number;
   readonly keptHeadUserMessageCount?: number;
   readonly droppedCount?: number;
@@ -54,6 +59,7 @@ export interface ContextCompactionShape {
   readonly compactedCount: number;
   readonly tokensBefore: number;
   readonly tokensAfter: number;
+  readonly anchorInputTokens?: number;
   readonly keptUserMessageCount: number;
   readonly keptHeadUserMessageCount?: number;
   readonly appendedInjectionCount: number;
@@ -85,7 +91,10 @@ export function buildContextCompactionShape(
     };
   }
 
-  const compactableUserMessages = collectCompactableUserMessages(history);
+  const committed = history.filter((message) => !isAssistantPlaceholder(message));
+  const prefix = committed.slice(0, input.compactedCount);
+  const suffix = committed.slice(input.compactedCount);
+  const compactableUserMessages = collectCompactableUserMessages(prefix);
   const selection = selectCompactionUserMessages(
     compactableUserMessages,
     COMPACT_USER_MESSAGE_MAX_TOKENS,
@@ -99,37 +108,96 @@ export function buildContextCompactionShape(
     ? [...selection.head, ...selection.tail]
     : [...selection.head, elisionMessage, ...selection.tail];
   const contextSummary = input.contextSummary ?? input.summary;
-  const continuationMessage = createCompactionContinuationMessage();
-  const appendedInjections = history
-    .slice(input.compactedCount)
-    .filter((message) => message.origin?.kind === 'injection');
-  const tokensAfter =
-    input.tokensAfter ??
-    (input.requestOverheadTokens ?? 0) +
-      (input.summaryOutputTokens ?? estimate.text(contextSummary)) +
-      estimate.messages([...keptMessages, continuationMessage, ...appendedInjections]);
+  const summaryMessage = createCompactionSummaryMessage(contextSummary);
   const keptUserMessageCount =
     input.keptUserMessageCount ?? selection.head.length + selection.tail.length;
   const keptHeadUserMessageCount =
     input.keptHeadUserMessageCount ?? (selection.elided ? selection.head.length : undefined);
 
+  if (input.anchorInputTokens !== undefined) {
+    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
+    const retained = anchor === undefined ? suffix : [anchor, ...suffix.slice(1)];
+    const tail = withContinuationReminder(retained);
+    const messages = [...keptMessages, summaryMessage, ...tail];
+    return {
+      summary: input.summary,
+      contextSummary,
+      compactedCount: input.compactedCount,
+      tokensBefore: input.tokensBefore,
+      tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
+      ...(anchor === undefined ? {} : { anchorInputTokens: input.anchorInputTokens }),
+      keptUserMessageCount,
+      keptHeadUserMessageCount,
+      appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
+      droppedCount: input.droppedCount,
+      messages,
+    };
+  }
+
+  const tail = withContinuationReminder(suffix);
+  const messages = [...keptMessages, summaryMessage, ...tail];
   return {
     summary: input.summary,
     contextSummary,
     compactedCount: input.compactedCount,
     tokensBefore: input.tokensBefore,
-    tokensAfter,
+    tokensAfter: input.tokensAfter ?? projectCompactedTokens(messages, estimate),
     keptUserMessageCount,
     keptHeadUserMessageCount,
-    appendedInjectionCount: appendedInjections.length,
+    appendedInjectionCount: suffix.filter((message) => message.origin?.kind === 'injection').length,
     droppedCount: input.droppedCount,
-    messages: [
-      ...keptMessages,
-      createCompactionSummaryMessage(contextSummary),
-      continuationMessage,
-      ...appendedInjections,
-    ],
+    messages,
   };
+}
+
+function projectCompactedTokens(
+  messages: readonly ContextMessage[],
+  estimate: TokenEstimate,
+): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i]!;
+    if (message.role !== 'assistant' || message.usage === undefined) continue;
+    const total = grandTotal(message.usage);
+    if (!Number.isFinite(total) || total <= 0) continue;
+    return total + estimate.messages(messages.slice(i + 1));
+  }
+  return estimate.messages(messages);
+}
+
+function isAssistantPlaceholder(message: ContextMessage): boolean {
+  return message.role === 'assistant' && message.partial === true &&
+    message.content.length === 0 && message.toolCalls.length === 0;
+}
+
+function refreshRetainedAnchor(
+  message: ContextMessage | undefined,
+  inputTokens: number,
+): ContextMessage | undefined {
+  if (message?.role !== 'assistant' || message.usage === undefined) return undefined;
+  const usage: TokenUsage = {
+    inputOther: inputTokens,
+    output: message.usage.output,
+    inputCacheCreation: 0,
+    source: usageSourceOf(message.usage) === 'estimated' ? 'estimated' : 'partial',
+  };
+  return { ...message, usage };
+}
+
+function withContinuationReminder(suffix: readonly ContextMessage[]): ContextMessage[] {
+  const lateStart = suffix.findLastIndex((message) => message.role !== 'user') + 1;
+  const exchange = suffix.slice(0, lateStart);
+  const late = suffix.slice(lateStart);
+  if (late.some(isRealUserInput)) return [...suffix];
+  if (!isToolExchangeClosed(exchange)) return [...suffix];
+  return [...exchange, createCompactionContinuationMessage(), ...late];
+}
+
+function isToolExchangeClosed(messages: readonly ContextMessage[]): boolean {
+  const index = messages.findLastIndex((message) => message.role === 'assistant');
+  const assistant = messages[index];
+  if (assistant?.role !== 'assistant') return true;
+  const answered = messages.slice(index + 1).filter((message) => message.role === 'tool').length;
+  return assistant.toolCalls.length <= answered;
 }
 
 export function buildCompactionSummaryText(summary: string): string {
@@ -293,48 +361,8 @@ function extractText(content: readonly ContentPart[]): string {
   return text;
 }
 
-function truncateTextToTokens(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let end = 0;
-  for (const char of text) {
-    if (char.codePointAt(0)! <= 127) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    end += char.length;
-  }
-  return text.slice(0, end);
-}
-
 function truncateTextToTokensFromEnd(text: string, maxTokens: number): string {
-  if (maxTokens <= 0) return '';
-  let asciiCount = 0;
-  let nonAsciiCount = 0;
-  let start = text.length;
-  for (let i = text.length - 1; i >= 0; i--) {
-    let isAscii = false;
-    const code = text.charCodeAt(i);
-    if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
-      const high = text.charCodeAt(i - 1);
-      if (high >= 0xd800 && high <= 0xdbff) {
-        i--;
-      }
-    } else {
-      isAscii = code <= 127;
-    }
-    if (isAscii) {
-      asciiCount++;
-    } else {
-      nonAsciiCount++;
-    }
-    if (Math.ceil(asciiCount / 4) + nonAsciiCount > maxTokens) break;
-    start = i;
-  }
-  return text.slice(start);
+  return truncateTextToTokens(text, maxTokens, true);
 }
 
 function replaceMessageText<T extends MessageLike>(message: T, text: string): T {

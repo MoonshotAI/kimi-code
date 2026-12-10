@@ -1,6 +1,6 @@
 {
   "excludeKnownBug": {
-    "packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.ts": 4
+    "packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.ts": 3
   },
   "expectResumeBreak": {
     "packages/agent-core-v2/test/agent/contextMemory/context.test.ts": 1

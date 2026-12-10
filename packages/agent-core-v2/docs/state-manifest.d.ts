@@ -1107,6 +1107,8 @@ export interface AgentStateSnapshot {
       output: number;
       inputCacheRead?: number;
       inputCacheCreation: number;
+      source?: 'remote' | 'partial' | 'estimated';
+      cacheReported?: boolean;
       raw?: Record<string, unknown>;
     };
     readonly systemPromptHash: string;
@@ -1177,6 +1179,13 @@ export interface AgentStateSnapshot {
       name?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   } | /* AudioURLPart — packages/core/src/llm/message.ts */ {
     type: 'audio_url';
     audioUrl: {
@@ -1184,6 +1193,13 @@ export interface AgentStateSnapshot {
       id?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   } | /* VideoURLPart — packages/core/src/llm/message.ts */ {
     type: 'video_url';
     videoUrl: {
@@ -1192,6 +1208,13 @@ export interface AgentStateSnapshot {
       name?: string;
     };
     omitted?: 'degraded' | 'stripped' | 'budget' | 'unsupported' | 'protocol_unsupported' | 'unavailable';
+    media?: /* MediaMetadata — packages/core/src/llm/media-metadata.ts */ {
+      readonly width?: number;
+      readonly height?: number;
+      readonly durationSeconds?: number;
+      readonly fps?: number;
+      readonly byteLength?: number;
+    };
   }>;
   // src/agent/media/mediaToolsRegistrar.ts
   'media.registeredKey': string | undefined;

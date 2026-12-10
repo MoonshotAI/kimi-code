@@ -3,7 +3,11 @@ import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
+import { grandTotal } from '@moonshot-ai/core/llm/usage';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import {
   buildContextCompactionShape,
@@ -12,6 +16,10 @@ import {
   selectCompactionUserMessages,
   type TokenEstimate,
 } from '#/agent/contextMemory/compactionHandoff';
+import {
+  applyContextCompactionRecord,
+  readContextCompactionShapeInput,
+} from '#/agent/contextMemory/contextOps';
 import { type ContextMessage } from '#/agent/contextMemory/types';
 import {
   closeTrailingOpenToolExchange,
@@ -451,7 +459,7 @@ describe('Agent context', () => {
       expect(tokenCounting.get()).toMatchObject({ size: 0, measured: 0 });
       expect(dispatched.mock.calls.map(([event]) => event.type)).toEqual([
         'context.clear',
-        'token_counting.rebased',
+        'agent.status.updated',
         'context.spliced',
       ]);
     } finally {
@@ -492,14 +500,14 @@ describe('Agent context', () => {
         toolCalls: [
           { type: 'function', id: 'call_pending_tokens', name: 'Lookup', arguments: '{}' },
         ],
+        usage: {
+          inputCacheRead: 0,
+          inputCacheCreation: 0,
+          inputOther: 1_280,
+          output: 0,
+        },
       },
     );
-    tokenCounting.measured(context.history(), [], {
-      inputCacheRead: 0,
-      inputCacheCreation: 0,
-      inputOther: 1_280,
-      output: 0,
-    });
     appendContext(context,
       {
         role: 'tool',
@@ -813,56 +821,46 @@ describe('Agent context', () => {
       expect(shape.messages[2]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
     });
 
-    it('prefers the measured summary output tokens over the text estimate', () => {
+    it('projects tokensAfter from the compacted message history', () => {
       const history = [userMessage('u1'), {
         role: 'assistant',
         content: [{ type: 'text', text: 'a1' }],
+        toolCalls: [],
       } as ContextMessage];
 
-      const withMeasured = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-      });
-      const withEstimate = buildContextCompactionShape(history, {
+      const shape = buildContextCompactionShape(history, {
         summary: 'summary',
         compactedCount: 2,
         tokensBefore: 0,
       });
 
-      expect(withMeasured.tokensAfter).toBeGreaterThan(500);
-      expect(withMeasured.tokensAfter - 500).toBe(
-        withEstimate.tokensAfter - estimateTokens('summary'),
+      expect(shape.tokensAfter).toBe(estimateTokensForMessages(shape.messages));
+      expect(shape.tokensAfter).toBeGreaterThan(estimateTokens('summary'));
+    });
+
+    it('uses a post-cut assistant usage anchor when the suffix carries one', () => {
+      const anchor: ContextMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'post-cut reply' }],
+        toolCalls: [],
+        usage: { inputOther: 4_000, output: 100, inputCacheCreation: 0 },
+      };
+      const history = [userMessage('u1'), userMessage('u2'), anchor, userMessage('pending')];
+
+      const shape = buildContextCompactionShape(history, {
+        summary: 'summary',
+        compactedCount: 2,
+        tokensBefore: 0,
+      });
+
+      expect(shape.messages).toHaveLength(5);
+      expect(shape.messages[3]).toBe(anchor);
+      expect(shape.tokensAfter).toBe(
+        grandTotal(anchor.usage!) + estimateTokensForMessages(shape.messages.slice(4)),
       );
-      expect(withMeasured.messages).toEqual(withEstimate.messages);
     });
 
-    it('counts the request overhead into tokensAfter on the full-request basis', () => {
-      const history = [userMessage('u1'), {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'a1' }],
-      } as ContextMessage];
-
-      const withOverhead = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-        requestOverheadTokens: 3_000,
-      });
-      const withoutOverhead = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        summaryOutputTokens: 500,
-      });
-
-      expect(withOverhead.tokensAfter).toBe(withoutOverhead.tokensAfter + 3_000);
-      expect(withOverhead.messages).toEqual(withoutOverhead.messages);
-    });
-
-    it('keeps injections appended after the compacted prefix and drops those inside it', () => {
+    it('keeps messages appended after the compacted prefix verbatim and drops reminders inside it', () => {
       const history = [
         userMessage('u1'),
         userMessage('old reminder', { kind: 'injection', variant: 'host' }),
@@ -880,15 +878,11 @@ describe('Agent context', () => {
         tokensBefore: 0,
       });
 
-      expect(shape.messages).toHaveLength(5);
+      expect(shape.messages).toHaveLength(4);
       expect(textOf(shape.messages[0]!)).toBe('u1');
-      expect(textOf(shape.messages[1]!)).toBe('new user');
-      expect(shape.messages[2]?.origin?.kind).toBe('compaction_summary');
-      expect(shape.messages[3]?.origin).toEqual({
-        kind: 'injection',
-        variant: 'compaction_continuation',
-      });
-      expect(shape.messages[4]).toBe(history[3]);
+      expect(shape.messages[1]?.origin?.kind).toBe('compaction_summary');
+      expect(shape.messages[2]).toBe(history[3]);
+      expect(shape.messages[3]).toBe(history[4]);
       expect(shape.messages.map(textOf)).not.toContain('old reminder');
       expect(shape.appendedInjectionCount).toBe(1);
     });
@@ -914,6 +908,164 @@ describe('Agent context', () => {
       expect(withInjection.tokensAfter).toBe(
         without.tokensAfter + estimateTokensForMessages([appended]),
       );
+    });
+  });
+
+  describe('compaction handoff with an inclusive cut point', () => {
+    const anchor: ContextMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'latest reply' }],
+      toolCalls: [],
+      usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 },
+    };
+    const prefix: ContextMessage[] = [
+      userMessage('u1'),
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+      userMessage('u2'),
+    ];
+    const cutInput = {
+      summary: 'summary',
+      compactedCount: prefix.length + 1,
+      tokensBefore: 900_000,
+    };
+
+    it('summarizes the latest assistant reply instead of retaining it verbatim', () => {
+      const shape = buildContextCompactionShape([...prefix, anchor], cutInput);
+
+      expect(shape.messages.map(textOf).slice(0, 2)).toEqual(['u1', 'u2']);
+      expect(shape.messages[2]?.origin?.kind).toBe('compaction_summary');
+      expect(shape.messages[3]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(shape.messages).toHaveLength(4);
+      expect(shape.messages.some((message) => message.role === 'assistant')).toBe(false);
+      expect(shape.anchorInputTokens).toBeUndefined();
+      expect(shape.tokensAfter).toBe(estimateTokensForMessages(shape.messages));
+    });
+
+    it('rebuilds the same shape on replay without anchorInputTokens', () => {
+      const live = buildContextCompactionShape([...prefix, anchor], cutInput);
+      const record = {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: 'summary',
+        compactedCount: live.compactedCount,
+        tokensBefore: live.tokensBefore,
+        tokensAfter: live.tokensAfter,
+        keptUserMessageCount: live.keptUserMessageCount,
+      };
+      expect(readContextCompactionShapeInput(record).anchorInputTokens).toBeUndefined();
+      const replayed = applyContextCompactionRecord([...prefix, anchor], record);
+
+      expect(replayed).toEqual(live.messages);
+    });
+
+    it('puts the continuation reminder before late injections and omits it before real user input', () => {
+      const late = userMessage('late note', { kind: 'injection', variant: 'host' });
+      const withInjection = buildContextCompactionShape([...prefix, anchor, late], cutInput);
+      expect(withInjection.messages.slice(3).map((message) => message.origin)).toEqual([
+        { kind: 'injection', variant: 'compaction_continuation' },
+        { kind: 'injection', variant: 'host' },
+      ]);
+
+      const withUser = buildContextCompactionShape([...prefix, anchor, userMessage('new question')], cutInput);
+      expect(withUser.messages.slice(3).map(textOf)).toEqual(['new question']);
+    });
+
+    it('keeps post-cut tool exchanges intact and never inserts continuation inside an open exchange', () => {
+      const call: ToolCall = { type: 'function', id: 'call_post', name: 'Lookup', arguments: '{}' };
+      const postAssistant: ContextMessage = { role: 'assistant', content: [], toolCalls: [call] };
+      const postResult: ContextMessage = { role: 'tool', toolCallId: 'call_post', content: [{ type: 'text', text: 'done' }] };
+      const late = userMessage('late note', { kind: 'injection', variant: 'host' });
+
+      const postQuestion = userMessage('post question');
+      const closed = buildContextCompactionShape(
+        [...prefix, anchor, postQuestion, postAssistant, postResult, late],
+        cutInput,
+      );
+      expect(closed.messages[3]).toBe(postQuestion);
+      expect(closed.messages[4]).toBe(postAssistant);
+      expect(closed.messages[5]).toBe(postResult);
+      expect(closed.messages[6]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(closed.messages[7]).toBe(late);
+      expect(closed.messages).toHaveLength(8);
+
+      const open = buildContextCompactionShape(
+        [...prefix, anchor, postQuestion, postAssistant, late],
+        cutInput,
+      );
+      expect(open.messages.slice(3).map((message) => message.origin?.kind)).toEqual([
+        undefined,
+        undefined,
+        'injection',
+      ]);
+      expect(open.messages[3]).toBe(postQuestion);
+      expect(open.messages[4]).toBe(postAssistant);
+      expect(open.messages[5]).toBe(late);
+    });
+
+    it('ignores in-flight empty assistant placeholders from journal replay so live and replay shapes match', () => {
+      const pendingQuestion = userMessage('new question');
+      const placeholder: ContextMessage = { role: 'assistant', content: [], toolCalls: [], partial: true };
+      const live = buildContextCompactionShape([...prefix, anchor, pendingQuestion], cutInput);
+      const replayed = buildContextCompactionShape([...prefix, anchor, pendingQuestion, placeholder], {
+        ...cutInput,
+        tokensAfter: live.tokensAfter,
+      });
+
+      expect(replayed.messages).toEqual(live.messages);
+      expect(replayed.tokensAfter).toBe(live.tokensAfter);
+    });
+  });
+
+  describe('compaction handoff replaying dev records with anchorInputTokens', () => {
+    const anchor: ContextMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'latest reply' }],
+      toolCalls: [],
+      usage: { inputOther: 899_000, output: 1_000, inputCacheRead: 0, inputCacheCreation: 0 },
+    };
+    const prefix: ContextMessage[] = [
+      userMessage('u1'),
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+      userMessage('u2'),
+    ];
+
+    it('rebuilds the retained anchor usage from a persisted dev record', () => {
+      const anchorInputTokens = 14_500;
+      const record = {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: 'summary',
+        compactedCount: prefix.length,
+        tokensBefore: 900_000,
+        tokensAfter: anchorInputTokens + 1_000,
+        summaryOutputTokens: 500,
+        anchorInputTokens,
+        keptUserMessageCount: 2,
+      };
+      const input = readContextCompactionShapeInput(record);
+      expect(input.anchorInputTokens).toBe(anchorInputTokens);
+      const replayed = applyContextCompactionRecord([...prefix, anchor], record);
+
+      expect(replayed.map(textOf).slice(0, 2)).toEqual(['u1', 'u2']);
+      expect(replayed[2]?.origin?.kind).toBe('compaction_summary');
+      expect(replayed[3]).toEqual({
+        ...anchor,
+        usage: { inputOther: anchorInputTokens, output: 1_000, inputCacheCreation: 0, source: 'partial' },
+      });
+      expect(replayed[4]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+    });
+
+    it('keeps a fully estimated dev anchor marked as estimated during replay', () => {
+      const estimated: ContextMessage = { ...anchor, usage: { ...anchor.usage!, source: 'estimated' } };
+      const shape = buildContextCompactionShape([...prefix, estimated], {
+        summary: 'summary',
+        compactedCount: prefix.length,
+        tokensBefore: 900_000,
+        anchorInputTokens: 14_500,
+      });
+
+      expect(shape.messages[3]?.usage?.source).toBe('estimated');
+      expect(shape.messages[3]?.usage?.output).toBe(1_000);
     });
   });
 
