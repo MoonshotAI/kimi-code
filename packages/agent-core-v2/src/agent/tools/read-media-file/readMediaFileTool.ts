@@ -1,5 +1,6 @@
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { IImageLimitsService } from '#/agent/media/imageLimits';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { isDaemonFileUrl } from '#/agent/media/mediaRef';
 import { attachmentFileSource, environmentFileSource, withAttachmentLocation, type FileReadSource } from '#/agent/tools/fileReadSource';
@@ -25,8 +26,6 @@ import {
   cropImageForModel,
   formatByteSize,
   isRecodableImage,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
   type ImageCropRegion,
 } from '#/agent/media/image-compress';
 import { toInputJsonSchema } from '#/tool/input-schema';
@@ -157,6 +156,7 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
     private readonly environment: IAgentEnvironmentService,
     private readonly workspace: WorkspaceConfig,
     private readonly attachmentStore: ISessionMediaStore,
+    private readonly imageLimits: IImageLimitsService,
     telemetry?: ITelemetryService,
   ) {
     this.description = buildDescription();
@@ -200,6 +200,7 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
         execute: ({ signal }) =>
           withPinnedGenerationFs(this.environment, expectedGeneration, (fs) =>
             readMediaFileContent(args, environmentFileSource(fs, path), this.attachmentStore, {
+              imageLimits: this.imageLimits,
               telemetry: this.telemetry,
               signal,
             }),
@@ -220,6 +221,7 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
       matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.path),
       execute: async ({ signal }) => withAttachmentLocation(
         await readMediaFileContent(args, source, this.attachmentStore, {
+          imageLimits: this.imageLimits,
           telemetry: this.telemetry,
           signal,
         }), source,
@@ -229,6 +231,7 @@ export class ReadMediaFileTool implements AgentTool<ReadMediaFileInput> {
 }
 
 export interface ReadMediaFileContentOptions {
+  readonly imageLimits: IImageLimitsService;
   readonly telemetry?: ITelemetryService;
   readonly signal?: AbortSignal;
 }
@@ -242,7 +245,7 @@ export async function readMediaFileContent(
   if (!args.path) {
     return { isError: true, output: 'File path cannot be empty.' };
   }
-  const { telemetry, signal } = options;
+  const { imageLimits, telemetry, signal } = options;
 
   try {
     signal?.throwIfAborted();
@@ -297,8 +300,8 @@ export async function readMediaFileContent(
     }
 
     const imageDeliveryLimits = {
-      readByteBudget: resolveReadImageByteBudget(),
-      maxEdge: resolveMaxImageEdgePx(),
+      readByteBudget: imageLimits.readByteBudget(),
+      maxEdge: imageLimits.maxEdgePx(),
     };
     const fullResolutionByteLimit = Math.max(IMAGE_BYTE_BUDGET, imageDeliveryLimits.readByteBudget);
     if (
@@ -336,6 +339,7 @@ export async function readMediaFileContent(
     if (fileType.kind === 'image') {
       if (args.region !== undefined) {
         const outcome = await cropImageForModel(data, fileType.mimeType, args.region, {
+          maxEdge: imageDeliveryLimits.maxEdge,
           skipResize: args.full_resolution === true,
           telemetry,
           telemetrySource: 'read_media',
