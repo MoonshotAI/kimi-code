@@ -418,7 +418,7 @@ watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
   follow();
   onCleanup(() => cancelAnimationFrame(frame));
 });
-watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
+watch([props.panel.panelVisible, props.panel.panelExpanded, pfcHostH], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);

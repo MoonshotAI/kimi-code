@@ -84,7 +84,11 @@ The file panel previews Office documents, PDF, CSV, images, audio, and video by 
 
 Clicking a file in the file tree keeps a tab named after the file. Clicking the same file again activates its existing tab and reloads the file content. You can switch, reorder, and close tabs individually, including in projects without a session. Switching tabs preserves the preview position of open files. Hidden audio and video pause; switch back to resume playback from the same position. Closing a tab releases its preview resources.
 
-Maximize the file panel in the desktop app or Web UI, then click the "Tell Kimi what to do" button at the bottom to show the current conversation's history and message box. Scroll up to read previous messages and load older history as needed. Collapsing the overlay keeps your unsent draft. Approval requests and questions that need your response open the overlay automatically. The overlay is not shown in the mobile layout.
+Maximize a file, diff, dashboard, or other preview panel in the desktop app or Web UI, then click the "Tell Kimi what to do" capsule at the bottom to show the current main conversation's history and message box. Scroll up to read previous messages and load older history as needed. Switching between these preview tabs preserves your unsent draft and whether the overlay is expanded or collapsed; collapsing it also keeps your draft.
+
+Browser and terminal panels are available only in the desktop app and use the same capsule. In the browser panel, the webpage area adjusts its height as you expand or collapse the chat, so both the webpage and chat remain usable.
+
+You can send messages, stop the current response, and handle approvals in the overlay. Approval requests and questions that need your response open it automatically. Side chats keep their own message box. The overlay is not shown in the mobile layout.
 
 Before a session has started, your first message creates one in the current project. The usual [permission modes](./interaction.md#the-three-permission-modes) and project trust checks still apply.
 

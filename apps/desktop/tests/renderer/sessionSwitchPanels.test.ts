@@ -666,6 +666,38 @@ describe('session switch panel transitions', () => {
     expect(syncBounds.mock.calls.length).toBe(settled);
   });
 
+  it('updates native browser bounds after applying changes to the chat dock height', async () => {
+    let reportDockResize: (() => void) | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: () => void) {}
+      observe(target: Element): void {
+        if (target.classList.contains('pfc-host')) reportDockResize = this.callback;
+      }
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const { panel, host } = mountShell({ withPanelTabs: true });
+    panel.openTab('browser', { browserId: 'browser-1' });
+    panel.toggleExpanded();
+    await nextTick();
+    await nextTick();
+    await settleTransitions();
+    const dock = host.querySelector<HTMLElement>('.pfc-host')!;
+    const shell = host.querySelector<HTMLElement>('.pt-shell')!;
+    const syncedHeights: string[] = [];
+    syncBounds.mockImplementation(() => syncedHeights.push(shell.style.getPropertyValue('--pfc-host-h')));
+    expect(reportDockResize).toBeDefined();
+
+    for (const height of [64, 520, 64, 0]) {
+      syncedHeights.length = 0;
+      Object.defineProperty(dock, 'offsetHeight', { configurable: true, value: height });
+      reportDockResize!();
+      await nextTick();
+      await nextTick();
+      expect(syncedHeights).toEqual([`${height}px`]);
+    }
+  });
+
   it('only transitions header padding while the layout is moving', () => {
     expect(appSource).toMatch(/\.app\.layout-moving:not\(\.mobile\) :deep\(\.chat-header\),\s*\.app\.layout-moving:not\(\.mobile\) :deep\(\.session-admin \.sa-head\)\s*\{\s*transition: padding-left var\(--motion-layout\), padding-right var\(--motion-layout\);\s*\}/);
     expect(appSource).not.toMatch(/\.app:not\(\.mobile\) :deep\(\.chat-header\)\s*\{\s*transition/);

@@ -619,6 +619,7 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   background: var(--color-bg);
+  border-bottom: var(--pfc-host-h, 0px) solid transparent;
 }
 
 .pb-toolbar {

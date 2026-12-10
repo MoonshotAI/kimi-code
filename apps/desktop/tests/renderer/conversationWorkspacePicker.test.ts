@@ -7,7 +7,7 @@ import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/a
 import { isPurePreviewFile } from '@moonshot-ai/app-core/lib';
 import type { ApprovalBlock, ChatTurn, WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
+import { panelApiKey, type PanelApi, type PanelTabType } from '@moonshot-ai/app-client/panel';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
 import { initClientApi } from '../../../../packages/app-client/src/client/api';
@@ -245,7 +245,7 @@ function pressEscape(): void {
 
 function createPreviewPanel() {
   const expanded = ref(false);
-  const tab = ref<{ id: string; type: 'file' | 'files' }>({ id: 'first-file', type: 'file' });
+  const tab = ref<{ id: string; type: PanelTabType }>({ id: 'first-file', type: 'file' });
   const target = document.createElement('div');
   document.body.append(target);
   const api: PanelApi = {
@@ -391,7 +391,7 @@ describe('desktop ConversationPane worktree create flow', () => {
   });
 });
 
-describe('desktop ConversationPane expanded file preview conversation', () => {
+describe('desktop ConversationPane expanded preview conversation', () => {
   it.each([undefined, false, true])('keeps the same draft through preview expansion and file switches with retired flag %s', async (enabled) => {
     showLocalProject();
     mockExperimentalFlags.value = enabled === undefined ? {} : { document_preview: enabled };
@@ -444,6 +444,67 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
     expect(input.value).toBe('请检查文档中的表格');
     expect(document.querySelectorAll('textarea[aria-label="Test prompt"]')).toHaveLength(1);
     expect(el.querySelector('[data-preview-chat-open]')).toBeNull();
+  });
+
+  it.each<PanelTabType>(['browser', 'term', 'diff', 'turn-diff', 'dashboard', 'agent', 'compaction', 'inspector', 'context'])(
+    'keeps the main conversation and draft available in the expanded %s preview', async (type) => {
+      showLocalProject();
+      mockActiveSessionId.value = 'session-example';
+      mockTurns.value = [{ id: 'earlier-reply', role: 'assistant', no: 1, text: '之前的回复' }];
+      const panel = createPreviewPanel();
+      panel.tab.value = { id: 'other-preview', type };
+      const { el, onSubmit } = mountPane(DesktopConversationPane, { panel: panel.api });
+      await nextTick();
+      const input = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Test prompt"]')!;
+      input.value = '请继续处理当前预览';
+      input.dispatchEvent(new Event('input'));
+      const chat = el.querySelector('[data-test-chat]');
+
+      panel.expanded.value = true;
+      await nextTick();
+      const launcher = panel.target.querySelector<HTMLButtonElement>('.preview-chat-launcher');
+      expect(launcher).not.toBeNull();
+      launcher!.click();
+      await nextTick();
+      const surface = panel.target.querySelector<HTMLElement>('[data-preview-chat-open="true"]');
+      expect(surface).not.toBeNull();
+      expect(surface!.querySelector('textarea')).toBe(input);
+      expect(surface!.querySelector('[data-test-chat]')).toBe(chat);
+      expect(chat?.textContent).toContain('之前的回复');
+      expect(input.value).toBe('请继续处理当前预览');
+      expect(document.querySelectorAll('textarea[aria-label="Test prompt"]')).toHaveLength(1);
+      surface!.querySelector<HTMLButtonElement>('button[aria-label="Send test prompt"]')!.click();
+      await nextTick();
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith({ text: '请继续处理当前预览', attachments: [] });
+
+      panel.tab.value = { id: 'file-preview', type: 'file' };
+      await nextTick();
+      expect(panel.target.querySelector('[data-preview-chat-open="true"]')).toBe(surface);
+      panel.tab.value = { id: 'other-preview', type };
+      await nextTick();
+      expect(panel.target.querySelector('[data-preview-chat-open="true"]')).toBe(surface);
+      expect(surface!.querySelector('textarea')).toBe(input);
+      expect(input.value).toBe('请继续处理当前预览');
+      panel.expanded.value = false;
+      await nextTick();
+      expect(el.querySelector('textarea')).toBe(input);
+      expect(el.querySelector('[data-test-chat]')).toBe(chat);
+      expect(input.value).toBe('请继续处理当前预览');
+    },
+  );
+
+  it('leaves the main conversation outside an expanded side chat', async () => {
+    showLocalProject();
+    const panel = createPreviewPanel();
+    panel.tab.value = { id: 'side-chat', type: 'btw' };
+    const { el } = mountPane(DesktopConversationPane, { panel: panel.api });
+    await nextTick();
+    const input = el.querySelector('textarea');
+    panel.expanded.value = true;
+    await nextTick();
+    expect(panel.target.querySelector('.preview-chat-overlay')).toBeNull();
+    expect(panel.target.querySelector('textarea')).toBeNull();
+    expect(el.querySelector('textarea')).toBe(input);
   });
 
   it('sends the preview draft through the existing submit event only after the trust gate permits it', async () => {
@@ -615,11 +676,12 @@ describe('desktop ConversationPane expanded file preview conversation', () => {
     expect(chat.querySelector('[data-turn-id="continued-reply"]')?.textContent).toBe('进一步核对中');
   });
 
-  it('automatically reveals a pending approval in the preview and keeps the draft after it is resolved', async () => {
+  it.each(['file', 'browser', 'term'] as const)('automatically reveals a pending approval in the %s preview and keeps the draft after it is resolved', async (type) => {
     showLocalProject();
     mockActiveSessionId.value = 'session-example';
     mockTurns.value = [{ id: 'current-user', role: 'user', no: 1, text: '更新文档' }];
     const panel = createPreviewPanel();
+    panel.tab.value = { id: 'approval-preview', type };
     const { el } = mountPane(DesktopConversationPane, { panel: panel.api });
     await nextTick();
     const input = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Test prompt"]')!;
