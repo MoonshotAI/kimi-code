@@ -98,7 +98,7 @@ const BASE64ISH_RE = /^[A-Za-z0-9+/=_-]{200,}$/;
 
 export type DebugModeLockSource = 'KIMI_CODE_DEBUG' | '?debug=1' | null;
 
-export function debugModeLockSource(): DebugModeLockSource {
+function readDebugModeLockSource(): DebugModeLockSource {
   if (typeof window === 'undefined') return null;
   try {
     const params = new URLSearchParams(window.location.search);
@@ -106,6 +106,12 @@ export function debugModeLockSource(): DebugModeLockSource {
     if (params.get('debug') === '1') return '?debug=1';
   } catch {}
   return null;
+}
+
+const pageLoadDebugModeLock = readDebugModeLockSource();
+
+export function debugModeLockSource(): DebugModeLockSource {
+  return pageLoadDebugModeLock;
 }
 
 const userDebugMode = shallowRef(safeGetString(STORAGE_KEYS.debug) === '1');

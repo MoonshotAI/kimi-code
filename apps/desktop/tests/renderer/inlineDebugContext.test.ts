@@ -10,12 +10,7 @@ import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { conversationToTurns } from '@moonshot-ai/app-core/client';
 import type { ConversationTurn, ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import {
-  debugModeLockSource,
-  isDebugModeEnabled,
-  isTraceEnabled,
-  setDebugModeEnabled,
-} from '@moonshot-ai/app-client/trace';
+import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import { ChatPane } from '@moonshot-ai/app-components';
 
@@ -329,17 +324,20 @@ describe('ChatPane in debug mode', () => {
     expect(pane.querySelector('.a-msg')?.textContent).toContain('Reviewed.');
   });
 
-  it('locks debug mode without touching localStorage when kimi_debug=1 is in the URL', () => {
+  it('locks debug mode for the page load without touching localStorage when kimi_debug=1 is in its URL', async () => {
     setDebugModeEnabled(false);
     expect(localStorage.getItem('kimi-web.debug')).toBeNull();
 
     const originalHref = window.location.href;
     window.history.replaceState(null, '', '/?kimi_debug=1');
     try {
-      expect(debugModeLockSource()).toBe('KIMI_CODE_DEBUG');
-      expect(isDebugModeEnabled()).toBe(true);
-      setDebugModeEnabled(false);
-      expect(isDebugModeEnabled()).toBe(true);
+      vi.resetModules();
+      const trace = await import('@moonshot-ai/app-client/trace');
+      window.history.replaceState(null, '', '/sessions/s_debug');
+      expect(trace.debugModeLockSource()).toBe('KIMI_CODE_DEBUG');
+      expect(trace.isDebugModeEnabled()).toBe(true);
+      trace.setDebugModeEnabled(false);
+      expect(trace.isDebugModeEnabled()).toBe(true);
       expect(localStorage.getItem('kimi-web.debug')).toBeNull();
     } finally {
       window.history.replaceState(null, '', originalHref);
