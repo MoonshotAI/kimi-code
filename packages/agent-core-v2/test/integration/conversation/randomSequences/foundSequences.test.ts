@@ -5,6 +5,18 @@ import { itReplays } from './suite';
 
 const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
   {
+    finding: 'automatic compaction keeps the cached prefix through a settled tool exchange while the steered tail waits',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['todo', 'select']], thinking: false, answers: [] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large', 'text+noNote'], ['background']], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 2, partial: false } } },
+      ],
+    },
+  },
+  {
     finding: 'compaction after undo keeps the request prefix through the last settled tool exchange',
     sequence: {
       config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },

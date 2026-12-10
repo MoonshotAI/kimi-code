@@ -30,6 +30,7 @@ import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -158,6 +159,7 @@ export interface TurnScript {
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
+const COMPACTION_TAIL_BREAK = 'compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary';
 
 export class SequenceFailure extends Error {
   constructor(step: string, readonly problems: readonly string[]) {
@@ -615,6 +617,7 @@ export class Conversation {
     await mcp.manager.connectAll({ [MCP_SERVER]: { transport: 'http', url: mcp.server.url } });
     if (config.thinking) await agent.rpc.setThinking({ level: THINKING_LEVEL });
     const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options);
+    conversation.observeAutomaticCompaction();
     conversation.steps.push(describeConfig(config));
     return conversation;
   }
@@ -841,6 +844,7 @@ export class Conversation {
     const resumed = await this.agent.resumeFromWire({ ...hooks, beforeRestore: (agent) => (reopened = agent) });
     const live = this.agent;
     this.agent = resumed;
+    this.observeAutomaticCompaction();
     this.cursor = 0;
     if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
     await this.closeComparingResume(live, 'restart');
@@ -1012,7 +1016,7 @@ export class Conversation {
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
     } else if (cutoff !== undefined && (firstDue === undefined || (firstDue.pending.part === 'history' && cutoff.position < firstDue.position))) {
-      this.model.expectCacheBreak('compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary', {
+      this.model.expectCacheBreak(COMPACTION_TAIL_BREAK, {
         at: 'history',
         ...(cutoff.kept === undefined ? {} : { keepsBefore: cutoff.kept }),
       });
@@ -1038,6 +1042,26 @@ export class Conversation {
 
   private summaryPrefix(): readonly ContextMessage[] {
     return compactionSummaryPrefix(this.loop().history());
+  }
+
+  private observeAutomaticCompaction(): void {
+    this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
+      if (task.trigger === 'auto') {
+        const baseline = this.lastMainRequest(this.loop().getModel());
+        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+        if (baseline !== undefined && kept !== undefined) {
+          const first = this.model.requests().length;
+          void task.promise.then(() => {
+            const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
+            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+              this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+              this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
+            }
+          }, () => undefined);
+        }
+      }
+      await next();
+    });
   }
 
   private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
