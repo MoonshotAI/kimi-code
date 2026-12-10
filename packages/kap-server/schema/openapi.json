@@ -2858,20 +2858,7 @@
             "type": "string"
           },
           "plugin": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
           },
           "source": {
             "enum": [
@@ -3827,6 +3814,22 @@
         },
         "type": "array"
       },
+      "GetSessionsParamWorkspaceId": {
+        "anyOf": [
+          {
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        ]
+      },
       "GetSessionsPromptsResponseOkActiveContent": {
         "items": {
           "$ref": "#/components/schemas/MessageContent"
@@ -3985,6 +3988,76 @@
           "msg",
           "data",
           "request_id"
+        ],
+        "type": "object"
+      },
+      "GetSkillsResponseOkSkill": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
+          },
+          "project_dir": {
+            "type": "string"
+          },
+          "project_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "enum": [
+              "global",
+              "project",
+              "plugin",
+              "builtin"
+            ],
+            "type": "string"
+          },
+          "toggleable": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "scope",
+          "project_ids",
+          "enabled",
+          "toggleable"
+        ],
+        "type": "object"
+      },
+      "GetSkillsResponseOkSkillPlugin": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -13878,20 +13951,7 @@
             "name": "workspace_id",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "minLength": 1,
-                  "type": "string"
-                },
-                {
-                  "items": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "minItems": 1,
-                  "type": "array"
-                }
-              ]
+              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
             }
           },
           {
@@ -21255,6 +21315,163 @@
         },
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/api/v1/skills": {
+      "get": {
+        "description": "List every skill on this machine for skill management: global, plugin and built-in skills, plus the project skills of each `project_id` (repeatable; ids from `GET /workspaces`). Unlike `/workspaces/{workspace_id}/skills`, same-named skills from different scopes are all listed and disabled skills are included with `enabled: false`.",
+        "operationId": "listSkillEntries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "skills": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSkillsResponseOkSkill"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "skills"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
+        ]
+      }
+    },
+    "/api/v1/skills:set-enabled": {
+      "post": {
+        "description": "Enable or disable one global or project skill by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry.",
+        "operationId": "setSkillEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetSkillsResponseOkSkill"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
         ]
       }
     },

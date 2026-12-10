@@ -47,6 +47,8 @@ import type {
   SessionContextSummary,
   AppSkill,
   AppSkillAttachment,
+  AppSkillEntry,
+  AppSkillEntryScope,
   AppSkillActivationOptions,
   AppSshConfigHosts,
   AppProviderCopyResult,
@@ -361,6 +363,19 @@ interface WireSkillDescriptor {
   type?: string;
   disable_model_invocation?: boolean;
   scopes?: string[];
+}
+
+interface WireSkillEntry {
+  name: string;
+  description: string;
+  scope: AppSkillEntryScope;
+  path?: string;
+  project_ids: string[];
+  project_dir?: string;
+  plugin?: { id: string; name: string };
+  enabled: boolean;
+  toggleable: boolean;
+  type?: string;
 }
 
 interface WireArchiveResult {
@@ -1199,6 +1214,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return this.toAppSkills(data.skills);
+  }
+
+  async listSkillEntries(
+    projectIds: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<AppSkillEntry[]> {
+    const data = await this.http.get<{ skills: WireSkillEntry[] }>(
+      '/skills',
+      { project_id: [...projectIds] },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.skills.map(toAppSkillEntry);
+  }
+
+  async setSkillEnabled(path: string, enabled: boolean): Promise<AppSkillEntry> {
+    return toAppSkillEntry(
+      await this.http.post<WireSkillEntry>('/skills:set-enabled', { path, enabled }),
+    );
   }
 
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {
@@ -2472,6 +2505,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     };
   }
+}
+
+function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
+  return {
+    name: wire.name,
+    description: wire.description,
+    scope: wire.scope,
+    ...(wire.path === undefined ? {} : { path: wire.path }),
+    projectIds: wire.project_ids,
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: wire.plugin }),
+    enabled: wire.enabled,
+    toggleable: wire.toggleable,
+    ...(wire.type === undefined ? {} : { type: wire.type }),
+  };
 }
 
 function toWireProviderFields(

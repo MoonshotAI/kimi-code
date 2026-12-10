@@ -842,6 +842,94 @@ describe('DaemonKimiWebApi.listSkills', () => {
   });
 });
 
+describe('DaemonKimiWebApi skill entries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+    tracedRequests.length = 0;
+  });
+
+  afterEach(() => {
+    tracedRequests.length = 0;
+  });
+
+  const WIRE_ENTRY = {
+    name: 'deploy',
+    description: 'Deploy the service',
+    scope: 'project',
+    path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+    project_ids: ['p_1', 'p_2'],
+    project_dir: '/repo',
+    enabled: false,
+    toggleable: true,
+    type: 'prompt',
+  };
+
+  const APP_ENTRY = {
+    name: 'deploy',
+    description: 'Deploy the service',
+    scope: 'project',
+    path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+    projectIds: ['p_1', 'p_2'],
+    projectDir: '/repo',
+    enabled: false,
+    toggleable: true,
+    type: 'prompt',
+  };
+
+  it('GETs /skills with one project_id per project and maps snake_case fields', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({
+      skills: [
+        WIRE_ENTRY,
+        {
+          name: 'lint',
+          description: 'Lint',
+          scope: 'plugin',
+          path: '/plugins/acme/skills/lint/SKILL.md',
+          project_ids: [],
+          plugin: { id: 'acme', name: 'Acme Tools' },
+          enabled: true,
+          toggleable: false,
+        },
+      ],
+    }));
+
+    const entries = await createApi().listSkillEntries(['p_1', 'p_2']);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(new URL(url).pathname).toBe('/api/v1/skills');
+    expect(new URL(url).searchParams.getAll('project_id')).toEqual(['p_1', 'p_2']);
+    expect(init.method).toBe('GET');
+    expect(entries).toEqual([
+      APP_ENTRY,
+      {
+        name: 'lint',
+        description: 'Lint',
+        scope: 'plugin',
+        path: '/plugins/acme/skills/lint/SKILL.md',
+        projectIds: [],
+        plugin: { id: 'acme', name: 'Acme Tools' },
+        enabled: true,
+        toggleable: false,
+      },
+    ]);
+  });
+
+  it('POSTs the path and enabled flag to /skills:set-enabled and maps the returned entry', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope(WIRE_ENTRY));
+
+    const entry = await createApi().setSkillEnabled('/repo/.kimi-code/skills/deploy/SKILL.md', false);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
+    expect(new URL(url).pathname).toBe('/api/v1/skills:set-enabled');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({
+      path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+      enabled: false,
+    });
+    expect(entry).toEqual(APP_ENTRY);
+  });
+});
+
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

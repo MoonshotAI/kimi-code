@@ -17,7 +17,7 @@ import {
 } from './configSection';
 import { InMemorySkillCatalog } from './registry';
 import { SkillDisablePolicy } from './skillDisablePolicy';
-import { ISkillDiscovery } from './skillDiscovery';
+import { ISkillDiscovery, type SkillDiscoveryResult } from './skillDiscovery';
 import { configuredRoots, projectRootsForDirs, realpathOrSelf, userRoots } from './skillRoots';
 import { SKILL_SOURCE_PRIORITY, type SkillContribution } from './skillSource';
 import type { SkillDefinition } from './types';
@@ -26,11 +26,19 @@ export interface PrioritizedSkillContribution extends SkillContribution {
   readonly priority: number;
 }
 
-export async function collectSkillContributions(
+export interface DiscoveredSkillSources {
+  readonly builtin: readonly SkillDefinition[];
+  readonly plugin: SkillDiscoveryResult;
+  readonly extra: SkillDiscoveryResult;
+  readonly user: SkillDiscoveryResult;
+  readonly explicit: SkillDiscoveryResult;
+  readonly projects: readonly SkillDiscoveryResult[];
+}
+
+export async function discoverSkillSources(
   accessor: ServicesAccessor,
-  workDir: string,
-  additionalDirs: readonly string[],
-): Promise<readonly PrioritizedSkillContribution[]> {
+  projectDirs: readonly (readonly string[])[],
+): Promise<DiscoveredSkillSources> {
   const discovery = accessor.get(ISkillDiscovery);
   const bootstrap = accessor.get(IBootstrapService);
   const plugins = accessor.get(IPluginService);
@@ -43,33 +51,50 @@ export async function collectSkillContributions(
   const explicitDirs = bootstrap.args.skillDirs ?? [];
   const useExplicitDirs = explicitDirs.length > 0;
   const rootOptions = { mergeAllAvailableSkills };
+  const baseDirs = projectDirs.length === 0 ? [[bootstrap.osHomeDir]] : projectDirs;
 
-  const [userRootList, projectRootList, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
+  const [userRootList, projectRootLists, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
     useExplicitDirs ? Promise.resolve([]) : userRoots(bootstrap.homeDir, bootstrap.osHomeDir, rootOptions),
+    Promise.all(
+      projectDirs.map((dirs) =>
+        useExplicitDirs ? Promise.resolve([]) : projectRootsForDirs(dirs, rootOptions),
+      ),
+    ),
     useExplicitDirs
-      ? Promise.resolve([])
-      : projectRootsForDirs([workDir, ...additionalDirs], rootOptions),
-    useExplicitDirs
-      ? configuredRoots(explicitDirs, [workDir], bootstrap.osHomeDir, 'user')
+      ? configuredRoots(explicitDirs, baseDirs.map((dirs) => dirs[0] ?? bootstrap.osHomeDir), bootstrap.osHomeDir, 'user')
       : Promise.resolve([]),
-    configuredRoots(extraSkillDirs, [workDir, ...additionalDirs], bootstrap.osHomeDir, 'extra'),
+    configuredRoots(extraSkillDirs, baseDirs.flat(), bootstrap.osHomeDir, 'extra'),
     plugins.pluginSkillRoots(),
   ]);
-  const [user, project, explicit, extra, plugin] = await Promise.all([
+  const [user, projects, explicit, extra, plugin] = await Promise.all([
     discovery.discover(userRootList),
-    discovery.discover(projectRootList),
+    Promise.all(projectRootLists.map((roots) => discovery.discover(roots))),
     discovery.discover(explicitRootList),
     discovery.discover(extraRootList),
     discovery.discover(pluginRootList),
   ]);
 
-  const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
+  return {
+    builtin: visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags),
+    plugin,
+    extra,
+    user,
+    explicit,
+    projects,
+  };
+}
+
+export async function collectSkillContributions(
+  accessor: ServicesAccessor,
+  workDir: string,
+  additionalDirs: readonly string[],
+): Promise<readonly PrioritizedSkillContribution[]> {
+  const { builtin, plugin, extra, user, explicit, projects } = await discoverSkillSources(accessor, [
+    [workDir, ...additionalDirs],
+  ]);
+  const project = projects[0] ?? { skills: [], variants: [] };
   return [
-    {
-      skills: builtinSkills,
-      variants: builtinSkills,
-      priority: SKILL_SOURCE_PRIORITY.builtin,
-    },
+    { skills: builtin, variants: builtin, priority: SKILL_SOURCE_PRIORITY.builtin },
     { skills: plugin.skills, variants: plugin.variants, priority: SKILL_SOURCE_PRIORITY.plugin },
     { skills: extra.skills, variants: extra.variants, priority: SKILL_SOURCE_PRIORITY.extra },
     { skills: user.skills, variants: user.variants, priority: SKILL_SOURCE_PRIORITY.user },
