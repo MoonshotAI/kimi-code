@@ -119,6 +119,8 @@ import { useWorkspaceTrustActions } from '../composables/useWorkspaceTrustAction
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useDeviceFs } from '../composables/useDeviceFs';
 import { useWorkspaceActions } from '../composables/useWorkspaceActions';
+import { useWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
+import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { toastWithManage, useWorktreeManageDialogs } from '../composables/useWorktreeManageDialogs';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
@@ -131,7 +133,7 @@ import { useBrowserTabTitle } from '../composables/useBrowserTabTitle';
 import { useDocumentTitle } from '../composables/useDocumentTitle';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore, setSessionListHooks, FLAT_SESSIONS_PAGE_SIZE } from '../stores/sessionList';
-import { workspacesStore, setWorkspacesHooks } from '../stores/workspaces';
+import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { filesStore } from '../stores/files';
 import { modelsStore } from '../stores/models';
@@ -548,10 +550,6 @@ const {
 } = useWorkspaceTrustActions(t);
 const { loadWorkspaces, observeUnseenWorkspaces } = useWorkspaceLoader();
 const { browseFs, getFsHome, mkdirFs } = useDeviceFs();
-const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
-  t,
-  refreshWorkspaceSkills: refreshSkillsForRoots,
-});
 observeSessionMoves();
 observeUnseenWorkspaces();
 const {
@@ -1429,7 +1427,7 @@ function createOnEventHandler(): KimiEventHandlers['onEvent'] {
         previousDirs.length !== nextDirs.length ||
         previousDirs.some((dir, index) => dir !== nextDirs[index])
       );
-      workspacesStore().applyWorkspaceEvent(appEvent);
+      applyWorkspaceEvent(appEvent);
       if (
         appEvent.type === 'workspaceUpdated' &&
         (rootsChanged || hasFailedSkillsRefresh(appEvent.workspace))
@@ -2857,7 +2855,7 @@ function reorderWorkspaces(ids: string[]): void {
 async function deleteWorkspace(id: string): Promise<void> {
   unpinWorkspace(id);
   try {
-    await workspacesStore().deleteWorkspace(id);
+    await removeWorkspace(id);
   } finally {
     unpinWorkspace(id);
   }
@@ -3125,6 +3123,25 @@ const sessionRoute = createSessionRoute(rawState, {
   isCurrentNavigation: sessionSelection.isCurrentNavigation,
 });
 
+const workspaceNavigation: WorkspaceNavigation = {
+  selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
+  openDraft: sessionRoute.openDraft,
+  leaveToDraft: sessionRoute.leaveToDraft,
+};
+const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } =
+  useWorkspaceNavigation(workspaceNavigation);
+const {
+  applyWorkspaceEvent,
+  deleteWorkspace: removeWorkspace,
+  removeHostWorkspaces,
+  handleUnavailableHosts,
+} = useWorkspaceLifecycle(workspaceNavigation);
+const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions({
+  t,
+  refreshWorkspaceSkills: refreshSkillsForRoots,
+  navigation: workspaceNavigation,
+});
+
 const promptPipeline = usePromptPipeline(rawState, {
   sideChat,
   modelProvider,
@@ -3242,7 +3259,7 @@ setAuthHooks({ reload: () => workspaceBoot.load(), pushOperationFailure });
 setHostsHooks({
   onHostsChanged: ({ removed, becameDisabled }) => {
     if (removed.length > 0) {
-      const removedWorkspaces = workspacesStore().removeHostWorkspaces(removed);
+      const removedWorkspaces = removeHostWorkspaces(removed);
       for (const workspaceId of removedWorkspaces) {
         refreshedSkillRootsByWorkspace.delete(workspaceId);
         modelProvider.invalidateSkillsForWorkspace(workspaceId);
@@ -3254,16 +3271,10 @@ setHostsHooks({
       }
     }
     if (becameDisabled.length > 0) {
-      workspacesStore().handleUnavailableHosts(becameDisabled);
+      handleUnavailableHosts(becameDisabled);
     }
   },
 });
-setWorkspacesHooks({
-  selectSession: (sid, opts) => sessionSelection.selectSession(sid, opts),
-  openDraft: sessionRoute.openDraft,
-  leaveToDraft: sessionRoute.leaveToDraft,
-});
-
 setSessionListHooks({
   pushOperationFailure,
   onSessionsArchivedLocally: async (ids) => {
@@ -3854,8 +3865,10 @@ export function useKimiWebClient() {
       }
       return result;
     },
-    openWorkspace: workspacesStore().openWorkspace,
-    openWorkspaceDraft: workspacesStore().openWorkspaceDraft,
+    openWorkspace,
+    openWorkspaceDraft,
+    openNewSessionDraft,
+    openMostRecentWorkspaceByRoot,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
     startSessionAndSendPrompt: promptPipeline.startSessionAndSendPrompt,
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
