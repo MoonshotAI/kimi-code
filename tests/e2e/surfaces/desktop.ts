@@ -3,7 +3,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
+import { ELECTRON_BROWSER_PRELOAD, killProcessTree, NETWORK_GUARD_PRELOAD, networkGuardEnv, readNetworkViolations, repoPath, systemBrowserEnv, TIMEOUTS, until, WaitTimeoutError, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { _electron, errors, type ElectronApplication, type Frame, type Page } from '@playwright/test';
 
 import { recordMode } from '../support/replay';
@@ -34,6 +34,7 @@ class DesktopDriver extends PageDriver {
   private readonly child: ReturnType<ElectronApplication['process']>;
   private readonly workspace: string;
   private readonly networkLog: string;
+  private readonly desktopLog: string;
   private readonly reopening: boolean;
   private readonly lastPrompt: string | undefined;
   private readonly workspaceTrust: SurfaceLaunch['workspaceTrust'];
@@ -43,16 +44,17 @@ class DesktopDriver extends PageDriver {
   private output = '';
   private exit: { readonly code: number | null; readonly signal: string | null } | undefined;
 
-  constructor(app: ElectronApplication, root: string, workspace: string, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken }: DesktopLaunch) {
-    super(app.context(), root, 'desktop', launch, account);
-    this.browserLog = browserLogOf(root);
+  constructor(app: ElectronApplication, home: TestHome, networkLog: string, { launch, lastPrompt, workspaceTrust, account, serverFolderTaken }: DesktopLaunch) {
+    super(app.context(), home.root, 'desktop', launch, account);
+    this.browserLog = browserLogOf(home.root);
+    this.desktopLog = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
     this.reopening = launch > 1;
     this.lastPrompt = lastPrompt;
     this.workspaceTrust = workspaceTrust;
     this.serverFolderTaken = serverFolderTaken;
     this.app = app;
     this.child = app.process();
-    this.workspace = workspace;
+    this.workspace = home.workspace;
     this.networkLog = networkLog;
     const collect = (chunk: Buffer): void => {
       this.output = (this.output + chunk.toString()).slice(-OUTPUT_TAIL);
@@ -148,6 +150,13 @@ class DesktopDriver extends PageDriver {
   }
 
   private async enter(page: Page): Promise<void> {
+    const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
+    if (expectedBash) {
+      const selection = await until('Desktop to log the selected Windows Bash', async () =>
+        (await readFile(this.desktopLog, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
+      const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
+      if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
+    }
     this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
@@ -409,17 +418,9 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
     ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `desktop-${launch}-video`) } } : {}),
   });
   app.context().on('dialog', () => undefined);
-  const driver = new DesktopDriver(app, home.root, home.workspace, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true });
+  const driver = new DesktopDriver(app, home, networkLog, { launch, lastPrompt: reopen?.lastPrompt, workspaceTrust, account: kimiAccount, serverFolderTaken: serverFolderTaken === true });
   try {
     await driver.ready();
-    const expectedBash = process.env['E2E_EXPECT_WINDOWS_BASH'];
-    if (expectedBash) {
-      const file = join(home.dataDir, 'logs', 'kimi-code-desktop.log');
-      const selection = await until('Desktop to log the selected Windows Bash', async () =>
-        (await readFile(file, 'utf8')).split(/\r?\n/).findLast(line => line.includes('Windows Bash selected ')), { timeoutMs: TIMEOUTS.server });
-      const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
-      if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
-    }
   } catch (error) {
     throw await driver.startupFailure(error);
   }

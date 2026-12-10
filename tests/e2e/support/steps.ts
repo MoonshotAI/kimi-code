@@ -215,7 +215,7 @@ export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quo
 
 export const CONFIG_TITLE = '用户编辑配置文件';
 
-export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着数据目录里 server 文件夹位置的那个文件';
+export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登记目录位置的文件';
 
 export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
 

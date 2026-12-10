@@ -624,7 +624,7 @@ function onlyObserves(verb: Verb): boolean {
 }
 
 function serverFolderOf(home: TestHome): string {
-  return join(home.dataDir, 'server');
+  return join(home.dataDir, 'server', 'instances');
 }
 
 function timeOf(time: string): string {
@@ -739,12 +739,16 @@ class ScenarioSession {
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
-    if (options.serverFolderTaken !== undefined) await writeFile(serverFolderOf(home), '');
+    if (options.serverFolderTaken !== undefined) {
+      const folder = serverFolderOf(home);
+      await mkdir(dirname(folder), { recursive: true });
+      await writeFile(folder, '');
+    }
     const startupStep =
       options.kimiCliSession !== undefined
         ? '启动产品，选择把 kimi-cli 的配置和会话都迁移过来'
         : options.serverFolderTaken !== undefined
-          ? '启动产品，数据目录里本地服务要用的 server 文件夹被一个同名文件占着'
+          ? '启动产品，数据目录里本地服务登记用的 server/instances 文件夹被一个同名文件占着'
           : this.workspaceTrust === undefined
           ? '启动产品，等到可以输入'
           : '启动产品，处理工作区信任提示';
