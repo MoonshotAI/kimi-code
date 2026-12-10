@@ -738,7 +738,10 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             estimatedCompactionRequestTokens,
           );
           const truncatedForLackOfRoom =
-            error instanceof CompactionTruncatedError && outputSqueezedByWindow;
+            outputSqueezedByWindow &&
+            (error instanceof CompactionTruncatedError ||
+              (error instanceof APIEmptyResponseError &&
+                (error.finishReason === 'truncated' || error.rawFinishReason === 'length')));
           if (isContextOverflow || truncatedForLackOfRoom) {
             if (isContextOverflow) this.observeContextOverflow(estimatedCompactionRequestTokens);
             overflowShrinkCount += 1;

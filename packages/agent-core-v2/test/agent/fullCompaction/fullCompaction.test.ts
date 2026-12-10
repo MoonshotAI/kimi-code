@@ -883,6 +883,37 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('shrinks and retries when a thinking-only response is truncated by the squeezed output budget', async () => {
+    model().lane('compaction').script(
+      finishWith('truncated', withUsage(null, think('Reasoning consumed the squeezed output budget.'))),
+      withUsage(null, say('Recovered compacted summary.')),
+    );
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 20_000,
+      },
+    });
+    ctx.appendExchange(1, 'old user one', `old assistant one ${'x'.repeat(45_000)}`, 20);
+    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
+    const compacted = ctx.once('full_compaction.complete');
+    const completed = ctx.once('compaction.completed');
+
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+    await completed;
+
+    const inputs = model().requests().map(requestHistorySnapshot);
+    expect(inputs).toHaveLength(2);
+    expect(inputs[1]!.length).toBeLessThan(inputs[0]!.length);
+    const compactedHistory = ctx.compactHistory();
+    expect(compactedHistory.some((message) => message.text.includes('old assistant one'))).toBe(false);
+    expect(compactedHistory.some((message) => message.text.includes('Recovered compacted summary.'))).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+
   it('reduces the compacted prefix and retries when compaction receives plain 413', async () => {
     vi.useFakeTimers();
     model().lane('compaction').script(
