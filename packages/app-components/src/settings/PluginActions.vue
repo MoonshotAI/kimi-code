@@ -73,7 +73,8 @@ watch(installing, (isInstalling) => {
 });
 
 const creditConfirmOpen = ref(false);
-const { signedIn, hasAvailableCredits, openLogin } = useMembershipCredits();
+const creditProbePending = ref(false);
+const { signedIn, hasAvailableCredits, refreshMembership, openLogin } = useMembershipCredits();
 
 const creditDialogCopy = computed(() => {
   if (!signedIn.value) {
@@ -94,14 +95,20 @@ const creditDialogCopy = computed(() => {
   };
 });
 
-function requestInstall(): void {
-  if (installDisabled.value || installBusy.value || running.value) return;
+async function requestInstall(): Promise<void> {
+  if (installDisabled.value || installBusy.value || running.value || creditProbePending.value) return;
   const firstInstall = props.row.installedPlugin === undefined && !props.row.updateAvailable;
   if (firstInstall && isMembershipCreditPlugin(props.row)) {
+    creditProbePending.value = true;
+    try {
+      await refreshMembership();
+    } finally {
+      creditProbePending.value = false;
+    }
     creditConfirmOpen.value = true;
     return;
   }
-  void install();
+  await install();
 }
 
 async function confirmCreditAction(): Promise<void> {

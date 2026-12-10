@@ -961,7 +961,7 @@ export interface WirePluginMarketplaceEntry {
     weight?: number;
     user_level?: unknown;
   };
-  billing?: string;
+  billing?: unknown;
 }
 
 export interface WireMcpAuthStatus {

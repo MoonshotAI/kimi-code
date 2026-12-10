@@ -21,8 +21,7 @@ const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
   authorization: null as unknown as ReturnType<typeof useMcpAuthorization>,
   isMacosDesktop: false,
-  signedIn: true,
-  hasAvailableCredits: true,
+  refreshMembership: vi.fn(),
   openUpgrade: vi.fn(),
   openLogin: vi.fn(),
   track: vi.fn(),
@@ -36,8 +35,9 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
     usePlugins: () => fakes.current,
     useMcpAuthorization: () => fakes.authorization,
     useMembershipCredits: () => ({
-      signedIn: computed(() => fakes.signedIn),
-      hasAvailableCredits: computed(() => fakes.hasAvailableCredits),
+      signedIn: computed(() => membershipState.signedIn),
+      hasAvailableCredits: computed(() => membershipState.hasAvailableCredits),
+      refreshMembership: () => fakes.refreshMembership(),
       openLogin: () => fakes.openLogin(),
     }),
   };
@@ -90,6 +90,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let plugins: ReturnType<typeof usePlugins>;
 let rowData: PluginViewModel[];
+const membershipState = reactive({ signedIn: true, hasAvailableCredits: true });
 
 function entry(
   id: string,
@@ -220,8 +221,10 @@ beforeEach(() => {
   document.body.append(host);
   rowData = reactive<PluginViewModel[]>([]);
   fakes.isMacosDesktop = false;
-  fakes.signedIn = true;
-  fakes.hasAvailableCredits = true;
+  membershipState.signedIn = true;
+  membershipState.hasAvailableCredits = true;
+  fakes.refreshMembership.mockReset();
+  fakes.refreshMembership.mockResolvedValue(undefined);
   fakes.openUpgrade.mockReset();
   fakes.openLogin.mockReset();
   fakes.track.mockReset();
@@ -1374,7 +1377,7 @@ describe('PluginsPanel', () => {
   });
 
   it('prompts signed-out users to log in before installing a membership plugin', async () => {
-    fakes.signedIn = false;
+    membershipState.signedIn = false;
     rowData.push(row('kimi-datasource', {
       catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
       displayName: 'Kimi Datasource',
@@ -1406,7 +1409,7 @@ describe('PluginsPanel', () => {
   });
 
   it('prompts users without available credits to upgrade with the same dialog layout', async () => {
-    fakes.hasAvailableCredits = false;
+    membershipState.hasAvailableCredits = false;
     rowData.push(row('kimi-datasource', {
       catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
       displayName: 'Kimi Datasource',
@@ -1428,6 +1431,7 @@ describe('PluginsPanel', () => {
       '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
     );
 
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
     const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
     expect(confirm.textContent?.trim()).toBe('升级会员');
     confirm.click();
@@ -1435,6 +1439,38 @@ describe('PluginsPanel', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(fakes.openUpgrade).toHaveBeenCalledTimes(1);
     expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  it('offers install when a membership refresh picks up a recent upgrade', async () => {
+    membershipState.hasAvailableCredits = false;
+    fakes.refreshMembership.mockImplementation(async () => {
+      membershipState.hasAvailableCredits = true;
+    });
+    const datasourceRow = row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    });
+    rowData.push(datasourceRow);
+    await mountPanel('zh');
+
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+
+    expect(fakes.refreshMembership).toHaveBeenCalledTimes(1);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度。',
+    );
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!;
+    expect(confirm.textContent?.trim()).toBe('安装');
+    confirm.click();
+    await settle();
+
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+    expect(plugins.installRow).toHaveBeenCalledWith(datasourceRow, {
+      confirmStopProcesses: expect.any(Function),
+    });
   });
 
   it('installs free plugins directly without a credit dialog or membership tag', async () => {

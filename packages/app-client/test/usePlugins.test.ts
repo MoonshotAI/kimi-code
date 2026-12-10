@@ -2153,13 +2153,15 @@ describe('isMembershipCreditPlugin', () => {
     };
   }
 
-  it.each([
+  it.each<[unknown, string, boolean]>([
     ['free', 'kimi-datasource', false],
+    [{ type: 'free' }, 'kimi-datasource', false],
     ['membership', 'acme-plugin', true],
+    [{ type: 'membership' }, 'acme-plugin', true],
     ['metered', 'acme-plugin', true],
     ['pay_per_use', 'acme-plugin', true],
     [' Membership ', 'acme-plugin', true],
-  ])('reads catalog billing %s before the official ID fallback', (billing, id, expected) => {
+  ])('reads catalog billing %j before the official ID fallback', (billing, id, expected) => {
     const row = membershipRow({
       id,
       official: true,
@@ -2236,4 +2238,25 @@ describe('useMembershipCredits', () => {
       expect(credits.hasAvailableCredits.value).toBe(hasAvailableCredits);
     },
   );
+
+  it.each<{
+    status: string | null;
+    membership: ManagedMembership;
+    probes: number;
+  }>([
+    { status: null, membership: null, probes: 0 },
+    { status: 'authenticated', membership: 'free', probes: 1 },
+    { status: 'authenticated', membership: null, probes: 1 },
+    { status: 'authenticated', membership: 'member', probes: 0 },
+  ])('refreshes membership only when signed in without a confirmed member plan: $status / $membership', async ({
+    status,
+    membership,
+    probes,
+  }) => {
+    setAuthState(status, membership);
+    const probe = vi.spyOn(authStore(), 'probeMembership').mockResolvedValue(undefined);
+    await useMembershipCredits().refreshMembership();
+    expect(probe).toHaveBeenCalledTimes(probes);
+    probe.mockRestore();
+  });
 });

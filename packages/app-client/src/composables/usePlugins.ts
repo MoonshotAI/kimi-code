@@ -454,9 +454,15 @@ const MEMBERSHIP_BILLING_TYPES: ReadonlySet<string> = new Set([
   'paid',
 ]);
 
+function readBillingType(billing: unknown): string {
+  if (typeof billing === 'string') return billing.trim().toLowerCase();
+  if (typeof billing !== 'object' || billing === null || !('type' in billing)) return '';
+  const type = billing.type;
+  return typeof type === 'string' ? type.trim().toLowerCase() : '';
+}
+
 export function isMembershipCreditPlugin(row: PluginViewModel): boolean {
-  const billing = row.catalogEntry?.billing;
-  const billingType = typeof billing === 'string' ? billing.trim().toLowerCase() : '';
+  const billingType = readBillingType(row.catalogEntry?.billing);
   if (billingType === 'free') return false;
   if (MEMBERSHIP_BILLING_TYPES.has(billingType)) return true;
   if (row.catalogEntry !== undefined && !row.official) return false;
@@ -467,12 +473,18 @@ export function isMembershipCreditPlugin(row: PluginViewModel): boolean {
 export function useMembershipCredits(): {
   signedIn: ComputedRef<boolean>;
   hasAvailableCredits: ComputedRef<boolean>;
+  refreshMembership: () => Promise<void>;
   openLogin: () => void;
 } {
   const auth = authStore();
   return {
     signedIn: computed(() => auth.signedIn),
     hasAvailableCredits: computed(() => auth.signedIn && auth.managedMembership !== 'free'),
+    refreshMembership: async () => {
+      if (auth.signedIn && auth.managedMembership !== 'member') {
+        await auth.probeMembership();
+      }
+    },
     openLogin: openLoginDialog,
   };
 }
