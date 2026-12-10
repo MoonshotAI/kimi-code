@@ -51,18 +51,20 @@ export interface ResolveBrowserPolicyInput {
 }
 
 export function resolveBrowserPolicySnapshot(input: ResolveBrowserPolicyInput): BrowserPolicySnapshot {
-  const configMode = input.config?.mode;
+  const localMode = input.managed?.mode ?? input.config?.mode;
   const cloudMode = input.cloud?.mode;
   const mode: BrowserPolicyMode =
-    configMode === 'disabled' || cloudMode === 'disabled'
+    localMode === 'disabled' || cloudMode === 'disabled'
       ? 'disabled'
-      : configMode === 'agent_only' || cloudMode === 'agent_only'
+      : localMode === 'agent_only' || cloudMode === 'agent_only'
         ? 'agent_only'
         : 'enabled';
   const agentControl =
-    mode !== 'disabled' && (input.config?.agentControl ?? input.userAgentControl);
+    mode !== 'disabled' &&
+    (input.managed?.agentControl ?? input.config?.agentControl ?? input.userAgentControl);
   const subagentControl =
-    agentControl && (input.config?.subagentControl ?? input.userSubagentControl);
+    agentControl &&
+    (input.managed?.subagentControl ?? input.config?.subagentControl ?? input.userSubagentControl);
   const pinnedMode =
     input.managed?.mode !== undefined || cloudMode === 'agent_only' || cloudMode === 'disabled';
   const pinnedAgentControl = mode === 'disabled' || input.managed?.agentControl !== undefined;

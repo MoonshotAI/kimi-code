@@ -19,6 +19,10 @@ import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig'
 import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
 import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
+  BROWSER_SECTION,
+  type BrowserConfig,
+} from '#/app/browserPolicy/configSection';
+import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,
   MANAGED_INSTRUCTIONS_MAX_BYTES,
@@ -33,6 +37,7 @@ import {
   ManagedPolicyService,
   resolveManagedRoot,
 } from '#/app/managedPolicy/managedPolicyService';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
 import {
   IManagedPolicyTrustChecker,
   ManagedPolicyTrustCheckerService,
@@ -169,6 +174,44 @@ describe('managed policy service', () => {
     expect(config.get<string>('updateChannel')).toBe('stable');
     expect(config.getAll()['updateChannel']).toBe('stable');
     expect(config.inspect<string>('updateChannel').managedValue).toBe('stable');
+  });
+
+  it('pins managed [browser] section above user config and rejects invalid keys or modes', async () => {
+    writeManaged(
+      join(workDir, 'home'),
+      'config.toml',
+      '[browser]\nmode = "enabled"\nagent_control = true\nsubagent_control = true\n',
+    );
+    writeManaged(
+      managedDir,
+      'config.toml',
+      '[browser]\nmode = "agent_only"\nagent_control = false\n',
+    );
+
+    const { managed, config } = createServices();
+    await config.ready;
+
+    expect(config.get<BrowserConfig>(BROWSER_SECTION)).toEqual({
+      mode: 'agent_only',
+      agentControl: false,
+      subagentControl: true,
+    });
+    expect(config.inspect<BrowserConfig>(BROWSER_SECTION).managedValue).toEqual({
+      mode: 'agent_only',
+      agentControl: false,
+    });
+    expect(managed.pinnedKeys).toContain('browser.mode');
+    expect(managed.pinnedKeys).toContain('browser.agentControl');
+  });
+
+  it.each([
+    '[browser]\nmode = "bogus"\n',
+    '[browser]\nagent_controls = false\n',
+  ])('fails closed on invalid managed [browser] config: %s', (content) => {
+    writeManaged(managedDir, 'config.toml', content);
+    expect(captureThrow(() => createServices())).toMatchObject({
+      code: ManagedPolicyErrors.codes.MANAGED_POLICY_INVALID,
+    });
   });
 
   it('merges config.toml and config.d fragments above user, env, and memory config', async () => {
