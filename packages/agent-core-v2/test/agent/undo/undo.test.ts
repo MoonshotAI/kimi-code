@@ -1294,7 +1294,6 @@ describe('AgentLoopService disposing hold guard', () => {
           return mcpReady.promise;
         },
         connectionManager: new McpConnectionManager(),
-        isBaselineServer: () => true,
       }),
       { model: model() },
     );
