@@ -217,13 +217,13 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
           } as PromptOrigin,
         },
       };
-      const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      const { id, acceptedAs } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
       if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
       return {
         id,
         prepared,
-        steerable,
-        queued: !steerable && (status.state === 'running' || status.paused || status.queue.length > 0),
+        steerable: acceptedAs === 'steer',
+        queued: acceptedAs === 'queue',
       };
     } finally {
       admission.dispose();

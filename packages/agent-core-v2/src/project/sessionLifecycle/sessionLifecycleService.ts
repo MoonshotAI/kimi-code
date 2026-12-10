@@ -586,7 +586,8 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           { details: { sessionId, agentId: agent.agentId } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.TURN_AGENT_BUSY,
           `Session "${sessionId}" cannot be moved while compaction is running`,
@@ -1265,6 +1266,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
           return handle === undefined ? [] : [handle];
         });
         for (const agentHandle of sourceAgentHandles) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
+            throw new Error2(
+              ErrorCodes.SESSION_FORK_ACTIVE_TURN,
+              `Session "${sourceId}" cannot be forked while compaction is scheduled or running`,
+              { details: { sessionId: sourceId, agentId: agentHandle.id } },
+            );
+          }
           const loop = agentHandle.accessor.get(IAgentLoopService);
           const snapshot = loop.snapshot();
           const activeTurnId = snapshot.activeTurnId ?? snapshot.turn?.turnId;

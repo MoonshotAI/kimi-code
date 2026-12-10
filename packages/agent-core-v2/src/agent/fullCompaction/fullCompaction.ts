@@ -11,6 +11,21 @@ export interface FullCompactionInput {
   readonly instruction?: string;
 }
 
+export interface PendingManualCompaction {
+  readonly promptId: string;
+  readonly instruction?: string;
+}
+
+export interface SubmitManualCompactionInput {
+  readonly promptId?: string;
+  readonly instruction?: string;
+}
+
+export interface SubmitManualCompactionAck {
+  readonly promptId: string;
+  readonly acceptedAs: 'compact' | 'queue';
+}
+
 export interface FullCompactionTask {
   readonly abortController: AbortController;
   readonly promise: Promise<CompactionResult>;
@@ -23,8 +38,13 @@ export interface IAgentFullCompactionService {
   readonly _serviceBrand: undefined;
 
   readonly compacting: FullCompactionTask | null;
+  readonly pendingManual: PendingManualCompaction | null;
+  readonly busy: boolean;
+  readonly onDidChangePendingManual: Event<PendingManualCompaction | null>;
   begin(input: FullCompactionInput): boolean;
-  cancel(): void;
+  submitManual(input?: SubmitManualCompactionInput): SubmitManualCompactionAck;
+  cancel(promptId?: string): boolean;
+  settled(): Promise<void>;
 
   readonly hooks: Hooks<{
     onWillCompact: FullCompactionTask;

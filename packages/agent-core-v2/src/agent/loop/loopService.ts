@@ -123,6 +123,7 @@ import {
   type LoopRequestContent,
   type LoopSnapshot,
   type LoopSubmitResult,
+  type LoopSuspensionBarrier,
   type PromptAdmission,
   type PromptCompletion,
   type PromptLaunchOutcome,
@@ -196,6 +197,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readonly clientPromptAdmissions: ClientPromptAdmission[] = [];
   private readonly suppressedTaskNotifications = new Set<string>();
   private readonly promptWaitListeners = new Set<() => void>();
+  private readonly suspensionBarriers = new Set<LoopSuspensionBarrier>();
   private taskReconciliation: Promise<void> | undefined;
   readonly loop: Loop;
   private startupGate: LoopGate | undefined;
@@ -882,6 +884,11 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.loop.tryAcquireHold(kind);
   }
 
+  acquireGate(): LoopGate | undefined {
+    if (this.disposing) return undefined;
+    return this.loop.acquireGate();
+  }
+
   beginPromptAdmission(promptId?: string): PromptAdmission {
     const record: ClientPromptAdmission = promptId === undefined ? {} : { promptId };
     this.clientPromptAdmissions.push(record);
@@ -938,9 +945,36 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   submit(input: UserMessage): LoopSubmitResult;
   submit(input: UserMessage | PromptPayload): LoopSubmitResult | Promise<PromptLaunchResult | undefined> {
     if ('input' in input) return this.submitClient(input);
-    const { id, entry } = this.admit(input);
+    const queued = !this.canDispatchImmediately();
+    const { id, entry } = this.admit(input, queued);
     this.loop.submit(entry);
-    return { id };
+    return { id, acceptedAs: queued ? 'queue' : 'turn' };
+  }
+
+  canDispatchImmediately(): boolean {
+    if (this.disposing) return false;
+    const state = this.loop.state;
+    if (this.released && state.gated) return false;
+    if (state.status !== 'idle' || state.resetting || state.hold !== undefined || state.quiescing || state.completionPending) {
+      return false;
+    }
+    if (state.inbox.normal.length > 0 || state.inbox.notify.length > 0) return false;
+    for (const barrier of this.suspensionBarriers) {
+      if (barrier.hasPendingWork()) return false;
+    }
+    return true;
+  }
+
+  moveQueued(promptId: string, beforePromptId?: string): boolean {
+    if (this.disposing) throw abortError('Agent loop disposed');
+    return this.loop.moveQueued(promptId, beforePromptId);
+  }
+
+  registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable {
+    this.suspensionBarriers.add(barrier);
+    return toDisposable(() => {
+      this.suspensionBarriers.delete(barrier);
+    });
   }
 
   private async submitClient(payload: PromptPayload): Promise<PromptLaunchResult | undefined> {
@@ -948,15 +982,13 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const rejectIfBusy = payload.rejectIfBusy === true;
     const admission = this.beginPromptAdmission(payload.promptId);
     let id: string;
-    let wouldQueue: boolean;
+    let acceptedAs: LoopSubmitResult['acceptedAs'];
     try {
       if (!rejectIfBusy) await this.updatePromptMetadata(text);
-      const status = this.snapshot();
-      wouldQueue = status.state === 'running' || status.paused || status.queue.length > 0;
-      if (rejectIfBusy && wouldQueue) {
+      if (rejectIfBusy && !this.canDispatchImmediately()) {
         throw new Error2(ErrorCodes.TURN_AGENT_BUSY, 'another turn is already in progress');
       }
-      ({ id } = this.submit({
+      ({ id, acceptedAs } = this.submit({
         role: 'user',
         content: [...payload.input],
         attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
@@ -970,25 +1002,26 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
         this.logger.warn('failed to update metadata for an accepted prompt', { error });
       });
     }
-    if (wouldQueue) return undefined;
+    if (acceptedAs === 'queue') return undefined;
     return this.launchResult(id);
   }
 
   async notifyClient(input: LoopNotifyMessage): Promise<SteerResult> {
     this.telemetry.track2('input_steer', { parts: input.content.length });
     await this.updatePromptMetadata(promptMetadataTextFromContentParts(input.content));
-    const status = this.snapshot();
-    const steerable = status.state === 'running';
-    const queued = status.state === 'running' || status.paused || status.queue.length > 0;
-    const { id } = steerable ? this.sendNow(input) : this.submit(input);
+    const steerable = this.loop.state.status === 'running';
+    const { id, acceptedAs } = steerable ? this.sendNow(input) : this.submit(input);
     const initial = this.promptSnapshot(id)!;
-    if (!steerable && queued) {
+    if (acceptedAs === 'queue') {
       return { prompt_id: id, created_at: initial.createdAt, state: 'queued', steered: false };
     }
     const { snapshot, turn } = await this.waitPrompt(id, 'launched-or-completed');
     if (turn === undefined) {
       if (snapshot.state === 'blocked') {
         return { prompt_id: id, created_at: snapshot.createdAt, state: 'blocked', steered: false };
+      }
+      if (snapshot.state === 'cancelled') {
+        return { prompt_id: id, created_at: snapshot.createdAt, state: 'queued', steered: false };
       }
       throw new Error2(ErrorCodes.INTERNAL, 'Steer failed to launch a turn');
     }
@@ -1019,36 +1052,51 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return turn.id === undefined ? undefined : { turn_id: turn.id };
   }
 
-  private admit(input: UserMessage): { readonly id: string; readonly entry: UserMessage } {
+  private admit(input: UserMessage, queued: boolean): { readonly id: string; readonly entry: UserMessage } {
     if (this.disposing) throw abortError('Agent loop disposed');
     if (this.dispatcher.restorePhase === 'ready') {
       void this.ready().catch(() => this.close().catch(() => undefined));
     }
     this.runGate.begin();
-    const snapshot = this.snapshot();
-    return this.prompts.admit(input, snapshot.state === 'running' || snapshot.paused || snapshot.queue.length > 0);
+    return this.prompts.admit(input, queued);
   }
 
   async steer(promptIds: readonly string[]): Promise<void> {
+    await this.steerPending(promptIds, false, (ids) => this.loop.steer(ids));
+  }
+
+  private async steerPending(
+    promptIds: readonly string[],
+    includeNotify: boolean,
+    commit: (promptIds: readonly string[]) => void,
+  ): Promise<void> {
     if (this.disposing) throw abortError('Agent loop disposed');
     if (promptIds.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_ids must not be empty');
     const loop = this.loop;
     if (loop.state.turn === undefined) throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'no active prompt to steer into');
     const activeTurnId = loop.state.turn.id;
+    const pendingIds = (): Set<string | undefined> => {
+      const ids = new Set(loop.state.inbox.normal.map((entry) => entry.attributes?.promptId));
+      if (includeNotify) {
+        for (const entry of loop.state.inbox.notify) ids.add(entry.attributes?.promptId);
+      }
+      return ids;
+    };
     const queued = new Map(loop.state.inbox.normal.map((entry) => [entry.attributes?.promptId, entry] as const));
+    const pending = pendingIds();
     const ids = new Set(promptIds);
-    if (ids.size !== promptIds.length || ![...ids].every((id) => queued.has(id))) {
+    if (ids.size !== promptIds.length || ![...ids].every((id) => pending.has(id))) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are not pending');
     }
     for (const id of ids) {
       const entry = queued.get(id);
       if (entry !== undefined) await this.materializeDaemonRefs(entry);
     }
-    const pending = new Set(loop.state.inbox.normal.map((entry) => entry.attributes?.promptId));
-    if (loop.state.turn?.id !== activeTurnId || ![...ids].every((id) => pending.has(id))) {
+    const remaining = pendingIds();
+    if (loop.state.turn?.id !== activeTurnId || ![...ids].every((id) => remaining.has(id))) {
       throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are no longer pending');
     }
-    loop.steer(promptIds);
+    commit(promptIds);
   }
 
   promptSnapshot(id: string): PromptSnapshot | undefined {
@@ -1130,9 +1178,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   notify(note?: LoopNotify): LoopNotifyHandle;
   notify(note: LoopNotify | LoopNotifyMessage = {}): LoopSubmitResult | LoopNotifyHandle {
     if ('role' in note) {
-      const { id, entry } = this.admit(note);
+      const { id, entry } = this.admit(note, !this.canDispatchImmediately());
       this.loop.notify(entry);
-      return { id };
+      return { id, acceptedAs: 'queue' };
     }
     if (this.disposing) throw abortError('Agent loop disposed');
     const id = note.message?.id ?? newMessageId();
@@ -1141,7 +1189,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       origin: note.message?.origin,
       bypassMaxSteps: note.bypassMaxSteps === true,
     });
-    const admitted = this.admit(entry);
+    const admitted = this.admit(entry, !this.canDispatchImmediately());
     this.notifications.register(id, note);
     this.loop.notify(admitted.entry);
     const notifications = this.notifications;
@@ -1158,33 +1206,14 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   sendNow(input: LoopNotifyMessage | readonly string[]): LoopSubmitResult | Promise<void> {
     if (Array.isArray(input)) return this.sendNowEntries(input);
     const entry = input as LoopNotifyMessage;
-    const { id, entry: admitted } = this.admit(entry);
+    const running = this.loop.state.status === 'running';
+    const { id, entry: admitted } = this.admit(entry, running);
     this.loop.sendNow(admitted);
-    return { id };
+    return { id, acceptedAs: running ? 'steer' : 'turn' };
   }
 
   private async sendNowEntries(promptIds: readonly string[]): Promise<void> {
-    if (this.disposing) throw abortError('Agent loop disposed');
-    if (promptIds.length === 0) throw new Error2(ErrorCodes.REQUEST_INVALID, 'prompt_ids must not be empty');
-    const loop = this.loop;
-    if (loop.state.turn === undefined) throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'no active prompt to send now');
-    const activeTurnId = loop.state.turn.id;
-    const normal = new Map(loop.state.inbox.normal.map((entry) => [entry.attributes?.promptId, entry] as const));
-    const notify = new Set(loop.state.inbox.notify.map((entry) => entry.attributes?.promptId));
-    const ids = new Set(promptIds);
-    if (ids.size !== promptIds.length || ![...ids].every((id) => normal.has(id) || notify.has(id))) {
-      throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are not pending');
-    }
-    for (const id of ids) {
-      const entry = normal.get(id);
-      if (entry !== undefined) await this.materializeDaemonRefs(entry);
-    }
-    const pendingNormal = new Set(loop.state.inbox.normal.map((entry) => entry.attributes?.promptId));
-    const pendingNotify = new Set(loop.state.inbox.notify.map((entry) => entry.attributes?.promptId));
-    if (loop.state.turn?.id !== activeTurnId || ![...ids].every((id) => pendingNormal.has(id) || pendingNotify.has(id))) {
-      throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, 'one or more prompts are no longer pending');
-    }
-    loop.sendNowQueued(promptIds);
+    await this.steerPending(promptIds, true, (ids) => this.loop.sendNowQueued(ids));
   }
 
   remind(...messages: readonly Message[]): void {
@@ -1278,6 +1307,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       const awaitingPromptId = this.promptAwaitingItsTurn();
       if (awaitingPromptId !== undefined) return this.cancel({ promptId: awaitingPromptId }, cancellation, options);
       if (this.cancelActiveTurn(undefined, cancellation, options)) return true;
+      for (const barrier of this.suspensionBarriers) {
+        if (barrier.cancel(undefined, cancellation)) return true;
+      }
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.cancellation === undefined);
       if (admission === undefined) return false;
       admission.cancellation = cancellation;
@@ -1285,6 +1317,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     }
     const { promptId } = target;
     if (this.prompts.isActive(promptId)) return this.cancelActiveTurn(undefined, cancellation, options);
+    for (const barrier of this.suspensionBarriers) {
+      if (barrier.ownsPrompt(promptId)) return barrier.cancel(promptId, cancellation);
+    }
     const promptSnapshot = this.promptSnapshot(promptId);
     if (promptSnapshot === undefined) {
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.promptId === promptId);
@@ -1311,6 +1346,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     const state = this.loop.state;
     const turnId = state.turn?.id;
     if (turnId !== undefined) return this.prompts.pending(turnId)?.entry.attributes?.promptId;
+    for (const barrier of this.suspensionBarriers) {
+      if (barrier.hasPendingWork()) return undefined;
+    }
     for (const entry of state.inbox.normal) {
       const promptId = entry.attributes?.promptId;
       if (promptId !== undefined) return promptId;
@@ -1368,9 +1406,17 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
-    const hasUserContinuation =
+    let hasUserContinuation =
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
+    if (!hasUserContinuation) {
+      for (const barrier of this.suspensionBarriers) {
+        if (barrier.hasUserContinuation()) {
+          hasUserContinuation = true;
+          break;
+        }
+      }
+    }
     loop.abort(cancellation, {
       continue: options?.continue ?? (!isUserCancellation(cancellation) || hasUserContinuation),
     });
@@ -1379,14 +1425,25 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private hasPendingRequests(): boolean {
     if (this.disposing) return false;
-    return this.loop.state.hasPendingWork;
+    if (this.loop.state.hasPendingWork) return true;
+    for (const barrier of this.suspensionBarriers) {
+      if (barrier.hasPendingWork()) return true;
+    }
+    return false;
   }
 
   async settled(): Promise<TurnResult | undefined> {
     await this.readyPromise;
     await this.taskReconciliation;
     await this.loop.waitForIdle();
+    for (;;) {
+      const barriers = [...this.suspensionBarriers];
+      if (!barriers.some((barrier) => barrier.hasPendingWork())) break;
+      await Promise.all(barriers.map((barrier) => barrier.settled()));
+      await this.loop.waitForIdle();
+    }
     await this.turns.drain();
+    await this.dispatcher.flush();
     await this.wire.flush();
     return this.turns.lastResult;
   }

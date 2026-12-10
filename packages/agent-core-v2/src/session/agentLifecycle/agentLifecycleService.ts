@@ -555,7 +555,9 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     this.onWillCloseEmitter.fire(agent);
     const handle = managed.handle;
     const loop = handle.accessor.get(IAgentLoopService);
-    const compaction = handle.accessor.get(IAgentFullCompactionService).compacting;
+    const compactionService = handle.accessor.get(IAgentFullCompactionService);
+    compactionService.cancel();
+    const compaction = compactionService.compacting;
     const compactionSettled = compaction?.promise.catch(() => undefined) ?? Promise.resolve();
     const reason = abortError('Agent removed');
     if (compaction !== null && !compaction.abortController.signal.aborted) {

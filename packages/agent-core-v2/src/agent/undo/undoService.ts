@@ -104,7 +104,7 @@ export class AgentConversationUndoService
       if (quiescence === undefined) {
         throw this.busyError('loop');
       }
-      if (this.fullCompaction.compacting !== null) {
+      if (this.fullCompaction.compacting !== null || this.fullCompaction.pendingManual !== null) {
         throw this.busyError('compaction');
       }
       if (this.dispatcher.restorePhase !== 'ready') {

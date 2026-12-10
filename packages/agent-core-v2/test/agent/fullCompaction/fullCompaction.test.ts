@@ -85,6 +85,7 @@ import {
   type ToolExecution,
 } from '#/index';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IWireService } from '#/wire/wire';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -4429,6 +4430,228 @@ describe('prompt deferral during full compaction', () => {
     expect(turnHistory).toContain('deferred prompt');
     expect(turnHistory.some((text) => text.includes('Compacted'))).toBe(false);
     await ctx.expectResumeMatches();
+  });
+});
+
+describe('turn-boundary manual compaction', () => {
+  const model = useTestkitModel();
+  const requestTexts = (requests: readonly Parameters<typeof sentTexts>[0][]): string[] =>
+    requests.flatMap((request) => sentTexts(request));
+
+  async function openConfiguredAgent(compactionTriggerRatio?: number) {
+    const ctx = await openTestAgent({
+      model: model(),
+      ...(compactionTriggerRatio === undefined ? {} : { initialConfig: { loopControl: { compactionTriggerRatio } } }),
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    return ctx;
+  }
+
+  it('runs a scheduled compaction right after the active turn and before reordered queued prompts without transient idle', async () => {
+    model().script(
+      held('hold-a', say('reply A')),
+      say('reply C'),
+      say('reply B'),
+    );
+    model().lane('compaction').script(say('Summary after A.'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    const activity = ctx.get(ISessionActivityView);
+    const busyStates: boolean[] = [];
+    const dispose = activity.onDidChange(({ state }) => busyStates.push(state.busy));
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-a').reached();
+
+      expect(compaction.submitManual({ promptId: 'p_compact' })).toEqual({ promptId: 'p_compact', acceptedAs: 'queue' });
+      expect(compaction.pendingManual).toEqual({ promptId: 'p_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt C' }], promptId: 'p_c' });
+      expect(loop.moveQueued('p_c', 'p_b')).toBe(true);
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_c', 'p_b']);
+
+      let settledEarly = true;
+      const settled = loop.settled().then(() => {
+        settledEarly = false;
+      });
+      model().hold('hold-a').release();
+      await settled;
+
+      expect(settledEarly).toBe(false);
+      expect(busyStates.length).toBeGreaterThan(0);
+      expect(busyStates.slice(0, -1)).not.toContain(false);
+      expect(busyStates.at(-1)).toBe(false);
+      expect(activity.state().busy).toBe(false);
+      expect(compaction.pendingManual).toBeNull();
+
+      const compactionRequests = model().requests('compaction');
+      expect(compactionRequests).toHaveLength(1);
+      expect(requestTexts(compactionRequests).some((text) => text.includes('Prompt A'))).toBe(true);
+      expect(requestTexts(compactionRequests).some((text) => text.includes('Prompt B') || text.includes('Prompt C'))).toBe(false);
+
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(3);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt C');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after A.'))).toBe(true);
+      expect(sentTexts(mainRequests[2]).at(-1)).toBe('Prompt B');
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-a').release();
+      dispose.dispose();
+    }
+  });
+
+  it('deduplicates scheduled requests, updates the instruction, and rejects new requests once running', async () => {
+    model().script(held('hold-dup', say('reply A')));
+    model().lane('compaction').script(held('hold-compact', say('Focused summary.')));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-dup').reached();
+
+      expect(compaction.submitManual({ promptId: 'p_dup' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.submitManual({ promptId: 'p_dup_again' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.submitManual({ instruction: 'Keep database schema' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.pendingManual).toEqual({ promptId: 'p_dup', instruction: 'Keep database schema' });
+
+      model().hold('hold-dup').release();
+      await model().hold('hold-compact').reached();
+      expect(compaction.pendingManual).toBeNull();
+      expect(() => compaction.submitManual({})).toThrow(/already running/);
+
+      model().hold('hold-compact').release();
+      await loop.settled();
+      const requests = model().requests('compaction');
+      expect(requests).toHaveLength(1);
+      expect(requestTexts(requests).some((text) => text.includes('Keep database schema'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-dup').release();
+      model().hold('hold-compact').release();
+    }
+  });
+
+  it('cancels a scheduled compaction by prompt_id without disturbing the active turn or queued prompts', async () => {
+    model().script(held('hold-cancel-sched', say('reply A')), say('reply B'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-cancel-sched').reached();
+      compaction.submitManual({ promptId: 'p_sched' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      expect(loop.cancel({ promptId: 'p_sched' })).toBe(true);
+      expect(compaction.pendingManual).toBeNull();
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_b']);
+
+      model().hold('hold-cancel-sched').release();
+      await loop.settled();
+      expect(model().requests('compaction')).toHaveLength(0);
+      expect(model().requests('main')).toHaveLength(2);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-cancel-sched').release();
+    }
+  });
+
+  it('continues with the scheduled compaction and queued prompts after Esc cancels the active turn', async () => {
+    model().script(held('hold-esc-turn', say('unused')), say('reply B'));
+    model().lane('compaction').script(say('Summary after Esc.'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-esc-turn').reached();
+      compaction.submitManual({ promptId: 'p_esc_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      await ctx.rpc.cancel({});
+      await loop.settled();
+
+      expect(model().requests('compaction')).toHaveLength(1);
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(2);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after Esc.'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-esc-turn').release();
+    }
+  });
+
+  it('cancels a running scheduled compaction on Esc ahead of queued prompts and still runs the queue', async () => {
+    model().script(held('hold-esc-cmp-turn', say('reply A')), say('reply B'));
+    model().lane('compaction').script(held('hold-running-compact', say('unused summary')));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-esc-cmp-turn').reached();
+      compaction.submitManual({ promptId: 'p_running_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      const cancelled = ctx.once('compaction.cancelled');
+      model().hold('hold-esc-cmp-turn').release();
+      await model().hold('hold-running-compact').reached();
+
+      await ctx.rpc.cancel({});
+      await cancelled;
+      model().hold('hold-running-compact').release();
+      await loop.settled();
+
+      expect(countEvents(ctx.newEvents(), 'compaction.completed')).toBe(0);
+      expect(loop.loop.state.inbox.normal).toEqual([]);
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(2);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('unused summary'))).toBe(false);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-esc-cmp-turn').release();
+      model().hold('hold-running-compact').release();
+    }
+  });
+
+  it('skips a scheduled plain compaction when the active turn already auto-compacted', async () => {
+    model().script(
+      withUsage({ input: 140_000, output: 10 }, held('hold-auto', say('reply A'))),
+      say('reply B'),
+    );
+    model().lane('compaction').script(say('Auto summary.'));
+    const ctx = await openConfiguredAgent(0.5);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      ctx.appendExchange(1, 'seed user', 'seed assistant', 50);
+      await ctx.restorePersisted();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-auto').reached();
+      compaction.submitManual({ promptId: 'p_plain' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      model().hold('hold-auto').release();
+      await loop.settled();
+
+      expect(model().requests('compaction')).toHaveLength(1);
+      expect(countEvents(ctx.newEvents(), 'compaction.completed')).toBe(1);
+      expect(requestTexts(model().requests('compaction')).some((text) => text.includes('Prompt B'))).toBe(false);
+      expect(compaction.pendingManual).toBeNull();
+      expect(model().requests('main')).toHaveLength(2);
+      expect(sentTexts(model().requests('main')[1]).some((text) => text.includes('Auto summary.'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-auto').release();
+    }
   });
 });
 
