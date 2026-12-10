@@ -2,11 +2,13 @@ import { z } from 'zod';
 
 import { repeatedParam } from './rest-session';
 
-export const mcpEntryScopeSchema = z.enum(['global', 'project', 'plugin', 'managed']);
+export const mcpEntrySourceSchema = z.enum(['custom', 'plugin', 'managed']);
+export const mcpEntryScopeSchema = z.enum(['global', 'project']);
 export const mcpEntryTransportSchema = z.enum(['stdio', 'http', 'sse']);
 
 export const mcpEntrySchema = z.object({
   name: z.string().min(1),
+  source: mcpEntrySourceSchema,
   scope: mcpEntryScopeSchema,
   config_path: z.string().optional(),
   project_id: z.string().optional(),
@@ -31,7 +33,9 @@ export const mcpEditTargetSchema = z.discriminatedUnion('scope', [
 export type McpEditTargetWire = z.infer<typeof mcpEditTargetSchema>;
 
 export const listMcpEntriesQuerySchema = z.object({
-  project_id: repeatedParam(z.string().min(1)),
+  source: repeatedParam(mcpEntrySourceSchema),
+  scope: repeatedParam(mcpEntryScopeSchema),
+  project_id: z.string().min(1).optional(),
 });
 
 export const listMcpEntriesResponseSchema = z.object({
@@ -100,6 +104,7 @@ export const mcpServerConflictDetailsSchema = z.object({
   conflicts: z.array(
     z.object({
       name: z.string(),
+      source: mcpEntrySourceSchema,
       scope: mcpEntryScopeSchema,
       config_path: z.string().optional(),
       project_id: z.string().optional(),

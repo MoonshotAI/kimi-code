@@ -80,7 +80,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     return path;
   }
 
-  it('lists global and project entries side by side and rejects unknown projects', async () => {
+  it('lists entries with source and scope, filters them, and rejects unknown projects', async () => {
     const project = await makeProject();
     await writeProjectFile(project.root, JSON.stringify({ mcpServers: { shared: { command: 'project-cmd' } } }));
     const created = await postJson<unknown>('/api/v1/mcp/entries:save', {
@@ -94,17 +94,24 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     expect(listed.code).toBe(0);
     const servers = listMcpEntriesResponseSchema.parse(listed.data).servers;
     expect(servers.find((entry) => entry.name === 'shared-global')).toMatchObject({
+      source: 'custom',
       scope: 'global',
       transport: 'sse',
       summary: 'https://example.com/sse?api_key=***',
       editable: true,
     });
     expect(servers.find((entry) => entry.name === 'shared')).toMatchObject({
+      source: 'custom',
       scope: 'project',
       project_id: project.id,
       config_path: join(project.root, '.mcp.json'),
       summary: 'project-cmd',
     });
+
+    const globalOnly = await getJson<unknown>('/api/v1/mcp/entries?source=custom&scope=global');
+    expect(listMcpEntriesResponseSchema.parse(globalOnly.data).servers.every((entry) => entry.scope === 'global')).toBe(true);
+    const projectOnly = await getJson<unknown>(`/api/v1/mcp/entries?source=custom&scope=project&project_id=${project.id}`);
+    expect(listMcpEntriesResponseSchema.parse(projectOnly.data).servers.map((entry) => entry.name)).toEqual(['shared']);
 
     expect((await getJson<null>('/api/v1/mcp/entries?project_id=wd_does-not-exist_000000000000')).code).toBe(40410);
   });
@@ -149,7 +156,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
 
     expect(saved.code).toBe(40944);
     expect(saved.details).toEqual({
-      conflicts: [{ name: 'pg-conflict', scope: 'project', config_path: path, project_id: project.id }],
+      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path, project_id: project.id }],
     });
   });
 
@@ -174,7 +181,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
     });
     expect(updated.code).toBe(0);
     expect(saveMcpEntriesResponseSchema.parse(updated.data).servers).toEqual([
-      expect.objectContaining({ name: 'pg', scope: 'project', summary: 'pg --readonly' }),
+      expect.objectContaining({ name: 'pg', source: 'custom', scope: 'project', summary: 'pg --readonly' }),
     ]);
 
     const disabled = await postJson<unknown>('/api/v1/mcp/entries:set-enabled', { target, name: 'pg', enabled: false });

@@ -3934,22 +3934,6 @@
         },
         "type": "array"
       },
-      "GetSessionsParamWorkspaceId": {
-        "anyOf": [
-          {
-            "minLength": 1,
-            "type": "string"
-          },
-          {
-            "items": {
-              "minLength": 1,
-              "type": "string"
-            },
-            "minItems": 1,
-            "type": "array"
-          }
-        ]
-      },
       "GetSessionsPromptsResponseOkActiveContent": {
         "items": {
           "$ref": "#/components/schemas/MessageContent"
@@ -4804,7 +4788,13 @@
           "scope": {
             "enum": [
               "global",
-              "project",
+              "project"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "custom",
               "plugin",
               "managed"
             ],
@@ -4824,6 +4814,7 @@
         },
         "required": [
           "name",
+          "source",
           "scope",
           "transport",
           "summary",
@@ -10017,15 +10008,72 @@
     },
     "/api/v1/mcp/entries": {
       "get": {
-        "description": "List MCP server entries as written in configuration files, one per scope: the user `mcp.json` (`global`), each trusted `project_id` (repeatable; `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do), plugins and managed policy. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.",
+        "description": "List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project's `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.",
         "operationId": "listMcpEntries",
         "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "custom",
+                    "plugin",
+                    "managed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "custom",
+                      "plugin",
+                      "managed"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "global",
+                    "project"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "global",
+                      "project"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
           {
             "in": "query",
             "name": "project_id",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
+              "minLength": 1,
+              "type": "string"
             }
           }
         ],
@@ -10431,7 +10479,13 @@
                                   "scope": {
                                     "enum": [
                                       "global",
-                                      "project",
+                                      "project"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "enum": [
+                                      "custom",
                                       "plugin",
                                       "managed"
                                     ],
@@ -10440,6 +10494,7 @@
                                 },
                                 "required": [
                                   "name",
+                                  "source",
                                   "scope"
                                 ],
                                 "type": "object"
@@ -14780,7 +14835,20 @@
             "name": "workspace_id",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/GetSessionsParamWorkspaceId"
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
             }
           },
           {

@@ -76,14 +76,17 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
       success: { data: listMcpEntriesResponseSchema },
       errors: readErrors,
       description:
-        'List MCP server entries as written in configuration files, one per scope: the user `mcp.json` (`global`), each trusted `project_id` (repeatable; `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do), plugins and managed policy. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.',
+        'List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project\'s `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.',
       tags: ['mcp'],
       operationId: 'listMcpEntries',
     },
     async (req, reply) => {
       try {
-        const projects = await Promise.all([req.query.project_id ?? []].flat().map(resolveProject));
-        const entries = await editor().list(projects);
+        const entries = await editor().list({
+          ...(req.query.source === undefined ? {} : { sources: [req.query.source].flat() }),
+          ...(req.query.scope === undefined ? {} : { scopes: [req.query.scope].flat() }),
+          ...(req.query.project_id === undefined ? {} : { projectId: req.query.project_id }),
+        });
         reply.send(okEnvelope({ servers: entries.map(toEntryWire) }, req.id));
       } catch (error) {
         sendMappedError(reply, req.id, error);
@@ -254,6 +257,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
 function toEntryWire(entry: McpEntry): McpEntryWire {
   return {
     name: entry.name,
+    source: entry.source,
     scope: entry.scope,
     ...(entry.configPath === undefined ? {} : { config_path: entry.configPath }),
     ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
@@ -280,6 +284,7 @@ const KAP_ERROR_CODES: ReadonlyMap<string, number> = new Map([
   [ErrorCodes.MCP_SERVER_NOT_FOUND, ErrorCode.MCP_SERVER_NOT_FOUND],
   [ErrorCodes.MCP_SERVER_READ_ONLY, ErrorCode.MCP_SERVER_READ_ONLY],
   [ErrorCodes.MCP_PROJECT_UNTRUSTED, ErrorCode.PROJECT_UNTRUSTED],
+  [ErrorCodes.WORKSPACE_NOT_FOUND, ErrorCode.WORKSPACE_NOT_FOUND],
 ]);
 
 function sendMappedError(reply: { send(payload: unknown): unknown }, requestId: string, error: unknown): void {
@@ -293,6 +298,7 @@ function sendMappedError(reply: { send(payload: unknown): unknown }, requestId: 
       errEnvelope(ErrorCode.MCP_SERVER_CONFLICT, error.message, requestId, {
         conflicts: conflictsOf(error.details).map((conflict) => ({
           name: conflict.name,
+          source: conflict.source,
           scope: conflict.scope,
           ...(conflict.configPath === undefined ? {} : { config_path: conflict.configPath }),
           ...(conflict.projectId === undefined ? {} : { project_id: conflict.projectId }),
