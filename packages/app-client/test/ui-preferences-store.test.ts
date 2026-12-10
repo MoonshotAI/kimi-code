@@ -199,4 +199,33 @@ describe('UI preferences store', () => {
     expect(state.values).toEqual({ [PINNED]: ['s1'] });
     expect(sessionsStore().pinnedSessionIds).toEqual(['s1']);
   });
+
+  it('migrates newly added local keys once when upgrading a profile that already imported earlier preferences', async () => {
+    const serverKey = 'desktop-embedded';
+    uiPreferences.bind(serverKey);
+    localStorage.setItem(`kimi-web.ui-preferences-imported:${serverKey}`, '1');
+    localStorage.setItem(STORAGE_KEYS.sidebarViewMode, 'flat');
+    localStorage.setItem(STORAGE_KEYS.recentEmojis, JSON.stringify(['🐛', '🚀']));
+    localStorage.setItem(STORAGE_KEYS.recentModels, JSON.stringify(['provider/a']));
+    localStorage.setItem(STORAGE_KEYS.runningSendMode, 'queue');
+    localStorage.setItem(STORAGE_KEYS.runningSendSteerTipSeen, '1');
+    uiPreferences.bind(serverKey);
+
+    const { api, state } = fakeServer({ [PINNED]: ['from-desktop'] });
+    state.revision = 5;
+
+    await uiPreferencesStore().refresh();
+    await uiPreferencesStore().refresh();
+
+    expect(api.importUiPreferences).toHaveBeenCalledTimes(1);
+    expect(api.importUiPreferences.mock.calls[0]?.[0]).toEqual({
+      [UI_PREFERENCE_KEYS.sidebarRecentEmojis]: ['🐛', '🚀'],
+      [UI_PREFERENCE_KEYS.modelsRecentIds]: ['provider/a'],
+      [UI_PREFERENCE_KEYS.composerRunningSendMode]: 'queue',
+      [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: true,
+    });
+    expect(localStorage.getItem(`kimi-web.ui-preferences-imported:${serverKey}`)).toBe('2');
+    expect(state.values[UI_PREFERENCE_KEYS.sidebarRecentEmojis]).toEqual(['🐛', '🚀']);
+    expect(state.values[UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]).toBe(true);
+  });
 });

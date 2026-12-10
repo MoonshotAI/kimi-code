@@ -118,6 +118,24 @@ describe('UI preference import', () => {
     expect(merged.document.values['notice.cli_session_import_dismissed']).toBe(true);
   });
 
+  it('latches the running send steer tip dismissal and merges recent emojis on import', () => {
+    const first = importUiPreferences(EMPTY_UI_PREFERENCES, {
+      'notice.running_send_steer_tip_dismissed': true,
+      'sidebar.recent_emojis': ['🐛', '🚀'],
+      'composer.running_send_mode': 'queue',
+    }).document;
+
+    const merged = importUiPreferences(first, {
+      'notice.running_send_steer_tip_dismissed': false,
+      'sidebar.recent_emojis': ['✨', '🐛'],
+      'composer.running_send_mode': 'steer',
+    });
+
+    expect(merged.document.values['notice.running_send_steer_tip_dismissed']).toBe(true);
+    expect(merged.document.values['sidebar.recent_emojis']).toEqual(['🐛', '🚀', '✨']);
+    expect(merged.document.values['composer.running_send_mode']).toBe('queue');
+  });
+
   it('skips values whose shape does not fit the key type', () => {
     const result = importUiPreferences(EMPTY_UI_PREFERENCES, {
       'sidebar.pinned_sessions': 'not-a-list',

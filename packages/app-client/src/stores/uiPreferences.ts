@@ -2,7 +2,13 @@ import { ref } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as randomUUID } from 'uuid';
 import { isDaemonApiError, isDaemonNetworkError, type AppUiPreferences } from '@moonshot-ai/app-core/api';
-import { legacyUiPreferenceValues, uiPreferences, type UiPreferencesMode } from '@moonshot-ai/app-core/lib';
+import {
+  legacyUiPreferenceValues,
+  UI_PREFERENCES_IMPORT_VERSION,
+  uiPreferences,
+  V2_UI_PREFERENCE_KEYS,
+  type UiPreferencesMode,
+} from '@moonshot-ai/app-core/lib';
 import { getClientApi } from '../client/api';
 import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
@@ -47,8 +53,9 @@ export const useUiPreferencesStore = defineStore('kimi.uiPreferences', () => {
   async function fetchSnapshot(): Promise<AppUiPreferences> {
     const api = getClientApi();
     const snapshot = await api.getUiPreferences();
-    if (uiPreferences.imported && snapshot.revision > 0) return snapshot;
-    const legacy = legacyUiPreferenceValues();
+    const importedVersion = uiPreferences.importedVersion;
+    if (importedVersion >= UI_PREFERENCES_IMPORT_VERSION && snapshot.revision > 0) return snapshot;
+    const legacy = legacyUiPreferenceValues(importedVersion === 1 ? V2_UI_PREFERENCE_KEYS : undefined);
     if (Object.keys(legacy).length === 0) {
       uiPreferences.markImported();
       return snapshot;

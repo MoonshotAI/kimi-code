@@ -31,6 +31,8 @@ const IMPORTED_PREFIX = 'kimi-web.ui-preferences-imported:';
 const OUTBOX_PREFIX = 'kimi-web.ui-preferences-outbox:';
 const MAX_DIFF_OPS = 50;
 
+export const UI_PREFERENCES_IMPORT_VERSION = 2;
+
 function readJson(key: string): unknown {
   const raw = safeGetString(key);
   if (raw === null) return undefined;
@@ -144,12 +146,16 @@ export class UiPreferencesState {
     this.replace(cached ?? {}, true);
   }
 
-  get imported(): boolean {
-    return this.serverKey !== undefined && safeGetString(IMPORTED_PREFIX + this.serverKey) === '1';
+  get importedVersion(): number {
+    if (this.serverKey === undefined) return 0;
+    const raw = safeGetString(IMPORTED_PREFIX + this.serverKey);
+    if (raw === null) return 0;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
   }
 
   markImported(): void {
-    if (this.serverKey !== undefined) safeSetString(IMPORTED_PREFIX + this.serverKey, '1');
+    if (this.serverKey !== undefined) safeSetString(IMPORTED_PREFIX + this.serverKey, String(UI_PREFERENCES_IMPORT_VERSION));
   }
 
   value(key: string): unknown {
