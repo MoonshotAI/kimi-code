@@ -58,21 +58,19 @@ afterEach(() => {
 });
 
 describe('desktop mobile switcher workspace label', () => {
-  it('offers the enabled task center and dismisses the switcher on selection', async () => {
-    const state = reactive({ enabled: false });
+  it('opens the global task center without a selected project and dismisses the switcher', () => {
     const open = vi.fn();
     const dismiss = vi.fn();
     app = createApp({ render: () => h(MobileSwitcherSheet, {
-      modelValue: true, groups: [], activeWorkspaceId: 'w', activeId: '', flatSessions: [], pinnedSessions: [],
-      taskCenterEnabled: state.enabled, onOpenTaskCenter: open, 'onUpdate:modelValue': dismiss,
+      modelValue: true, groups: [], activeWorkspaceId: null, activeId: '', flatSessions: [], pinnedSessions: [],
+      onOpenTaskCenter: open, 'onUpdate:modelValue': dismiss,
     }) }).use(createKimiI18n({ locale: 'en' }));
     app.mount(host);
-    const button = () => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Task Center');
-    expect(button()).toBeUndefined();
-    state.enabled = true;
-    await nextTick();
-    button()!.click();
+    const button = [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Task Center');
+    expect(button).toBeDefined();
+    button!.click();
     expect(open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledWith();
     expect(dismiss).toHaveBeenCalledWith(false);
   });
 

@@ -39,7 +39,10 @@ export type TaskCenterTarget = { workspaceId: string; expectedHostId?: string | 
   | { sessionId: string; taskId: string; executionId?: string }
 );
 
-export function taskCenterUrl(target: TaskCenterTarget): string {
+export type TaskCenterPage = TaskCenterTarget | { kind: 'overview' };
+
+export function taskCenterUrl(target: TaskCenterPage): string {
+  if ('kind' in target) return '/tasks';
   const host = target.expectedHostId === undefined ? '' : target.expectedHostId === null ? '/local' : '/hosts/' + encodeURIComponent(target.expectedHostId);
   const base = '/workspaces/' + encodeURIComponent(target.workspaceId) + host + '/tasks';
   if (!target.sessionId) return base;
@@ -47,7 +50,9 @@ export function taskCenterUrl(target: TaskCenterTarget): string {
   return target.executionId ? task + '/' + encodeURIComponent(target.executionId) : task;
 }
 
-export function readTaskCenterTargetFromLocation(loc: Pick<Location, 'pathname'>): TaskCenterTarget | null | undefined {
+export function readTaskCenterTargetFromLocation(loc: Pick<Location, 'pathname'>): TaskCenterPage | null | undefined {
+  if (loc.pathname === '/tasks') return { kind: 'overview' };
+  if (loc.pathname.startsWith('/tasks/')) return null;
   const match = /^\/workspaces\/([^/]*)(?:(\/local)|\/hosts\/([^/]+))?\/tasks(?:\/(.*))?$/.exec(loc.pathname);
   if (!match) return undefined;
   try {

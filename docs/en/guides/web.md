@@ -131,7 +131,9 @@ Open **Price evidence** for the query behind the displayed price, or **Linked ta
 
 ## Task center {#task-center}
 
-Task Center is available by default. Open **Task Center** in the sidebar, choose the workspace, then choose **Create in conversation**. In an existing conversation, ask the agent to schedule a prompt. Return to Task Center to see each card's summary, source conversation and next run time. Select the task title to open its full instruction, schedule and execution history; closing the details returns you to the same card position.
+Task Center is available by default, without selecting a project first. Open **Task Center** in the sidebar to see tasks from all visible projects, grouped by project; remote projects also show their device. If you have no projects yet, add one from the empty page. An offline project or a failed request does not prevent viewing tasks from other projects.
+
+Choose **Create in conversation** beside the relevant project, then ask the agent to schedule a prompt in an existing conversation. Return to Task Center to see each card's summary, source conversation and next run time. Select the task title to open its full instruction, schedule and execution history; closing the details returns you to the same card position in the overview.
 
 Keep the host running with the source conversation loaded. When the conversation is idle, it accepts one scheduled prompt at a time with its existing model, permissions and working directory. Open the original conversation to handle approvals. Reading the list, task details or execution history leaves an unloaded conversation asleep. Opening its conversation or previewing one of its session files can load it and resume scheduling.
 

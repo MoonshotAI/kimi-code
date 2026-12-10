@@ -19,7 +19,6 @@ const { t } = useI18n();
 
 const props = withDefaults(
   defineProps<{
-    taskCenterEnabled?: boolean;
     modelValue: boolean;
     groups: WorkspaceGroup[];
     flatSessions: Session[];
@@ -224,7 +223,7 @@ function onDeleteWorkspace(ws: WorkspaceView): void {
     <RcDeviceSwitcher />
 
     <div class="actions">
-      <button v-if="taskCenterEnabled" type="button" class="newrow secondary" @click="emit('openTaskCenter'); close()">{{ t('workspace.taskCenter.title') }}</button>
+      <button type="button" class="newrow secondary" @click="emit('openTaskCenter'); close()">{{ t('workspace.taskCenter.title') }}</button>
       <button type="button" class="newrow secondary" @click="emit('openDashboard'); close()">{{ t('workspace.market.dashboard') }}</button>
       <button type="button" class="newrow" @click="onCreate">
         <Icon name="chat-new" size="sm" />

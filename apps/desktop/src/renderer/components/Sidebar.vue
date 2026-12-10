@@ -65,7 +65,6 @@ function isCurrentBackend(name: BackendName): boolean {
 
 withDefaults(
   defineProps<{
-    taskCenterEnabled?: boolean;
     colWidth?: number;
     collapsed?: boolean;
     dragging?: boolean;
@@ -423,7 +422,7 @@ function onLogoClick(): void {
           <span class="search-input">{{ t('sidebar.search') }}</span>
           <Kbd :keys="sessionSearchKeys" />
         </button>
-        <button v-if="taskCenterEnabled" class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'taskCenter' ? 'page' : undefined" @click="emit('openTaskCenter')">
+        <button class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'taskCenter' ? 'page' : undefined" @click="emit('openTaskCenter')">
           <Icon name="clock" /><span>{{ t('workspace.taskCenter.title') }}</span>
         </button>
         <button class="dashboard-entry" type="button" :aria-current="client.mainView.value === 'dashboard' ? 'page' : undefined" @click="emit('openDashboard')">

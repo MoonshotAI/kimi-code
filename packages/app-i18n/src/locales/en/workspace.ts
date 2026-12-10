@@ -1,6 +1,9 @@
 export default {
   taskCenter: {
-    description: 'Run work on a schedule and keep the results in the original conversation.',
+    description: 'View scheduled tasks across projects, with results kept in their original conversations.',
+    noProjects: 'No projects yet',
+    addProjectHint: 'Add a project, then schedule work in a conversation to see its tasks here.',
+    addProject: 'Add project',
     actions: 'Task actions: {task}',
     conversationResult: 'Run in the original conversation with its context and results kept together.',
     status: 'Task status',

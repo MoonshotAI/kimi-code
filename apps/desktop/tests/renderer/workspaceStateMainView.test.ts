@@ -787,6 +787,60 @@ describe('load() deep links', () => {
   });
 });
 
+it('opens the task overview without a selected project', () => {
+  useWorkspaces();
+  const { rawState, url, ws } = createState();
+  expect(workspacesStore().activeWorkspaceId).toBeNull();
+  ws.openTaskCenter();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', { kind: 'overview' });
+  expect(url.path()).toBe('/tasks');
+  expect(url.added()).toBe(1);
+});
+
+it.each([{ sessions: [] }, { sessions: [pooledSession('available')] }])('restores the task overview on boot without selecting a chat (%j)', async ({ sessions }) => {
+  const { rawState, url, ws } = createState({ initialPath: '/tasks', sessions });
+  await ws.load();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', { kind: 'overview' });
+  expect(rawState.activeSessionId).toBeUndefined();
+  expect(url.path()).toBe('/tasks');
+  expect(url.added()).toBe(0);
+});
+
+it('keeps an invalid overview deep link out of chat on boot', async () => {
+  const { rawState, url, ws } = createState({ initialPath: '/tasks/unknown', sessions: [pooledSession('available')] });
+  await ws.load();
+  expect(rawState.mainView).toBe('taskCenter');
+  expect(rawState).toHaveProperty('taskCenterTarget', null);
+  expect(rawState.activeSessionId).toBeUndefined();
+  expect(url.path()).toBe('/tasks/unknown');
+});
+
+it('restores the task overview and host-bound detail through back and forward navigation', async () => {
+  const prefix = '/relay/devices/a';
+  setKimiClientDeps({ t: key => key, routeBase: () => new URL(`${window.location.origin}${prefix}/`) });
+  const { rawState, ws } = await createBoundState({ initialPath: `${prefix}/?rc=1` });
+  const detail = { workspaceId: 'project/one', expectedHostId: 'device/a', sessionId: 'source', taskId: 'task', executionId: 'run' };
+  ws.openTaskCenter();
+  ws.openTaskCenter(detail);
+  const detailPath = `${prefix}/workspaces/project%2Fone/hosts/device%2Fa/tasks/source/task/run?rc=1`;
+  expect(window.location.pathname + window.location.search).toBe(detailPath);
+  ws.openTaskCenter();
+  expect(window.location.pathname + window.location.search).toBe(`${prefix}/tasks?rc=1`);
+  await goBack();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', detail));
+  expect(window.location.pathname + window.location.search).toBe(detailPath);
+  await goBack();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', { kind: 'overview' }));
+  expect(window.location.pathname + window.location.search).toBe(`${prefix}/tasks?rc=1`);
+  await goForward();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', detail));
+  await goForward();
+  await vi.waitFor(() => expect(rawState).toHaveProperty('taskCenterTarget', { kind: 'overview' }));
+  expect(rawState.mainView).toBe('taskCenter');
+});
+
 it('restores task details on boot and preserves relay prefix on navigation and popstate', async () => {
   const prefix = '/devices/device-a';
   const initialPath = prefix + '/workspaces/ws/tasks/s/t?rc=1';

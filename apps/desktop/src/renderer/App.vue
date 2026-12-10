@@ -221,10 +221,6 @@ provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
 const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy: confirmBusy } = useConfirmDialog();
 
 const workspaces = workspacesStore();
-const taskCenterEnabled = computed(() => !!client.activeWorkspaceId.value);
-function openTaskCenter() {
-  if (client.activeWorkspaceId.value) client.openTaskCenter({ workspaceId: client.activeWorkspaceId.value, expectedHostId: workspaces.workspaceById.get(client.activeWorkspaceId.value)?.hostId ?? null });
-}
 async function openTaskConversation(source: TaskSessionSource, anchor?: { turnNumber?: number; toolId?: string; compose?: boolean }) {
   const { sessionId } = source;
   const generation = await client.openTaskConversation(source, anchor?.compose === true);
@@ -639,9 +635,9 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       if (!showChatPanels.value) {
         if (mainView.value === 'taskCenter') {
           const target = client.taskCenterTarget.value;
-          if (target?.taskId) client.openTaskCenter({ workspaceId: target.workspaceId, expectedHostId: target.expectedHostId });
+          if (!target || !('kind' in target)) client.openTaskCenter();
           else if (client.activeSessionId.value) void client.selectSession(client.activeSessionId.value);
-          else window.history.back();
+          else handleCreateSession();
           break;
         }
         const target = client.dashboardTarget.value;
@@ -2687,7 +2683,7 @@ function openPr(url: string): void {
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
-        :task-center-enabled="taskCenterEnabled" @open-task-center="openTaskCenter"
+        @open-task-center="client.openTaskCenter()"
         @open-dashboard="client.openDashboard"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
@@ -2767,7 +2763,7 @@ function openPr(url: string): void {
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
-    <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" :mobile="isMobile" @conversation="openTaskConversation" />
+    <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" :mobile="isMobile" @conversation="openTaskConversation" @add-workspace="requestWorkspaceDialog()" />
     <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"
@@ -3033,8 +3029,8 @@ function openPr(url: string): void {
       :pinned-sessions="pinnedSessions"
       :flat-has-more="flatSessionsHasMore"
       :flat-loading-more="flatSessionsLoadingMore"
-      :task-center-enabled="taskCenterEnabled" @open-task-center="openTaskCenter"
-        @open-dashboard="client.openDashboard"
+      @open-task-center="client.openTaskCenter()"
+      @open-dashboard="client.openDashboard"
       :active-workspace-id="showChatPanels ? activeWorkspaceId : null"
       :active-id="showChatPanels ? activeSessionId : ''"
       :attention-by-session="attentionBySession"

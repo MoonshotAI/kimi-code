@@ -2,7 +2,7 @@ import {
   dashboardUrl,
   taskCenterUrl,
   readTaskCenterTargetFromLocation,
-  type TaskCenterTarget,
+  type TaskCenterPage,
   readDashboardTargetFromLocation,
   isSessionAdminLocation,
   readSessionIdFromLocation,
@@ -306,7 +306,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     }, mode);
   }
 
-  function openTaskCenter(target: TaskCenterTarget, mode: SessionUrlMode = 'push'): void {
+  function openTaskCenter(target: TaskCenterPage = { kind: 'overview' }, mode: SessionUrlMode = 'push'): void {
     if (mode === 'none') deps.beginNavigation();
     rawState.mainView = 'taskCenter';
     rawState.taskCenterTarget = target;

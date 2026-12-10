@@ -101,6 +101,6 @@ export interface ExtendedState extends KimiClientState {
   doneSessionsLoadingMore: boolean;
   doneSessionsSeeded: boolean;
   mainView: MainView;
-  taskCenterTarget: import('@moonshot-ai/app-core/lib').TaskCenterTarget | null;
+  taskCenterTarget: import('@moonshot-ai/app-core/lib').TaskCenterPage | null;
   dashboardTarget: import('@moonshot-ai/app-core/lib').DashboardTarget | null;
 }

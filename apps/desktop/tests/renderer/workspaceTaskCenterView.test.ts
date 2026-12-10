@@ -9,16 +9,22 @@ const api = vi.hoisted(() => ({ getMeta: vi.fn(), listSessions: vi.fn(), listWor
 const device = vi.hoisted(() => vi.fn(() => api));
 const connection = ref('connected');
 const workspaceHost = ref<string | undefined>('remote');
+const extraProjects = ref<Array<{ id: string; name: string; hostId?: string }>>([]);
+const noProjects = ref(false);
 const session = { id: 's', workspaceId: 'w', hostId: 'remote', title: 'Source' };
-const target = ref<TaskCenterTarget>({ workspaceId: 'w' });
-const client = { taskCenterTarget: target, openTaskCenter: (page: TaskCenterTarget) => { target.value = page; }, sessionsForView: ref([session]), activeSessionId: ref('s'), loadAllSessions: vi.fn(),
+const target = ref<TaskCenterTarget | { kind: 'overview' }>({ workspaceId: 'w' });
+const client = { taskCenterTarget: target, openTaskCenter: (page: TaskCenterTarget | { kind: 'overview' } = { kind: 'overview' }) => { target.value = page; }, sessionsForView: ref([session]), activeSessionId: ref('s'), loadAllSessions: vi.fn(),
   experimentalFlags: ref<Record<string, boolean>>({}) };
 vi.mock('../../../../packages/app-client/src/client/api', () => ({ getClientApi: () => api, getDeviceApi: device }));
 vi.mock('@moonshot-ai/app-client/client', () => ({ useKimiWebClient: () => client, getClientApi: () => api, getDeviceApi: device }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({ connectionStore: () => ({ get connection() { return connection.value; } }),
   sessionsStore: () => ({ sessions: [session] }),
-  hostsStore: () => ({ displayState: () => 'ready' }),
-  formatTime: () => 'now', workspacesStore: () => ({ get workspaceById() { return new Map([['w', { id: 'w', hostId: workspaceHost.value }]]); }, workspacesView: [], sessionBelongsToWorkspace: () => true }) }));
+  hostsStore: () => ({ displayState: () => 'ready', hostLabel: (id: string) => `Device ${id}` }),
+  formatTime: () => 'now', workspacesStore: () => ({
+    get workspaceById() { return new Map(this.workspacesView.map(project => [project.id, project])); },
+    get workspacesView() { return noProjects.value ? [] : [{ id: 'w', name: 'Project One', hostId: workspaceHost.value }, ...extraProjects.value]; },
+    sessionBelongsToWorkspace: () => true,
+  }) }));
 vi.mock('@moonshot-ai/app-components', async () => ({
   WorkspaceTaskCenter: (await import('../../../../packages/app-components/src/task-center/WorkspaceTaskCenter.vue')).default,
   TaskRunDetail: (await import('../../../../packages/app-components/src/task-center/TaskRunDetail.vue')).default,
@@ -28,7 +34,7 @@ vi.mock('@moonshot-ai/app-components', async () => ({
 vi.mock('../../../../packages/app-components/src/FilePreview.vue', () => ({ default: {} }));
 import View from '../../src/renderer/components/WorkspaceTaskCenterView.vue';
 
-afterEach(() => { document.body.replaceChildren(); target.value = { workspaceId: 'w' }; client.activeSessionId.value = 's'; client.experimentalFlags.value = {}; vi.useRealTimers(); vi.clearAllMocks(); });
+afterEach(() => { document.body.replaceChildren(); target.value = { workspaceId: 'w' }; extraProjects.value = []; noProjects.value = false; client.activeSessionId.value = 's'; client.experimentalFlags.value = {}; vi.useRealTimers(); vi.clearAllMocks(); });
 async function mount(locale = 'en') {
   const host = document.createElement('div');
   const conversation = vi.fn();
@@ -40,6 +46,107 @@ async function mount(locale = 'en') {
   await vi.advanceTimersByTimeAsync(0);
   return { host: document.body, conversation, app, i18n };
 }
+
+it('shows all projects and keeps matching task IDs bound to their own host', async () => {
+  vi.useFakeTimers();
+  client.openTaskCenter();
+  extraProjects.value = [{ id: 'second', name: 'Project Two', hostId: 'remote-two' }];
+  api.getMeta.mockResolvedValue({ capabilities: { workspace_task_center: true } });
+  api.listSessions.mockResolvedValue({ items: [] });
+  api.listWorkspaceTasks.mockImplementation(async (workspaceId: string) => ({ items: [{
+    workspaceId, sessionId: 's', taskId: 'same', task: { prompt: `Report for ${workspaceId}`, cron: '* * * * *' },
+    planState: 'active', runCondition: 'idle', sourceLoaded: true, hasUnresolvedExecution: false, timeZone: 'UTC',
+  }], incompleteSessionIds: [] }));
+  api.runWorkspaceTask.mockResolvedValue({ executionId: 'run-second' });
+  api.getWorkspaceTask.mockResolvedValue({ workspaceId: 'second', sessionId: 's', taskId: 'same', task: { prompt: 'Report for second', cron: '* * * * *' }, planState: 'active', timeZone: 'UTC' });
+  api.listWorkspaceTaskRuns.mockResolvedValue({ items: [], incompleteSessionIds: [] });
+  const { host, app } = await mount();
+  try {
+    expect(host.textContent).toContain('Project One');
+    expect(host.textContent).toContain('Project Two');
+    expect(host.querySelectorAll('.task-card')).toHaveLength(2);
+    const second = host.querySelector('[data-workspace-id="second"]')!;
+    second.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === 'Run now')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.runWorkspaceTask).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'second', sessionId: 's', taskId: 'same' }), expect.anything(), expect.objectContaining({ expectedHostId: 'remote-two' }));
+    expect(host.querySelector('[data-workspace-id="w"]')?.textContent).not.toContain('Execution request accepted');
+    second.querySelector<HTMLButtonElement>('.instruction')!.click();
+    await nextTick();
+    expect(target.value).toEqual({ workspaceId: 'second', sessionId: 's', taskId: 'same', expectedHostId: 'remote-two' });
+    host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    await nextTick();
+    expect(target.value).toEqual({ kind: 'overview' });
+    expect(host.querySelectorAll('.task-card')).toHaveLength(2);
+  } finally { app.unmount(); api.listWorkspaceTasks.mockReset(); }
+});
+
+it('keeps successful project tasks visible when another project cannot be read', async () => {
+  vi.useFakeTimers();
+  client.openTaskCenter();
+  extraProjects.value = [{ id: 'second', name: 'Project Two', hostId: 'remote-two' }];
+  api.getMeta.mockResolvedValue({ capabilities: { workspace_task_center: true } });
+  api.listSessions.mockResolvedValue({ items: [] });
+  api.listWorkspaceTasks.mockImplementation(async (workspaceId: string) => {
+    if (workspaceId === 'second') throw new Error('Remote task list failed');
+    return { items: [{ workspaceId, sessionId: 's', taskId: 't', task: { prompt: 'Keep this task', cron: '* * * * *' }, planState: 'active', timeZone: 'UTC' }], incompleteSessionIds: [] };
+  });
+  const { host, app } = await mount();
+  try {
+    expect(host.textContent).toContain('Keep this task');
+    expect(host.querySelector('[data-workspace-id="second"]')?.textContent).toContain('Remote task list failed');
+    expect(host.querySelectorAll('.task-card')).toHaveLength(1);
+  } finally { app.unmount(); api.listWorkspaceTasks.mockReset(); }
+});
+
+it('preserves an in-flight run and its confirmation when a project is renamed in the overview', async () => {
+  vi.useFakeTimers();
+  client.openTaskCenter();
+  extraProjects.value = [{ id: 'second', name: 'Project Two', hostId: 'remote-two' }];
+  api.getMeta.mockResolvedValue({ capabilities: { workspace_task_center: true } });
+  api.listSessions.mockResolvedValue({ items: [] });
+  api.listWorkspaceTasks.mockImplementation(async (workspaceId: string) => ({ items: [{
+    workspaceId, sessionId: 's', taskId: 'task', task: { prompt: 'Scheduled report', cron: '* * * * *' },
+    planState: 'active', runCondition: 'idle', sourceLoaded: true, hasUnresolvedExecution: false, timeZone: 'UTC',
+  }], incompleteSessionIds: [] }));
+  let resolveRun!: (result: { executionId: string }) => void;
+  api.runWorkspaceTask.mockReturnValue(new Promise<{ executionId: string }>(resolve => { resolveRun = resolve; }));
+  const { host, app } = await mount();
+  try {
+    const project = host.querySelector('[data-workspace-id="second"]')!;
+    project.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === 'Run now')!.click();
+    await nextTick();
+    const signal = api.runWorkspaceTask.mock.calls[0]![2].signal as AbortSignal;
+    extraProjects.value = [{ id: 'second', name: 'Renamed Project', hostId: 'remote-two' }];
+    await nextTick();
+    expect(project.textContent).toContain('Renamed Project');
+    expect(signal.aborted).toBe(false);
+    resolveRun({ executionId: 'run-second' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(project.textContent).toContain('Execution request accepted');
+    extraProjects.value = [{ id: 'second', name: 'Project Two Again', hostId: 'remote-two' }];
+    await nextTick();
+    expect(project.textContent).toContain('Execution request accepted');
+    expect(api.runWorkspaceTask).toHaveBeenCalledTimes(1);
+  } finally { app.unmount(); resolveRun({ executionId: 'run-second' }); api.listWorkspaceTasks.mockReset(); }
+});
+
+it('opens an empty overview with no project and offers to add one without making task requests', async () => {
+  vi.useFakeTimers();
+  noProjects.value = true;
+  client.openTaskCenter();
+  const { host, app } = await mount();
+  try {
+    expect(host.querySelector('main h1')?.textContent).toBe('Task Center');
+    expect(host.textContent).toContain('No projects yet');
+    expect(host.querySelector('button')?.textContent).toBe('Add project');
+    expect(host.textContent).not.toContain('Invalid task link');
+    expect(api.listWorkspaceTasks).not.toHaveBeenCalled();
+  } finally { app.unmount(); }
+});
 it('checks the owner capability and does not poll an older remote host', async () => {
   vi.useFakeTimers();
   api.getMeta.mockResolvedValue({ capabilities: {} });
@@ -261,15 +368,15 @@ it('keeps a selected row on its host until the user explicitly reselects the mov
   api.listWorkspaceTasks.mockResolvedValue({ items: [], incompleteSessionIds: [] });
   const { host, app } = await mount();
   try {
-    expect(target.value.expectedHostId).toBe('remote');
+    expect(target.value).toHaveProperty('expectedHostId', 'remote');
     workspaceHost.value = undefined;
     await vi.advanceTimersByTimeAsync(3000);
     expect(host.textContent).toContain('Select the workspace again');
     expect(api.listWorkspaceTasks).toHaveBeenCalledTimes(1);
-    expect(target.value.expectedHostId).toBe('remote');
+    expect(target.value).toHaveProperty('expectedHostId', 'remote');
     host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(target.value.expectedHostId).toBeNull();
+    expect(target.value).toHaveProperty('expectedHostId', null);
     expect(api.listWorkspaceTasks).toHaveBeenLastCalledWith('w', { before: undefined }, { expectedHostId: null, signal: expect.any(AbortSignal) });
   } finally { app.unmount(); workspaceHost.value = 'remote'; }
 });
@@ -350,7 +457,7 @@ it('opens a task dialog without losing the card, returns keyboard focus and form
     history.focus();
     history.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(target.value.executionId).toBe('run');
+    expect(target.value).toHaveProperty('executionId', 'run');
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain('run');
     expect(host.querySelector('.run-detail')?.textContent).toContain(':01:12');
     expect(host.querySelector('.run-detail')?.textContent).toContain(':01:55');
@@ -365,7 +472,7 @@ it('opens a task dialog without losing the card, returns keyboard focus and form
     back.focus();
     back.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(target.value.executionId).toBeUndefined();
+    expect(target.value).toEqual({ workspaceId: 'w', sessionId: 's', taskId: 'task', expectedHostId: 'remote' });
     expect(document.activeElement).toBe(close);
     const lastTaskControl = [...dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])')].at(-1)!;
     close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }));
@@ -374,7 +481,7 @@ it('opens a task dialog without losing the card, returns keyboard focus and form
     expect(document.activeElement).toBe(close);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(target.value).toEqual({ workspaceId: 'w', expectedHostId: 'remote' });
+    expect(target.value).toEqual({ kind: 'overview' });
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(card);
     expect(scroll.scrollTop).toBe(150);
