@@ -827,20 +827,21 @@ describe('server-v2 /api/v1/debug RPC (dev-only, whitelist-free)', () => {
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
 
-  it('describes every scoped Service via GET /api/v1/debug/channels', async () => {
+  it('describes only allowlisted scoped Services via GET /api/v1/debug/channels', async () => {
     const { status, body } = await call<readonly { name: string; scope: string }[]>(
       'GET',
       '/api/v1/debug/channels',
     );
     expect(status).toBe(200);
     expect(body.code).toBe(0);
-    expect(body.data.length).toBeGreaterThan(50);
+    expect(body.data.length).toBeGreaterThan(20);
     const names = body.data.map((c) => c.name);
     expect(names).toContain(String(IAppendLogStore));
     expect(names).toContain(String(ISessionIndex));
+    expect(names).not.toContain('featureManager');
   });
 
-  it('calls a non-whitelisted Service method', async () => {
+  it('calls an allowlisted storage Service method', async () => {
     const { status, body } = await call(
       'POST',
       `/api/v1/debug/${String(IAppendLogStore)}/flush`,
@@ -848,6 +849,11 @@ describe('server-v2 /api/v1/debug RPC (dev-only, whitelist-free)', () => {
     );
     expect(status).toBe(200);
     expect(body.code).toBe(0);
+  });
+
+  it('rejects a registered Service outside the explicit route allowlist with 40001', async () => {
+    const { body } = await call('POST', '/api/v1/debug/featureManager/units', []);
+    expect(body.code).toBe(40001);
   });
 
   it('also reaches whitelisted Services by the same wire names', async () => {

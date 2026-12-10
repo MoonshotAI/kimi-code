@@ -3,9 +3,13 @@ import {
   getScopedServiceDescriptors,
   IFeatureManager,
   LifecycleScope,
+  resolveServiceRoute,
+  serviceRoutes,
+  type Scope,
+  type ScopedEntry,
+  type ServiceIdentifier,
+  type ServiceRoute,
 } from '@moonshot-ai/agent-core-v2';
-
-import type { Scope, ScopedEntry, ServiceIdentifier } from '@moonshot-ai/agent-core-v2';
 
 export interface ChannelMethodDescriptor {
   readonly name: string;
@@ -21,43 +25,35 @@ export interface ChannelDescriptor {
   readonly methods: readonly ChannelMethodDescriptor[];
 }
 
-const SCOPE_NAME: Record<string, ChannelDescriptor['scope']> = {
-  [LifecycleScope.App]: 'app',
-  [LifecycleScope.Session]: 'session',
-  [LifecycleScope.Agent]: 'agent',
-};
+let scopedEntriesById: Map<ServiceIdentifier<unknown>, ScopedEntry> | undefined;
 
-let serviceNameIndex: Map<string, ServiceIdentifier<unknown>> | undefined;
-
-function scopedServiceNameIndex(): Map<string, ServiceIdentifier<unknown>> {
-  serviceNameIndex ??= (() => {
-    const map = new Map<string, ServiceIdentifier<unknown>>();
+function scopedEntryIndex(): Map<ServiceIdentifier<unknown>, ScopedEntry> {
+  scopedEntriesById ??= (() => {
+    const map = new Map<ServiceIdentifier<unknown>, ScopedEntry>();
     for (const scope of [
       LifecycleScope.App,
       LifecycleScope.Session,
       LifecycleScope.Agent,
     ]) {
       for (const entry of getScopedServiceDescriptors(scope)) {
-        const name = entry.id.toString();
-        if (!map.has(name)) map.set(name, entry.id);
+        if (!map.has(entry.id)) map.set(entry.id, entry);
       }
     }
     return map;
   })();
-  return serviceNameIndex;
+  return scopedEntriesById;
 }
 
-export function resolveAnyScopedServiceId(
+export function resolveChannelRoute(
   core: Scope,
   name: string,
-): ServiceIdentifier<unknown> | undefined {
-  return (
-    scopedServiceNameIndex().get(name) ??
-    core.accessor
-      .get(IFeatureManager)
-      .contributedServices()
-      .find((entry) => entry.id.toString() === name)?.id
-  );
+): ServiceRoute | undefined {
+  const route = resolveServiceRoute(name);
+  if (route !== undefined) return route;
+  return core.accessor
+    .get(IFeatureManager)
+    .contributedServices()
+    .find((entry) => entry.id.toString() === name);
 }
 
 function extractParams(fn: (...args: never[]) => unknown): string {
@@ -104,19 +100,20 @@ function describeMethods(
 }
 
 export function describeAllChannels(): readonly ChannelDescriptor[] {
-  const byName = new Map<string, ScopedEntry>();
-  for (const scope of [LifecycleScope.App, LifecycleScope.Session, LifecycleScope.Agent]) {
-    for (const entry of getScopedServiceDescriptors(scope)) {
-      const name = entry.id.toString();
-      if (!byName.has(name)) byName.set(name, entry);
-    }
-  }
-  return [...byName.entries()]
-    .map(([name, entry]) => ({
-      name,
-      scope: SCOPE_NAME[entry.scope] ?? 'app',
+  const entries = scopedEntryIndex();
+  const seen = new Set<ServiceIdentifier<unknown>>();
+  const channels: ChannelDescriptor[] = [];
+  for (const route of Object.values(serviceRoutes)) {
+    if (seen.has(route.id)) continue;
+    seen.add(route.id);
+    const entry = entries.get(route.id);
+    if (entry === undefined) continue;
+    channels.push({
+      name: route.id.toString(),
+      scope: route.scope,
       domain: entry.domain,
       methods: describeMethods(entry.descriptor.ctor),
-    }))
-    .toSorted((a, b) => a.name.localeCompare(b.name));
+    });
+  }
+  return channels.toSorted((a, b) => a.name.localeCompare(b.name));
 }
