@@ -41,6 +41,20 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
     },
   },
   {
+    finding: 'a reminder left behind by undo remains tracked when compaction keeps it in the unanswered tail',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
     finding: 'undoing and resending a turn retried after a stream error keeps the prompt cache, since the retry sends the same request',
     sequence: {
       config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },

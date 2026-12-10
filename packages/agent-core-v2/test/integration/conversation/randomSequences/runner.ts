@@ -1156,7 +1156,14 @@ export class Conversation {
         if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
       if (request.lane === 'compaction' && !this.rejected(request.index)) {
-        this.keptReminders.clear();
+        const retained = new Set(this.loop().history().flatMap((message) =>
+          message.origin?.kind === 'injection'
+            ? message.content.flatMap((part) => part.type === 'text' ? remindersIn(part.text) : [])
+            : [],
+        ));
+        for (const reminder of this.keptReminders) {
+          if (!retained.has(reminder)) this.keptReminders.delete(reminder);
+        }
         this.reportedLeftovers.clear();
       }
     }
