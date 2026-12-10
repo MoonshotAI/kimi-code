@@ -21,7 +21,7 @@ import type {
   TermTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { panelComponents } from './panelComponents';
@@ -316,9 +316,17 @@ watch(
 );
 
 watch(
-  () => isTraceEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
+  () => isDebugModeEnabled() ? null : props.panel.panelTabs.value.find((tab) => tab.type === 'inspector')?.id,
   (id) => {
     if (id !== null && id !== undefined) props.panel.closeTab(id);
+  },
+  { immediate: true },
+);
+
+watch(
+  () => isDebugModeEnabled() && props.panel.panelTabs.value.some((tab) => tab.type === 'inspector'),
+  (inspectorOpen) => {
+    setTraceEnabled(inspectorOpen);
   },
   { immediate: true },
 );

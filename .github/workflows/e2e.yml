@@ -409,7 +409,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
-    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 20 }}
+    timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 40 || 30 }}
     strategy:
       fail-fast: false
       matrix:

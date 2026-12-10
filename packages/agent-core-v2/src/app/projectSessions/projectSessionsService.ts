@@ -23,32 +23,32 @@ export class ProjectSessionsService implements IProjectSessions {
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
   ) {}
 
-  async listRecent(workspaceId: string): Promise<readonly SessionSummary[]> {
-    const workspaceIds = await this.aliases.resolveAliasIds(workspaceId);
-    const page = await this.index.listRecent({ workspaceIds, limit: RECENT_SESSIONS_LIMIT });
+  async listRecent(projectId: string): Promise<readonly SessionSummary[]> {
+    const projectIds = await this.aliases.resolveAliasIds(projectId);
+    const page = await this.index.listRecent({ projectIds, limit: RECENT_SESSIONS_LIMIT });
     return page.items;
   }
 
-  async count(workspaceId: string): Promise<number> {
-    const workspaceIds = await this.aliases.resolveAliasIds(workspaceId);
-    return this.index.count({ workspaceIds, includeArchived: true });
+  async count(projectId: string): Promise<number> {
+    const projectIds = await this.aliases.resolveAliasIds(projectId);
+    return this.index.count({ projectIds, includeArchived: true });
   }
 
   async listForWorkdir(dir: string, query: WorkdirSessionQuery = {}): Promise<Page<SessionSummary>> {
     if (query.limit !== undefined && query.limit <= 0) return { items: [] };
-    const workspaceIds = await this.implicitWorkspaceIds(dir);
+    const projectIds = await this.implicitProjectIds(dir);
     const items: SessionSummary[] = [];
     let before = query.before;
     for (;;) {
       const page = await this.index.listRecent({
-        workspaceIds,
+        projectIds,
         includeArchived: query.includeArchived,
         before,
         limit: query.limit === undefined ? undefined : WORKDIR_SCAN_PAGE_SIZE,
         visibility: query.visibility,
       });
       for (const summary of page.items) {
-        if (!isWorkDirKey(summary.workspaceId) || !ranIn(summary, dir)) continue;
+        if (!isWorkDirKey(summary.projectId) || !ranIn(summary, dir)) continue;
         items.push(summary);
         if (items.length === query.limit) return { items, nextCursor: summary.id };
       }
@@ -59,10 +59,10 @@ export class ProjectSessionsService implements IProjectSessions {
 
   async listForProject(dir: string, query: WorkdirSessionQuery = {}): Promise<Page<SessionSummary>> {
     if (query.limit !== undefined && query.limit <= 0) return { items: [] };
-    const workspaceIds = await this.implicitWorkspaceIds(dir);
-    if (workspaceIds === undefined) return { items: [] };
+    const projectIds = await this.implicitProjectIds(dir);
+    if (projectIds === undefined) return { items: [] };
     return this.index.listRecent({
-      workspaceIds,
+      projectIds,
       includeArchived: query.includeArchived,
       limit: query.limit,
       before: query.before,
@@ -70,7 +70,7 @@ export class ProjectSessionsService implements IProjectSessions {
     });
   }
 
-  private async implicitWorkspaceIds(dir: string): Promise<readonly string[] | undefined> {
+  private async implicitProjectIds(dir: string): Promise<readonly string[] | undefined> {
     if (await this.isMissing(dir)) return undefined;
     const project = await this.projects.peekImplicit(dir);
     return this.aliases.resolveAliasIds(project.id);

@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -252,7 +252,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 }
 
 async function mountComposerWithNativeMenu(): Promise<{
-  dispatchModelAction: (action: QuickModelMenuAction) => void;
+  dispatchModelAction: (action: ModelSelectMenuAction) => void;
   closeMenu: (reason?: string) => void;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
@@ -262,7 +262,7 @@ async function mountComposerWithNativeMenu(): Promise<{
     import('../src/composer/Composer.vue'),
     import('../src/composer/nativeMenus'),
   ]);
-  let dispatchModelAction: (action: QuickModelMenuAction) => void = () => {};
+  let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),

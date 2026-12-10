@@ -4,7 +4,7 @@ import { toWireSession, type SessionFacts, type SessionWireFields } from '../src
 
 const fields: SessionWireFields = {
   id: 's1',
-  workspaceId: 'w1',
+  projectId: 'w1',
   createdAt: 1,
   updatedAt: 2,
   archived: false,

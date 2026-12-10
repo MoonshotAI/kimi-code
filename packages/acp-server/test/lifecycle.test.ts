@@ -700,7 +700,7 @@ describe('acp-server session lifecycle', () => {
 describe('filterSessionSummariesByCwd', () => {
   const summary = (id: string, cwd?: string): SessionSummary => ({
     id,
-    workspaceId: `ws-${id}`,
+    projectId: `ws-${id}`,
     cwd,
     createdAt: 1,
     updatedAt: 1,
