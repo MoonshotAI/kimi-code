@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Spinner, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Link, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { useMcpEntryEditor } from '@moonshot-ai/app-client/composables';
@@ -141,14 +141,14 @@ async function copyError(): Promise<void> {
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
         <p class="mcp-form__error-text">{{ visibleError }}</p>
-        <button
+        <Link
           v-if="submitError !== null"
-          type="button"
-          class="mcp-form__copy-error"
+          variant="muted"
+          underline
           @click="copyError"
         >
           {{ copiedError ? t('extensions.mcp.copied') : t('extensions.mcp.copyErrorDetails') }}
-        </button>
+        </Link>
       </div>
     </form>
 
@@ -243,20 +243,5 @@ async function copyError(): Promise<void> {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.mcp-form__copy-error {
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.mcp-form__copy-error:hover {
-  color: var(--color-text);
 }
 </style>

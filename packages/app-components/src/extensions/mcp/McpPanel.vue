@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Switch } from '@moonshot-ai/app-ui';
+import { Button, Link, Switch } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
 import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, usePlugins, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
@@ -239,15 +239,15 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
             />
           </template>
           <template v-if="hasActions(entry)" #actions>
-            <a
+            <Link
               v-if="statusFor(entry)?.openUrl"
               class="mcp-auth-link"
               :href="statusFor(entry)!.openUrl"
-              target="_blank"
-              rel="noopener noreferrer"
+              external
+              underline
             >
               {{ t('extensions.mcp.authorize') }}
-            </a>
+            </Link>
             <Button
               v-else-if="statusFor(entry)?.actionLabel"
               size="xs"
@@ -278,13 +278,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
 
 <style scoped>
 .mcp-auth-link {
-  color: var(--color-accent);
   font-size: var(--text-xs);
-  text-decoration: none;
   white-space: nowrap;
-}
-
-.mcp-auth-link:hover {
-  text-decoration: underline;
 }
 </style>
