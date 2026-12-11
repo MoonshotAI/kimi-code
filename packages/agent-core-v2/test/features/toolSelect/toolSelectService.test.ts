@@ -369,6 +369,8 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   async settled(): Promise<undefined> {}
 
+  trackSettlement(): void {}
+
   continueTurn(): void {}
 
   async retry(): Promise<never> {

@@ -513,7 +513,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     if (result.reason !== 'completed' || facts === undefined) return;
     if (this.loop.snapshot().hasPendingRequests) return;
     const responseText = lastAssistantText(this.loop.history());
-    this.stopHookQueue = this.stopHookQueue
+    const task = this.stopHookQueue
       .then(() => this.runStop(facts, stopHookContinuation, responseText))
       .catch((error: unknown) => {
         if (this.stopHookAbortController.signal.aborted) return;
@@ -523,6 +523,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
           message: toKimiErrorPayload(error).message,
         });
       });
+    this.stopHookQueue = task;
+    this.loop.trackSettlement(task);
   }
 
   private notifyStopFailure(error: unknown, signal: AbortSignal): void {
