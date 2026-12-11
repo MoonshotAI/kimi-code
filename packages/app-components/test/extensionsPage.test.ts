@@ -1009,7 +1009,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
   });
 
-  it('keeps custom install errors in the modal', async () => {
+  it('keeps custom install errors in the modal with expandable raw details', async () => {
     await mountPanel();
     await openAddPluginDialog();
     await settle();
@@ -1023,24 +1023,171 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(customDialog()).not.toBeNull();
-    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('bad zip');
+    expect(input.classList.contains('has-error')).toBe(true);
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toBe('Installation failed');
+    expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
+    expect(dialog.querySelector('.pp-error-details')).toBeNull();
+
+    const toggle = dialog.querySelector<HTMLButtonElement>('.pp-error-toggle')!;
+    expect(toggle.textContent).toContain('Error details');
+    toggle.click();
+    await nextTick();
+    expect(dialog.querySelector('.pp-error-details')?.textContent).toBe('bad zip');
+
+    toggle.click();
+    await nextTick();
+    expect(dialog.querySelector('.pp-error-details')).toBeNull();
   });
 
-  it('shows the missing manifest error in Chinese without changing other errors', async () => {
-    const source = 'https://github.com/example/custom-plugin';
+  it.each([
+    {
+      label: 'remote missing manifest',
+      source: 'https://github.com/example/custom-plugin',
+      raw: 'Cannot install plugin from https://github.com/example/custom-plugin: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
+      expected: '这个目录还不是可用的插件',
+    },
+    {
+      label: 'local missing manifest',
+      source: '/tmp/my-scripts',
+      raw: 'Cannot install plugin at /tmp/my-scripts: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json',
+      expected: '这个目录还不是可用的插件',
+    },
+    {
+      label: 'invalid manifest name',
+      source: '/tmp/my-scripts',
+      raw: 'Cannot install plugin at /tmp/my-scripts: "name" must match ^[a-z0-9-]+$ (got "Bad Name")',
+      expected: '这个目录还不是可用的插件',
+    },
+    {
+      label: 'corrupt zip archive',
+      source: 'https://example.test/broken.zip',
+      raw: 'Failed to open zip: End of central directory record signature not found',
+      expected: '这个目录还不是可用的插件',
+    },
+    {
+      label: 'github rate limit',
+      source: 'https://github.com/team/kit',
+      raw: 'Could not access `team/kit`: HTTP 429 Too Many Requests.',
+      expected: '下载失败，请检查网络',
+    },
+    {
+      label: 'download gateway error',
+      source: 'https://example.test/pkg.zip',
+      raw: 'Failed to download zip: HTTP 502 Bad Gateway',
+      expected: '下载失败，请检查网络',
+    },
+    {
+      label: 'daemon network failure',
+      source: 'https://example.test/pkg.zip',
+      raw: 'Network error calling POST /plugins',
+      expected: '下载失败，请检查网络',
+    },
+    {
+      label: 'connection timeout',
+      source: 'https://example.test/pkg.zip',
+      raw: 'Failed to download plugin package: fetch failed (connect ETIMEDOUT 110.242.68.4:443)',
+      expected: '下载失败，请检查网络',
+    },
+    {
+      label: 'disk full',
+      source: '/tmp/my-scripts',
+      raw: 'ENOSPC: no space left on device, write',
+      expected: '安装失败',
+    },
+    {
+      label: 'corrupt installed.json',
+      source: '/tmp/my-scripts',
+      raw: 'Plugin state failed to load: Failed to parse /Users/test/.kimi-code/plugins/installed.json: Unexpected token',
+      expected: '安装失败',
+    },
+  ])('shows $label with collapsed raw error details in Chinese', async ({ source, raw, expected }) => {
     await mountPanel('zh');
     await openAddPluginDialog('添加插件');
     await settle();
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
 
-    plugins.state.rowErrors.__custom__ = `Cannot install plugin from ${source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json`;
+    await setInput(input, source);
+    plugins.state.rowErrors.__custom__ = raw;
     await nextTick();
-    expect(document.body.querySelector('.pp-error')?.textContent).toBe(
-      `无法从 ${source} 安装插件：缺少插件声明文件。请在插件根目录添加 kimi.plugin.json，或添加 .kimi-plugin/plugin.json 后重试。`,
-    );
 
-    plugins.state.rowErrors.__custom__ = 'bad zip';
+    expect(input.classList.contains('has-error')).toBe(true);
+    expect(dialog.querySelector('.pp-error')?.textContent).toBe(expected);
+    expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
+    expect(dialog.querySelector('.pp-error-details')).toBeNull();
+
+    const toggle = dialog.querySelector<HTMLButtonElement>('.pp-error-toggle')!;
+    expect(toggle.textContent).toContain('错误信息');
+    toggle.click();
     await nextTick();
-    expect(document.body.querySelector('.pp-error')?.textContent).toBe('bad zip');
+    expect(dialog.querySelector('.pp-error-details')?.textContent).toBe(raw);
+  });
+
+  it.each([
+    {
+      label: 'ssh git address',
+      source: 'git@github.com:team/kit.git',
+      raw: 'Plugin root must be an absolute path (got "git@github.com:team/kit.git")',
+      expected: '无法识别这个地址，请填 GitHub 仓库地址、https zip 链接或本地目录的完整路径',
+    },
+    {
+      label: 'tilde home path',
+      source: '~/Downloads/my-scripts',
+      raw: 'Plugin root must be an absolute path (got "~/Downloads/my-scripts")',
+      expected: '无法识别这个地址，请填 GitHub 仓库地址、https zip 链接或本地目录的完整路径',
+    },
+    {
+      label: 'non-zip web page',
+      source: 'https://example.test/docs',
+      raw: 'Failed to open zip: End of central directory record signature not found',
+      expected: '无法识别这个地址，请填 GitHub 仓库地址、https zip 链接或本地目录的完整路径',
+    },
+    {
+      label: 'missing local path',
+      source: '/missing/plugin',
+      raw: 'Plugin root does not exist: /missing/plugin',
+      expected: '找不到这个插件，请检查地址或访问权限',
+    },
+    {
+      label: 'file instead of directory',
+      source: '/tmp/not-a-dir.zip',
+      raw: 'Plugin root is not a directory: /tmp/not-a-dir.zip',
+      expected: '找不到这个插件，请检查地址或访问权限',
+    },
+    {
+      label: 'inaccessible repository',
+      source: 'https://github.com/team/private',
+      raw: 'Repository `team/private` not found or not accessible.',
+      expected: '找不到这个插件，请检查地址或访问权限',
+    },
+    {
+      label: 'missing branch',
+      source: 'https://github.com/team/kit/tree/no-such-branch',
+      raw: 'Could not resolve team/kit@no-such-branch: HTTP 404 Not Found.',
+      expected: '找不到这个插件，请检查地址或访问权限',
+    },
+    {
+      label: 'managed policy block',
+      source: 'https://github.com/team/kit',
+      raw: 'Blocked by managed policy: plugin "kit" is not allowed',
+      expected: '你的组织不允许安装这个插件',
+    },
+  ])('shows $label as a short Chinese error without raw details', async ({ source, raw, expected }) => {
+    await mountPanel('zh');
+    await openAddPluginDialog('添加插件');
+    await settle();
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
+
+    await setInput(input, source);
+    plugins.state.rowErrors.__custom__ = raw;
+    await nextTick();
+
+    expect(input.classList.contains('has-error')).toBe(true);
+    expect(dialog.querySelector('.pp-error')?.textContent).toBe(expected);
+    expect(dialog.querySelector('.pp-custom-hint')).toBeNull();
+    expect(dialog.querySelector('.pp-error-toggle')).toBeNull();
+    expect(dialog.querySelector('.pp-error-details')).toBeNull();
   });
 
   it('keeps the missing manifest error unchanged in English', async () => {
