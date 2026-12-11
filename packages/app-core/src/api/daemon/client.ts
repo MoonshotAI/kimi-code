@@ -1719,14 +1719,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async downloadSessionFile(
     sessionId: string,
     path: string,
-    opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean },
+    opts?: { prefixBytes?: number; maxBytes?: number; allowExternalSymlinks?: boolean },
   ): Promise<Blob> {
     const encodedPath = path.split('/').map((part) => encodeURIComponent(part)).join('/');
     const query = opts?.allowExternalSymlinks === true ? '?allow_external_symlinks=true' : '';
     return this.http.getBlob(
       `/sessions/${encodeURIComponent(sessionId)}/fs/${encodedPath}:download${query}`,
       undefined,
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
+      opts?.prefixBytes !== undefined
+        ? { prefixBytes: opts.prefixBytes }
+        : opts?.maxBytes !== undefined
+          ? { maxBytes: opts.maxBytes }
+          : undefined,
     );
   }
 
@@ -2385,11 +2389,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { path, content, encoding: 'utf-8', mime, isBinary: false, size: blob.size };
   }
 
-  async downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob> {
+  async downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob> {
     return this.http.getBlob(
       '/fs:content',
       { path },
-      opts?.prefixBytes !== undefined ? { prefixBytes: opts.prefixBytes } : undefined,
+      opts?.prefixBytes !== undefined
+        ? { prefixBytes: opts.prefixBytes }
+        : opts?.maxBytes !== undefined
+          ? { maxBytes: opts.maxBytes }
+          : undefined,
     );
   }
 
