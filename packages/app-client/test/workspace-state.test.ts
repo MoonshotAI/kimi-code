@@ -37,6 +37,7 @@ import { useApprovalActions } from '../src/composables/useApprovalActions';
 import { useConfirmDialog } from '../src/composables/useConfirmDialog';
 import { useWorkspaceFiles } from '../src/composables/useWorkspaceFiles';
 import { useWorkspaceActions } from '../src/composables/useWorkspaceActions';
+import { createWorkspaceNavigationStub } from '../src/testing/workspaceNavigation';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
 const apiMock = {
@@ -87,7 +88,11 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({ t, refreshWorkspaceSkills: vi.fn() });
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({
+  t,
+  refreshWorkspaceSkills: vi.fn(),
+  navigation: createWorkspaceNavigationStub(),
+});
 
 const EXPORT_TRACE_INFO_KEYS = [
   'sessionId',

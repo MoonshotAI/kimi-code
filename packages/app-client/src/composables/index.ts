@@ -55,6 +55,8 @@ export * from './useWorkspaceTrustActions';
 export * from './useWorkspaceLoader';
 export * from './useDeviceFs';
 export * from './useWorkspaceActions';
+export * from './useWorkspaceNavigation';
+export * from './useWorkspaceLifecycle';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';

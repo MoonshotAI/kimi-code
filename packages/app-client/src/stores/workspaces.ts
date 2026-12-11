@@ -1,5 +1,3 @@
-
-import { getClientApi } from '../client/api';
 import { computed, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import { v4 as uuidv4 } from 'uuid';
@@ -21,7 +19,6 @@ import {
   loadWorkspaceOrder,
   loadWorkspaceRecencyFloor,
   loadWorkspaceSort,
-  logWarn,
   mergeWorkspaces,
   migrateWorkspaceLocalOverrides,
   nativePath,
@@ -46,7 +43,6 @@ import {
   type PanelRoots,
   type WorkspaceSortMode,
 } from '@moonshot-ai/app-core/lib';
-import { track } from '../contracts';
 import { sessionsStore } from './sessions';
 import { hostsStore } from './hosts';
 import { clientPinia } from './pinia';
@@ -77,18 +73,6 @@ export type WorkspaceLifecycleEvent =
   | { type: 'workspaceCreated'; workspace: AppWorkspace }
   | { type: 'workspaceUpdated'; workspace: AppWorkspace }
   | { type: 'workspaceDeleted'; workspaceId: string; root: string };
-
-export interface WorkspacesHooks {
-  selectSession: (sessionId: string, opts?: { skipTrack?: boolean }) => Promise<void>;
-  openDraft: (entry?: 'newChat' | 'workspace') => void;
-  leaveToDraft: () => void;
-}
-
-let workspacesHooks: WorkspacesHooks | null = null;
-
-export function setWorkspacesHooks(next: WorkspacesHooks | null): void {
-  workspacesHooks = next;
-}
 
 export interface SessionGroupsMapping {
   loaded: AppSession[];
@@ -347,63 +331,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     if (nextCounts !== undefined) sessionsInitialCountByWorkspace.value = nextCounts;
   }
 
-  function inspectHostSelection(
-    hostSet: ReadonlySet<string>,
-    affectedWorkspaceIds: ReadonlySet<string>,
-  ): { sessionAffected: boolean; workspaceAffected: boolean } {
-    const activeSid = sessionsStore().activeSessionId;
-    const activeSession = activeSid ? sessionsStore().sessions.find((s) => s.id === activeSid) : undefined;
-    const sessionWsId =
-      activeSession?.workspaceId ??
-      (activeSession?.cwd !== undefined ? workspaceIdForSession(activeSession) : undefined);
-    const sessionHostId =
-      activeSession?.hostId ??
-      (sessionWsId ? mergedWorkspaces.value.find((w) => w.id === sessionWsId)?.hostId : undefined);
-    const storedId = storedActiveWorkspaceId.value;
-    const storedHostId = storedId ? workspaceById.value.get(storedId)?.hostId : undefined;
-    return {
-      sessionAffected:
-        (sessionHostId !== undefined && hostSet.has(sessionHostId)) ||
-        (sessionWsId !== undefined && affectedWorkspaceIds.has(sessionWsId)),
-      workspaceAffected:
-        (storedHostId !== undefined && hostSet.has(storedHostId)) ||
-        (storedId !== null && affectedWorkspaceIds.has(storedId)),
-    };
-  }
-
-  function applyHostSelectionExit(
-    selection: { sessionAffected: boolean; workspaceAffected: boolean },
-    excludedWorkspaceIds?: ReadonlySet<string>,
-  ): void {
-    if (selection.workspaceAffected) migrateActiveWorkspaceAfterRemoval(excludedWorkspaceIds);
-    if (selection.sessionAffected || selection.workspaceAffected) workspacesHooks?.leaveToDraft();
-  }
-
-  function handleUnavailableHosts(hostIds: readonly string[]): void {
-    if (hostIds.length === 0) return;
-    const hostSet = new Set(hostIds);
-    const affected = mergedWorkspaces.value
-      .filter((w) => w.hostId !== undefined && hostSet.has(w.hostId))
-      .map((w) => w.id);
-    const affectedSet = new Set(affected);
-    const selection = inspectHostSelection(hostSet, affectedSet);
-    clearWorkspaceTrustState(affected);
-    applyHostSelectionExit(selection, affectedSet);
-  }
-
-  function removeHostWorkspaces(hostIds: readonly string[]): string[] {
-    if (hostIds.length === 0) return [];
-    const hostSet = new Set(hostIds);
-    const affected = mergedWorkspaces.value
-      .filter((w) => w.hostId !== undefined && hostSet.has(w.hostId))
-      .map((w) => w.id);
-    const affectedSet = new Set(affected);
-    const selection = inspectHostSelection(hostSet, affectedSet);
-    workspaces.value = workspaces.value.filter((w) => w.hostId === undefined || !hostSet.has(w.hostId));
-    clearWorkspaceTrustState(affected, true);
-    clearWorkspacePaginationState(affected);
-    applyHostSelectionExit(selection, affectedSet);
-    return affected;
+  function removeHostWorkspaceEntries(hostIds: ReadonlySet<string>, workspaceIds: readonly string[]): void {
+    workspaces.value = workspaces.value.filter((w) => w.hostId === undefined || !hostIds.has(w.hostId));
+    clearWorkspaceTrustState(workspaceIds, true);
+    clearWorkspacePaginationState(workspaceIds);
   }
 
   watch(
@@ -536,6 +467,10 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return removalClock;
   }
 
+  function holdRemoval(id: string): void {
+    removalSettledAt.set(id, Number.POSITIVE_INFINITY);
+  }
+
   function settleRemoval(id: string): void {
     removalClock += 1;
     removalSettledAt.set(id, removalClock);
@@ -635,51 +570,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     sessionsCursorByWorkspace.value[workspaceId] = cursor;
   }
 
-  function openWorkspace(id: string): void {
-    selectWorkspace(id);
-    const mostRecent = sessionsStore().sessions.find((s) => workspaceIdForSession(s) === id);
-    if (mostRecent === undefined) workspacesHooks?.openDraft();
-    else void workspacesHooks?.selectSession(mostRecent.id, { skipTrack: true });
-  }
-
-  function applyWorkspaceEvent(event: WorkspaceLifecycleEvent): void {
-    if (event.type === 'workspaceCreated' || event.type === 'workspaceUpdated') {
-      upsertWorkspacePreserveOrder(event.workspace);
-      return;
-    }
-    const root =
-      workspaces.value.find((w) => w.id === event.workspaceId)?.root ?? event.root;
-    hideWorkspace(event.workspaceId);
-    settleRemoval(event.workspaceId);
-    removeWorkspaceEntries(event.workspaceId);
-    const removingActiveWorkspace =
-      storedActiveWorkspaceId.value === event.workspaceId || storedActiveWorkspaceId.value === root;
-    if (removingActiveWorkspace) {
-      migrateActiveWorkspaceAfterRemoval();
-      workspacesHooks?.leaveToDraft();
-    }
-  }
-
-  function openWorkspaceDraft(
-    workspaceId: string,
-    opts?: { entry?: 'newChat' | 'workspace' },
-  ): boolean {
-    if (hostsStore().blocked(mergedWorkspaces.value.find((workspace) => workspace.id === workspaceId)?.hostId)) return false;
-    selectWorkspace(workspaceId);
-    workspacesHooks?.openDraft(opts?.entry);
-    return true;
-  }
-
-  function openNewSessionDraft(): boolean {
-    const wsId = activeWorkspaceId.value;
-    if (wsId && openWorkspaceDraft(wsId, { entry: 'newChat' })) return true;
-    const fallback = workspacesView.value.find((workspace) => !hostsStore().blocked(workspace.hostId));
-    if (fallback) return openWorkspaceDraft(fallback.id, { entry: 'newChat' });
-    if (wsId) return false;
-    workspacesHooks?.openDraft();
-    return true;
-  }
-
   function defaultCreateHostId(): string | undefined {
     const currentHostId = visibleWorkspace.value?.hostId;
     const usable = hostsStore().hosts.filter((host) => !hostsStore().blocked(host.id));
@@ -706,18 +596,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return tr(workspace?.kind === 'managed' ? 'workspace.removeWorkspaceConfirmProject' : 'workspace.removeWorkspaceConfirmDir', { name });
   }
 
-  function openMostRecentWorkspaceByRoot(root: string, newChat = false): AppWorkspace | undefined {
-    const rootKey = workspaceRootKey(root);
-    const candidates = mergedWorkspaces.value.filter(
-      (workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === rootKey,
-    );
-    const existing = sortWorkspacesByRecent(candidates, workspaceRecencyKeys.value)[0];
-    if (existing === undefined) return undefined;
-    if (newChat) openWorkspaceDraft(existing.id, { entry: 'newChat' });
-    else openWorkspace(existing.id);
-    return existing;
-  }
-
   function takeAddWorkspaceCancelled(): boolean {
     const cancelled = addWorkspaceCancelled;
     addWorkspaceCancelled = false;
@@ -735,43 +613,6 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
 
   function resetCreateWorkspaceAttempt(): void {
     createAttempt = undefined;
-  }
-
-  async function deleteWorkspace(id: string): Promise<void> {
-    const workspace =
-      workspaces.value.find((w) => w.id === id) ??
-      mergedWorkspaces.value.find((w) => w.id === id);
-    const root = workspace?.root ?? id;
-    const kind = workspace?.kind === 'managed' ? 'wm' : 'wd';
-    const activeSession = sessionsStore().activeSessionId
-      ? sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId)
-      : undefined;
-    const removingActiveWorkspace =
-      storedActiveWorkspaceId.value === id || storedActiveWorkspaceId.value === root;
-    const activeSessionInRemovedWorkspace = Boolean(
-      activeSession && sessionBelongsToWorkspace(activeSession, id),
-    );
-    hideWorkspace(id);
-    removalSettledAt.set(id, Number.POSITIVE_INFINITY);
-    let removed = false;
-    try {
-      await getClientApi().deleteWorkspace(id);
-      removed = true;
-      settleRemoval(id);
-    } catch (err) {
-      logWarn('[kimi-code] deleteWorkspace registry cleanup failed for', id, err);
-    }
-    removeWorkspaceEntries(id);
-    if (removed) {
-      track('workspace_removed', {
-        workspace_count: workspacesView.value.length,
-        kind,
-      });
-    }
-    if (removingActiveWorkspace || activeSessionInRemovedWorkspace) {
-      migrateActiveWorkspaceAfterRemoval();
-      workspacesHooks?.leaveToDraft();
-    }
   }
 
   return {
@@ -816,11 +657,13 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     nameOverridesById,
     forgetWorkspaceNameOverride,
     removalCheckpoint,
+    holdRemoval,
+    settleRemoval,
     upsertWorkspacePreserveOrder,
     hideWorkspace,
     removeWorkspaceEntries,
-    handleUnavailableHosts,
-    removeHostWorkspaces,
+    clearWorkspaceTrustState,
+    removeHostWorkspaceEntries,
     migrateActiveWorkspaceAfterRemoval,
     applyWorkspaceRename,
     overrideWorkspaceName,
@@ -830,18 +673,12 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     setSessionHasMore,
     setSessionLoadingMore,
     setSessionCursor,
-    openWorkspace,
-    applyWorkspaceEvent,
-    openWorkspaceDraft,
-    openNewSessionDraft,
     defaultCreateHostId,
     removeWorkspaceMessage,
-    openMostRecentWorkspaceByRoot,
     takeAddWorkspaceCancelled,
     setAddWorkspaceCancelled,
     createAttemptKey,
     resetCreateWorkspaceAttempt,
-    deleteWorkspace,
     trustByWorkspaceId,
     trustErrorByWorkspaceId,
     trustLoadingByWorkspaceId,
