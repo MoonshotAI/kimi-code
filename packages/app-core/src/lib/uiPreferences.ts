@@ -31,6 +31,8 @@ const IMPORTED_PREFIX = 'kimi-web.ui-preferences-imported:';
 const OUTBOX_PREFIX = 'kimi-web.ui-preferences-outbox:';
 const MAX_DIFF_OPS = 50;
 
+export const UI_PREFERENCES_IMPORT_VERSION = 2;
+
 function readJson(key: string): unknown {
   const raw = safeGetString(key);
   if (raw === null) return undefined;
@@ -110,6 +112,7 @@ export function uiPreferenceWriteOps(key: string, previous: unknown, next: unkno
 
 export class UiPreferencesState {
   private currentMode: UiPreferencesMode = 'local';
+  private localOnly = false;
   private serverKey: string | undefined;
   private values: Record<string, unknown> = {};
   private revision: number | undefined;
@@ -134,6 +137,7 @@ export class UiPreferencesState {
 
   bind(serverKey: string): void {
     this.serverKey = serverKey;
+    this.localOnly = false;
     this.revision = undefined;
     this.inflight.clear();
     this.skippedWhilePending.clear();
@@ -144,12 +148,16 @@ export class UiPreferencesState {
     this.replace(cached ?? {}, true);
   }
 
-  get imported(): boolean {
-    return this.serverKey !== undefined && safeGetString(IMPORTED_PREFIX + this.serverKey) === '1';
+  get importedVersion(): number {
+    if (this.serverKey === undefined) return 0;
+    const raw = safeGetString(IMPORTED_PREFIX + this.serverKey);
+    if (raw === null) return 0;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
   }
 
   markImported(): void {
-    if (this.serverKey !== undefined) safeSetString(IMPORTED_PREFIX + this.serverKey, '1');
+    if (this.serverKey !== undefined) safeSetString(IMPORTED_PREFIX + this.serverKey, String(UI_PREFERENCES_IMPORT_VERSION));
   }
 
   value(key: string): unknown {
@@ -157,7 +165,7 @@ export class UiPreferencesState {
   }
 
   write(key: string, next: unknown): boolean {
-    if (this.currentMode !== 'server') return false;
+    if (!this.bound || this.localOnly) return false;
     const ops = uiPreferenceWriteOps(key, this.values[key], next);
     if (ops.length === 0) return true;
     if (ops.some((op) => op.op === 'set' || op.op === 'unset')) {
@@ -241,6 +249,7 @@ export class UiPreferencesState {
     if (this.serverKey !== undefined) safeRemove(CACHE_PREFIX + this.serverKey);
     const keys = [...new Set([...Object.keys(this.values), ...Object.keys(UI_PREFERENCE_DEFINITIONS)])];
     this.currentMode = 'local';
+    this.localOnly = true;
     this.revision = undefined;
     this.queued = [];
     this.unconfirmed = [];

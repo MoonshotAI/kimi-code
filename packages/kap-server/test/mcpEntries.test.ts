@@ -1,0 +1,236 @@
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import {
+  listMcpEntriesResponseSchema,
+  mcpEntrySchema,
+  parseMcpEntriesResponseSchema,
+  readMcpEntryResponseSchema,
+  saveMcpEntriesResponseSchema,
+  testMcpEntryResponseSchema,
+} from '../src/protocol/rest-mcp-entries';
+import { type RunningServer, startServer } from '../src/start';
+import { authHeaders } from './helpers/auth';
+import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
+
+interface Envelope<T> {
+  code: number;
+  msg: string;
+  data: T;
+  details?: unknown;
+}
+
+describe('server-v2 /api/v1/mcp/entries', () => {
+  let server: RunningServer;
+  let home: string;
+  let base: string;
+
+  beforeAll(async () => {
+    home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-mcp-entries-'));
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home,
+      logLevel: 'silent',
+    });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+
+  afterAll(async () => {
+    await server.close();
+    await removeDirectory(home);
+  });
+
+  async function getJson<T>(path: string): Promise<Envelope<T>> {
+    const res = await fetch(`${base}${path}`, { headers: authHeaders(server) } as never);
+    return (await res.json()) as Envelope<T>;
+  }
+
+  async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<Envelope<T>> {
+    const res = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify(body),
+      signal,
+    } as never);
+    return (await res.json()) as Envelope<T>;
+  }
+
+  async function makeProject(options: { trusted?: boolean } = {}): Promise<{ id: string; root: string }> {
+    const root = join(home, `project-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(join(root, '.git'), { recursive: true });
+    const created = await postJson<{ id: string }>('/api/v1/workspaces', { root });
+    expect(created.code).toBe(0);
+    if (options.trusted !== false) await trust(created.data.id);
+    return { id: created.data.id, root };
+  }
+
+  async function trust(projectId: string): Promise<void> {
+    expect((await postJson<unknown>(`/api/v1/workspaces/${projectId}/trust`, {})).code).toBe(0);
+  }
+
+  async function writeProjectFile(root: string, text: string): Promise<string> {
+    const path = join(root, '.mcp.json');
+    await writeFile(path, text);
+    return path;
+  }
+
+  it('lists entries with source and scope, filters them, and rejects unknown projects', async () => {
+    const project = await makeProject();
+    await writeProjectFile(project.root, JSON.stringify({ mcpServers: { shared: { command: 'project-cmd' } } }));
+    const created = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'shared-global', entry: { transport: 'sse', url: 'https://example.com/sse?api_key=secret-value' } }],
+    });
+    expect(created.code).toBe(0);
+
+    const listed = await getJson<unknown>(`/api/v1/mcp/entries?project_id=${project.id}`);
+    expect(listed.code).toBe(0);
+    const servers = listMcpEntriesResponseSchema.parse(listed.data).servers;
+    expect(servers.find((entry) => entry.name === 'shared-global')).toMatchObject({
+      source: 'custom',
+      scope: 'global',
+      transport: 'sse',
+      summary: 'https://example.com/sse?api_key=***',
+      editable: true,
+    });
+    expect(servers.find((entry) => entry.name === 'shared')).toMatchObject({
+      source: 'custom',
+      scope: 'project',
+      project_id: project.id,
+      config_path: join(project.root, '.mcp.json'),
+      summary: 'project-cmd',
+    });
+
+    const globalOnly = await getJson<unknown>('/api/v1/mcp/entries?source=custom&scope=global');
+    expect(listMcpEntriesResponseSchema.parse(globalOnly.data).servers.every((entry) => entry.scope === 'global')).toBe(true);
+    const projectOnly = await getJson<unknown>(`/api/v1/mcp/entries?source=custom&scope=project&project_id=${project.id}`);
+    expect(listMcpEntriesResponseSchema.parse(projectOnly.data).servers.map((entry) => entry.name)).toEqual(['shared']);
+
+    expect((await getJson<null>('/api/v1/mcp/entries?project_id=wd_does-not-exist_000000000000')).code).toBe(40410);
+  });
+
+  it('reports a broken project file as a validation failure', async () => {
+    const project = await makeProject();
+    await writeProjectFile(project.root, '{ broken');
+
+    const listed = await getJson<null>(`/api/v1/mcp/entries?project_id=${project.id}`);
+    expect(listed.code).toBe(40001);
+    expect(listed.msg).toContain('.mcp.json');
+
+    const saved = await postJson<null>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'blocked-by-broken-project', entry: { command: 'x' } }],
+    });
+    expect(saved.code).toBe(40001);
+    await writeProjectFile(project.root, '{}');
+  });
+
+  it('parses pasted JSON into servers and coded errors', async () => {
+    const parsed = await postJson<unknown>('/api/v1/mcp/entries:parse', {
+      text: '{ "mcpServers": { "ok": { "command": "npx" }, "legacy": { "type": "sse", "url": "https://example.com/sse" } } }',
+    });
+    expect(parsed.code).toBe(0);
+    expect(parseMcpEntriesResponseSchema.parse(parsed.data)).toEqual({
+      servers: [{ name: 'ok', transport: 'stdio', entry: { command: 'npx' } }],
+      errors: [expect.objectContaining({ server: 'legacy', code: 'unsupported-type', field: 'type' })],
+    });
+  });
+
+  it('refuses a create that collides with a project server and lists the conflict', async () => {
+    const project = await makeProject();
+    const path = await writeProjectFile(project.root, JSON.stringify({ mcpServers: { 'pg-conflict': { command: 'pg' } } }));
+
+    const saved = await postJson<null>('/api/v1/mcp/entries:save', {
+      target: { scope: 'global' },
+      mode: 'create',
+      servers: [{ name: 'pg-conflict', entry: { command: 'pg2' } }],
+    });
+
+    expect(saved.code).toBe(40944);
+    expect(saved.details).toEqual({
+      conflicts: [{ name: 'pg-conflict', source: 'custom', scope: 'project', config_path: path, project_id: project.id }],
+    });
+  });
+
+  it('reads, updates and toggles a project entry in place', async () => {
+    const project = await makeProject();
+    const original = '{\n  "mcpServers": {\n    "pg": {\n      "type": "stdio",\n      "command": "pg"\n    }\n  }\n}\n';
+    const path = await writeProjectFile(project.root, original);
+    const target = { scope: 'project', project_id: project.id };
+
+    const read = await postJson<unknown>('/api/v1/mcp/entries:read', { target, name: 'pg' });
+    expect(readMcpEntryResponseSchema.parse(read.data)).toEqual({
+      name: 'pg',
+      scope: 'project',
+      config_path: path,
+      entry: { type: 'stdio', command: 'pg' },
+    });
+
+    const updated = await postJson<unknown>('/api/v1/mcp/entries:save', {
+      target,
+      mode: 'update',
+      servers: [{ name: 'pg', entry: { type: 'stdio', command: 'pg', args: ['--readonly'] } }],
+    });
+    expect(updated.code).toBe(0);
+    expect(saveMcpEntriesResponseSchema.parse(updated.data).servers).toEqual([
+      expect.objectContaining({ name: 'pg', source: 'custom', scope: 'project', summary: 'pg --readonly' }),
+    ]);
+
+    const disabled = await postJson<unknown>('/api/v1/mcp/entries:set-enabled', { target, name: 'pg', enabled: false });
+    expect(mcpEntrySchema.parse(disabled.data).enabled).toBe(false);
+    expect(await readFile(path, 'utf8')).toBe(
+      '{\n  "mcpServers": {\n    "pg": {\n      "type": "stdio",\n      "command": "pg",\n      "args": [\n        "--readonly"\n      ],\n      "enabled": false\n    }\n  }\n}\n',
+    );
+
+    expect((await postJson<null>('/api/v1/mcp/entries:set-enabled', { target, name: 'missing', enabled: false })).code).toBe(40408);
+  });
+
+  it('refuses to edit an untrusted project', async () => {
+    const project = await makeProject({ trusted: false });
+    await writeProjectFile(project.root, JSON.stringify({ mcpServers: { pg: { command: 'pg' } } }));
+
+    const result = await postJson<null>('/api/v1/mcp/entries:set-enabled', {
+      target: { scope: 'project', project_id: project.id },
+      name: 'pg',
+      enabled: false,
+    });
+    expect(result.code).toBe(40946);
+  });
+
+  it('reports a failing probe and stops a probe when the client disconnects', async () => {
+    const failed = await postJson<unknown>('/api/v1/mcp/entries:test', {
+      name: 'exits',
+      entry: { command: process.execPath, args: ['-e', 'process.exit(1)'] },
+    });
+    expect(failed.code).toBe(0);
+    expect(testMcpEntryResponseSchema.parse(failed.data).status).toBe('failed');
+
+    const marker = join(home, `probe-${Date.now()}.pid`);
+    const controller = new AbortController();
+    const pending = postJson<unknown>(
+      '/api/v1/mcp/entries:test',
+      {
+        name: 'hanging',
+        entry: {
+          command: process.execPath,
+          args: ['-e', `require('node:fs').writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`],
+          startupTimeoutMs: 600_000,
+        },
+      },
+      controller.signal,
+    ).catch((error: unknown) => error);
+    const pid = await vi.waitFor(async () => Number(await readFile(marker, 'utf8')), { timeout: 10_000 });
+    controller.abort();
+    await pending;
+
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
+  }, 30_000);
+});
