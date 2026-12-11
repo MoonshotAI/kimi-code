@@ -36,7 +36,7 @@ function retry(): void {
     </IconButton>
     <Icon class="error-boundary-icon" name="alert-triangle" size="lg" />
     <p class="error-boundary-title">{{ t('common.errorBoundaryTitle') }}</p>
-    <Button size="sm" @click="retry">{{ t('common.errorBoundaryRetry') }}</Button>
+    <Button @click="retry">{{ t('common.errorBoundaryRetry') }}</Button>
   </div>
 </template>
 

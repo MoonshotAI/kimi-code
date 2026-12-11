@@ -46,7 +46,7 @@ function save(retryScreenshot = false): void {
       </label>
     </form>
     <template #foot>
-      <Button v-if="!state.readOnly && state.canRetry && state.screenshotState === 'failed'" variant="ghost" @click="save(true)">{{ t('browserReference.retryScreenshot') }}</Button>
+      <Button v-if="!state.readOnly && state.canRetry && state.screenshotState === 'failed'" variant="secondary" @click="save(true)">{{ t('browserReference.retryScreenshot') }}</Button>
       <Button variant="secondary" @click="close">{{ t(state.readOnly ? 'common.close' : 'common.cancel') }}</Button>
       <Button v-if="!state.readOnly" :disabled="comment.length > 10_000" @click="save()">{{ t('browserReference.save') }}</Button>
     </template>

@@ -181,7 +181,6 @@ async function onSwitchToProduction(): Promise<void> {
         <Button
           v-if="runtimeEnv.appliedEnabled.value"
           variant="secondary"
-          size="sm"
           type="button"
           :loading="savingAction === 'prod' && runtimeEnv.busy.value"
           :disabled="runtimeEnv.busy.value"
@@ -192,7 +191,6 @@ async function onSwitchToProduction(): Promise<void> {
         <Button
           class="re-submit"
           variant="primary"
-          size="sm"
           type="button"
           :loading="savingAction === 'enable' && runtimeEnv.busy.value"
           :disabled="submitDisabled"

@@ -242,7 +242,7 @@ describe('browser sources', () => {
     const pill = root.querySelector<HTMLButtonElement>('.bsrc-pill')!;
     expect(pill.textContent?.trim()).toBe('来源 · 读了 2 个页面 · 经过 1 个页面');
     expect(pill.getAttribute('aria-expanded')).toBe('false');
-    expect([...pill.classList]).toEqual(expect.arrayContaining(['ui-button', 'ui-button--secondary', 'ui-button--sm']));
+    expect([...pill.classList]).toEqual(expect.arrayContaining(['ui-button', 'ui-button--secondary', 'ui-button--md']));
     expect(root.querySelectorAll('.bsrc-sites .bsrc-fav')).toHaveLength(1);
     expect(root.querySelector('.bsrc-sites img')?.getAttribute('src')).toBe('data:image/png;base64,AA');
     expect(root.querySelector('.bsrc-fallback')).toBeNull();
