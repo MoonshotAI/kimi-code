@@ -9,8 +9,8 @@ const emit = defineEmits<{
   details: [row: PluginViewModel];
 }>();
 
-const { t } = useI18n();
-const { installedRows, installedGroups } = usePlugins();
+const { t, locale } = useI18n();
+const { installedRows, installedGroups } = usePlugins({ locale });
 
 const sections = computed(() => [
   { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom },

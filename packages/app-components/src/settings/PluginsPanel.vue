@@ -53,6 +53,7 @@ const panelRef = ref<HTMLElement | null>(null);
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView,
   containerRef: panelRef,
+  locale,
   onBeforeOpen: () => {
     customOpen.value = false;
   },

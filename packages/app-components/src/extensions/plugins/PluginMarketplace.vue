@@ -12,8 +12,8 @@ const emit = defineEmits<{
   installed: [row: PluginViewModel];
 }>();
 
-const { t } = useI18n();
-const { officialRows, curatedRows } = usePlugins();
+const { t, locale } = useI18n();
+const { officialRows, curatedRows } = usePlugins({ locale });
 
 function matchesSearch(row: PluginViewModel): boolean {
   const query = props.search.trim().toLocaleLowerCase();
