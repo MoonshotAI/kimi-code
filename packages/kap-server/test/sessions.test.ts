@@ -169,7 +169,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     baselineServer = server;
     base = `http://127.0.0.1:${server.port}`;
@@ -213,7 +212,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -269,7 +267,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -2514,7 +2511,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -2606,7 +2602,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3610,7 +3605,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3647,7 +3641,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3675,7 +3668,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const resumedAgain = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
@@ -4336,7 +4328,6 @@ describe('server-v2 /api/v1/sessions status context window', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4475,7 +4466,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4520,11 +4510,8 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   }
 
   it('prepares the read model at boot and serves immediate reads', async () => {
-    const status = await getJson<{ state: string; generation?: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.code).toBe(0);
-    expect(status.body.data.state).toBe('ready');
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('ready');
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4559,7 +4546,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const relisted = await getJson<PageWire>('/api/v1/sessions?archived=all');
@@ -4569,20 +4555,19 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
     const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
     try {
-      const status = async () =>
-        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
-      const generation = async (): Promise<number> => (await status()).generation ?? 0;
-      const before = await generation();
+      const status = () => (server as RunningServer).core.accessor.get(ISessionIndex).status();
+      const generation = (): number => status().generation ?? 0;
+      const before = generation();
       const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
       expect(created.body.code).toBe(0);
       const { id, workspace_id: workspaceId } = created.body.data;
       await vi.waitFor(
-        async () => {
-          expect(await generation()).toBeGreaterThan(before);
+        () => {
+          expect(generation()).toBeGreaterThan(before);
         },
         { timeout: 10_000 },
       );
-      expect((await status()).state).toBe('ready');
+      expect(status().state).toBe('ready');
 
       await vi.waitFor(
         async () => {
@@ -4612,15 +4597,12 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
-    const status = await getJson<{ state: string; reason?: string; degradedCount: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.data.state).toBe('degraded');
-    expect(status.body.data.degradedCount).toBeGreaterThan(0);
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('degraded');
+    expect(status.degradedCount).toBeGreaterThan(0);
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4676,7 +4658,6 @@ describe('server-v2 /api/v1/sessions:btw', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });

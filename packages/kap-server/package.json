@@ -9,10 +9,6 @@
       "types": "./src/index.ts",
       "default": "./src/index.ts"
     },
-    "./contract": {
-      "types": "./src/contract.ts",
-      "default": "./src/contract.ts"
-    },
     "./protocol/*": {
       "types": "./src/protocol/*.ts",
       "default": "./src/protocol/*.ts"

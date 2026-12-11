@@ -135,11 +135,6 @@ export function buildWebCommand(
       `Server log level: ${VALID_LOG_LEVELS.join('|')}. Omit to keep logs off.`,
     )
     .option(
-      '--debug-endpoints',
-      'Mount /api/v1/debug/* routes for test introspection. OFF by default; production callers leave this unset.',
-      false,
-    )
-    .option(
       '--web-title <title>',
       'Set a custom browser tab title for this web UI instance (default: "<workspace dir> | Kimi Code").',
     );
@@ -232,9 +227,6 @@ export async function handleWebCommand(
   }
   if (jsonMode && parsed.socketPath !== undefined) {
     throw new Error('--json cannot be combined with --socket.');
-  }
-  if (jsonMode && parsed.debugEndpoints) {
-    throw new Error('--json cannot be combined with --debug-endpoints.');
   }
   if (jsonMode && parsed.allowRemoteShutdown) {
     throw new Error('--json cannot be combined with --allow-remote-shutdown.');
@@ -421,7 +413,6 @@ async function runServerInProcess(
     },
     logLevel: options.logLevel,
     logger,
-    debugEndpoints: options.debugEndpoints,
     insecureNoTls: options.insecureNoTls,
     allowRemoteShutdown: options.allowRemoteShutdown,
     allowedHosts: options.allowedHosts,
