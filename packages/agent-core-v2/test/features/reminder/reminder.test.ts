@@ -316,6 +316,41 @@ describe('AgentReminderService', () => {
     ]);
   });
 
+  it('re-injects only the variant dropped by compaction while keeping the surviving variant single-copy', async () => {
+    const seenKept: Array<number | null> = [];
+    const seenDropped: Array<number | null> = [];
+    reminder.register('kept_variant', ({ lastInjectedAt }) => {
+      seenKept.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'kept reminder' : undefined;
+    });
+    reminder.register('dropped_variant', ({ lastInjectedAt }) => {
+      seenDropped.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'dropped reminder' : undefined;
+    });
+
+    const hasVariant = (message: ContextMessage, variant: string): boolean =>
+      message.origin?.kind === 'injection' && message.origin.variant === variant;
+
+    await runInjectionStep();
+    const keptMessage = context.history().find((message) => hasVariant(message, 'kept_variant'));
+    expect(keptMessage).toBeDefined();
+    spliceContext(0, context.history().length, [
+      compactionSummary('Compacted summary.'),
+      keptMessage!,
+    ]);
+    await runInjectionStep();
+
+    expect(seenKept).toEqual([null, 1]);
+    expect(seenDropped).toEqual([null, null]);
+    expect(context.history().map((message) => message.origin)).toEqual([
+      { kind: 'compaction_summary' },
+      { kind: 'injection', variant: 'kept_variant' },
+      { kind: 'injection', variant: 'dropped_variant' },
+    ]);
+    expect(context.history().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
+    expect(context.history().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
+  });
+
   it('does not re-arm the new-turn flag for non-compaction splices', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
