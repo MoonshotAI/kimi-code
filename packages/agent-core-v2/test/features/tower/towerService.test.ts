@@ -3606,7 +3606,8 @@ describe('AgentTowerService', () => {
             info: deathTask('w-stopped', 'killed', userCancellationReason().message),
           }));
           await vi.waitFor(() => expect(recorded).toContain('agent-w-stopped'));
-          await flushWake();
+          for (let round = 0; round < 10; round++) await Promise.resolve();
+          expect(loop.queue.hasPendingRequests()).toBe(false);
           expect(drainWakeMessages()).toHaveLength(0);
 
           publishAsMain(ix, new TaskTerminatedNotice({
