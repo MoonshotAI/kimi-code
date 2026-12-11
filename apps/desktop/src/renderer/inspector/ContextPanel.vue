@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, EmptyState, Icon, IconButton, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, EmptyState, Icon, IconButton, Link, ScrollArea, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { getClientApi, sessionObservationOptions, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { ContextComposition } from '@moonshot-ai/app-components/support';
 import { formatTokenEstimate } from '@moonshot-ai/app-core/lib';
@@ -189,7 +189,7 @@ const remainingCount = computed(() => Math.max(0, total.value - items.value.leng
   <section class="model-inspector" :aria-label="t('inspector.title')">
     <div v-if="error" class="current-error" role="alert">
       <span>{{ error }}</span>
-      <Button v-if="!summary" size="sm" variant="ghost" @click="fetchContext('reset')">{{ t('inspector.retry') }}</Button>
+      <Button v-if="!summary" variant="secondary" @click="fetchContext('reset')">{{ t('inspector.retry') }}</Button>
     </div>
     <div v-if="loading && !summary" class="current-loading"><Spinner size="sm" /></div>
     <EmptyState v-else-if="!sessionId" :title="t('inspector.selectSession')" />
@@ -221,7 +221,7 @@ const remainingCount = computed(() => Math.max(0, total.value - items.value.leng
             </IconButton>
           </template>
         </ContextComposition>
-        <Button v-if="filtering" class="clear-filter" size="sm" variant="text" @click="selectAllRoles">{{ t('inspector.clearFilter') }}</Button>
+        <Link v-if="filtering" class="clear-filter" @click="selectAllRoles">{{ t('inspector.clearFilter') }}</Link>
       </div>
 
       <div class="context-columns">
@@ -302,7 +302,7 @@ const remainingCount = computed(() => Math.max(0, total.value - items.value.leng
         </button>
 
         <div v-if="hasMore" class="show-more-wrap">
-          <Button size="sm" variant="ghost" :loading="loadingMore" @click="fetchContext('more')">
+          <Button variant="secondary" :loading="loadingMore" @click="fetchContext('more')">
             {{ t('inspector.showMore', { n: remainingCount }) }}
           </Button>
         </div>

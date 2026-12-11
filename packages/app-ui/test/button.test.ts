@@ -87,7 +87,7 @@ describe('Button', () => {
     expect(secondaryDanger?.classList.contains('ui-button--danger')).toBe(true);
   });
 
-  it('hides content visually during loading while keeping it mounted for stable width', async () => {
+  it('hides content visually during loading while keeping its accessible name and width', async () => {
     const onClick = vi.fn();
     const el = mount({
       setup: () => () => h(Button, { loading: true, onClick }, () => '保存'),
@@ -99,7 +99,7 @@ describe('Button', () => {
     expect(button.getAttribute('aria-busy')).toBe('true');
     expect(button.classList.contains('is-loading')).toBe(true);
     expect(content.textContent).toContain('保存');
-    expect(content.getAttribute('aria-hidden')).toBe('true');
+    expect(content.getAttribute('aria-hidden')).toBeNull();
     expect(button.querySelector('.ui-button__spinner')).not.toBeNull();
     button.click();
     expect(onClick).not.toHaveBeenCalled();

@@ -128,7 +128,7 @@ async function copy(url: string): Promise<void> {
 
 <template>
   <div v-if="visible" class="bsrc" :class="{ open }">
-    <Button variant="secondary" size="sm" class="bsrc-pill" :aria-expanded="open" @click="open = !open">
+    <Button variant="secondary" class="bsrc-pill" :aria-expanded="open" @click="open = !open">
       <span class="bsrc-sites" aria-hidden="true">
         <span v-for="site in sites" :key="site.host" class="bsrc-fav">
           <Favicon v-if="favicon(site.url)" :src="favicon(site.url)!" draggable="false" @error="markBroken(site.url)" />

@@ -88,7 +88,7 @@ function removeRow(row: ModelRow): void {
       <span v-else />
     </div>
     <div v-if="!managed">
-      <Button variant="ghost" size="sm" @click="addRow">
+      <Button variant="outline" @click="addRow">
         <Icon name="plus" size="sm" />
         {{ t('providers.addModel') }}
       </Button>

@@ -508,8 +508,7 @@ const persistedModelCount = computed(() => {
         <span class="spacer" />
         <Button
           v-if="!managed"
-          variant="ghost"
-          size="sm"
+          variant="outline"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
@@ -523,7 +522,7 @@ const persistedModelCount = computed(() => {
       </div>
       <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
         <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <Button variant="secondary" size="sm" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
+        <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
       </div>
       <ProviderModelTable v-else v-model="form.models" :managed="managed" @change="contentTouched = true" />
     </div>
@@ -534,27 +533,27 @@ const persistedModelCount = computed(() => {
           {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
         </span>
         <span class="spacer" />
-        <Button variant="secondary" size="sm" :disabled="deleting" @click="confirmingDelete = false">
+        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
           {{ t('common.cancel') }}
         </Button>
-        <Button variant="danger" size="sm" :disabled="deleting" @click="confirmDelete">
+        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
       <template v-else-if="props.mode === 'edit'">
-        <Button variant="danger" size="sm" @click="confirmingDelete = true">
+        <Button variant="secondary" danger @click="confirmingDelete = true">
           {{ t('providers.deleteProvider') }}
         </Button>
         <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
+        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
       </template>
       <template v-else>
         <span class="spacer" />
-        <Button variant="ghost" size="sm" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" size="sm" :disabled="submitting" @click="submit">
+        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
+        <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
       </template>

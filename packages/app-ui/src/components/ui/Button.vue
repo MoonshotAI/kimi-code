@@ -4,17 +4,20 @@ import { formatShortcutKeys } from '@moonshot-ai/app-core/lib';
 import Icon from './Icon.vue';
 import Spinner from './Spinner.vue';
 
-const props = withDefaults(defineProps<{
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'text';
-  danger?: boolean;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+type ButtonProps = {
+  size?: 'xs' | 'md' | 'lg';
   disabled?: boolean;
   loading?: boolean;
   type?: 'button' | 'submit' | 'reset';
   icon?: string;
   trailingIcon?: string;
   keys?: readonly string[];
-}>(), {
+} & (
+  | { variant?: 'primary' | 'secondary'; danger?: boolean }
+  | { variant: 'outline'; danger?: false }
+);
+
+const props = withDefaults(defineProps<ButtonProps>(), {
   variant: 'primary',
   danger: false,
   size: 'md',
@@ -23,8 +26,6 @@ const props = withDefaults(defineProps<{
   trailingIcon: '',
   keys: () => [],
 });
-
-const isDanger = computed(() => props.danger || props.variant === 'danger');
 
 interface CapPart {
   id: string;
@@ -48,7 +49,7 @@ const capParts = computed<CapPart[]>(() =>
       `ui-button--${size}`,
       {
         'is-loading': loading,
-        'ui-button--danger': isDanger,
+        'ui-button--danger': danger,
         'has-icon': Boolean(icon || trailingIcon),
       },
     ]"
@@ -57,7 +58,7 @@ const capParts = computed<CapPart[]>(() =>
     :aria-busy="loading || undefined"
   >
     <Spinner v-if="loading" size="md" class="ui-button__spinner" />
-    <span class="ui-button__content" :aria-hidden="loading || undefined">
+    <span class="ui-button__content">
       <Icon v-if="icon" class="ui-button__icon" :name="icon" size="md" aria-hidden="true" />
       <slot />
       <Icon v-if="trailingIcon" class="ui-button__icon" :name="trailingIcon" size="md" aria-hidden="true" />
@@ -111,7 +112,6 @@ const capParts = computed<CapPart[]>(() =>
   border-radius: var(--radius-md);
 }
 .ui-button--xs.has-icon { padding-left: 6px; padding-right: var(--space-2); }
-.ui-button--sm,
 .ui-button--md {
   height: 32px;
   min-width: 62px;
@@ -121,7 +121,6 @@ const capParts = computed<CapPart[]>(() =>
   line-height: 20px;
   border-radius: var(--radius-button);
 }
-.ui-button--sm.has-icon,
 .ui-button--md.has-icon { padding-left: var(--space-2); padding-right: 10px; }
 .ui-button--lg {
   height: 44px;
@@ -201,51 +200,22 @@ const capParts = computed<CapPart[]>(() =>
   color: var(--color-text-quaternary);
 }
 
-.ui-button--secondary.ui-button--danger,
-.ui-button--danger {
+.ui-button--secondary.ui-button--danger {
   background: var(--color-fill-1);
   color: var(--color-danger);
 }
 .ui-button--secondary.ui-button--danger:not(:disabled):hover,
-.ui-button--secondary.ui-button--danger:not(:disabled):active,
-.ui-button--danger:not(:disabled):hover,
-.ui-button--danger:not(:disabled):active {
+.ui-button--secondary.ui-button--danger:not(:disabled):active {
   background-color: transparent;
   background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
 }
-.ui-button--secondary.ui-button--danger:disabled,
-.ui-button--danger:disabled {
+.ui-button--secondary.ui-button--danger:disabled {
   background: var(--color-fill-1);
   color: var(--color-text-quaternary);
 }
 
-.ui-button--ghost {
-  background: transparent;
-  color: var(--color-text-muted);
-  border-color: transparent;
-}
-.ui-button--ghost:not(:disabled):hover { background: var(--color-fill-1); color: var(--color-text-strong); }
-.ui-button--ghost:disabled { color: var(--color-text-quaternary); }
-
-.ui-button--text {
-  height: auto;
-  min-width: 0;
-  padding: 0;
-  background: transparent;
-  border-color: transparent;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-muted);
-  font-size: inherit;
-  font-weight: inherit;
-  line-height: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.ui-button--text:not(:disabled):hover { color: var(--color-text); }
-.ui-button--text:disabled { color: var(--color-text-quaternary); }
-
 .ui-button.is-loading .ui-button__content,
-.ui-button.is-loading .ui-button__cap { visibility: hidden; }
+.ui-button.is-loading .ui-button__cap { opacity: 0; }
 .ui-button__spinner {
   position: absolute;
   inset: 0;
