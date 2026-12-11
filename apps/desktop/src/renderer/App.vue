@@ -2684,7 +2684,10 @@ function openPr(url: string): void {
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
 
-    <ExtensionsView v-show="mainView === 'extensions'" />
+    <ExtensionsView
+      v-show="mainView === 'extensions'"
+      :active="mainView === 'extensions'"
+    />
 
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"

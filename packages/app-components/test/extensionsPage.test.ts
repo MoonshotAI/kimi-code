@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, reactive, toValue, type App, type MaybeRefOrGetter } from 'vue';
+import { computed, createApp, h, nextTick, reactive, ref, toValue, type App, type MaybeRefOrGetter } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
@@ -2512,6 +2512,25 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
   });
 
+  it('does not fetch the marketplace while inactive and loads on first activation', async () => {
+    plugins = makePlugins(rowData);
+    authorization = makeAuthorization();
+    fakes.current = plugins;
+    fakes.authorization = authorization;
+    const active = ref(false);
+    app = createApp({ render: () => h(ExtensionsView, { active: active.value }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+
+    expect(plugins.refresh).not.toHaveBeenCalled();
+
+    active.value = true;
+    await settle();
+    expect(plugins.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('shows the installed empty state and jumps to the marketplace from it', async () => {
     await mountPanel('zh');
     clickButton('已安装');
@@ -2528,7 +2547,7 @@ describe('ExtensionsView', () => {
     fakes.isMacosDesktop = true;
     rowData.push(row('github', {
       catalogEntry: entry('github', 'GitHub', { capabilityId: 'kimi-cu' }),
-      installedPlugin: installed('github', 'marketplace', { displayName: 'GitHub', mcpServerCount: 1 }),
+      installedPlugin: installed('github', 'marketplace', { displayName: 'GitHub', mcpServerCount: 1, enabledMcpServerCount: 1 }),
       capability: {
         id: 'kimi-cu',
         pluginId: 'github',

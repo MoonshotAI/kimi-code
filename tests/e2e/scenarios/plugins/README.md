@@ -14,7 +14,7 @@
 ## 不在这里
 
 - 插件管理接口（列出、安装、启停、卸载、改 MCP 服务开关）的契约：`packages/kap-server/test/plugins.test.ts`。
-- 插件页的搜索、安装中和失败的显示、卸载确认：`packages/app-components/test/pluginsPanel.test.ts`。
+- 插件页的搜索、安装中和失败的显示、卸载确认：`packages/app-components/test/extensionsPage.test.ts`。
 - TUI `/plugins` 面板的按键和子命令：`apps/kimi-code/test/tui/components/dialogs/plugins-selector.test.ts`、`apps/kimi-code/test/tui/commands/plugins-capability.test.ts`。
 - 假插件市场和真客户端之间的契约（目录、压缩包、摘要、令牌）：`packages/agent-core-v2/test/app/plugin/fake-marketplace-contract.test.ts`。
-- 定向探测、离线状态和详情页刷新的分支：`packages/app-client/test/useMcpAuthorization.test.ts`、`packages/app-components/test/pluginsPanel.test.ts`。
+- 定向探测、离线状态和详情页刷新的分支：`packages/app-client/test/useMcpAuthorization.test.ts`、`packages/app-components/test/extensionsPage.test.ts`。

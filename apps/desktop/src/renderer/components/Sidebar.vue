@@ -136,6 +136,10 @@ function onSearchButtonClick(): void {
 }
 
 function onExtensionsClick(): void {
+  if (client.mainView.value === 'extensions') {
+    client.closeMainView();
+    return;
+  }
   track('extensions_enter', { source: 'sidebar' });
   client.openMainView('extensions');
 }

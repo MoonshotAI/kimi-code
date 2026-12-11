@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Input, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
@@ -15,6 +15,8 @@ import WebBridgeGuideDialog from './plugins/WebBridgeGuideDialog.vue';
 import { usePluginCapabilityGuides } from './plugins/usePluginCapabilityGuides';
 import { usePluginDetails, type PluginSourceView } from './plugins/usePluginDetails';
 import { usePluginRowStates } from './plugins/usePluginRowStates';
+
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
 const { t, locale } = useI18n();
 const {
@@ -65,13 +67,25 @@ const activeSearch = computed({
 
 const installedCount = computed(() => installedRows.value.length);
 
-onMounted(() => {
-  clearRowErrors();
-  connectEventsIfNeeded();
-  void refresh(true).then(() => {
-    if (topTab.value === 'installed') void refreshAuthorizations();
-  });
-});
+let loadedOnce = false;
+
+watch(
+  () => props.active,
+  (isActive) => {
+    if (!isActive) return;
+    if (!loadedOnce) {
+      loadedOnce = true;
+      clearRowErrors();
+      connectEventsIfNeeded();
+      void refresh(true).then(() => {
+        if (topTab.value === 'installed') void refreshAuthorizations();
+      });
+    } else if (topTab.value === 'installed') {
+      void refreshAuthorizations();
+    }
+  },
+  { immediate: true },
+);
 
 watch(topTab, (tab) => {
   if (tab === 'installed') void refreshAuthorizations();

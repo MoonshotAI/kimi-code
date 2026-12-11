@@ -42,11 +42,14 @@ export function usePluginRowStates(
   }
 
   async function refreshAuthorizations(): Promise<void> {
-    try {
-      await refresh();
-    } catch {
-      return;
-    }
+    const targets = rows.value.filter(
+      (row) =>
+        row.installedPlugin !== undefined &&
+        row.installedPlugin.enabled &&
+        !row.installedPlugin.managed &&
+        row.installedPlugin.enabledMcpServerCount > 0,
+    );
+    await Promise.allSettled(targets.map((row) => refresh(row.installedPlugin!.id)));
   }
 
   function startAuthorization(row: PluginViewModel): void {
