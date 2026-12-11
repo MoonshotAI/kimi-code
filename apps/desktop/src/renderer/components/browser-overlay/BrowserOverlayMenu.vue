@@ -486,14 +486,15 @@ onUnmounted(() => {
         </label>
       </div>
       <footer class="browser-overlay-dialog__foot">
-        <Button v-if="config.auxiliary" :size="config.anchor ? 'sm' : 'md'" variant="ghost" :disabled="config.loading || config.auxiliary.disabled" @click="activate('auxiliary')">{{ config.auxiliary.label }}</Button>
-        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" :size="config.anchor ? 'sm' : 'md'" variant="secondary" :disabled="config.loading" @click="activate('cancel')">
+        <Button v-if="config.auxiliary" size="md" variant="secondary" :disabled="config.loading || config.auxiliary.disabled" @click="activate('auxiliary')">{{ config.auxiliary.label }}</Button>
+        <Button v-if="!config.singleAction" class="browser-overlay-dialog__cancel" size="md" variant="secondary" :disabled="config.loading" @click="activate('cancel')">
           {{ config.cancelLabel }}
         </Button>
         <Button
           class="browser-overlay-dialog__confirm"
-          :size="config.anchor ? 'sm' : 'md'"
-          :variant="config.annotation ? 'primary' : config.variant ?? 'danger'"
+          size="md"
+          variant="primary"
+          :danger="!config.annotation && (config.variant ?? 'danger') === 'danger'"
           :loading="config.loading"
           @click="activate('confirm')"
         >

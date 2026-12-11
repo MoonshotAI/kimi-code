@@ -123,30 +123,42 @@ html[data-color-scheme="dark"] {
   --color-success: #0e7a38;
   --color-success-soft: #e7f6ee;
   --color-success-bd: #bfe3cc;
-  --color-warning: #a9610a;
+  --color-warning: #96590a;
   --color-warning-soft: #fbf1e0;
   --color-warning-bd: #f0d9b8;
   --color-orange: #bc4c00;
   --color-danger: #c0392b;
   --color-danger-soft: #fbeaea;
   --color-danger-bd: #f0cccc;
-  --color-diff-add-bg: rgba(22, 196, 86, 0.1);
-  --color-diff-del-bg: rgba(255, 77, 77, 0.1);
-  --color-diff-add-fg: #16c456;
-  --color-diff-del-fg: #ff4756;
+  --color-diff-add-bg: #dafbe1;
+  --color-diff-del-bg: #ffebe9;
+  --color-diff-add-fg: var(--color-success);
+  --color-diff-del-fg: var(--color-danger);
   --color-fill-1: rgba(0, 0, 0, 0.03);
   --color-fill-2: rgba(0, 0, 0, 0.05);
+  --color-fill-3: rgba(0, 0, 0, 0.15);
   --color-fill-4: rgba(0, 0, 0, 0.25);
   --favicon-dark-ink-filter: none;
   --favicon-light-ink-filter: invert(0.88);
   --color-text-quaternary: rgba(0, 0, 0, 0.3);
   --color-bg-translucent: rgba(255, 255, 255, 0.7);
   --color-fill-on-inverted: rgba(255, 255, 255, 0.05);
-  --color-attention: #ff9f0a;
   /* "Done" scale — purple used for GitHub merged PRs (matches GitHub Primer). */
   --color-done: #8250df;
   --color-done-soft: #f3e8ff;
   --color-done-bd: #e0ccff;
+  --color-pr-open: var(--color-success);
+  --color-pr-open-soft: var(--color-success-soft);
+  --color-pr-open-bd: var(--color-success-bd);
+  --color-pr-merged: #8250df;
+  --color-pr-merged-soft: #f3e8ff;
+  --color-pr-merged-bd: #e0ccff;
+  --color-pr-closed: var(--color-danger);
+  --color-pr-closed-soft: var(--color-danger-soft);
+  --color-pr-closed-bd: var(--color-danger-bd);
+  --color-pr-draft: var(--color-text-muted);
+  --color-pr-draft-soft: var(--color-well);
+  --color-pr-draft-bd: var(--color-line);
   --color-context-definition: #84649a;
   --color-context-assistant: #087f8c;
   --color-context-reminder: #8a6d00;
@@ -155,7 +167,7 @@ html[data-color-scheme="dark"] {
   --color-syntax-string: #0a3069;
   --color-syntax-number: #0550ae;
   --color-syntax-keyword: #cf222e;
-  --color-info: #1783ff;
+  --color-info: var(--color-link);
   /* Terminal ANSI hues (desktop xterm, opaque hex for accurate contrast math).
      --color-term-black is also reused as the ScreenshotLoupe backdrop. */
   --color-term-black: #24292f;
@@ -248,6 +260,7 @@ html[data-color-scheme="dark"] {
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
+  --radius-button: 10px;
   --radius-lg: 12px;
   /* Large-radius scale: lg (12) covers menus, toasts, bubbles and floating
      cards; xl (16) is the container baseline — dialogs, settings cards and
@@ -586,7 +599,7 @@ html[data-color-scheme="dark"] {
      quotes, pasted text, browser refs, bare file paths, slash commands).
      Inline references carry NO background and NO border: their text sits on
      the exact same baseline and line-height as the surrounding prose. */
-  --color-link: light-dark(#0a5ad0, #3393ff);
+  --color-link: light-dark(#0a5ad0, #47a0ff);
   --color-link-hover: light-dark(#084aa8, #66adff);
   --p-pill-fg: var(--color-link);
   --p-pill-icon: var(--color-link);
@@ -781,10 +794,11 @@ html[data-color-scheme="dark"] {
   --color-danger-soft: rgba(248, 81, 73, 0.14);
   --color-danger-bd: rgba(248, 81, 73, 0.28);
   /* Diff bands: the 14% soft fills already read well on dark surfaces. */
-  --color-diff-add-bg: rgba(63, 185, 80, 0.14);
-  --color-diff-del-bg: rgba(248, 81, 73, 0.14);
+  --color-diff-add-bg: rgba(46, 160, 67, 0.15);
+  --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
+  --color-fill-3: rgba(255, 255, 255, 0.15);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;
@@ -794,6 +808,9 @@ html[data-color-scheme="dark"] {
   --color-done: #a371f7;
   --color-done-soft: rgba(163, 113, 247, 0.14);
   --color-done-bd: rgba(163, 113, 247, 0.28);
+  --color-pr-merged: #ab7df8;
+  --color-pr-merged-soft: rgba(171, 125, 248, 0.14);
+  --color-pr-merged-bd: rgba(171, 125, 248, 0.28);
   --color-context-definition: #b59cc8;
   --color-context-assistant: #54bdc5;
   --color-context-reminder: #d4b44a;
@@ -802,7 +819,7 @@ html[data-color-scheme="dark"] {
   --color-syntax-string: #a5d6ff;
   --color-syntax-number: #79c0ff;
   --color-syntax-keyword: #ff7b72;
-  --color-info: #1a88ff;
+  --color-info: var(--color-link);
   /* Terminal ANSI hues (desktop xterm, opaque hex for accurate contrast math). */
   --color-term-black: #484f58;
   --color-term-blue: #1a88ff;
@@ -890,10 +907,11 @@ html[data-color-scheme="dark"] {
     --color-danger: #f85149;
     --color-danger-soft: rgba(248, 81, 73, 0.14);
     --color-danger-bd: rgba(248, 81, 73, 0.28);
-    --color-diff-add-bg: rgba(63, 185, 80, 0.14);
-    --color-diff-del-bg: rgba(248, 81, 73, 0.14);
+    --color-diff-add-bg: rgba(46, 160, 67, 0.15);
+    --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
+  --color-fill-3: rgba(255, 255, 255, 0.15);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;
@@ -902,6 +920,9 @@ html[data-color-scheme="dark"] {
     --color-done: #a371f7;
     --color-done-soft: rgba(163, 113, 247, 0.14);
     --color-done-bd: rgba(163, 113, 247, 0.28);
+    --color-pr-merged: #ab7df8;
+    --color-pr-merged-soft: rgba(171, 125, 248, 0.14);
+    --color-pr-merged-bd: rgba(171, 125, 248, 0.28);
     --color-term-black: #484f58;
     --color-term-blue: #1a88ff;
     --color-term-magenta: #d2a8ff;
@@ -923,7 +944,7 @@ html[data-color-scheme="dark"] {
     --color-syntax-string: #a5d6ff;
     --color-syntax-number: #79c0ff;
     --color-syntax-keyword: #ff7b72;
-    --color-info: #1a88ff;
+    --color-info: var(--color-link);
     --color-composer-bg: #1f1f1f;
     --color-composer-line: rgba(255, 255, 255, 0.12);
     --color-composer-focus-line: rgba(255, 255, 255, 0.25);
@@ -961,7 +982,7 @@ html[data-color-scheme="dark"] {
    so it stays a whisper and the resulting tone follows the wallpaper.
    Consumed only by .side.macos-desktop; web keeps the opaque --color-sidebar-bg. */
 :root { --color-sidebar-tint: rgba(255, 255, 255, 0.35); }
-html[data-color-scheme="dark"] { --color-sidebar-tint: rgba(0, 0, 0, 0.22); }
+html[data-color-scheme="dark"] { --color-sidebar-tint: rgba(0, 0, 0, 0.5); }
 
 [data-context-role="system"] { --context-color: var(--color-text-muted); }
 [data-context-role="definition"] { --context-color: var(--color-context-definition); }
@@ -972,7 +993,7 @@ html[data-color-scheme="dark"] { --color-sidebar-tint: rgba(0, 0, 0, 0.22); }
 [data-context-role="tool"] { --context-color: var(--color-orange); }
 [data-context-role="compaction"] { --context-color: var(--color-context-compaction); }
 @media (prefers-color-scheme: dark) {
-  html[data-color-scheme="system"] { --color-sidebar-tint: rgba(0, 0, 0, 0.22); }
+  html[data-color-scheme="system"] { --color-sidebar-tint: rgba(0, 0, 0, 0.5); }
 }
 
 @media (max-resolution: 1.1dppx) {

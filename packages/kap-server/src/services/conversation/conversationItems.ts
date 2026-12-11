@@ -1,4 +1,9 @@
-import { matchSingleMediaPathTag, parseDaemonFileUrl, type PromptOrigin } from '@moonshot-ai/agent-core-v2';
+import {
+  IMAGE_COMPRESSION_CAPTION_OPENING,
+  matchSingleMediaPathTag,
+  parseDaemonFileUrl,
+  type PromptOrigin,
+} from '@moonshot-ai/agent-core-v2';
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import {
   isMediaPart,
@@ -26,7 +31,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
-import { interactionOutcome } from '../../protocol/interaction-wire';
+import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
 export interface ToolInteraction {
@@ -48,7 +53,6 @@ const ATTACHED_FILE_NOTICE = /^Attached file "(.+)" \((.+), (\d+) bytes\): (.+) 
 const FILE_ID = String.raw`f_(?:[0-9A-Za-z]{26}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})`;
 const UPLOADED_FILE_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})-[^\\/]*$`);
 const CACHED_MEDIA_PATH = new RegExp(String.raw`(?:^|[\\/])(${FILE_ID})\.[^\\/.]+$`);
-const IMAGE_COMPRESSION_CAPTION = /^<system>Image compressed to fit model limits:[\s\S]*<\/system>$/;
 const REQUEST_TIMING_NAMES = {
   llmFirstTokenLatencyMs: 'first_token_ms',
   llmStreamDurationMs: 'stream_ms',
@@ -85,7 +89,7 @@ export function userMessageItem(
         attachments.push({ kind: 'file', file_id: fileId, name, media_type: mediaType, size: Number(size), ordinal: attachments.length + 1 });
       } else if (tag !== undefined && tag.kind !== 'file' && cachedId !== undefined) {
         attachments.push({ kind: tag.kind, file_id: cachedId, ordinal: attachments.length + 1 });
-      } else if (!IMAGE_COMPRESSION_CAPTION.test(part.text)) {
+      } else if (!(part.text.startsWith(IMAGE_COMPRESSION_CAPTION_OPENING) && part.text.endsWith('</system>'))) {
         text.push(part.text);
       }
     } else if (isMediaPart(part)) {

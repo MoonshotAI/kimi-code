@@ -14,11 +14,6 @@ import {
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
 import {
-  fsBrowseQuerySchema,
-  fsBrowseResponseSchema,
-  fsHomeResponseSchema,
-} from '@moonshot-ai/agent-core-v2/app/hostFolderBrowser/hostFolderBrowser';
-import {
   buildEtag,
   FS_BINARY_SAMPLE_BYTES,
   guessMime,
@@ -32,6 +27,13 @@ import { sendRawError } from '../lib/rawError';
 import { requestLog } from '../lib/requestLog';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
+import {
+  fsBrowseQuerySchema,
+  fsBrowseResponseSchema,
+  fsHomeResponseSchema,
+  workspaceFsMkdirBodySchema,
+  workspaceFsMkdirResponseSchema,
+} from '../protocol/rest-workspace-fs';
 import { createEnvironmentReadStream, type EnvironmentReadStreamSource } from './fs';
 import { EDITABLE_FILE_MAX_BYTES, FileWriteError, WritableHostFiles } from '../services/writableHostFiles';
 import type { FastifyInstance } from 'fastify';
@@ -198,8 +200,8 @@ export function registerWorkspaceFsRoutes(app: WorkspaceFsRouteHost, core: Scope
     {
       method: 'POST',
       path: '/fs::mkdir',
-      body: fsMkdirBodySchema,
-      success: { data: fsMkdirResponseSchema },
+      body: workspaceFsMkdirBodySchema,
+      success: { data: workspaceFsMkdirResponseSchema },
       errors: {
         [ErrorCode.VALIDATION_FAILED]: {},
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
@@ -342,14 +344,6 @@ async function handleFsContent(
     if (!streaming) source.lease.dispose();
   }
 }
-
-const fsMkdirBodySchema = z.object({
-  path: z.string().min(1),
-});
-
-const fsMkdirResponseSchema = z.object({
-  path: z.string(),
-});
 
 interface FsMkdirRequest {
   id: string;

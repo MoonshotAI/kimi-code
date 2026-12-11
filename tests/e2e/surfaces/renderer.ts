@@ -2420,6 +2420,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     return this.sidebar().locator(`[${PROJECT_ID}]`).filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
+  projectWithActiveSession(name: string): Locator {
+    return this.projectGroup(name).filter({ has: this.page.locator(`[${SESSION_ID}].on`) });
+  }
+
   private sessionRow(id: string): Locator {
     return this.sidebar().locator(`[${SESSION_ID}=${quoted(id)}]`);
   }
@@ -3616,7 +3620,10 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     const rows = this.conversation().locator(`:scope > ${ROW}`);
     const count = await rows.count();
     const earlier = await this.earlierPages();
-    if (count === 0) return { count, earlier };
+    if (count === 0) {
+      if ((await this.page.locator(`${SCROLLER} .chat-empty`).count()) === 0) return undefined;
+      return { count, earlier };
+    }
     const sightings = await sightingsOf(rows);
     const first = sightings[0] ?? undefined;
     const last = sightings.at(-1) ?? undefined;

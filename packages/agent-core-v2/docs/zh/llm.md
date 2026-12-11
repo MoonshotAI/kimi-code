@@ -14,58 +14,6 @@ llm 是 `@moonshot-ai/core` 内独立的 LLM 请求库（`packages/core/src/llm/
 8. **数据即数据**。`LlmModelSpec` 和 `LlmRequest` 都是可序列化的核心契约。核心消息沿用既有 `imageUrl/audioUrl/videoUrl` 媒体 part；data URL、`kimi-file://` 会话引用和上传后的 `ms://` 文件 id 都保留在这些 part 中。`ProviderCatalogService` 负责模型与供应商配置记录、catalog 元数据和默认模型选择；它统一初始化 requester，但不缓存 requester，也不提供 generate/ping，并在不可变 requester 上写入 `protocol.name` 与 `attributes.modelAlias/providerType`，使派生出的每个 `LlmRequest` 都携带创建时的模型身份。上传能力由 `LlmEndpoint.files` 声明；注册在 `loop.policy` 上的 Agent 媒体 resolver 直接接收当前 `LlmRequest`，从 `request.model.spec` 读取能力、经 `requestModelOf(request)` 读取供应商/协议身份、从 `request.endpoint` 读取上传与凭据钩子；`LoopLlmRunObserver.start(request)` 读取同一份请求携带的身份，保证回合中途切换配置或旁路请求重试时，usage、模型归因与缓存断裂遥测始终与实际发往 wire 的模型一致。`SessionMediaStore.put` 保存 bytes 与元数据并返回 `kimi-file://` 引用，`get` 负责读回。ReadMediaFile 只生成引用；Media Resolver 在下一次请求中根据本次模型、协议媒体能力、endpoint files 与 endpoint 凭据恢复完成物化。v2 历史与外部 wire 的消息形状保留在 `src/human/message.ts`；codec 只处理 role 与 envelope，不再引入第二套媒体表示。
 9. **消息转换用编译器范式**。通用消息经有序、独立的 pattern 和最终 lowering 转成协议载荷；工具消息转换与媒体映射也是 pattern。main 的工具结果占位、reasoning details 和各供应商特有 wire 行为继续由既有测试约束。
 
-## 架构
-
-```
-packages/core/src/llm/
-├── message.ts                 核心 Message 与既有媒体 part 模型
-├── request.ts                 model、endpoint、protocol、profile、content、policy 维度
-├── response.ts                运行/流式事件、LlmOutcome、计时与 notice
-├── usage.ts                   TokenUsage、流式 patch 合并与计数算术
-├── endpoint.ts                endpoint 声明、环境变量回退与凭据解析
-├── requester.ts               createRequester + 不可变 .with() 组合 + generate
-├── stream.ts                  面向 transport 的 LlmRunEvent AsyncIterable
-├── thinking.ts                共享 thinking 校验与 effort 解析
-├── generate.ts                attempt 驱动：encode → client → send/sendStream（+replay）→ decode
-├── policy/                    attempt 循环、settle、retry、recovery、resolver 与凭据恢复
-├── protocol/                  defineProtocol、pipeline、pattern、共享规则与协议工具
-├── transport/                 headers 超时与代理感知 fetch
-└── builtin/
-    ├── protocol/              openai / openai-responses / anthropic / google-genai 实现
-    ├── provider/              核心 requester 预设，包括 builtin/provider/kimi
-    └── policy/                内置恢复政策，包括媒体降级
-
-packages/agent-core-v2/src/human/
-├── message.ts                 v2 历史/外部 wire Message 模型与累积器
-├── provider-catalog/          refresh/upsert/remove 状态机与双源模型合并
-└── media/                     媒体缓存、ref、resolver、store、上传与 Kimi 上传
-
-packages/agent-core-v2/src/features/providerCatalog/catalog/
-├── providerCatalogService.ts  App 作用域的配置、catalog、协议与 requester Service
-├── configuration-store.ts     模型与供应商共享的记录存储及变更事件
-├── model/                     记录类型、runtime 投影 helper、OAuth/model auth 与预算
-├── provider/                  provider 记录类型与 core requester 预设
-├── protocol/                  capability/identity 元数据与 provider 错误域
-├── requester.ts               requester 路由 helper
-├── errors.ts                  provider 错误与 core 错误转换
-└── capability.ts              legacy capability 转换
-
-packages/agent-core-v2/src/agent/loop/
-├── mediaPolicy.ts             Loop 媒体工具与媒体解析 policy
-├── requestMetadata.ts         请求归因追踪与 metadata 请求头 resolver
-├── loopService.ts             Loop 接线、policy 注册与 syncRequester
-└── requestObservation.ts      每次运行的观测器（request trace、usage、事件与 telemetry）
-
-packages/agent-core-v2/src/features/toolSelect/
-└── toolSelectPolicy.ts        Loop ToolSelect resolver
-```
-
-宿主组合位于 `agent/loop/` 与 `features/providerCatalog/catalog/`：`loopService.ts`、`projector.ts` 和 `projection.ts` 是随 Loop 构造的普通对象，不是 scoped Service。唯一的 App 作用域 `ProviderCatalogService` 负责模型与供应商配置 CRUD 及变更事件、catalog 查询与 runtime 投影、协议 capability/identity/base-id/supported-protocol 元数据，并通过 `createRequester` 统一初始化 core requester。`AgentLoopService.syncRequester` 把同一个 Service 与 Profile、model、completion budget 和 execution 组合起来，在配置、目录或 Profile 变更时调用 `loop.setRequester`（下一 Turn 生效）。Agent 策略（ToolSelect、媒体工具、结构、媒体解析、请求归因请求头、凭据/结构/媒体恢复）直接注册在 `loop.policy` 上。profile、Loop 和 klient 直接传递 `LlmRequestPart`、完整 `LlmRequest`、`LlmRunEvent` 和 `LlmOutcome`，不经过翻译层。
-
-请求生命周期：`AgentLoopService.syncRequester` 携带 protocol、model、endpoint、凭据头、超时 fetch、可选 `LlmEndpoint.files` 与 Agent 作用域 execution 调用 `ProviderCatalogService.createRequester` → 普通 Turn 使用 Turn 开始时锁定的底座 requester，旁路 operation 直接调用 `loop.requester.with(...)` 传入自己的 content、模型预算、`attributes`（`kind`、`turnId`、`logFields`、`promptCacheProbe`）与重试 policy → 每个 Step 或旁路只执行一次 `generate`，core 的 `LoopLlmRunObserver.start(request)` 为本次运行创建独立观测对象；`runLlmRequest` 根据最终 profile 计算 usedTokens，并从 requester memory 恢复 generate 局部 recovery ledger → 每个 attempt 先应用继承和新提出的重写，再依次执行 `loop.policy` 中的 ToolSelect、媒体工具、结构、媒体与请求归因 resolver，在 run 入口发出一次 `llm.started`，随后在每个 attempt 入口发出 `llm.requested` 并记录 resolved request → 协议 legalize/pipeline 编码；非动态模型仅移除 `deferred` 元数据，所有工具声明继续参与转换 → client 使用 `sendStream`，非流式则 `send` + replay → settle 产生 outcome 与流式事实 → Loop 或 klient 消费同一套 `LlmRunEvent`，klient 直接使用 `streamLlmRequest`。ReadMediaFile 始终注册且只生成 `kimi-file` 引用；模型同时不支持图片和视频时，媒体工具 resolver 隐藏其 schema、调用与结果，媒体 resolver 再把引用转换为模型能力提示、上传后的 file-id 或内联 base64。full compaction 与 prompt prediction 共用同一 `loop.requester`、`loop.policy` 和运行观测器，request trace、usage 与 telemetry 统一归 Loop 观测。
-
-动态工具披露只决定请求视图，不是执行权限。最终 `legalize-tools` 阶段优先保留顶层声明（同名取最后一项），再从最新到最旧扫描 system message；每个重名工具聚合发出一条 `llm.notice` 和一条 warn 日志。即使工具数组因此变空，这一阶段也不会删除 system message，空消息清理由其他 pipeline 负责。Agent 在 MCP 初始化后持久化初始注册表快照，并按顺序保存运行期变更；后续请求把实时注册表协调进这份账本，不再重建初始快照。支持动态加载的模型会由 ToolSelect Resolver 从解析后的顶层工具列表中移除 deferred 项，并把 Loop baseline 中的 deferred 名称转换为投影消息开头的初始工具变更 snapshot。step reminder provider 把待处理的变更合并为一条指向当前目录的 added/removed delta，而不是逐条重放中间变化，因此 compact 或两个 step 之间的多次变更都不会披露过期工具；没有新变化时，再根据上一次投影的公告折叠，直到 history revision 变化。SelectTools 再把选中的 schema 通过 `loop.remind` 写入 system message。loaded 状态要求精确匹配 active schema 版本。同名修改会让 active schema 和执行器在当前运行会话内保持不动，并在每个服务实例内只发送一次 reminder，而不是替换选择或发出 remove+add。普通 compact 和模型切换不会应用更新；新会话使用重新构建的注册表。不支持动态加载的模型保留请求里的顶层工具。Resolver 移除 `select_tools` 和 system tool schema，并去掉 `deferred` 元数据；`legalize` 保留同样的清理，作为绕过 ToolSelect 的请求入口的边界保障。运行期新增的工具不会被抄进 `tool[]`，名字变化仍以文字 reminder 保留。模型切换不会改写持久化快照、变更账本或 context history；显式 tools override 保持不变。
-
 ## 已否决方案（勿重新引入）
 
 - `ModelRequester` 包装、scoped `AgentLLMRequesterService` / `AgentContextProjectorService`，或独立的 catalog/requester 门面——`ProviderCatalogService` 负责初始化，Loop 持有 raw requester 与 execution，human catalog 只负责刷新状态与元数据。

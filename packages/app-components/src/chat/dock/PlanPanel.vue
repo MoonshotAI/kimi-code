@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import { computed, inject } from 'vue';
-import { Button, Icon } from '@moonshot-ai/app-ui';
+import { Icon, Link } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
@@ -44,7 +44,7 @@ function openPathOnlyPlan(): void {
       <Markdown v-if="plan.plan" :text="plan.plan" :open-file="panelApi?.openFile" :resolve-file-path="assumedFilePathResolver" />
       <div v-if="pathOnlyPlan" class="plan-path-only">
         <span class="plan-path-hint">{{ t('tools.plan.pathOnlyHint') }}</span>
-        <Button variant="text" size="xs" class="plan-path" @click="openPathOnlyPlan">{{ pathOnlyPlan }}</Button>
+        <Link class="plan-path" @click="openPathOnlyPlan">{{ pathOnlyPlan }}</Link>
       </div>
     </template>
     <div v-else class="plan-empty">

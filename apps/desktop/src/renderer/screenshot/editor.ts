@@ -174,7 +174,7 @@ function applyCommon(object: FabricObject, snapshot: CommonSnapshot): FabricObje
 
 const NUMBER_BACKGROUNDS: Record<string, string> = {
   '#ff3b30': '#dc3028',
-  '#ff9500': '#b35f00',
+  '#d97706': '#b45309',
   '#ffcc00': '#907300',
   '#34c759': '#23843a',
   '#00c7be': '#00837d',

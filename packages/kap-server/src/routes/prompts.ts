@@ -30,6 +30,7 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
+  IImageLimitsService,
   ITelemetryService,
   applyPromptMetadataUpdate,
   Error2,
@@ -461,6 +462,7 @@ export async function runPromptSubmission(
           core.accessor.get(IBootstrapService).cacheDir,
           {
             telemetry,
+            maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
             providerType: resolved.profile.getModelProviderType(body.model),
             resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => {
               try {

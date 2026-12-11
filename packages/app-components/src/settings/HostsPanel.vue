@@ -551,7 +551,7 @@ void loadHosts();
       <div class="re-head-copy">
         <h3 class="sec-title">{{ t('settings.hosts.title') }}</h3>
       </div>
-      <Button variant="secondary" size="sm" :disabled="busy" @click="startAdd">
+      <Button variant="secondary" :disabled="busy" @click="startAdd">
         <Icon name="plus" size="sm" />{{ t('settings.hosts.add') }}
       </Button>
     </div>
@@ -586,7 +586,7 @@ void loadHosts();
       <Field :label="t('settings.hosts.identityLabel')" :hint="t('settings.hosts.identityHint')">
         <div class="re-input-row">
           <Input v-model="identityFile" size="sm" placeholder="~/.ssh/id_ed25519" :disabled="busy || testing" autocomplete="off" autocapitalize="off" spellcheck="false" @update:model-value="clearResult" />
-          <Button v-if="pickIdentityFile" class="re-browse" variant="secondary" size="sm" :disabled="busy || testing" @click="browseIdentityFile">{{ t('settings.hosts.identityBrowse') }}</Button>
+          <Button v-if="pickIdentityFile" class="re-browse" variant="secondary" :disabled="busy || testing" @click="browseIdentityFile">{{ t('settings.hosts.identityBrowse') }}</Button>
         </div>
       </Field>
 
@@ -613,11 +613,11 @@ void loadHosts();
         />
         <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
         <div class="re-foot-actions">
-          <Button v-if="pageMode === 'edit' && original" variant="danger" size="sm" :disabled="busy || testing" @click="remove(original)">{{ t('settings.hosts.delete') }}</Button>
+          <Button v-if="pageMode === 'edit' && original" variant="secondary" danger :disabled="busy || testing" @click="remove(original)">{{ t('settings.hosts.delete') }}</Button>
           <span class="re-spacer" />
-          <Button variant="secondary" size="sm" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</Button>
-          <Button v-if="testState === 'failed'" class="re-save-anyway" variant="secondary" size="sm" :disabled="!canSubmit" @click="saveAnyway">{{ t('settings.hosts.saveAnyway') }}</Button>
-          <Button class="re-save" variant="primary" size="sm" :loading="busy || testing" :disabled="!canSubmit || testing" @click="save">{{ t(testState === 'failed' ? 'settings.hosts.retry' : 'settings.hosts.save') }}</Button>
+          <Button variant="secondary" :disabled="busy" @click="cancel">{{ t('common.cancel') }}</Button>
+          <Button v-if="testState === 'failed'" class="re-save-anyway" variant="secondary" :disabled="!canSubmit" @click="saveAnyway">{{ t('settings.hosts.saveAnyway') }}</Button>
+          <Button class="re-save" variant="primary" :loading="busy || testing" :disabled="!canSubmit || testing" @click="save">{{ t(testState === 'failed' ? 'settings.hosts.retry' : 'settings.hosts.save') }}</Button>
         </div>
       </div>
     </template>
@@ -727,7 +727,7 @@ void loadHosts();
           <div v-if="noticeOpen(row) && rowNotice(row) === 'needsModels'" class="re-row-setup">
             <p class="re-row-setup-text" :class="{ 're-row-setup-text--danger': copyFeedback(row)?.status === 'failed' }">{{ setupText(row) }}</p>
             <div class="re-row-setup-actions">
-              <Button class="re-row-sign-in" variant="primary" size="xs" @click="store.openLogin(row.id)">{{ t('workspace.hostNotice.signIn') }}</Button>
+              <Button class="re-row-sign-in" variant="secondary" size="xs" @click="store.openLogin(row.id)">{{ t('workspace.hostNotice.signIn') }}</Button>
               <Button class="re-row-copy-local" variant="secondary" size="xs" :loading="store.providerCopies[row.id]?.status === 'copying'" @click="copyToRow(row)">{{ t('workspace.hostNotice.useLocal') }}</Button>
             </div>
           </div>

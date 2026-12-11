@@ -530,11 +530,11 @@ function menuDownload(): void {
       <div class="fp-content">
         <div v-if="error && !loading" class="fp-empty fp-error" data-panel-content>
           <span>{{ error }}</span>
-          <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+          <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
             <Icon name="external-link" size="sm" />
             {{ t('conversation.openInDefaultApp') }}
           </Button>
-          <Button v-if="closable" variant="secondary" size="sm" @click="emit('close')">
+          <Button v-if="closable" variant="secondary" @click="emit('close')">
             {{ t('filePreview.close') }}
           </Button>
         </div>
@@ -648,7 +648,7 @@ function menuDownload(): void {
               <Icon :name="unsupportedFileIsImage ? 'image-off' : 'file-off'" size="lg" />
             </span>
             <span class="fp-binary-label">{{ t('filePreview.unsupportedFormat') }}</span>
-            <Button v-if="canOpenInDefaultApp" variant="secondary" size="sm" @click="openInDefaultApp">
+            <Button v-if="canOpenInDefaultApp" variant="secondary" @click="openInDefaultApp">
               <Icon name="external-link" size="sm" />
               {{ t('conversation.openInDefaultApp') }}
             </Button>

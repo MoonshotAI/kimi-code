@@ -1,5 +1,6 @@
-import { providerImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { BASELINE_IMAGE_POLICY, type ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 
+import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
 import { IMAGE_MIME_BY_SUFFIX, sniffMediaFromMagic } from './file-type';
 
 const IMAGE_FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -11,6 +12,11 @@ const IMAGE_FORMAT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   'image/heic': 'HEIC',
   'image/heif': 'HEIF',
 });
+
+export function providerImagePolicy(providerType?: string): ProviderImagePolicy {
+  const declared = providerType === undefined ? undefined : getProviderDefinition(providerType)?.imagePolicy;
+  return declared ?? BASELINE_IMAGE_POLICY;
+}
 
 function acceptedFormatsText(providerType: string | undefined): string {
   const labels = [...providerImagePolicy(providerType).acceptedMimes].map(
@@ -87,28 +93,6 @@ export function buildImageConversionGuidance(
   const converted = path.replace(/\.[^./\\]+$/, '') + '.jpg';
   return (
     `"${path}" is an ${mimeType} image, which the provider does not accept. ` +
-    'Convert it to JPEG first, then read the converted file. ' +
-    imageConversionCommand(
-      path,
-      converted,
-      osKind,
-      UNSUPPORTED_IMAGE_FORMATS[normalizeImageMime(mimeType)],
-    )
-  );
-}
-
-export function buildOversizedImageConversionGuidance(
-  path: string,
-  mimeType: string,
-  osKind: string,
-  byteLength: number,
-  inlineByteBudget: number,
-): string {
-  const converted = path.replace(/\.[^./\\]+$/, '') + '.jpg';
-  return (
-    `"${path}" is a ${String(byteLength)}-byte ${mimeType} image, over the ` +
-    `${String(inlineByteBudget)}-byte per-image limit, and this format cannot be ` +
-    'downsampled locally. ' +
     'Convert it to JPEG first, then read the converted file. ' +
     imageConversionCommand(
       path,

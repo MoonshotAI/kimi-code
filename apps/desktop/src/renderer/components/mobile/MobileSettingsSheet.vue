@@ -600,7 +600,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-main">
             <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
           </span>
-          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+          <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
             {{ t('account.retryWorkspaces') }}
           </Button>
         </div>
@@ -841,7 +841,7 @@ function toggleAutoSessionTitle(): void {
 }
 .mobile-ws-search {
   width: 100%;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text);

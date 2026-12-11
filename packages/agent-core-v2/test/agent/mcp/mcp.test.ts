@@ -22,6 +22,8 @@ import { AgentMcpService } from '#/agent/mcp/mcpService';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
+import { stubImageLimits } from '../media/stubs';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -259,6 +261,7 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.stub(IConfigService, stubConfigService());
+    ix.stub(IImageLimitsService, stubImageLimits());
     ix.set(IAgentStateService, new AgentStateService());
     wire = registerTestAgentWire(ix, 'mcp-test', {
       eventBus: ix.get(IEventBus),
@@ -1333,6 +1336,37 @@ describe('AgentMcpService', () => {
     );
     expect(properties?.['final_width']).toBeLessThanOrEqual(3000);
     expect(properties?.['final_height']).toBeLessThanOrEqual(3000);
+  });
+
+  it('compresses MCP image output to the configured longest edge', async () => {
+    const manager = new FakeMcpManager();
+    const image = Buffer.from(
+      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
+    ).toString('base64');
+    const client: MCPClient = {
+      async listTools() {
+        return [{ name: 'shot', description: 'Returns a large image', inputSchema: { type: 'object', properties: {} } }];
+      },
+      async callTool() {
+        return { content: [{ type: 'image', data: image, mimeType: 'image/png' }], isError: false };
+      },
+      async ping() {},
+    };
+    manager.setResolved('s', client, await discoverTools(client));
+    ix.stub(IImageLimitsService, stubImageLimits({ maxEdgePx: 1200 }));
+    createService(manager);
+    manager.connect('s');
+
+    const shot = ix.get(IAgentToolRegistryService).resolve('mcp__s__shot');
+    await executeTool(shot!, {
+      turnId: 1,
+      toolCallId: 'tc-configured-edge',
+      args: {},
+      signal: new AbortController().signal,
+    });
+
+    const compressed = telemetryEvents.find((record) => record.event === 'image_compress')?.properties;
+    expect(compressed).toEqual(expect.objectContaining({ outcome: 'compressed', final_width: 1200, final_height: 600 }));
   });
 
   it('forwards the execution AbortSignal through the wrapped MCP tool', async () => {
