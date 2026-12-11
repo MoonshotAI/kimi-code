@@ -188,22 +188,22 @@ async function requestConfirm(device: RcDevice): Promise<void> {
     <section class="rcp-sec">
       <h3 class="rcp-title">{{ t('remoteControl.title') }}</h3>
       <div class="rcp-group">
-        <div class="rcp-row">
-          <div class="rcp-row__label">
+        <label class="rcp-row">
+          <span class="rcp-row__label">
             <span class="rcp-row__title">
               {{ enabled ? t('remoteControl.statusOn') : t('remoteControl.title') }}
             </span>
             <span class="rcp-row__desc">
-              {{ t('remoteControl.enableHint') }}
+              {{ opening ? t('remoteControl.enabling') : closing ? t('remoteControl.disabling') : t('remoteControl.enableHint') }}
             </span>
-          </div>
+          </span>
           <Switch
             :model-value="enabled"
             :disabled="initialLoading || opening || closing"
-            :label="enabled ? t('remoteControl.turnOff') : t('remoteControl.enable')"
+            :label="t('remoteControl.title')"
             @update:model-value="onSwitch"
           />
-        </div>
+        </label>
         <div v-if="enabled && status?.url" class="rcp-expand">
           <RemoteControlShare :url="status.url" source="panel" />
           <div class="rcp-note">
@@ -213,18 +213,18 @@ async function requestConfirm(device: RcDevice): Promise<void> {
         </div>
       </div>
       <div class="rcp-group rcp-restore">
-        <div class="rcp-row">
-          <div class="rcp-row__label">
+        <label class="rcp-row">
+          <span class="rcp-row__label">
             <span class="rcp-row__title">{{ t('remoteControl.restoreState') }}</span>
-            <span class="rcp-row__desc">{{ t('remoteControl.restoreStateHint') }}</span>
-          </div>
+            <span class="rcp-row__desc">{{ restoreStateSaving ? t('remoteControl.saving') : t('remoteControl.restoreStateHint') }}</span>
+          </span>
           <Switch
             :model-value="restoreEnabled"
             :disabled="initialLoading || opening || closing || restoreStateLoading || restoreStateSaving"
             :label="t('remoteControl.restoreState')"
             @update:model-value="void controller.setRestoreEnabled($event)"
           />
-        </div>
+        </label>
       </div>
       <p v-if="restoreStateError" class="rcp-error">{{ restoreStateError }}</p>
       <p v-if="toggleError" class="rcp-error">{{ toggleError }}</p>
@@ -316,7 +316,9 @@ async function requestConfirm(device: RcDevice): Promise<void> {
   gap: var(--space-3);
   min-height: 52px;
   padding: var(--space-4);
+  cursor: pointer;
 }
+.rcp-row:has(> .ui-switch:disabled) { cursor: not-allowed; }
 .rcp-row__label {
   display: flex;
   flex-direction: column;

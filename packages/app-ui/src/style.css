@@ -561,6 +561,7 @@ html[data-color-scheme="dark"] {
   --p-focus-ring-w: 3px;
   --p-focus-ring: 0 0 0 var(--p-focus-ring-w) var(--color-accent-soft);
   --p-focus-ring-strong: 0 0 0 var(--p-focus-ring-w) var(--color-accent-soft), 0 0 0 1px var(--color-accent);
+  --p-focus-ring-switch: 0 0 0 var(--p-focus-ring-w) color-mix(in srgb, var(--color-accent) 30%, transparent);
 
   /* -- selection (others.textSelected) -------------------------------------- */
   --p-selection: rgba(23, 131, 255, 0.2);

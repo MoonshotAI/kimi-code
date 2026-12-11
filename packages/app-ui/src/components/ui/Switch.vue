@@ -4,10 +4,10 @@ withDefaults(
     modelValue: boolean;
     disabled?: boolean;
     label?: string;
-    size?: 'md' | 'lg';
+    size?: 'sm' | 'lg';
     decorative?: boolean;
   }>(),
-  { size: 'md' },
+  { size: 'sm' },
 );
 
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
@@ -17,7 +17,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   <span
     v-if="decorative"
     class="ui-switch"
-    :class="[`ui-switch--${size}`, { 'is-on': modelValue }]"
+    :class="[`ui-switch--${size}`, { 'is-on': modelValue, 'is-disabled': disabled }]"
     aria-hidden="true"
   >
     <span class="ui-switch__thumb" />
@@ -25,7 +25,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
   <button
     v-else
     class="ui-switch"
-    :class="[`ui-switch--${size}`, { 'is-on': modelValue }]"
+    :class="[`ui-switch--${size}`, { 'is-on': modelValue, 'is-disabled': disabled }]"
     type="button"
     role="switch"
     :aria-checked="modelValue"
@@ -39,29 +39,31 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>();
 
 <style scoped>
 .ui-switch {
-  --ui-switch-thumb: var(--space-4);
-  --ui-switch-inset: 1.5px;
+  --ui-switch-thumb: 14px;
+  --ui-switch-hover-thumb: 12px;
+  --ui-switch-inset: 2px;
   position: relative;
   display: inline-block;
-  width: 36px;
-  height: 20px;
+  width: 32px;
+  height: 18px;
   flex: none;
   padding: 0;
-  border: var(--p-hairline) solid var(--color-line-strong);
+  border: none;
   border-radius: var(--radius-full);
-  background: var(--color-line-strong);
+  background: var(--color-fill-3);
   transition: background var(--duration-slow) var(--ease-in-out);
 }
 .ui-switch--lg {
-  --ui-switch-thumb: var(--space-5);
-  --ui-switch-inset: 2.5px;
+  --ui-switch-thumb: 20px;
+  --ui-switch-hover-thumb: 16px;
   width: 44px;
-  height: 26px;
+  height: 24px;
 }
 button.ui-switch { cursor: pointer; }
-.ui-switch.is-on { background: var(--color-accent); }
-button.ui-switch:disabled { opacity: 0.5; cursor: not-allowed; }
-button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
+.ui-switch.is-on { background: var(--color-text); }
+.ui-switch.is-disabled { opacity: 0.4; }
+button.ui-switch:disabled { cursor: not-allowed; }
+button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring-switch); }
 .ui-switch__thumb {
   position: absolute;
   top: 50%;
@@ -72,15 +74,28 @@ button.ui-switch:focus-visible { outline: none; box-shadow: var(--p-focus-ring);
   background: var(--color-text-on-accent);
   box-shadow: var(--shadow-xs);
   transform: translateY(-50%);
-  transition: left var(--duration-slow) var(--ease-in-out), width var(--duration-slow) var(--ease-in-out);
-}
-button.ui-switch:not(:disabled):hover .ui-switch__thumb {
-  width: calc(var(--ui-switch-thumb) * 1.125);
+  transition: left var(--duration-slow) var(--ease-in-out),
+    width var(--duration-slow) var(--ease-in-out),
+    height var(--duration-slow) var(--ease-in-out);
 }
 .ui-switch.is-on .ui-switch__thumb {
   left: calc(100% - var(--ui-switch-thumb) - var(--ui-switch-inset));
 }
+button.ui-switch:not(:disabled):hover .ui-switch__thumb {
+  width: var(--ui-switch-hover-thumb);
+  height: var(--ui-switch-hover-thumb);
+}
 button.ui-switch.is-on:not(:disabled):hover .ui-switch__thumb {
-  left: calc(100% - var(--ui-switch-thumb) * 1.125 - var(--ui-switch-inset));
+  left: calc(100% - var(--ui-switch-hover-thumb) - var(--ui-switch-inset));
+}
+.ui-switch.is-on.is-disabled {
+  opacity: 1;
+  background: var(--color-fill-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-switch,
+  .ui-switch__thumb {
+    transition: none;
+  }
 }
 </style>
