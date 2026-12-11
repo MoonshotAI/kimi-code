@@ -3812,6 +3812,8 @@ export function useKimiWebClient() {
       }
       sessionRoute.openSessionAdmin();
     },
+    openMainView: sessionRoute.openMainView,
+    closeMainView: sessionRoute.closeMainView,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
 
     sessionAdminItems: computed(() => sessionAdmin.state.items),
@@ -4013,6 +4015,7 @@ export function useKimiWebClient() {
     loadCatalogProviders: modelProvider.loadCatalogProviders,
     importCatalogProvider: modelProvider.importCatalogProvider,
     importCustomRegistry: modelProvider.importCustomRegistry,
+    fetchProviderModels: modelProvider.fetchProviderModels,
 
     modelsReady,
     presetCatalogProviders,

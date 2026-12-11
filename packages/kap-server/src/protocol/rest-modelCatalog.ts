@@ -164,3 +164,32 @@ export const importCustomRegistryResponseSchema = z.object({
   credential_env: z.record(z.string(), z.string()).optional(),
 });
 export type ImportCustomRegistryResponse = z.infer<typeof importCustomRegistryResponseSchema>;
+
+export const fetchProviderModelsRequestSchema = z.object({
+  type: providerWireTypeSchema,
+  base_url: z.string().trim().min(1).max(4096),
+  api_key: z.string().max(16_384).optional(),
+  provider_id: providerIdSchema.optional(),
+  headers: z.record(z.string().min(1).max(256), z.string().max(16_384)).optional(),
+  timeout_ms: z.number().int().min(1).max(30_000).optional(),
+});
+export type FetchProviderModelsRequest = z.infer<typeof fetchProviderModelsRequestSchema>;
+
+export const fetchProviderModelsResponseSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    models: z.array(
+      z.object({
+        id: z.string().min(1),
+        owned_by: z.string().optional(),
+      }),
+    ),
+  }),
+  z.object({
+    ok: z.literal(false),
+    kind: z.enum(['auth', 'not_found', 'network', 'timeout', 'parse', 'http', 'too_large']),
+    status: z.number().int().optional(),
+    detail: z.string().optional(),
+  }),
+]);
+export type FetchProviderModelsResponse = z.infer<typeof fetchProviderModelsResponseSchema>;

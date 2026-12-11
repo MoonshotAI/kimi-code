@@ -48,6 +48,7 @@ const apiMock = {
   deleteProvider: vi.fn(),
   importCatalogProvider: vi.fn(),
   importCustomRegistry: vi.fn(),
+  fetchProviderModels: vi.fn(),
   setConfig: vi.fn(),
   activateSkill: vi.fn(),
 };
@@ -1265,6 +1266,26 @@ describe('useModelProviderState provider refresh failures', () => {
     await provider.refreshAllProviders();
 
     expect(pushOperationFailure).toHaveBeenCalledTimes(6);
+  });
+
+  it('delegates web model list fetches to the daemon client', async () => {
+    apiMock.fetchProviderModels.mockResolvedValue({ ok: true, models: [{ id: 'example-model' }] });
+    const { provider } = createRefreshHarness();
+
+    const result = await provider.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-test',
+      providerId: 'local-llm',
+    });
+
+    expect(result).toEqual({ ok: true, models: [{ id: 'example-model' }] });
+    expect(apiMock.fetchProviderModels).toHaveBeenCalledWith({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-test',
+      providerId: 'local-llm',
+    });
   });
 
   it('refreshes the active SSH host catalog and account instead of the local catalog', async () => {

@@ -19,6 +19,7 @@ export type McpConfigWriteEvent = McpJsonWriteEvent;
 export interface IMcpConfigStore {
   readonly _serviceBrand: undefined;
   readonly path: string;
+  readonly file: McpJsonFile;
   readonly onDidWrite: Event<McpConfigWriteEvent>;
   list(): Promise<readonly GlobalMcpServerConfig[]>;
   get(name: string): Promise<GlobalMcpServerConfig>;
@@ -42,7 +43,7 @@ export class McpConfigStore extends Disposable implements IMcpConfigStore {
 
   readonly path: string;
   readonly onDidWrite: Event<McpConfigWriteEvent>;
-  private readonly file: McpJsonFile;
+  readonly file: McpJsonFile;
 
   constructor(
     @IFileSystemStorageService storage: IFileSystemStorageService,

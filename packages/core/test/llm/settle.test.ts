@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, expect, it } from 'vitest';
 
+import { estimateMessageTokens } from '#/llm/context-usage';
 import {
   createSystemMessage,
   createUserMessage,
@@ -610,6 +611,69 @@ describe('usage completion and provenance', () => {
     expect(outcome.usage.source).toBe('partial');
     expect(outcome.usage.output).toBe(7);
     expect(outcome.usage.inputOther).toBeGreaterThan(0);
+  });
+
+  it('anchors missing input side on the latest assistant usage for partial usage', async () => {
+    const tail = createUserMessage('next question');
+    const messages: Message[] = [
+      createUserMessage('{"q":0}'.repeat(5_000)),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"a":1}'.repeat(20_000) }],
+        toolCalls: [],
+        attributes: { usage: { inputOther: 30_000, output: 20_000, inputCacheCreation: 0 } },
+      },
+      tail,
+    ];
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'Hello world' } },
+        { usage: { output: 7 } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages }),
+    });
+
+    const outcome = doneOutcome(generated.outcome);
+    expect(outcome.usage.source).toBe('partial');
+    expect(outcome.usage.output).toBe(7);
+    expect(outcome.usage.inputOther).toBe(50_000 + estimateMessageTokens(tail));
+  });
+
+  it('anchors estimated input on the latest assistant usage when the stream is aborted', async () => {
+    const controller = new AbortController();
+    const tail = createUserMessage('next question');
+    const messages: Message[] = [
+      createUserMessage('{"q":0}'.repeat(5_000)),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"a":1}'.repeat(20_000) }],
+        toolCalls: [],
+        attributes: { usage: { inputOther: 30_000, output: 20_000, inputCacheCreation: 0 } },
+      },
+      tail,
+    ];
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'kept partial' } },
+        { part: { type: 'text', text: ' never reached' } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages }),
+      maxAttemptsPerStep: 1,
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === 'llm.delta.part') controller.abort();
+      },
+    });
+
+    assert(generated.outcome.type === 'aborted');
+    const usage = generated.outcome.message?.attributes?.usage;
+    expect(usage?.source).toBe('estimated');
+    expect(usage?.inputOther).toBe(50_000 + estimateMessageTokens(tail));
+    expect(usage?.output).toBeGreaterThan(0);
   });
 
   it('marks complete remote usage without cache details as remote with numeric totals and preserved raw', async () => {

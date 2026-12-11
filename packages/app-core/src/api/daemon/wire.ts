@@ -691,6 +691,15 @@ export interface WireImportCustomRegistryResult {
   models_imported: number;
 }
 
+export type WireFetchProviderModelsResult =
+  | { ok: true; models: Array<{ id: string; owned_by?: string }> }
+  | {
+      ok: false;
+      kind: 'auth' | 'not_found' | 'network' | 'timeout' | 'parse' | 'http' | 'too_large';
+      status?: number;
+      detail?: string;
+    };
+
 export interface WireConfigProvider {
   type: string;
   base_url?: string;
