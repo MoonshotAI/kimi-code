@@ -8,7 +8,7 @@ import type { ScopeKind } from './channel';
 import {
   type ChannelDescriptor,
   describeAllChannels,
-  resolveAnyScopedServiceId,
+  resolveChannelRoute,
 } from './channelRegistry';
 import { type ChannelLookup, dispatch } from './dispatcher';
 import { mapDebugError, validationEnvelope, withTimeout } from './errors';
@@ -44,7 +44,7 @@ export function registerServiceDispatcherRoutes(
   basePath: string,
   opts: ServiceDispatcherRouteOptions = {},
 ): void {
-  const lookup = opts.lookup ?? ((name) => resolveAnyScopedServiceId(core, name));
+  const lookup = opts.lookup ?? ((name) => resolveChannelRoute(core, name));
   const scopeRoutes: { path: string; scopeKind: ScopeKind }[] = [
     { path: `${basePath}/:service/:method`, scopeKind: 'core' },
     { path: `${basePath}/session/:session_id/:service/:method`, scopeKind: 'session' },

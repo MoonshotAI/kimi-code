@@ -8,12 +8,14 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it } from 'vitest';
 
-import { describeAllChannels, resolveAnyScopedServiceId } from '../src/transport/channelRegistry';
+import { describeAllChannels, resolveChannelRoute } from '../src/transport/channelRegistry';
 
 describe('channelRegistry', () => {
-  it('describes only real DI scopes', () => {
-    const scopes = new Set(describeAllChannels().map((channel) => channel.scope));
+  it('describes only real DI scopes from the explicit route allowlist', () => {
+    const channels = describeAllChannels();
+    const scopes = new Set(channels.map((channel) => channel.scope));
     expect(scopes).toEqual(new Set(['app', 'session', 'agent']));
+    expect(channels.some((channel) => channel.name === 'featureManager')).toBe(false);
   });
 
   it('resolves contributed services from the current core only', async () => {
@@ -32,15 +34,15 @@ describe('channelRegistry', () => {
     firstManager.provideUnit(TestFeature);
     secondManager.provideUnit(TestFeature);
 
-    expect(resolveAnyScopedServiceId(first, String(id))).toBe(id);
-    expect(resolveAnyScopedServiceId(second, String(id))).toBe(id);
+    expect(resolveChannelRoute(first, String(id))?.id).toBe(id);
+    expect(resolveChannelRoute(second, String(id))?.id).toBe(id);
 
     await firstManager.unprovideUnit('TestFeature');
-    expect(resolveAnyScopedServiceId(first, String(id))).toBeUndefined();
-    expect(resolveAnyScopedServiceId(second, String(id))).toBe(id);
+    expect(resolveChannelRoute(first, String(id))).toBeUndefined();
+    expect(resolveChannelRoute(second, String(id))?.id).toBe(id);
 
     await secondManager.unprovideUnit('TestFeature');
-    expect(resolveAnyScopedServiceId(second, String(id))).toBeUndefined();
+    expect(resolveChannelRoute(second, String(id))).toBeUndefined();
     first.dispose();
     second.dispose();
   });

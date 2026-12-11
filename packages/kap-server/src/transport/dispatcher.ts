@@ -1,54 +1,41 @@
 import {
   ErrorCodes,
-  getOrRestoreAgent,
   Error2,
   getLiveSessionById,
+  isServiceAvailableInScope,
+  resolveSessionAgentHandle,
   type IScopeHandle,
   type Scope,
-  type ServiceIdentifier,
+  type ServiceRoute,
 } from '@moonshot-ai/agent-core-v2';
 
 import type { ScopeKind } from './channel';
-import { resolveAnyScopedServiceId } from './channelRegistry';
+import { resolveChannelRoute } from './channelRegistry';
 import { assertSerializable } from './errors';
-import { MAIN_AGENT_ID, ensureMainAgent } from './mainAgent';
 
-export type ChannelLookup = (name: string) => ServiceIdentifier<unknown> | undefined;
+export type ChannelLookup = (name: string) => ServiceRoute | undefined;
 
 export async function resolveScope(
   core: Scope,
   scopeKind: ScopeKind,
   params: Record<string, string>,
 ): Promise<Scope | IScopeHandle> {
-  switch (scopeKind) {
-    case 'core':
-      return core;
-    case 'session': {
-      const sessionId = params['session_id'] ?? '';
-      const session = getLiveSessionById(core.accessor, sessionId);
-      if (session === undefined) {
-        throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} not found`);
-      }
-      return session;
-    }
-    case 'agent': {
-      const sessionId = params['session_id'] ?? '';
-      const agentId = params['agent_id'] ?? '';
-      const session = getLiveSessionById(core.accessor, sessionId);
-      if (session === undefined) {
-        throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} not found`);
-      }
-      if (agentId === MAIN_AGENT_ID) return ensureMainAgent(session);
-      const agent = await getOrRestoreAgent(session, agentId);
-      if (agent === undefined) {
-        throw new Error2(
-          ErrorCodes.AGENT_NOT_FOUND,
-          `agent ${agentId} not found in session ${sessionId}`,
-        );
-      }
-      return agent;
-    }
+  if (scopeKind === 'core') return core;
+  const sessionId = params['session_id'] ?? '';
+  const session = getLiveSessionById(core.accessor, sessionId);
+  if (session === undefined) {
+    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} not found`);
   }
+  if (scopeKind === 'session') return session;
+  const agentId = params['agent_id'] ?? '';
+  const agent = await resolveSessionAgentHandle(session, agentId);
+  if (agent === undefined) {
+    throw new Error2(
+      ErrorCodes.AGENT_NOT_FOUND,
+      `agent ${agentId} not found in session ${sessionId}`,
+    );
+  }
+  return agent;
 }
 
 export async function resolveService(
@@ -56,21 +43,21 @@ export async function resolveService(
   scopeKind: ScopeKind,
   params: Record<string, string>,
   serviceName: string,
-  lookup: ChannelLookup = (name) => resolveAnyScopedServiceId(core, name),
+  lookup: ChannelLookup = (name) => resolveChannelRoute(core, name),
 ): Promise<object> {
   const scope = await resolveScope(core, scopeKind, params);
-  if (scope === undefined) {
-    throw new Error2(
-      ErrorCodes.SESSION_NOT_FOUND,
-      `session ${params['session_id'] ?? ''} not found`,
-    );
-  }
-  const id = lookup(serviceName);
-  if (id === undefined) {
+  const route = lookup(serviceName);
+  if (route === undefined) {
     throw new Error2(ErrorCodes.REQUEST_INVALID, `unknown service: ${serviceName}`);
   }
+  if (!isServiceAvailableInScope(route.scope, scopeKind)) {
+    throw new Error2(
+      ErrorCodes.REQUEST_INVALID,
+      `service not available in ${scopeKind} scope: ${serviceName}`,
+    );
+  }
   try {
-    return scope.accessor.get(id) as object;
+    return scope.accessor.get(route.id) as object;
   } catch {
     throw new Error2(
       ErrorCodes.REQUEST_INVALID,
@@ -86,7 +73,7 @@ export async function dispatch(
   serviceName: string,
   method: string,
   arg: unknown,
-  lookup: ChannelLookup = (name) => resolveAnyScopedServiceId(core, name),
+  lookup: ChannelLookup = (name) => resolveChannelRoute(core, name),
 ): Promise<unknown> {
   const service = await resolveService(core, scopeKind, params, serviceName, lookup);
   const member = (service as Record<string, unknown>)[method];
