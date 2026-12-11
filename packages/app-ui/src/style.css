@@ -136,6 +136,7 @@ html[data-color-scheme="dark"] {
   --color-diff-del-fg: var(--color-danger);
   --color-fill-1: rgba(0, 0, 0, 0.03);
   --color-fill-2: rgba(0, 0, 0, 0.05);
+  --color-fill-3: rgba(0, 0, 0, 0.15);
   --color-fill-4: rgba(0, 0, 0, 0.25);
   --favicon-dark-ink-filter: none;
   --favicon-light-ink-filter: invert(0.88);
@@ -259,6 +260,7 @@ html[data-color-scheme="dark"] {
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
+  --radius-button: 10px;
   --radius-lg: 12px;
   /* Large-radius scale: lg (12) covers menus, toasts, bubbles and floating
      cards; xl (16) is the container baseline — dialogs, settings cards and
@@ -796,6 +798,7 @@ html[data-color-scheme="dark"] {
   --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
+  --color-fill-3: rgba(255, 255, 255, 0.15);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;
@@ -908,6 +911,7 @@ html[data-color-scheme="dark"] {
     --color-diff-del-bg: rgba(248, 81, 73, 0.1);
   --color-fill-1: rgba(255, 255, 255, 0.05);
   --color-fill-2: rgba(255, 255, 255, 0.1);
+  --color-fill-3: rgba(255, 255, 255, 0.15);
   --color-fill-4: rgba(255, 255, 255, 0.25);
   --favicon-dark-ink-filter: invert(0.88);
   --favicon-light-ink-filter: none;

@@ -15,6 +15,10 @@ import {
   installNewerReleaseSession,
   type KimiCliSession,
   latestRichCorpus,
+  recipeOf,
+  releasedCorpus,
+  RELEASED_ANSWER,
+  RELEASED_PROMPT,
   NEWER_RELEASE_SESSION_PROBLEM,
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
@@ -142,7 +146,7 @@ export interface ScenarioOptions {
   readonly browserSite?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
-  readonly releasedSession?: true;
+  readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
   readonly kimiCliSession?: KimiCliSession;
   readonly outsideFiles?: Readonly<Record<string, string>>;
@@ -156,6 +160,7 @@ export interface ScenarioOptions {
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
+  readonly sessionLoadLagMs?: number;
   readonly serverToken?: 'typed';
   readonly withoutProject?: true;
   readonly serverFolderTaken?: true;
@@ -184,6 +189,7 @@ export interface Workspace {
 
 export interface ReleasedSession {
   readonly id: string;
+  readonly title: string;
   readonly lastAnswer: string;
   readonly continuePrompt: string;
   readonly continueAnswer: string;
@@ -688,6 +694,7 @@ class ScenarioSession {
   private kind: CaseKind = 'self-test';
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
+  private sessionLoadLagMs: number | undefined;
   private serverToken: 'typed' | undefined;
   private withoutProject: true | undefined;
   private serverFolderTaken: true | undefined;
@@ -708,6 +715,7 @@ class ScenarioSession {
     this.options = options;
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
+    this.sessionLoadLagMs = options.sessionLoadLagMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -724,7 +732,7 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
-    const released = options.releasedSession === true ? await installReleasedSession(home) : undefined;
+    const released = options.releasedSession === undefined ? undefined : await installReleasedSession(home, options.releasedSession);
     const newer = options.newerReleaseSession === undefined ? undefined : await installNewerReleaseSession(home, options.newerReleaseSession);
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
@@ -1119,7 +1127,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1129,6 +1137,7 @@ class ScenarioSession {
       ...(this.editorMcpServers.length === 0 ? {} : { editorMcpServers: this.editorMcpServers }),
       ...(this.mcpAuthorization === undefined ? {} : { mcpAuthorization: this.mcpAuthorization }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
+      ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -1622,6 +1631,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets terminalLagMs to ${options.terminalLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
+  if (options.sessionLoadLagMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets sessionLoadLagMs, which only the Web driver applies to the session subscription; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.sessionLoadLagMs) || options.sessionLoadLagMs <= 0) {
+      throw new Error(`Scenario "${title}" sets sessionLoadLagMs to ${options.sessionLoadLagMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
   if (options.workspaceTrust !== undefined) {
     const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
     const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
@@ -1757,8 +1774,16 @@ function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
 }
 
-async function installReleasedSession(home: TestHome): Promise<ReleasedSession> {
-  const corpus = await latestRichCorpus();
+async function installReleasedSession(home: TestHome, version: true | string): Promise<ReleasedSession> {
+  const corpus = version === true ? await latestRichCorpus() : await releasedCorpus(version);
   await installCorpus(corpus, home);
-  return { id: corpus.manifest.sessionId, lastAnswer: RICH_FINAL_ANSWER, continuePrompt: RICH_CONTINUE_PROMPT, continueAnswer: RICH_CONTINUE_ANSWER };
+  const id = corpus.manifest.sessionId;
+  const recipe = recipeOf(corpus);
+  return {
+    id,
+    title: recipe === 'interactive' ? RELEASED_PROMPT : id,
+    lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
+    continuePrompt: RICH_CONTINUE_PROMPT,
+    continueAnswer: RICH_CONTINUE_ANSWER,
+  };
 }

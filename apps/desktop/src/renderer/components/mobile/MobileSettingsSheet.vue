@@ -600,7 +600,7 @@ function toggleAutoSessionTitle(): void {
           <span class="srow-main">
             <span class="srow-sub">{{ t('account.loadWorkspacesFailed') }}</span>
           </span>
-          <Button variant="ghost" size="sm" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
+          <Button variant="secondary" :disabled="client.switchingWorkspaceKey.value !== null" @click="void client.reloadManagedWorkspaces()">
             {{ t('account.retryWorkspaces') }}
           </Button>
         </div>

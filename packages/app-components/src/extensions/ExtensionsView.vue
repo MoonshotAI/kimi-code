@@ -310,11 +310,10 @@ function onPluginAdded(): void {
             <Button
               v-if="showAddPlugin"
               variant="primary"
-              size="sm"
+              icon="plus"
               class="ext-add-btn"
               @click="addPluginOpen = true"
             >
-              <Icon name="plus" size="md" />
               {{ t('extensions.addPlugin') }}
             </Button>
           </div>
@@ -565,8 +564,6 @@ function onPluginAdded(): void {
 
 .ext-add-btn {
   flex: none;
-  height: 32px;
-  border-radius: 10px;
 }
 
 .ext-subbar {

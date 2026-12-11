@@ -230,13 +230,13 @@ async function requestConfirm(device: RcDevice): Promise<void> {
       <p v-if="toggleError" class="rcp-error">{{ toggleError }}</p>
       <p v-if="initialError" class="rcp-error">
         {{ t('remoteControl.statusLoadFailed') }}：{{ statusError }}
-        <Button variant="secondary" size="sm" @click="void controller.loadStatus()">
+        <Button variant="secondary" @click="void controller.loadStatus()">
           {{ t('remoteControl.retry') }}
         </Button>
       </p>
       <p v-if="refreshError" class="rcp-error">
         {{ t('remoteControl.statusLoadFailed') }}：{{ refreshError }}
-        <Button variant="secondary" size="sm" @click="void controller.loadStatus()">
+        <Button variant="secondary" @click="void controller.loadStatus()">
           {{ t('remoteControl.retry') }}
         </Button>
       </p>

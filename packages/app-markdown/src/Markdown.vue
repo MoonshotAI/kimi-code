@@ -1,7 +1,7 @@
 <!-- @moonshot-ai/app-markdown — Markdown.vue -->
 <script lang="ts">
 import { setCustomComponents } from 'markstream-vue';
-import MarkdownImage from './MarkdownImage.vue';
+import MarkdownImage, { MarkdownImageUrlsKey } from './MarkdownImage.vue';
 
 setCustomComponents('kimi-markdown', { image: MarkdownImage });
 </script>
@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import { isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
+import { fileUrlPath, isAbsoluteLocalPath } from '@moonshot-ai/app-core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '@moonshot-ai/app-composer/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '@moonshot-ai/app-composer/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -70,7 +70,11 @@ const { t } = useKimiI18n();
 const injectedResolveImage = inject(ResolveImageKey, undefined);
 const resolveImageFn = computed(() => {
   const fn = props.resolveImage ?? injectedResolveImage;
-  return fn === undefined ? undefined : (src: string) => fn(decodeImageSrc(src));
+  return fn === undefined ? undefined : async (src: string) => {
+    const decoded = decodeImageSrc(src);
+    const resolved = await fn(decoded);
+    return resolved === decoded && decoded !== src ? fn(src) : resolved;
+  };
 });
 const openSidebarBrowserUrl = inject(OpenSidebarBrowserUrlKey, undefined);
 const resolveOpenLocalHtmlFile = inject(OpenLocalHtmlFileKey, undefined);
@@ -195,6 +199,8 @@ const allowBatchRender = computed(() => !props.streaming && !historyState);
 
 const resolvedImages = reactive(new Map<string, string>(imageKey ? imageCache?.get(imageKey, props.text) : undefined));
 const pendingImages = new Set<string>();
+const blobImageUrls = new Map<string, string>();
+provide(MarkdownImageUrlsKey, (src) => blobImageUrls.get(src));
 
 const images = computed(() => imageSources(markdownBody.value));
 
@@ -241,6 +247,7 @@ watch(resolveImageFn, () => {
   imageResolutionEpoch += 1;
   resolvedImages.clear();
   pendingImages.clear();
+  blobImageUrls.clear();
   queueImageResolution();
 })
 
@@ -250,8 +257,15 @@ function rewriteImageSrcs(text: string): string {
   const sub = (src: string): string | null => {
     if (!isLocalImageSrc(src)) return null;
     const resolved = resolvedImages.get(src);
-    if (resolved === undefined) return pendingImageSrc(images.value.findIndex(image => image.src === src));
-    return resolved === '' ? null : resolved;
+    const index = images.value.findIndex(image => image.src === src);
+    if (resolved === undefined) return pendingImageSrc(index);
+    if (resolved === '') return null;
+    if (resolved.startsWith('blob:')) {
+      const token = `https://example.invalid/blob/${index}`;
+      blobImageUrls.set(token, resolved);
+      return token;
+    }
+    return resolved;
   };
   return rewriteImageSources(text, images.value, sub);
 }
@@ -269,8 +283,9 @@ historyState?.set(imageSizesKey, imageSizes);
 function imageSourceOf(src: string): { key: string; pending: boolean } {
   const index = pendingImageIndex(src);
   if (index !== null) return { key: images.value[index]?.src ?? src, pending: true };
+  const target = blobImageUrls.get(src) ?? src;
   for (const [original, resolved] of resolvedImages) {
-    if (resolved === src) return { key: original, pending: false };
+    if (resolved === target) return { key: original, pending: false };
   }
   return { key: src, pending: false };
 }
@@ -279,7 +294,10 @@ provide(MarkdownImageSizesKey, createMarkdownImageSizes(imageSizes, imageSourceO
 
 function localImagePath(src: string): string | undefined {
   if (!isLocalImageSrc(src)) return undefined;
+  const filePath = fileUrlPath(src);
+  if (filePath !== null) return filePath;
   const path = decodeImageSrc(src);
+  if (path === '~' || path.startsWith('~/')) return undefined;
   return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
 }
 

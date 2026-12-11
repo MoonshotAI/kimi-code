@@ -188,7 +188,7 @@ function confirmReset(): void {
                   <Button
                     v-else-if="authState(server)?.phase === 'idle'"
                     size="xs"
-                    variant="primary"
+                    variant="secondary"
                     @click="authorize(server)"
                   >
                     {{ authState(server)?.cancelled === true

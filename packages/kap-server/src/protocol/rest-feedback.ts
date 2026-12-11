@@ -1,7 +1,6 @@
-import { FILE_ID_REGEX } from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import { hostIdSchema } from '@moonshot-ai/agent-core-v2/app/hostsConfig/configSection';
 import { z } from 'zod';
 import { feedbackReasonIdSchema } from './feedback-reasons';
+import { FILE_ID_REGEX, hostIdSchema } from './primitives';
 
 const identifier = z.string().trim().min(1).max(200);
 const content = z.string().trim().min(1).max(2000);
