@@ -88,6 +88,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     { timeout: 30_000 },
     async (outcome) => {
       const c = await boot();
+      c.onRequest('session/request_permission', () => ({
+        outcome: { outcome: 'selected', optionId: 'approve_once' },
+      }));
       const fixture = model!;
       const created = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
       const sessionId = created.sessionId;
