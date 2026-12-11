@@ -26,6 +26,7 @@ import { IEventBus } from '#/app/event/eventBus';
 import { IConfigService } from '#/app/config/config';
 import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { mcpToolRemovedMessage } from '#/agent/mcp/tools/mcp';
 import { sanitizeMcpNamePart } from '#/mcpCore/tool-naming';
 import { timeoutOutcome } from '#/_base/utils/promise';
 
@@ -123,6 +124,9 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
           : runLegacyStarting(context, (event) => event.veto({ output: text, isError: true }));
       },
       afterExecute: (context) => {
+        if (context.result.outcome.type !== 'failed' || context.result.outcome.error.phase !== 'resolve') {
+          return undefined;
+        }
         const text = this.describeMissingTool(context.call.name);
         return text === undefined ? undefined : legacyRejectedResult(context, text);
       },
@@ -172,16 +176,6 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   defaultTools(disclosure = this.enabled()): readonly Tool[] {
     return this.defaultToolsForDisclosure(disclosure);
-  }
-
-  initialTools(): readonly Tool[] {
-    const tools = this.initialToolInfos();
-    return this.activeEntries(tools, true).map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      parameters: tool.parameters ?? EMPTY_TOOL_PARAMETERS,
-      deferred: tool.disclosure === 'deferred' ? true : undefined,
-    }));
   }
 
   requestTools(
@@ -797,6 +791,14 @@ export class AgentToolSelectService extends Service implements IAgentToolSelectS
 
   private describeMissingTool(name: string): string | undefined {
     if (this.toolRegistry.resolve(name) !== undefined) return undefined;
+    if (
+      isMcpToolName(name) &&
+      this.mcpHandle.connectionManager.list().some(
+        (entry) => entry.status === 'removed' && name.startsWith(`mcp__${sanitizeMcpNamePart(entry.name)}__`),
+      )
+    ) {
+      return mcpToolRemovedMessage(name);
+    }
     if (!this.historicallyLoadedToolNames().has(name)) return undefined;
     if (isMcpToolName(name)) {
       return (

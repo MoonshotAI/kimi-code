@@ -156,6 +156,7 @@ describe('AgentModeMutexService integration', () => {
       { type: 'swarm_mode.enter', agentId: 'main', trigger: 'manual', time: 3 },
       { type: 'goal.create', agentId: 'main', goalId: 'g1', objective: 'legacy goal', time: 4 },
     ];
+    const persistence = new InMemoryWireRecordPersistence(records);
     await withAgent(
       context,
       async (agent) => {
@@ -163,9 +164,16 @@ describe('AgentModeMutexService integration', () => {
         expect(await agent.get(IAgentPlanService).status()).toBeNull();
         expect(agent.get(IAgentSwarmService).isActive).toBe(false);
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('paused');
+        const appended = persistence.records.slice(records.length);
+        expect(appended.filter((record) => record.type === 'goal.update')).toEqual([
+          expect.objectContaining({ status: 'paused', reason: 'Paused after agent resume', actor: 'runtime' }),
+        ]);
+        expect(appended.filter((record) => record.type === 'plan_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'swarm_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'tower_mode.exit')).toHaveLength(0);
       },
       { autoStart: false },
-      wireRecordPersistenceServices(new InMemoryWireRecordPersistence(records)),
+      wireRecordPersistenceServices(persistence),
     );
   });
 
@@ -184,12 +192,13 @@ describe('AgentModeMutexService integration', () => {
         expect(await agent.get(IAgentPlanService).status()).toMatchObject({ id: 'fork-plan' });
         expect(agent.get(IAgentSwarmService).isActive).toBe(true);
         expect(agent.get(IAgentGoalService).getGoal().goal?.status).toBe('paused');
-        const goalUpdates = persistence.records.filter(
-          (record) => record.type === 'goal.update',
-        );
-        expect(goalUpdates).toEqual([
-          expect.objectContaining({ reason: 'Paused after agent resume', actor: 'runtime' }),
+        const appended = persistence.records.slice(records.length);
+        expect(appended.filter((record) => record.type === 'goal.update')).toEqual([
+          expect.objectContaining({ status: 'paused', reason: 'Paused after agent resume', actor: 'runtime' }),
         ]);
+        expect(appended.filter((record) => record.type === 'tower_mode.exit')).toHaveLength(1);
+        expect(appended.filter((record) => record.type === 'plan_mode.exit')).toHaveLength(0);
+        expect(appended.filter((record) => record.type === 'swarm_mode.exit')).toHaveLength(0);
       },
       { autoStart: false },
       wireRecordPersistenceServices(persistence),

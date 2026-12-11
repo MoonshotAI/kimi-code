@@ -73,6 +73,8 @@ import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { IProjectTrust } from '#/project/projectTrust/projectTrust';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
+import { SessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinatorService';
 import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
 import '#/agent/toolActivation/toolActivationService';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -280,6 +282,7 @@ describe('SessionSubagentScopeCacheService', () => {
     disposables = new DisposableStore();
     ix = disposables.add(new TestInstantiationService());
     ix.set(ISessionStateService, new SessionStateService());
+    ix.set(ISessionPermissionModeCoordinator, disposables.add(new SessionPermissionModeCoordinator()));
     ix.set(IAgentStateService, new AgentStateService());
     ix.set(ISessionEventBus, new SyncDescriptor(EventBusService));
     ix.get(IAgentStateService).contributeState(permissionModeKey);
@@ -417,7 +420,7 @@ describe('SessionSubagentScopeCacheService', () => {
         onDidFinishStep: { register: () => ({ dispose: () => {} }) },
       },
       registerLoopErrorHandler: () => ({ dispose: () => {} }),
-      start: async () => {},
+      ready: async () => {},
       snapshot: () => ({
         state: 'idle',
         queue: [],
@@ -500,6 +503,7 @@ describe('SessionSubagentScopeCacheService', () => {
     ix.stub(IAgentPermissionModeService, {
       _serviceBrand: undefined,
       mode: 'manual',
+      applyStartupDefault: () => {},
       setMode: () => {},
       onDidChangeMode: Event.None,
     } as unknown as IAgentPermissionModeService);
@@ -522,7 +526,6 @@ describe('SessionSubagentScopeCacheService', () => {
         log: noopLog,
         oauthService: new McpOAuthService({ store: createMcpOAuthStore(atomicDocsStore) }),
       }),
-      isBaselineServer: () => true,
     } satisfies ISessionMcpHandle);
     ix.stub(IAgentTaskService, {
       _serviceBrand: undefined,
@@ -897,7 +900,6 @@ describe('SessionSubagentScopeCacheService eviction guards', () => {
         closingAgents.has(agentId) ? undefined : handles.get(agentId),
       list: () => [],
       remove: removeAgent,
-      broadcastPermissionMode: () => {},
       adopt: () => stubAgentContext('unused'),
     } as unknown as IAgentLifecycleService);
     ix.stub(ISessionEventBus, bus);

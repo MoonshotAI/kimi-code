@@ -43,6 +43,10 @@ const STATE_EVENT_TYPES = [
 
 export type AgentFeedSend = (agentId: string, message: AgentFeedMessage) => void;
 
+export interface AgentFeedLogger {
+  warn(obj: unknown, msg: string): void;
+}
+
 export class SessionAgentFeed implements IDisposable {
   private readonly watches = new Map<string, AgentWatch>();
   private readonly lifecycleWatches: readonly IDisposable[];
@@ -53,6 +57,7 @@ export class SessionAgentFeed implements IDisposable {
     private readonly send: AgentFeedSend,
     onDidPolicyChange: Event<void> = Event.None as Event<void>,
     private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
+    private readonly logger?: AgentFeedLogger,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId, false);
     this.lifecycleWatches = [
@@ -95,7 +100,15 @@ export class SessionAgentFeed implements IDisposable {
     if (handle === undefined) return;
     this.watches.set(
       agentId,
-      new AgentWatch(this.sessionId, agentId, handle, this.send, this.contextIntervalMs, announce),
+      new AgentWatch(
+        this.sessionId,
+        agentId,
+        handle,
+        this.send,
+        this.contextIntervalMs,
+        announce,
+        this.logger,
+      ),
     );
   }
 
@@ -126,6 +139,7 @@ class AgentWatch implements IDisposable {
     private readonly send: AgentFeedSend,
     private readonly contextIntervalMs: number,
     announce: boolean,
+    private readonly logger?: AgentFeedLogger,
   ) {
     this.lastState = readAgentState(handle, loopRunning(handle));
     const bus = optionalService(handle, IEventBus);
@@ -158,11 +172,16 @@ class AgentWatch implements IDisposable {
   }
 
   snapshot(): AgentFeedMessage[] {
-    const messages: AgentFeedMessage[] = [this.agentMessage()];
-    const context = readContextState(this.handle);
-    if (context !== undefined) messages.push(this.contextMessage(context));
-    if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
-    messages.push(this.todoMessage());
+    const messages: AgentFeedMessage[] = [];
+    try {
+      messages.push(this.agentMessage());
+      const context = this.tryReadContext('snapshot');
+      if (context !== undefined) messages.push(this.contextMessage(context));
+      if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
+      messages.push(this.todoMessage());
+    } catch (error) {
+      this.warnReadFailure('snapshot', error);
+    }
     return messages;
   }
 
@@ -199,16 +218,42 @@ class AgentWatch implements IDisposable {
     this.flushQueued = true;
     queueMicrotask(() => {
       this.flushQueued = false;
-      if (!this.disposed) this.flush();
+      if (this.disposed) return;
+      try {
+        this.flush();
+      } catch (error) {
+        this.warnReadFailure('flush', error);
+      }
     });
   }
 
   private prime(): void {
-    this.lastAgent = agentKey(this.agentMessage());
-    if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
-    this.lastTodo = todoKey(this.todoMessage());
-    const context = readContextState(this.handle);
-    this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    try {
+      this.lastAgent = agentKey(this.agentMessage());
+      if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
+      this.lastTodo = todoKey(this.todoMessage());
+      const context = this.tryReadContext('prime');
+      this.lastContext = context === undefined ? undefined : JSON.stringify(context);
+    } catch (error) {
+      this.warnReadFailure('prime', error);
+    }
+  }
+
+  private tryReadContext(stage: 'prime' | 'snapshot' | 'flush'): ContextState | undefined {
+    try {
+      return readContextState(this.handle);
+    } catch (error) {
+      this.lastContext = undefined;
+      this.warnReadFailure(stage, error);
+      return undefined;
+    }
+  }
+
+  private warnReadFailure(stage: 'prime' | 'snapshot' | 'flush', error: unknown): void {
+    this.logger?.warn(
+      { sessionId: this.sessionId, agentId: this.agentId, stage, err: error },
+      `agent state ${stage} failed`,
+    );
   }
 
   private flush(): void {
@@ -235,7 +280,7 @@ class AgentWatch implements IDisposable {
       this.send(this.agentId, todo);
     }
 
-    const context = readContextState(this.handle);
+    const context = this.tryReadContext('flush');
     if (context === undefined) return;
     const nextContext = JSON.stringify(context);
     if (nextContext === this.lastContext) return;

@@ -7,6 +7,7 @@ import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
@@ -117,14 +118,13 @@ export class AgentTaskHistoryService extends Service implements IAgentTaskHistor
     @IFlagService flags: IFlagService,
     @IAgentToolRegistryService tools: IAgentToolRegistryService,
     @IAgentToolPolicyService policy: IAgentToolPolicyService,
+    @IAgentLoopService loop: IAgentLoopService,
   ) {
     super();
     this.restored = new AgentTaskService(scopeContext.agentId);
     this.states.contributeState(taskKey);
-    this._register(dispatcher.hooks.onDidRestore.register('task.history', async (_ctx, next) => {
-      await this.reconcile();
-      await next();
-    }));
+    this._register(loop.beforeStart('taskHistory', () => this.reconcile()));
+    this._register(dispatcher.afterRestore('task.history', () => this.reconcile()));
     if (scopeContext.agentId !== MAIN_AGENT_ID) {
       this._register(
         reminder.register('subagent_background_task', ({ lastInjectedAt }) => {
@@ -264,7 +264,6 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
   }
 
   async readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail> {
-    if (this.getTask(taskId) === undefined) return { offset: 0, data: new Uint8Array() };
     const persisted = await this.outputs.readTaskOutputTail(taskId, maxBytes);
     if (persisted !== undefined) return persisted;
     const live = this.toolExecutor.handler(taskId)?.output(maxBytes);
@@ -274,9 +273,12 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
   }
 
   async readOutput(taskId: string, tail?: number): Promise<string> {
-    const output = (await this.getOutputSnapshot(taskId, Number.MAX_SAFE_INTEGER)).preview;
-    if (tail === undefined) return output;
-    const tailChars = Math.max(0, Math.trunc(tail));
+    const tailChars = tail === undefined ? 0 : Math.max(0, Math.trunc(tail));
+    const maxBytes = tailChars > 0
+      ? Math.min(Number.MAX_SAFE_INTEGER, tailChars * 3 + 3)
+      : Number.MAX_SAFE_INTEGER;
+    const chunk = await this.readOutputTail(taskId, maxBytes);
+    const output = Buffer.from(chunk.data).toString('utf8');
     if (tailChars === 0) return output;
     return output.slice(codePointBoundaryStart(output, Math.max(0, output.length - tailChars)));
   }

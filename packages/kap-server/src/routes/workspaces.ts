@@ -485,9 +485,9 @@ export async function toWireWorkspace(
   ws: Project,
   clientKind: VisibilityClientKind | undefined = visibilityClientKind(core.accessor.get(IBootstrapService).clientKind),
 ): Promise<WorkspaceWire> {
-  const workspaceIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
+  const projectIds = await core.accessor.get(IProjectAliases).resolveAliasIds(ws.id);
   const sessionCount = await core.accessor.get(ISessionIndex).count({
-    workspaceIds,
+    projectIds,
     includeArchived: true,
     visibility: clientKind,
   });

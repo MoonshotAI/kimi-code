@@ -6,8 +6,26 @@ import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
 import { isCanaryVersion, isPreviewVersion } from '../release/release-channel';
+import { bootActivePrPreview, logPrPreviewBootOutcome } from '../release/pr-preview-boot';
 import { consumePendingStableImport } from '../release/stable-settings-import';
-import { applyRuntimeEnvironmentOverrides } from './runtime-environment';
+import {
+  applyRuntimeEnvironmentOverrides,
+  captureOriginalRuntimeEnvironment,
+  logRuntimeEnvironmentBootIssue,
+} from './runtime-environment';
+
+const DEV_RELAUNCH_EXIT_CODE = 75;
+
+if (!app.isPackaged && process.env['KIMI_DESKTOP_DEV_SUPERVISOR'] === '1') {
+  let devRelaunchRequested = false;
+  const originalExit = app.exit.bind(app);
+  app.relaunch = (): void => {
+    devRelaunchRequested = true;
+  };
+  app.exit = (exitCode?: number): void => {
+    originalExit(devRelaunchRequested && (exitCode === undefined || exitCode === 0) ? DEV_RELAUNCH_EXIT_CODE : exitCode);
+  };
+}
 
 if (isCanaryVersion(app.getVersion())) {
   app.setName('Kimi Code Canary');
@@ -22,32 +40,37 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
     .then(({ restorePowerSettingsForUninstall }) => restorePowerSettingsForUninstall())
     .catch(() => app.exit(1));
 } else {
-  applyRuntimeEnvironmentOverrides();
-  initMainLogging();
-  logLaunchBanner();
-  startCrashReporter();
-  if (isCanaryVersion(app.getVersion())) {
-    try {
-      consumePendingStableImport(app.getPath('userData'), log);
-    } catch (error) {
-      log.warn(`[kimi-desktop] stable UI-settings import errored: ${error instanceof Error ? error.message : String(error)}`);
+  captureOriginalRuntimeEnvironment();
+  if (!bootActivePrPreview()) {
+    applyRuntimeEnvironmentOverrides();
+    initMainLogging();
+    logRuntimeEnvironmentBootIssue(log);
+    logLaunchBanner();
+    logPrPreviewBootOutcome(log);
+    startCrashReporter();
+    if (isCanaryVersion(app.getVersion())) {
+      try {
+        consumePendingStableImport(app.getPath('userData'), log);
+      } catch (error) {
+        log.warn(`[kimi-desktop] stable UI-settings import errored: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
-  }
-  registerAppSchemes();
+    registerAppSchemes();
 
-  void startShellEnvProbe();
+    void startShellEnvProbe();
 
-  app.commandLine.appendSwitch(
-    'enable-features',
-    [
-      'DocumentPolicyIncludeJSCallStacksInCrashReports',
-      ...(process.platform === 'linux' ? ['GlobalShortcutsPortal'] : []),
-    ].join(','),
-  );
+    app.commandLine.appendSwitch(
+      'enable-features',
+      [
+        'DocumentPolicyIncludeJSCallStacksInCrashReports',
+        ...(process.platform === 'linux' ? ['GlobalShortcutsPortal'] : []),
+      ].join(','),
+    );
 
-  if (process.argv.includes('--screenshot-diagnostics')) {
-    void import('../screenshot/screenshot-diagnostics').then(({ runScreenshotDiagnostics }) => runScreenshotDiagnostics());
-  } else {
-    void import('./lifecycle').then(({ main }) => main());
+    if (process.argv.includes('--screenshot-diagnostics')) {
+      void import('../screenshot/screenshot-diagnostics').then(({ runScreenshotDiagnostics }) => runScreenshotDiagnostics());
+    } else {
+      void import('./lifecycle').then(({ main }) => main());
+    }
   }
 }

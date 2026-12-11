@@ -12,6 +12,7 @@ export interface HostProcessOptions {
   readonly windowsHide?: boolean;
   readonly mergeStderr?: boolean;
   readonly timeout?: number;
+  readonly outputFile?: string;
 }
 
 export interface IHostProcess {
@@ -22,6 +23,7 @@ export interface IHostProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  readonly outputFile?: string;
   wait(): Promise<number>;
   kill(signal?: NodeJS.Signals): Promise<void>;
   forceKillSync?(): void;

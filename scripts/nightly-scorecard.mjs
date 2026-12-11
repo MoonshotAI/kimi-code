@@ -1,0 +1,260 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+
+import { featureCoverage, featureCoverageMarkdown } from './e2e-feature-coverage.mjs';
+import { crossNight, EARLIER_NIGHTS, nightIndex, resultPart } from './nightly-history.mjs';
+
+export const METRICS_SCHEMA = 1;
+export const GREEN_RATE_TARGET = 0.8;
+export const REPEAT_JOB = 'Repeat cases three times';
+export const PERF_JOB = 'Performance';
+export const FINDER_JOBS = ['Engine random sequences', REPEAT_JOB, PERF_JOB];
+
+const KINDS = ['count', 'ratio', 'wallclock'];
+const METRIC_NAME = /^[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*$/;
+const PLATFORMS = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
+const DOCUMENT_PLATFORMS = new Set([...Object.keys(PLATFORMS), 'all']);
+const FAILED = new Set(['failed', 'timedOut', 'interrupted']);
+const MARK_KINDS = ['new', 'persistent', 'flaky', 'gap', 'unknown', 'untracked'];
+
+function metric(name, value, unit, kind, labels = {}, baseline = null) {
+  return { name, value, unit, kind, baseline, labels };
+}
+
+function isFinder(name) {
+  return FINDER_JOBS.some(prefix => name.startsWith(prefix));
+}
+
+export function greenNight(record) {
+  return record.jobs.every(job => isFinder(job.name) || job.conclusion === 'success' || job.conclusion === 'skipped');
+}
+
+function isMetric(entry) {
+  return (
+    typeof entry?.name === 'string' &&
+    METRIC_NAME.test(entry.name) &&
+    typeof entry.value === 'number' &&
+    Number.isFinite(entry.value) &&
+    typeof entry.unit === 'string' &&
+    entry.unit !== '' &&
+    KINDS.includes(entry.kind) &&
+    (entry.baseline === null || (typeof entry.baseline === 'number' && Number.isFinite(entry.baseline))) &&
+    typeof entry.labels === 'object' &&
+    entry.labels !== null &&
+    Object.values(entry.labels).every(value => typeof value === 'string')
+  );
+}
+
+export function readMetricDocuments(dir) {
+  let entries;
+  try {
+    entries = readdirSync(dir, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return { documents: [], problems: [] };
+    throw error;
+  }
+  const documents = [];
+  const problems = [];
+  for (const entry of entries.filter(item => item.isFile() && item.name.endsWith('.json')).toSorted((a, b) => join(a.parentPath, a.name).localeCompare(join(b.parentPath, b.name)))) {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(dir, path);
+    try {
+      const document = JSON.parse(readFileSync(path, 'utf8'));
+      if (document?.schema !== METRICS_SCHEMA || typeof document.source !== 'string' || typeof document.commit !== 'string' || !DOCUMENT_PLATFORMS.has(document.platform) || !Array.isArray(document.metrics)) throw new Error(`不是 schema ${METRICS_SCHEMA} 的指标文件`);
+      const broken = document.metrics.filter(entry => !isMetric(entry));
+      if (broken.length > 0) throw new Error(`${broken.length} 条指标的字段不对，例如 ${JSON.stringify(broken[0]).slice(0, 120)}`);
+      documents.push(document);
+    } catch (error) {
+      problems.push(`${name}：${error.message}`);
+    }
+  }
+  return { documents, problems };
+}
+
+function caseResults(results, part) {
+  return results.filter(result => Array.isArray(result.cases) && (part === undefined || resultPart(result) === part));
+}
+
+function caseOutcomes(results) {
+  const outcomes = new Map();
+  for (const result of results) {
+    for (const entry of result.cases) {
+      if (entry.status === 'skipped') continue;
+      const key = [result.platform, entry.projectName, entry.file, entry.title].join('\u0000');
+      const failed = FAILED.has(entry.status);
+      outcomes.set(key, { platform: result.platform, failed: (outcomes.get(key)?.failed ?? false) || failed });
+    }
+  }
+  return outcomes;
+}
+
+function platformCases(results) {
+  const platforms = new Map();
+  for (const { platform, failed } of caseOutcomes(results).values()) {
+    const counts = platforms.get(platform) ?? { ran: 0, failed: 0 };
+    platforms.set(platform, { ran: counts.ran + 1, failed: counts.failed + (failed ? 1 : 0) });
+  }
+  return [...platforms].toSorted(([left], [right]) => left.localeCompare(right));
+}
+
+function unstableCases(nights) {
+  const seen = new Map();
+  for (const night of nights) {
+    for (const [key, { failed }] of caseOutcomes(caseResults(night.results, 'e2e'))) {
+      const states = seen.get(key) ?? new Set();
+      states.add(failed);
+      seen.set(key, states);
+    }
+  }
+  return { ran: seen.size, unstable: [...seen.values()].filter(states => states.size === 2).length };
+}
+
+function redStreak(nights) {
+  const end = nights.findIndex(night => night.missing === true || greenNight(night));
+  return end === -1 ? nights.length : end;
+}
+
+export function failureMarks(record, history) {
+  const indexes = history.slice(0, EARLIER_NIGHTS).map(nightIndex);
+  return record.results.flatMap(result =>
+    (result.failures ?? []).map(failure => {
+      const mark = crossNight(indexes, result, failure);
+      return mark === undefined ? { kind: 'untracked' } : mark;
+    }),
+  );
+}
+
+function caseMetrics(record) {
+  return caseResults(record.results).flatMap(result =>
+    result.cases.flatMap(entry =>
+      (entry.metrics ?? []).map(item => ({
+        ...item,
+        labels: { ...item.labels, platform: result.platform, project: entry.projectName, file: entry.file, title: entry.title, repeat: String(entry.repeat ?? 0), part: resultPart(result) },
+      })),
+    ),
+  );
+}
+
+function unitMetrics(record) {
+  const platforms = new Map();
+  for (const result of record.results.filter(item => resultPart(item) === 'unit' && Array.isArray(item.files))) {
+    const counts = platforms.get(result.platform) ?? { files: 0, tests: 0, failed: 0 };
+    for (const file of result.files) {
+      counts.files += 1;
+      counts.tests += file.passed + file.failed;
+      counts.failed += file.failed;
+    }
+    platforms.set(result.platform, counts);
+  }
+  return [...platforms].flatMap(([platform, counts]) => [
+    metric('unit.files.ran', counts.files, 'files', 'count', { platform }),
+    metric('unit.tests.ran', counts.tests, 'tests', 'count', { platform }),
+    metric('unit.tests.failed', counts.failed, 'tests', 'count', { platform }),
+  ]);
+}
+
+function percent(value) {
+  return `${(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
+}
+
+function headline({ nights, green, streak, cases, unstable, problems }) {
+  const parts = [`近 ${nights} 晚全绿 ${green} 晚（目标 ${percent(GREEN_RATE_TARGET)}）`];
+  if (streak > 0) parts.push(`已连红 ${streak} 晚`);
+  if (cases.length > 0) parts.push(`今晚 E2E 用例通过率 ${cases.map(([platform, counts]) => `${PLATFORMS[platform] ?? platform} ${percent((counts.ran - counts.failed) / counts.ran)}`).join('、')}`);
+  parts.push(`近 ${nights} 晚时红时绿的用例 ${unstable} 条`);
+  if (problems > 0) parts.push(`有 ${problems} 项数据没读全，见运行页摘要`);
+  return `记分卡：${parts.join('；')}`;
+}
+
+export function scorecard({ record, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
+  const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
+  const problems = [...readProblems, ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
+  const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
+  if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
+  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, catalog: runCatalog, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
+  const known = nights.filter(night => night.missing !== true);
+  const green = known.filter(greenNight).length;
+  const streak = redStreak(nights);
+  const cases = platformCases(caseResults(record.results, 'e2e'));
+  const repeats = platformCases(caseResults(record.results, 'repeat'));
+  const window = unstableCases(known);
+  const marks = failureMarks(record, history);
+  const ranJobs = record.jobs.filter(job => job.conclusion !== 'skipped');
+  const brokenJobs = ranJobs.filter(job => job.conclusion !== 'success');
+  const metrics = [
+    metric('nightly.jobs.ran', ranJobs.length, 'jobs', 'count'),
+    metric('nightly.jobs.failed', brokenJobs.filter(job => !isFinder(job.name)).length, 'jobs', 'count', { group: 'suite' }),
+    metric('nightly.jobs.failed', brokenJobs.filter(job => isFinder(job.name)).length, 'jobs', 'count', { group: 'finder' }),
+    metric('nightly.green', greenNight(record) ? 1 : 0, 'nights', 'count'),
+    metric('nightly.green_nights', green, 'nights', 'count', { nights: String(known.length) }),
+    metric('nightly.green_rate', green / known.length, 'ratio', 'ratio', { nights: String(known.length), target: String(GREEN_RATE_TARGET) }),
+    metric('nightly.red_streak', streak, 'nights', 'count'),
+    ...cases.flatMap(([platform, counts]) => [
+      metric('e2e.cases.ran', counts.ran, 'cases', 'count', { platform }),
+      metric('e2e.cases.failed', counts.failed, 'cases', 'count', { platform }),
+      metric('e2e.cases.pass_rate', (counts.ran - counts.failed) / counts.ran, 'ratio', 'ratio', { platform }),
+    ]),
+    ...repeats.flatMap(([platform, counts]) => [
+      metric('e2e.repeat.cases.ran', counts.ran, 'cases', 'count', { platform }),
+      metric('e2e.repeat.cases.failed', counts.failed, 'cases', 'count', { platform }),
+    ]),
+    metric('e2e.cases.unstable', window.unstable, 'cases', 'count', { nights: String(known.length) }),
+    metric('e2e.cases.unstable_rate', window.ran === 0 ? 0 : window.unstable / window.ran, 'ratio', 'ratio', { nights: String(known.length) }),
+    ...MARK_KINDS.map(kind => metric('nightly.failures', marks.filter(mark => mark.kind === kind).length, 'failures', 'count', { mark: kind })),
+    ...unitMetrics(record),
+    ...caseMetrics(record),
+    ...(coverage?.metrics ?? []),
+    ...metricDocuments.flatMap(document => document.metrics.map(item => ({ ...item, labels: { platform: document.platform, ...item.labels, source: document.source } }))),
+  ];
+  return {
+    schema: METRICS_SCHEMA,
+    source: 'nightly-scorecard',
+    commit: record.run.sha,
+    platform: 'all',
+    run: { id: record.run.id, url: record.run.url, createdAt: record.run.createdAt },
+    nights: nights.map(night => ({ id: night.run.id, sha: night.run.sha, createdAt: night.run.createdAt, green: night.missing === true ? null : greenNight(night) })),
+    headline: headline({ nights: known.length, green, streak, cases, unstable: window.unstable, problems: problems.length }),
+    problems,
+    metrics,
+    ...(coverage === undefined ? {} : { featureCoverage: coverage }),
+  };
+}
+
+const COVERAGE_METRICS = new Set(['features.count', 'features.tested_rate', 'features.e2e_rate', 'e2e.journeys.cells', 'e2e.journeys.coverage']);
+const NIGHT_STATES = { true: '绿', false: '红', null: '没有记录' };
+
+function value(entry) {
+  if (entry.kind === 'ratio' && entry.unit === 'ratio') return percent(entry.value);
+  return `${Number.isInteger(entry.value) ? entry.value : entry.value.toFixed(2)} ${entry.unit}`;
+}
+
+function labelText(labels) {
+  const text = Object.entries(labels)
+    .map(([key, entry]) => `${key}=${entry}`)
+    .join(', ');
+  return text === '' ? '—' : text.replaceAll('|', String.raw`\|`);
+}
+
+export function scorecardMarkdown(card) {
+  const headlineNames = new Set(['nightly.jobs.ran', 'nightly.jobs.failed', 'nightly.green', 'nightly.green_nights', 'nightly.green_rate', 'nightly.red_streak', 'e2e.cases.ran', 'e2e.cases.failed', 'e2e.cases.pass_rate', 'e2e.repeat.cases.ran', 'e2e.repeat.cases.failed', 'e2e.cases.unstable', 'e2e.cases.unstable_rate', 'nightly.failures', 'unit.files.ran', 'unit.tests.ran', 'unit.tests.failed']);
+  const own = card.metrics.filter(entry => headlineNames.has(entry.name));
+  const others = card.metrics.filter(entry => !headlineNames.has(entry.name) && !COVERAGE_METRICS.has(entry.name));
+  const counts = new Map();
+  for (const entry of others) counts.set(`${entry.labels.source ?? 'e2e'} · ${entry.name}`, (counts.get(`${entry.labels.source ?? 'e2e'} · ${entry.name}`) ?? 0) + 1);
+  const lines = [
+    '## 每晚记分卡',
+    '',
+    card.headline,
+    '',
+    `前几晚：${card.nights.map(night => `${night.createdAt.slice(0, 10)} ${NIGHT_STATES[String(night.green)]}`).join('，')}`,
+    '',
+    '| 指标 | 维度 | 值 |',
+    '|---|---|---|',
+    ...own.map(entry => `| \`${entry.name}\` | ${labelText(entry.labels)} | ${value(entry)} |`),
+  ];
+  if (counts.size > 0) {
+    lines.push('', '其他专题和作业交来的指标（完整的在 artifact `nightly-scorecard` 的 `scorecard.json` 里）：', '', ...[...counts].map(([name, count]) => `- ${name}：${count} 条`));
+  }
+  if (card.problems.length > 0) lines.push('', '没读全的数据：', '', ...card.problems.map(problem => `- ${problem}`));
+  return `${lines.join('\n')}\n${card.featureCoverage === undefined ? '' : `\n${featureCoverageMarkdown(card.featureCoverage)}`}`;
+}

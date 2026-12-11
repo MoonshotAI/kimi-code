@@ -1,4 +1,4 @@
-import { setTimeout as delay } from 'node:timers/promises';
+import { setImmediate as yieldToEventLoop, setTimeout as delay } from 'node:timers/promises';
 
 import { DisposableStore, MutableDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { ref, type LiveRef } from '#/_base/di/instantiation';
@@ -11,7 +11,11 @@ import { IntervalTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { SessionIndexDegradedEvent } from '#/app/telemetry/events';
+import type {
+  SessionIndexDegradedEvent,
+  SessionIndexReadFallbackEvent,
+  SessionIndexReconciledEvent,
+} from '#/app/telemetry/events';
 import {
   SESSION_INDEX_KEY,
   SESSION_INDEX_SCOPE,
@@ -20,14 +24,20 @@ import {
 import { isVisibleToClient } from '#/app/clientKind/clientKind';
 import { isError2 } from '#/errors';
 import { databaseBaseEnabled } from '#/persistence/configSection';
+import { sqliteErrorType } from '#/persistence/sqliteError';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { SessionErrors } from '#/session/errors';
 import { normalizeSessionDirs } from '#/session/workspaceContext/workspaceRoots';
 import {
+  decodeGroupCursor,
+  encodeGroupCursor,
+  InvalidGroupCursorError,
   IQueryStore,
   QueryStoreVersionMismatchError,
   type Checkpoint,
+  type GroupCursor,
+  type GroupPageRow,
   type Page,
   type QueryFilter,
 } from '#/persistence/interface/queryStore';
@@ -40,11 +50,21 @@ import {
   ISessionIndexMirror,
   PARENT_SESSION_ID_KEY,
   type SessionCountQuery,
+  type SessionDirectoryPage,
+  type SessionDirectoryQuery,
   type SessionIndexStatus,
   type SessionIndexState,
   type SessionListQuery,
   type SessionSummary,
 } from './sessionIndex';
+import {
+  compareGroupCursor,
+  directoryGroupKey,
+  directoryOf,
+  directoryQueryFilter,
+  foldDirectoryGroups,
+  matchesDirectorySummary,
+} from './sessionDirectoryGroups';
 import { markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
 import {
   SESSION_COLLECTION,
@@ -68,7 +88,46 @@ const DEGRADED_RETRY_MS = 30_000;
 const SCHEMA_MISMATCH_REASON = 'schema mismatch';
 const PROJECTION_LOCK_MAX_WAIT_MS = 300_000;
 const PROJECTION_LOCK_BACKOFF_MS = [50, 100, 200, 400, 500] as const;
+const PREPARING_MANIFEST_WAIT_MS = 50;
+const FALLBACK_REPORT_INTERVAL_MS = 60_000;
 const UNBOUNDED = Number.MAX_SAFE_INTEGER;
+const LEGACY_GROUP_CHUNK_SIZE = 500;
+
+type SharedSessionQuery = Pick<
+  SessionListQuery,
+  'projectIds' | 'includeArchived' | 'visibility'
+>;
+
+function applySharedQueryFilters(
+  filter: Record<string, unknown>,
+  query: SharedSessionQuery,
+): void {
+  if (query.projectIds !== undefined) {
+    filter['projectId'] =
+      query.projectIds.length === 1
+        ? query.projectIds[0]
+        : { $in: [...query.projectIds] };
+  }
+  if (query.includeArchived !== true) filter['archived'] = false;
+  if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
+}
+
+function matchesSharedQuery(
+  summary: SessionSummary,
+  query: SharedSessionQuery,
+  allowedProjects?: ReadonlySet<string>,
+): boolean {
+  if (allowedProjects !== undefined) {
+    if (!allowedProjects.has(summary.projectId)) return false;
+  } else if (query.projectIds !== undefined && !query.projectIds.includes(summary.projectId)) {
+    return false;
+  }
+  if (query.includeArchived !== true && summary.archived) return false;
+  return isVisibleToClient(summary.visibility, query.visibility);
+}
+
+type ReadOperation = SessionIndexReadFallbackEvent['operation'];
+type FallbackReason = SessionIndexReadFallbackEvent['fallback_reason'];
 
 interface CursorPosition {
   readonly u: number;
@@ -110,7 +169,7 @@ function isSessionSummaryShape(value: unknown): value is SessionSummary {
   const summary = value as Record<string, unknown>;
   return (
     typeof summary['id'] === 'string' &&
-    typeof summary['workspaceId'] === 'string' &&
+    typeof summary['projectId'] === 'string' &&
     typeof summary['createdAt'] === 'number' &&
     typeof summary['updatedAt'] === 'number' &&
     typeof summary['archived'] === 'boolean'
@@ -177,7 +236,11 @@ export class FileSessionIndex implements ISessionIndex {
   private degradedCount = 0;
   private nextPrepareRetryAt = 0;
   private lastDegradedKey: string | undefined;
+  private lastFallbackReason: FallbackReason | undefined;
+  private lastFallbackReportedAt = 0;
+  private prepareWork: 'fresh' | 'reconciled' | 'projected' = 'fresh';
   private prepareFlight: Promise<SessionIndexStatus> | undefined;
+  private readinessFlight: Promise<SessionIndexStatus> | undefined;
   private projectFlight: Promise<void> | undefined;
   private reconcileFlight: Promise<void> | undefined;
   private readonly shutdown = new AbortController();
@@ -189,7 +252,7 @@ export class FileSessionIndex implements ISessionIndex {
   private readonly scanCache: SessionScanCache;
   private primarySnapshot?: Readonly<Record<string, string>>;
   private primaryRefreshTail: Promise<void> = Promise.resolve();
-  private readonly workspacePersistenceSubscription = this.disposables.add(
+  private readonly projectPersistenceSubscription = this.disposables.add(
     new MutableDisposable<IDisposable>(),
   );
 
@@ -203,8 +266,8 @@ export class FileSessionIndex implements ISessionIndex {
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ILogService private readonly log: ILogService,
-    @ref(IProjectService) private readonly workspaces: LiveRef<IProjectService>,
-    @ref(IProjectPersistence) private readonly workspaceStore: LiveRef<IProjectPersistence>,
+    @ref(IProjectService) private readonly projects: LiveRef<IProjectService>,
+    @ref(IProjectPersistence) private readonly projectStore: LiveRef<IProjectPersistence>,
   ) {
     this.scanCache = new SessionScanCache(storage, docs, bootstrap.scope('sessions'));
     this.projector = new SessionIndexProjector({
@@ -212,13 +275,14 @@ export class FileSessionIndex implements ISessionIndex {
       docs,
       queryStore,
       log,
+      telemetry,
       sessionsScope: bootstrap.scope('sessions'),
       scanCache: this.scanCache,
       shutdownSignal: this.shutdown.signal,
-      primaryByWorkspace: () => this.primaryByWorkspace(),
+      primaryByProject: () => this.primaryByProject(),
     });
     const subscribe = (): void => {
-      this.workspacePersistenceSubscription.value = this.workspaceStore.current?.onDidChange(() => {
+      this.projectPersistenceSubscription.value = this.projectStore.current?.onDidChange(() => {
         this.primaryRefreshTail = this.primaryRefreshTail.then(
           () => this.refreshPrimaries(),
           () => this.refreshPrimaries(),
@@ -228,7 +292,7 @@ export class FileSessionIndex implements ISessionIndex {
         });
       });
     };
-    this.disposables.add(this.workspaceStore.onDidChange(subscribe));
+    this.disposables.add(this.projectStore.onDidChange(subscribe));
     subscribe();
   }
 
@@ -270,11 +334,39 @@ export class FileSessionIndex implements ISessionIndex {
   async prepare(options?: { deadlineMs?: number }): Promise<SessionIndexStatus> {
     if (this.shutdown.signal.aborted || !this.readModelEnabled()) return this.status();
     if (this.statusReason === SCHEMA_MISMATCH_REASON) return this.status();
-    this.prepareFlight ??= this.doPrepare().finally(() => {
-      this.prepareFlight = undefined;
-    });
+    if (this.prepareFlight === undefined) {
+      const startedAt = Date.now();
+      let signalReady!: () => void;
+      const readiness = new Promise<SessionIndexStatus>((resolve) => {
+        signalReady = () => resolve(this.status());
+      });
+      this.readinessFlight = readiness;
+      this.prepareFlight = this.doPrepare(signalReady)
+        .then((status) => {
+          signalReady();
+          this.telemetry.track2('session_index_prepare_finished', {
+            outcome: status.state === 'ready' ? `ready_${this.prepareWork}` : 'degraded',
+            duration_ms: Date.now() - startedAt,
+            ...(options?.deadlineMs !== undefined ? { deadline_ms: options.deadlineMs } : {}),
+          });
+          return status;
+        })
+        .finally(() => {
+          this.prepareFlight = undefined;
+          this.readinessFlight = undefined;
+        });
+    }
     if (options?.deadlineMs === undefined) return this.prepareFlight;
-    return (await this.withDeadline(this.prepareFlight, options.deadlineMs)) ?? this.status();
+    const startedAt = Date.now();
+    const settled = await this.withDeadline(this.readinessFlight!, options.deadlineMs);
+    if (settled !== undefined) return settled;
+    const status = this.status();
+    this.telemetry.track2('session_index_prepare_finished', {
+      outcome: 'timeout',
+      duration_ms: Date.now() - startedAt,
+      deadline_ms: options.deadlineMs,
+    });
+    return status;
   }
 
   status(): SessionIndexStatus {
@@ -301,25 +393,32 @@ export class FileSessionIndex implements ISessionIndex {
     }
   }
 
-  private async doPrepare(): Promise<SessionIndexStatus> {
+  private async doPrepare(signalReady: () => void): Promise<SessionIndexStatus> {
     if (this.state === 'ready') return this.status();
     this.state = 'preparing';
+    this.prepareWork = 'fresh';
     try {
-      this.primarySnapshot ??= await this.primaryByWorkspace();
+      this.primarySnapshot ??= await this.primaryByProject();
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest !== undefined && (manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
         this.markSchemaMismatch('session index schema is newer than this version');
         return this.status();
       }
       if (manifest === undefined || manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
+        this.prepareWork = 'projected';
         await this.ensureProjection(false);
+        signalReady();
       } else {
         this.generation = manifest.seq;
+        this.markReady();
+        signalReady();
         if (!(await this.manifestPrimariesFresh(manifest))) {
+          this.prepareWork = 'reconciled';
           await this.ensureProjection(false);
         } else if (!(await this.manifestFresh(manifest))) {
+          this.prepareWork = 'reconciled';
           try {
-            await this.reconcile(manifest.seq);
+            await this.reconcile(manifest.seq, 'startup');
           } catch (error) {
             if (error instanceof QueryStoreVersionMismatchError) throw error;
             const published = await this.queryStore
@@ -348,35 +447,35 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async manifestPrimariesFresh(manifest: Checkpoint): Promise<boolean> {
-    return samePrimaryByProject(manifest.workspacePrimaries, await this.primaryByWorkspace());
+    return samePrimaryByProject(manifest.projectPrimaries, await this.primaryByProject());
   }
 
   private manifestFresh(manifest: Checkpoint): Promise<boolean> {
-    return this.workspaceSignalsFresh(manifest.workspaceSignals, manifest.workspacePrimaries);
+    return this.projectSignalsFresh(manifest.projectSignals, manifest.projectPrimaries);
   }
 
-  private async workspaceSignalsFresh(
+  private async projectSignalsFresh(
     signals: Record<string, number> | undefined,
-    workspacePrimaries: Readonly<Record<string, string>> | undefined,
+    projectPrimaries: Readonly<Record<string, string>> | undefined,
   ): Promise<boolean> {
     if (signals === undefined) return false;
     try {
-      const [marks, workspaceIds, primaries] = await Promise.all([
+      const [marks, projectIds, primaries] = await Promise.all([
         listDirtyMarks(this.storage, this.sessionsScope),
         listProjectIds(this.storage, this.sessionsScope),
-        this.primaryByWorkspace(),
+        this.primaryByProject(),
       ]);
-      if (!samePrimaryByProject(workspacePrimaries, primaries)) return false;
+      if (!samePrimaryByProject(projectPrimaries, primaries)) return false;
       if (marks.length > 0) return false;
-      if (workspaceIds.length !== Object.keys(signals).length) return false;
+      if (projectIds.length !== Object.keys(signals).length) return false;
       const currentSignals = await Promise.all(
-        workspaceIds.map(
-          async (workspaceId) =>
-            [workspaceId, await this.storage.mtime(this.sessionsScope, workspaceId)] as const,
+        projectIds.map(
+          async (projectId) =>
+            [projectId, await this.storage.mtime(this.sessionsScope, projectId)] as const,
         ),
       );
       return currentSignals.every(
-        ([workspaceId, mtime]) => signals[workspaceId] !== undefined && mtime === signals[workspaceId],
+        ([projectId, mtime]) => signals[projectId] !== undefined && mtime === signals[projectId],
       );
     } catch (error) {
       this.log.warn('session index freshness check failed; treating the index as stale', {
@@ -486,13 +585,16 @@ export class FileSessionIndex implements ISessionIndex {
       const manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
       if (manifest === undefined) return;
       this.generation = manifest.seq;
-      await this.reconcile(manifest.seq);
+      await this.reconcile(manifest.seq, 'manual');
     });
   }
 
-  private async reconcile(generation: number): Promise<void> {
+  private async reconcile(
+    generation: number,
+    trigger: SessionIndexReconciledEvent['trigger'],
+  ): Promise<void> {
     const run = async (): Promise<void> => {
-      if (!this.shutdown.signal.aborted) await this.projector.reconcile(generation);
+      if (!this.shutdown.signal.aborted) await this.projector.reconcile(generation, trigger);
     };
     const flight = this.reconcileFlight?.then(run, run) ?? run();
     this.reconcileFlight = flight;
@@ -541,7 +643,7 @@ export class FileSessionIndex implements ISessionIndex {
       if (!(await this.manifestPrimariesFresh(manifest))) {
         await this.ensureProjection();
       } else {
-        await this.reconcile(manifest.seq);
+        await this.reconcile(manifest.seq, 'interval');
       }
     } catch (error) {
       this.log.warn('session index reconciliation failed', { error: String(error) });
@@ -558,6 +660,7 @@ export class FileSessionIndex implements ISessionIndex {
     this.state = 'ready';
     this.statusReason = undefined;
     this.lastDegradedKey = undefined;
+    this.lastFallbackReason = undefined;
     this.ensureReconcileTimer();
     this.mirror.generationPublished();
   }
@@ -592,9 +695,7 @@ export class FileSessionIndex implements ISessionIndex {
     if (error !== undefined) {
       properties.error_type = isError2(error)
         ? error.code
-        : error instanceof Error
-          ? error.name
-          : 'Unknown';
+        : (sqliteErrorType(error) ?? (error instanceof Error ? error.name : 'Unknown'));
     }
     this.telemetry.track2('session_index_degraded', properties);
   }
@@ -602,6 +703,7 @@ export class FileSessionIndex implements ISessionIndex {
   get(id: string): Promise<SessionSummary | undefined> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'get',
         () => this.getFromReadModel(id),
         () => this.getLegacy(id),
       ),
@@ -611,8 +713,19 @@ export class FileSessionIndex implements ISessionIndex {
   listRecent(query: SessionListQuery): Promise<Page<SessionSummary>> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'list',
         () => this.listRecentFromReadModel(query),
         () => this.listLegacy(query),
+      ),
+    );
+  }
+
+  listByDirectory(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
+    return this.runWhileOpen(() =>
+      this.withReadModel(
+        'list_directory',
+        () => this.listByDirectoryFromReadModel(query),
+        () => this.listByDirectoryLegacy(query),
       ),
     );
   }
@@ -620,6 +733,7 @@ export class FileSessionIndex implements ISessionIndex {
   count(query: SessionCountQuery): Promise<number> {
     return this.runWhileOpen(() =>
       this.withReadModel(
+        'count',
         () => this.countFromReadModel(query),
         () => this.countLegacy(query),
       ),
@@ -633,9 +747,10 @@ export class FileSessionIndex implements ISessionIndex {
       await this.mirror.evict(id);
       await Promise.allSettled([this.prepareFlight, this.projectFlight, this.reconcileFlight]);
       await this.withReadModel(
+        'remove',
         (generation) =>
           indexWriteInProgress
-            ? this.reconcile(generation)
+            ? this.reconcile(generation, 'remove')
             : this.queryStore.delete(SESSION_COLLECTION, id),
         () => Promise.resolve(),
       );
@@ -648,56 +763,102 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async withReadModel<T>(
+    operation: ReadOperation | 'remove',
     op: (generation: number) => Promise<T>,
     legacy: () => Promise<T>,
   ): Promise<T> {
     if (!this.readModelEnabled()) return legacy();
+    const fallback = (reason: FallbackReason): Promise<T> =>
+      operation === 'remove' ? legacy() : this.readLegacyWithTelemetry(operation, reason, legacy);
     if (this.state === 'uninitialized') {
       void this.prepare();
-      return legacy();
+      return fallback('uninitialized');
     }
-    if (this.state === 'preparing') return legacy();
     if (this.state === 'degraded') {
-      if (this.statusReason !== SCHEMA_MISMATCH_REASON && Date.now() >= this.nextPrepareRetryAt) {
+      if (this.statusReason === SCHEMA_MISMATCH_REASON) return fallback('schema_mismatch');
+      if (Date.now() >= this.nextPrepareRetryAt) {
         void this.prepare();
+      } else if (this.generation === undefined) {
+        return fallback('degraded');
       }
-      return legacy();
     }
+    if (this.state === 'preparing' && this.projectFlight !== undefined && this.generation === undefined) {
+      return fallback('preparing');
+    }
+    const pendingManifest = this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
     let manifest: Checkpoint | undefined;
     try {
-      manifest = await this.queryStore.getCheckpoint(SESSION_INDEX_MANIFEST);
+      manifest =
+        this.state === 'preparing'
+          ? await this.withDeadline(pendingManifest, PREPARING_MANIFEST_WAIT_MS)
+          : await pendingManifest;
     } catch (error) {
       if (error instanceof QueryStoreVersionMismatchError) {
         this.markSchemaMismatch('session index schema is newer than this version', error);
-      } else {
-        this.markDegraded('read model read failed', error);
+        return fallback('schema_mismatch');
       }
-      return legacy();
+      this.markDegraded('read model read failed', error);
+      return fallback('read_error');
     }
     if (manifest === undefined) {
-      this.markDegraded('published generation lost');
-      void this.prepare();
-      return legacy();
+      if (this.state === 'ready') {
+        this.markDegraded('published generation lost');
+        void this.prepare();
+        return fallback('checkpoint_missing');
+      }
+      return fallback(this.state === 'preparing' ? 'checkpoint_timeout' : 'checkpoint_missing');
     }
     if (manifest.schemaVersion !== SESSION_INDEX_SCHEMA_VERSION) {
       if ((manifest.schemaVersion ?? 0) > SESSION_INDEX_SCHEMA_VERSION) {
         this.markSchemaMismatch('session index schema is newer than this version');
-      } else {
+      } else if (this.state === 'ready') {
         this.markDegraded('session index schema mismatch');
         void this.prepare();
       }
-      return legacy();
+      return fallback('schema_mismatch');
     }
     this.generation = manifest.seq;
     try {
       return await op(manifest.seq);
     } catch (error) {
+      if (error instanceof InvalidGroupCursorError) throw error;
       if (error instanceof QueryStoreVersionMismatchError) {
         this.markSchemaMismatch('session index schema is newer than this version', error);
-      } else {
-        this.markDegraded('read model read failed', error);
+        return fallback('schema_mismatch');
       }
-      return legacy();
+      this.markDegraded('read model read failed', error);
+      return fallback('read_error');
+    }
+  }
+
+  private async readLegacyWithTelemetry<T>(
+    operation: ReadOperation,
+    fallbackReason: FallbackReason,
+    legacy: () => Promise<T>,
+  ): Promise<T> {
+    const startedAt = Date.now();
+    try {
+      return await legacy();
+    } finally {
+      const now = Date.now();
+      if (
+        fallbackReason !== this.lastFallbackReason ||
+        now - this.lastFallbackReportedAt >= FALLBACK_REPORT_INTERVAL_MS
+      ) {
+        this.lastFallbackReason = fallbackReason;
+        this.lastFallbackReportedAt = now;
+        const durationMs = now - startedAt;
+        this.log.info('session index read served from authoritative files', {
+          operation,
+          fallbackReason,
+          durationMs,
+        });
+        this.telemetry.track2('session_index_read_fallback', {
+          operation,
+          fallback_reason: fallbackReason,
+          duration_ms: durationMs,
+        });
+      }
     }
   }
 
@@ -751,23 +912,153 @@ export class FileSessionIndex implements ISessionIndex {
   private async countFromReadModel(query: SessionCountQuery): Promise<number> {
     const queued = this.mirror.pending();
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
-    }
-    if (query.includeArchived !== true) filter['archived'] = false;
-    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
+    applySharedQueryFilters(filter, query);
     if (queued.length > 0) filter['id'] = { $nin: queued.map((summary) => summary.id) };
     const stored = await this.queryStore.count(SESSION_COLLECTION, filter);
-    const counted = queued.filter(
-      (summary) =>
-        (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-        (query.includeArchived === true || !summary.archived) &&
-        isVisibleToClient(summary.visibility, query.visibility),
-    );
+    const counted = queued.filter((summary) => matchesSharedQuery(summary, query));
     return stored + counted.length;
+  }
+
+  private async listByDirectoryFromReadModel(
+    query: SessionDirectoryQuery,
+  ): Promise<SessionDirectoryPage> {
+    const limit = Math.max(1, query.limit);
+    const pending = this.mirror.pending();
+    if (pending.length === 0) {
+      const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
+        groupBy: 'cwd',
+        groupFallback: 'projectId',
+        filter: directoryQueryFilter(query),
+        limit,
+        ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+      });
+      return foldDirectoryGroups(
+        page.items.map((row) => ({ ...row, value: normalizeSessionDirs(row.value) })),
+        page.total,
+        page.nextCursor,
+      );
+    }
+
+    const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+    const page = await this.queryStore.pageByGroup<SessionSummary>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'projectId',
+      filter: directoryQueryFilter(query, pending.map((summary) => summary.id)),
+      limit,
+      ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
+    });
+    const rows: GroupPageRow<SessionSummary>[] = page.items.map((row) => ({
+      ...row,
+      value: normalizeSessionDirs(row.value),
+    }));
+    const storedByGroup = new Map(
+      rows.map((row) => [row.groupKey, { latestAt: row.groupLatestAt, total: row.groupTotal }]),
+    );
+    const matchingPending = pending.filter((summary) => matchesDirectorySummary(summary, query));
+    const pendingCountByGroup = new Map<string, number>();
+    for (const summary of matchingPending) {
+      const key = directoryGroupKey(directoryOf(summary));
+      pendingCountByGroup.set(key, (pendingCountByGroup.get(key) ?? 0) + 1);
+    }
+    for (const summary of matchingPending) {
+      const normalized = normalizeSessionDirs(summary);
+      const groupKey = directoryGroupKey(directoryOf(normalized));
+      const stored = storedByGroup.get(groupKey);
+      const groupLatestAt = Math.max(normalized.updatedAt, stored?.latestAt ?? 0);
+      const rowCursor: GroupCursor = {
+        groupLatestAt,
+        groupKey,
+        updatedAt: normalized.updatedAt,
+        id: normalized.id,
+      };
+      if (cursor !== undefined && compareGroupCursor(rowCursor, cursor) <= 0) continue;
+      rows.push({
+        value: normalized,
+        groupKey,
+        groupLatestAt,
+        groupTotal: (stored?.total ?? 0) + (pendingCountByGroup.get(groupKey) ?? 1),
+        cursor: rowCursor,
+      });
+    }
+    rows.sort((a, b) => compareGroupCursor(a.cursor, b.cursor));
+    const hasMore = rows.length > limit;
+    const kept = hasMore ? rows.slice(0, limit) : rows;
+    const total = cursor === undefined ? page.total + matchingPending.length : page.total;
+    return foldDirectoryGroups(
+      kept,
+      total,
+      hasMore ? encodeGroupCursor(kept.at(-1)!.cursor) : undefined,
+    );
+  }
+
+  private async listByDirectoryLegacy(query: SessionDirectoryQuery): Promise<SessionDirectoryPage> {
+    const limit = Math.max(1, query.limit);
+    const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+    const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
+    const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
+    const stats = new Map<string, { latestAt: number; total: number }>();
+    const matched: SessionSummary[] = [];
+    const sources: readonly (readonly [readonly SessionSummary[], boolean])[] = [
+      [scan.summaries, true],
+      [[...pendingById.values()], false],
+    ];
+    for (const [list, skipPending] of sources) {
+      for (let start = 0; start < list.length; start += LEGACY_GROUP_CHUNK_SIZE) {
+        const end = Math.min(start + LEGACY_GROUP_CHUNK_SIZE, list.length);
+        for (let index = start; index < end; index += 1) {
+          const raw = list[index]!;
+          if (skipPending && pendingById.has(raw.id)) continue;
+          if (!matchesDirectorySummary(raw, query)) continue;
+          const summary = normalizeSessionDirs(raw);
+          matched.push(summary);
+          const key = directoryGroupKey(directoryOf(summary));
+          const stat = stats.get(key);
+          if (stat === undefined) {
+            stats.set(key, { latestAt: summary.updatedAt, total: 1 });
+          } else {
+            stat.total += 1;
+            if (summary.updatedAt > stat.latestAt) stat.latestAt = summary.updatedAt;
+          }
+        }
+        if (end < list.length) await yieldToEventLoop();
+      }
+    }
+    await yieldToEventLoop();
+
+    const rows: GroupPageRow<SessionSummary>[] = [];
+    for (let start = 0; start < matched.length; start += LEGACY_GROUP_CHUNK_SIZE) {
+      const end = Math.min(start + LEGACY_GROUP_CHUNK_SIZE, matched.length);
+      for (let index = start; index < end; index += 1) {
+        const summary = matched[index]!;
+        const groupKey = directoryGroupKey(directoryOf(summary));
+        const stat = stats.get(groupKey)!;
+        const rowCursor: GroupCursor = {
+          groupLatestAt: stat.latestAt,
+          groupKey,
+          updatedAt: summary.updatedAt,
+          id: summary.id,
+        };
+        if (cursor !== undefined && compareGroupCursor(rowCursor, cursor) <= 0) continue;
+        rows.push({
+          value: summary,
+          groupKey,
+          groupLatestAt: stat.latestAt,
+          groupTotal: stat.total,
+          cursor: rowCursor,
+        });
+      }
+      if (end < matched.length) await yieldToEventLoop();
+    }
+    rows.sort((a, b) => compareGroupCursor(a.cursor, b.cursor));
+    await yieldToEventLoop();
+
+    const hasMore = rows.length > limit;
+    const kept = hasMore ? rows.slice(0, limit) : rows;
+    return foldDirectoryGroups(
+      kept,
+      matched.length,
+      hasMore ? encodeGroupCursor(kept.at(-1)!.cursor) : undefined,
+    );
   }
 
   private mergePending(
@@ -778,9 +1069,7 @@ export class FileSessionIndex implements ISessionIndex {
   ): Page<SessionSummary> {
     const pending = queued.filter(
       (summary) =>
-        (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-        (query.includeArchived === true || !summary.archived) &&
-        isVisibleToClient(summary.visibility, query.visibility) &&
+        matchesSharedQuery(summary, query) &&
         summaryMatchesChildOf(summary, query.childOf) &&
         (position === undefined || matchesCursor(summary, position)),
     );
@@ -809,18 +1098,11 @@ export class FileSessionIndex implements ISessionIndex {
 
   private listFilter(query: SessionListQuery, position?: CursorPosition): QueryFilter {
     const filter: Record<string, unknown> = {};
-    if (query.workspaceIds !== undefined) {
-      filter['workspaceId'] =
-        query.workspaceIds.length === 1
-          ? query.workspaceIds[0]
-          : { $in: [...query.workspaceIds] };
-    }
+    applySharedQueryFilters(filter, query);
     if (query.childOf !== undefined) {
       filter[`custom.${PARENT_SESSION_ID_KEY}`] = query.childOf;
       filter[`custom.${CHILD_SESSION_KIND_KEY}`] = CHILD_SESSION_KIND;
     }
-    if (query.includeArchived !== true) filter['archived'] = false;
-    if (query.visibility !== undefined) filter['visibility'] = { $visibleTo: query.visibility };
     if (position !== undefined) {
       const { u, id } = position;
       filter['$or'] = position.before
@@ -836,10 +1118,7 @@ export class FileSessionIndex implements ISessionIndex {
 
   private matchesLegacyQuery(summary: SessionSummary, query: SessionListQuery): boolean {
     return (
-      (query.workspaceIds === undefined || query.workspaceIds.includes(summary.workspaceId)) &&
-      (query.includeArchived === true || !summary.archived) &&
-      isVisibleToClient(summary.visibility, query.visibility) &&
-      summaryMatchesChildOf(summary, query.childOf)
+      matchesSharedQuery(summary, query) && summaryMatchesChildOf(summary, query.childOf)
     );
   }
 
@@ -860,7 +1139,7 @@ export class FileSessionIndex implements ISessionIndex {
       return singleSummaryPage(await this.getLegacy(query.sessionId), query);
     }
 
-    const allowedWorkspaces = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const allowedProjects = query.projectIds === undefined ? undefined : new Set(query.projectIds);
     const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
     const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     const position = this.resolveLegacyCursor(query, scan, pendingById);
@@ -870,9 +1149,7 @@ export class FileSessionIndex implements ISessionIndex {
 
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
-      if (allowedWorkspaces !== undefined && !allowedWorkspaces.has(summary.workspaceId)) continue;
-      if (query.includeArchived !== true && summary.archived) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
+      if (!matchesSharedQuery(summary, query, allowedProjects)) continue;
       if (!summaryMatchesChildOf(summary, query.childOf)) continue;
       if (position !== undefined && !matchesCursor(summary, position)) continue;
       top.offer(summary);
@@ -896,12 +1173,12 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private authoritativeScanFresh(scan: AuthoritativeScan): Promise<boolean> {
-    return this.workspaceSignalsFresh(scan.workspaceSignals, scan.primaryByWorkspace);
+    return this.projectSignalsFresh(scan.projectSignals, scan.primaryByProject);
   }
 
   private async refreshPrimaries(): Promise<void> {
     if (this.shutdown.signal.aborted) return;
-    const next = await this.primaryByWorkspace();
+    const next = await this.primaryByProject();
     const previous = this.primarySnapshot;
     this.primarySnapshot = next;
     if (previous !== undefined && samePrimaryByProject(previous, next)) return;
@@ -909,33 +1186,33 @@ export class FileSessionIndex implements ISessionIndex {
     await this.ensureProjection();
   }
 
-  private async primaryByWorkspace(): Promise<Readonly<Record<string, string>>> {
-    const workspaces = this.workspaces.current;
-    if (workspaces === undefined) return {};
-    return Object.fromEntries((await workspaces.list()).map((workspace) => [workspace.id, workspace.root]));
+  private async primaryByProject(): Promise<Readonly<Record<string, string>>> {
+    const projects = this.projects.current;
+    if (projects === undefined) return {};
+    return Object.fromEntries((await projects.list()).map((project) => [project.id, project.root]));
   }
 
   private async getLegacy(id: string): Promise<SessionSummary | undefined> {
-    const primaryByWorkspace = await this.primaryByWorkspace();
-    const hinted = await this.workspaceHintFor(id);
+    const primaryByProject = await this.primaryByProject();
+    const hinted = await this.projectHintFor(id);
     if (hinted !== undefined) {
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
         hinted,
         id,
-        primaryByWorkspace[hinted],
+        primaryByProject[hinted],
       );
       if (summary !== undefined) return summary;
     }
-    for (const workspaceId of await listProjectIds(this.storage, this.sessionsScope)) {
-      if (workspaceId === hinted) continue;
+    for (const projectId of await listProjectIds(this.storage, this.sessionsScope)) {
+      if (projectId === hinted) continue;
       const summary = await readSessionSummary(
         this.docs,
         this.sessionsScope,
-        workspaceId,
+        projectId,
         id,
-        primaryByWorkspace[workspaceId],
+        primaryByProject[projectId],
       );
       if (summary !== undefined) return summary;
     }
@@ -946,7 +1223,7 @@ export class FileSessionIndex implements ISessionIndex {
     | { readonly mtimeMs: number | undefined; readonly byId: ReadonlyMap<string, string> }
     | undefined;
 
-  private async workspaceHintFor(id: string): Promise<string | undefined> {
+  private async projectHintFor(id: string): Promise<string | undefined> {
     let mtimeMs: number | undefined;
     try {
       mtimeMs = await this.storage.mtime(SESSION_INDEX_SCOPE, SESSION_INDEX_KEY);
@@ -964,15 +1241,15 @@ export class FileSessionIndex implements ISessionIndex {
         return undefined;
       }
       for (const entry of entries) {
-        const workspaceId = this.workspaceIdFromSessionDir(entry.sessionDir);
-        if (workspaceId !== undefined) byId.set(entry.sessionId, workspaceId);
+        const projectId = this.projectIdFromSessionDir(entry.sessionDir);
+        if (projectId !== undefined) byId.set(entry.sessionId, projectId);
       }
     }
     this.sessionIndexHint = { mtimeMs, byId };
     return byId.get(id);
   }
 
-  private workspaceIdFromSessionDir(sessionDir: string): string | undefined {
+  private projectIdFromSessionDir(sessionDir: string): string | undefined {
     const root = this.storage.pathFor(this.sessionsScope, '');
     if (root === undefined) return undefined;
     const prefix = `${root.replaceAll('\\', '/').replace(/\/+$/, '')}/`;
@@ -985,21 +1262,17 @@ export class FileSessionIndex implements ISessionIndex {
   }
 
   private async countLegacy(query: SessionCountQuery): Promise<number> {
-    const allowed = query.workspaceIds === undefined ? undefined : new Set(query.workspaceIds);
+    const allowed = query.projectIds === undefined ? undefined : new Set(query.projectIds);
     const scan = await this.projector.sharedScanForRead((value) => this.authoritativeScanFresh(value));
     const pendingById = new Map(this.mirror.pending().map((summary) => [summary.id, summary]));
     let count = 0;
 
     for (const summary of scan.summaries) {
       if (pendingById.has(summary.id)) continue;
-      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
-      if (query.includeArchived === true || !summary.archived) count += 1;
+      if (matchesSharedQuery(summary, query, allowed)) count += 1;
     }
     for (const summary of pendingById.values()) {
-      if (allowed !== undefined && !allowed.has(summary.workspaceId)) continue;
-      if (!isVisibleToClient(summary.visibility, query.visibility)) continue;
-      if (query.includeArchived === true || !summary.archived) count += 1;
+      if (matchesSharedQuery(summary, query, allowed)) count += 1;
     }
     return count;
   }

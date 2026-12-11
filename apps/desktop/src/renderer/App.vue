@@ -37,8 +37,10 @@ import BusinessMembershipRevokedDialog from './components/BusinessMembershipRevo
 import { ErrorBoundary } from '@moonshot-ai/app-components';
 import SettingsDialog from './components/settings/SettingsDialog.vue';
 import UpdateDialog from './components/UpdateDialog.vue';
+import PrPreviewModal from './components/PrPreviewModal.vue';
+import { usePrPreview } from './composables/usePrPreview';
 import { AddWorkspaceDialog, WorkspaceEditDialog } from '@moonshot-ai/app-components';
-import { ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats } from '@moonshot-ai/app-components';
+import { CliSessionImportDialog, ConfirmDialogHost, PastedTextDialog, WorktreeManageDialogHost, openPastedTextDialog, usePastedTextStats, type CliSessionImportDialogTrack } from '@moonshot-ai/app-components';
 import BrowserOverlayConfirmHost from './components/browser-overlay/BrowserOverlayConfirmHost.vue';
 import { StatusPanel } from '@moonshot-ai/app-components';
 import { MobileTopBar } from '@moonshot-ai/app-components';
@@ -47,7 +49,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore } from '@moonshot-ai/app-client/stores';
+import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
@@ -69,7 +71,7 @@ import { createAppViewportVarsWriter, openFileAttachment, restoreSendDraftAtOrig
 import type { FilePreviewRequest, SwarmMember } from '@moonshot-ai/app-core/client';
 import { collectTurnAttachmentImages } from '@moonshot-ai/app-core/client';
 import ServerAuthDialog from './components/ServerAuthDialog.vue';
-import { getCredential, initServerAuth, onAuthRequired, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+import { getCredential, initServerAuth, isAbsoluteLocalPath, onAuthRequired, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { clearEmbeddedServerCredential } from './lib/embeddedServerAuth';
 import { pickWorkspaceDirectoryWithFallback } from './lib/nativeWorkspacePicker';
 import type { AppConfig, OAuthRegion, ThinkingLevel } from './api/types';
@@ -82,12 +84,14 @@ import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/ap
 import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
+import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
 import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
 import { selectContentsOf } from '@moonshot-ai/app-core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
+import { useLayoutMotion } from './composables/useLayoutMotion';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
 import { selectAllTerminalIn } from './composables/terminalInstances';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
@@ -107,9 +111,10 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { useAppDialogs, useContextSwitchFrame, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
+import { useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, useWorkspaceFolderPicker } from '@moonshot-ai/app-client/composables';
 import { useWorkspaceTrust } from '@moonshot-ai/app-client/composables';
-import { shortcutActionById } from './lib/keymap';
+import { useDeviceFs } from '@moonshot-ai/app-client/composables';
+import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
   listNativeOpenInApps,
@@ -144,6 +149,7 @@ let offAuthRequired: (() => void) | null = null;
 useMenuDragRegions();
 const client = useKimiWebClient();
 const updateTracker = useUpdateStatus();
+const prPreview = usePrPreview();
 const desktopBridge = hasDesktopBridge();
 const { sessionMentions } = useSessionMentions();
 const sessionViews = sessionViewsStore();
@@ -213,6 +219,7 @@ const { confirm, confirmWithCheckbox, isConfirmOpen, settle: settleConfirm, busy
 
 const workspaces = workspacesStore();
 const { visibleWorkspace, activeWorkspaceId } = storeToRefs(workspaces);
+const { browseFs, searchFs, getFsHome, mkdirFs, fetchWorkspaceProjectConfigDirs } = useDeviceFs();
 const { mobileWorkspaceGroups, pinnedSessions, attentionBySession, attentionByWorkspace } =
   storeToRefs(sessionViews);
 const { models, activeModels } = storeToRefs(modelsStore());
@@ -222,6 +229,7 @@ const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificatio
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
 const { signedIn, managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
+const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
 const {
   activeSessionId,
   status,
@@ -260,9 +268,8 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
-  browseFs,
-  getFsHome,
-  mkdirFs,
+  createWorkspace,
+  saveWorkspace,
   getUsage,
 } = client;
 watchStartupMilestones(initialized, bootStage);
@@ -284,7 +291,6 @@ function terminalBucketKey(sessionId: string, workspaceId: string | null): strin
   return sessionId === '' ? nativeTerminalDraftKey(workspaceId) : sessionId;
 }
 
-const terminalSwitching = ref(false);
 watch(
   () => [client.activeSessionId.value, client.activeWorkspaceId.value] as const,
   ([sessionId, workspaceId]) => {
@@ -293,10 +299,6 @@ watch(
       terminalStore.migrateDraftTo(nativeTerminalDraftKey(promotion.workspaceId), sessionId);
     }
     terminalStore.switchSession(terminalBucketKey(sessionId, workspaceId));
-    terminalSwitching.value = true;
-    void nextTick(() => {
-      terminalSwitching.value = false;
-    });
   },
   { immediate: true },
 );
@@ -304,6 +306,10 @@ watch(
 useTrayAttention(client);
 
 useJumpList(client, (payload) => {
+  if (payload.action === 'pr-preview') {
+    prPreview.openModal(String(payload.pr));
+    return;
+  }
   runWhenInitialized(client.initialized, () => {
     if (payload.action === 'new-chat') {
       setSessionIntent('jump_list');
@@ -378,6 +384,7 @@ onMounted(() => {
   window.addEventListener('resize', onTerminalWindowResize);
   installImeCompositionLatch();
   window.addEventListener('keydown', onShortcutKeydown);
+  window.addEventListener('mouseup', onHistoryMouseButton);
   offMenuAction =
     (window as { kimiDesktop?: { onMenuAction?: (cb: (id: string) => void) => () => void } })
       .kimiDesktop?.onMenuAction?.((menuId) => {
@@ -471,6 +478,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onShortcutKeydown);
+  window.removeEventListener('mouseup', onHistoryMouseButton);
   if (cancelPendingFeedbackMenu !== null) {
     cancelPendingFeedbackMenu();
     cancelPendingFeedbackMenu = null;
@@ -603,7 +611,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       }
       if (
         !anyOverlayOpen.value &&
-        (mainView.value === 'sessionAdmin' || client.activeSessionId.value)
+        (mainView.value !== 'chat' || client.activeSessionId.value)
       ) {
         handleCreateSession();
       } else {
@@ -665,8 +673,17 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
     case 'selectNextSibling':
       sidebarRef.value?.selectSibling(1);
       break;
+    case 'navigateBack':
+      window.history.back();
+      break;
+    case 'navigateForward':
+      window.history.forward();
+      break;
     case 'captureScreenshot':
       void handleScreenshot();
+      break;
+    case 'toggleDebugContext':
+      useDebugContextOverlay().toggleDebugContext();
       break;
   }
 }
@@ -724,19 +741,35 @@ function onShortcutKeydown(e: KeyboardEvent): void {
   }
   const action = shortcutActionById(id);
   if (action?.requiresSession === true && !client.activeSessionId.value) return;
+  if (isHistoryNavigationAction(id) && !desktopBridge) return;
   if (anyOverlayOpen.value) {
     const closesOpenDialog =
       (id === 'openSettings' && (showSettings.value || showMobileSettings.value)) ||
       (id === 'searchSessions' && sidebarRef.value?.isSearchOpen() === true);
-    if (!closesOpenDialog && id !== 'closeSessionView') return;
+    if (!closesOpenDialog && id !== 'closeSessionView') {
+      if (isHistoryNavigationAction(id)) e.preventDefault();
+      return;
+    }
   }
   if (id === 'toggleTerminal' && !terminalStore.available) return;
+  if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
   if (id === 'captureScreenshot') {
     const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
     if (typeof bridge?.captureScreenshot !== 'function') return;
   }
   e.preventDefault();
   runShortcutAction(id, 'shortcut');
+}
+
+function navigateHistory(direction: 'back' | 'forward'): void {
+  if (anyOverlayOpen.value) return;
+  runShortcutAction(direction === 'back' ? 'navigateBack' : 'navigateForward', 'button');
+}
+
+function onHistoryMouseButton(e: MouseEvent): void {
+  if (!desktopBridge || (e.button !== 3 && e.button !== 4)) return;
+  e.preventDefault();
+  navigateHistory(e.button === 3 ? 'back' : 'forward');
 }
 
 const filePreview = useFilePreview({
@@ -756,8 +789,6 @@ const {
   sidebarOccupiedWidth,
   toggleSidebarCollapse,
 } = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
-
-const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value);
 
 const browserPersistenceBridge = getNativeBrowserBridge();
 const panel = usePanelTabs({
@@ -802,7 +833,7 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (!sessionId || view !== 'chat') return;
   await nextTick();
   const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === sessionId);
-  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) showBrowserTab(panel, sessionId, sessionId, owner.tabId);
+  if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
 function browserAutomationUiState(sessionId: string): BrowserUiState {
@@ -860,6 +891,9 @@ async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest
     const turnId = controller === undefined ? execution.turnId! : String(controller.run.turnId);
     if (command.action === 'activate_panel' || command.action === 'switch_tab') {
       showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
+      await nextTick();
+      await layoutMotion.whenLayoutSettled();
+      panelTabsRef.value?.syncActiveBrowserBounds();
     } else if (command.action === 'create_tab') {
       const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
       panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
@@ -1313,9 +1347,14 @@ function onOpenMedia(payload: OpenMediaRequest): void {
   mediaLightboxIndex.value = payload.imageIndex;
 }
 
-provide(OpenMarkdownImageKey, ({ src, alt, originImg }) =>
-  onOpenMedia({ media: { kind: 'image', url: src, name: alt }, originImg }),
-);
+provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
+  const cwd = client.status.value.cwd;
+  const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
+  onOpenMedia({
+    media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
+    originImg,
+  });
+});
 
 const TERMINAL_HEIGHT_KEY = 'kimi-web.terminal-panel-height';
 const TERMINAL_DEFAULT_HEIGHT = 260;
@@ -1343,6 +1382,19 @@ function onTerminalWindowResize(): void {
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
+
+const layoutMotion = useLayoutMotion({
+  mobile: isMobile,
+  sidebarCollapsed,
+  panelVisible: panel.panelVisible,
+  panelExpanded: panel.panelExpanded,
+  panelMotion: panel.panelMotion,
+  terminalContext: terminalStore.currentKey,
+  terminalOpen,
+  sidebarElement: () => sidebarRef.value?.$el as Element | undefined,
+  panelElement: () => panelTabsRef.value?.rootEl,
+  terminalElement: () => terminalPanelEl.value,
+});
 
 function openSessionInfoTab(type: PanelLauncherType): void {
   void panelTabsRef.value?.openLauncherTab(type);
@@ -1442,6 +1494,37 @@ const {
   },
   openQuickModelMenu: (targetSid?: string) => conversationPaneRef.value?.openModelMenu(targetSid),
 });
+
+useCliSessionImportNotice({
+  enabled: computed(() => initialized.value && !showOnboarding.value),
+  onEvent: (event) => {
+    if (event === 'shown') track('cli_session_import_notice_shown', {});
+    else track('cli_session_import_notice_action', { action: event });
+  },
+});
+
+function cliImportCountBucket(n: number): '0' | '1-3' | '4-10' | '11-30' | '31+' {
+  if (n <= 0) return '0';
+  if (n <= 3) return '1-3';
+  if (n <= 10) return '4-10';
+  if (n <= 30) return '11-30';
+  return '31+';
+}
+
+function onCliSessionImportTrack(event: 'opened' | 'completed', payload: CliSessionImportDialogTrack): void {
+  if (event === 'opened') {
+    track('cli_session_import_dialog_opened', {
+      source: 'sidebar_menu',
+      candidate_count_bucket: cliImportCountBucket(payload.candidateCount),
+    });
+    return;
+  }
+  track('cli_session_import_completed', {
+    selected_count_bucket: cliImportCountBucket(payload.selectedCount ?? 0),
+    succeeded_count_bucket: cliImportCountBucket(payload.succeeded ?? 0),
+    failed_count_bucket: cliImportCountBucket(payload.failed ?? 0),
+  });
+}
 
 const offQuitConfirm = useQuitConfirm({
   confirm,
@@ -2337,7 +2420,7 @@ function openWorkspaceEditor(ws: WorkspaceView): void {
 }
 
 async function importProjectConfigDirs(primary: string, hostId?: string): Promise<string[] | undefined> {
-  return workspaces.fetchWorkspaceProjectConfigDirs(primary, hostId);
+  return fetchWorkspaceProjectConfigDirs(primary, hostId);
 }
 
 async function pickMoreWorkspaceDirs(): Promise<string[]> {
@@ -2362,13 +2445,13 @@ async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; 
   workspaceDialogBusy.value = true;
   try {
     if (dialog.mode === 'create') {
-      const created = await workspaces.createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
+      const created = await createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
       if (created === undefined) return;
       await completeWorkspaceCreation();
       track('native_feature_used', { feature: 'workspace_picker' });
     } else {
       const current = workspaces.workspaces.find((w) => w.id === dialog.id);
-      const saved = await workspaces.saveWorkspace({
+      const saved = await saveWorkspace({
         id: dialog.id,
         ...(payload.name !== (current?.name ?? dialog.name) ? { name: payload.name } : {}),
         additionalDirs: payload.dirs.slice(1),
@@ -2470,7 +2553,7 @@ function handleSelectSession(selection: {
     await nextTick();
     if (activeSessionId.value !== selection.sessionId || mainView.value !== 'chat') return;
     const owner = browserApprovalBrowserIds.value.map(browserId => panel.browserTabOwner(browserId)).find(owner => owner?.sessionId === selection.sessionId);
-    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId);
+    if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, owner.sessionId, owner.sessionId, owner.tabId));
   });
 }
 
@@ -2481,13 +2564,14 @@ function openPr(url: string): void {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :data-ui-preferences="uiPreferencesSynced ? 'synced' : 'syncing'">
     <ServerAuthDialog v-if="showServerAuth" />
     <div
       class="app"
       :class="{
         mobile: isMobile,
         'sidebar-collapsed': sidebarCollapsed && !isMobile,
+        'history-nav': desktopBridge && sessionMentions && !isMobile,
         'macos-desktop': isMacosDesktop,
         'windows-desktop': isWindowsDesktop,
         'custom-titlebar': hasCustomTitleBar,
@@ -2495,21 +2579,24 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': panel.panelExpanded.value,
         'right-panel-open': panel.panelVisible.value,
-        'panel-context-switching': panelContextSwitching,
+        'layout-moving': layoutMotion.layoutMoving.value,
       }"
       :inert="showOnboarding"
+      @transitionend="layoutMotion.onTransitionEnd"
     >
     <CustomTitleBar
       v-if="hasCustomTitleBar"
       :fullscreen="isFullscreen"
       :sidebar-collapsed="sidebarCollapsed"
       @toggle-sidebar="runShortcutAction('toggleSidebar', 'button')"
+      @navigate="navigateHistory"
     />
     <template v-if="!isMobile">
       <Sidebar
         ref="sidebarRef"
         :collapsed="sidebarCollapsed"
         :dragging="sidebarDragging"
+        :moving="layoutMotion.layoutMoving.value"
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
         @create="runShortcutAction('newSession', 'button')"
@@ -2523,6 +2610,7 @@ function openPr(url: string): void {
         @open-feedback="openGlobalFeedback('user_menu')"
         @login="openLogin"
         @collapse="runShortcutAction('toggleSidebar', 'button')"
+        @navigate="navigateHistory"
       />
       <ResizeHandle
         v-show="!sidebarCollapsed"
@@ -2551,6 +2639,8 @@ function openPr(url: string): void {
       v-show="mainView === 'chat'"
       :mobile="isMobile"
       :right-panel-open="panel.panelVisible.value"
+      :conversation-width="panel.conversationWidth.value"
+      :layout-moving="layoutMotion.layoutMoving.value"
       :main-view="mainView"
       :session-id="activeSessionId"
       :supports-reply-feedback="supportsReplyFeedback"
@@ -2598,7 +2688,7 @@ function openPr(url: string): void {
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
       ref="panelTabsRef"
       :panel="panel"
-      :sidebar-collapsed="sidebarCollapsed"
+      :layout-moving="layoutMotion.layoutMoving.value"
       :file-preview="filePreview"
       :open-file="openFileTarget"
       :on-open-media="onOpenMedia"
@@ -2638,6 +2728,12 @@ function openPr(url: string): void {
     >
       <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
     </IconButton>
+
+    <HistoryNavButtons
+      v-if="desktopBridge && sessionMentions && !isMobile && (isMacosDesktop || (sidebarCollapsed && !hasCustomTitleBar))"
+      class="history-nav-btns"
+      @navigate="navigateHistory"
+    />
 
     <!-- New-chat shortcut — web-only while the sidebar is COLLAPSED (the
          expanded sidebar already owns the primary "New chat" button).
@@ -2679,7 +2775,7 @@ function openPr(url: string): void {
       v-if="terminalEverOpened"
       ref="terminalPanelEl"
       class="terminal-panel"
-      :class="{ open: terminalOpen, 'no-anim': terminalDragging || terminalSwitching }"
+      :class="{ open: terminalOpen, moving: layoutMotion.terminalMoving.value && !terminalDragging }"
       role="region"
       :aria-label="t('terminal.panelAria')"
       :aria-hidden="!terminalOpen"
@@ -2794,11 +2890,11 @@ function openPr(url: string): void {
       v-if="folderPickerRequest !== null"
       :multiple="folderPickerRequest.multiple"
       :browse-fs="(path, signal) => browseFs(path, signal, folderPickerRequest?.hostId)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal, folderPickerRequest?.hostId)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal, folderPickerRequest?.hostId)"
       :get-fs-home="() => getFsHome(folderPickerRequest?.hostId)"
       :default-path="folderPickerRequest.defaultPath"
       :host-id="folderPickerRequest.hostId"
-      :mkdir-fs="(path) => workspaces.mkdirFs(path, folderPickerRequest?.hostId)"
+      :mkdir-fs="(path) => mkdirFs(path, folderPickerRequest?.hostId)"
       @add="completeWorkspaceFolderPicker([$event])"
       @add-many="completeWorkspaceFolderPicker"
       @close="cancelWorkspaceFolderPicker"
@@ -2807,7 +2903,7 @@ function openPr(url: string): void {
     <AddWorkspaceDialog
       v-if="showAddWorkspace"
       :browse-fs="(path, signal) => browseFs(path, signal)"
-      :search-fs="(root, query, signal) => workspaces.searchFs(root, query, signal)"
+      :search-fs="(root, query, signal) => searchFs(root, query, signal)"
       :get-fs-home="getFsHome"
       :mkdir-fs="mkdirFs"
       :default-path="visibleWorkspace?.root ?? status.cwd"
@@ -2829,6 +2925,7 @@ function openPr(url: string): void {
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
     <ConfirmDialogHost v-if="!browserConfirmUsesNativeSurface" />
+    <CliSessionImportDialog :on-track="onCliSessionImportTrack" />
     <WorktreeManageDialogHost />
     <PastedTextDialog />
 
@@ -2894,6 +2991,7 @@ function openPr(url: string): void {
     />
     </div>
     <UpdateDialog v-if="updateTracker.dialogOpen.value" />
+    <PrPreviewModal v-if="prPreview.available.value || prPreview.modalOpen.value" v-model:open="prPreview.modalOpen.value" />
     <!-- First-run onboarding wizard (language → appearance → notifications →
          Kimi login). Held back until the first load settled so it can't cover
          the connecting splash. Outside `.app` like LoginDialog — `.app` goes
@@ -3026,17 +3124,9 @@ function openPr(url: string): void {
 .app:not(.mobile) :deep(.ptb-hide) {
   display: none;
 }
-.app:not(.mobile) :deep(.chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1), padding-right var(--duration-slow) var(--ease-in-out);
-}
-.app:not(.mobile) :deep(.session-admin .sa-head) {
-  transition: padding-right var(--duration-slow) var(--ease-in-out);
-}
-.app:not(.mobile).panel-context-switching :deep(.chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
-.app:not(.mobile).panel-context-switching :deep(.session-admin .sa-head) {
-  transition: none;
+.app.layout-moving:not(.mobile) :deep(.chat-header),
+.app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
+  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
@@ -3061,6 +3151,20 @@ function openPr(url: string): void {
 .app.macos-desktop.fullscreen .sidebar-toggle-btn {
   left: 16px;
 }
+.history-nav-btns {
+  position: absolute;
+  top: 11px;
+  left: 42px;
+  z-index: var(--z-sticky);
+  animation: sidebar-toggle-btn-in 0.18s var(--ease-out) 0.12s backwards;
+}
+.app.macos-desktop .history-nav-btns {
+  left: 110px;
+  animation: none;
+}
+.app.macos-desktop.fullscreen .history-nav-btns {
+  left: 42px;
+}
 .new-chat-btn {
   position: absolute;
   top: 11px;
@@ -3074,6 +3178,15 @@ function openPr(url: string): void {
 }
 .app.macos-desktop.fullscreen .new-chat-btn {
   left: 42px;
+}
+.app.history-nav .new-chat-btn {
+  left: 94px;
+}
+.app.history-nav.macos-desktop .new-chat-btn {
+  left: 162px;
+}
+.app.history-nav.macos-desktop.fullscreen .new-chat-btn {
+  left: 94px;
 }
 @keyframes sidebar-toggle-btn-in {
   from { opacity: 0; }
@@ -3095,14 +3208,13 @@ function openPr(url: string): void {
   background: var(--color-bg);
   border-top: var(--p-hairline) solid transparent;
   overflow: hidden;
-  transition: height var(--duration-slow) var(--ease-in-out);
 }
 .terminal-panel.open {
   height: var(--terminal-h);
   border-top-color: var(--color-line);
 }
-.terminal-panel.no-anim {
-  transition: none;
+.terminal-panel.moving {
+  transition: height var(--motion-layout);
 }
 .terminal-panel > .tp {
   flex: 1;

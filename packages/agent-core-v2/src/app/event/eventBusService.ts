@@ -290,6 +290,6 @@ registerScopedService(
   LifecycleScope.Agent,
   IEventBus,
   AgentEventBusView,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'eventView',
 );

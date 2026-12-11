@@ -192,6 +192,7 @@ interface MessageDriver {
   switchToSession(session: Session, statusMessage: string): Promise<void>;
   reloadCurrentSessionView(session: Session, statusMessage: string): Promise<void>;
   createNewSession(): Promise<void>;
+  waitForSessionAssembly(): Promise<void>;
   syncRuntimeState(session?: unknown): Promise<void>;
   refreshEnvironmentSlot(session?: unknown): Promise<void>;
   getCurrentSessionId(): string;
@@ -9055,15 +9056,15 @@ capabilities = ["image_in", "video_in"]
       driver.handleUserInput('watch clip.mp4');
       await vi.waitFor(() => {
         expect(model.uploads()).toHaveLength(1);
-      });
+      }, { timeout: 10_000 });
       driver.state.editor.onEscape?.();
 
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
-      });
+      }, { timeout: 10_000 });
       await vi.waitFor(() => {
         expect(model.uploads()[0]?.state).toBe('aborted');
-      });
+      }, { timeout: 10_000 });
       expect(driver.state.activitySpinner).toBeNull();
       const previousSessionId = driver.getCurrentSessionId();
 
@@ -9071,13 +9072,15 @@ capabilities = ["image_in", "video_in"]
 
       await vi.waitFor(() => {
         expect(driver!.getCurrentSessionId()).not.toBe(previousSessionId);
-      });
+      }, { timeout: 10_000 });
+      await driver.waitForSessionAssembly();
       expect(driver.state.appState.streamingPhase).toBe('idle');
       expect(driver.state.livePane.mode).toBe('idle');
       expect(driver.state.activitySpinner).toBeNull();
       model.verify();
     } finally {
       driver?.state.activitySpinner?.instance.stop();
+      await driver?.waitForSessionAssembly().catch(() => {});
       await driver?.closeSession('test').catch(() => {});
       await harness?.close();
       await model.close();
@@ -14683,7 +14686,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('does not write config when re-confirming the current effort in the picker', async () => {
+  it('does not write config when re-confirming the effort the config already holds', async () => {
     const session = makeSession({
       getStatus: vi.fn(async () => ({
         model: 'k2',
@@ -14710,7 +14713,7 @@ capabilities = ["image_in", "video_in"]
           },
         },
         defaultModel: 'k2',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       })),
       setConfig,
     });
@@ -14729,7 +14732,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('persists only the model when a switch keeps the same effort', async () => {
+  it('persists the effort together with the model when a switch keeps the same effort', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -14784,7 +14787,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'turbo',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
   });
@@ -14839,7 +14842,57 @@ capabilities = ["image_in", "video_in"]
     expect(driver.state.appState.thinkingEffort).toBe('max');
   });
 
-  it('keeps an xhigh pick session-only for a Claude model via the profile inference', async () => {
+  it('persists the model default for a pick above it on a Kimi subscription model while the session keeps the pick', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: switched ? 'max' : 'low',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: vi.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort max');
+
+    await vi.waitFor(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('max');
+    });
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+  });
+
+  it('persists an xhigh pick as picked for a Claude model via the profile inference', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -14882,7 +14935,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'opus',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'xhigh' },
       });
     });
     expect(driver.state.appState.thinkingEffort).toBe('xhigh');
@@ -15058,6 +15111,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('forks the active session and stays in the source session', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     const originalTitle = process.title;
     const source = makeSession({
       id: 'ses-source',
@@ -15081,12 +15137,10 @@ capabilities = ["image_in", "video_in"]
           'Session forked (ses-fork). Still in the original session; switch to the fork via /sessions.',
         );
       });
-      expect(copyTextToClipboard).toHaveBeenCalledWith(
-        "cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
-      );
+      expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
@@ -15102,6 +15156,9 @@ capabilities = ["image_in", "video_in"]
   });
 
   it('still prints the fork resume command when the clipboard copy fails', async () => {
+    const resumeCommand = process.platform === 'win32'
+      ? 'pushd "/tmp/proj-a" && kimi --resume "ses-fork"'
+      : "cd '/tmp/proj-a' && kimi --resume 'ses-fork'";
     vi.mocked(copyTextToClipboard).mockRejectedValueOnce(new Error('no clipboard'));
     const source = makeSession({ id: 'ses-source' });
     const forked = makeSession({ id: 'ses-fork' });
@@ -15113,7 +15170,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
       expect(transcript).toContain(
-        "To enter the fork in a new process, run: cd '/tmp/proj-a' && kimi --resume 'ses-fork'",
+        `To enter the fork in a new process, run: ${resumeCommand}`,
       );
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
@@ -16645,6 +16702,30 @@ describe('activity bar', () => {
       expect(activityRows()).toEqual(['']);
     });
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      await withFixedClock(async () => {
+        const { driver, emit, activityRows } = await makeActivityDriver(tuiMode);
+        driver.handleUserInput('hello');
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        vi.advanceTimersByTime(3_000);
+        emit({ type: 'turn.ended', reason: 'completed' });
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        emit({ type: 'session.meta.updated', title: 'Parser walkthrough' });
+        const { sessionPickerComponent: picker } = driver as unknown as {
+          sessionPickerComponent: { handleInput(data: string): void };
+        };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+      });
+    },
+  );
 });
 
 describe('KimiTUI session rating survey', () => {

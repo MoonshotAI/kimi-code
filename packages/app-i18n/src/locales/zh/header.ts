@@ -29,7 +29,6 @@ export default {
   sessionInfo: '会话信息',
   showSessionInfo: '显示会话信息',
   hideSessionInfo: '隐藏会话信息',
-  sessionInfoWideTable: '恢复表格默认宽度后可显示会话信息',
   sessionInfoLoadFailed: '信息加载失败',
   sessionInfoNonGit: '非 Git 目录',
   sessionInfoPrimary: '主目录',
@@ -39,4 +38,5 @@ export default {
   sessionInfoOpenedTabs: '已打开标签页',
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
+  debugContextMenu: '显示隐藏上下文',
 };

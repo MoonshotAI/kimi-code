@@ -26,7 +26,7 @@ export class ProviderCatalogFeature extends Feature {
     this.contributeService(LifecycleScope.App, IModelsDevImportService, ModelsDevImportService);
     this.contributeService(LifecycleScope.App, IModelOAuthTokens, ModelOAuthTokenAdapter);
     this.contributeService(LifecycleScope.App, IHostRequestHeaders, HostRequestHeadersAdapter, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
   }
 }

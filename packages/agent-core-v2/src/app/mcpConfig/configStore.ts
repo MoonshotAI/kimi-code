@@ -3,20 +3,23 @@ import { join } from 'pathe';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { AsyncEmitter, type Event, type IWaitUntil } from '#/_base/event';
+import type { Event } from '#/_base/event';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { McpJsonFile, type McpJsonDocument, type McpJsonWriteEvent } from './mcpJsonFile';
+
 export type GlobalMcpServerConfig = McpServerConfig & { readonly name: string };
 
-export type McpConfigWriteEvent = IWaitUntil;
+export type McpConfigWriteEvent = McpJsonWriteEvent;
 
 export interface IMcpConfigStore {
   readonly _serviceBrand: undefined;
   readonly path: string;
+  readonly file: McpJsonFile;
   readonly onDidWrite: Event<McpConfigWriteEvent>;
   list(): Promise<readonly GlobalMcpServerConfig[]>;
   get(name: string): Promise<GlobalMcpServerConfig>;
@@ -28,34 +31,33 @@ export interface IMcpConfigStore {
 export const IMcpConfigStore: ServiceIdentifier<IMcpConfigStore> =
   createDecorator<IMcpConfigStore>('mcpConfigStore');
 
-interface McpConfigFile {
-  readonly raw: Record<string, unknown>;
-  readonly rawServers: Record<string, unknown>;
+interface McpConfigFile extends McpJsonDocument {
   readonly servers: readonly GlobalMcpServerConfig[];
 }
 
 const CONFIG_SCOPE = '';
 const MCP_CONFIG_KEY = 'mcp.json';
 
-const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
-
 export class McpConfigStore extends Disposable implements IMcpConfigStore {
   declare readonly _serviceBrand: undefined;
 
   readonly path: string;
-
-  private readonly writeEmitter = this._register(new AsyncEmitter<McpConfigWriteEvent>());
-  readonly onDidWrite: Event<McpConfigWriteEvent> = this.writeEmitter.event;
-  private mutationTail: Promise<void> = Promise.resolve();
-  private writePending = false;
+  readonly onDidWrite: Event<McpConfigWriteEvent>;
+  readonly file: McpJsonFile;
 
   constructor(
-    @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
+    @IFileSystemStorageService storage: IFileSystemStorageService,
     @IBootstrapService bootstrap: IBootstrapService,
   ) {
     super();
     this.path = join(bootstrap.homeDir, MCP_CONFIG_KEY);
+    this.file = this._register(
+      new McpJsonFile(this.path, {
+        read: () => storage.read(CONFIG_SCOPE, MCP_CONFIG_KEY),
+        write: (bytes) => storage.write(CONFIG_SCOPE, MCP_CONFIG_KEY, bytes, { atomic: true }),
+      }),
+    );
+    this.onDidWrite = this.file.onDidWrite;
   }
 
   async list(): Promise<readonly GlobalMcpServerConfig[]> {
@@ -70,7 +72,7 @@ export class McpConfigStore extends Disposable implements IMcpConfigStore {
   }
 
   add(server: GlobalMcpServerConfig): Promise<readonly GlobalMcpServerConfig[]> {
-    return this.mutate(async () => {
+    return this.file.mutate(async () => {
       const normalized = parseServerInput(server);
       const file = await this.read();
       if (Object.hasOwn(file.rawServers, normalized.name)) {
@@ -79,7 +81,7 @@ export class McpConfigStore extends Disposable implements IMcpConfigStore {
           `MCP server "${normalized.name}" already exists`,
         );
       }
-      await this.write(file, {
+      await this.file.write(file, {
         ...file.rawServers,
         [normalized.name]: persistedEntry(normalized),
       });
@@ -88,13 +90,13 @@ export class McpConfigStore extends Disposable implements IMcpConfigStore {
   }
 
   update(server: GlobalMcpServerConfig): Promise<readonly GlobalMcpServerConfig[]> {
-    return this.mutate(async () => {
+    return this.file.mutate(async () => {
       const normalized = parseServerInput(server);
       const file = await this.read();
       if (!Object.hasOwn(file.rawServers, normalized.name)) {
         throw serverNotFound(normalized.name);
       }
-      await this.write(file, {
+      await this.file.write(file, {
         ...file.rawServers,
         [normalized.name]: persistedEntry(normalized),
       });
@@ -103,76 +105,26 @@ export class McpConfigStore extends Disposable implements IMcpConfigStore {
   }
 
   remove(name: string): Promise<readonly GlobalMcpServerConfig[]> {
-    return this.mutate(async () => {
+    return this.file.mutate(async () => {
       const normalizedName = normalizeServerName(name);
       const file = await this.read();
       if (!Object.hasOwn(file.rawServers, normalizedName)) return file.servers;
       const nextServers = Object.fromEntries(
         Object.entries(file.rawServers).filter(([entryName]) => entryName !== normalizedName),
       );
-      await this.write(file, nextServers);
+      await this.file.write(file, nextServers);
       return this.list();
     });
   }
 
-  private mutate<T>(work: () => Promise<T>): Promise<T> {
-    const tail = this.mutationTail.catch(() => undefined).then(work);
-    this.mutationTail = tail.then(
-      () => undefined,
-      () => undefined,
-    );
-    return tail.then(async (result) => {
-      if (!this.writePending) return result;
-      this.writePending = false;
-      await this.writeEmitter.fireAsyncConcurrent({}, NO_ABORT);
-      return result;
-    });
-  }
-
   private async read(): Promise<McpConfigFile> {
-    let bytes: Uint8Array | undefined;
-    try {
-      bytes = await this.storage.read(CONFIG_SCOPE, MCP_CONFIG_KEY);
-    } catch (error: unknown) {
-      throw configError(`Failed to read ${this.path}: ${describeError(error)}`, error);
-    }
-    if (bytes === undefined) {
-      return { raw: {}, rawServers: {}, servers: [] };
-    }
-
-    const text = textDecoder.decode(bytes);
-    if (text.trim().length === 0) {
-      return { raw: {}, rawServers: {}, servers: [] };
-    }
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text) as unknown;
-    } catch (error: unknown) {
-      throw configError(`Invalid JSON in ${this.path}: ${describeError(error)}`, error);
-    }
-    if (!isRecord(parsed)) {
-      throw configError(`Invalid MCP config in ${this.path}: expected a JSON object`);
-    }
-    const rawServersValue = parsed['mcpServers'];
-    if (rawServersValue !== undefined && !isRecord(rawServersValue)) {
-      throw configError(`Invalid MCP config in ${this.path}: "mcpServers" must be an object`);
-    }
-    const rawServers = rawServersValue ?? {};
-    const servers = Object.entries(rawServers).map(([name, value]) => parseServer(name, value));
-    return { raw: parsed, rawServers, servers };
-  }
-
-  private async write(file: McpConfigFile, rawServers: Record<string, unknown>): Promise<void> {
-    const text = `${JSON.stringify({ ...file.raw, mcpServers: rawServers }, null, 2)}\n`;
-    await this.storage.write(CONFIG_SCOPE, MCP_CONFIG_KEY, textEncoder.encode(text), {
-      atomic: true,
-    });
-    this.writePending = true;
+    const document = await this.file.read();
+    const servers = Object.entries(document.rawServers).map(([name, value]) =>
+      parseServer(name, value),
+    );
+    return { ...document, servers };
   }
 }
-
-const NO_ABORT = new AbortController().signal;
 
 function parseServerInput(server: GlobalMcpServerConfig): GlobalMcpServerConfig {
   return parseServer(normalizeServerName(server.name), server);
@@ -208,18 +160,10 @@ function configError(message: string, cause?: unknown): Error2 {
   return new Error2(ErrorCodes.CONFIG_INVALID, message, { cause });
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 registerScopedService(
   LifecycleScope.App,
   IMcpConfigStore,
   McpConfigStore,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'mcpConfig',
 );

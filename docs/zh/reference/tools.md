@@ -33,7 +33,7 @@
 
 使用 `offset`（默认 0）和 `head_limit`（默认 100）对匹配路径分页；有更多结果时，工具会给出下一页的 offset。设置 `head_limit: 0` 可取消条数限制，但字符上限仍然有效：达到上限时，页面会在完整路径处结束，并给出下一页的 offset。较大的页面会保存到文件，Agent 可用 `Read` 读取。每次调用都会重新搜索当前文件系统，因此文件变化可能导致跨页结果移动。超时、目录无法读取或输出采集上限仍可能造成搜索不完整；结果会提示这些情况，增加 offset 无法恢复尚未收集的路径。
 
-**`ReadMediaFile`** 将图片或视频以多模态内容发送给模型。它接受 `path`，以及 `region`、`full_resolution` 等可选的图片细节参数；文件大小上限为 100 MB。默认读图会按配置的模型限制压缩；如果自动压缩无法安全满足限制，工具会返回错误且不发送原图，并提示模型先创建更小的副本再读取。是否可用取决于当前模型的视觉能力（`image_in` / `video_in`）。
+**`ReadMediaFile`** 将图片或视频以多模态内容发送给模型。它接受 `path`，以及 `region`、`full_resolution` 等可选的图片细节参数；文件大小上限为 100 MB。默认读图会无损保存原图，并在发送前按当前模型的接收方式适配：内嵌发送时压缩到 `max_edge_px` 与 `read_byte_budget` 以内，文件上传发送时（例如 Kimi 模型）仅在超出 `max_edge_px` 时按比例缩小（见 [`image` 配置](../configuration/config-files.md#image)）。如果图片无法安全解码或压缩后仍超出限制，原图不会被发送，而是提示模型改用 `region` 查看局部或先创建更小的副本。是否可用取决于当前模型的视觉能力（`image_in` / `video_in`）。
 
 ## Shell
 
@@ -148,7 +148,7 @@ swarm mode 开启期间，`AgentSwarm` 会自动放行。权限规则只能按�
 
 已有会话的通知工具可用性和提示词保持不变，重新打开会话后也一样。关闭功能会隐藏进展展示；已有的 `NotifyUser` 调用仍正常结束，并返回更新未展示的说明。重新开启后，已具有该工具的会话恢复展示；如果会话是在关闭状态下创建的，需要新建会话才能使用进展更新。
 
-**`Skill`** 允许 Agent 主动调用已注册的 inline 类型 Skill。接受 `skill`（Skill 名称）和可选的 `args`（附加参数文本）。只有 `type = "inline"` 的 Skill 能通过此工具调用；`disableModelInvocation: true` 的 Skill 会被拒绝。嵌套调用深度上限 3 层。Skill 体系细节见 [Agent Skills](../customization/skills.md)。
+**`Skill`** 允许 Agent 主动调用已注册的 inline 类型 Skill。接受 `skill`（Skill 名称）和可选的 `args`（附加参数文本）。只有 `type = "inline"` 的 Skill 能通过此工具调用；`disableModelInvocation: true` 的 Skill 会被拒绝。Skill 体系细节见 [Agent Skills](../customization/skills.md)。
 
 ## 后台任务
 

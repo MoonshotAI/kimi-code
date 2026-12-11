@@ -15,7 +15,7 @@ export class SessionTitleFeature extends Feature {
     super();
     this.contributeService(LifecycleScope.Session, ISessionTitleService, SessionTitleService);
     this.contributeAgentService(IAgentTitlePromptSource, AgentTitlePromptSourceService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
   }
 }

@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   appendFile,
   type FileHandle,
@@ -15,7 +16,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -36,6 +37,7 @@ import {
   scopesOverlap,
   worktreeAddNewBranch,
 } from '../../../src/features/tower/protocol';
+import * as towerGit from '../../../src/features/tower/protocol/git';
 import type {
   TowerFindingType,
   TowerMission,
@@ -45,7 +47,7 @@ import type {
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
-  return { ...actual, link: vi.fn(actual.link) };
+  return { ...actual, link: vi.fn(actual.link), rm: vi.fn(actual.rm) };
 });
 
 const execFileAsync = promisify(execFile);
@@ -1493,6 +1495,42 @@ describe('merge gate', () => {
     expect(state.missions.find((m) => m.id === consumer.id)?.status).toBe('merged');
   });
 
+  it('refuses to rebase a mission branch while its reviewer is mid-review', async () => {
+    const base = await setupMission({
+      title: 'base lib',
+      scope: 'src/lib/**',
+      file: 'src/lib/a.ts',
+      content: 'a\n',
+    });
+    const target = await setupMission({
+      title: 'target app',
+      scope: 'src/app/**',
+      file: 'src/app/b.ts',
+      content: 'b\n',
+    });
+    await store.registerAgent(
+      rosterEntry({ name: 'rev-base', kind: 'reviewer', reviewTarget: base.branch }),
+    );
+    await store.registerAgent(
+      rosterEntry({
+        name: 'rev-live',
+        kind: 'reviewer',
+        agentId: 'agent-rev-live',
+        reviewTarget: target.branch,
+        reviewTargetTip: await git(repo, 'rev-parse', target.branch),
+      }),
+    );
+    await cleanReview('rev-base', base.branch);
+    await store.merge(base.branch);
+
+    await expect(
+      store.rebaseMission('tower', target.id, { activeAgentIds: new Set(['agent-rev-live']) }),
+    ).rejects.toThrow(/reviewer\(s\) rev-live are mid-review/);
+
+    const rebased = await store.rebaseMission('tower', target.id, { activeAgentIds: new Set() });
+    expect(rebased.status).toBe('rebased');
+  });
+
   it('refuses files outside the mission scope until the tower widens it', async () => {
     const mission = await setupMission({
       title: 'feature x',
@@ -2761,31 +2799,16 @@ describe('rebaseMission', () => {
     });
     const worktree = worktreeOf(mission);
     await commitFile(worktree, 'src/x/more.ts', 'more\n', 'branch advances');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-head-wrapper-'));
-    const originalPath = process.env['PATH'];
+    const originalBranchTip = towerGit.branchTip;
+    const gitSpy = vi.spyOn(towerGit, 'branchTip').mockImplementation((cwd, ref) =>
+      originalBranchTip(cwd, cwd === worktree && ref === 'HEAD' ? 'HEAD~1' : ref),
+    );
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rev-parse" ] && [ "$2" = "HEAD" ]; then',
-          `  exec '${realGit}' rev-parse HEAD~1`,
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
-      );
-      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
-
       await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
         /does not match mission branch/,
       );
     } finally {
-      vi.stubEnv('PATH', originalPath);
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
     }
     expect((await store.load()).missions.find((candidate) => candidate.id === mission.id)?.lastRebase).toBeUndefined();
   });
@@ -2818,36 +2841,31 @@ describe('rebaseMission', () => {
       content: 'from branch\n',
     });
     await commitFile(repo, 'src/x/shared.ts', 'from base\n', 'base touches the same file');
-    const { stdout } = await execFileAsync('which', ['git']);
-    const realGit = stdout.trim();
-    const wrapperDir = await mkdtemp(join(tmpdir(), 'tower-git-wrapper-'));
-    const originalPath = process.env['PATH'];
+    const worktree = worktreeOf(mission);
+    const originalGit = towerGit.git;
+    const gitSpy = vi.spyOn(towerGit, 'git').mockImplementation(async (cwd, args, options) => {
+      if (args[0] === 'rebase' && args[1] === '--abort') {
+        throw new towerGit.GitError(args, 'fixture abort failure', 97);
+      }
+      return originalGit(cwd, args, options);
+    });
     try {
-      await writeFile(
-        join(wrapperDir, 'git'),
-        [
-          '#!/bin/sh',
-          'if [ "$1" = "rebase" ] && [ "$2" = "--abort" ]; then',
-          '  exit 97',
-          'fi',
-          `exec '${realGit}' "$@"`,
-          '',
-        ].join('\n'),
-        { mode: 0o755 },
+      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(
+        /recovery-required: .*git rebase --abort also failed: .*fixture abort failure/,
       );
-      vi.stubEnv('PATH', `${wrapperDir}:${originalPath ?? ''}`);
+      gitSpy.mockRestore();
 
-      await expect(store.rebaseMission('tower', mission.id)).rejects.toThrow(/recovery-required/);
+      const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
+      expect(after.status).toBe('completed');
+      expect(after.blockers).toEqual([]);
+      expect(after.lastRebase).toBeUndefined();
+      expect(after.rebaseWaivers).toBeUndefined();
+      const gitDir = await git(worktree, 'rev-parse', '--absolute-git-dir');
+      expect(existsSync(join(gitDir, 'rebase-merge')) || existsSync(join(gitDir, 'rebase-apply'))).toBe(true);
     } finally {
-      vi.stubEnv('PATH', originalPath);
-      await rm(wrapperDir, { recursive: true, force: true });
+      gitSpy.mockRestore();
+      await git(worktree, 'rebase', '--abort');
     }
-
-    const after = (await store.load()).missions.find((candidate) => candidate.id === mission.id)!;
-    expect(after.status).toBe('completed');
-    expect(after.blockers).toEqual([]);
-    expect(after.lastRebase).toBeUndefined();
-    await git(worktreeOf(mission), 'rebase', '--abort');
   });
 
   it('runs the whole rebase under the tower state lock', async () => {
@@ -4336,11 +4354,11 @@ describe('teardown', () => {
     await writeFile(join(wt, 'uncommitted.txt'), 'dirty\n');
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)}`);
     expect((await stat(wt)).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true });
-    expect(forced.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(forced.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
@@ -4353,11 +4371,11 @@ describe('teardown', () => {
     });
     const wt = worktreeOf(mission);
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(wt)).rejects.toThrow();
   });
 
-  it('removes mission worktrees when the repository path contains a newline', async () => {
+  it.skipIf(process.platform === 'win32')('removes mission worktrees when the repository path contains a newline', async () => {
     const nlRepo = await mkdtemp(join(tmpdir(), 'tower-store-nl\n-'));
     try {
       await git(nlRepo, 'init', '-b', 'main');
@@ -4372,7 +4390,7 @@ describe('teardown', () => {
 
       const report = await nlStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await rm(nlRepo, { recursive: true, force: true });
     }
@@ -4390,7 +4408,7 @@ describe('teardown', () => {
 
       const report = await linkedStore.teardown();
 
-      expect(report).toEqual([`removed .tower/worktrees/${mission!.worktree}`]);
+      expect(report).toEqual([`removed ${join('.tower', 'worktrees', mission!.worktree)}`]);
     } finally {
       await git(repo, 'worktree', 'remove', '--force', linked).catch(() => {});
       await git(repo, 'branch', '-D', 'linked-checkout').catch(() => {});
@@ -4407,7 +4425,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'remove', '--force', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`already removed .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', mission.worktree)}`);
     expect(report.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(20)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -4429,12 +4447,12 @@ describe('teardown', () => {
     await writeFile(join(worktreeOf(dirty), 'uncommitted.txt'), 'dirty\n');
 
     const first = await store.teardown();
-    expect(first.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(first.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(first.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(first.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
 
     const second = await store.teardown();
-    expect(second.join('\n')).toContain(`already removed .tower/worktrees/${clean.worktree}`);
-    expect(second.join('\n')).toContain(`kept .tower/worktrees/${dirty.worktree}`);
+    expect(second.join('\n')).toContain(`already removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(second.join('\n')).toContain(`kept ${join('.tower', 'worktrees', dirty.worktree)}`);
     expect(second.join('\n')).not.toContain('failed');
     const log = (await store.recentLog(50)).join('\n');
     expect(log).not.toContain('worktree.remove.failed');
@@ -4450,7 +4468,7 @@ describe('teardown', () => {
     await git(repo, 'worktree', 'lock', worktreeOf(mission));
 
     const report = await store.teardown();
-    expect(report.join('\n')).toContain(`failed to remove .tower/worktrees/${mission.worktree}`);
+    expect(report.join('\n')).toContain(`failed to remove ${join('.tower', 'worktrees', mission.worktree)}`);
     const log = (await store.recentLog(20)).join('\n');
     expect(log).toContain('worktree.remove.failed');
   });
@@ -4475,7 +4493,7 @@ describe('teardown', () => {
       await git(wt, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init');
 
       const report = await store.teardown();
-      expect(report.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+      expect(report.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
       await expect(stat(wt)).rejects.toThrow();
     } finally {
       await rm(subRepo, { recursive: true, force: true });
@@ -4501,18 +4519,18 @@ describe('teardown', () => {
 
     const report = await store.teardown({ liveAgentIds: live });
     expect(report.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const forced = await store.teardown({ force: true, liveAgentIds: live });
     expect(forced.join('\n')).toContain(
-      `kept .tower/worktrees/${mission.worktree} (live agent: w-live)`,
+      `kept ${join('.tower', 'worktrees', mission.worktree)} (live agent: w-live)`,
     );
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const settled = await store.teardown({ liveAgentIds: new Set() });
-    expect(settled.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(settled.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
     await expect(stat(worktreeOf(mission))).rejects.toThrow();
   });
 
@@ -4525,12 +4543,12 @@ describe('teardown', () => {
     });
 
     const report = await store.teardown({ exclude: [mission.worktree, 'wt-999'] });
-    expect(report.join('\n')).toContain(`kept .tower/worktrees/${mission.worktree} (excluded)`);
+    expect(report.join('\n')).toContain(`kept ${join('.tower', 'worktrees', mission.worktree)} (excluded)`);
     expect(report.join('\n')).toContain('excluded worktree "wt-999" matched no mission worktree');
     expect((await stat(worktreeOf(mission))).isDirectory()).toBe(true);
 
     const after = await store.teardown();
-    expect(after.join('\n')).toContain(`removed .tower/worktrees/${mission.worktree}`);
+    expect(after.join('\n')).toContain(`removed ${join('.tower', 'worktrees', mission.worktree)}`);
   });
 
   it('dry run reports the decisions without changing worktrees, state, or the log', async () => {
@@ -4576,11 +4594,11 @@ describe('teardown', () => {
       liveAgentIds: new Set(['agent-dry-live']),
     });
     const text = report.join('\n');
-    expect(text).toContain(`would remove .tower/worktrees/${clean.worktree}`);
-    expect(text).toContain(`would keep .tower/worktrees/${dirty.worktree} (uncommitted changes`);
-    expect(text).toContain(`would keep .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
-    expect(text).toContain(`already removed .tower/worktrees/${gone.worktree}`);
-    expect(text).not.toMatch(/(^|\n)removed \.tower\/worktrees/);
+    expect(text).toContain(`would remove ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', dirty.worktree)} (uncommitted changes`);
+    expect(text).toContain(`would keep ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
+    expect(text).toContain(`already removed ${join('.tower', 'worktrees', gone.worktree)}`);
+    expect(text).not.toMatch(/(^|\n)removed \.tower[\\/]worktrees/);
     expect(text).not.toContain(`excluded worktree "${gone.worktree}" matched no mission worktree`);
     expect((await stat(worktreeOf(clean))).isDirectory()).toBe(true);
     expect((await stat(worktreeOf(dirty))).isDirectory()).toBe(true);
@@ -4588,8 +4606,8 @@ describe('teardown', () => {
     expect(await store.recentLog(200)).toEqual(logBefore);
 
     const real = await store.teardown({ liveAgentIds: new Set(['agent-dry-live']) });
-    expect(real.join('\n')).toContain(`removed .tower/worktrees/${clean.worktree}`);
-    expect(real.join('\n')).toContain(`kept .tower/worktrees/${live.worktree} (live agent: w-dry-live)`);
+    expect(real.join('\n')).toContain(`removed ${join('.tower', 'worktrees', clean.worktree)}`);
+    expect(real.join('\n')).toContain(`kept ${join('.tower', 'worktrees', live.worktree)} (live agent: w-dry-live)`);
   });
 });
 
@@ -4679,7 +4697,7 @@ describe('addWorktree branch ownership', () => {
     expect(await branchExists(repo, mission!.branch)).toBe(false);
   });
 
-  it('kills a stuck git worktree add child when the caller signal aborts', async () => {
+  it.skipIf(process.platform === 'win32')('kills a stuck git worktree add child when the caller signal aborts', async () => {
     const [mission] = await store.plan([{ title: 'feature x', scope: ['src/x/**'] }]);
     const state = await store.load();
     const realGit = (await execFileAsync('which', ['git'])).stdout.trim();
@@ -4785,141 +4803,114 @@ describe('state lock recovery and prepared writes', () => {
   });
 
   type LockDriver = {
-    acquireStateLockReaper(
-      lockPath: string,
-    ): Promise<{ readonly ref: string; readonly token: string } | undefined>;
+    readDeadStateLockHolder(lockPath: string): Promise<string | undefined>;
     reapStaleStateLock(lockPath: string): Promise<boolean>;
-    stateLockReaperRef(lockPath: string): Promise<string>;
     tryAcquireStateLock(lockPath: string, token: string): Promise<boolean>;
     releaseStateLock(lockPath: string, token: string): Promise<void>;
     withStateLock<T>(fn: () => Promise<T>): Promise<T>;
   };
 
-  function pauseFirstReaperInsideGuard(driver: LockDriver): {
-    readonly entered: Promise<void>;
-    guardsTaken(): number;
-    release(): void;
-    restore(): void;
-  } {
-    const original = driver.acquireStateLockReaper;
-    const paused = deferred();
-    const entered = deferred();
-    let taken = 0;
-    driver.acquireStateLockReaper = async (lockPath) => {
-      const guard = await original.call(driver, lockPath);
-      if (guard === undefined) return guard;
-      taken += 1;
-      if (taken === 1) {
-        entered.resolve();
-        await paused.promise;
-      }
-      return guard;
-    };
-    return {
-      entered: entered.promise,
-      guardsTaken: () => taken,
-      release: () => paused.resolve(),
-      restore: () => {
-        driver.acquireStateLockReaper = original;
-      },
-    };
-  }
-
-  it('never deletes a replacement created after stale removal', async () => {
+  it('rechecks the holder before removal and never deletes a replacement lock', async () => {
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
     await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
     const driver = store as unknown as LockDriver;
-    const reaper = pauseFirstReaperInsideGuard(driver);
-    const first = driver.reapStaleStateLock(lockPath);
-    try {
-      await reaper.entered;
-      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
-      expect(reaper.guardsTaken()).toBe(1);
-      reaper.release();
-      expect(await first).toBe(true);
-      expect(await driver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
-      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
-      expect(await readFile(lockPath, 'utf8')).toContain('token=replacement');
-    } finally {
-      reaper.release();
-      await Promise.allSettled([first]);
-      reaper.restore();
-      await driver.releaseStateLock(lockPath, 'replacement');
-      await rm(lockPath, { force: true });
-    }
-  });
-
-  it('rechecks the holder under the guard when the lock is replaced before the guard is taken', async () => {
-    const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
-    const driver = store as unknown as LockDriver;
-    const original = driver.acquireStateLockReaper;
-    const reached = deferred();
+    const original = driver.readDeadStateLockHolder;
+    const reachedSecondCheck = deferred();
     const replaced = deferred();
-    driver.acquireStateLockReaper = async (path) => {
-      reached.resolve();
-      await replaced.promise;
-      return original.call(driver, path);
+    let calls = 0;
+    driver.readDeadStateLockHolder = async (path) => {
+      calls += 1;
+      const value = await original.call(store, path);
+      if (calls === 1) {
+        reachedSecondCheck.resolve();
+        await replaced.promise;
+      }
+      return value;
     };
-    const late = driver.reapStaleStateLock(lockPath);
+    const reap = driver.reapStaleStateLock(lockPath);
     try {
-      await reached.promise;
+      await reachedSecondCheck.promise;
       await rm(lockPath);
       expect(await driver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
       replaced.resolve();
-      expect(await late).toBe(false);
+      expect(await reap).toBe(false);
+      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
       expect(await readFile(lockPath, 'utf8')).toContain('token=replacement');
     } finally {
       replaced.resolve();
-      await Promise.allSettled([late]);
-      driver.acquireStateLockReaper = original;
+      await Promise.allSettled([reap]);
+      driver.readDeadStateLockHolder = original;
       await driver.releaseStateLock(lockPath, 'replacement');
       await rm(lockPath, { force: true });
     }
   });
 
-  it('uses one reaper guard across real and symlink checkout aliases', async () => {
+  it('keeps a second waiter out while the first is removing the same dead lock', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    const first = store as unknown as LockDriver;
+    const second = new TowerStore(repo) as unknown as LockDriver;
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let secondTurn: Promise<{ reaped: boolean; acquired: boolean }> | undefined;
+    const removeSpy = vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (path === lockPath && options === undefined && secondTurn === undefined) {
+        secondTurn = (async () => ({
+          reaped: await second.reapStaleStateLock(lockPath),
+          acquired: await second.tryAcquireStateLock(lockPath, 'second'),
+        }))();
+        await secondTurn;
+      }
+      return actual.rm(path, options);
+    });
+    try {
+      const firstReaped = await first.reapStaleStateLock(lockPath);
+
+      expect({ firstReaped, second: await secondTurn }).toEqual({
+        firstReaped: true,
+        second: { reaped: false, acquired: false },
+      });
+      await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
+      expect(
+        (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+      ).toEqual([]);
+    } finally {
+      removeSpy.mockRestore();
+      await second.releaseStateLock(lockPath, 'second');
+    }
+  });
+
+  it('reclaims a dead lock whose reclaim claim was left by a dead reclaimer', async () => {
+    const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
+    await writeFile(`${lockPath}.reap`, 'pid=999998 since=2026-09-26T00:00:00.000Z token=reaper');
+
+    await (store as unknown as LockDriver).withStateLock(async () => {});
+
+    expect(
+      (await readdir(dirname(lockPath))).filter((name) => name.startsWith(basename(lockPath))),
+    ).toEqual([]);
+  });
+
+  it('shares the protocol lock between real and symlink checkout aliases', async () => {
     const alias = `${repo}-alias`;
     await symlink(repo, alias, 'dir');
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
+    const aliasLockPath = `${join(alias, '.tower/comms')}/state.json.lock`;
     const realDriver = store as unknown as LockDriver;
-    const aliasStore = new TowerStore(alias);
-    const aliasDriver = aliasStore as unknown as LockDriver;
-    const aliasLockPath = `${aliasStore.abs(STATE_FILE)}.lock`;
-    const reaper = pauseFirstReaperInsideGuard(realDriver);
-    let first: Promise<boolean> | undefined;
-    let contender: Promise<unknown> | undefined;
+    const aliasDriver = new TowerStore(alias) as unknown as LockDriver;
     try {
-      expect(await realDriver.stateLockReaperRef(lockPath)).toBe(
-        await aliasDriver.stateLockReaperRef(aliasLockPath),
-      );
       await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
-      first = realDriver.reapStaleStateLock(lockPath);
-      await reaper.entered;
+      expect(await realDriver.reapStaleStateLock(lockPath)).toBe(true);
       expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
-      reaper.release();
-      expect(await first).toBe(true);
       expect(await realDriver.tryAcquireStateLock(lockPath, 'replacement')).toBe(true);
       expect(await aliasDriver.reapStaleStateLock(aliasLockPath)).toBe(false);
-      const replacement = await readFile(lockPath, 'utf8');
-      expect(replacement).toContain('token=replacement');
-
-      let contenderEntered = false;
-      contender = aliasDriver.withStateLock(async () => {
-        contenderEntered = true;
-      });
-      await delay(20);
-      expect(contenderEntered).toBe(false);
-      expect(await readFile(lockPath, 'utf8')).toBe(replacement);
+      expect(await aliasDriver.tryAcquireStateLock(aliasLockPath, 'alias-claim')).toBe(false);
       await realDriver.releaseStateLock(lockPath, 'replacement');
-      await contender;
-      expect(contenderEntered).toBe(true);
+      expect(await aliasDriver.tryAcquireStateLock(aliasLockPath, 'alias-claim')).toBe(true);
+      await aliasDriver.releaseStateLock(aliasLockPath, 'alias-claim');
     } finally {
-      reaper.release();
-      reaper.restore();
       await realDriver.releaseStateLock(lockPath, 'replacement');
-      if (first !== undefined) await Promise.allSettled([first]);
-      if (contender !== undefined) await Promise.allSettled([contender]);
+      await aliasDriver.releaseStateLock(aliasLockPath, 'alias-claim');
       await rm(lockPath, { force: true });
       await rm(alias, { force: true });
     }
@@ -4928,71 +4919,39 @@ describe('state lock recovery and prepared writes', () => {
   it.each([
     ['this process', process.pid],
     ['another live process', process.ppid],
-  ])('waits for a live holder in %s without taking the reaper guard', async (_holder, pid) => {
+  ])('waits for a live holder in %s without reclaiming it or writing git refs', async (_holder, pid) => {
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
     await writeFile(lockPath, `pid=${String(pid)} since=2026-09-26T00:00:00.000Z token=live`);
     const waiter = new TowerStore(repo, { stateLockTimeoutMs: 50, stateLockPollMs: 10 });
     const driver = waiter as unknown as LockDriver;
-    const acquireGuard = vi.spyOn(driver, 'acquireStateLockReaper');
     try {
       await expect(driver.withStateLock(async () => {})).rejects.toThrow(
         /timed out.*tower state lock/s,
       );
-      expect(acquireGuard).not.toHaveBeenCalled();
+      expect(await driver.reapStaleStateLock(lockPath)).toBe(false);
       expect(await readFile(lockPath, 'utf8')).toContain('token=live');
     } finally {
-      acquireGuard.mockRestore();
       await rm(lockPath, { force: true });
     }
   });
 
-  it('recovers from incomplete legacy claims and a crashed reaper guard', async () => {
-    const logDir = join(repo, '.tower/comms/log');
-    const empty = join(logDir, 'state-lock-claim-crashed');
-    const partial = join(logDir, 'state-lock-claim-partial');
-    await writeFile(empty, '');
-    await writeFile(partial, 'pid=');
-    const driver = store as unknown as LockDriver;
-
-    let entered = false;
-    await driver.withStateLock(async () => {
-      entered = true;
-      expect(await readFile(`${store.abs(STATE_FILE)}.lock`, 'utf8')).toContain('token=');
-    });
-
-    expect(entered).toBe(true);
-    expect(await readFile(empty, 'utf8')).toBe('');
-    expect(await readFile(partial, 'utf8')).toBe('pid=');
+  it('reclaims dead locks concurrently without writing git reaper refs', async () => {
+    await store.plan([{ title: 'alpha', scope: ['src/alpha/**'] }]);
     const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const guardFile = join(repo, 'crashed-reaper.txt');
-    await writeFile(guardFile, 'pid=999999 since=2026-09-26T00:00:00.000Z token=crashed');
-    const guardToken = await git(repo, 'hash-object', '-w', guardFile);
-    const guardRef = await driver.stateLockReaperRef(lockPath);
-    await git(repo, 'update-ref', guardRef, guardToken, '');
+    const drivers = Array.from({ length: 4 }, () => new TowerStore(repo));
     await writeFile(lockPath, 'pid=999999 since=2026-09-26T00:00:00.000Z token=stale');
 
-    expect(await driver.reapStaleStateLock(lockPath)).toBe(true);
-    await expect(git(repo, 'rev-parse', '--verify', '--quiet', guardRef)).rejects.toThrow();
-    await rm(guardFile, { force: true });
-  });
+    await Promise.all(
+      drivers.map((instance, index) =>
+        instance.updateMission('tower', 'M1', { note: `note-${String(index)}` }),
+      ),
+    );
 
-  it('keeps one deleting reaper and preserves replacements under contention', async () => {
-    const lockPath = `${store.abs(STATE_FILE)}.lock`;
-    const driver = store as unknown as LockDriver;
-    for (let round = 0; round < 8; round += 1) {
-      await writeFile(
-        lockPath,
-        `pid=999999 since=2026-09-26T00:00:00.000Z token=stale-${String(round)}`,
-      );
-      const outcomes = await Promise.all(
-        Array.from({ length: 6 }, () => driver.reapStaleStateLock(lockPath)),
-      );
-      expect(outcomes.filter(Boolean)).toHaveLength(1);
-      const token = `replacement-${String(round)}`;
-      expect(await driver.tryAcquireStateLock(lockPath, token)).toBe(true);
-      expect(await readFile(lockPath, 'utf8')).toContain(`token=${token}`);
-      await driver.releaseStateLock(lockPath, token);
-    }
+    expect((await store.load()).missions[0]?.notes).toEqual(
+      expect.arrayContaining(['note-0', 'note-1', 'note-2', 'note-3']),
+    );
+    expect(await git(repo, 'for-each-ref', '--format=%(refname)', 'refs/tower/')).toBe('');
+    await expect(stat(lockPath)).rejects.toThrow(/ENOENT/);
   });
 
   it('sends without waiting for the state lock and preserves concurrent roster writes', async () => {

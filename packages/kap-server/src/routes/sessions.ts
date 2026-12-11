@@ -109,7 +109,7 @@ import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middlewar
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import {
   sendMappedError as sendSessionMappedError,
   sessionConflictErrors,
@@ -196,8 +196,6 @@ export function registerSessionsRoutes(
         [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
         [ErrorCode.WORKSPACE_NOT_FOUND]: {},
         [ErrorCode.FS_PATH_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_NOT_FOUND]: {},
-        [ErrorCode.ENVIRONMENT_UNAVAILABLE]: {},
         [ErrorCode.WORKTREE_UNSUPPORTED]: {},
         ...agentConfigErrors,
       },
@@ -305,10 +303,8 @@ export function registerSessionsRoutes(
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: planned?.workspaceId ?? workspaceId,
           workDir,
-          environmentId: planned === undefined ? body.environment_id : LOCAL_ENVIRONMENT_ID,
-          environmentCwd: body.environment_cwd,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           mainAgentBinding,
-          ensureMainAgent: body.environment_id !== undefined && body.environment_id !== 'local',
           clientKind,
           prepare: async (session) => {
             if (Object.keys(custom).length > 0) {
@@ -700,7 +696,7 @@ async function readWaitSnapshot(
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} has no recoverable cwd`);
     }
     baseSession = toWireSession(
-      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.workspaceId) },
+      { ...summary, workspaceRoot: await workspaceRootOf(core, summary.projectId) },
       cwd,
       resolveSessionFacts(core, id),
     );
@@ -882,7 +878,7 @@ async function forkSessionAction(
           }))) ?? forked);
     const workspaceId = lease.instance.program.workspaceId;
     const session = toWireSession(
-      { ...meta, workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
+      { ...meta, projectId: workspaceId, workspaceRoot: await workspaceRootOf(core, workspaceId) },
       sessionWorkDir(meta, lease.instance.root),
       resolveSessionFacts(core, meta.id),
     );
@@ -956,7 +952,7 @@ async function cancelSessionAction(
       const metaScope = sessionScopeOf(
         projectPersistenceScope(
           core.accessor.get(IBootstrapService).scope('sessions'),
-          summary.workspaceId,
+          summary.projectId,
         ),
         id,
       );
@@ -1033,7 +1029,7 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     }
     const agent = await ensureMainAgent(session);
     const loop = agent.accessor.get(IAgentLoopService);
-    await loop.start();
+    await loop.ready();
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
@@ -1320,7 +1316,7 @@ async function isDirectory(core: Scope, path: string): Promise<boolean> {
 }
 
 async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
-  const workspace = await core.accessor.get(IProjectService).get(summary.workspaceId);
+  const workspace = await core.accessor.get(IProjectService).get(summary.projectId);
   return sessionWorkDir(summary, workspace?.root);
 }
 
@@ -1337,11 +1333,9 @@ export function toWireSession(
   const activity = facts.mainTurnActive ? 'turn' : facts.busy ? 'background' : 'idle';
   return {
     id: fields.id,
-    workspace_id: fields.workspaceId,
+    workspace_id: fields.projectId,
     workspace_root: fields.workspaceRoot,
     cwd,
-    environment_id: fields.environmentId ?? LOCAL_ENVIRONMENT_ID,
-    environment_cwd: fields.environmentCwd,
     title: fields.title ?? '',
     created_at: new Date(fields.createdAt).toISOString(),
     updated_at: new Date(fields.updatedAt).toISOString(),
@@ -1370,7 +1364,7 @@ export async function readWireSession(
   const cwd = await sessionCwd(core, summary);
   if (cwd === undefined) return undefined;
   await worktrees.refreshFacts([summary]);
-  const workspaceRoot = await workspaceRootOf(core, summary.workspaceId);
+  const workspaceRoot = await workspaceRootOf(core, summary.projectId);
   return toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, sessionId));
 }
 
@@ -1380,7 +1374,7 @@ async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Pro
   const { workspaceId } = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, workspaceId);
   return toWireSession(
-    { ...meta, workspaceId, workspaceRoot },
+    { ...meta, projectId: workspaceId, workspaceRoot },
     metadata.effectiveCwd,
     resolveSessionFacts(core, meta.id),
   );

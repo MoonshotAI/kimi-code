@@ -17,8 +17,8 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: [
-        'packages/*/src/**/*.ts',
-        'apps/*/src/**/*.ts',
+        'packages/*/src/**/*.{ts,vue}',
+        'apps/*/src/**/*.{ts,vue}',
         'apps/vis/*/src/**/*.{ts,tsx}',
       ],
       exclude: ['**/*.test.ts', '**/*.spec.ts', '**/dist/**'],

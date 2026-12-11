@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -17,7 +17,7 @@ import {
   write,
   type FakeModel,
 } from '@moonshot-ai/testkit/model';
-import { slashPathOf, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AcpInteractionBridge } from '../src/interaction-bridge';
@@ -45,7 +45,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -65,7 +65,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   async function boot(
     clientCapabilities: Record<string, unknown> = {},
     imageInput = false,
-    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode'>,
+    defaults?: Pick<KimiConfig, 'defaultPlanMode' | 'defaultPermissionMode' | 'extra'>,
   ): Promise<TestClient> {
     homeDir = await mkdtemp(join(tmpdir(), 'acp-e2e-turn-'));
     model = createFakeModel();
@@ -430,12 +430,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const upgrade = updates.find(
       (u) => u?.sessionUpdate === 'tool_call_update' && u?.locations !== undefined,
     );
-    expect(upgrade?.locations?.[0]?.path).toBe(filePath);
+    expect(upgrade?.locations?.[0]?.path).toBe(slashPathOf(filePath));
 
     const terminal = updates.find(
       (u) => u?.sessionUpdate === 'tool_call_update' && u?.status === 'completed',
     );
-    expect(terminal?.locations?.[0]?.path).toBe(filePath);
+    expect(terminal?.locations?.[0]?.path).toBe(slashPathOf(filePath));
   }, 30_000);
 
   it('settles as cancelled without launching a turn when cancel arrives during image compression', async () => {
@@ -454,6 +454,28 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     expect(result.stopReason).toBe('cancelled');
     expect(model!.requests().length).toBe(0);
+  }, 30_000);
+
+  it('compresses prompt images to the configured [image] max_edge_px before the model sees them', async () => {
+    const c = await boot({}, true, { extra: { image: { max_edge_px: 1200 } } });
+    model!.script(say('seen'));
+    const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+      sessionId: string;
+    };
+    await c.waitForSessionUpdate('available_commands_update', 10_000);
+
+    const result = (await c.send('session/prompt', {
+      sessionId: created.sessionId,
+      prompt: [{ type: 'image', data: solidPngBase64(3600, 1800), mimeType: 'image/png' }],
+    })) as { stopReason: string };
+
+    expect(result.stopReason).toBe('end_turn');
+    const sent = model!
+      .requests()
+      .map((request) => /data:image\/png;base64,([A-Za-z0-9+/=]+)/.exec(request.rawBody)?.[1])
+      .find((data) => data !== undefined);
+    const png = Buffer.from(sent ?? '', 'base64');
+    expect({ width: png.readUInt32BE(16), height: png.readUInt32BE(20) }).toEqual({ width: 1200, height: 600 });
   }, 30_000);
 
   it('streams tool-call args deltas: lazy pending CREATE → cumulative update → started upgrade → completed', async () => {
@@ -988,7 +1010,7 @@ describe('acp-server prompt error hygiene', () => {
       client = undefined;
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -1041,7 +1063,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -1251,7 +1273,7 @@ describe('acp-server terminal reverse-RPC (clientCapabilities.terminal)', () => 
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });

@@ -16,7 +16,13 @@ import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/mes
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
 import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
-import { emptyUsage, grandTotal, inputTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import {
+  grandTotal,
+  inputTotal,
+  isCacheReported,
+  usageSourceOf,
+  type TokenUsage,
+} from '@moonshot-ai/core/llm/usage';
 import {
   APIStatusError,
   classifyApiError,
@@ -25,7 +31,6 @@ import {
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
@@ -131,7 +136,6 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ISessionUsageService private readonly usage: ISessionUsageService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionRequestAttributionService private readonly attribution: ISessionRequestAttributionService,
@@ -318,14 +322,14 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   ): void {
     const request = observation.requireContext();
     observation.setRequestId(outcome.requestId);
-    const { message, usage, timing } = outcome;
+    const { usage, timing } = outcome;
     if (request.promptCacheProbe === 'compaction') {
       this.telemetry.track2('prompt_cache_probe', {
         source: 'compaction',
         turn_id: request.source.turnId,
         provider_type: request.model.providerType ?? request.model.protocol,
         protocol: request.model.protocol,
-        ...cacheProbeUsage(usage),
+        ...cacheProbeUsage(usageSourceOf(usage) === 'remote' ? usage : undefined),
       });
     }
     const inputTokens = usage === undefined ? undefined : inputTotal(usage);
@@ -358,18 +362,7 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
       request.source,
       observation.startedAt,
     );
-    if (usage !== undefined) {
-      const { attributes: _attributes, ...responseMessage } = message;
-      this.tokenCounting.measured(
-        this.scopeContext.agentContext,
-        observation.media.previousMediaRecovery === undefined
-          ? request.messages
-          : (recorded?.messages ?? request.messages),
-        [responseMessage],
-        usage,
-      );
-    }
-    this.logResponse(request.logFields, usage ?? emptyUsage(), timing);
+    this.logResponse(request.logFields, usage, timing);
   }
 
   failRequest(
@@ -532,10 +525,11 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
   private trackCacheBreak(curr: MeasuredRequest, messages: readonly Message[]): void {
     const prev = this.states.get(llmRequesterLastMeasuredRequestKey);
     if (prev === undefined || prev.contextRevision !== curr.contextRevision) return;
+    if (!isCacheReported(prev.usage) || !isCacheReported(curr.usage)) return;
     const prevRead = prev.usage.inputCacheRead;
     const currRead = curr.usage.inputCacheRead;
     const prevTotal = grandTotal(prev.usage);
-    if (prevRead === undefined || currRead === undefined || prevTotal === undefined) return;
+    if (prevRead === undefined || currRead === undefined) return;
     const readDrop = prevRead - currRead;
     const reusableDrop = prevTotal - currRead;
     const readBreak = currRead < prevRead * CACHE_BREAK_DROP_RATIO && readDrop > CACHE_BREAK_MIN_DROP_TOKENS;

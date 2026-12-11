@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { bashPathOf, createGitWorktree, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -12,6 +12,7 @@ import {
   IAgentLifecycleService,
   IAgentToolRegistryService,
   IAtomicDocumentStore,
+  ISessionContext,
   ISessionMcpHandle,
   type ISessionScopeHandle,
   IProjectInstanceManager,
@@ -73,7 +74,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       server = undefined;
     }
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -798,12 +799,13 @@ describe('server-v2 /api/v1/workspaces', () => {
     });
     expect(createdSession.body.code).toBe(0);
     const sessionId = createdSession.body.data.id;
-    const explicitSession = await postJson<{ id: string }>('/api/v1/sessions', {
-      workspace_id: workspaceId,
-      environment_id: 'local',
-      environment_cwd: dirA,
+    const explicitHandle = await (server as RunningServer).core.accessor.get(ISessionManager).create({
+      workspaceId,
+      workDir: dirA,
+      environmentId: 'local',
+      environmentCwd: dirA,
     });
-    expect(explicitSession.body.code).toBe(0);
+    const explicitSessionId = explicitHandle.accessor.get(ISessionContext).sessionId;
 
     const ensureAgent = async (session: ISessionScopeHandle) => {
       const agents = session.accessor.get(IAgentLifecycleService);
@@ -857,7 +859,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     await run('Edit', { path: 'new.txt', old_string: 'from-write', new_string: 'from-edit' });
     expect(await readFile(join(dirB, 'new.txt'), 'utf8')).toBe('from-edit');
 
-    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSession.body.data.id)!;
+    const explicitLive = getLiveSessionById((server as RunningServer).core.accessor, explicitSessionId)!;
     const explicitAgent = await ensureAgent(explicitLive);
     expect(explicitAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
 
@@ -913,7 +915,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(await run('Read', { path: join(dirC, 'c.txt') })).toContain('from-c');
     expect(await run('Bash', { command: 'pwd' })).toBe(JSON.stringify(`${bashPathOf(dirB)}\n`));
 
-    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSession.body.data.id))!;
+    const explicitResumed = (await resumeSessionById(server.core.accessor, explicitSessionId))!;
     const explicitResumedAgent = await ensureAgent(explicitResumed);
     expect(explicitResumedAgent.accessor.get(IAgentEnvironmentService).workspaceRoots().workDir).toBe(slashPathOf(dirA));
   }, 30_000);
@@ -990,7 +992,7 @@ describe('server-v2 /api/v1/workspaces', () => {
       const next = await directoryWith('moved', join(lab, 'next'));
       const id = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [next] })).body.data.id;
       const following = await openSession({ workspace_id: id });
-      const pinned = await openSession({ workspace_id: id, environment_id: 'local', environment_cwd: worktree });
+      const pinned = await openSession({ workspace_id: id, workspace_root: worktree });
       expect([following.servers(), pinned.servers()]).toEqual([['home'], ['worktree']]);
 
       expect((await postJson(`/api/v1/workspaces/${id}/primary`, { path: next })).body.code).toBe(0);
@@ -1068,7 +1070,7 @@ describe('server-v2 /api/v1/workspaces over legacy split buckets on disk', () =>
     } finally {
       await settleSessionIndexReadModel(server);
       await server.close();
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      await removeDirectory(home);
     }
   });
 });

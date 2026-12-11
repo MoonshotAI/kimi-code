@@ -9,22 +9,19 @@ import {
   PromptCommand,
   RestartCommand,
   SELECT_CALL,
-  TIMED_CRASH_CALL,
   UndoCommand,
   UndoResubmitCommand,
   type ReplyPlan,
 } from './grammar';
 import { KNOWN_BUGS, type KnownBug } from './knownBugs';
-import { runSequence, WALL_TIME_ON_RESUMED_ERROR, type SequenceConfig } from './runner';
+import { runSequence, type SequenceConfig } from './runner';
 
 const PLAIN: SequenceConfig = { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false };
 const LOADING: SequenceConfig = { ...PLAIN, toolLoading: true };
 const THINKING: SequenceConfig = { ...PLAIN, thinking: true };
-const GOOGLE: SequenceConfig = { ...PLAIN, provider: 'google-genai' };
 const ANSWER: ReplyPlan = { toolSteps: [], thinking: false, answers: [] };
 const ONE_CALL: ReplyPlan = { toolSteps: [['text+noNote']], thinking: false, answers: [] };
 const SELECT: ReplyPlan = { toolSteps: [[SELECT_CALL]], thinking: false, answers: [] };
-const TIMED_CRASH: ReplyPlan = { toolSteps: [[TIMED_CRASH_CALL]], thinking: false, answers: [] };
 
 interface Sentinel {
   readonly symptom: string;
@@ -94,27 +91,6 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
         ),
     },
   ],
-  '094': [
-    {
-      symptom: 'a steer after the tool results of the held request goes in front of them',
-      shows: /contents\[\d+\] user parts\[0\] changed from \{"functionResponse".* to \{"text":"\[turn 1\] Also look at the error shapes\."\}/,
-      run: () =>
-        runSequence(GOOGLE, initialState(GOOGLE), [new InterruptedPromptCommand(ONE_CALL, { interruption: 'steer', step: 1, partial: false })], {
-          knownBugs: 'checked',
-        }),
-    },
-    {
-      symptom: 'the next prompt after a stop goes in front of the tool results the stopped request ended with',
-      shows: /contents\[\d+\] user parts\[0\] changed from \{"functionResponse".* to \{"text":"<system-reminder>/,
-      run: () =>
-        runSequence(
-          GOOGLE,
-          initialState(GOOGLE),
-          [new InterruptedPromptCommand(ONE_CALL, { interruption: 'stop', step: 1, partial: false }), new PromptCommand(ANSWER)],
-          { knownBugs: 'checked' },
-        ),
-    },
-  ],
   '097': [
     {
       symptom: 'a steer at the retry of a reply that streamed tool calls lets the retry run its tool calls',
@@ -126,13 +102,6 @@ const SENTINELS: Readonly<Record<string, readonly Sentinel[]>> = {
           [new InterruptedPromptCommand({ ...ONE_CALL, retry: { step: 0, cause: 'stream error' } }, { interruption: 'steer', step: 1, partial: false })],
           { knownBugs: 'checked' },
         ),
-    },
-  ],
-  '100': [
-    {
-      symptom: 'the result of a timed tool that threw gains a wall time line in the agent resumed from the wire',
-      shows: WALL_TIME_ON_RESUMED_ERROR,
-      run: () => runSequence(PLAIN, initialState(PLAIN), [new PromptCommand(TIMED_CRASH)], { knownBugs: 'checked' }),
     },
   ],
 };

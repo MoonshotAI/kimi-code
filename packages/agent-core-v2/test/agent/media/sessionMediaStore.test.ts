@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Jimp } from 'jimp';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,10 +16,10 @@ import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { lowerMessage as lowerOpenAI } from '@moonshot-ai/core/llm/builtin/protocol/openai/lower';
 import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
-import { providerImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type { Message, ToolMessage } from '@moonshot-ai/core/llm/message';
 import { degradeLeadingMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -91,7 +92,7 @@ describe('SessionMediaStoreService', () => {
   it('materializes at the storage-backed canonical path', async () => {
     const target = await store.materialize(input());
     expect(target).toBe(pathFor('f_1', '.mp4'));
-    expect(target).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(target).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
     expect(await readFile(target!)).toEqual(BYTES);
   });
 
@@ -106,7 +107,7 @@ describe('SessionMediaStoreService', () => {
     const path = /Original attachment saved at: ("[^\n]+")/.exec(modelText(output))?.[1];
     expect(path).toBeDefined();
     const savedPath = JSON.parse(path!) as string;
-    expect(savedPath.startsWith(join(sessionDir, 'media') + '/')).toBe(true);
+    expect(savedPath.startsWith(slashPathOf(join(sessionDir, 'media')) + '/')).toBe(true);
     expect(savedPath.endsWith('.pdf')).toBe(true);
     expect(await readFile(savedPath)).toEqual(bytes);
   });
@@ -199,7 +200,7 @@ describe('SessionMediaStoreService', () => {
           preserveThinking: false,
           toolMessageConversion: undefined,
         })
-      : lowerAnthropic(message, providerImagePolicy().acceptedMimes);
+      : lowerAnthropic(message, BASELINE_IMAGE_MIMES);
     expect(JSON.stringify(wire)).toContain(JSON.stringify(encodedPath!).slice(1, -1));
     expect(JSON.stringify(wire)).not.toContain(bytes.toString('base64'));
   });
@@ -409,13 +410,23 @@ describe('SessionMediaStoreService', () => {
     expect(Buffer.from(stored!.bytes)).toEqual(BYTES);
   });
 
+  it('resolves budget-qualified daemon references against the single content-addressed file', async () => {
+    const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
+    const ref = parseDaemonFileUrl(plain)!;
+    const readRef = buildDaemonFileUrl(ref.fileId, { budget: 'read' });
+
+    expect(parseDaemonFileUrl(plain)).toEqual({ fileId: ref.fileId });
+    expect(parseDaemonFileUrl(readRef)).toEqual({ fileId: ref.fileId, budget: 'read' });
+    expect(Buffer.from((await store.get(readRef))!.bytes)).toEqual(BYTES);
+  });
+
   it('opens canonical media with its persisted download metadata', async () => {
     await store.materialize(input({ name: 'original clip.mp4', mimeType: 'video/mp4' }));
 
     const file = await store.open('f_1');
 
     expect(file).toMatchObject({
-      path: join(sessionDir, 'media', 'f_1.mp4'),
+      path: slashPathOf(join(sessionDir, 'media', 'f_1.mp4')),
       name: 'original clip.mp4',
       mediaType: 'video/mp4',
       size: BYTES.length,
@@ -469,7 +480,7 @@ describe('SessionMediaStoreService', () => {
     await expect(store.read(evil)).resolves.toBeUndefined();
     await expect(store.materialize(input({ fileId: evil }))).resolves.toBeUndefined();
     await expect(store.resolveDisplayPath(evil)).resolves.toBeUndefined();
-    expect(store.pathFor('f_1', '.mp4')).toBe(join(sessionDir, 'media', 'f_1.mp4'));
+    expect(store.pathFor('f_1', '.mp4')).toBe(slashPathOf(join(sessionDir, 'media', 'f_1.mp4')));
   });
 });
 

@@ -1,9 +1,13 @@
 import { defineConfig, type UserConfig } from 'tsdown';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 import { browserAotPlugin } from './scripts/browser-aot-plugin.mjs';
 import { rawTextPlugin } from './scripts/raw-text-plugin.mjs';
 import { KIMI_CORE_VERSION } from './scripts/kimi-core-version.mjs';
+import { HOST_COMPAT } from './scripts/pr-preview-compat.mjs';
 
 const isDev = process.env.KIMI_DESKTOP_DEV === '1';
+const isPreviewBundle = process.env.KIMI_DESKTOP_PREVIEW_BUNDLE === '1';
+const nativeExternals = ['electron', 'node-pty', 'electron-updater', 'canvas', 'bufferutil', 'utf-8-validate'];
 
 const entries = {
   main: 'src/main/app/index.ts',
@@ -25,19 +29,21 @@ export default defineConfig(Object.entries(entries).map(([name, entry]): UserCon
   dts: false,
   minify: !isDev,
   fixedExtension: true,
-  outputOptions: name === 'main' ? undefined : { codeSplitting: false },
+  outputOptions: {
+    ...(name === 'main' ? {} : { codeSplitting: false }),
+    ...(isPreviewBundle ? { dynamicImportInCjs: false } : {}),
+  },
   plugins: [rawTextPlugin(), ...(name.includes('preload') ? [browserAotPlugin()] : [])],
+  alias: esmEntryAlias,
   define: {
     __KIMI_CORE_VERSION__: JSON.stringify(KIMI_CORE_VERSION),
+    __KIMI_HOST_COMPAT__: JSON.stringify(HOST_COMPAT),
   },
   deps: {
-    alwaysBundle: [/^@moonshot-ai\//, /^typebox(?:\/|$)/],
-    neverBundle: [
-      'electron',
-      'node-pty',
-      'electron-updater',
-      'canvas',
-    ],
+    alwaysBundle: isPreviewBundle
+      ? [/^(?!electron$|node-pty$|electron-updater$|canvas$|bufferutil$|utf-8-validate$)/]
+      : [/^@moonshot-ai\//, /^typebox(?:\/|$)/],
+    neverBundle: nativeExternals,
     onlyBundle: false,
   },
 })));

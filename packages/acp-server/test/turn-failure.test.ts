@@ -7,6 +7,7 @@ import {
   IAgentLifecycleService,
   IAgentLoopService,
   MAIN_AGENT_ID,
+  MAX_IMAGE_EDGE_PX,
   type PromptWaitMode,
   type PromptWaitOptions,
 } from '@moonshot-ai/agent-core-v2';
@@ -533,6 +534,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
+      imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
       klient: { global: { kosong: { listModels: async () => [] } } },
       agent: {
         prompt: () =>

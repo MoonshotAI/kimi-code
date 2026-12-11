@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path/posix';
-import { dirname } from 'node:path';
+import { dirname, win32 } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { create as createTar } from 'tar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleScope } from '#/app/scopes';
@@ -1734,7 +1735,7 @@ describe('WorkspaceFsService.suggest', () => {
 
   it('bootstraps a self-signed fd for a local OpenHarmony environment', async () => {
     const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-local-ohos-fd-'));
-    const shareDir = join(fixtureDir, 'home');
+    const shareDir = slashPathOf(join(fixtureDir, 'home'));
     const installedFd = join(shareDir, 'bin', 'fd');
     const savedPlatform = process.platform;
     const savedArch = process.arch;
@@ -2308,12 +2309,14 @@ describe('WorkspaceFsService.suggest', () => {
   });
 
   it('parses multi-root rg output joined with the windows path separator', async () => {
+    let searches = 0;
     const fs = makeSession(
       { 'src/a.ts': '', '/extra/lib/util.ts': '' },
       (args) => {
         if (args[0] === 'rg' && args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
         if (args[0] === 'rg' && args.includes('--files')) {
-          return { stdout: '/repo\\src\\a.ts\n/extra\\lib\\util.ts\n', exitCode: 0 };
+          searches += 1;
+          return { stdout: `${win32.resolve('/repo', 'src/a.ts')}\n${win32.resolve('/extra', 'lib/util.ts')}\n`, exitCode: 0 };
         }
         return { stdout: '', exitCode: 0 };
       },
@@ -2325,10 +2328,12 @@ describe('WorkspaceFsService.suggest', () => {
       ['/extra'],
       'win32',
     );
+    Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
     const primary = await fs.suggest({ query: 'a.ts', limit: 50, follow_gitignore: true, show_hidden: false });
     expect(primary.items.map((i) => i.path)).toContain('src/a.ts');
     const extra = await fs.suggest({ query: 'util', limit: 50, follow_gitignore: true, show_hidden: false });
-    expect(extra.items.map((i) => i.path)).toContain('/extra/lib/util.ts');
+    expect(extra.items.map((i) => i.path)).toContain(slashPathOf(win32.resolve('/extra', 'lib/util.ts')));
+    expect(searches).toBeGreaterThan(0);
   });
 
   it('parses single-root rg output joined with the windows path separator', async () => {

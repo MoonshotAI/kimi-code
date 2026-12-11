@@ -1,6 +1,6 @@
 {
   "name": "@moonshot-ai/kimi-code-product",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Kimi Code product logic shared by clients and hosts.",
   "license": "MIT",
@@ -22,6 +22,10 @@
       "types": "./src/client-configs/node/index.ts",
       "default": "./src/client-configs/node/index.ts"
     },
+    "./provider-models": {
+      "types": "./src/provider-models/common/index.ts",
+      "default": "./src/provider-models/common/index.ts"
+    },
     "./session-rating": {
       "types": "./src/session-rating/common/index.ts",
       "default": "./src/session-rating/common/index.ts"
@@ -29,6 +33,10 @@
     "./session-rating/node": {
       "types": "./src/session-rating/node/index.ts",
       "default": "./src/session-rating/node/index.ts"
+    },
+    "./skill-menu": {
+      "types": "./src/skill-menu/common/index.ts",
+      "default": "./src/skill-menu/common/index.ts"
     },
     "./ui-preferences": {
       "types": "./src/ui-preferences/common/index.ts",

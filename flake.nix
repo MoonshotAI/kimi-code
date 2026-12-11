@@ -52,14 +52,6 @@
           nodejs-slim = nodejsFor pkgs;
         };
 
-      # -------------------------------------------------------------------
-      # Workspace members (kept in sync with pnpm-workspace.yaml).
-      #
-      # HARD REQUIREMENT: whenever you add or remove a workspace package,
-      # you MUST update both lists below. Missing a path will break the Nix
-      # build (src fileset silently drops files); missing a name will break
-      # pnpmConfigHook (dependencies for that workspace won't be fetched).
-      # -------------------------------------------------------------------
       workspacePaths = [
         ./packages/acp-server
         ./packages/agent-core-v2
@@ -179,7 +171,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-Bp/fna00sS9vNsZNXVHuiineYo5Ah9/939MC3NtJ/SA=";
+              hash = "sha256-9SrCf+JS0ESCzwUz3ph+du+fTG33QDYHDSYHBIYFlP4=";
             };
 
             nativeBuildInputs = [

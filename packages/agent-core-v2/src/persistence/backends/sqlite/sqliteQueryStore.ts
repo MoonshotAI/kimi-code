@@ -20,14 +20,23 @@ import {
   visibilityMask,
 } from '#/app/clientKind/clientKind';
 import { LifecycleScope } from '#/app/scopes';
-import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import {
+  SESSION_COLLECTION,
+  SESSION_INDEX_SCHEMA_VERSION,
+} from '#/app/sessionIndex/sessionIndexModel';
+import {
+  decodeGroupCursor,
+  encodeGroupCursor,
   IQueryStore,
   QueryStoreRebuiltError,
   QueryStoreVersionMismatchError,
   type Checkpoint,
   type ColumnBounds,
   type ColumnPageQuery,
+  type GroupPage,
+  type GroupPageQuery,
+  type GroupPageRow,
   type IndexDef,
   type IQuery,
   type Page,
@@ -36,15 +45,20 @@ import {
   type ValueIndexDef,
   type WriteOp,
 } from '#/persistence/interface/queryStore';
+import { classifySqliteError, isTransientSqliteOpenError } from '#/persistence/sqliteError';
 
 const CHECKPOINT_COLLECTION = '__checkpoint__';
-export const SESSION_INDEX_STORE_FILE = 'session-index-v1.sqlite';
+export const SESSION_INDEX_STORE_FILE = `session-index-v${SESSION_INDEX_SCHEMA_VERSION}.sqlite`;
 export const SESSION_INDEX_WAL_ENV = 'KIMI_CODE_SESSION_INDEX_WAL';
 const SUPPORTED_USER_VERSION = 1;
 const CORRUPTION_CHECK_WORKER_START_TIMEOUT_MS = 10_000;
 const QUICK_CHECK_TIMEOUT_MS = 5_000;
 const BUSY_RETRY_DELAYS_MS = [50, 100, 200, 400, 800, 1_000, 1_000, 1_000] as const;
+const BUSY_RETRY_TELEMETRY_THRESHOLD = 3;
+const OPEN_IO_RETRY_DELAYS_MS = [200, 500, 1_000] as const;
 const SLOW_SYNC_CALL_THRESHOLD_MS = 20;
+const SLOW_SYNC_TELEMETRY_THRESHOLD_MS = 200;
+const SLOW_SYNC_TELEMETRY_INTERVAL_MS = 60_000;
 const NETWORK_FS_MAGIC = new Set([0x6969, 0x517b, 0xff534d42, 0xfe534d42, 0x564c]);
 
 const SCHEMA_V1 = `
@@ -55,7 +69,7 @@ const SCHEMA_V1 = `
     archived INTEGER NOT NULL,
     archived_at INTEGER,
     parent_id TEXT,
-    workspace_id TEXT,
+    project_id TEXT,
     cwd TEXT,
     title TEXT,
     last_prompt TEXT,
@@ -65,9 +79,9 @@ const SCHEMA_V1 = `
   );
   CREATE INDEX session_summary_recent
     ON session_summary (archived, updated_at DESC, id DESC, visibility_mask);
-  CREATE INDEX session_summary_workspace_recent
-    ON session_summary (workspace_id, archived, updated_at DESC, id DESC, visibility_mask)
-    WHERE workspace_id IS NOT NULL;
+  CREATE INDEX session_summary_project_recent
+    ON session_summary (project_id, archived, updated_at DESC, id DESC, visibility_mask)
+    WHERE project_id IS NOT NULL;
   CREATE INDEX session_summary_parent_recent
     ON session_summary (parent_id, updated_at DESC, id DESC, visibility_mask)
     WHERE parent_id IS NOT NULL;
@@ -101,49 +115,6 @@ const SCHEMA_V1 = `
   );
 `;
 
-type SqliteErrorKind = 'busy' | 'corrupt' | 'io' | 'schema' | 'other';
-
-function sqliteErrcode(error: unknown): number | undefined {
-  if (error === null || typeof error !== 'object') return undefined;
-  const candidate = error as { code?: unknown; errcode?: unknown };
-  if (candidate.code === 'ERR_SQLITE_ERROR' && typeof candidate.errcode === 'number') {
-    return candidate.errcode;
-  }
-  if (typeof candidate.code === 'string' && candidate.code.startsWith('SQLITE_')) {
-    const named: Record<string, number> = {
-      SQLITE_ERROR: 1,
-      SQLITE_BUSY: 5,
-      SQLITE_BUSY_SNAPSHOT: 517,
-      SQLITE_LOCKED: 6,
-      SQLITE_READONLY: 8,
-      SQLITE_IOERR: 10,
-      SQLITE_CORRUPT: 11,
-      SQLITE_FULL: 13,
-      SQLITE_CANTOPEN: 14,
-      SQLITE_CONSTRAINT: 19,
-      SQLITE_NOTADB: 26,
-    };
-    return named[candidate.code];
-  }
-  return undefined;
-}
-
-function classifySqliteError(error: unknown): SqliteErrorKind {
-  if (error instanceof AggregateError) {
-    return error.errors.some((inner) => classifySqliteError(inner) === 'corrupt')
-      ? 'corrupt'
-      : 'other';
-  }
-  const errcode = sqliteErrcode(error);
-  if (errcode === undefined) return 'other';
-  const primary = errcode & 0xff;
-  if (primary === 5 || primary === 6) return 'busy';
-  if (primary === 11 || primary === 26) return 'corrupt';
-  if (primary === 8 || primary === 10 || primary === 13 || primary === 14) return 'io';
-  if (primary === 1) return 'schema';
-  return 'other';
-}
-
 let nodeSqlitePromise: Promise<typeof import('node:sqlite')> | undefined;
 
 function loadNodeSqlite(): Promise<typeof import('node:sqlite')> {
@@ -153,19 +124,6 @@ function loadNodeSqlite(): Promise<typeof import('node:sqlite')> {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function withBusyRetry<T>(operation: () => T): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return operation();
-    } catch (error) {
-      if (classifySqliteError(error) !== 'busy' || attempt >= BUSY_RETRY_DELAYS_MS.length) {
-        throw error;
-      }
-      await delay(BUSY_RETRY_DELAYS_MS[attempt]!);
-    }
-  }
 }
 
 async function isNetworkFileSystem(dir: string): Promise<boolean> {
@@ -292,7 +250,7 @@ interface SessionSummaryRow {
   readonly archived: number;
   readonly archived_at: number | null;
   readonly parent_id: string | null;
-  readonly workspace_id: string | null;
+  readonly project_id: string | null;
   readonly cwd: string | null;
   readonly title: string | null;
   readonly last_prompt: string | null;
@@ -316,7 +274,7 @@ const SESSION_SCALAR_COLUMNS: Readonly<Record<string, string>> = {
   updatedAt: 'updated_at',
   archived: 'archived',
   archivedAt: 'archived_at',
-  workspaceId: 'workspace_id',
+  projectId: 'project_id',
   cwd: 'cwd',
   title: 'title',
   lastPrompt: 'last_prompt',
@@ -360,7 +318,7 @@ function encodeSessionRow(key: string, value: unknown): SQLInputValue[] {
     record['archived'] ? 1 : 0,
     Number.isFinite(record['archivedAt']) ? (record['archivedAt'] as number) : null,
     parentId,
-    typeof record['workspaceId'] === 'string' ? record['workspaceId'] : null,
+    typeof record['projectId'] === 'string' ? record['projectId'] : null,
     typeof record['cwd'] === 'string' ? record['cwd'] : null,
     typeof record['title'] === 'string' ? record['title'] : null,
     typeof record['lastPrompt'] === 'string' ? record['lastPrompt'] : null,
@@ -376,7 +334,7 @@ function decodeSessionRow(row: SessionSummaryRow): unknown {
   return {
     ...fields,
     id: row.id,
-    workspaceId: row.workspace_id ?? undefined,
+    projectId: row.project_id ?? undefined,
     cwd: row.cwd ?? undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -490,6 +448,13 @@ function matchCond(value: unknown, cond: unknown): boolean {
         if (!isVisibleToClient(parseVisibility(value), isVisibilityClientKind(arg) ? arg : undefined)) {
           return false;
         }
+        break;
+      case '$notVisibleTo':
+        if (!isVisibilityClientKind(arg) || isVisibleToClient(parseVisibility(value), arg)) return false;
+        break;
+      case '$like':
+        if (typeof arg !== 'string' || typeof value !== 'string') return false;
+        if (!value.toLowerCase().includes(arg.toLowerCase())) return false;
         break;
       case '$contains':
         if (!Array.isArray(value) || !value.includes(arg)) return false;
@@ -639,7 +604,7 @@ function readStoreEpoch(db: DatabaseSync): number {
 function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
   const upsert = db.prepare(`
     INSERT INTO session_summary (
-      id, created_at, updated_at, archived, archived_at, parent_id, workspace_id, cwd, title, last_prompt,
+      id, created_at, updated_at, archived, archived_at, parent_id, project_id, cwd, title, last_prompt,
       client_kind, visibility_mask, extra
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -648,7 +613,7 @@ function writeSessionBatch(db: DatabaseSync, ops: readonly WriteOp[]): void {
       archived = excluded.archived,
       archived_at = excluded.archived_at,
       parent_id = excluded.parent_id,
-      workspace_id = excluded.workspace_id,
+      project_id = excluded.project_id,
       cwd = excluded.cwd,
       title = excluded.title,
       last_prompt = excluded.last_prompt,
@@ -731,6 +696,10 @@ function sessionFieldSql(field: string): string {
   return `json_extract(extra, ${sqlString(jsonPath(field))})`;
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replaceAll(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 function compileSessionCond(
   columnSql: string,
   cond: unknown,
@@ -789,6 +758,21 @@ function compileSessionCond(
         }
         clauses.push(`(${columnSql} = 0 OR (${columnSql} & ?) != 0)`);
         params.push(visibilityBit(arg));
+        break;
+      }
+      case '$notVisibleTo': {
+        if (arg === undefined) break;
+        if (!isVisibilityClientKind(arg) || columnSql !== SESSION_SCALAR_COLUMNS['visibility']) {
+          return undefined;
+        }
+        clauses.push(`(${columnSql} != 0 AND (${columnSql} & ?) = 0)`);
+        params.push(visibilityBit(arg));
+        break;
+      }
+      case '$like': {
+        if (typeof arg !== 'string') return undefined;
+        clauses.push(`${columnSql} LIKE ? ESCAPE '\\'`);
+        params.push(`%${escapeLikePattern(arg)}%`);
         break;
       }
       default:
@@ -888,13 +872,15 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   private storeEpochCounter = 0;
   private networkFs = false;
   private closed = false;
+  private readonly lastSlowTelemetryAt = new Map<string, number>();
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ILogService private readonly log: ILogService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {
     super();
-    this.file = join(this.bootstrap.cacheDir, SESSION_INDEX_STORE_FILE);
+    this.file = join(this.bootstrap.homeDir, 'database', SESSION_INDEX_STORE_FILE);
     this._register(
       toDisposable(() => {
         const pending = this.close().catch(() => {});
@@ -920,6 +906,32 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   }
 
   private async openFresh(): Promise<DatabaseSync> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const db = await this.openFreshOnce();
+        if (attempt > 0) {
+          this.log.info('sqlite query-store open recovered after transient I/O error', {
+            file: this.file,
+            retries: attempt,
+          });
+        }
+        return db;
+      } catch (error) {
+        if (!isTransientSqliteOpenError(error) || attempt >= OPEN_IO_RETRY_DELAYS_MS.length || this.closed) {
+          throw error;
+        }
+        const retryInMs = OPEN_IO_RETRY_DELAYS_MS[attempt]!;
+        this.log.warn('sqlite query-store open hit transient I/O error; retrying', {
+          file: this.file,
+          error: String(error),
+          retryInMs,
+        });
+        await delay(retryInMs);
+      }
+    }
+  }
+
+  private async openFreshOnce(): Promise<DatabaseSync> {
     this.log.info('sqlite query-store opening', { file: this.file });
     const dir = dirname(this.file);
     await fsp.mkdir(dir, { recursive: true });
@@ -927,11 +939,11 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     const walAllowed =
       !this.networkFs && parseBooleanEnv(this.bootstrap.getEnv(SESSION_INDEX_WAL_ENV)) !== false;
     const { DatabaseSync } = await loadNodeSqlite();
-    const db = await withBusyRetry(() =>
+    const db = await this.withBusyRetry('open', () =>
       this.measureSync('open', () => new DatabaseSync(this.file, { timeout: 0 })),
     );
     try {
-      await withBusyRetry(() =>
+      await this.withBusyRetry('open.pragmas', () =>
         this.measureSync('open.pragmas', () => {
           db.exec('PRAGMA foreign_keys = ON');
           const pageCountRow = db.prepare('PRAGMA page_count').get() as { readonly page_count: number };
@@ -946,18 +958,24 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           }
         }),
       );
-      await withBusyRetry(() =>
-        this.measureSync('open.migrate', () =>
-          inImmediateTransaction(db, () => {
-            const version = readUserVersion(db);
-            if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
-            if (version < SUPPORTED_USER_VERSION) {
-              db.exec(SCHEMA_V1);
-              db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
-            }
-          }),
-        ),
+      const version = await this.withBusyRetry('open.user_version', () =>
+        this.measureSync('open.user_version', () => readUserVersion(db)),
       );
+      if (version > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(version);
+      if (version < SUPPORTED_USER_VERSION) {
+        await this.withBusyRetry('open.migrate', () =>
+          this.measureSync('open.migrate', () =>
+            inImmediateTransaction(db, () => {
+              const current = readUserVersion(db);
+              if (current > SUPPORTED_USER_VERSION) throw new QueryStoreVersionMismatchError(current);
+              if (current < SUPPORTED_USER_VERSION) {
+                db.exec(SCHEMA_V1);
+                db.exec(`PRAGMA user_version = ${SUPPORTED_USER_VERSION}`);
+              }
+            }),
+          ),
+        );
+      }
       this.storeEpochCounter = this.measureSync('open.epoch', () => readStoreEpoch(db));
       return db;
     } catch (error) {
@@ -979,6 +997,55 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
           durationMs: Math.round(durationMs * 10) / 10,
           thresholdMs: SLOW_SYNC_CALL_THRESHOLD_MS,
         });
+        const now = Date.now();
+        const lastReported = this.lastSlowTelemetryAt.get(operation) ?? Number.NEGATIVE_INFINITY;
+        if (
+          durationMs >= SLOW_SYNC_TELEMETRY_THRESHOLD_MS &&
+          now - lastReported >= SLOW_SYNC_TELEMETRY_INTERVAL_MS
+        ) {
+          this.lastSlowTelemetryAt.set(operation, now);
+          this.telemetry.track2('session_index_sqlite_slow', {
+            operation,
+            duration_ms: Math.round(durationMs),
+          });
+        }
+      }
+    }
+  }
+
+  private async withBusyRetry<T>(operation: string, run: () => T): Promise<T> {
+    const startedAt = performance.now();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = run();
+        if (attempt >= BUSY_RETRY_TELEMETRY_THRESHOLD) {
+          this.telemetry.track2('session_index_sqlite_busy', {
+            operation,
+            retries: attempt,
+            duration_ms: Math.round(performance.now() - startedAt),
+            exhausted: false,
+          });
+        }
+        return result;
+      } catch (error) {
+        if (classifySqliteError(error) !== 'busy') throw error;
+        if (attempt >= BUSY_RETRY_DELAYS_MS.length) {
+          const durationMs = Math.round(performance.now() - startedAt);
+          this.log.warn('sqlite busy retries exhausted', {
+            file: this.file,
+            operation,
+            retries: attempt,
+            durationMs,
+          });
+          this.telemetry.track2('session_index_sqlite_busy', {
+            operation,
+            retries: attempt,
+            duration_ms: durationMs,
+            exhausted: true,
+          });
+          throw error;
+        }
+        await delay(BUSY_RETRY_DELAYS_MS[attempt]!);
       }
     }
   }
@@ -1010,8 +1077,9 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
     }
   }
 
-  private quarantineAndReopen(cause: unknown): Promise<void> {
+  private quarantineAndReopen(cause: unknown, operation: string): Promise<void> {
     this.rebuildPromise ??= (async () => {
+      const startedAt = performance.now();
       const previous = this.dbPromise;
       this.dbPromise = undefined;
       const db = await previous?.catch(() => undefined);
@@ -1034,6 +1102,10 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
         });
         if (this.closed) throw new Error('sqlite query-store is closed');
         this.dbPromise = Promise.resolve(fresh);
+        this.telemetry.track2('session_index_sqlite_quarantined', {
+          operation,
+          duration_ms: Math.round(performance.now() - startedAt),
+        });
       } catch (error) {
         if (fresh.isOpen) fresh.close();
         throw error;
@@ -1058,7 +1130,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
   ): Promise<T> {
     try {
       const db = await this.openDb();
-      return await withBusyRetry(() => this.measureSync(operation, () => op(db)));
+      return await this.withBusyRetry(operation, () => this.measureSync(operation, () => op(db)));
     } catch (error) {
       if (
         error instanceof QueryStoreRebuiltError ||
@@ -1070,7 +1142,7 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
       }
       if (classifySqliteError(error) !== 'corrupt') throw error;
       try {
-        await this.quarantineAndReopen(error);
+        await this.quarantineAndReopen(error, operation);
       } catch {
         throw error;
       }
@@ -1225,6 +1297,100 @@ export class SqliteQueryStore extends Disposable implements IQueryStore {
         if (items.length >= query.limit) break;
       }
       return { items };
+    });
+  }
+
+  async pageByGroup<T>(collection: string, query: GroupPageQuery): Promise<GroupPage<T>> {
+    if (!isSessionCollection(collection)) {
+      throw new Error('pageByGroup is only supported for the session collection');
+    }
+    return this.withDb('pageByGroup', (db) => {
+      const compiled = compileSessionFilter(query.filter);
+      const groupDirSql = `COALESCE(NULLIF(${sessionFieldSql(query.groupBy)}, ''), ${sessionFieldSql(query.groupFallback)})`;
+      const groupKeySql = `CASE WHEN ${groupDirSql} GLOB '[A-Za-z]:/*' OR ${groupDirSql} LIKE '//%' THEN LOWER(${groupDirSql}) ELSE ${groupDirSql} END`;
+      const where = compiled.where.length > 0 ? ` WHERE ${compiled.where}` : '';
+      const limit = Math.max(0, query.limit);
+      const target = limit + 1;
+      const cursor = query.cursor === undefined ? undefined : decodeGroupCursor(query.cursor);
+      const cursorWhere =
+        cursor === undefined
+          ? ''
+          : ` WHERE (
+              group_latest_at < ?
+              OR (group_latest_at = ? AND group_key > ?)
+              OR (group_latest_at = ? AND group_key = ? AND updated_at < ?)
+              OR (group_latest_at = ? AND group_key = ? AND updated_at = ? AND id > ?)
+            )`;
+      const cursorParams: SQLInputValue[] =
+        cursor === undefined
+          ? []
+          : [
+              cursor.groupLatestAt,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.updatedAt,
+              cursor.groupLatestAt,
+              cursor.groupKey,
+              cursor.updatedAt,
+              cursor.id,
+            ];
+      const rowLimit = compiled.residual === undefined ? target : Number.MAX_SAFE_INTEGER;
+      const sql = `
+        WITH filtered AS (
+          SELECT rowid AS row_id, id, updated_at, ${groupKeySql} AS group_key
+          FROM ${sessionTableSql(compiled)}${where}
+        ),
+        grouped AS (
+          SELECT row_id, id, updated_at, group_key,
+            MAX(updated_at) OVER (PARTITION BY group_key) AS group_latest_at,
+            COUNT(*) OVER (PARTITION BY group_key) AS group_total,
+            COUNT(*) OVER () AS total_count
+          FROM filtered
+        ),
+        page AS (
+          SELECT * FROM grouped${cursorWhere}
+          ORDER BY group_latest_at DESC, group_key ASC, updated_at DESC, id ASC
+          LIMIT ?
+        )
+        SELECT session_summary.*, page.group_key, page.group_latest_at, page.group_total, page.total_count
+        FROM page JOIN session_summary ON session_summary.rowid = page.row_id
+        ORDER BY page.group_latest_at DESC, page.group_key ASC, page.updated_at DESC, page.id ASC
+      `;
+      const rows = db
+        .prepare(sql)
+        .iterate(...compiled.params, ...cursorParams, rowLimit) as Iterable<
+        SessionSummaryRow & {
+          readonly group_key: string;
+          readonly group_latest_at: number;
+          readonly group_total: number;
+          readonly total_count: number;
+        }
+      >;
+      const items: GroupPageRow<T>[] = [];
+      let total = 0;
+      for (const row of rows) {
+        total = row.total_count;
+        const value = decodeSessionRow(row) as T;
+        if (compiled.residual !== undefined && !match(value, compiled.residual)) continue;
+        items.push({
+          value,
+          groupKey: row.group_key,
+          groupLatestAt: row.group_latest_at,
+          groupTotal: row.group_total,
+          cursor: {
+            groupLatestAt: row.group_latest_at,
+            groupKey: row.group_key,
+            updatedAt: row.updated_at,
+            id: row.id,
+          },
+        });
+        if (items.length >= target) break;
+      }
+      if (items.length <= limit) return { items, total };
+      items.length = limit;
+      return { items, total, nextCursor: encodeGroupCursor(items.at(-1)!.cursor) };
     });
   }
 

@@ -156,10 +156,21 @@ html[data-color-scheme="dark"] {
   --color-syntax-number: #0550ae;
   --color-syntax-keyword: #cf222e;
   --color-info: #1783ff;
-  /* Terminal ANSI hues the status ramp doesn't carry (desktop xterm). */
+  /* Terminal ANSI hues (desktop xterm, opaque hex for accurate contrast math).
+     --color-term-black is also reused as the ScreenshotLoupe backdrop. */
+  --color-term-black: #24292f;
+  --color-term-blue: #0969da;
   --color-term-magenta: #8250df;
   --color-term-cyan: #1b7c83;
-  --color-term-black: #24292f;
+  --color-term-white: #57606a;
+  --color-term-bright-black: #656d76;
+  --color-term-bright-red: #a40e26;
+  --color-term-bright-green: #116329;
+  --color-term-bright-yellow: #7d4e00;
+  --color-term-bright-blue: #0550ae;
+  --color-term-bright-magenta: #6639ba;
+  --color-term-bright-cyan: #13646c;
+  --color-term-bright-white: #424a53;
 
   /* -- spacing (4px grid) -------------------------------------------------- */
   --space-05: 2px; /* segmented-group inner padding/gap (DockIconPicker) */
@@ -419,7 +430,7 @@ html[data-color-scheme="dark"] {
   --duration-fast: 120ms;
   --duration-base: 160ms;
   --duration-slow: 260ms;
-  --side-width-anim: width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  --motion-layout: var(--duration-slow) var(--ease-in-out);
   /* Tooltip show delay (mention-tip; mirrors TooltipBubble's hover gate). */
   --duration-tooltip: 300ms;
   /* Spinner rotation period (the mention-tip probe spinner). */
@@ -792,10 +803,20 @@ html[data-color-scheme="dark"] {
   --color-syntax-number: #79c0ff;
   --color-syntax-keyword: #ff7b72;
   --color-info: #1a88ff;
-  /* Terminal ANSI hues the status ramp doesn't carry (desktop xterm). */
+  /* Terminal ANSI hues (desktop xterm, opaque hex for accurate contrast math). */
+  --color-term-black: #484f58;
+  --color-term-blue: #1a88ff;
   --color-term-magenta: #d2a8ff;
   --color-term-cyan: #76e3ea;
-  --color-term-black: #484f58;
+  --color-term-white: #d9d9d9;
+  --color-term-bright-black: #8b949e;
+  --color-term-bright-red: #ff7b72;
+  --color-term-bright-green: #56d364;
+  --color-term-bright-yellow: #f2cc60;
+  --color-term-bright-blue: #79c0ff;
+  --color-term-bright-magenta: #e2c5ff;
+  --color-term-bright-cyan: #a5f3fc;
+  --color-term-bright-white: #f0f6fc;
   /* Composer + send button (kimiwork .chat-input__shell / .chat-input__send):
      fill one rung above the page, separator.s1 hairline, fills.f4 focus edge;
      send is a near-white labels.primary circle with a dark glyph, disabled =
@@ -881,9 +902,19 @@ html[data-color-scheme="dark"] {
     --color-done: #a371f7;
     --color-done-soft: rgba(163, 113, 247, 0.14);
     --color-done-bd: rgba(163, 113, 247, 0.28);
+    --color-term-black: #484f58;
+    --color-term-blue: #1a88ff;
     --color-term-magenta: #d2a8ff;
     --color-term-cyan: #76e3ea;
-    --color-term-black: #484f58;
+    --color-term-white: #d9d9d9;
+    --color-term-bright-black: #8b949e;
+    --color-term-bright-red: #ff7b72;
+    --color-term-bright-green: #56d364;
+    --color-term-bright-yellow: #f2cc60;
+    --color-term-bright-blue: #79c0ff;
+    --color-term-bright-magenta: #e2c5ff;
+    --color-term-bright-cyan: #a5f3fc;
+    --color-term-bright-white: #f0f6fc;
     --color-context-definition: #b59cc8;
     --color-context-assistant: #54bdc5;
     --color-context-reminder: #d4b44a;

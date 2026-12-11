@@ -187,10 +187,9 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
     const dispatcher = handle.accessor.get(IEventDispatcher) as IEventDispatcher | undefined;
     if (dispatcher !== undefined) {
       subscriptions.add(
-        dispatcher.hooks.onDidRestore.register('sessionActivity', async (_ctx, next) => {
+        dispatcher.afterRestore('sessionActivity', () => {
           this.folds.set(handle.id, seedFold(handle));
           this.recompute('agent_lifecycle');
-          await next();
         }),
       );
     }

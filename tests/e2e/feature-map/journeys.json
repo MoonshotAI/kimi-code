@@ -1,0 +1,622 @@
+{
+  "journeys": [
+    {
+      "id": "J1",
+      "name": "新装、首次启动、登录，拿到第一条回复",
+      "risk": "P0",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "account/signs-in-and-chats-with-the-account-model.spec.ts"
+      ],
+      "features": [
+        "01",
+        "02",
+        "19",
+        "T38",
+        "T61",
+        "C02",
+        "A08",
+        "A12",
+        "A13",
+        "A28",
+        "K001",
+        "K091",
+        "K020",
+        "K107",
+        "K130"
+      ],
+      "dimensions": [
+        {
+          "dimension": "old-session",
+          "scenarios": [
+            "startup/kimi-cli-session-carries-on-after-migration.spec.ts"
+          ]
+        },
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "account/signs-in-and-chats-with-the-account-model.spec.ts",
+            "account/signs-out-and-back-in-and-keeps-the-conversation.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "notApplicable": "这条旅程到第一条回复为止，新装后的第一个回合之前没有后台任务、排队的消息或待批的审批；回合中途到达的事件在 J2、J5、J10 里看"
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts",
+            "account/cancelled-sign-in-never-completes-later.spec.ts",
+            "account/first-message-waits-in-the-input-while-the-user-signs-in.spec.ts"
+          ]
+        },
+        {
+          "dimension": "two-clients",
+          "notApplicable": "新装后的第一个会话只有一个客户端；两个客户端连着同一个会话在 J2、J3、J5 里看"
+        },
+        {
+          "dimension": "windows-text",
+          "scenarios": [
+            "config/config-saved-by-windows-notepad-is-read.spec.ts"
+          ]
+        },
+        {
+          "dimension": "bad-config",
+          "scenarios": [
+            "config/invalid-config-sections-do-not-block-sessions.spec.ts",
+            "errors/rejected-key-fails-without-retrying.spec.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "J2",
+      "name": "打开项目、信任工作区，让模型读改文件（审批、看改动、跑命令），接着聊",
+      "risk": "P0",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "files/trusted-folder-read-edit-check-and-follow-up.spec.ts",
+        "files/read-and-edit.spec.ts"
+      ],
+      "features": [
+        "72",
+        "32",
+        "85",
+        "19",
+        "T57",
+        "T61",
+        "C01",
+        "A14",
+        "A18",
+        "A19",
+        "G33",
+        "K054",
+        "K140",
+        "K104",
+        "L01",
+        "L03",
+        "L06"
+      ],
+      "dimensions": [
+        {
+          "dimension": "old-session",
+          "gap": "在旧版本写下的会话里接着读改文件没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+        },
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "files/file-tool-cards-survive-restart.spec.ts",
+            "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
+            "shell/command-card-survives-restart.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "approval/parallel-approvals-resolve-in-order.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "approval/stop-while-waiting-drops-the-command.spec.ts",
+            "changes/turn-change-cards-follow-restart-and-undo.spec.ts",
+            "approval/reject-keeps-file.spec.ts"
+          ]
+        },
+        {
+          "dimension": "two-clients",
+          "scenarios": [
+            "sessions/approval-answered-in-another-tab-leaves-both-tabs-in-step.spec.ts"
+          ]
+        },
+        {
+          "dimension": "windows-text",
+          "gap": "带 BOM、CRLF 换行的文件没有场景：Write 覆盖时该不该保留原来的换行还没有产品结论（tests/e2e/scenarios/files/README.md）"
+        },
+        {
+          "dimension": "bad-config",
+          "gap": "坏权限配置的告警和继续对话由 config/invalid-config-sections-are-shown.spec.ts 覆盖，合法权限规则有专用场景。缺在坏权限配置下实际读改文件并核对权限处理的组合。"
+        }
+      ]
+    },
+    {
+      "id": "J3",
+      "name": "过几天回来：重新打开产品，找到会话接着聊",
+      "risk": "P0",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "conversation/continues-after-restart.spec.ts"
+      ],
+      "features": [
+        "38",
+        "65",
+        "T16",
+        "C12",
+        "C13",
+        "A02",
+        "A03",
+        "K046",
+        "K032",
+        "K047"
+      ],
+      "dimensions": [
+        {
+          "dimension": "old-session",
+          "scenarios": [
+            "sessions/session-an-older-release-wrote-carries-on.spec.ts"
+          ]
+        },
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "conversation/continues-after-restart.spec.ts",
+            "conversation/recalls-earlier-prompts-after-restart.spec.ts",
+            "sessions/search-after-a-restart-opens-the-matching-session.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "conversation/reopening-with-an-unfinished-background-task-waits-for-the-user.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "turn/stopped-reply-stays-after-restart.spec.ts",
+            "errors/failed-turn-stays-failed-after-restart.spec.ts",
+            "conversation/quit-during-turn-keeps-the-prompt.spec.ts"
+          ]
+        },
+        {
+          "dimension": "two-clients",
+          "scenarios": [
+            "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts"
+          ]
+        },
+        {
+          "dimension": "windows-text",
+          "gap": "重启续聊的金路径用普通 LF 文本，尚无用 Windows 文本边界数据恢复历史并续聊的专用验证。"
+        },
+        {
+          "dimension": "bad-config",
+          "scenarios": [
+            "config/session-whose-model-was-removed-reopens.spec.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "J4",
+      "name": "长会话：上下文满了自动压缩，接着聊",
+      "risk": "P1",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "cache/automatic-compaction-keeps-the-prefix.spec.ts",
+        "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts"
+      ],
+      "features": [
+        "122",
+        "40",
+        "T64",
+        "T25",
+        "A30",
+        "A20",
+        "K121",
+        "G15"
+      ],
+      "dimensions": [
+        {
+          "dimension": "old-session",
+          "gap": "上千轮的长会话重开不在 E2E 里造：重开的耗时和复制次数由 51 号的引擎回放守卫看"
+        },
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "conversation/compact-builds-the-next-turn-from-the-summary.spec.ts",
+            "cache/manual-compaction-keeps-the-prefix-across-a-restart.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "conversation/compact-after-an-mcp-server-added-a-tool.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "turn/blocked-prompt-allows-compact-and-carries-reminder.spec.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "J5",
+      "name": "回合进行中：插话纠正、排队下一句、停下来，接着聊",
+      "risk": "P0",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "turn/steer-queue-stop-and-continue.spec.ts",
+        "turn/stop-mid-turn.spec.ts"
+      ],
+      "features": [
+        "34",
+        "35",
+        "36",
+        "T53",
+        "T54",
+        "T55",
+        "A17",
+        "K107",
+        "K108",
+        "K120"
+      ],
+      "dimensions": [
+        {
+          "dimension": "old-session",
+          "gap": "在旧版本写下的会话里插话、排队、停止没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+        },
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "turn/stopped-reply-stays-after-restart.spec.ts",
+            "turn/stop-in-hook-then-steer-and-restart.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "turn/steer-reaches-the-running-turn.spec.ts",
+            "turn/queued-messages-run-in-order.spec.ts",
+            "turn/steered-message-ends-a-wait-for-a-background-command.spec.ts",
+            "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "turn/stop-mid-turn.spec.ts",
+            "turn/stop-running-command.spec.ts",
+            "conversation/undo-puts-the-prompt-back.spec.ts"
+          ]
+        },
+        {
+          "dimension": "two-clients",
+          "lowerLayer": {
+            "reason": "第二个客户端停止回合、继续对话以及两个客户端同时发话的处理在 KAP 服务端。Web 的停止标记走已有的同一条回合事件路径。",
+            "tests": [
+              "tests/scenarios/two-clients.test.ts"
+            ]
+          }
+        },
+        {
+          "dimension": "windows-text",
+          "notApplicable": "插话、排队和停止不读写用户的文件，也不解析路径"
+        },
+        {
+          "dimension": "bad-config",
+          "lowerLayer": {
+            "reason": "非法 kill_grace_period_ms 的整节回退和警告由配置测试守，命令退出宽限由任务测试守。E2E 已验证通用告警和继续对话。",
+            "tests": [
+              "packages/agent-core-v2/test/app/config/config.test.ts",
+              "packages/agent-core-v2/test/agent/task/taskManager.test.ts"
+            ]
+          }
+        }
+      ],
+      "note": "ACP 的编辑器在一个回合里只能发一个 session/prompt，插话和排队只在 TUI、Desktop、Web 上走；ACP 这一格看停止（turn/stop-mid-turn）"
+    },
+    {
+      "id": "J6",
+      "name": "换模型、服务商和思考强度",
+      "risk": "P1",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "model/switched-model-and-thinking-reach-the-request.spec.ts"
+      ],
+      "features": [
+        "06",
+        "07",
+        "08",
+        "T08",
+        "T10",
+        "T11",
+        "C17",
+        "A10",
+        "A11",
+        "K019",
+        "K098",
+        "K105",
+        "G19",
+        "G21",
+        "G28"
+      ],
+      "dimensions": [
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "model/custom-provider-answers-until-deleted.spec.ts",
+            "model/subagents-use-the-model-picked-for-them.spec.ts"
+          ]
+        },
+        {
+          "dimension": "bad-config",
+          "scenarios": [
+            "config/session-whose-model-was-removed-reopens.spec.ts"
+          ]
+        }
+      ],
+      "note": "新会话的草稿里先选思考强度、再发第一条（#5170、#5191）不写 E2E：两次逃逸要靠会话初始状态帧恰好在写会话设置的途中到达、托管账号的模型名换成目录 ID、服务端建会话时回空模型名，本机 E2E 不走后门造不出这些时序，写出来的场景撤掉修复也不红。由 app-client 的 `agentStateFrames.test.ts`、`modelThinking.test.ts`、`startSessionAndActivateSkill.test.ts` 守"
+    },
+    {
+      "id": "J7",
+      "name": "装 MCP、插件和技能后使用",
+      "risk": "P1",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "plugins/plugin-skill-follows-install-turn-off-and-uninstall.spec.ts",
+        "config/slow-mcp-server-tools-reach-the-first-request.spec.ts"
+      ],
+      "features": [
+        "15",
+        "17",
+        "18",
+        "T19",
+        "T20",
+        "T68",
+        "T70",
+        "A01",
+        "A26",
+        "A33",
+        "K087",
+        "K095",
+        "K096",
+        "K110",
+        "G16",
+        "L16"
+      ],
+      "dimensions": [
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "cache/mcp-tool-change-keeps-the-tool-list.spec.ts",
+            "cache/mcp-reconnect-keeps-the-prefix.spec.ts"
+          ]
+        },
+        {
+          "dimension": "windows-text",
+          "scenarios": [
+            "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts"
+          ]
+        },
+        {
+          "dimension": "bad-config",
+          "scenarios": [
+            "config/invalid-config-sections-are-shown.spec.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "J8",
+      "name": "在编辑器里用：新建或加载会话，读改文件、跑命令",
+      "risk": "P1",
+      "surfaces": [
+        "acp"
+      ],
+      "golden": [
+        "files/read-and-edit.spec.ts",
+        "shell/run-command.spec.ts"
+      ],
+      "features": [
+        "A01",
+        "A02",
+        "A12",
+        "A13",
+        "A14",
+        "A17",
+        "A18",
+        "A19",
+        "A28",
+        "C05"
+      ],
+      "dimensions": [
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "conversation/tools-work-after-two-restarts.spec.ts",
+            "cache/editor-mcp-server-on-session-load-keeps-the-prefix.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "turn/background-task-reply-reaches-acp-editor.spec.ts",
+            "config/stop-hook-continuation-reaches-acp-editor.spec.ts"
+          ]
+        }
+      ],
+      "note": "不开界面的另外两种用法不是 E2E 的面：kimi -p 和 stream-json 由 apps/kimi-code/test/cli/v2-run-print.test.ts 测，SDK 由 packages/node-sdk/test 测"
+    },
+    {
+      "id": "J9",
+      "name": "从别的设备用：经局域网地址打开 Web",
+      "risk": "P1",
+      "surfaces": [
+        "web"
+      ],
+      "projects": {
+        "web": "web-insecure"
+      },
+      "golden": [
+        "conversation/chinese-prompt-and-reply.spec.ts",
+        "files/attached-file-is-the-one-the-model-opens.spec.ts",
+        "files/attached-image-reaches-the-model.spec.ts",
+        "approval/new-session-asks-again.spec.ts"
+      ],
+      "features": [
+        "C03",
+        "05",
+        "K001",
+        "19"
+      ],
+      "note": "格子读 web-insecure 跑法的结果：页面经局域网主机名的 HTTP 打开，不是安全上下文。Remote Control 要连中继，没有场景"
+    },
+    {
+      "id": "J10",
+      "name": "后台任务和子 agent：放到后台、看进度、收到回报",
+      "risk": "P1",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "agents/background-agents-run-side-by-side-and-report-back.spec.ts",
+        "shell/backgrounded-command-reports-back-when-it-finishes.spec.ts",
+        "turn/background-task-reply-reaches-acp-editor.spec.ts"
+      ],
+      "features": [
+        "46",
+        "47",
+        "125",
+        "T18",
+        "T67",
+        "A24",
+        "A27",
+        "L07",
+        "L08",
+        "L18",
+        "K153",
+        "K156"
+      ],
+      "dimensions": [
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "agents/background-agent-conversations-open-from-the-dock-and-after-restart.spec.ts",
+            "shell/an-open-task-keeps-showing-its-whole-output-and-comes-back-after-restart.spec.ts",
+            "conversation/reopening-with-an-unfinished-background-task-waits-for-the-user.spec.ts"
+          ]
+        },
+        {
+          "dimension": "mid-turn-event",
+          "scenarios": [
+            "agents/swarm-card-shows-each-member-while-it-runs.spec.ts",
+            "turn/background-subagent-notification-keeps-the-earlier-reply.spec.ts",
+            "turn/background-notifications-do-not-trim-the-earlier-turn.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "shell/stopping-the-turn-leaves-background-commands-running.spec.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "J11",
+      "name": "计划模式和回答模型的提问",
+      "risk": "P2",
+      "surfaces": [
+        "tui",
+        "desktop",
+        "web",
+        "acp"
+      ],
+      "golden": [
+        "plan/approved-plan-is-what-the-model-builds.spec.ts",
+        "question/chosen-option-reaches-the-model.spec.ts"
+      ],
+      "features": [
+        "29",
+        "30",
+        "33",
+        "T05",
+        "T58",
+        "C16",
+        "A15",
+        "A16",
+        "L21",
+        "L23",
+        "G06",
+        "K104"
+      ],
+      "dimensions": [
+        {
+          "dimension": "restart",
+          "scenarios": [
+            "question/answered-question-stays-after-restart.spec.ts",
+            "question/dismissed-question-stays-after-restart.spec.ts"
+          ]
+        },
+        {
+          "dimension": "cancel-undo-compact",
+          "scenarios": [
+            "plan/rejected-plan-ends-the-turn-and-plan-mode.spec.ts"
+          ]
+        }
+      ]
+    }
+  ]
+}

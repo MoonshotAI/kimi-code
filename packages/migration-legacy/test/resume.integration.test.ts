@@ -77,7 +77,8 @@ async function restoreSession(sessionDir: string) {
   ix.stub(IFileSystemStorageService, new FileStorageService(targetHome));
   ix.stub(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: `${sessionScope}/agents/main` }));
   ix.stub(IAgentBlobService, {
-    offloadParts: async (parts) => parts,
+    dehydrateParts: (parts) => ({ parts, blobs: [] }),
+    writeBlobs: async () => {},
     loadParts: async (parts) => parts,
     isBlobRef: () => false,
   });
@@ -94,7 +95,8 @@ async function restoreSession(sessionDir: string) {
   ix.stub(IAppendLogStore, log);
   const wire = ix.createInstance(WireService);
   try {
-    await wire.readRestoreChains();
+    await wire.open();
+    wire.readRestoreChains();
     return restoreLoopJournal(wire.readLoopChain().map(({ record }) => record));
   } finally {
     wire.dispose();
@@ -247,7 +249,7 @@ describe('imported external session is discoverable by agent-core-v2', () => {
 
     expect(sessionDir).toBe(importedSessionDir(targetHome, PROJECT_ID, 'ses_example-source'));
     expect(await readSessionSummaryV2(targetHome, 'ses_example-source')).toMatchObject({
-      workspaceId: PROJECT_ID,
+      projectId: PROJECT_ID,
       title: 'Fix the login flow',
       cwd: WORK_DIR,
       environmentCwd: WORK_DIR,

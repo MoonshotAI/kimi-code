@@ -14,8 +14,9 @@ import {
   registerScopedService,
 } from '#/_base/di/scope';
 import { createScopedTestHost, stubPair } from '#/_base/di/test';
-import { ILogService } from '#/_base/log/log';
+import { ILogService, type ILogService as LogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { SESSION_COLLECTION } from '#/app/sessionIndex/sessionIndexModel';
 import {
   drainQueryStoreDisposals,
@@ -36,7 +37,7 @@ const DOCS = 'docs';
 function session(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
-    workspaceId: 'ws-1',
+    projectId: 'ws-1',
     createdAt: 1,
     updatedAt: 2,
     archived: false,
@@ -71,10 +72,15 @@ describe('SqliteQueryStore', () => {
     await fsp.rm(homeDir, { recursive: true, force: true });
   });
 
-  function build(env: NodeJS.ProcessEnv = {}): IQueryStore {
+  function build(
+    env: NodeJS.ProcessEnv = {},
+    telemetry: ITelemetryService = noopTelemetryService,
+    log: LogService = stubLog(),
+  ): IQueryStore {
     const host = createScopedTestHost([
       stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
-      stubPair(ILogService, stubLog()),
+      stubPair(ILogService, log),
+      stubPair(ITelemetryService, telemetry),
     ]);
     disposeHost = () => {
       host.dispose();
@@ -87,7 +93,7 @@ describe('SqliteQueryStore', () => {
   }
 
   function openPeer(): DatabaseSync {
-    return new DatabaseSync(join(homeDir, 'cache', SESSION_INDEX_STORE_FILE), { timeout: 1000 });
+    return new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { timeout: 1000 });
   }
 
   it('put/get/delete round-trip for session summaries and generic documents', async () => {
@@ -151,13 +157,13 @@ describe('SqliteQueryStore', () => {
         kind: 'put' as const,
         collection: SESSION_COLLECTION,
         key: id,
-        value: session(id, { workspaceId: ws, updatedAt: n }),
+        value: session(id, { projectId: ws, updatedAt: n }),
       })),
     );
 
     for (const collection of [DOCS, SESSION_COLLECTION]) {
       const field = collection === DOCS ? 'n' : 'updatedAt';
-      const wsField = collection === DOCS ? 'ws' : 'workspaceId';
+      const wsField = collection === DOCS ? 'ws' : 'projectId';
       const page1 = await store
         .query<{ id: string }>(collection)
         .where({ [wsField]: 'x' })
@@ -241,6 +247,8 @@ describe('SqliteQueryStore', () => {
     await fsp.mkdir(join(legacyDir, 'shard-01'), { recursive: true });
     await fsp.writeFile(join(legacyDir, 'shard-01', 'marker'), 'derived');
     await fsp.writeFile(join(homeDir, 'cache', 'query-store.sqlite'), 'legacy-sqlite');
+    const legacyIndexFile = join(homeDir, 'cache', 'session-index-v1.sqlite');
+    await fsp.writeFile(legacyIndexFile, 'legacy-cache-index');
 
     await store.setCheckpoint('projection', { seq: 1 });
     expect(await store.getCheckpoint('projection')).toEqual({ seq: 1 });
@@ -265,6 +273,9 @@ describe('SqliteQueryStore', () => {
     }
     expect(await fsp.readFile(join(legacyDir, 'shard-01', 'marker'), 'utf8')).toBe('derived');
     expect(await fsp.readFile(join(homeDir, 'cache', 'query-store.sqlite'), 'utf8')).toBe('legacy-sqlite');
+    expect(await fsp.readFile(legacyIndexFile, 'utf8')).toBe('legacy-cache-index');
+    await expect(fsp.access(`${legacyIndexFile}-wal`)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fsp.access(`${legacyIndexFile}-shm`)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('sees cross-process writes and rejects stale checkpoints after a peer rebuild', async () => {
@@ -275,7 +286,7 @@ describe('SqliteQueryStore', () => {
       peer.exec('BEGIN IMMEDIATE');
       peer
         .prepare(
-          'INSERT INTO session_summary (id, created_at, updated_at, archived, workspace_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
+          'INSERT INTO session_summary (id, created_at, updated_at, archived, project_id, extra) VALUES (?, ?, ?, ?, ?, ?)',
         )
         .run('peer', 1, 5, 0, 'ws-1', '{}');
 
@@ -315,7 +326,7 @@ describe('SqliteQueryStore', () => {
 
       await store.setCheckpoint('projection', { seq: 1 });
       const staleEpoch = store.storeEpoch();
-      const file = join(homeDir, 'cache', SESSION_INDEX_STORE_FILE);
+      const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
       const resetScript = join(homeDir, 'reset-store.mjs');
       await fsp.writeFile(
         resetScript,
@@ -342,6 +353,27 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     }
   });
 
+  it('opens an existing database for reads without waiting on another connection write lock', async () => {
+    const first = build();
+    await first.put(SESSION_COLLECTION, 'a', session('a'));
+    await first.close();
+    disposeHost?.();
+    disposeHost = undefined;
+    await drainQueryStoreDisposals();
+
+    const locker = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE), { timeout: 0 });
+    locker.exec('BEGIN IMMEDIATE');
+    try {
+      const second = build();
+      const startedAt = performance.now();
+      expect(await second.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+      expect(performance.now() - startedAt).toBeLessThan(1_000);
+    } finally {
+      locker.exec('ROLLBACK');
+      locker.close();
+    }
+  });
+
   it('quarantines confirmed NOTADB corruption and rebuilds a fresh store', async () => {
     const first = build();
     await first.put(SESSION_COLLECTION, 'a', session('a'));
@@ -350,14 +382,91 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     disposeHost = undefined;
     await drainQueryStoreDisposals();
 
-    const file = join(homeDir, 'cache', SESSION_INDEX_STORE_FILE);
+    const file = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
     await fsp.writeFile(file, 'not a sqlite database');
-    const second = build();
+    const events: { event: string; properties: Record<string, unknown> }[] = [];
+    const telemetry = {
+      ...noopTelemetryService,
+      track2: (event: string, properties?: Record<string, unknown>) => {
+        events.push({ event, properties: properties ?? {} });
+      },
+    } as unknown as ITelemetryService;
+    const second = build({}, telemetry);
     await expect(second.get(SESSION_COLLECTION, 'a')).rejects.toThrow();
     await second.put(SESSION_COLLECTION, 'c', session('c'));
     expect(await second.get(SESSION_COLLECTION, 'c')).toMatchObject({ id: 'c' });
-    const artifacts = await fsp.readdir(join(homeDir, 'cache'));
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.startsWith(`${SESSION_INDEX_STORE_FILE}.corrupt-`))).toBe(true);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.event).toBe('session_index_sqlite_quarantined');
+    expect(events[0]?.properties).toMatchObject({ operation: 'get' });
+  });
+
+  it('retries a transient open I/O error and recovers once the store path becomes readable', async () => {
+    const warnings: string[] = [];
+    const log: LogService = {
+      ...stubLog(),
+      warn: (message: string) => {
+        warnings.push(message);
+      },
+    };
+    const storePath = join(homeDir, 'database', SESSION_INDEX_STORE_FILE);
+    await fsp.mkdir(storePath, { recursive: true });
+    const store = build({}, noopTelemetryService, log);
+
+    const pending = store.put(SESSION_COLLECTION, 'a', session('a'));
+    await vi.waitFor(() => {
+      expect(warnings).toContain('sqlite query-store open hit transient I/O error; retrying');
+    });
+    await fsp.rm(storePath, { recursive: true, force: true });
+    await pending;
+
+    expect(await store.get(SESSION_COLLECTION, 'a')).toMatchObject({ id: 'a' });
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
+    expect(artifacts.some((name) => name.includes('.corrupt-'))).toBe(false);
+  });
+
+  it('reports synchronous SQLite calls slower than 200ms at most once per minute per operation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const events: { event: string; properties: Record<string, unknown> }[] = [];
+      const telemetry = {
+        ...noopTelemetryService,
+        track2: (event: string, properties?: Record<string, unknown>) => {
+          events.push({ event, properties: properties ?? {} });
+        },
+      } as unknown as ITelemetryService;
+      const store = build({}, telemetry);
+      await store.put(SESSION_COLLECTION, 'a', session('a'));
+      const db = await connectionOf(store);
+      const realPrepare = db.prepare.bind(db);
+      let slow = true;
+      const waitArray = new Int32Array(new SharedArrayBuffer(4));
+      (db as unknown as { prepare: unknown }).prepare = (sql: string) => {
+        if (slow && sql.startsWith('SELECT * FROM session_summary WHERE id = ?')) {
+          Atomics.wait(waitArray, 0, 0, 210);
+        }
+        return realPrepare(sql);
+      };
+
+      await store.get(SESSION_COLLECTION, 'a');
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(1);
+      expect(events[0]?.event).toBe('session_index_sqlite_slow');
+      expect(events[0]?.properties['operation']).toBe('get');
+      expect(events[0]?.properties['duration_ms']).toBeGreaterThanOrEqual(200);
+
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+
+      slow = false;
+      vi.setSystemTime(Date.now() + 61_000);
+      await store.get(SESSION_COLLECTION, 'a');
+      expect(events).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('never wipes the database on BUSY, IO, schema or unconfirmed corruption errors', async () => {
@@ -405,7 +514,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     injected = undefined;
     await store.put(SESSION_COLLECTION, 'b', session('b'));
     expect(await store.count(SESSION_COLLECTION)).toBe(2);
-    const artifacts = await fsp.readdir(join(homeDir, 'cache'));
+    const artifacts = await fsp.readdir(join(homeDir, 'database'));
     expect(artifacts.some((name) => name.includes('.corrupt-'))).toBe(false);
   });
 
@@ -455,7 +564,7 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
         collection: SESSION_COLLECTION,
         key: `s${i}`,
         value: session(`s${i}`, {
-          workspaceId: i % 2 === 0 ? 'w1' : 'w2',
+          projectId: i % 2 === 0 ? 'w1' : 'w2',
           updatedAt: i,
           archived: i % 5 === 0,
           custom: i < 4 ? { parent_session_id: 'p', child_session_kind: 'child' } : undefined,
@@ -475,22 +584,22 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       limit: 10,
     });
     expect(children.items.map((item) => item.id)).toEqual(['s3', 's2', 's1']);
-    expect(await store.count(SESSION_COLLECTION, { workspaceId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
+    expect(await store.count(SESSION_COLLECTION, { projectId: { $in: ['w1', 'w2'] }, archived: false })).toBe(40);
 
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?').all(21),
-      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
+      db.prepare('EXPLAIN QUERY PLAN SELECT * FROM session_summary WHERE project_id = ? AND archived = 0 AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?').all('w1', 30, 30, 's30', 21),
       db.prepare("EXPLAIN QUERY PLAN SELECT * FROM session_summary INDEXED BY session_summary_parent_recent WHERE parent_id = ? AND json_extract(extra, '$.\"custom\".\"child_session_kind\"') = ? AND archived = 0 ORDER BY updated_at DESC, id DESC LIMIT ?").all('p', 'child', 21),
       db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE archived = 0').all(),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id IN (?, ?) AND archived = 0').all('w1', 'w2'),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('session_summary_recent');
-    expect(details).toContain('session_summary_workspace_recent');
+    expect(details).toContain('session_summary_project_recent');
     expect(details).toContain('session_summary_parent_recent');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('SCAN session_summary\n');
   });
 
@@ -548,12 +657,70 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
     const db = await connectionOf(store);
     const plans = [
       db.prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0) ORDER BY updated_at DESC, id DESC LIMIT ?').all(1, 3),
-      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE workspace_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
+      db.prepare('EXPLAIN QUERY PLAN SELECT count(*) AS n FROM session_summary WHERE project_id = ? AND archived = 0 AND (visibility_mask = 0 OR (visibility_mask & ?) != 0)').all('ws-1', 1),
     ].flat() as { detail: string }[];
     const details = plans.map((plan) => plan.detail).join('\n');
     expect(details).toContain('COVERING INDEX session_summary_recent');
-    expect(details).toContain('COVERING INDEX session_summary_workspace_recent');
+    expect(details).toContain('COVERING INDEX session_summary_project_recent');
     expect(details).not.toContain('TEMP B-TREE');
+  });
+
+  it('pushes notVisibleTo CLI import filtering down to covering indexes and matches JS residual semantics', async () => {
+    const store = build();
+    await store.batch([
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-new', value: session('cli-new', { title: 'Recovered fix', updatedAt: 60, clientKind: 'cli', visibility: ['cli'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-archived', value: session('cli-archived', { updatedAt: 50, archived: true, clientKind: 'cli', visibility: ['cli'] }) },
+      {
+        kind: 'put',
+        collection: SESSION_COLLECTION,
+        key: 'cli-child',
+        value: session('cli-child', {
+          updatedAt: 55,
+          clientKind: 'cli',
+          visibility: ['cli'],
+          custom: { parent_session_id: 'cli-new', child_session_kind: 'child' },
+        }),
+      },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'cli-widened', value: session('cli-widened', { updatedAt: 45, clientKind: 'cli', visibility: ['cli', 'desktop'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'vscode', value: session('vscode', { updatedAt: 40, clientKind: 'vscode', visibility: ['vscode'] }) },
+      { kind: 'put', collection: SESSION_COLLECTION, key: 'legacy', value: session('legacy', { updatedAt: 30 }) },
+    ]);
+
+    const filter = {
+      visibility: { $notVisibleTo: 'desktop' },
+      clientKind: 'cli',
+      'custom.parent_session_id': { $exists: false },
+    };
+    const page = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter,
+      limit: 10,
+    });
+    expect(page.items.map((item) => item.id)).toEqual(['cli-new', 'cli-archived']);
+    expect(await store.count(SESSION_COLLECTION, filter)).toBe(2);
+    expect(await store.count(SESSION_COLLECTION, { ...filter, archived: false })).toBe(1);
+
+    const residual = await store.pageByColumn<{ id: string }>(SESSION_COLLECTION, {
+      column: 'updatedAt',
+      dir: 'desc',
+      filter: { ...filter, title: /recovered/i },
+      limit: 10,
+    });
+    expect(residual.items.map((item) => item.id)).toEqual(['cli-new']);
+
+    const db = await connectionOf(store);
+    const unarchivedPlans = db
+      .prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE archived = 0 AND visibility_mask != 0 AND (visibility_mask & ?) = 0 AND client_kind = ? AND parent_id IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?')
+      .all(1, 'cli', 10) as { detail: string }[];
+    const unarchivedDetails = unarchivedPlans.map((plan) => plan.detail).join('\n');
+    expect(unarchivedDetails).toContain('USING INDEX session_summary_recent');
+    expect(unarchivedDetails).not.toContain('TEMP B-TREE');
+
+    const allPlans = db
+      .prepare('EXPLAIN QUERY PLAN SELECT id, updated_at FROM session_summary WHERE visibility_mask != 0 AND (visibility_mask & ?) = 0 AND client_kind = ? AND parent_id IS NULL ORDER BY updated_at DESC, id DESC LIMIT ?')
+      .all(1, 'cli', 10) as { detail: string }[];
+    expect(allPlans.map((plan) => plan.detail).join('\n')).not.toContain('json_extract');
   });
 
   it('pageByColumn stays cheap as the collection grows', async () => {
@@ -654,5 +821,101 @@ setTimeout(() => { db.exec('COMMIT'); db.close(); }, 50);
       .limit(10)
       .execute();
     expect(page.items.map((item) => item.id)).toEqual(['b', 'a']);
+  });
+
+  it('pageByGroup orders directories by latest activity, keeps group members contiguous, and paginates with a keyset cursor', async () => {
+    const store = build();
+    const entries = [
+      ['a1', '/repo/alpha', 10],
+      ['a2', '/repo/alpha', 30],
+      ['a3', '/repo/alpha', 20],
+      ['b1', '/repo/beta', 25],
+      ['c1', 'C:/Work/Gamma', 40],
+      ['c2', 'c:/work/gamma', 15],
+    ] as const;
+    await store.batch(
+      entries.map(([id, cwd, updatedAt]) => ({
+        kind: 'put' as const,
+        collection: SESSION_COLLECTION,
+        key: id,
+        value: session(id, { cwd, updatedAt }),
+      })),
+    );
+
+    const p1 = await store.pageByGroup<{ id: string; cwd?: string; updatedAt: number }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 2,
+    });
+    expect(p1.items.map((row) => [row.value.id, row.groupKey, row.groupTotal])).toEqual([
+      ['c1', 'c:/work/gamma', 2],
+      ['c2', 'c:/work/gamma', 2],
+    ]);
+    expect(p1.items.map((row) => [row.value.cwd, row.value.updatedAt])).toEqual([
+      ['C:/Work/Gamma', 40],
+      ['c:/work/gamma', 15],
+    ]);
+    expect(p1.total).toBe(6);
+    expect(p1.nextCursor).toBeDefined();
+
+    const p2 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 3,
+      cursor: p1.nextCursor,
+    });
+    expect(p2.items.map((row) => [row.value.id, row.groupKey, row.groupTotal])).toEqual([
+      ['a2', '/repo/alpha', 3],
+      ['a3', '/repo/alpha', 3],
+      ['a1', '/repo/alpha', 3],
+    ]);
+    expect(p2.total).toBe(6);
+    expect(p2.nextCursor).toBeDefined();
+
+    const p3 = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+      groupBy: 'cwd',
+      groupFallback: 'workspaceId',
+      limit: 3,
+      cursor: p2.nextCursor,
+    });
+    expect(p3.items.map((row) => row.value.id)).toEqual(['b1']);
+    expect(p3.total).toBe(6);
+    expect(p3.nextCursor).toBeUndefined();
+  });
+
+  it('$like pushes down case-insensitive substring search and escapes wildcards', async () => {
+    const store = build();
+    const titles: Readonly<Record<string, string>> = {
+      s1: 'fix 100% bug',
+      s2: 'fix under_score',
+      s3: 'fix back\\slash',
+      s4: 'plain fix',
+    };
+    await store.batch(
+      Object.entries(titles).map(([id, title]) => ({
+        kind: 'put' as const,
+        collection: SESSION_COLLECTION,
+        key: id,
+        value: session(id, { title, cwd: `/repo/${id}` }),
+      })),
+    );
+
+    const searchIds = async (text: string): Promise<string[]> => {
+      const page = await store.pageByGroup<{ id: string }>(SESSION_COLLECTION, {
+        groupBy: 'cwd',
+        groupFallback: 'workspaceId',
+        filter: {
+          $or: [{ title: { $like: text } }, { cwd: { $like: text } }, { id: { $like: text } }],
+        },
+        limit: 10,
+      });
+      return page.items.map((row) => row.value.id).toSorted();
+    };
+
+    expect(await searchIds('100%')).toEqual(['s1']);
+    expect(await searchIds('under_')).toEqual(['s2']);
+    expect(await searchIds('back\\')).toEqual(['s3']);
+    expect(await searchIds('FIX')).toEqual(['s1', 's2', 's3', 's4']);
+    expect(await searchIds('/REPO/S2')).toEqual(['s2']);
   });
 });

@@ -28,7 +28,7 @@ export async function withColdSessionMeta<T>(
   try {
     const docs = accessor.get(IAtomicDocumentStore);
     const metaScope = sessionScopeOf(
-      projectPersistenceScope(accessor.get(IBootstrapService).scope('sessions'), summary.workspaceId),
+      projectPersistenceScope(accessor.get(IBootstrapService).scope('sessions'), summary.projectId),
       sessionId,
     );
     let raw = await docs.get<SessionMeta>(metaScope, 'state.json');
@@ -44,7 +44,7 @@ export async function withColdSessionMeta<T>(
       write: async (next) => {
         const local = next.environmentId === undefined || next.environmentId === LOCAL_ENVIRONMENT_ID;
         const workspaceRoot = local
-          ? (await accessor.get(IProjectService).get(summary.workspaceId))?.root
+          ? (await accessor.get(IProjectService).get(summary.projectId))?.root
           : undefined;
         const cwd = local
           ? (next.environmentCwd ?? workspaceRoot ?? next.cwd ?? summary.cwd)
@@ -54,7 +54,7 @@ export async function withColdSessionMeta<T>(
         accessor.get(ISessionIndexMirror).record(
           buildSessionSummary({
             id: sessionId,
-            workspaceId: summary.workspaceId,
+            projectId: summary.projectId,
             cwd,
             environmentId: next.environmentId,
             environmentCwd: next.environmentCwd,

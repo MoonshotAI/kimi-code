@@ -9,10 +9,14 @@ import { Service } from "#/_base/di/service";
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ErrorCodes, makeErrorPayload } from "#/errors";
 import { abortable } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
+import { IConfigService } from '#/app/config/config';
+import { DEFAULT_MCP_STARTUP_WAIT_MS, MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -62,12 +66,14 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @ISessionMcpHandle private readonly mcpHandle: ISessionMcpHandle,
     @IAgentToolRegistryService private readonly registry: IAgentToolRegistryService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
+    @IConfigService private readonly configService: IConfigService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -76,10 +82,20 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     this.states.contributeState(mcpDiscoveryWritesReadyKey);
     this.attachMcpTools();
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
-        await this.flushPendingDiscoveries();
-        await next();
+      this.loop.beforeStart('mcp', async () => {
+        const waitMs =
+          this.configService.get<McpSection | undefined>(MCP_SECTION)?.startupWaitMs ?? DEFAULT_MCP_STARTUP_WAIT_MS;
+        if (waitMs <= 0) return;
+        const deadline = timeoutOutcome(waitMs, undefined);
+        try {
+          await Promise.race([this.mcpHandle.ready, deadline]);
+        } finally {
+          deadline.clear();
+        }
       }),
+    );
+    this._register(
+      this.dispatcher.afterRestore('mcp', () => this.flushPendingDiscoveries()),
     );
   }
 
@@ -165,7 +181,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
   }
 
   private handleMcpServerStatusChange(entry: McpServerEntry): void {
-    if (!this.mcpHandle.isBaselineServer(entry.name)) return;
     void this.dispatcher.dispatch(
       new McpServerStatus({
         agentId: this.scopeContext.agentId,
@@ -196,12 +211,8 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     if (entry.status === 'pending') {
       return;
     }
-    if (entry.status === 'removed') {
-      this.resolveServerFailure(entry, 'removed');
-      return;
-    }
-    if (entry.status === 'disabled') {
-      this.resolveServerFailure(entry, 'disabled');
+    if (entry.status === 'removed' || entry.status === 'disabled') {
+      this.resolveServerFailure(entry, entry.status);
       const removed = this.unregisterMcpServer(entry.name);
       if (removed) {
         void this.dispatcher.dispatch(
@@ -363,6 +374,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
+            maxImageEdgePx: () => this.imageLimits.maxEdgePx(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

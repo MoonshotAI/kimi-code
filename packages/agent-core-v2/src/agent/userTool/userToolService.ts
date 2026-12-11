@@ -55,9 +55,8 @@ export class AgentUserToolService extends Service implements IAgentUserToolServi
     super();
     this.agentState.contributeState(userToolKey);
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('user-tool', async (_ctx, next) => {
+      this.dispatcher.afterRestore('user-tool', () => {
         this.restoreRegisteredTools();
-        await next();
       }),
     );
   }

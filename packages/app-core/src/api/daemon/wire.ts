@@ -199,12 +199,21 @@ export interface WireGitBranch {
   remote_source?: 'upstream' | 'same_name';
 }
 
+export type WireWorktreeUnavailableReason =
+  | 'not_git_repo'
+  | 'repo_subdirectory'
+  | 'invalid_git_metadata'
+  | 'empty_repo'
+  | 'git_unavailable'
+  | 'git_check_failed';
+
 export interface WireWorkspaceGitBranches {
   is_repo: boolean;
   head_branch?: string;
   dirty: boolean;
   remotes: string[];
   branches: WireGitBranch[];
+  worktree_unavailable_reason?: WireWorktreeUnavailableReason;
 }
 
 export interface WireListWorktreesResponse {
@@ -681,6 +690,15 @@ export interface WireImportCustomRegistryResult {
   providers: WireProvider[];
   models_imported: number;
 }
+
+export type WireFetchProviderModelsResult =
+  | { ok: true; models: Array<{ id: string; owned_by?: string }> }
+  | {
+      ok: false;
+      kind: 'auth' | 'not_found' | 'network' | 'timeout' | 'parse' | 'http' | 'too_large';
+      status?: number;
+      detail?: string;
+    };
 
 export interface WireConfigProvider {
   type: string;
