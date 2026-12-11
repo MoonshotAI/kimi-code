@@ -16,6 +16,7 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {
+  InMemoryWireRecordPersistence,
   MOCK_PROVIDER,
   appService,
   configServices,
@@ -434,6 +435,125 @@ test('sends standard JSON schema user tools to the kimi protocol in a form Kimi 
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'hi' }] });
   expect(await agent.untilTurnEnd()).toContainEqual(completed);
   expect(model.requests('main')[0]!.tools).toContain('StandardSchemaTool');
+});
+
+base('resumes a legacy session with root oneOf MCP tools for prompts, select_tools, and compaction', async () => {
+  const home = await createTestHome('kimi-root-oneof-legacy');
+  const model = createFakeModel();
+  const host = new HostEnvironmentService();
+  await host.ready;
+  const persistence = new InMemoryWireRecordPersistence();
+  let agent: ReturnType<typeof createTestAgent> | undefined;
+  const manager: McpConnectionManager = new McpConnectionManager({
+    environmentResolver: {
+      _serviceBrand: undefined,
+      inspect: () => agent!.get(IAgentEnvironmentService).inspect(),
+      acquire: (_binding, required) => agent!.get(IAgentEnvironmentService).acquire(required),
+      acquireWhenReady: (_binding, required) => agent!.get(IAgentEnvironmentService).acquireWhenReady(required),
+    },
+    environmentId: 'local',
+    stdioCwd: home.workspace,
+  });
+  const services = () => [
+    appService(IHostEnvironment, host),
+    execEnvServices({ processRunner: new HostProcessService() }),
+    mcpServices({ manager }),
+    permissionModeServices('yolo'),
+  ];
+  try {
+    const inlineServer = fakeMcpServer('cu_inline', {
+      tools: [{
+        name: 'click',
+        reply: 'clicked',
+        inputSchema: {
+          type: 'object',
+          properties: { x: { type: 'number' }, y: { type: 'number' }, index: { type: 'integer' } },
+          oneOf: [{ required: ['x', 'y'] }, { required: ['index'] }],
+        },
+      }],
+    });
+    const deferredServer = fakeMcpServer('cu_deferred', {
+      tools: [{
+        name: 'scroll',
+        reply: 'scrolled',
+        inputSchema: {
+          type: 'object',
+          oneOf: [
+            { type: 'object', properties: { dy: { type: 'integer' } }, required: ['dy'] },
+            { type: 'object', properties: { page: { type: 'integer' } }, required: ['page'] },
+          ],
+        },
+      }],
+    });
+
+    const seedAgent = createTestAgent({ model, cwd: home.workspace, persistence }, ...services());
+    agent = seedAgent;
+    seedAgent.configure({ modelCapabilities: { tool_use: true, dynamically_loaded_tools: true } });
+    await manager.connectAll({
+      cu_inline: { transport: 'stdio', command: inlineServer.command, args: [...inlineServer.args], deferred: false },
+      cu_deferred: { transport: 'stdio', command: deferredServer.command, args: [...deferredServer.args], deferred: true },
+    });
+    model.script(say('seeded'));
+    await seedAgent.rpc.prompt({ input: [{ type: 'text', text: 'Remember the legacy baseline.' }] });
+    expect(await seedAgent.untilTurnEnd()).toContainEqual(completed);
+    const seedRecords = await seedAgent.persistedWireRecords();
+    await seedAgent.dispose();
+    agent = undefined;
+
+    const legacyRecords = seedRecords.filter((record) => record.type !== 'tools.settled');
+    expect(legacyRecords.some((record) => record.type === 'tool_select.initialized')).toBe(true);
+    const legacyPersistence = new InMemoryWireRecordPersistence(legacyRecords);
+    const resumed = createTestAgent({ model, cwd: home.workspace, persistence: legacyPersistence }, ...services());
+    agent = resumed;
+    resumed.configure({ modelCapabilities: { tool_use: true, dynamically_loaded_tools: true }, preserveProfile: true });
+    await resumed.restorePersisted();
+
+    model.script(
+      reply(call('select_tools', { names: ['mcp__cu_deferred__scroll'] }, { id: 'call_select' })),
+      reply(call('mcp__cu_deferred__scroll', { dy: 2 }, { id: 'call_scroll', invalid: true })),
+      say('scrolled'),
+    );
+    await resumed.rpc.prompt({ input: [{ type: 'text', text: 'Scroll down twice.' }] });
+    expect(await resumed.untilTurnEnd()).toContainEqual(completed);
+
+    model.lane('compaction').script(say('Legacy baseline with scroll summary.'));
+    const compacted = resumed.once('compaction.completed');
+    await resumed.rpc.beginCompaction({});
+    await compacted;
+
+    const mainBodies = model.requests('main').slice(1).map((request) => request.body as {
+      tools?: Array<{ function?: { name?: string; parameters?: Record<string, unknown> } }>;
+      messages?: Array<{ tools?: Array<{ function?: { name?: string; parameters?: Record<string, unknown> } }> }>;
+    });
+    const inlineSent = mainBodies[0]?.tools?.find((tool) => tool.function?.name === 'mcp__cu_inline__click')?.function?.parameters;
+    expect(inlineSent).toMatchObject({ type: 'object' });
+    expect(inlineSent?.['oneOf']).toBeUndefined();
+    expect(inlineSent?.['anyOf']).toHaveLength(2);
+
+    const dynamicSent = mainBodies[1]?.messages
+      ?.flatMap((message) => message.tools ?? [])
+      .find((tool) => tool.function?.name === 'mcp__cu_deferred__scroll')?.function?.parameters;
+    expect(dynamicSent?.['type']).toBe('object');
+    expect(dynamicSent?.['oneOf']).toBeUndefined();
+    expect(dynamicSent?.['anyOf']).toHaveLength(2);
+
+    const compactionBody = model.requests('compaction')[0]!.body as {
+      tools?: Array<{ function?: { name?: string; parameters?: Record<string, unknown> } }>;
+    };
+    const compactionInline = compactionBody.tools?.find((tool) => tool.function?.name === 'mcp__cu_inline__click')?.function?.parameters;
+    expect(compactionInline?.['type']).toBe('object');
+    expect(compactionInline?.['anyOf']).toHaveLength(2);
+
+    verifyModelOnce(model);
+  } finally {
+    try {
+      await agent?.dispose();
+    } finally {
+      await manager.shutdown();
+      await model.close();
+      await home.remove();
+    }
+  }
 });
 
 const PROVIDERS = [
