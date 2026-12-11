@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
 import ExtensionAddMenu from './ExtensionAddMenu.vue';
+import ExtensionListState from './ExtensionListState.vue';
 import ExtensionSearchField, { type ExtensionSearchSuggestion } from './ExtensionSearchField.vue';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
 import InstalledPlugins from './plugins/InstalledPlugins.vue';
@@ -266,34 +267,32 @@ function onPluginAdded(): void {
 
       <div class="ext-scroll ext-scroll--list">
         <div class="ext-container ext-container--list">
-          <div v-if="state.loading && !state.loaded" class="ext-state">
-            <Spinner size="sm" />
-            <span>{{ t('common.loading') }}</span>
-          </div>
+          <ExtensionListState
+            :loading="state.loading"
+            :loaded="topTab === 'marketplace' ? state.catalogLoaded : state.loaded"
+            :error="topTab === 'marketplace' ? (state.catalogError ?? state.error) : state.error"
+            :error-title="topTab === 'marketplace' ? t('extensions.marketplaceUnavailableTitle') : t('extensions.loadFailedTitle')"
+            :error-hint="topTab === 'marketplace' ? t('extensions.marketplaceUnavailableHint') : undefined"
+            @retry="onRefresh"
+          >
+            <PluginMarketplace
+              v-if="topTab === 'marketplace'"
+              layout="grid"
+              :search="marketplaceSearch"
+              @details="openDetails"
+              @installed="onPluginInstalled"
+            />
 
-          <div v-else-if="state.error && !state.loaded" class="ext-state ext-state--error" role="alert">
-            <span>{{ state.error }}</span>
-            <Button variant="secondary" @click="onRefresh">
-              {{ t('settings.plugins.retry') }}
-            </Button>
-          </div>
-
-          <PluginMarketplace
-            v-else-if="topTab === 'marketplace'"
-            layout="grid"
-            :search="marketplaceSearch"
-            @details="openDetails"
-            @installed="onPluginInstalled"
-          />
-
-          <InstalledPlugins
-            v-else
-            layout="flat"
-            :search="pluginsSearch"
-            :attention-for="attentionFor"
-            @details="openDetails"
-            @browse-marketplace="selectTopTab('marketplace')"
-          />
+            <InstalledPlugins
+              v-else
+              layout="flat"
+              :search="pluginsSearch"
+              :attention-for="attentionFor"
+              @details="openDetails"
+              @browse-marketplace="selectTopTab('marketplace')"
+              @add-plugin="addPluginOpen = true"
+            />
+          </ExtensionListState>
         </div>
       </div>
     </div>
@@ -456,20 +455,5 @@ function onPluginAdded(): void {
   background: var(--color-fill-1);
   color: var(--color-text);
   font-weight: var(--weight-medium);
-}
-
-.ext-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: 64px 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.ext-state--error {
-  flex-direction: column;
-  color: var(--color-danger);
 }
 </style>

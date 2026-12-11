@@ -14,11 +14,13 @@ withDefaults(defineProps<{
   installed?: boolean;
   layout?: 'card' | 'flat' | 'grid';
   showCount?: boolean;
+  showEmptyCustom?: boolean;
   metaFor?: (row: PluginViewModel) => string;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
 }>(), {
   layout: 'card',
   showCount: false,
+  showEmptyCustom: false,
   metaFor: undefined,
   attentionFor: undefined,
 });
@@ -32,7 +34,7 @@ const emit = defineEmits<{
 <template>
   <section
     v-for="section in sections"
-    v-show="section.rows.length > 0"
+    v-show="section.rows.length > 0 || (showEmptyCustom && section.key === 'custom')"
     :key="section.key"
     class="pp-section"
     :class="{
@@ -59,7 +61,7 @@ const emit = defineEmits<{
       />
     </div>
     <div
-      v-else
+      v-else-if="section.rows.length > 0"
       class="pp-plain-list"
       :class="{ 'pp-plain-list--grid': layout === 'grid' }"
     >
@@ -74,12 +76,14 @@ const emit = defineEmits<{
         :status-text="attentionFor?.(row)?.text"
         :status-tone="attentionFor?.(row)?.tone"
         :action-label="attentionFor?.(row)?.actionLabel"
+        :action-tone="attentionFor?.(row)?.tone"
         :action-busy="attentionFor?.(row)?.busy"
         @details="emit('details', row)"
         @installed="emit('installed', row)"
         @action="attentionFor?.(row)?.run()"
       />
     </div>
+    <slot v-else name="empty" />
   </section>
 </template>
 

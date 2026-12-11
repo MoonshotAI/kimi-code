@@ -13,6 +13,7 @@ const props = defineProps<{
   statusText?: string;
   statusTone?: 'warning' | 'danger';
   actionLabel?: string;
+  actionTone?: 'warning' | 'danger';
   actionBusy?: boolean;
   flat?: boolean;
   grid?: boolean;
@@ -80,6 +81,7 @@ const description = computed(() =>
             v-if="actionLabel"
             size="xs"
             variant="secondary"
+            :class="{ 'plugin-row__action--warning': actionTone === 'warning' }"
             :loading="actionBusy"
             @click="emit('action')"
           >
@@ -124,10 +126,6 @@ const description = computed(() =>
   color: var(--color-text);
   text-align: left;
   cursor: pointer;
-}
-
-.plugin-row__main:hover .plugin-row__name {
-  color: var(--color-accent-hover);
 }
 
 .plugin-row__main:focus-visible {
@@ -222,9 +220,43 @@ const description = computed(() =>
 
 .plugin-row--flat .plugin-row__summary,
 .plugin-row--grid .plugin-row__summary {
+  position: relative;
   align-items: center;
   min-height: 0;
   gap: 12px;
+}
+
+.plugin-row--flat .plugin-row__summary::before,
+.plugin-row--grid .plugin-row__summary::before {
+  content: '';
+  position: absolute;
+  inset: 0 -8px;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-base) var(--ease-out);
+}
+
+.plugin-row--flat:hover .plugin-row__summary::before,
+.plugin-row--grid:hover .plugin-row__summary::before {
+  opacity: 1;
+}
+
+.plugin-row--flat .plugin-row__summary > *,
+.plugin-row--grid .plugin-row__summary > * {
+  position: relative;
+}
+
+.plugin-row__trailing .plugin-row__action--warning {
+  border-color: transparent;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.plugin-row__trailing .plugin-row__action--warning:not(:disabled):hover {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
 }
 
 .plugin-row--flat .plugin-row__main,
