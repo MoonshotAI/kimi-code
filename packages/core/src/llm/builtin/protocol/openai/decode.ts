@@ -15,13 +15,14 @@ import {
   toLlmTransportErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
-  type LlmRemoteErrorMessage,
   NO_FINISH,
   type FinishInfo,
+  type LlmRemoteErrorMessage,
   type FinishReason,
   type TokenUsage,
 } from '#/llm/response';
 import {
+  isVacuousContentPart,
   mergePassthrough,
   type PassthroughFields,
   type StreamedMessagePart,
@@ -289,6 +290,49 @@ export function createDecoder(
   const seenIndexes = new Set<number | string>();
   let lastActiveIndex: number | string | undefined;
   let seenReasoningContent = false;
+  const emittedThinkKeys = new Set<string>();
+  let textPending = false;
+  const deferredEmptyKeys = new Set<string>();
+
+  const notePending = (part: StreamedMessagePart): void => {
+    if (part.type === 'text') {
+      textPending = true;
+      return;
+    }
+    if (part.type === 'think' && textPending && isVacuousContentPart(part)) {
+      return;
+    }
+    if (part.type === 'tool_call_part' && part.index !== undefined && textPending) {
+      return;
+    }
+    textPending = false;
+  };
+
+  const emit = (part: StreamedMessagePart): void => {
+    const wasTextPending = textPending;
+    const defersEmpty = part.type === 'think' && wasTextPending && isVacuousContentPart(part);
+    const flushesDeferred =
+      wasTextPending &&
+      !defersEmpty &&
+      part.type !== 'text' &&
+      !(part.type === 'tool_call_part' && part.index !== undefined);
+    notePending(part);
+    sink.onDelta(part);
+    if (part.type === 'text') {
+      deferredEmptyKeys.clear();
+    } else if (defersEmpty && part.reasoningKey !== undefined) {
+      if (part.think.length === 0) {
+        deferredEmptyKeys.add(part.reasoningKey);
+      } else {
+        deferredEmptyKeys.delete(part.reasoningKey);
+      }
+    } else if (flushesDeferred) {
+      for (const key of deferredEmptyKeys) {
+        emittedThinkKeys.add(key);
+      }
+      deferredEmptyKeys.clear();
+    }
+  };
 
   const closeActiveToolCall = (): void => {
     if (lastActiveIndex === undefined) return;
@@ -384,8 +428,6 @@ export function createDecoder(
       }
       const delta = chunk.choices?.[0]?.delta;
       if (delta) {
-        const reasoningDetails =
-          reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
         const reasoningStrings = extractReasoningStrings(delta);
         const detected = reasoningStrings[0];
         if (reasoningKey === undefined && detected !== undefined) {
@@ -395,20 +437,53 @@ export function createDecoder(
           if (reasoning.key === 'reasoning_content') {
             seenReasoningContent = true;
           }
-          sink.onDelta({
+        }
+        const reasoningDetails =
+          reasoningKey === undefined ? extractReasoningDetails(delta) : undefined;
+        const detailParts =
+          reasoningDetails !== undefined
+            ? convertReasoningDetails(reasoningDetails, seenReasoningContent)
+            : [];
+        const contentParts = decodeContent(delta.content, passthroughKey);
+        const discardedMarkers: ThinkPart[] = [];
+        for (const [index, reasoning] of reasoningStrings.entries()) {
+          const part: ThinkPart = {
             type: 'think',
             think: reasoning.value,
             reasoningKey: reasoning.key,
-          });
+          };
+          const vacuous = isVacuousContentPart(part);
+          if (reasoning.value.length === 0 && emittedThinkKeys.has(reasoning.key)) {
+            continue;
+          }
+          const laterRetains =
+            reasoningStrings.slice(index + 1).some((item) => item.value.trim().length > 0) ||
+            detailParts.length > 0;
+          if (vacuous && textPending && contentParts.length > 0 && !laterRetains) {
+            discardedMarkers.push(part);
+            continue;
+          }
+          if (!(vacuous && textPending)) {
+            emittedThinkKeys.add(reasoning.key);
+          }
+          emit(part);
         }
-        if (reasoningDetails !== undefined) {
-          for (const part of convertReasoningDetails(reasoningDetails, seenReasoningContent)) {
-            sink.onDelta(part);
+        for (const part of detailParts) {
+          emit(part);
+        }
+        for (const part of contentParts) {
+          emit(part);
+        }
+        const survivorsByKey = new Map<string, ThinkPart>();
+        for (const marker of discardedMarkers) {
+          const key = marker.reasoningKey;
+          if (key !== undefined && !emittedThinkKeys.has(key)) {
+            survivorsByKey.set(key, marker);
           }
         }
-        for (const part of decodeContent(delta.content, passthroughKey)) {
-          sink.onDelta(part);
-        }
+        let pendingSurvivors = [...survivorsByKey.values()];
+        let survivorEmitted = false;
+        let retainsReplay = false;
         for (const toolCall of delta.tool_calls ?? []) {
           const streamIndex = toolCall.index;
           if (
@@ -421,7 +496,22 @@ export function createDecoder(
             lastActiveIndex = streamIndex;
           }
           for (const part of convertStreamToolCall(toolCall)) {
-            sink.onDelta(part);
+            if (pendingSurvivors.length > 0) {
+              for (const survivor of pendingSurvivors) {
+                emit(survivor);
+              }
+              pendingSurvivors = [];
+              survivorEmitted = true;
+            }
+            if (part.type !== 'tool_call_part' || part.index === undefined) {
+              retainsReplay = true;
+            }
+            emit(part);
+          }
+        }
+        if (retainsReplay && survivorEmitted) {
+          for (const survivorKey of survivorsByKey.keys()) {
+            emittedThinkKeys.add(survivorKey);
           }
         }
       }
