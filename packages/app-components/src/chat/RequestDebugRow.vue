@@ -22,9 +22,16 @@ const summary = computed(() => {
   return parts.join(' · ');
 });
 
+const identity = computed(() => {
+  const { model_alias: modelAlias, model, request_id: requestId } = props.debug;
+  return [modelAlias ?? model, requestId].filter((part): part is string => part !== undefined).join(' · ');
+});
+
 const detail = computed(() => {
-  const { usage, timing } = props.debug;
+  const { usage, timing, provider, model, model_alias: modelAlias, request_id: requestId } = props.debug;
+  const fields = { provider, model, model_alias: modelAlias, request_id: requestId };
   return [
+    ...Object.entries(fields).flatMap(([name, value]) => (value === undefined ? [] : [`${name} ${value}`])),
     ...Object.entries(timing ?? {}).map(([name, ms]) => `${name} ${ms}`),
     ...Object.entries(usage ?? {}).map(([name, tokens]) => `${name} ${tokens}`),
   ].join('\n');
@@ -32,19 +39,25 @@ const detail = computed(() => {
 </script>
 
 <template>
-  <div class="request-debug" role="note" :title="detail">{{ summary }}</div>
+  <div class="request-debug" role="note" :title="detail">
+    <div class="request-debug-line">{{ summary }}</div>
+    <div v-if="identity !== ''" class="request-debug-line">{{ identity }}</div>
+  </div>
 </template>
 
 <style scoped>
 .request-debug {
   margin-top: 2px;
-  overflow: hidden;
   color: var(--color-text-faint);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   line-height: 18px;
+  user-select: text;
+}
+
+.request-debug-line {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  user-select: text;
 }
 </style>
