@@ -16,7 +16,7 @@ import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { lowerMessage as lowerOpenAI } from '@moonshot-ai/core/llm/builtin/protocol/openai/lower';
 import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
-import { providerImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type { Message, ToolMessage } from '@moonshot-ai/core/llm/message';
 import { degradeLeadingMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
@@ -200,7 +200,7 @@ describe('SessionMediaStoreService', () => {
           preserveThinking: false,
           toolMessageConversion: undefined,
         })
-      : lowerAnthropic(message, providerImagePolicy().acceptedMimes);
+      : lowerAnthropic(message, BASELINE_IMAGE_MIMES);
     expect(JSON.stringify(wire)).toContain(JSON.stringify(encodedPath!).slice(1, -1));
     expect(JSON.stringify(wire)).not.toContain(bytes.toString('base64'));
   });
