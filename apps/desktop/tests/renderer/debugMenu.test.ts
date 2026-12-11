@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -317,5 +318,21 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await flushPromises();
     expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('6099');
+  });
+
+  it('keeps the macOS capsule clipped and side by side with the update button in narrow headers', () => {
+    const styleOf = (rel: string) =>
+      Array.from(
+        readFileSync(new URL(rel, import.meta.url), 'utf8').matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g),
+        (m) => m[1],
+      ).join('\n');
+    const dbgStyle = styleOf('../../src/renderer/components/DebugMenu.vue');
+    const sidebarStyle = styleOf('../../src/renderer/components/Sidebar.vue');
+
+    expect(dbgStyle).toMatch(/\.dbg-pill\s*\{[^}]*overflow:\s*hidden;/);
+    expect(dbgStyle).toMatch(
+      /@container sidebar-header \(max-width:\s*120px\)\s*\{[^@]*\.dbg--macos[^{]*\.dbg-pill\s*\{[^}]*padding:\s*var\(--space-1\);[^@]*\.dbg--macos[^{]*\.dbg-pill-text\s*\{[^}]*display:\s*none;/,
+    );
+    expect(sidebarStyle).toMatch(/\.side\.macos-desktop\.history-nav \.ch-tail\s*\{[^}]*max-width:\s*100%;/);
   });
 });

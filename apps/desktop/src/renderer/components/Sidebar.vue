@@ -596,6 +596,9 @@ function onLogoClick(): void {
   flex: 0 1 auto;
   max-width: calc(100% - 36px);
 }
+.side.macos-desktop.history-nav .ch-tail {
+  max-width: 100%;
+}
 .ch-logo {
   height: 22px;
   width: auto;
