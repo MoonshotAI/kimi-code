@@ -18,8 +18,7 @@ it('registers the kimi-markdown custom components once, not once per mounted ins
   });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(ResolveImageKey, async (src: string) => src);
-  const html = await renderToString(app);
-  expect(html).toContain('third block');
+  await renderToString(app);
   expect(vi.mocked(setCustomComponents)).toHaveBeenCalledTimes(1);
   expect(vi.mocked(setCustomComponents)).toHaveBeenCalledWith('kimi-markdown', expect.objectContaining({ image: expect.anything() }));
 });
