@@ -62,7 +62,6 @@ describe('SessionPermissionModeCoordinator', () => {
     if (options.withTower === true) {
       agentIx.stub(IAgentToolExecutorService, {
         registerHook: () => ({ dispose: () => {} }),
-        registerLegacyStarting: () => ({ dispose: () => {} }),
       } as unknown as IAgentToolExecutorService);
       agentIx.stub(IFlagService, stubFlag(false));
       agentIx.set(IAgentTowerService, new SyncDescriptor(AgentTowerService));

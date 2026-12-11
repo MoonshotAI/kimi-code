@@ -156,7 +156,8 @@ describe('SessionBtwService', () => {
       const decision = await bashDecision(executorEvents, name);
 
       expect(decision).toEqual({
-        veto: {
+        kind: 'deny',
+        result: {
           output: `${TOOL_CALL_DISABLED_MESSAGE} [worker guidance]`,
           isError: true,
         },
@@ -193,7 +194,8 @@ describe('SessionBtwService', () => {
     fireScopeCreated(rebuilt, { [BTW_AGENT_LABEL]: 'true' });
 
     expect(await bashDecision(rebuiltEvents, 'Bash')).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: `${TOOL_CALL_DISABLED_MESSAGE} [worker guidance]`,
         isError: true,
       },

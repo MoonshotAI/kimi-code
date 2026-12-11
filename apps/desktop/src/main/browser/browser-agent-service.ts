@@ -9,11 +9,11 @@ import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mc
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { IAgentToolResultPipelineService } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolResultPipeline';
 import {
   legacyDidExecuteContext,
   legacyRejectedResult,
-  legacyStartingDecision,
-  type LegacyAfterContext,
+  rejectToolExecution,
   type LegacyDecisionContext,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolHooks';
@@ -98,6 +98,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentReminderService reminders: IAgentReminderService,
     @IAgentToolExecutorService executor: IAgentToolExecutorService,
+    @IAgentToolResultPipelineService resultPipeline: IAgentToolResultPipelineService,
     @IEventBus eventBus: IEventBus,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -108,6 +109,8 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     const host = session.host;
     const sessionId = sessionContext.sessionId;
     this._register(registry.reserve(host.tool.name));
+    const squatter = registry.listReferences().find((ref) => ref.name === host.tool.name && ref.source === 'mcp');
+    if (squatter !== undefined) registry.unregister(host.tool.name);
     this._register(reminders.register(HOST_BROWSER_REMINDER_VARIANT, (context: ContextInjectionContext<HostBrowserDisclosure>) => {
       const enabled = session.available();
       if (context.lastInjection !== undefined && context.lastDisclosure?.enabled === enabled) return undefined;
@@ -116,10 +119,10 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     }));
     this._register(executor.registerHook({
       starting: (context: LegacyDecisionContext) => this.refuseAfterTakeover(host, context),
-      afterExecute: (context: LegacyAfterContext) => {
-        const guidance = blockedHostBrowserGuidance(host, legacyDidExecuteContext(context), session.available());
-        return guidance === undefined ? undefined : legacyRejectedResult(context, guidance);
-      },
+    }));
+    this._register(resultPipeline.registerResultReplacement((context) => {
+      const guidance = blockedHostBrowserGuidance(host, legacyDidExecuteContext(context), session.available());
+      return guidance === undefined ? undefined : legacyRejectedResult(context, guidance);
     }));
     if (scope.agentId === MAIN_AGENT_ID) {
       this._register(reminders.register(HOST_BROWSER_DIALOGS_REMINDER_VARIANT, async (context: ContextInjectionContext) => {
@@ -210,7 +213,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
     if (context.call.name !== host.tool.name) return undefined;
     const refusal = await host.refuseBeforeApproval(this.browserRequest(context.args, context.context.turnId, context.signal));
     if (refusal === undefined) return undefined;
-    return legacyStartingDecision(context, { veto: await this.toolOutput(host, refusal, context.signal) });
+    return rejectToolExecution(context, await this.toolOutput(host, refusal, context.signal));
   }
 
   private createTool(host: IHostBrowser): ExecutableTool {

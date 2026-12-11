@@ -19,6 +19,7 @@ import type { ILogService } from '#/_base/log/log';
 import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
 import type { AgentLoopService } from './loopService';
 import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
 import {
@@ -386,19 +387,23 @@ export class AgentTurnProjection {
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
-        const settled = snapshot?.result === undefined ? undefined : snapshot.prepared;
-        const result = settled?.kind === 'execute' || settled?.kind === 'synthetic' ? settled.result : undefined;
-        const stop = result as { stopTurn?: boolean; stopTurnReason?: string } | undefined;
+        const settled = snapshot?.result;
+        const hasLegacyResult = snapshot?.prepared?.hasResult === true;
         const toolMessage = event.outcome.message;
+        const { output, note } = settled === undefined
+          ? { output: toolMessage.content, note: undefined }
+          : splitSettledToolContent(settled, hasLegacyResult ? snapshot?.prepared?.note : undefined);
         return {
           ...event,
           result: {
-            output: result?.output ?? toolMessage.content,
-            isError: event.outcome.type === 'succeeded' ? result?.isError : true,
-            note: result?.note,
+            output,
+            isError: event.outcome.type !== 'succeeded'
+              ? true
+              : settled === undefined ? undefined : snapshot?.prepared?.isError,
+            note,
             durationMs: toolMessage.attributes?.durationMs,
-            stopTurn: stop?.stopTurn,
-            stopTurnReason: stop?.stopTurnReason,
+            stopTurn: hasLegacyResult ? settled?.stopTurn : undefined,
+            stopTurnReason: hasLegacyResult ? settled?.stopTurnReason : undefined,
           },
         };
       }

@@ -113,6 +113,7 @@ import {
     AgentTaskHistoryService,
     AgentTaskOutputService,
     AgentTaskRequestService,
+    AgentToolResultPipelineService,
     AgentUserToolService,
     BlobStoreService,
     bootstrapSeed,
@@ -132,6 +133,7 @@ import {
     IAgentTaskService,
     IAgentToolActivationService,
     IAgentToolRegistryService,
+    IAgentToolResultPipelineService,
     IAgentUserToolService,
     IAppendLogStore,
     IAppStateService,
@@ -1328,6 +1330,7 @@ export class AgentTestContext {
       );
 
     const bootstrap = this.root.accessor.get(IBootstrapService);
+    const root = this.root;
     const workspaceId = 'test-workspace';
     const agentTelemetry = this.root.accessor
       .get(ITelemetryService)
@@ -1354,7 +1357,9 @@ export class AgentTestContext {
             reg.defineInstance(ISessionNotify, {
               _serviceBrand: undefined,
               ready: Promise.resolve(),
-              enabled: notifyUserAvailable(this.root.accessor.get(IFlagService), bootstrap),
+              get enabled() {
+                return notifyUserAvailable(root.accessor.get(IFlagService), bootstrap);
+              },
             });
             reg.defineInstance(ISessionSkillCatalogData, {
               _serviceBrand: undefined,
@@ -1487,6 +1492,10 @@ export class AgentTestContext {
             reg.defineDescriptor(
               IAgentExternalHooksService,
               new SyncDescriptor(AgentExternalHooksService),
+            );
+            reg.defineDescriptor(
+              IAgentToolResultPipelineService,
+              new SyncDescriptor(AgentToolResultPipelineService),
             );
             reg.defineDescriptor(
               IAgentFullCompactionService,
@@ -1863,6 +1872,7 @@ export class AgentTestContext {
     void this.get(IAgentToolActivationService).activate();
     this.get(IAgentToolDedupeService);
     this.get(IAgentExternalHooksService);
+    this.get(IAgentToolResultPipelineService);
     const tasks = this.get(IAgentTaskService);
     const permission = this.get(IAgentPermissionGate);
     const swarm = this.get(IAgentSwarmService);

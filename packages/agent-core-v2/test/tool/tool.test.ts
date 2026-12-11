@@ -25,6 +25,7 @@ import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMo
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf, IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -690,7 +691,8 @@ describe('Agent tool description', () => {
     ctx = await openTestAgent();
 
     expect(ctx.get(IWebSearchProviderService).hasWebSearchProvider()).toBe(false);
-    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeUndefined();
+    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeDefined();
+    expect(ctx.get(IAgentToolPolicyService).isToolSupported('WebSearch')).toBe(false);
     expect(agentDescription()).not.toContain('WebSearch');
     expect(agentDescription()).toContain('FetchURL');
   });
@@ -840,7 +842,8 @@ describe('Agent tool description', () => {
     }));
 
     expect(agentDescription().includes('NotifyUser')).toBe(enabled);
-    expect(ctx.get(IAgentToolRegistryService).resolve('NotifyUser') !== undefined).toBe(enabled);
+    expect(ctx.get(IAgentToolRegistryService).resolve('NotifyUser')).toBeDefined();
+    expect(ctx.get(IAgentToolPolicyService).isToolSupported('NotifyUser')).toBe(enabled);
   });
 
   it('renders caller model tools without a pool', async () => {

@@ -1190,11 +1190,11 @@ describe('AgentGoalService core workflow hooks', () => {
     const created = await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(74);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    const listener = toolExecutor.registerLegacyStarting((event) => {
-      event.waitUntil(async () => {
+    const listener = toolExecutor.registerHook({
+      starting: async () => {
         await goals.editGoalObjective({ objective: 'new task' });
         return undefined;
-      });
+      },
     });
 
     const results = await executeToolCall(toolExecutor, turn, {

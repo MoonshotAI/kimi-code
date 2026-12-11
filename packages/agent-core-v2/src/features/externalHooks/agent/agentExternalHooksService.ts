@@ -30,21 +30,15 @@ import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import type { ExecutableToolResult } from '#/tool/toolContract';
-import { denyToolExecution } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import {
-  legacyDidExecuteContext,
-  legacyResultToToolResult,
-  type LegacyAfterContext,
-} from '#/agent/toolExecutor/legacyHooks';
+import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import {
   toLegacyToolReturn,
   type LegacyToolAgentContext,
   type ToolDecision,
   type ToolPrepareContext,
-  type ToolResult,
 } from '#/tool/executor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { toKimiErrorPayload } from '#/errors';
 import { fromCorePart } from '#human/message';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -111,7 +105,6 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     @IAgentStateService private readonly states: IAgentStateService,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
     @IWireService private readonly wire: IWireService,
     @ISessionExternalHooksService private readonly sessionHooks: ISessionExternalHooksService,
   ) {
@@ -234,10 +227,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private registerToolHooks(toolExecutor: IAgentToolExecutorService): void {
     this._register(
-      toolExecutor.registerHook({
-        validating: (context) => this.runPreToolUse(context),
-        afterExecute: (context) => this.runPostToolUse(context),
-      }),
+      toolExecutor.registerArgumentRewriter((context) => this.runPreToolUse(context)),
     );
   }
 
@@ -393,13 +383,15 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     return undefined;
   }
 
-  private async runPostToolUse(context: LegacyAfterContext): Promise<ToolResult | void> {
-    const ctx = legacyDidExecuteContext(context);
+  async rewriteToolOutput(
+    ctx: ToolDidExecuteContext,
+    steerSignal?: AbortSignal,
+  ): Promise<ExecutableToolResult['output'] | undefined> {
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
     const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
     await this.runner.settled();
-    if (!this.runner.hasHooksFor(event)) return;
+    if (!this.runner.hasHooksFor(event)) return undefined;
     const payload = {
       toolName: ctx.toolCall.name,
       toolInput: isPlainRecord(ctx.args) ? ctx.args : {},
@@ -409,11 +401,11 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     };
     if (isError) {
       this.fireAndForget(event, payload, ctx.toolCall.name, ctx.signal);
-      return;
+      return undefined;
     }
-    const signal = context.context.steerSignal === undefined
+    const signal = steerSignal === undefined
       ? ctx.signal
-      : AbortSignal.any([ctx.signal, context.context.steerSignal]);
+      : AbortSignal.any([ctx.signal, steerSignal]);
     const results = await this.runner.trigger(event, {
       matcherValue: ctx.toolCall.name,
       signal,
@@ -428,9 +420,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         sessionId: this.sessionContext.sessionId,
         message: `PostToolUse hook returned a malformed updatedToolOutput: ${mutation.invalid}`,
       });
-      return;
+      return undefined;
     }
-    if (mutation.value === undefined) return;
+    if (mutation.value === undefined) return undefined;
     const replacedOutput = updatedToolOutputValue(mutation.value);
     if (replacedOutput === undefined) {
       this.warnHookFailure({
@@ -439,17 +431,9 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         message:
           'PostToolUse hook returned updatedToolOutput content parts that are not valid content parts',
       });
-      return;
+      return undefined;
     }
-    const replaced = await this.truncation.truncateForModel({
-      toolName: ctx.toolCall.name,
-      toolCallId: ctx.toolCall.id,
-      result: { ...ctx.result, output: replacedOutput },
-    });
-    if (context.prepared?.kind === 'execute' || context.prepared?.kind === 'synthetic') {
-      context.prepared.result = replaced;
-    }
-    return legacyResultToToolResult(context, replaced);
+    return replacedOutput;
   }
 
   private async runPromptSubmitHook(

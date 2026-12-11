@@ -6,6 +6,7 @@ import type { ToolActivationPolicy } from './evaluate';
 export interface IAgentToolPolicyService {
   readonly _serviceBrand: undefined;
 
+  isToolSupported(name: string, source?: ToolSource): boolean;
   isToolActive(name: string, source?: ToolSource): boolean;
   isToolDenied(name: string, source?: ToolSource): boolean;
   getPolicyFingerprint(): string;

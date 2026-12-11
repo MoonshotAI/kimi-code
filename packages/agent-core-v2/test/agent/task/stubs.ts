@@ -12,6 +12,7 @@ import type { WireRecord } from '#/wire/record';
 import { call, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import type { TestAgentContext } from '../../harness';
 import { IAgentToolExecutorService, type AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import type { BashInput } from '#/agent/tools/os/bash/bash';
@@ -75,8 +76,10 @@ function fixtureCalls(ctx: TestAgentContext): FixtureCalls {
   if (existing !== undefined) return existing;
   const calls: FixtureCalls = { permitted: new Set(), created: new Map() };
   fixtureCallsByContext.set(ctx, calls);
+  ctx.get(IAgentPermissionGate).registerAuthorization((context) =>
+    calls.permitted.has(context.call.id) ? { kind: 'approve', final: true } : undefined,
+  );
   ctx.get(IAgentToolExecutorService).registerHook({
-    starting: (context) => calls.permitted.has(context.call.id) ? { skipPermitting: true } : undefined,
     observe: (event) => {
       if (event.type === 'created') calls.created.get(event.call.id)?.(event.handler);
     },
@@ -235,7 +238,6 @@ export function createTaskChannel(
         },
       };
     },
-    registerLegacyStarting: () => ({ dispose: () => {} }),
     recordDupType: () => {},
   } as unknown as IAgentToolExecutorService;
   const outputs: IAgentTaskOutputService = {

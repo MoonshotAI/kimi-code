@@ -396,9 +396,9 @@ describe('tool.permitting', () => {
     const rewritten: ToolCall = { type: 'function', id: 'c1', name: 'alpha', arguments: '{"safe":true}' };
     const tools = createExecutor(
       {
+        validating: () => ({ args: { safe: true } }),
         starting: () => {
           order.push('starting');
-          return { args: { safe: true } };
         },
         permitting: (context) => {
           order.push('permitting');
@@ -458,35 +458,6 @@ describe('tool.permitting', () => {
         type: 'failed',
         message: { attributes: { isError: true } },
       },
-    });
-    await loop.close();
-  });
-
-
- it('skips the permitting phase when a starting hook returns skipPermitting', async () => {
-    const permitting: string[] = [];
-    const executed: string[] = [];
-    const events: LoopEmitted[] = [];
-    const tools = createExecutor(
-      {
-        starting: () => ({ skipPermitting: true }),
-        permitting: (context) => {
-          permitting.push(context.call.id);
-        },
-      },
-      async (context) => {
-        executed.push(context.call.name);
-        return { content: [] };
-      },
-    );
-    const scripted = requester(callTool('c1', 'alpha'), say('final'));
-    const loop = createLoop({ requester: scripted, executor: tools });
-    loop.subscribe((event) => events.push(event));
-    expect((await loop.runTurn(prompt('work'))).type).toBe('done');
-    expect(permitting).toEqual([]);
-    expect(executed).toEqual(['alpha']);
-    expect(events.find((event) => event.type === 'tool.ended')).toMatchObject({
-      outcome: { type: 'succeeded' },
     });
     await loop.close();
   });

@@ -119,7 +119,7 @@ afterEach(() => {
   _setTowerFeatureAssembledForTests(undefined);
 });
 
-describe('tool admission vetoes x skipPermitting', () => {
+describe('tool admission vetoes x authorization bypass', () => {
   const test = base.extend<ConflictFixtures>(conflictFixtures());
 
   test('plan write guard rejects non-plan writes before approval while plan-file writes and ! shell commands skip approval', async ({ agent, model }) => {
@@ -182,11 +182,11 @@ describe('tool admission vetoes x skipPermitting', () => {
   });
 });
 
-describe('tower admission veto x ! shell-command skipPermitting', () => {
+describe('tower admission veto x ! shell-command final approval', () => {
   _setTowerFeatureAssembledForTests(true);
   const test = base.extend<ConflictFixtures>(conflictFixtures({ tower: true }));
 
-  test('tower bash guard vetoes a ! shell command even though turnId=-1 skips permitting', async ({ agent }) => {
+  test('tower bash guard vetoes a ! shell command before authorization bypasses policy approval', async ({ agent }) => {
     await agent.rpc.setPermission({ mode: 'manual' });
     const sessionId = agent.get(ISessionContext).sessionId;
     await new TowerStore(agent.workDir).init(sessionId);
@@ -205,7 +205,7 @@ describe('tower admission veto x ! shell-command skipPermitting', () => {
   });
 });
 
-describe('btw read-only veto x ! shell-command skipPermitting and writes', () => {
+describe('btw read-only veto x ! shell-command approval and writes', () => {
   const test = base.extend<ConflictFixtures>(conflictFixtures());
 
   test('btw side agent vetoes ! shell commands and Write before permitting', async ({ agent, model }) => {

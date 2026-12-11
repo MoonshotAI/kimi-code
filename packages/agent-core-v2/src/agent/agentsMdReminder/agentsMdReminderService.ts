@@ -35,9 +35,15 @@ import type {
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { legacyDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
+import { legacySettledDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
 import { IEventDispatcher } from '#/state/eventDispatcher';
+import type {
+  LegacyToolAgentContext,
+  LegacyToolFields,
+  LegacyToolPreparation,
+  ToolExecutionEvent,
+} from '#/tool/executor';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
 import { extractBashTargetDirs } from './bashTargets';
@@ -70,6 +76,7 @@ export class AgentAgentsMdReminderService
   private readonly remindQueue = new Set<string>();
   private readonly readRecently = new Set<string>();
   private readonly telemetryFired = new Set<string>();
+  private readonly pendingProbes = new Set<Promise<void>>();
 
   constructor(
     @IAgentToolExecutorService toolExecutor: IAgentToolExecutorService,
@@ -115,8 +122,21 @@ export class AgentAgentsMdReminderService
       }),
     );
     this._register(toolExecutor.registerHook({
-      afterExecute: async (context) => {
-        await this.probeAndRemind(legacyDidExecuteContext(context));
+      observe: (
+        event: Readonly<ToolExecutionEvent<LegacyToolFields, LegacyToolPreparation, LegacyToolAgentContext>>,
+      ) => {
+        if (event.type !== 'change') return;
+        const ctx = legacySettledDidExecuteContext(
+          event.call,
+          event.context,
+          event.handler.snapshot(),
+          new AbortController().signal,
+        );
+        if (ctx === undefined) return;
+        const probe = this.probeAndRemind(ctx).finally(() => {
+          this.pendingProbes.delete(probe);
+        });
+        this.pendingProbes.add(probe);
       },
     }));
   }
@@ -155,9 +175,14 @@ export class AgentAgentsMdReminderService
     return this.states.get(agentsMdReminderCwdKey) ?? this.sessionContext.cwd;
   }
 
-  private injectReminder(
+  async settled(): Promise<void> {
+    if (this.pendingProbes.size > 0) await Promise.all(this.pendingProbes);
+  }
+
+  private async injectReminder(
     context: ContextInjectionContext<readonly string[]>,
-  ): ContextInjectionResult<readonly string[]> | undefined {
+  ): Promise<ContextInjectionResult<readonly string[]> | undefined> {
+    await this.settled();
     const readRecently = new Set(this.readRecently);
     this.readRecently.clear();
     const known = this.known;

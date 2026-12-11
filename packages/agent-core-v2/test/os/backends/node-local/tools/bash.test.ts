@@ -47,6 +47,7 @@ import {
   type ToolExecutionHandler,
   type ToolOutputStore,
 } from '#/tool/executor';
+import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentTaskRequestService, AgentTaskService } from '#/agent/task/taskService';
 import { createTaskCompletionEntry, IAgentTaskOutputService } from '#/agent/task/taskOutput';
@@ -369,16 +370,20 @@ async function executeTool(
     }
     const final = await handler.wait();
     const prepared = handler.snapshot().prepared;
-    const legacy = prepared?.kind === 'execute' || prepared?.kind === 'synthetic'
-      ? prepared.result
-      : undefined;
+    const { output, note } = splitSettledToolContent(final, prepared?.note);
     const content = final.content.every((part) => part.type === 'text')
       ? final.content.map((part) => part.type === 'text' ? part.text : '').join('')
       : final.content;
     return {
-      ...legacy,
-      output: final.outcome.type === 'success' ? legacy?.output ?? content : content,
-      isError: final.outcome.type === 'success' ? legacy?.isError : true,
+      ...(prepared?.brief === undefined ? {} : { brief: prepared.brief }),
+      ...(prepared?.spill === undefined ? {} : { spill: prepared.spill }),
+      ...(prepared?.spillExempt === undefined ? {} : { spillExempt: prepared.spillExempt }),
+      ...(prepared?.truncated === undefined ? {} : { truncated: prepared.truncated }),
+      ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
+      ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),
+      ...(note === undefined ? {} : { note }),
+      output: final.outcome.type === 'success' ? output : content,
+      isError: final.outcome.type === 'success' ? prepared?.isError : true,
     };
   } finally {
     ctx.signal.removeEventListener('abort', onAbort);

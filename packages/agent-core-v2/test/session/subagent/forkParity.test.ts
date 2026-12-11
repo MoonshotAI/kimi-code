@@ -329,12 +329,14 @@ describe('subagent task reminders and btw request parity', () => {
     let waitForEnabled = false;
     await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
     const child = await createDirectChild();
-    waitForEnabled = true;
-    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeUndefined();
+    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(false);
 
     await runPrompt(child);
 
     expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
+    waitForEnabled = true;
+    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(true);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
     expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);

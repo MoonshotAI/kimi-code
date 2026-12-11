@@ -35,6 +35,8 @@ export interface ExecutableToolErrorResult {
   readonly note?: string;
   readonly spill?: ToolResultSpill;
   readonly spillExempt?: true;
+  readonly stopTurn?: boolean;
+  readonly stopTurnReason?: string;
 }
 
 export type ExecutableToolResult = ExecutableToolSuccessResult | ExecutableToolErrorResult;

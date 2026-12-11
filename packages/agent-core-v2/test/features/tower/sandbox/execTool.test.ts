@@ -533,7 +533,8 @@ describe('TowerExecTool', () => {
 
   it('still routes internal mutations through the permission gate in manual mode', async (context) => {
     const requestToolApproval = vi.fn(async () => ({
-      veto: { output: 'denied in test', isError: true as const },
+      kind: 'deny' as const,
+      result: { output: 'denied in test', isError: true as const },
     }));
     const approval = {
       _serviceBrand: undefined,
@@ -573,7 +574,9 @@ describe('TowerExecTool', () => {
         _serviceBrand: undefined,
         executor: inner,
         registerHook: () => toDisposable(() => {}),
-        registerLegacyStarting: () => toDisposable(() => {}),
+        registerArgumentRewriter: () => toDisposable(() => {}),
+        registerPermitting: () => toDisposable(() => {}),
+        registerResultSettler: () => toDisposable(() => {}),
         handlers: () => parentExecutor.handlers(),
         handler: (taskId) => parentExecutor.handler(taskId),
         handlerForCall: (callId) => parentExecutor.handlerForCall(callId),

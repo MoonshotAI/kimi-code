@@ -41,6 +41,10 @@ import type {
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import { memoryOutputStore } from '#/tool/executor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -473,6 +477,7 @@ function registerSharedServices(
   }
   reg.defineInstance(IAgentScopeContext, scope);
   reg.definePartialInstance(IAgentToolPolicyService, {
+    isToolSupported: () => true,
     isToolActive: (name: string) => activeToolNames === undefined || activeToolNames.has(name),
     isToolDenied: (name: string) => deniedToolNames.has(name),
     getPolicyFingerprint: () => JSON.stringify([
@@ -600,10 +605,14 @@ function createExecutorHarness(): ExecutorHarness {
       reg.define(IAgentToolExecutorService, AgentToolExecutorService);
       reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
       registerToolResultTruncationServices(reg);
+      reg.definePartialInstance(IAgentToolDedupeService, {});
+      reg.definePartialInstance(IAgentExternalHooksService, {});
+      reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
     },
     strict: true,
   });
   mountAnnouncements(ix);
+  ix.get(IAgentToolResultPipelineService);
   return {
     ix,
     sut: ix.get(IAgentToolSelectService),

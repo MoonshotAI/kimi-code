@@ -1649,6 +1649,7 @@ describe('agentsMdReminder seeding', () => {
       agentService(IAgentAgentsMdReminderService, {
         _serviceBrand: undefined,
         seedInjected,
+        settled: async () => {},
       }),
     );
     return ctx.get(IAgentLoopService);

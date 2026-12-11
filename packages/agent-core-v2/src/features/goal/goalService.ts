@@ -30,14 +30,22 @@ import {
   turnOutcomeResult,
   type CoreTurnEndResult,
 } from '#/agent/loop/coreLoopEvent';
+import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
+import {
+  IAgentPermissionGate,
+  type ToolAuthorizationDecision,
+} from '#/agent/permissionGate/permissionGate';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { registerLegacyStarting } from '#/agent/toolExecutor/legacyHooks';
+import {
+  rejectToolExecution,
+  type LegacyDecisionContext,
+} from '#/agent/toolExecutor/legacyHooks';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
-import type { BeforeToolExecuteEvent } from '#/agent/toolExecutor/toolHooks';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
@@ -794,10 +802,10 @@ function isActiveGoal(context: GoalOperationContext, goalId: string): boolean {
   return state?.status === 'active' && state.goalId === goalId;
 }
 
-function isStaleGoalToolCall(context: GoalOperationContext, ctx: BeforeToolExecuteEvent): boolean {
-  const toolName = ctx.toolCall.name;
+function isStaleGoalToolCall(context: GoalOperationContext, ctx: LegacyDecisionContext): boolean {
+  const toolName = ctx.call.name;
   if (!isGoalMutationTool(toolName)) return false;
-  const goalId = goalTurnTarget(context, ctx.turnId);
+  const goalId = goalTurnTarget(context, ctx.context.turnId);
   if (goalId === undefined) return false;
   return context.runtime.getState().goal?.goalId !== goalId;
 }
@@ -1164,15 +1172,16 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
     },
     beforeStep: (step: BeforeStepContext) => handleBeforeStep(context, step),
     afterStep: (step: AfterStepContext) => { handleAfterStep(context, step); },
-    approval: (event: BeforeToolExecuteEvent) => {
+    approval: async (decisionContext: LegacyDecisionContext): Promise<ToolAuthorizationDecision | void> => {
       const permissionMode = runtime.get(IAgentPermissionModeService);
       if (
-        event.toolCall.name !== 'CreateGoal' ||
+        decisionContext.call.name !== 'CreateGoal' ||
         permissionMode.mode === 'auto' ||
-        event.execution.display?.kind !== 'goal_start'
-      ) return;
-      event.waitUntil(async () => runtime.get(IAgentToolApprovalService).requestToolApproval(
-        event,
+        decisionContext.prepared.kind !== 'execute' ||
+        decisionContext.prepared.execution.display?.kind !== 'goal_start'
+      ) return undefined;
+      const decision = await runtime.get(IAgentToolApprovalService).requestToolApproval(
+        toPermissionPolicyContext(decisionContext),
         {
           kind: 'ask',
           resolveApproval: (approval) => {
@@ -1183,16 +1192,18 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
           },
         },
         'goal-start-review-ask',
-      ));
+      );
+      if (decision?.kind === 'deny') return decision;
+      return { kind: 'approve' };
     },
-    veto: (event: BeforeToolExecuteEvent) => {
-      if (isStaleGoalToolCall(context, event)) {
-        event.veto({ output: GOAL_STALE_TOOL_RESULT });
-        return;
+    veto: (decisionContext: LegacyDecisionContext): ToolCallRejection | void => {
+      if (isStaleGoalToolCall(context, decisionContext)) {
+        return rejectToolExecution(decisionContext, { output: GOAL_STALE_TOOL_RESULT });
       }
-      if (context.effects.budgetGraceTurns.has(event.turnId)) {
-        event.veto({ output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
+      if (context.effects.budgetGraceTurns.has(decisionContext.context.turnId)) {
+        return rejectToolExecution(decisionContext, { output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
       }
+      return undefined;
     },
     toolCompleted: (step: AfterStepContext) => {
       const goalId = goalTurnTarget(context, step.turnId);
@@ -1276,8 +1287,8 @@ const goalEffects = fromCallback(({
       await next();
     }));
     const tools = input.runtime.get(IAgentToolExecutorService);
-    disposables.push(registerLegacyStarting(tools, handlers.approval));
-    disposables.push(registerLegacyStarting(tools, handlers.veto));
+    disposables.push(tools.registerHook({ starting: handlers.veto }));
+    disposables.push(input.runtime.get(IAgentPermissionGate).registerAuthorization(handlers.approval));
     handlers.normalize();
   }
   input.restore.waitUntil(Promise.resolve());

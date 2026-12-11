@@ -23,19 +23,6 @@ export interface ResolvedToolExecutionHookContext extends ToolExecutionHookConte
   readonly execution: RunnableToolExecution;
 }
 
-export interface BeforeExecuteDecision {
-  readonly veto?: ExecutableToolResult;
-  readonly executionMetadata?: unknown;
-  readonly allow?: true;
-}
-
-export interface BeforeToolExecuteEvent extends ResolvedToolExecutionHookContext {
-  veto(result: ExecutableToolResult): void;
-  allow(): void;
-  pass(metadata?: unknown): void;
-  waitUntil(factory: () => Promise<BeforeExecuteDecision | undefined>): void;
-}
-
 export interface WillExecuteToolEvent extends IWaitUntil {
   readonly turnId: number;
   readonly toolCall: ToolCall;

@@ -16,6 +16,7 @@ import {
   type SubagentTaskInfo,
   TERMINAL_STATUSES,
 } from '#/agent/task/types';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { TaskListInputSchema } from '#/agent/tools/task/task-list/task-list';
 import { TaskListTool } from '#/agent/tools/task/task-list/taskListTool';
@@ -1698,22 +1699,31 @@ describe('WaitForTool (harness)', () => {
     }
   });
 
-  it('registers and unregisters WaitFor in the live session when experimental.wait_for changes', async () => {
+  it('keeps WaitFor registered while gating its availability on experimental.wait_for changes', async () => {
     const ctx = await openTestAgent();
     try {
       const registry = ctx.get(IAgentToolRegistryService);
+      const policy = ctx.get(IAgentToolPolicyService);
       const config = ctx.get(IConfigService);
-      expect(registry.resolve('WaitFor')).toBeUndefined();
+      const waitFor = registry.resolve('WaitFor');
+      expect(waitFor).toBeDefined();
+      expect(policy.isToolSupported('WaitFor')).toBe(false);
+      expect(policy.isToolActive('WaitFor')).toBe(false);
 
       await config.set(EXPERIMENTAL_SECTION, { cli: { wait_for: true } });
-      expect(registry.resolve('WaitFor')).toBeDefined();
+      expect(registry.resolve('WaitFor')).toBe(waitFor);
+      expect(policy.isToolSupported('WaitFor')).toBe(true);
+      expect(policy.isToolActive('WaitFor')).toBe(true);
 
       await config.set(EXPERIMENTAL_SECTION, { cli: { wait_for: false } });
-      expect(registry.resolve('WaitFor')).toBeUndefined();
-      expect(registry.list().map((tool) => tool.name)).not.toContain('WaitFor');
+      expect(registry.resolve('WaitFor')).toBe(waitFor);
+      expect(policy.isToolSupported('WaitFor')).toBe(false);
+      expect(policy.isToolActive('WaitFor')).toBe(false);
 
       await config.set(EXPERIMENTAL_SECTION, { cli: { wait_for: true } });
-      expect(registry.resolve('WaitFor')).toBeDefined();
+      expect(registry.resolve('WaitFor')).toBe(waitFor);
+      expect(policy.isToolSupported('WaitFor')).toBe(true);
+      expect(policy.isToolActive('WaitFor')).toBe(true);
     } finally {
       await ctx.dispose();
     }

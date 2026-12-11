@@ -1287,8 +1287,10 @@ describe('Agent loop', () => {
 
     profile.update({ activeToolNames: ['Work'] });
     const beforeExecuteError = new Error('beforeExecute blew up');
-    const subscription = ctx.get(IAgentToolExecutorService).registerLegacyStarting(() => {
-      throw beforeExecuteError;
+    const subscription = ctx.get(IAgentToolExecutorService).registerHook({
+      starting: () => {
+        throw beforeExecuteError;
+      },
     });
     model().script(reply(say('working'), call('Work', {}, { id: 'call-work-1', invalid: true })));
 

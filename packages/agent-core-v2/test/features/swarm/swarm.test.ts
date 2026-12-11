@@ -38,10 +38,8 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
+import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
+import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type { ToolCall } from '#human/message';
 import type { ExecutableToolContext } from '#/tool/toolContract';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -301,6 +299,9 @@ describe('AgentSwarmService', () => {
     });
     executorEvents = stubToolExecutorEvents();
     permissionGateRan = false;
+    disposables.add(executorEvents.executor.registerPermitting(() => {
+      permissionGateRan = true;
+    }));
     ix.stub(IAgentToolExecutorService, executorEvents.executor);
     formatDenyMessage = vi.fn((message: string) => message);
     ix.stub(IAgentToolApprovalService, { formatDenyMessage });
@@ -317,12 +318,7 @@ describe('AgentSwarmService', () => {
 
   async function fire(
     ctx: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
-    disposables.add(
-      executorEvents.executor.registerLegacyStarting(() => {
-        permissionGateRan = true;
-      }),
-    );
+  ): Promise<ToolAuthorizationDecision | undefined> {
     for (const hook of loop.batchStartingHooks) {
       const decision = await hook({
         turnId: ctx.turnId,
@@ -331,7 +327,8 @@ describe('AgentSwarmService', () => {
       }, ctx.signal);
       if (decision?.blocked !== undefined) {
         return {
-          veto: {
+          kind: 'deny',
+          result: {
             output: decision.blocked.message ?? decision.blocked.reason,
             isError: true,
           },
@@ -518,7 +515,8 @@ describe('AgentSwarmService', () => {
     );
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('one swarm at a time'),
         isError: true,
       },
@@ -534,7 +532,8 @@ describe('AgentSwarmService', () => {
     );
 
     expect(decision).toEqual({
-      veto: {
+      kind: 'deny',
+      result: {
         output: expect.stringContaining('must be the only tool call'),
         isError: true,
       },

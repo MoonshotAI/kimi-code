@@ -141,12 +141,12 @@ describe('ToolExecutor', () => {
     ]);
   });
 
-  it('reprepares rewritten starting args and skips permitting', async () => {
+  it('prepares rewritten validating args before starting admission and permitting', async () => {
     const preparedArgs: unknown[] = [];
-    const validating = vi.fn();
-    const permitting = vi.fn();
+    const starting = vi.fn(() => undefined);
+    const permitting = vi.fn(() => undefined);
     const execute = vi.fn(() => ({ content: textToolContent('rewritten') }));
-    const tool = defineTool('starting-rewrite', {
+    const tool = defineTool('validating-rewrite', {
       prepare: (context) => {
         preparedArgs.push(context.args);
         return { type: 'execute', prepared: context.args };
@@ -155,31 +155,31 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        validating,
-        starting: () => ({ args: { value: 2 }, skipPermitting: true }),
+        validating: () => ({ args: { value: 2 } }),
+        starting,
         permitting,
       },
     });
 
     const result = await executor.execute(
-      toolCall('starting-rewrite-1', 'starting-rewrite', { value: 1 }),
+      toolCall('validating-rewrite-1', 'validating-rewrite', { value: 1 }),
       undefined,
     ).wait();
     expect(result.outcome.type).toBe('success');
-    expect(preparedArgs).toEqual([{ value: 1 }, { value: 2 }]);
-    expect(validating).toHaveBeenCalledTimes(1);
-    expect(permitting).not.toHaveBeenCalled();
+    expect(preparedArgs).toEqual([{ value: 2 }]);
+    expect(starting).toHaveBeenCalledWith(expect.objectContaining({ args: { value: 2 } }));
+    expect(permitting).toHaveBeenCalledWith(expect.objectContaining({ args: { value: 2 } }));
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
       args: { value: 2 },
       prepared: { value: 2 },
     }));
   });
 
-  it('reprepares rewritten permitting args without restarting the pipeline', async () => {
+  it('runs permitting after starting without re-running prepare when permitting allows', async () => {
     const preparedArgs: unknown[] = [];
-    const starting = vi.fn();
-    const execute = vi.fn(() => ({ content: textToolContent('rewritten') }));
-    const tool = defineTool('permitting-rewrite', {
+    const order: string[] = [];
+    const execute = vi.fn(() => ({ content: textToolContent('executed') }));
+    const tool = defineTool('permitting-allow', {
       prepare: (context) => {
         preparedArgs.push(context.args);
         return { type: 'execute', prepared: context.args };
@@ -188,21 +188,25 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting,
-        permitting: () => ({ args: { value: 'permitted' } }),
+        starting: () => {
+          order.push('starting');
+        },
+        permitting: () => {
+          order.push('permitting');
+        },
       },
     });
 
     const result = await executor.execute(
-      toolCall('permitting-rewrite-1', 'permitting-rewrite', { value: 'initial' }),
+      toolCall('permitting-allow-1', 'permitting-allow', { value: 'initial' }),
       undefined,
     ).wait();
     expect(result.outcome.type).toBe('success');
-    expect(starting).toHaveBeenCalledTimes(1);
-    expect(preparedArgs).toEqual([{ value: 'initial' }, { value: 'permitted' }]);
+    expect(order).toEqual(['starting', 'permitting']);
+    expect(preparedArgs).toEqual([{ value: 'initial' }]);
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({
-      args: { value: 'permitted' },
-      prepared: { value: 'permitted' },
+      args: { value: 'initial' },
+      prepared: { value: 'initial' },
     }));
   });
 
@@ -982,7 +986,7 @@ describe('ToolExecutor', () => {
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting: () => ({ args: { payload: 'rewritten-placeholder' } }),
+        validating: () => ({ args: { payload: 'rewritten-placeholder' } }),
       },
     });
 
@@ -1021,7 +1025,7 @@ describe('ToolExecutor', () => {
     }));
     expect(logs).toContainEqual(expect.objectContaining({
       level: 'debug',
-      context: expect.objectContaining({ type: 'tool.args_rewritten', phase: 'starting' }),
+      context: expect.objectContaining({ type: 'tool.args_rewritten', phase: 'validate' }),
     }));
     expect(logs).toContainEqual(expect.objectContaining({
       level: 'debug',
@@ -1523,75 +1527,41 @@ describe('As a runtime caller, I want lifecycle hook failures to preserve truthf
 });
 
 describe('As a policy author, I want rewritten arguments to be prepared again so that updated inputs can produce synthetic results without execution', () => {
-  it('returns a synthetic result when starting-rewrite reprepare short-circuits', async () => {
+  it('returns a synthetic result when validating-rewrite preparation short-circuits before admission', async () => {
     let preparations = 0;
     const execute = vi.fn(() => ({ content: textToolContent('must not run') }));
+    const starting = vi.fn();
     const permitting = vi.fn();
-    const tool = defineTool('starting-reprepare-synthetic', {
+    const tool = defineTool('validating-reprepare-synthetic', {
       prepare: () => {
         preparations += 1;
-        if (preparations === 1) return { type: 'execute' as const, prepared: { attempt: 1 } };
         return {
           type: 'synthetic' as const,
-          prepared: { attempt: 2 },
-          result: { content: textToolContent('starting synthetic') },
+          prepared: { attempt: preparations },
+          result: { content: textToolContent('validating synthetic') },
         };
       },
       execute,
     });
     const executor = new ToolExecutor([tool], {
       hook: {
-        starting: () => ({ args: { rewritten: true }, skipPermitting: true }),
+        validating: () => ({ args: { rewritten: true } }),
+        starting,
         permitting,
       },
     });
 
     const result = await executor.execute(
-      toolCall('starting-reprepare-synthetic-1', 'starting-reprepare-synthetic'),
+      toolCall('validating-reprepare-synthetic-1', 'validating-reprepare-synthetic'),
       undefined,
     ).wait();
     expect(result).toMatchObject({
-      content: textToolContent('starting synthetic'),
+      content: textToolContent('validating synthetic'),
       outcome: { type: 'success' },
     });
-    expect(preparations).toBe(2);
+    expect(preparations).toBe(1);
+    expect(starting).not.toHaveBeenCalled();
     expect(permitting).not.toHaveBeenCalled();
-    expect(execute).not.toHaveBeenCalled();
-  });
-
-  it('returns a synthetic result when permitting-rewrite reprepare short-circuits', async () => {
-    let preparations = 0;
-    const execute = vi.fn(() => ({ content: textToolContent('must not run') }));
-    const beforeExecute = vi.fn();
-    const tool = defineTool('permitting-reprepare-synthetic', {
-      prepare: () => {
-        preparations += 1;
-        if (preparations === 1) return { type: 'execute' as const, prepared: { attempt: 1 } };
-        return {
-          type: 'synthetic' as const,
-          prepared: { attempt: 2 },
-          result: { content: textToolContent('permitting synthetic') },
-        };
-      },
-      execute,
-    });
-    const executor = new ToolExecutor([tool], {
-      hook: {
-        permitting: () => ({ args: { rewritten: true } }),
-        beforeExecute,
-      },
-    });
-
-    const result = await executor.execute(
-      toolCall('permitting-reprepare-synthetic-1', 'permitting-reprepare-synthetic'),
-      undefined,
-    ).wait();
-    expect(result).toMatchObject({
-      content: textToolContent('permitting synthetic'),
-      outcome: { type: 'success' },
-    });
-    expect(preparations).toBe(2);
-    expect(beforeExecute).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
   });
 
