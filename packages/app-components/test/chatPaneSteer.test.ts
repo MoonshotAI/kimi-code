@@ -833,6 +833,6 @@ describe('ChatPane worktree creation block', () => {
     held.value = sessionWorktree('ready', { path: '/w' });
     await nextTick();
     steerButton()!.click();
-    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith(0);
+    expect(onSteerQueued).toHaveBeenCalledExactlyOnceWith('q1');
   });
 });

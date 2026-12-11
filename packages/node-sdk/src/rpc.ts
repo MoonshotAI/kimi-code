@@ -64,6 +64,7 @@ import type {
   PluginSummary,
   ReloadSummary,
   CompactOptions,
+  CompactResult,
   SessionPlan,
   SessionStatus,
   SessionTodoItem,
@@ -470,7 +471,7 @@ export abstract class SDKRpcClientBase {
 
   abstract clearPlan(input: SessionIdRpcInput): Promise<void>;
 
-  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<void>;
+  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult>;
 
   abstract cancelCompaction(input: SessionIdRpcInput): Promise<void>;
 

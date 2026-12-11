@@ -17,7 +17,7 @@ function makePromptPipeline(overrides: Partial<GoalPromptPipeline> = {}): GoalPr
   return {
     createDraftSession: vi.fn(async () => 'created'),
     sendPrompt: vi.fn(async () => 'ok'),
-    steerPromptDirect: vi.fn(async () => 'ok'),
+    steerPrompt: vi.fn(async () => 'ok'),
     submitPromptInternal: vi.fn(async () => 'ok'),
     flushQueueHead: vi.fn(),
     ...overrides,

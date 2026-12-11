@@ -3,10 +3,10 @@ export type CompactPhase = 'idle' | 'queued' | 'compacting';
 
 export function resolveCompactPhase(
   compaction: { status?: string } | null | undefined,
-  queued: readonly { kind?: string }[] | undefined,
+  pendingCompaction: { promptId?: string } | null | undefined,
 ): CompactPhase {
   if (compaction?.status === 'running') return 'compacting';
-  if (queued?.some((item) => item.kind === 'compact')) return 'queued';
+  if (pendingCompaction !== undefined && pendingCompaction !== null) return 'queued';
   return 'idle';
 }
 </script>
@@ -14,7 +14,7 @@ export function resolveCompactPhase(
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, Spinner } from '@moonshot-ai/app-ui';
 import type { SessionContextSummary } from '@moonshot-ai/app-core/api';
 import ContextComposition from './ContextComposition.vue';
 
@@ -39,6 +39,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   compact: [];
+  cancelCompact: [];
   openDetail: [];
 }>();
 
@@ -80,12 +81,14 @@ const compactLabel = computed(() => {
           'is-queued': compactPhase === 'queued',
         }"
         :icon="compactPhase === 'queued' ? 'clock' : ''"
-        :disabled="compactPhase !== 'idle' || !canCompact"
+        :title="compactPhase === 'queued' ? t('inspector.cancelQueuedCompact') : undefined"
+        :disabled="compactPhase === 'compacting' || (compactPhase === 'idle' && !canCompact)"
         :aria-busy="compactPhase === 'compacting' || undefined"
-        @click="emit('compact')"
+        @click="compactPhase === 'queued' ? emit('cancelCompact') : emit('compact')"
       >
         <Spinner v-if="compactPhase === 'compacting'" size="xs" />
-        {{ compactLabel }}
+        <span>{{ compactLabel }}</span>
+        <Icon v-if="compactPhase === 'queued'" name="close" size="sm" />
       </Button>
       <Button
         v-if="canOpenDetail"
@@ -156,10 +159,15 @@ const compactLabel = computed(() => {
 .ctx-summary-btn.is-compacting :deep(.ui-button__content) {
   gap: var(--space-1);
 }
-.ctx-summary-btn.is-queued:disabled {
-  opacity: 1;
+.ctx-summary-btn.is-queued {
   background: var(--color-fill-1);
   border-color: var(--color-line);
   color: var(--color-text-muted);
+}
+.ctx-summary-btn.is-queued :deep(.ui-button__content) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
 }
 </style>

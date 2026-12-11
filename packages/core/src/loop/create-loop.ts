@@ -173,6 +173,18 @@ export interface Loop {
    */
   sendNowQueued(promptIds: readonly string[]): void;
   /**
+   * Moves the queued normal message carrying `promptId` directly before
+   * `beforePromptId` (or to the tail when omitted). Returns `false` when
+   * either id is absent from the normal inbox or the loop is closed. Does not
+   * release the intake hold or interrupt the active turn.
+   */
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+  /**
+   * Subscribes to changes of the queued normal inbox (submit, move, steer,
+   * cancel, dequeue, restore, reset). Listeners run after actor delivery.
+   */
+  onDidChangeQueue(listener: () => void): () => void;
+  /**
    * Removes the queued message(s) carrying `promptId` from both the normal
    * and the notify inbox and emits `prompt.canceled` (`canceled` reports
    * whether anything matched). Does not affect a turn that has already

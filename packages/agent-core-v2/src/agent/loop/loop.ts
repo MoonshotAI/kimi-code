@@ -23,7 +23,7 @@ import { LoopErrors } from './errors';
 import type { ToolCompletionFactory } from '@moonshot-ai/core/loop/tool/outcome';
 import type { ToolCallOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
-import type { LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
+import type { LoopGate, LoopHold, LoopHoldKind, QuiesceAndCloseOptions } from '@moonshot-ai/core/loop/contract/hold';
 import type { Loop } from '@moonshot-ai/core/loop/create-loop';
 export interface AgentActivityRetrySnapshot {
   readonly failedAttempt: number;
@@ -172,6 +172,15 @@ export interface Turn {
 
 export interface LoopSubmitResult {
   readonly id: string;
+  readonly acceptedAs: 'turn' | 'steer' | 'queue';
+}
+
+export interface LoopSuspensionBarrier {
+  hasPendingWork(): boolean;
+  hasUserContinuation(): boolean;
+  ownsPrompt(promptId: string): boolean;
+  cancel(promptId: string | undefined, reason?: unknown): boolean;
+  settled(): Promise<void>;
 }
 
 export interface LoopCancelTarget {
@@ -344,6 +353,12 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   steer(promptIds: readonly string[]): Promise<void>;
 
+  moveQueued(promptId: string, beforePromptId?: string): boolean;
+
+  canDispatchImmediately(): boolean;
+
+  registerSuspensionBarrier(barrier: LoopSuspensionBarrier): IDisposable;
+
   cancel(target?: LoopCancelTarget, reason?: unknown, options?: LoopCancelOptions): boolean;
 
   detachTool(task: LoopDetachedTask, text?: string): void;
@@ -365,6 +380,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   close(): Promise<void>;
 
   tryAcquireHold(kind: LoopHoldKind): LoopHold | undefined;
+
+  acquireGate(): LoopGate | undefined;
 
   beginPromptAdmission(promptId?: string): PromptAdmission;
 

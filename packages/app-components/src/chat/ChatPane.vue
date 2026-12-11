@@ -142,6 +142,7 @@ const props = withDefaults(
     renderAllHistory?: boolean;
     historyState?: Map<string, unknown>;
     queued?: QueuedPromptView[];
+    pendingCompaction?: { promptId: string; instruction?: string } | null;
     interruptedTurnId?: string | null;
     turnFailed?: boolean;
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
@@ -169,6 +170,7 @@ const props = withDefaults(
     windowHistory: false,
     renderAllHistory: false,
     queued: () => [],
+    pendingCompaction: null,
     interruptedTurnId: null,
     turnFailed: false,
     turnError: null,
@@ -588,9 +590,9 @@ const emit = defineEmits<{
   copyConversationCopied: [];
   editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
   loadOlderMessages: [options?: { manual?: boolean }];
-  editQueued: [index: number];
+  editQueued: [promptId: string];
   reorderQueue: [payload: { from: number; to: number }];
-  steerQueued: [index: number];
+  steerQueued: [promptId: string];
   resumeTurn: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
@@ -737,7 +739,7 @@ function onTableSelectionQuote(markdown: string): void {
   onSelectionAction({ action: 'quote', quote: markdown });
 }
 
-const dragFrom = ref<number | null>(null);
+const draggedId = ref<string | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
 const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
@@ -849,17 +851,21 @@ function stripSnapshotAttachments(snapshot: ComposerDocumentSnapshot, atts: Turn
   return atts.filter((att) => !hidden.has(att));
 }
 
-function onQueueEdit(index: number): void {
-  emit('editQueued', index);
+function onQueueEdit(promptId: string): void {
+  emit('editQueued', promptId);
 }
 
-function onQueueBodyTap(index: number): void {
+function onQueueBodyTap(promptId: string): void {
   if (typeof window !== 'undefined' && window.matchMedia('(hover: none)').matches) return;
-  onQueueEdit(index);
+  onQueueEdit(promptId);
+}
+
+function queueEditable(item: QueuedPromptView): boolean {
+  return item.editable !== false;
 }
 
 function onQueueDragStart(index: number, event: DragEvent): void {
-  dragFrom.value = index;
+  draggedId.value = props.queued[index]?.id ?? null;
   if (!event.dataTransfer) return;
   event.dataTransfer.effectAllowed = 'move';
   event.dataTransfer.setData('text/plain', String(index));
@@ -868,7 +874,7 @@ function onQueueDragStart(index: number, event: DragEvent): void {
 }
 
 function onQueueDragOver(index: number, event: DragEvent): void {
-  if (dragFrom.value === null) return;
+  if (draggedId.value === null) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -878,11 +884,11 @@ function onQueueDragOver(index: number, event: DragEvent): void {
 
 function onQueueDrop(index: number, event: DragEvent): void {
   event.preventDefault();
-  const from = dragFrom.value;
+  const from = props.queued.findIndex((item) => item.id === draggedId.value);
   const position = dragOver.value?.position ?? 'before';
-  dragFrom.value = null;
+  draggedId.value = null;
   dragOver.value = null;
-  if (from === null) return;
+  if (from < 0) return;
   let to = position === 'before' ? index : index + 1;
   if (from < to) to -= 1;
   if (from === to) return;
@@ -890,7 +896,7 @@ function onQueueDrop(index: number, event: DragEvent): void {
 }
 
 function onQueueDragEnd(): void {
-  dragFrom.value = null;
+  draggedId.value = null;
   dragOver.value = null;
 }
 
@@ -1850,6 +1856,31 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </Tooltip>
     </div>
 
+    <div
+      v-if="pendingCompaction"
+      class="q-compact-bar"
+      data-testid="scheduled-compaction-bar"
+      role="status"
+    >
+      <span class="q-compact-lead">
+        <Icon name="clock" size="sm" />
+        <span class="q-compact-label">{{ t('composer.compactScheduled') }}</span>
+        <span v-if="pendingCompaction.instruction" class="q-compact-instruction" :title="pendingCompaction.instruction">
+          · {{ pendingCompaction.instruction }}
+        </span>
+      </span>
+      <Tooltip :text="t('composer.cancelScheduledCompact')">
+        <IconButton
+          class="q-compact-cancel"
+          size="xs"
+          :label="t('composer.cancelScheduledCompact')"
+          @click.stop="void client.cancelScheduledCompaction()"
+        >
+          <Icon name="close" size="sm" />
+        </IconButton>
+      </Tooltip>
+    </div>
+
     <!-- Inline queue — pending user messages shown after the running turn.
          The head row steers into the running turn; click to edit, × to
          remove, drag the grip to reorder. -->
@@ -1865,19 +1896,19 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :key="item.id"
         class="u-turn q-turn"
         :class="{
-          'q-dragging': dragFrom === qi,
+          'q-dragging': draggedId === item.id,
           'drop-before': dragOver?.index === qi && dragOver.position === 'before',
           'drop-after': dragOver?.index === qi && dragOver.position === 'after',
         }"
         @dragover="onQueueDragOver(qi, $event)"
         @drop="onQueueDrop(qi, $event)"
       >
-        <Tooltip v-if="qi === 0 && item.kind !== 'compact' && !worktreeHoldsPrompts" :text="queueSteerLabel">
+        <Tooltip v-if="qi === 0 && !worktreeHoldsPrompts" :text="queueSteerLabel">
           <button
             type="button"
             class="q-send"
             :aria-label="queueSteerLabel"
-            @click.stop="emit('steerQueued', qi)"
+            @click.stop="emit('steerQueued', item.id)"
           >
             <Icon name="send" size="lg" />
           </button>
@@ -1901,12 +1932,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               @activate="(att, img) => openRailMedia(att, img, queueClampId(item))"
             />
             <div class="q-clamp u-text-wrap" :class="{ 'is-clamped': isUserTextClamped(queueClampId(item)) }">
-              <Tooltip :text="t('composer.editQueued')">
+              <Tooltip :text="queueEditable(item) ? t('composer.editQueued') : undefined">
                 <button
                   type="button"
                   class="q-body"
+                  :disabled="!queueEditable(item)"
                   :ref="(el) => registerUserTextEl(queueClampId(item), el)"
-                  @click="onQueueBodyTap(qi)"
+                  @click="onQueueBodyTap(item.id)"
                 >
                   <span v-if="item.text" class="u-text q-text"><ComposerText :text="item.text" :snapshot="queueSnapshot(item)" :interactive="false" :attachments="item.attachments" :media-labels="mediaLabels" :pasted-text-meta="pastedTextMeta" /></span>
                   <span v-else class="q-text q-text-placeholder">
@@ -1942,10 +1974,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <!-- Touch-only explicit edit: on hover devices the body itself is
                tap-to-edit; on touch a stray tap must not dequeue the draft. -->
           <IconButton
+            v-if="queueEditable(item)"
             class="q-edit"
             size="xs"
             :label="t('composer.editQueued')"
-            @click.stop="onQueueEdit(qi)"
+            @click.stop="onQueueEdit(item.id)"
           >
             <Icon name="pencil" size="sm" />
           </IconButton>
@@ -1955,7 +1988,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             size="xs"
             tone="danger"
             :label="t('composer.remove')"
-            @click.stop="void client.unqueue(qi)"
+            @click.stop="void client.unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>
@@ -2786,8 +2819,47 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   width: 100%;
 }
 
+.chat > .q-compact-bar {
+  margin-top: var(--chat-turn-gap);
+}
+.q-compact-bar {
+  align-self: flex-end;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 6px 4px 10px;
+  border: 1px dashed var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.q-compact-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.q-compact-label {
+  flex: none;
+}
+.q-compact-instruction {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+  color: var(--color-text-faint);
+}
+.q-compact-cancel {
+  flex: none;
+  color: var(--color-text-faint);
+}
 .chat > .q-stack {
   margin-top: var(--chat-turn-gap);
+}
+.q-compact-bar + .q-stack {
+  margin-top: 8px;
 }
 .chat > .q-stack:first-child {
   margin-top: 0;

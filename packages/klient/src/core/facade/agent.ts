@@ -1,6 +1,7 @@
 import type { IAgentCommandService } from '@moonshot-ai/agent-core-v2/agent/command/agentCommand';
 import type { IAgentMcpService } from '@moonshot-ai/agent-core-v2/agent/mcp/mcp';
 import type { IAgentEnvironmentBindingService } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBinding';
+import type { IAgentFullCompactionService } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/fullCompaction';
 
 import type { ISessionTokenCountingService } from '@moonshot-ai/agent-core-v2/features/tokenCounting/session/sessionTokenCounting';
 import type { IAgentPlanService } from '@moonshot-ai/agent-core-v2/features/plan/plan';
@@ -40,6 +41,7 @@ export type PromptWithSkillsInput = Omit<Parameters<IAgentSkillService['promptWi
   input: readonly ContentPart[];
 };
 export type PromptWithSkillsResult = Awaited<ReturnType<IAgentSkillService['promptWithSkills']>>;
+export type AgentCompactResult = ReturnType<IAgentFullCompactionService['submitManual']>;
 export type ShellCommandResult = Awaited<ReturnType<IAgentShellCommandService['run']>>;
 export type SetModelResult = Awaited<ReturnType<IAgentLoopService['setModel']>>;
 export type ThinkingLevel = ReturnType<IAgentLoopService['getEffectiveThinkingLevel']>;
@@ -103,7 +105,7 @@ export interface AgentFacade {
   stopTask(input: { taskId: string; reason?: string }): Promise<void>;
   getTaskOutput(input: { taskId: string; tail?: number }): Promise<string>;
   getMcpServers(): Promise<readonly McpServerEntry[]>;
-  compact(input?: { instruction?: string }): Promise<boolean>;
+  compact(input?: { promptId?: string; instruction?: string }): Promise<AgentCompactResult>;
 }
 
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
@@ -199,8 +201,8 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
     getMcpServers: () =>
       call(scope, 'agentMcpService', 'list', []) as Promise<readonly McpServerEntry[]>,
     compact: (input) =>
-      call(scope, 'agentFullCompactionService', 'begin', [
-        { source: 'manual', instruction: input?.instruction },
-      ]) as Promise<boolean>,
+      call(scope, 'agentFullCompactionService', 'submitManual', [
+        { promptId: input?.promptId, instruction: input?.instruction },
+      ]) as Promise<AgentCompactResult>,
   };
 }

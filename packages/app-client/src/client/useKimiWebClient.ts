@@ -94,7 +94,7 @@ import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } fro
 import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
 import { shouldNotifyCompletion } from '../composables/useNotification';
 import { notificationsStore } from '../stores/notifications';
-import { promptAttachmentToTurnAttachment } from './attachmentsToContent';
+import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
 import { useModelProviderState, type PersistSessionProfilePatch } from './useModelProviderState';
 import { useSideChat } from './useSideChat';
 import { useTaskClock } from './useTaskClock';
@@ -593,6 +593,8 @@ function forgetSession(sessionId: string): void {
   promptStore().forgetLocalTurnState(sessionId);
   warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
+  promptStore().clearQueue(sessionId);
+  promptStore().setPendingCompaction(sessionId, undefined);
   promptStore().clearInFlight(sessionId);
   delete rawState.planModeBySession[sessionId];
   delete rawState.planArmedBySession[sessionId];
@@ -777,6 +779,8 @@ function hasPendingLocalWork(sessionId: string): boolean {
   return (
     promptStore().inFlightBySession[sessionId] === true ||
     (promptStore().queuedBySession[sessionId] ?? []).length > 0 ||
+    (promptStore().queueBySession[sessionId] ?? []).length > 0 ||
+    promptStore().pendingCompactionBySession[sessionId] !== undefined ||
     (promptStore().optimisticMessagesBySession[sessionId] ?? []).length > 0 ||
     promptStore().hasHeldFirstPrompt(sessionId)
   );
@@ -924,6 +928,9 @@ function mainCompacting(sessionId: string): boolean {
   return agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.compacting === true;
 }
 
+const isMainCompactingOrStarting = (sessionId: string): boolean =>
+  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
+
 function observeMainCompaction(sessionId: string): void {
   if (!mainCompacting(sessionId)) return;
   failedCompactionSettled.delete(sessionId);
@@ -942,23 +949,21 @@ function settleMainCompaction(entry: ConversationEntry, initial: boolean): void 
   latestCompactionKeyByEntry.set(entry, latest?.key);
   if (initial || latest === undefined || latest.key === seen) return;
   if (latest.item.error === undefined) {
-    settleCompaction(entry.sessionId, 'completed', latest.item.trigger);
+    settleCompaction(entry.sessionId, 'completed');
     return;
   }
   failedCompactionSettled.add(entry.sessionId);
-  settleCompaction(entry.sessionId, 'cancelled', latest.item.trigger);
+  settleCompaction(entry.sessionId, 'cancelled');
 }
 
 function settleCompaction(
   sessionId: string,
   outcome: 'completed' | 'cancelled',
-  trigger: 'manual' | 'auto' | undefined,
 ): void {
   promptStore().noteCompactionSettled(sessionId);
-  const gateOwnsResume = modelSwitchConfirmStore().hasCompactionWait(sessionId);
-  if (gateOwnsResume) modelSwitchConfirmStore().noteCompactionSettled(sessionId, outcome);
-  if (outcome === 'completed' && trigger !== 'manual') promptStore().noteAutoCompacted(sessionId);
-  if (!gateOwnsResume) promptPipeline.resumeAfterCompaction(sessionId);
+  if (modelSwitchConfirmStore().hasCompactionWait(sessionId)) {
+    modelSwitchConfirmStore().noteCompactionSettled(sessionId, outcome);
+  }
 }
 
 function latestCompactionOf(turns: readonly ConversationTurn[]): { key: string; item: CompactionItem } | undefined {
@@ -1026,7 +1031,12 @@ function openerPromptId(turn: ConversationTurn | undefined): string | undefined 
 function mainPromptIdToAbort(sessionId: string): string | undefined {
   const tail = mainTurnsOf(sessionId).at(-1);
   if (tail?.status === 'running') return openerPromptId(tail);
-  const pending = unechoedOptimisticMessages(sessionId).at(-1);
+  if (isMainCompactingOrStarting(sessionId)) return undefined;
+  const queued = new Set((promptStore().queueBySession[sessionId] ?? []).map((input) => input.promptId));
+  const pending = unechoedOptimisticMessages(sessionId).findLast((message) => {
+    const promptId = promptIdOf(message);
+    return promptId !== undefined && !queued.has(promptId);
+  });
   return pending === undefined ? undefined : promptIdOf(pending);
 }
 
@@ -1085,6 +1095,7 @@ function applyEvent(event: ReturnType<typeof toAppEvent>, sessionId: string): vo
 
   if (event.type === 'sessionWorkChanged') {
     sessionRuntimeStore().noteLastTurnReasonChange(event.sessionId);
+    if (!event.busy) pruneSettledOptimisticPrompts(event.sessionId);
   }
   if (event.type === 'sessionCreated') {
     sessionListStore().notePoolInsert(event.session.id);
@@ -1511,6 +1522,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
           duration_ms: Math.min(Date.now() - disconnectedAt, 86_400_000),
         });
       }
+      promptStore().awaitQueueSnapshots();
       warningsStore().dismissWsError();
       void configStore().refreshServerMeta();
       void uiPreferencesStore().refresh();
@@ -1577,10 +1589,14 @@ export function connectEventsIfNeeded(): void {
         }
         const applied = agentStatesStore().setState(sessionId, agentId, state);
         if (agentId !== MAIN_AGENT_ID) return;
+        promptStore().setPendingCompaction(sessionId, applied.pendingCompaction);
         promptStore().settleContinueTurnStart(sessionId);
         applyMainAgentState(sessionId, applied);
         observeMainCompaction(sessionId);
-        if (state.status === 'idle') promptPipeline.resumeQueueIfIdle(sessionId);
+        if (state.status === 'idle') {
+          pruneSettledOptimisticPrompts(sessionId);
+          promptPipeline.resumeQueueIfIdle(sessionId);
+        }
       },
       onAgentUsage: (sessionId, agentId, usage) => {
         agentStatesStore().setUsage(sessionId, agentId, usage);
@@ -1591,6 +1607,9 @@ export function connectEventsIfNeeded(): void {
       },
       onAgentTodos: (sessionId, agentId, todos) => {
         agentStatesStore().setTodos(sessionId, agentId, todos);
+      },
+      onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
+        if (agentId === MAIN_AGENT_ID) promptStore().setQueue(sessionId, inputs, canceledPromptIds);
       },
       onTaskOutput: taskOutputStream.receive,
       onTaskOutputFailed: taskOutputStream.fail,
@@ -1927,6 +1946,44 @@ function pruneEchoedPrompts(sid: string): void {
   }
 }
 
+function pendingTranscriptOptimisticMessages(sid: string): AppMessage[] {
+  const unechoed = unechoedOptimisticMessages(sid);
+  if (unechoed.length === 0) return unechoed;
+  const listed = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
+  const latestByPromptId = new Map<string, number>();
+  unechoed.forEach((message, index) => {
+    const promptId = promptIdOf(message);
+    if (promptId !== undefined) latestByPromptId.set(promptId, index);
+  });
+  return unechoed.filter((message, index) => {
+    const promptId = promptIdOf(message);
+    if (promptId === undefined) return true;
+    if (latestByPromptId.get(promptId) !== index) return false;
+    if (listed.has(promptId) || isAwaitingServerQueue(message)) return message.metadata?.['kimiWeb.steered'] === true;
+    return true;
+  });
+}
+
+function isAwaitingServerQueue(message: AppMessage): boolean {
+  return message.metadata?.['kimiWeb.queued'] === true && message.metadata?.['kimiWeb.dequeued'] !== true;
+}
+
+function pruneSettledOptimisticPrompts(sid: string): void {
+  if (promptStore().inFlightBySession[sid] === true) return;
+  if (mainTurnRunning(sid) || mainCompacting(sid)) return;
+  const current = promptStore().optimisticMessagesBySession[sid] ?? [];
+  if (current.length === 0) return;
+  const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
+  const turns = mainTurnsOf(sid);
+  const remaining = current.filter((message) => {
+    const promptId = promptIdOf(message);
+    if (promptId === undefined) return false;
+    if (queued.has(promptId) || isAwaitingServerQueue(message)) return true;
+    return findPromptMessage(turns, promptId) !== undefined;
+  });
+  if (remaining.length !== current.length) promptStore().setOptimisticMessages(sid, remaining);
+}
+
 const turns = computed<ChatTurn[]>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return [];
@@ -1941,7 +1998,7 @@ const turns = computed<ChatTurn[]>(() => {
   };
   const base = mainConversationProjector(conversation.view.turns, options);
   const held = promptStore().heldFirstPromptBySession[sid];
-  const unechoed = unechoedOptimisticMessages(sid);
+  const unechoed = pendingTranscriptOptimisticMessages(sid);
   const uncovered = held === undefined ? unechoed : [held, ...unechoed];
   if (uncovered.length === 0) return base;
   const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
@@ -1965,7 +2022,7 @@ const continuePending = computed<boolean>(() => {
 const working = computed<boolean>(() => {
   if (inFlight.value || turnActive.value || promptPending.value || continuePending.value) return true;
   const sid = rawState.activeSessionId;
-  return sid !== undefined && latestMainAgentTurnRunning(sid);
+  return sid !== undefined && (latestMainAgentTurnRunning(sid) || isMainCompactingOrStarting(sid));
 });
 
 watch(
@@ -2020,7 +2077,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
   settleMainCompaction(entry, initial);
   if (!initial) {
     if (promptStore().hasUnsettledCompaction(sessionId) && !mainCompacting(sessionId)) {
-      settleCompaction(sessionId, 'cancelled', undefined);
+      settleCompaction(sessionId, 'cancelled');
     }
     clearTurnFileHistorySession(sessionId);
   }
@@ -2036,7 +2093,7 @@ function onMainPage(entry: ConversationEntry, previous: readonly ConversationTur
     else if (fresh) settleMainTurnEnd(entry, turn);
     else phases.set(turn.turn_id, 'settled');
   }
-  if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true || promptStore().isSteerInFlight(sessionId)) {
+  if (initial || mainTurnRunning(sessionId) || promptStore().inFlightBySession[sessionId] === true) {
     pruneEchoedPrompts(sessionId);
     return;
   }
@@ -2149,7 +2206,7 @@ function onMainNotice(sessionId: string, notice: ConversationNotice): void {
       failedCompactionErrorDue.add(sessionId);
       return;
     }
-    settleCompaction(sessionId, 'cancelled', undefined);
+    settleCompaction(sessionId, 'cancelled');
   }
   warningsStore().markSessionWarningShown(sessionId, `${notice.code ?? ''} ${notice.title}`);
   if (notice.level === 'error') {
@@ -2203,12 +2260,14 @@ const todos = computed<TodoView[]>(() => {
     .map((item) => ({ title: item.title, status: item.status }));
 });
 
-const isMainCompactingOrStarting = (sessionId: string): boolean =>
-  mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
-
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;
   return sid && isMainCompactingOrStarting(sid) ? { status: 'running' } : null;
+});
+
+const pendingCompaction = computed(() => {
+  const sid = rawState.activeSessionId;
+  return sid === undefined ? undefined : promptStore().pendingCompactionBySession[sid];
 });
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);
@@ -2260,16 +2319,33 @@ const queued = computed<QueuedPromptView[]>(() => {
   const sid = rawState.activeSessionId;
   if (!sid) return [];
   const api = getClientApi();
-  return (promptStore().queuedBySession[sid] ?? []).map((q) => ({
+  const local = (promptStore().queuedBySession[sid] ?? []).map((q): QueuedPromptView => ({
     id: q.id ?? q.text,
     text: q.text,
     attachmentCount: q.attachments?.length ?? 0,
     attachments: q.attachments?.map((a) => promptAttachmentToTurnAttachment(api, a)),
     editText: q.editText,
     snapshot: q.snapshot,
-    kind: q.kind,
-    instruction: q.instruction,
+    editable: true,
   }));
+  const mirrored = (promptStore().queueBySession[sid] ?? []).map((input): QueuedPromptView => {
+    const attachments = input.content.flatMap((part) => queuedContentAttachment(api, sid, part));
+    const displayText = input.clientMetadata?.['display_text'];
+    const editText = input.clientMetadata?.['edit_text'];
+    return {
+      id: input.promptId,
+      text: typeof displayText === 'string'
+        ? displayText
+        : input.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n'),
+      attachmentCount: attachments.length,
+      attachments,
+      editText: typeof editText === 'string' ? editText : undefined,
+      snapshot: input.clientMetadata?.['kimi_code_composer'],
+      editable: input.clientMetadata?.['kimi_code_composer'] !== undefined
+        || ((input.skills?.length ?? 0) === 0 && attachments.every((attachment) => attachment.fileId !== undefined)),
+    };
+  });
+  return [...local, ...mirrored];
 });
 
 const warnings = computed<AppWarning[]>(() => rawState.warnings);
@@ -2539,6 +2615,16 @@ async function runModelSwitchAction(
       }
       const sid = triggerSid;
       if (isSuperseded()) return false;
+      if (
+        !modelSwitchConfirmStore().hasCompactionWait(sid) &&
+        (mainTurnRunning(sid) ||
+          (promptStore().queueBySession[sid]?.length ?? 0) > 0 ||
+          promptStore().pendingCompactionBySession[sid] !== undefined ||
+          (promptStore().queuedBySession[sid]?.length ?? 0) > 0)
+      ) {
+        warningsStore().pushWarning({ severity: 'warning', title: t('commands.compactQueue.busy') });
+        return false;
+      }
       const fromModel = rawState.sessions.find((s) => s.id === sid)?.model;
       const request = sessionActions.compact(
         undefined,
@@ -2573,7 +2659,7 @@ async function runModelSwitchAction(
         );
         return false;
       } finally {
-        promptPipeline.resumeAfterCompaction(sid);
+        promptPipeline.resumeQueueIfIdle(sid);
       }
     }
   }
@@ -3154,6 +3240,7 @@ const promptPipeline = usePromptPipeline(rawState, {
   mapSendAuthFailure,
   isMainTurnRunning: mainTurnRunning,
   hasUnechoedPrompt: (sessionId) => unechoedOptimisticMessages(sessionId).length > 0,
+  transcriptHasPrompt: (sessionId, promptId) => findPromptMessage(mainTurnsOf(sessionId), promptId) !== undefined,
   isCompacting: isMainCompactingOrStarting,
   isMainWaitForWaiting: mainWaitForWaiting,
   promptIdToAbort: mainPromptIdToAbort,
@@ -3226,9 +3313,7 @@ const sessionActions = createSessionActions({
   selectSession: sessionSelection.selectSession,
   upsertSessionSorted,
   promptBacklog: promptPipeline.promptBacklog,
-  isCompactionRunning: (sessionId) =>
-    promptStore().isCompactFlushHeld(sessionId) || isMainCompactingOrStarting(sessionId),
-  flushQueue: promptPipeline.flushQueueHead,
+  isCompactionRunning: (sessionId) => isMainCompactingOrStarting(sessionId),
 });
 
 const workspaceBoot = createWorkspaceBoot(rawState, {
@@ -3563,6 +3648,7 @@ function onMainTurnEnd(
   },
 ): void {
   const goalActive = rawState.goalBySession[sid]?.status === 'active';
+  const compactionPending = promptStore().pendingCompactionBySession[sid] !== undefined || isMainCompactingOrStarting(sid);
 
   if (opts.firstTurn) {
     sessionListStore().maybeGenerateSessionTitle(sid);
@@ -3581,16 +3667,16 @@ function onMainTurnEnd(
   if (sid === rawState.activeSessionId) {
     const diffRoot = filesStore().selectedDiffRoot;
     if (diffRoot !== undefined) void loadGitStatus(sid, { ...readOptions, root: diffRoot });
-    if (status === 'idle' && !goalActive && isWindowHidden()) {
+    if (status === 'idle' && !goalActive && !compactionPending && isWindowHidden()) {
       sessionViewsStore().markUnread(sid);
     }
-  } else if (status === 'idle' && !goalActive) {
+  } else if (status === 'idle' && !goalActive && !compactionPending) {
     sessionViewsStore().markUnread(sid);
   }
 
   const hasPendingApproval = (rawState.approvalsBySession[sid] ?? []).length > 0;
   const hasPendingQuestion = (rawState.questionsBySession[sid] ?? []).length > 0;
-  if (!goalActive && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
+  if (!goalActive && !compactionPending && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
     notificationsStore().maybeNotifyCompletion(sid, {
       isUserWatching: isUserWatching(sid),
       sessionTitle: rawState.sessions.find((s) => s.id === sid)?.title ?? '',
@@ -3893,7 +3979,6 @@ export function useKimiWebClient() {
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
     wouldSteerPrompt: promptPipeline.wouldSteerPrompt,
     steerPrompt: promptPipeline.steerPrompt,
-    steerPromptDirect: promptPipeline.steerPromptDirect,
     steerQueued: promptPipeline.steerQueued,
     sideChatVisible: sideChat.sideChatVisible,
     sideChatSessionId: sideChat.sideChatSessionId,
@@ -3974,6 +4059,8 @@ export function useKimiWebClient() {
     loadArchivedSessions: sessionListStore().loadArchivedSessions,
     isSessionDeleted: sessionListStore().hasDeletedTombstone,
     compact: sessionActions.compact,
+    pendingCompaction,
+    cancelScheduledCompaction: promptPipeline.cancelScheduledCompaction,
     forkSession: sessionActions.forkSession,
     undo: sessionActions.undo,
     reloadSession: sessionActions.reloadSession,

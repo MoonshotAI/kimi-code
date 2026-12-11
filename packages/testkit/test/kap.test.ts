@@ -676,13 +676,13 @@ describe('verifyKapRestart', () => {
         state.sessions.set(session.id, session);
         return view(session);
       }
-      const [, id = '', rest] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
+      const [, id = '', rest = ''] = /^\/api\/v1\/sessions\/([^/:]+)(.*)$/.exec(path) ?? [];
       const session = state.sessions.get(id);
       if (session === undefined) return undefined;
       if (rest === '') return view(session);
       if (rest === ':wait') return { session: view(session), pending_interactions: [], timed_out: false };
       if (rest === '/prompts' && method === 'GET') return { active: null, queued: [] };
-      if (rest === '/prompts') {
+      if (rest === '/prompts' || (method === 'PUT' && rest.startsWith('/prompts/'))) {
         await answer(session, (body['content'] as readonly { readonly text: string }[])[0]?.text ?? '');
         return { prompt_id: `p${session.turns}`, user_message_id: `u${session.turns}` };
       }

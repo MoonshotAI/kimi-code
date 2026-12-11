@@ -1247,43 +1247,68 @@ describe('DaemonKimiWebApi session media', () => {
         prompt_id: 'prompt-1',
         user_message_id: 'message-1',
         status: 'running',
+        accepted_as: 'turn',
         content: [],
         created_at: '2026-01-01T00:00:00.000Z',
       }),
     );
 
     await createApi().submitPrompt('sess/1', {
+      promptId: 'prompt-1',
       content: [{ type: 'image', source: { kind: 'sessionMedia', fileId: 'f_abc' } }],
     });
 
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts');
+    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts/prompt-1');
+    expect(init.method).toBe('PUT');
     if (typeof init.body !== 'string') throw new Error('expected JSON request body');
     expect(JSON.parse(init.body)).toMatchObject({
       content: [{ type: 'image', source: { kind: 'session_media', file_id: 'f_abc' } }],
     });
   });
 
-  it('submits a direct steer to the single-request steer endpoint', async () => {
+  it('submits a steer through PUT prompts with delivery=steer', async () => {
     vi.mocked(fetch).mockResolvedValue(envelope({
       prompt_id: 'prompt-1',
       user_message_id: 'message-1',
       status: 'running',
+      accepted_as: 'steer',
       content: [],
       created_at: '2026-01-01T00:00:00.000Z',
     }));
 
-    await createApi().steerPrompt('sess/1', {
+    const result = await createApi().submitPrompt('sess/1', {
+      promptId: 'prompt-1',
       content: [{ type: 'text', text: 'steer now' }],
+      delivery: 'steer',
     });
 
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/steer');
-    expect(init.method).toBe('POST');
+    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts/prompt-1');
+    expect(init.method).toBe('PUT');
     if (typeof init.body !== 'string') throw new Error('expected JSON request body');
     expect(JSON.parse(init.body)).toMatchObject({
       content: [{ type: 'text', text: 'steer now' }],
+      delivery: 'steer',
     });
+    expect(result.acceptedAs).toBe('steer');
+  });
+
+  it('aborts and moves queued prompts and returns compact acceptance', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(envelope({ aborted: true }))
+      .mockResolvedValueOnce(envelope({}))
+      .mockResolvedValueOnce(envelope({ accepted_as: 'queue', prompt_id: 'p_compact' }));
+    const api = createApi();
+    await expect(api.abortQueuedPrompt('sess/1', 'main', 'p_1')).resolves.toEqual({ aborted: true });
+    await api.moveQueuedPrompt('sess/1', 'main', 'p_2', 'p_1');
+    await expect(api.compactSession('sess/1', 'keep plan')).resolves.toEqual({ acceptedAs: 'queue', promptId: 'p_compact' });
+
+    const calls = vi.mocked(fetch).mock.calls as [string, RequestInit][];
+    expect(calls[0]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1/agents/main/queue/p_1:abort');
+    expect(calls[1]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1/agents/main/queue/p_2:move');
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual({ before_prompt_id: 'p_1' });
+    expect(calls[2]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1:compact');
   });
 });
 
@@ -1482,13 +1507,13 @@ describe('DaemonKimiWebApi background admission', () => {
     vi.mocked(fetch).mockImplementation(async (url) => {
       const path = new URL(url instanceof Request ? url.url : url).pathname;
       if (path.endsWith('/turns')) return envelope({ agent_id: 'main', turns: [], has_more: false });
-      if (path.endsWith('/prompts')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', status: 'running' });
+      if (path.includes('/prompts/')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', status: 'running', accepted_as: 'turn' });
       if (path.includes('/interactions/')) return envelope({ outcome: 'approved', ended_at: 'now' });
       return envelope({ cancelled: true });
     });
 
     const turns = api.getAgentTurns('sess/1', 'main', { pageSize: 10 });
-    const prompt = api.submitPrompt('sess/1', { content: [{ type: 'text', text: 'test' }] });
+    const prompt = api.submitPrompt('sess/1', { promptId: 'p1', content: [{ type: 'text', text: 'test' }] });
     const cancel = api.cancelSession('sess/1');
     const approval = api.respondApproval('sess/1', 'a1', { decision: 'approved' });
     expect(fetch).toHaveBeenCalledTimes(6);

@@ -521,6 +521,12 @@ export interface TestMcpServerOptions {
 
 export interface CompactOptions {
   readonly instruction?: string | undefined;
+  readonly promptId?: string;
+}
+
+export interface CompactResult {
+  readonly promptId: string;
+  readonly acceptedAs: 'compact' | 'queue';
 }
 
 export interface ReloadSessionOptions {

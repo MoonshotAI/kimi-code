@@ -488,6 +488,51 @@ describe('IExternalHooksRunnerService integration', () => {
     expect(results[0]?.reason).toContain('tests not written');
   });
 
+  it('defers Stop until a scheduled turn-boundary compaction finishes when no prompts remain queued', async () => {
+    const stopInputs: Array<Record<string, unknown>> = [];
+    const stops = new Emitter<number>();
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string, args?: { inputData?: unknown }) => {
+          if (event !== 'Stop') return undefined;
+          stopInputs.push(args?.inputData as Record<string, unknown>);
+          stops.fire(stopInputs.length);
+          return undefined;
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    try {
+      model().script(held('hold-stop-turn', say('Turn reply.')));
+      model().lane('compaction').script(held('hold-stop-compact', say('Compacted summary.')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Run then compact' }], promptId: 'p_turn' });
+      await model().hold('hold-stop-turn').reached();
+      expect(compaction.submitManual({ promptId: 'p_compact' })).toEqual({ promptId: 'p_compact', acceptedAs: 'queue' });
+
+      model().hold('hold-stop-turn').release();
+      await model().hold('hold-stop-compact').reached();
+      expect(stopInputs).toEqual([]);
+
+      const stopped = new Promise<number>((resolve) => {
+        Event.once(stops.event)(resolve);
+      });
+      model().hold('hold-stop-compact').release();
+      await stopped;
+      await loop.settled();
+
+      expect(stopInputs).toHaveLength(1);
+      expect(stopInputs[0]).toMatchObject({ responseText: 'Turn reply.', stopHookActive: false });
+    } finally {
+      model().hold('hold-stop-turn').release();
+      model().hold('hold-stop-compact').release();
+    }
+  });
+
   it('runs external Stop after TurnEnded with final step facts and limits continuation reentry', async () => {
     const stopInputs: Array<Record<string, unknown>> = [];
     const stopStates: string[] = [];

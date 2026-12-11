@@ -33,6 +33,7 @@ import { resolveHostUserInput } from '../commands/resolve';
 import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
 import type { BtwPanelController } from './btw-panel';
+import type { StreamingUIController } from './streaming-ui';
 import type { SurveyController } from './survey-controller';
 import type { ModelMigrationController } from './model-migration';
 import type { WorktreeCreationController } from './worktree-creation';
@@ -47,6 +48,7 @@ export interface EditorKeyboardHost {
   handleUserInput(text: string, delivery?: FollowUpDelivery): void;
   readonly btwPanelController: BtwPanelController;
   readonly surveyController: SurveyController;
+  readonly streamingUI?: Pick<StreamingUIController, 'hasHeldContinuation'>;
   readonly modelMigration?: ModelMigrationController;
   readonly worktreeCreation?: Pick<WorktreeCreationController, 'busy' | 'cancel'>;
   readonly promptPredictionController?: import('./prompt-prediction').PromptPredictionController;
@@ -205,7 +207,7 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || this.isWaitingForScheduledCompaction()) {
         this.clearPendingExit();
 
         if (this.clearEditorTextIfPresent()) return;
@@ -259,13 +261,18 @@ export class EditorKeyboardController {
         this.clearPendingUndoEsc();
         return;
       }
-      if (host.state.appState.isCompacting) {
+      if (host.state.appState.isCompacting || this.isWaitingForScheduledCompaction()) {
         this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
       if (host.state.appState.streamingPhase !== 'idle') {
         this.cancelCurrentStream();
+        this.clearPendingUndoEsc();
+        return;
+      }
+      if (host.state.scheduledCompaction !== undefined) {
+        this.cancelCurrentCompaction();
         this.clearPendingUndoEsc();
         return;
       }
@@ -394,7 +401,7 @@ export class EditorKeyboardController {
 
     editor.onUpArrowEmpty = () => {
       if (host.btwPanelController.scroll('up')) return true;
-      if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting) return false;
+      if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting && host.state.scheduledCompaction === undefined) return false;
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
         editor.setText(recalled.text);
@@ -507,6 +514,10 @@ export class EditorKeyboardController {
     this.host.cancelRunningShellCommand();
     this.host.requestCancelBeforeTurn?.();
     void this.host.session?.cancel();
+  }
+
+  private isWaitingForScheduledCompaction(): boolean {
+    return this.host.state.scheduledCompaction !== undefined && this.host.streamingUI?.hasHeldContinuation() === true;
   }
 
   private cancelCurrentCompaction(): void {

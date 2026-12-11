@@ -10,6 +10,7 @@ export default {
   compact: { desc: 'Compact the conversation history', argHint: '[instructions]', requiresSession: 'Open a session to compact its history' },
   compactQueue: {
     alreadyQueued: 'A /compact is already queued',
+    busy: 'Session is busy — wait for the current turn to finish, then compact again.',
     compacting: 'Compaction is already running — wait for it to finish',
     skippedAuto: 'Skipped the queued /compact — context was already auto-compacted',
   },

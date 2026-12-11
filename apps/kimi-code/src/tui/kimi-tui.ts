@@ -2234,7 +2234,16 @@ export class KimiTUI {
   }
 
   recallLastQueued(): QueuedMessage | undefined {
-    if (this.state.queuedMessages.length === 0) return undefined;
+    if (this.state.queuedMessages.length === 0) {
+      const scheduled = this.state.scheduledCompaction;
+      if (scheduled === undefined) return undefined;
+      this.state.scheduledCompaction = undefined;
+      void this.session?.cancelCompaction().catch(() => {});
+      return {
+        text: '/compact' + (scheduled.instruction !== undefined ? ` ${scheduled.instruction}` : ''),
+        agentId: this.harness.interactiveAgentId,
+      };
+    }
     const last = this.state.queuedMessages.at(-1)!;
     if (this.steeringQueuedMessages.has(last)) return undefined;
     this.state.queuedMessages = this.state.queuedMessages.slice(0, -1);
@@ -2295,21 +2304,6 @@ export class KimiTUI {
     };
   }
 
-  enqueueCompactCommand(args: string): boolean {
-    if (this.state.queuedMessages.some((message) => message.mode === 'compact')) return false;
-    const instruction = args.trim() || undefined;
-    this.state.queuedMessages.push({
-      text: '/compact' + (instruction !== undefined ? ` ${instruction}` : ''),
-      agentId: this.harness.interactiveAgentId,
-      mode: 'compact',
-      compactInstruction: instruction,
-      queuedAfterAutoSerial: this.autoCompactionSerial,
-    });
-    this.updateQueueDisplay();
-    this.state.ui.requestRender();
-    return true;
-  }
-
   enqueueModelSwitch(
     alias: string,
     thinking: ThinkingEffort,
@@ -2356,53 +2350,6 @@ export class KimiTUI {
   }
 
   sendQueuedMessage(session: Session, item: QueuedMessage): void {
-    if (item.mode === 'compact') {
-      if (item.queuedAfterAutoSerial !== this.autoCompactionSerial) {
-        this.showNotice('Skipped queued /compact — context was already auto-compacted.');
-        this.drainOneQueuedMessage();
-        return;
-      }
-      const retryWhenIdle = (): void => {
-        setTimeout(() => {
-          if (this.session !== session) return;
-          if (
-            this.state.appState.streamingPhase !== 'idle' ||
-            this.state.appState.isCompacting ||
-            this.deferUserMessages ||
-            this.steeringQueuedMessages.size > 0
-          ) {
-            retryWhenIdle();
-            return;
-          }
-          this.drainOneQueuedMessage();
-        }, 1000);
-      };
-      const retryOrDrop = (error: unknown): void => {
-        if (this.session !== session) return;
-        const retries = (item.compactRetries ?? 0) + 1;
-        if (retries >= 3) {
-          const message = formatErrorMessage(error);
-          this.setAppState({ isCompacting: false });
-          this.programStatus.failRequest(message);
-          this.showError(`Failed to run queued /compact: ${message}`);
-          this.drainOneQueuedMessage();
-          return;
-        }
-        this.state.queuedMessages.unshift({ ...item, compactRetries: retries });
-        this.updateQueueDisplay();
-        this.state.ui.requestRender();
-        retryWhenIdle();
-      };
-      if (this.state.appState.isCompacting) {
-        this.state.queuedMessages.unshift(item);
-        this.updateQueueDisplay();
-        this.state.ui.requestRender();
-        retryWhenIdle();
-        return;
-      }
-      void session.compact({ instruction: item.compactInstruction }).catch(retryOrDrop);
-      return;
-    }
     if (item.mode === 'model-switch') {
       if (this.session !== session) return;
       void runQueuedModelSwitch(this, item);
@@ -2945,6 +2892,7 @@ export class KimiTUI {
       this.state.appState.streamingPhase !== 'idle' ||
       this.deferUserMessages ||
       this.state.appState.isCompacting ||
+      this.state.scheduledCompaction !== undefined ||
       this.state.queuedMessageDispatchPending
     ) {
       return;
@@ -3302,6 +3250,7 @@ export class KimiTUI {
   clearQueuedMessages(): void {
     const queued = this.state.queuedMessages;
     this.state.queuedMessages = [];
+    this.state.scheduledCompaction = undefined;
     this.staging.releaseQueued(queued.filter((message) => !this.steeringQueuedMessages.has(message)));
   }
 
@@ -5054,14 +5003,15 @@ export class KimiTUI {
 
   updateQueueDisplay(): void {
     this.programStatus?.refresh();
-    const { queueContainer, queuePane, queuedMessages } = this.state;
-    if (queuedMessages.length === 0) {
+    const { queueContainer, queuePane, queuedMessages, scheduledCompaction } = this.state;
+    if (queuedMessages.length === 0 && scheduledCompaction === undefined) {
       queuePane.scrollBodyToTop();
       queueContainer.clear();
       return;
     }
     queuePane.setOptions({
       messages: queuedMessages,
+      scheduledCompaction,
       isCompacting: this.state.appState.isCompacting,
       isStreaming: this.state.appState.streamingPhase !== 'idle',
       canSteerImmediately: !this.deferUserMessages && !this.isSteeringQueuedMessages(),
