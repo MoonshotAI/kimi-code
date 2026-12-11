@@ -92,7 +92,7 @@ export default {
     customServers: '自定义服务器',
     fromPlugins: '来自插件',
     managedGroup: '企业托管',
-    emptyCustom: '还没有自定义 MCP 服务器',
+    emptyCustom: '还没有自定义 MCP，可以按命令或地址添加',
     transportStdio: '本地',
     transportHttp: 'HTTP',
     transportSse: 'SSE',

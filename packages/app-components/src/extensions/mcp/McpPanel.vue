@@ -33,6 +33,7 @@ const props = withDefaults(defineProps<{
 });
 
 const emit = defineEmits<{
+  add: [];
   edit: [entry: AppMcpEntry];
   toggle: [entry: AppMcpEntry, enabled: boolean];
   managePlugin: [pluginId: string];
@@ -213,10 +214,12 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
       :sections="sections"
       :row-key="mcpEntryKey"
       :empty-custom-text="t('extensions.mcp.emptyCustom')"
+      :empty-custom-action="t('extensions.addMcp')"
       :searching="searching"
       :search-query="search.trim()"
       :search-target="t('extensions.searchTargetMcp')"
       group-attr="data-mcp-group"
+      @empty-action="emit('add')"
     >
       <template #row="{ row: entry }">
         <ExtensionItemRow
@@ -255,6 +258,7 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               v-else-if="statusFor(entry)?.actionLabel"
               size="xs"
               variant="secondary"
+              :class="{ 'mcp-row__action--warning': statusFor(entry)?.tone === 'warning' }"
               :loading="statusFor(entry)!.actionBusy"
               @click="startAuthorize(entry)"
             >
@@ -306,6 +310,17 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+button.mcp-row__action--warning {
+  border-color: transparent;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+button.mcp-row__action--warning:not(:disabled):hover {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
 }
 
 .mcp-auth-link {

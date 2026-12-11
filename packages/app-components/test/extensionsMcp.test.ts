@@ -373,7 +373,27 @@ describe('ExtensionsView MCP tab', () => {
       title: '刷新失败',
       message: 'Invalid JSON in /work/broken/.mcp.json',
     }));
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('/work/broken/.mcp.json');
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('列表加载失败');
+    const detailsButton = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
+      .find((button) => button.textContent?.includes('查看错误信息'))!;
+    detailsButton.click();
+    await settle();
+    expect(document.body.querySelector('.ext-load-error__raw')?.textContent).toContain('/work/broken/.mcp.json');
+  });
+
+  it('opens the add MCP dialog from the inline empty custom section action', async () => {
+    apiMock.listMcpEntries.mockResolvedValue([]);
+    await mountView();
+    await openMcpTab();
+
+    const custom = group('custom')!;
+    expect(custom.textContent).toContain('还没有自定义 MCP，可以按命令或地址添加');
+    const addButton = [...custom.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '添加 MCP')!;
+    addButton.click();
+    await settle();
+
+    expect(dialog()).not.toBeNull();
   });
 
   it('validates pasted JSON, rejects type sse, and saves after a needs-auth test passes', async () => {
@@ -609,7 +629,12 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '刷新失败' }));
     expect(host.querySelector('.ext-item__name')).toBeNull();
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('/work/kimi-code/.mcp.json');
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('列表加载失败');
+    const detailsButton = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
+      .find((button) => button.textContent?.includes('查看错误信息'))!;
+    detailsButton.click();
+    await settle();
+    expect(document.body.querySelector('.ext-load-error__raw')?.textContent).toContain('/work/kimi-code/.mcp.json');
   });
 
   it('keeps OAuth state and flows separate for same-named servers in global and project scopes', async () => {

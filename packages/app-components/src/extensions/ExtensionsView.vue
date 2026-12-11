@@ -579,6 +579,7 @@ function onPluginAdded(): void {
             :error="mcp.error.value"
             :busy="mcp.busy"
             :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            @add="onAddSelect('mcp')"
             @edit="openEditMcp"
             @toggle="onMcpToggle"
             @manage-plugin="openPluginById"

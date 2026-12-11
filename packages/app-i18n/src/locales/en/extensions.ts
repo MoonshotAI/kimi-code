@@ -92,7 +92,7 @@ export default {
     customServers: 'Custom servers',
     fromPlugins: 'From plugins',
     managedGroup: 'Managed',
-    emptyCustom: 'No custom MCP servers yet',
+    emptyCustom: 'No custom MCP servers yet. Add one by command or URL',
     transportStdio: 'Local',
     transportHttp: 'HTTP',
     transportSse: 'SSE',
