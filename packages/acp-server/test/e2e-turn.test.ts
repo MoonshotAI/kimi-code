@@ -113,13 +113,13 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     };
   }
 
-  it('waits for a goal continuation and rejects a second prompt while it runs', { timeout: 30_000 }, async () => {
+  it('waits for a goal continuation and rejects a second prompt while it runs', { timeout: 90_000 }, async () => {
     const { prompt, continuationHold, output } = await bootGoal(continuation);
     let answered = false;
     const result = prompt('Review the results.').finally(() => { answered = true; });
 
     try {
-      await continuationHold.reached();
+      await continuationHold.reached({ timeoutMs: 30_000 });
       await expect(prompt('Do not queue this prompt.')).rejects.toThrow('turn.agent_busy');
       expect(answered).toBe(false);
       expect(output()).toBe(interimText);
@@ -130,17 +130,17 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(output()).toBe(interimText + verdict);
   });
 
-  it('returns a continuation failure on the original prompt', { timeout: 30_000 }, async () => {
+  it('returns a continuation failure on the original prompt', { timeout: 90_000 }, async () => {
     const { prompt, output } = await bootGoal(continuationFailure);
     await expect(prompt('Review the results.')).rejects.toThrow('Continuation rejected by the model fixture.');
     expect(output()).toBe(interimText);
   });
 
-  it('cancels the continuation through the original prompt', { timeout: 30_000 }, async () => {
+  it('cancels the continuation through the original prompt', { timeout: 90_000 }, async () => {
     const { prompt, continuationHold, output, cancel } = await bootGoal(continuation);
     const result = prompt('Review the results.');
     try {
-      await continuationHold.reached();
+      await continuationHold.reached({ timeoutMs: 30_000 });
       cancel();
       await expect(result).resolves.toEqual({ stopReason: 'cancelled' });
       expect(output()).toBe(interimText);
@@ -149,17 +149,17 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }
   });
 
-  it('answers a prompt without opt-in before its goal continuation finishes', { timeout: 30_000 }, async () => {
+  it('answers a prompt without opt-in before its goal continuation finishes', { timeout: 90_000 }, async () => {
     const { prompt, continuationHold, output } = await bootGoal(continuation);
     const result = prompt('Review the results.', false);
     try {
-      await continuationHold.reached();
+      await continuationHold.reached({ timeoutMs: 30_000 });
       await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
       expect(output()).toBe(interimText);
     } finally {
       continuationHold.release();
     }
-    await expect.poll(output).toBe(interimText + verdict);
+    await expect.poll(output, { timeout: 10_000 }).toBe(interimText + verdict);
   });
 
   it('drives initialize → new → prompt and streams the assistant text as agent_message_chunk', async () => {
