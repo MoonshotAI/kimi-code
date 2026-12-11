@@ -1,6 +1,6 @@
 # 组织受管策略
 
-组织受管策略（organization-managed policy）让企业 IT 管理员通过操作系统级的管理员目录，统一管控员工电脑上 Kimi Code 的配置、系统提示词指令、生命周期 hooks、MCP server、受管插件以及允许/拒绝约束。常见做法是通过 MDM（移动设备管理工具，用于向企业设备批量下发文件和配置）把这些文件推送到员工终端。Kimi Code 只读取该目录，永远不会向其中写入内容。
+组织受管策略让企业 IT 管理员通过操作系统级的管理员目录，统一管控员工电脑上 Kimi Code 的配置、系统指令、生命周期 hooks、MCP server、受管插件以及允许与拒绝约束。管理员通常使用 MDM 设备管理工具把这些文件批量推送到员工终端。Kimi Code 只读取该目录，永远不会向其中写入内容。
 
 本文完整列出当前版本支持的全部受管文件、可配置字段、匹配规则、信任校验与运行时拦截行为。
 
@@ -33,20 +33,20 @@
 └── plugins/<dir>/        # 受管插件包（kimi.plugin.json 或 .kimi-plugin/plugin.json）
 ```
 
-加载遵循以下规则：
+加载受管目录时遵循以下规则。
 
 - **非递归扫描**：`config.d/` 只读取直属的 `.toml` 文件，`rules/` 只读取直属的 `.md` 文件，子目录中的文件会被忽略。
-- **字典序合并**：文件名按字典序（`A`–`Z`、`a`–`z`、数字）排序；建议使用 `10-*.toml`、`20-*.toml` 这样的数字前缀控制覆盖顺序。
-- **编码处理**：所有文本文件按 UTF-8 读取，开头的 UTF-8 BOM（字节顺序标记）会被自动剥离。
+- **字典序合并**：文件名按字母和数字的字典序排序；建议使用 `10-*.toml`、`20-*.toml` 这样的数字前缀控制覆盖顺序。
+- **编码处理**：所有文本文件按 UTF-8 读取，开头的 UTF-8 BOM 会被自动剥离。
 - **只读约束**：Kimi Code 不会创建、修改或删除受管目录中的任何文件；缺失单个文件不会报错。
 
-## 配置值层：`config.toml` 与 `config.d/*.toml`
+## 配置值层
 
 配置值层与 [`config.toml`](./config-files.md) 使用相同的 snake_case（下划线命名）字段结构，作用是以最高优先级覆盖生效配置。
 
 ### 优先级与合并规则
 
-所有配置节的生效优先级从低到高为：
+所有配置节的生效优先级从低到高排列如下。
 
 ```text
 内置默认值 → 用户 config.toml → 配置节环境变量绑定 → 环境变量 overlay → 运行时内存设置 → 受管 config.toml → config.d/*.toml（按文件名序）
@@ -141,7 +141,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 多条受管规则按 **`deny` → `ask` → `allow`** 的顺序整体评估：只要任意一条 `deny` 命中就直接拒绝（`Blocked by managed policy: <reason>`），不会被后续的 `allow` 覆盖。`[permission] dangerous_command_guard` 仍作为普通配置项参与值覆盖。
 
-## 约束层：`policy.toml`
+## 约束层
 
 `policy.toml` 用于限制用户和低优先级来源可以选择的范围，与配置值层互补。未知小节和未知字段会被忽略，并在启动时输出带文件路径与字段名的告警（便于新版策略提前下发给旧客户端，同时暴露拼写错误）；已知字段的类型、枚举值非法或字符串列表含空串时，会拒绝启动（fail-closed）。
 
@@ -210,7 +210,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 
 当 `[hooks] allow_managed_only = true` 或 `[mcp] allow_managed_only = true` 时，受管插件声明的 hooks 和 MCP server 属于组织受管通道，**仍然放行**；用户自装插件的 hooks 和 MCP server 则会被屏蔽。
 
-## 组织指令：`AGENTS.md` 与 `rules/*.md`
+## 组织指令
 
 组织指令用于向模型下发企业的安全红线、编码规范和合规要求。所有可信的 `AGENTS.md` 与 `rules/*.md` 按顺序拼接为一个段落：
 
@@ -230,7 +230,7 @@ hook 的完整输入输出协议、退出码 `2` 阻断语义见 [Hooks](../cust
 - **请求期动态注入**：在每次发往模型前追加到系统提示词末尾，覆盖主 Agent、所有内置及自定义 subagent 的对话请求，以及复用 Agent 配置的上下文压缩、提示词预测等内部调用。压缩与正常对话保持相同的系统提示词前缀，从而共享模型前缀缓存（prompt cache）。
 - **不进快照、不截断用户正文**：受管指令不写入会话持久化快照（`wire.jsonl`），恢复旧会话时在出站请求上拼接当前最新指令；注入逻辑不会按标题截断或改写用户自定义 Agent / `SYSTEM.md` 的正文；受管 `AGENTS.md` 不会被识别为项目 `AGENTS.md`，也不会触发项目指令文件的更新提醒。
 
-## 受管 MCP 来源：`mcp.json`
+## 受管 MCP 来源
 
 受管根目录下的 `mcp.json` 作为独立的 `managed` MCP 来源注册到会话中，进入会话启动基线（baseline），即使当前项目未被信任也会生效。
 
@@ -302,7 +302,7 @@ MCP 来源优先级从低到高如下（同名 server 由高优先级来源接�
 }
 ```
 
-## 受管插件：`plugins/`
+## 受管插件
 
 管理员可以把标准[插件包](../customization/plugins.md)直接放入 `<osManagedRoot>/plugins/<dir>/`，每个直属子目录是一个插件根目录，包含 `kimi.plugin.json` 或 `.kimi-plugin/plugin.json` 清单。Kimi Code 原地只读加载这些插件，不会把它们复制到 `~/.kimi-code`，也不会写入用户的 `plugins/installed.json`。
 
