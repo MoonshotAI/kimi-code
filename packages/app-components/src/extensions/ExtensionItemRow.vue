@@ -167,8 +167,7 @@ const emit = defineEmits<{ select: [] }>();
 }
 
 .ext-item--dimmed .ext-item__name,
-.ext-item--dimmed .ext-item__main:hover .ext-item__name,
-.ext-item--dimmed .ext-item__desc {
+.ext-item--dimmed .ext-item__main:hover .ext-item__name {
   color: var(--color-text-faint);
 }
 </style>
