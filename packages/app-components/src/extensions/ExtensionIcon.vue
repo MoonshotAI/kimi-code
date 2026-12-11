@@ -40,9 +40,10 @@ watch(() => props.src, () => {
   flex: none;
   overflow: hidden;
   border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
-  color: var(--color-text-faint);
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  box-sizing: border-box;
 }
 
 .plugin-icon--sm {
@@ -51,8 +52,8 @@ watch(() => props.src, () => {
 }
 
 .plugin-icon--md {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
 }
 
 .plugin-icon--lg {

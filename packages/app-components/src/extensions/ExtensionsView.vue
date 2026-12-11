@@ -7,7 +7,7 @@ import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import { usePlugins, useSkills } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { workspacesStore } from '@moonshot-ai/app-client/stores';
 import ExtensionListState from './ExtensionListState.vue';
 import ExtensionsScopeMenu from './ExtensionsScopeMenu.vue';
 import { trackExtensionsScopeSwitch, trackSkillManageAction } from './extensionsTelemetry';
@@ -90,8 +90,7 @@ const activeSearch = computed({
 
 const showAddPlugin = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
 const showPluginListState = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
-const installedCount = computed(() => installedRows.value.length);
-const skillsCount = computed(() => skills.entries.value.length);
+
 
 let loadedOnce = false;
 let skillsLoadedOnce = false;
@@ -231,14 +230,10 @@ function onPluginAdded(): void {
 
 <template>
   <section class="ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
-    <header class="ext-topbar">
-      <span class="ext-topbar__title">{{ t('extensions.title') }}</span>
-    </header>
+    <header class="ext-topbar" aria-hidden="true" />
 
     <div ref="pageRef" class="ext-scroll">
       <div class="ext-container">
-        <p v-if="hostsStore().hosts.length > 0" class="ext-hint">{{ t('settings.plugins.localOnlyHint') }}</p>
-
         <PluginDetails
           v-if="selectedRow"
           :row="selectedRow"
@@ -329,7 +324,6 @@ function onPluginAdded(): void {
                 @click="selectInstalledTab('plugins')"
               >
                 {{ t('extensions.tabPlugins') }}
-                <span v-if="installedCount > 0" class="ext-kind-tab__count">{{ installedCount }}</span>
               </button>
               <button
                 type="button"
@@ -340,7 +334,6 @@ function onPluginAdded(): void {
                 @click="selectInstalledTab('skills')"
               >
                 {{ t('extensions.tabSkills') }}
-                <span v-if="skills.loaded && skillsCount > 0" class="ext-kind-tab__count">{{ skillsCount }}</span>
               </button>
             </div>
             <ExtensionsScopeMenu
@@ -422,20 +415,11 @@ function onPluginAdded(): void {
 
 .ext-topbar {
   flex: none;
-  display: flex;
-  align-items: center;
   height: 48px;
-  padding: 0 var(--space-6);
-  box-sizing: border-box;
 }
 
 .ext-page.macos-desktop .ext-topbar {
   -webkit-app-region: drag;
-}
-
-.ext-topbar__title {
-  color: var(--color-text-faint);
-  font-size: var(--text-sm);
 }
 
 .ext-scroll {
@@ -449,23 +433,18 @@ function onPluginAdded(): void {
   flex-direction: column;
   gap: 16px;
   width: 100%;
-  max-width: 880px;
+  max-width: 928px;
   margin: 0 auto;
-  padding: 8px 40px 48px;
+  padding: 24px 24px 48px;
   box-sizing: border-box;
-}
-
-.ext-hint {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
 }
 
 .ext-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 32px;
+  height: 26px;
+  margin-bottom: 8px;
 }
 
 .ext-page-tabs {
@@ -480,7 +459,7 @@ function onPluginAdded(): void {
   background: transparent;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
   font-weight: var(--weight-medium);
   line-height: 24px;
   cursor: pointer;
@@ -508,9 +487,10 @@ function onPluginAdded(): void {
   min-width: 0;
   height: 32px;
   padding: 0 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: var(--color-hover);
-  border: 1px solid transparent;
+  box-sizing: border-box;
 }
 
 .ext-search:focus-within {
@@ -571,40 +551,40 @@ function onPluginAdded(): void {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  height: 36px;
 }
 
 .ext-kind-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
+  height: 100%;
 }
 
 .ext-kind-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   height: 32px;
-  min-width: 56px;
   padding: 0 12px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-muted);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
   cursor: pointer;
 }
 
-.ext-kind-tab.is-active {
-  background: var(--color-hover);
+.ext-kind-tab:hover:not(.is-active) {
   color: var(--color-text);
-  font-weight: var(--weight-medium);
 }
 
-.ext-kind-tab__count {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
+.ext-kind-tab.is-active {
+  background: var(--color-fill-1);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
 }
 </style>
