@@ -180,11 +180,11 @@ SYSTEM.md 是纯 Markdown 正文，不需要也不读取 Frontmatter。文件缺
 | `${skills}` | 合并后的 Agent Skills 目录，包含可用技能的名称和描述，末尾列出各 Skill 所在的根目录；禁用 `Skill` 工具仅禁止工具调用，不影响目录展示 |
 | `${agents_md}` | 工作区指令文件（如 `AGENTS.md`）的内容 |
 | `${cwd}` | 当前工作目录 |
-| `${cwd_listing}` | 工作目录的文件列表，其中隐藏目录、版本控制元数据目录（如 `.git`）和 `node_modules` 仅单行展示目录名，不展开子项 |
+| `${cwd_listing}` | 工作目录的文件列表，忽略 `.DS_Store` 文件，隐藏目录、版本控制元数据目录（如 `.git`）和 `node_modules` 仅单行展示目录名，不展开子项 |
 | `${os}` | 操作系统类型 |
 | `${shell}` | Shell 名称与路径，例如 `bash (\`/bin/bash\`)` |
 | `${now}` | 当前时间（ISO 格式） |
-| `${additional_dirs_info}` | 加入工作区的额外目录列表，其中版本控制元数据目录（如 `.git`）和 `node_modules` 仅单行展示、不展开子项；没有时为空 |
+| `${additional_dirs_info}` | 加入工作区的额外目录列表，忽略 `.DS_Store` 文件，版本控制元数据目录（如 `.git`）和 `node_modules` 仅单行展示、不展开子项；没有时为空 |
 | `${base_prompt}` | 默认系统提示词。在 `SYSTEM.md` 中指内置默认提示词；在 Agent 文件中指有效默认提示词（内置默认，或存在时的 `SYSTEM.md` 覆盖） |
 | `${plugin_sections}` | 已启用 plugin 提供的完整 Plugin Instructions 块；没有已启用 plugin 提供指令时为空 |
 

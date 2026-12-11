@@ -20,6 +20,8 @@ const LIST_DIR_COLLAPSED_DIRS: ReadonlySet<string> = new Set([
   'node_modules',
 ]);
 
+const LIST_DIR_IGNORED_FILES: ReadonlySet<string> = new Set(['.DS_Store']);
+
 interface ProfileContextDeps {
   readonly fs: IHostFileSystem;
   readonly homeDir: string;
@@ -391,6 +393,7 @@ async function collectEntries(
   try {
     const dirents = await deps.fs.readdir(dirPath);
     for (const d of dirents) {
+      if (!d.isDirectory && LIST_DIR_IGNORED_FILES.has(d.name)) continue;
       all.push({ name: d.name, isDir: d.isDirectory });
     }
   } catch {

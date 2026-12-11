@@ -143,14 +143,16 @@ describe('AgentProfileService.bind', () => {
     expect(svc.getSystemPrompt()).toContain('Kimi Code CLI');
   });
 
-  it('keeps VCS metadata and node_modules collapsed in the bound system prompt directory listing', async () => {
+  it('keeps VCS metadata and node_modules collapsed and omits .DS_Store in the bound system prompt directory listing', async () => {
     const workDir = await mkdtemp(join(tmpdir(), 'kimi-bind-work-'));
     try {
       await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
       await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
       await mkdir(join(workDir, 'src'), { recursive: true });
       await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+      await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
       await writeFile(join(workDir, 'package.json'), '{"name":"example-app"}\n', 'utf-8');
+      await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
 
       ctx = await openTestAgent(hostEnvironmentServices(homeDir), { cwd: workDir });
       const svc = ctx.get(IAgentLoopService);
@@ -166,6 +168,7 @@ describe('AgentProfileService.bind', () => {
       );
       expect(listingMatch?.[1]).not.toContain('objects/');
       expect(listingMatch?.[1]).not.toContain('.bin/');
+      expect(listingMatch?.[1]).not.toContain('.DS_Store');
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }

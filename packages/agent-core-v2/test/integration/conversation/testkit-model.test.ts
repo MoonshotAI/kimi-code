@@ -143,7 +143,7 @@ test('sends the writing rules in the communication section for built-in full and
   }
 });
 
-test('sends a workspace directory listing with VCS metadata and node_modules collapsed in the model request', async ({ model }) => {
+test('sends a workspace directory listing with VCS metadata and node_modules collapsed and .DS_Store omitted in the model request', async ({ model }) => {
   const home = await createTestHome('system-prompt-listing');
   const agent = createTestAgent({ model, cwd: home.workspace }, hostEnvironmentServices(home.home));
   try {
@@ -152,7 +152,9 @@ test('sends a workspace directory listing with VCS metadata and node_modules col
     await mkdir(join(home.workspace, '.github', 'workflows'), { recursive: true });
     await mkdir(join(home.workspace, 'src'), { recursive: true });
     await writeFile(join(home.workspace, 'src', 'index.ts'), 'export {};\n', 'utf8');
+    await writeFile(join(home.workspace, 'src', '.DS_Store'), '', 'utf8');
     await writeFile(join(home.workspace, 'package.json'), '{"name":"example-app"}\n', 'utf8');
+    await writeFile(join(home.workspace, '.DS_Store'), '', 'utf8');
 
     await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
     model.script(say('I see the workspace.'));
@@ -176,6 +178,7 @@ test('sends a workspace directory listing with VCS metadata and node_modules col
     );
     expect(listingMatch?.[1]).not.toContain('objects/');
     expect(listingMatch?.[1]).not.toContain('typescript/');
+    expect(listingMatch?.[1]).not.toContain('.DS_Store');
   } finally {
     try {
       await agent.dispose();

@@ -310,7 +310,7 @@ describe('loadAgentsMdDetailed discovered paths', () => {
 });
 
 describe('prepareSystemPromptContext directory listing', () => {
-  it('keeps VCS metadata and node_modules collapsed to one line in the working directory listing', async () => {
+  it('keeps VCS metadata and node_modules collapsed to one line and omits .DS_Store in the working directory listing', async () => {
     for (const vcsDir of ['.git', '.hg', '.svn', '.jj', '.bzr', '.sl']) {
       await mkdir(join(workDir, vcsDir, 'metadata'), { recursive: true });
     }
@@ -320,8 +320,10 @@ describe('prepareSystemPromptContext directory listing', () => {
     await mkdir(join(workDir, '.agents', 'skills'), { recursive: true });
     await mkdir(join(workDir, 'src', 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(workDir, 'src', 'index.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
     await writeFile(join(workDir, '.gitignore'), 'node_modules/\n', 'utf-8');
     await writeFile(join(workDir, 'package.json'), '{}\n', 'utf-8');
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
 
     const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
 
@@ -347,6 +349,7 @@ describe('prepareSystemPromptContext directory listing', () => {
     expect(result.cwdListing).not.toContain('.bin/');
     expect(result.cwdListing).not.toContain('typescript/');
     expect(result.cwdListing).not.toContain('workflows/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
   });
 
   it('lists gitdir files and symlinked node_modules without expanding them', async () => {
@@ -370,22 +373,30 @@ describe('prepareSystemPromptContext directory listing', () => {
     expect(result.cwdListing).not.toContain('worktrees');
   });
 
-  it('counts collapsed directories when the directory listing is truncated', async () => {
+  it('counts collapsed directories without counting .DS_Store when the directory listing is truncated', async () => {
     await mkdir(join(workDir, '.git', 'objects'), { recursive: true });
     await mkdir(join(workDir, 'node_modules', '.bin'), { recursive: true });
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await writeFile(join(workDir, '.DS_Store'), '', 'utf-8');
+    await writeFile(join(workDir, 'src', '.DS_Store'), '', 'utf-8');
     for (let i = 1; i <= 31; i++) {
       await writeFile(join(workDir, `file-${String(i).padStart(2, '0')}.txt`), 'x', 'utf-8');
+    }
+    for (let i = 1; i <= 10; i++) {
+      await writeFile(join(workDir, 'src', `part-${String(i).padStart(2, '0')}.ts`), 'x', 'utf-8');
     }
 
     const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
 
     expect(result.cwdListing).toContain('├── .git/\n├── node_modules/\n');
-    expect(result.cwdListing).toContain('└── ... and 3 more entries');
+    expect(result.cwdListing).toContain('│   └── part-10.ts\n');
+    expect(result.cwdListing).toContain('└── ... and 4 more entries');
     expect(result.cwdListing).not.toContain('objects/');
     expect(result.cwdListing).not.toContain('.bin/');
+    expect(result.cwdListing).not.toContain('.DS_Store');
   });
 
-  it('collapses VCS metadata and node_modules in additional directories while expanding other hidden directories', async () => {
+  it('collapses VCS metadata and node_modules and omits .DS_Store in additional directories while expanding other hidden directories', async () => {
     const extraDir = await mkdtemp(join(tmpdir(), 'kimi-agents-extra-listing-'));
     extraDirs.push(extraDir);
     await mkdir(join(extraDir, '.git', 'objects'), { recursive: true });
@@ -393,6 +404,8 @@ describe('prepareSystemPromptContext directory listing', () => {
     await mkdir(join(extraDir, '.github', 'workflows'), { recursive: true });
     await mkdir(join(extraDir, 'lib', 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(extraDir, 'lib', 'util.ts'), 'export {};\n', 'utf-8');
+    await writeFile(join(extraDir, 'lib', '.DS_Store'), '', 'utf-8');
+    await writeFile(join(extraDir, '.DS_Store'), '', 'utf-8');
 
     const result = await prepareSystemPromptContext({ fs, homeDir }, workDir, undefined, {
       additionalDirs: [extraDir],
@@ -412,5 +425,6 @@ describe('prepareSystemPromptContext directory listing', () => {
     );
     expect(result.additionalDirsInfo).not.toContain('objects/');
     expect(result.additionalDirsInfo).not.toContain('pkg/');
+    expect(result.additionalDirsInfo).not.toContain('.DS_Store');
   });
 });
