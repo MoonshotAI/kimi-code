@@ -8,6 +8,7 @@ import { isUserCancellation } from '#/_base/utils/abort';
 import { CoreLoopEvent, lastUserMessage, onCoreTurnLifecycle, turnOutcomeResult } from '#/agent/loop/coreLoopEvent';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import type { TurnOutcome } from '@moonshot-ai/core/loop/index';
+import { runStepEnding, runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/types';
@@ -24,7 +25,7 @@ import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/upd
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
-  type AfterStepContext,
+  type LoopStepTool,
 } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
@@ -63,7 +64,7 @@ import {
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubFlag } from '../../app/flag/stubs';
 import { IFlagService } from '#/app/flag/flag';
-import { stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
 import { stubAgentSwarm } from './stubs';
@@ -182,25 +183,37 @@ function makeTurn(id: number): StubTurn {
   };
 }
 
+async function runGoalStepStarting(loopService: StubLoop, turnId: number, signal: AbortSignal): Promise<void> {
+  await runStepStarting(
+    stubLoopHookRegistry(loopService).hook,
+    { turnId, step: 1, messages: loopService.rawHistory(), profile: {} },
+    signal,
+  );
+}
+
+async function runGoalStepStopping(
+  loopService: StubLoop,
+  turn: StubTurn,
+  step = 1,
+  tools: readonly LoopStepTool[] = [],
+) {
+  const previous = loopService.stepTools;
+  loopService.stepTools = () => tools;
+  try {
+    const ending = await runStepEnding(
+      stubLoopHookRegistry(loopService).hook,
+      { turnId: turn.id, step, draft: { type: 'continue' }, messages: loopService.rawHistory() },
+      turn.signal,
+    );
+    return ending.outcome;
+  } finally {
+    loopService.stepTools = previous;
+  }
+}
+
 async function runGoalStep(loopService: StubLoop, turn: StubTurn): Promise<boolean> {
-  const step = {
-    turnId: turn.id,
-    step: 1,
-    firstStepOfTurn: true,
-    signal: turn.signal,
-  };
-  const afterStep: AfterStepContext = {
-    turnId: turn.id,
-    step: 1,
-    firstStepOfTurn: true,
-    signal: turn.signal,
-    usage: zeroUsage,
-    finishReason: 'completed' as const,
-    tools: [],
-    stopTurn: false,
-  };
-  await loopService.hooks.onWillBeginStep.run(step);
-  await loopService.hooks.onDidFinishStep.run(afterStep);
+  await runGoalStepStarting(loopService, turn.id, turn.signal);
+  await runGoalStepStopping(loopService, turn);
   return loopService.drainNextBatch() !== undefined;
 }
 
@@ -226,25 +239,16 @@ async function runTerminalUpdateGoalResult(
     name: 'UpdateGoal',
     arguments: JSON.stringify({ status }),
   };
-  await loopService.hooks.onDidFinishStep.run({
-    turnId: turn.id,
-    step: 1,
-    firstStepOfTurn: true,
-    signal: turn.signal,
-    usage: zeroUsage,
-    finishReason: 'completed',
-    tools: [{
-      toolCall,
-      outcome: {
-        type: 'succeeded',
-        message: createToolMessage(toolCall.id, [{ type: 'text', text: output }], {
-          source: 'tool',
-        }),
-      },
-      result: { output },
-    }],
-    stopTurn: false,
-  });
+  await runGoalStepStopping(loopService, turn, 1, [{
+    toolCall,
+    outcome: {
+      type: 'succeeded',
+      message: createToolMessage(toolCall.id, [{ type: 'text', text: output }], {
+        source: 'tool',
+      }),
+    },
+    result: { output },
+  }]);
 }
 
 async function executeToolCall(
@@ -559,13 +563,15 @@ describe('AgentGoalService', () => {
       const continuationStarted = deferred();
       const continuationRelease = deferred();
       let armed = true;
-      loop.hooks.onWillBeginStep.register('test-hold-goal-continuation', async (_hookCtx, next) => {
-        if (armed) {
+      loop.addLoopHook({
+        id: 'test-hold-goal-continuation',
+        point: 'step.starting',
+        hook: async () => {
+          if (!armed) return;
           armed = false;
           continuationStarted.resolve();
           await continuationRelease.promise;
-        }
-        await next();
+        },
       });
 
       await goals.createGoal({ objective: 'finish the task' });
@@ -1047,12 +1053,7 @@ describe('AgentGoalService core workflow hooks', () => {
       }
       const turn = makeTurn(49);
       publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-      await loopService.hooks.onWillBeginStep.run({
-        turnId: turn.id,
-        step: 1,
-        firstStepOfTurn: true,
-        signal: turn.signal,
-      });
+      await runGoalStepStarting(loopService, turn.id, turn.signal);
 
       await goals.resumeGoal();
       endTurn(eventBus, turn);
@@ -1073,12 +1074,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.pauseGoal();
     const turn = makeTurn(50);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    });
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
 
     await goals.resumeGoal();
     await recordStepUsage(usageService, goals, turn, { ...zeroUsage, output: 5 });
@@ -1128,12 +1124,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(47);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    });
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
     const toolCall: ToolCall = {
       type: 'function',
       id: 'call_replace_goal',
@@ -1284,12 +1275,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await goals.createGoal({ objective: 'old task' });
     const turn = makeTurn(48);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    });
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
     const toolCall: ToolCall = {
       type: 'function',
       id: 'call_replace_goal',
@@ -1312,12 +1298,7 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, oldTurn.id, USER_PROMPT_ORIGIN);
 
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: oldTurn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: oldTurn.signal,
-    });
+    await runGoalStepStarting(loopService, oldTurn.id, oldTurn.signal);
     await recordStepUsage(usageService, goals, oldTurn, { ...zeroUsage, output: 5 });
     endTurn(eventBus, oldTurn);
 
@@ -1339,16 +1320,7 @@ describe('AgentGoalService core workflow hooks', () => {
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
     await runTerminalUpdateGoalResult(loopService, oldTurn, 'complete', 'old outcome');
-    await loopService.hooks.onDidFinishStep.run({
-      turnId: oldTurn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: oldTurn.signal,
-      usage: zeroUsage,
-      finishReason: 'completed',
-      tools: [],
-      stopTurn: false,
-    });
+    await runGoalStepStopping(loopService, oldTurn);
 
     expect(loopService.snapshot().hasPendingRequests).toBe(false);
     expect(goals.getGoal().goal).toMatchObject({
@@ -1423,12 +1395,7 @@ describe('AgentGoalService core workflow hooks', () => {
     publishCoreTurnStarted(eventBus, continuationTurn.id, { kind: 'system_trigger', name: 'goal_continuation' });
     const replacement = await goals.createGoal({ objective: 'new task', replace: true });
 
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: continuationTurn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: continuationTurn.signal,
-    });
+    await runGoalStepStarting(loopService, continuationTurn.id, continuationTurn.signal);
     await recordStepUsage(usageService, goals, continuationTurn, { ...zeroUsage, output: 7 });
     endTurn(eventBus, continuationTurn, result);
 
@@ -1587,31 +1554,16 @@ describe('AgentGoalService core workflow hooks', () => {
 
     const turn = makeTurn(11);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    });
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
 
     expect(goals.getGoal().goal).toMatchObject({
       status: 'active',
       turnsUsed: 1,
     });
 
-    const afterStep: AfterStepContext = {
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-      usage: zeroUsage,
-      finishReason: 'completed',
-      tools: [],
-      stopTurn: false,
-    };
-    await loopService.hooks.onDidFinishStep.run(afterStep);
+    const outcome = await runGoalStepStopping(loopService, turn);
 
-    expect(afterStep.stopTurn).toBe(false);
+    expect(outcome.type).not.toBe('done');
     expect(goals.getGoal().goal?.status).toBe('active');
 
     endTurn(eventBus, turn);
@@ -1636,12 +1588,7 @@ describe('AgentGoalService core workflow hooks', () => {
     await vi.waitFor(() => expect(loopService.launches).toHaveLength(1));
     const continuation = makeTurn(loopService.launches[0]!);
     publishCoreTurnStarted(eventBus, continuation.id, { kind: 'system_trigger', name: 'goal_continuation' });
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: continuation.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: continuation.signal,
-    });
+    await runGoalStepStarting(loopService, continuation.id, continuation.signal);
 
     const completed = await goals.markComplete({ reason: 'done' }, 'model');
     endTurn(eventBus, continuation);
@@ -1657,26 +1604,10 @@ describe('AgentGoalService core workflow hooks', () => {
 
     const turn = makeTurn(15);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    });
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
     await goals.markBlocked({}, 'model');
     await runTerminalUpdateGoalResult(loopService, turn, 'blocked', 'outcome prompt');
-
-    const afterStep: AfterStepContext = {
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-      usage: zeroUsage,
-      finishReason: 'completed',
-      tools: [],
-      stopTurn: false,
-    };
-    await loopService.hooks.onDidFinishStep.run(afterStep);
+    await runGoalStepStopping(loopService, turn);
 
     expect(loopService.snapshot().hasPendingRequests).toBe(true);
     expect(goals.getGoal().goal).toMatchObject({ status: 'blocked', turnsUsed: 1 });
@@ -1791,27 +1722,11 @@ describe('AgentGoalService core workflow hooks', () => {
 
     const turn = makeTurn(3);
     publishCoreTurnStarted(eventBus, turn.id, USER_PROMPT_ORIGIN);
-    const step = {
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-    };
-    const afterStep: AfterStepContext = {
-      turnId: turn.id,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: turn.signal,
-      usage: zeroUsage,
-      finishReason: 'completed' as const,
-      tools: [],
-      stopTurn: false,
-    };
-    await loopService.hooks.onWillBeginStep.run(step);
+    await runGoalStepStarting(loopService, turn.id, turn.signal);
 
     await goals.markComplete({}, 'model');
     await runTerminalUpdateGoalResult(loopService, turn, 'complete', 'outcome prompt');
-    await loopService.hooks.onDidFinishStep.run(afterStep);
+    await runGoalStepStopping(loopService, turn);
 
     expect(loopService.snapshot().hasPendingRequests).toBe(true);
     expect(goals.getGoal().goal).toBeNull();
@@ -1820,17 +1735,7 @@ describe('AgentGoalService core workflow hooks', () => {
     expect(JSON.stringify(context.history())).not.toContain('goal_blocked_reason');
 
     expect(loopService.drainNextBatch(context)).toBeDefined();
-    const secondAfterStep: AfterStepContext = {
-      turnId: turn.id,
-      step: 2,
-      firstStepOfTurn: false,
-      signal: turn.signal,
-      usage: zeroUsage,
-      finishReason: 'completed' as const,
-      tools: [],
-      stopTurn: false,
-    };
-    await loopService.hooks.onDidFinishStep.run(secondAfterStep);
+    await runGoalStepStopping(loopService, turn, 2);
     endTurn(eventBus, turn);
     expect(loopService.snapshot().hasPendingRequests).toBe(false);
   });
@@ -2317,9 +2222,12 @@ describe('AgentGoalService hard wall-clock deadline', () => {
       ctx.configure();
       await ctx.restorePersisted();
       let requestSignal: AbortSignal | undefined;
-      ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('capture-goal-abort', async (hookCtx, next) => {
-        requestSignal = hookCtx.signal;
-        await next();
+      ctx.get(IAgentLoopService).addLoopHook({
+        id: 'capture-goal-abort',
+        point: 'step.starting',
+        hook: (_hookCtx, signal) => {
+          requestSignal = signal;
+        },
       });
       await ctx.rpc.createGoal({ objective: 'finish bounded work' });
       await ctx

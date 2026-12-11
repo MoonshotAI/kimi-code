@@ -6,12 +6,13 @@ import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEventBus } from '#/app/event/eventBus';
 import { type ToolCall } from '#human/message';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
+import { runStepEnding, runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { StepOutcome } from '@moonshot-ai/core/loop/contract/outcome';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentLoopService, type AfterStepContext } from '#/agent/loop/loop';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { EventBusService } from '#/app/event/eventBusService';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
@@ -38,7 +39,7 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { registerLogServices } from '../../_base/log/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
-import { stubLoopWithHooks, type StubLoop } from '../loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
 import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
@@ -48,7 +49,6 @@ import { createFakeProcessRunner } from '../../tools/fixtures/fake-exec';
 import { stubAgentContext } from '../agentContext/stubs';
 
 const { REMINDER_TEXT_1, REMINDER_TEXT_3, makeReminderText2 } = toolDedupeTesting;
-const ZERO_USAGE = emptyUsage();
 
 let disposables: DisposableStore;
 let telemetryEvents: TelemetryRecord[];
@@ -65,7 +65,7 @@ interface Harness {
   readonly loop: StubLoop;
   readonly executor: IAgentToolExecutorService;
   readonly registry: IAgentToolRegistryService;
-  readonly steps: AfterStepContext[];
+  readonly steps: StepOutcome[];
   readonly bus: EventBusService;
   readonly agent: AgentContext;
 }
@@ -75,7 +75,7 @@ function createHarness(
   options: { readonly env?: Record<string, string> } = {},
 ): Harness {
   const loop = stubLoopWithHooks();
-  const steps: AfterStepContext[] = [];
+  const steps: StepOutcome[] = [];
   const agent = stubAgentContext('main', 0);
   const bus = disposables.add(new EventBusService());
   bus.activateAgent(agent);
@@ -163,13 +163,17 @@ class EchoTool implements ExecutableTool<Record<string, unknown>> {
   }
 }
 
-function beforeStep(
+async function beforeStep(
   h: Harness,
   turnId: number,
   step: number,
   signal = new AbortController().signal,
 ): Promise<void> {
-  return h.loop.hooks.onWillBeginStep.run({ turnId, step, firstStepOfTurn: step === 1, signal });
+  await runStepStarting(
+    stubLoopHookRegistry(h.loop).hook,
+    { turnId, step, messages: h.loop.rawHistory(), profile: {} },
+    signal,
+  );
 }
 
 async function afterStep(
@@ -178,18 +182,17 @@ async function afterStep(
   step: number,
   signal = new AbortController().signal,
 ): Promise<void> {
-  const context: AfterStepContext = {
-    turnId,
-    step,
-    firstStepOfTurn: step === 1,
+  const ending = await runStepEnding(
+    stubLoopHookRegistry(h.loop).hook,
+    { turnId, step, draft: { type: 'continue' }, messages: h.loop.rawHistory() },
     signal,
-    usage: ZERO_USAGE,
-    finishReason: 'completed',
-    tools: [],
-    stopTurn: false,
-  };
-  h.steps.push(context);
-  await h.loop.hooks.onDidFinishStep.run(context);
+  );
+  h.steps.push(ending.outcome);
+}
+
+function stopTurnOutcome(outcome: StepOutcome | undefined): { readonly stopTurn: boolean; readonly stopReason?: string } {
+  if (outcome?.type !== 'done' || outcome.cause?.by !== 'toolDedupe') return { stopTurn: false };
+  return { stopTurn: true, ...(outcome.cause.message === undefined ? {} : { stopReason: outcome.cause.message }) };
 }
 
 async function executeAll(
@@ -408,8 +411,8 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('dead-end stop reminder (streak >= 8)', () => {
-    function stopTurnOf(h: Harness): boolean | undefined {
-      return h.steps.at(-1)?.stopTurn;
+    function stopTurnOf(h: Harness): boolean {
+      return stopTurnOutcome(h.steps.at(-1)).stopTurn;
     }
 
     async function runStreak(h: Harness, count: number): Promise<ToolResult> {
@@ -501,7 +504,7 @@ describe('AgentToolDedupeService', () => {
         last = result!.result;
       }
       expect(last!.output as string).not.toContain('<system-reminder>');
-      expect(h.steps.at(-1)?.stopTurn).toBeFalsy();
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBeFalsy();
       expect(h.loop.queue.hasPendingRequests()).toBe(false);
     });
   });
@@ -522,8 +525,8 @@ describe('AgentToolDedupeService', () => {
       const h = createHarness();
       h.registry.register(new EchoTool('Read'));
       await runStreak(h, 13);
-      expect(h.steps.at(-1)?.stopTurn).toBe(true);
-      expect(h.steps.at(-1)?.stopReason).toBe(REPEAT_BREAKER_STOP_REASON);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBe(true);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopReason).toBe(REPEAT_BREAKER_STOP_REASON);
     });
 
     it('uses a reminder instead of a handoff at 12', async () => {
@@ -867,7 +870,7 @@ describe('AgentToolDedupeService', () => {
       }
       expect(tool.calls).toHaveLength(0);
       expect(last!.isError).toBe(true);
-      expect(h.steps.at(-1)?.stopTurn).toBe(true);
+      expect(stopTurnOutcome(h.steps.at(-1)).stopTurn).toBe(true);
       expect(last!.output as string).toContain(REMINDER_TEXT_3.trim());
       const actions = telemetryEvents
         .filter((e) => e.event === 'tool_call_repeat')

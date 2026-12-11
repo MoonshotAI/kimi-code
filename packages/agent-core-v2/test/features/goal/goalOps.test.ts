@@ -50,7 +50,10 @@ function hookSlot(): { register: () => { dispose: () => void } } {
 function createLoopStub(): IAgentLoopService {
   return {
     _serviceBrand: undefined,
-    hooks: { onWillBeginStep: hookSlot(), onDidFinishStep: hookSlot() },
+    addLoopHook: () => noopDisposable(),
+    addLoopImplementer: () => noopDisposable(),
+    stepTools: () => [],
+    hooks: { onBeforeSubmitPrompt: hookSlot() },
   } as unknown as IAgentLoopService;
 }
 

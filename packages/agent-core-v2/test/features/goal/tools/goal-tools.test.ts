@@ -26,7 +26,8 @@ import {
   permissionModeServices,
   type TestAgentContext,
 } from '../../../harness';
-import { stubLoopWithHooks } from '../../../agent/loop/stubs';
+import { stubLoopHookRegistry, stubLoopWithHooks } from '../../../agent/loop/stubs';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { stubAgentSwarm } from '../stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
 import { executeLegacyTool, type LegacyExecutionResult } from '../../../agent/toolExecutor/execute';
@@ -417,12 +418,11 @@ describe('goal tools', () => {
   async function countGoalTurn(turnId: number): Promise<void> {
     const abortController = new AbortController();
     publishCoreTurnStarted(eventBus, turnId);
-    await loopService.hooks.onWillBeginStep.run({
-      turnId,
-      step: 1,
-      firstStepOfTurn: true,
-      signal: abortController.signal,
-    });
+    await runStepStarting(
+      stubLoopHookRegistry(loopService).hook,
+      { turnId, step: 1, messages: loopService.rawHistory(), profile: {} },
+      abortController.signal,
+    );
   }
 
   async function executeGoalCalls(

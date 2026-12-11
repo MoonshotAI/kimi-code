@@ -66,7 +66,7 @@ import {
   restoreTestEventDispatcher,
   testWireScope,
 } from '../../wire/stubs';
-import { stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
+import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -74,7 +74,7 @@ import { IProviderCatalogService } from '#/features/providerCatalog/catalog/prov
 const signal = new AbortController().signal;
 
 async function runInjectionBoundary(loop: IAgentLoopService): Promise<void> {
-  await loop.hooks.onWillBeginStep.run({ turnId: 0, step: 1, firstStepOfTurn: true, signal });
+  await runWillBeginStepHooks(loop as StubLoop, true);
 }
 
 function messageText(message: ContextMessage | undefined): string {

@@ -85,6 +85,7 @@ export class ExitPlanModeReview {
         result: {
           isError: true,
           output: 'Plan rejected by user. Plan mode deactivated.',
+          stopTurn: true,
         },
       };
     }
@@ -108,6 +109,7 @@ export class ExitPlanModeReview {
       result: {
         isError: true,
         output: 'Plan rejected by user. Plan mode remains active.',
+        stopTurn: true,
       },
     };
   }

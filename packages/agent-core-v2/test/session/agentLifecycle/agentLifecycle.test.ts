@@ -464,11 +464,12 @@ describe('AgentLifecycleService', () => {
         loopHistory.push(...entries.map((entry) => contextFromHistoryEntry(entry)));
       },
       flushReminders: () => {},
+      addLoopHook: () => ({ dispose: () => {} }),
+      addLoopImplementer: () => ({ dispose: () => {} }),
+      stepTools: () => [],
       hooks: {
-        onWillBeginStep: { register: () => ({ dispose: () => {} }) },
-        onDidFinishStep: { register: () => ({ dispose: () => {} }) },
+        onBeforeSubmitPrompt: { register: () => ({ dispose: () => {} }) },
       },
-      registerLoopErrorHandler: () => ({ dispose: () => {} }),
       snapshot: () => ({
         state: loopActiveTurnId === undefined ? 'idle' : 'running',
         activeTurnId: loopActiveTurnId,

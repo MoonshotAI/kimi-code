@@ -96,17 +96,25 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject };
 }
 
+function isStepBoundaryPoint(point: HookPoint): boolean {
+  return point === 'step.starting' || point === 'step.stopping' || point === 'step.continuing';
+}
+
 function toolOutcomeOf(slot: LiveTool): ToolCallOutcome {
   const result = slot.result!;
   const outcome = result.outcome;
   const message = toolOutcomeMessage(slot.toolCall, result);
+  const stop = {
+    ...(result.stopTurn === true ? { stopTurn: true as const } : {}),
+    ...(result.stopTurnReason === undefined ? {} : { stopTurnReason: result.stopTurnReason }),
+  };
   switch (outcome.type) {
     case 'success':
-      return { type: 'succeeded', message };
+      return { type: 'succeeded', message, ...stop };
     case 'aborted':
-      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason };
+      return { type: 'aborted', message, reason: outcome.error.data ?? outcome.error.reason, ...stop };
     default:
-      return { type: 'failed', message, error: outcome.error };
+      return { type: 'failed', message, error: outcome.error, ...stop };
   }
 }
 
@@ -338,10 +346,6 @@ class LoopMailbox {
     const messages = this.reminders;
     this.reminders = [];
     return messages;
-  }
-
-  clearReminders(): void {
-    this.reminders = [];
   }
 }
 
@@ -996,7 +1000,6 @@ class LoopActor implements Loop {
       if (!this.editable() && reason !== 'compaction' && reason !== 'clear' && reason !== 'context.clear') {
         return this.record({ type: 'context.rejected', messages, reason });
       }
-      if (reason === 'compaction') this.mailbox.clearReminders();
       return this.record({ type: 'context.settled', messages, reason });
     });
   }
@@ -1223,11 +1226,12 @@ class LoopActor implements Loop {
     const messages: UserMessage[] = [];
     for (const { failure, message } of reports) {
       this.record(hookFailedEvent(point, turn.machine.id, step, failure));
+      if (failure.blocking && isStepBoundaryPoint(point)) continue;
       this.record({ type: 'prompt.notified', message });
       messages.push(message);
       failure.suspend?.();
     }
-    if (notify) {
+    if (notify && messages.length > 0) {
       this.mailbox.queue(messages);
       this.held = false;
     }

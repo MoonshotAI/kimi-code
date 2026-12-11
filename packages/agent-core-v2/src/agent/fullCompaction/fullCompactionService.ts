@@ -1,4 +1,4 @@
-import type { IDisposable } from '#/_base/di/lifecycle';
+import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
@@ -11,8 +11,9 @@ import { ISessionTokenCountingService } from '#/features/tokenCounting/session/s
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import { llmErrorName, llmErrorRequestId, type LlmOutcome } from '@moonshot-ai/core/llm/response';
 import { retryBackoffDelay, sleepForRetry } from '#/_base/utils/retry';
-import { IAgentLoopService, type LoopErrorContext, type LoopSuspensionBarrier } from '#/agent/loop/loop';
+import { IAgentLoopService, type LoopSuspensionBarrier } from '#/agent/loop/loop';
 import { newMessageId } from '#/agent/contextMemory/messageId';
+import type { StepStoppingEvent, StepStoppingVerdict } from '@moonshot-ai/core/loop/index';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { isAbortError } from '#/_base/utils/abort';
 import type { ProfileModelContext } from '#/agent/profile/profile';
@@ -74,7 +75,6 @@ import {
   type CompactionResult,
 } from './types';
 import { Emitter, type Event } from '#/_base/event';
-import { OrderedHookSlot } from '#/hooks';
 
 export const MAX_COMPACTION_RETRY_ATTEMPTS = 5;
 const DEFAULT_COMPACTION_MAX_COMPLETION_TOKENS = 128 * 1024;
@@ -143,9 +143,7 @@ export const fullCompactionActiveTurnIdKey = defineState<number | undefined>(
 
 export class AgentFullCompactionService extends Service implements IAgentFullCompactionService {
   declare readonly _serviceBrand: undefined;
-  readonly hooks: IAgentFullCompactionService['hooks'] = {
-    onWillCompact: new OrderedHookSlot<FullCompactionTask>(),
-  };
+  private readonly willCompactListeners = new Set<(task: FullCompactionTask) => void | Promise<void>>();
   private readonly _onDidFinishCompaction = this._register(new Emitter<FullCompactionTask>());
   readonly onDidFinishCompaction: Event<FullCompactionTask> = this._onDidFinishCompaction.event;
   private readonly _onDidChangePendingManual = this._register(new Emitter<PendingManualCompaction | null>());
@@ -196,25 +194,27 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         },
       }),
     );
-    this._register(
-      this.loopService.hooks.onWillBeginStep.register('full-compaction', async (ctx, next) => {
-        await this.beforeStep(ctx.signal, ctx.turnId);
-        await next();
-      }),
-    );
-    this._register(
-      this.loopService.hooks.onDidFinishStep.register('full-compaction', async (ctx, next) => {
-        if (!ctx.signal.aborted) await this.afterStep();
-        await next();
-      }),
-    );
-    this._register(
-      this.loopService.registerLoopErrorHandler({
-        id: 'full-compaction',
-        match: (context) => this.shouldRecoverFromContextOverflow(context.error),
-        handle: (context) => this.recoverFromContextOverflow(context),
-      }),
-    );
+    this._register(this.loopService.addLoopHook({
+      id: 'full-compaction',
+      point: 'step.starting',
+      onFailure: 'block',
+      hook: (event, signal) => this.beforeStep(signal, event.turnId),
+    }));
+    this._register(this.loopService.addLoopHook({
+      id: 'full-compaction:after-step',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (event, signal) => {
+        if (event.draft.type === 'aborted' || signal.aborted) return;
+        return this.afterStep();
+      },
+    }));
+    this._register(this.loopService.addLoopImplementer({
+      id: 'full-compaction:recovery',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event, signal) => this.recoverStep(event, signal),
+    }));
     const barrier: LoopSuspensionBarrier = {
       hasPendingWork: () => this.busy,
       hasUserContinuation: () => this._pendingManual !== null,
@@ -223,6 +223,23 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       settled: () => this.settled(),
     };
     this._register(this.loopService.registerSuspensionBarrier(barrier));
+  }
+
+  onWillCompact(listener: (task: FullCompactionTask) => void | Promise<void>): IDisposable {
+    this.willCompactListeners.add(listener);
+    return toDisposable(() => {
+      this.willCompactListeners.delete(listener);
+    });
+  }
+
+  private async recoverStep(
+    event: StepStoppingEvent,
+    signal: AbortSignal,
+  ): Promise<StepStoppingVerdict | undefined> {
+    if (event.draft.type !== 'failed') return undefined;
+    if (signal.aborted || isAbortError(event.draft.error)) return undefined;
+    if (!this.shouldRecoverFromContextOverflow(event.draft.error)) return undefined;
+    return this.recoverFromContextOverflow(event.draft.error, event.turnId, signal);
   }
 
   private get compactionCountInTurn(): number {
@@ -721,14 +738,17 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
   }
 
   private async recoverFromContextOverflow(
-    context: LoopErrorContext,
-  ): Promise<boolean> {
-    this.recordOverflowRecovery(context.error);
+    error: unknown,
+    turnId: number,
+    signal: AbortSignal,
+  ): Promise<StepStoppingVerdict | undefined> {
+    this.recordOverflowRecovery(error);
     const didStartCompaction = this.beginAutoCompaction();
-    if (!didStartCompaction && !this._compacting) return false;
+    if (!didStartCompaction && !this._compacting) return undefined;
 
-    await this.block(context.signal, context.turnId);
-    return this.retryFailedDriver(context);
+    await this.block(signal, turnId);
+    if (signal.aborted) return undefined;
+    return { type: 'continue', cause: { by: 'full-compaction', reason: 'retry' } };
   }
 
   private recordOverflowRecovery(error: unknown): void {
@@ -741,12 +761,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       `Compaction failed to bring the context under the model window after ${String(maxAttempts)} attempts.`,
       { cause: error instanceof Error ? error : undefined },
     );
-  }
-
-  private retryFailedDriver(context: LoopErrorContext): boolean {
-    if (context.signal.aborted) return false;
-    context.retry();
-    return true;
   }
 
   private async beforeStep(signal: AbortSignal, turnId?: number): Promise<void> {
@@ -903,7 +917,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       const signal = active.abortController.signal;
       signal.throwIfAborted();
 
-      await this.hooks.onWillCompact.run(active);
+      await Promise.all([...this.willCompactListeners].map(async (listener) => listener(active)));
 
       const resolvedModel = this.loopService.resolveModelContext();
       thinkingEffort = resolvedModel.thinkingLevel;

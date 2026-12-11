@@ -164,19 +164,30 @@ export class AgentToolDedupeService extends Service implements IAgentToolDedupeS
     this.states.contributeState(toolDedupeTurnCallRecordsKey);
     this.states.contributeState(toolDedupeTurnRepeatCountKey);
     this._register(onCoreTurnLifecycle(eventBus, { onEnded: () => this.clearTurnRecords() }));
-    loop.hooks.onWillBeginStep.register('toolDedupe', async (ctx, next) => {
-      this.beginStep(ctx.turnId, ctx.step);
-      await next();
-    });
-    loop.hooks.onDidFinishStep.register('toolDedupe', async (ctx, next) => {
-      if (this.repeatBreakerStop) {
-        ctx.stopTurn = true;
-        ctx.stopReason = REPEAT_BREAKER_STOP_REASON;
-      }
-      this.repeatBreakerStop = false;
-      this.endStep();
-      await next();
-    });
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.starting',
+      blocking: false,
+      hook: (event) => {
+        this.beginStep(event.turnId, event.step);
+      },
+    }));
+    this._register(loop.addLoopHook({
+      id: 'toolDedupe',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type === 'aborted' || event.draft.type === 'failed') return undefined;
+        const stop = this.repeatBreakerStop;
+        this.repeatBreakerStop = false;
+        this.endStep();
+        if (!stop) return undefined;
+        return {
+          type: 'done',
+          cause: { by: 'toolDedupe', reason: REPEAT_BREAKER_STOP_REASON, message: REPEAT_BREAKER_STOP_REASON },
+        };
+      },
+    }));
     toolExecutor.registerHook({
       observe: (event) => {
         if (event.type !== 'created') return;

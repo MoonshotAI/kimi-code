@@ -74,6 +74,7 @@ export type HookImplementerRegistration<H extends { [P in keyof H]: HookFunction
 export interface HookRegistrar<H extends { [P in keyof H]: HookFunction }, R> {
   <P extends keyof H>(registration: BlockingHookRegistration<H, P>): R;
   <P extends keyof H>(registration: NonBlockingHookRegistration<H, P>): R;
+  (registration: HookRegistration<H>): R;
 }
 
 export interface HookImplementerRegistrar<H extends { [P in keyof H]: HookFunction }, R> {

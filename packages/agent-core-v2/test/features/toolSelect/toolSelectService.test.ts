@@ -3,7 +3,11 @@ import { produce } from 'immer';
 
 import { DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { createServices, type ServiceRegistration, type TestInstantiationService } from '#/_base/di/test';
-import { OrderedHookSlot } from '#/hooks';
+import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
+import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
+import type { HookImplementerRegistration, HookRegistration } from '@moonshot-ai/core/hook/registry';
+import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import { PromptSubmitHookSlot } from '#/agent/loop/promptSubmitHooks';
 import { IEventBus } from '#/app/event/eventBus';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import type { LlmRequest, ModelCapability } from '@moonshot-ai/core/llm/request';
@@ -18,11 +22,9 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderHarness } from '../../features/reminder/stubs';
 import {
   IAgentLoopService,
-  type AfterStepContext,
-  type BeforeStepContext,
   type LoopRequestContent,
   type LoopSnapshot,
-  type PromptSubmitContext,
+  type LoopStepTool,
   type Turn,
 } from '#/agent/loop/loop';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
@@ -311,10 +313,9 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   async initializeHistory(_entries: readonly Message[]): Promise<void> {}
 
   readonly hooks: IAgentLoopService['hooks'] = {
-    onWillBeginStep: new OrderedHookSlot<BeforeStepContext>(),
-    onDidFinishStep: new OrderedHookSlot<AfterStepContext>(),
-    onBeforeSubmitPrompt: new OrderedHookSlot<PromptSubmitContext>(),
+    onBeforeSubmitPrompt: new PromptSubmitHookSlot(),
   };
+  readonly loopHooks = createLoopHookRegistry();
 
   submit(): never {
     throw new Error('unused in this suite');
@@ -332,8 +333,22 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
 
   suppressTaskNotifications(): void {}
 
-  registerToolBatchStarting(): IDisposable {
-    return toDisposable(() => {});
+  addLoopHook(registration: HookRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopHook(registration);
+    return toDisposable(() => {
+      this.loopHooks.remove(id);
+    });
+  }
+
+  addLoopImplementer(registration: HookImplementerRegistration<LoopHooks>): IDisposable {
+    const id = this.loopHooks.addLoopImplementer(registration);
+    return toDisposable(() => {
+      this.loopHooks.remove(id);
+    });
+  }
+
+  stepTools(): readonly LoopStepTool[] {
+    return [];
   }
 
   abortTool(): void {}
@@ -398,10 +413,6 @@ class FakeLoopService extends StubEffectiveProfileReader implements IAgentLoopSe
   async close(): Promise<void> {}
 
   async quiesceAndClose(): Promise<void> {}
-
-  registerLoopErrorHandler(): IDisposable {
-    throw new Error('unused in this suite');
-  }
 }
 
 class FakeContextMemory extends FakeLoopService {
@@ -664,12 +675,11 @@ function isNewAnnouncement(message: ContextMessage): boolean {
 
 async function announce(h: Harness, step = 1): Promise<string | undefined> {
   const before = h.contextMemory.appended.length;
-  await h.loop.hooks.onWillBeginStep.run({
-    turnId: 1,
-    step,
-    firstStepOfTurn: step === 1,
-    signal: new AbortController().signal,
-  });
+  await runStepStarting(
+    h.loop.loopHooks.hook,
+    { turnId: 1, step, messages: h.loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   const announcement = h.contextMemory.appended.slice(before).find(isNewAnnouncement);
   h.contextMemory.landAppended();
   await resolveWith(h, {

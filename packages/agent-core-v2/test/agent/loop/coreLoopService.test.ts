@@ -337,17 +337,18 @@ describe('core LoopService integration', () => {
     expect(model().requests()).toHaveLength(3);
   });
 
-  it('retries a failed step through the registered loop error handler', async () => {
+  it('retries a failed step through a step.stopping recovery verdict', async () => {
     const loop = ctx.get(IAgentLoopService);
     const seen: unknown[] = [];
-    loop.registerLoopErrorHandler({
+    loop.addLoopHook({
       id: 'test-recovery',
-      match: () => true,
-      handle: async (hookCtx) => {
-        seen.push(hookCtx.error);
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type !== 'failed') return undefined;
+        seen.push(hookCtx.draft.error);
         model().script(say('Recovered.'));
-        hookCtx.retry();
-        return true;
+        return { type: 'continue', cause: { by: 'test-recovery', reason: 'retry' } };
       },
     });
 
@@ -383,22 +384,28 @@ describe('core LoopService integration', () => {
     };
     ctx.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
-    loop.hooks.onDidFinishStep.register('ordinary-notify', async (hookCtx, next) => {
-      if (hookCtx.turnId === 0 && hookCtx.step === 1) {
+    loop.addLoopHook({
+      id: 'ordinary-notify',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.turnId !== 0 || hookCtx.step !== 1) return;
         loop.notify({
           message: { role: 'user', content: [{ type: 'text', text: 'ordinary continuation' }] },
         });
-      }
-      await next();
+      },
     });
-    loop.hooks.onDidFinishStep.register('bypass-notify', async (hookCtx, next) => {
-      if (hookCtx.turnId === 1 && hookCtx.step === 1) {
+    loop.addLoopHook({
+      id: 'bypass-notify',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.turnId !== 1 || hookCtx.step !== 1) return;
         loop.notify({
           message: { role: 'user', content: [{ type: 'text', text: 'bypass continuation' }] },
           bypassMaxSteps: true,
         });
-      }
-      await next();
+      },
     });
     model().script(reply(say('first answer'), lookupCall('call_first')));
     model().script(say('ordinary answer'));
@@ -498,11 +505,13 @@ describe('core LoopService integration', () => {
     for (const subscription of subscriptions) subscription.dispose();
   });
 
-  it('honors afterStep stopTurn without starting another LLM step', async () => {
+  it('honors step.stopping done verdict without starting another LLM step', async () => {
     const loop = ctx.get(IAgentLoopService);
-    loop.hooks.onDidFinishStep.register('test-stop', async (hookCtx, next) => {
-      hookCtx.stopTurn = true;
-      await next();
+    loop.addLoopHook({
+      id: 'test-stop',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => ({ type: 'done', cause: { by: 'test-stop', reason: 'stop_turn' } }),
     });
     model().script(say('First answer.'));
 
@@ -607,14 +616,16 @@ describe('core LoopService integration', () => {
     const loop = ctx.get(IAgentLoopService);
     let release!: () => void;
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-first-step', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0 && hookCtx.step === 1) {
+      loop.addLoopHook({
+        id: 'hold-first-step',
+        point: 'step.starting',
+        hook: async (hookCtx) => {
+          if (hookCtx.turnId !== 0 || hookCtx.step !== 1) return;
           resolve();
           await new Promise<void>((done) => {
             release = done;
           });
-        }
-        await next();
+        },
       });
     });
     const first = loop.submit({
@@ -644,14 +655,16 @@ describe('core LoopService integration', () => {
   it('cancels the active turn and explicitly continues queued work', async () => {
     const loop = ctx.get(IAgentLoopService);
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-active',
+        point: 'step.starting',
+        hook: async (hookCtx, signal) => {
+          if (hookCtx.turnId !== 0) return;
           resolve();
           await new Promise<void>((done) => {
-            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+            signal.addEventListener('abort', () => done(), { once: true });
           });
-        }
-        await next();
+        },
       });
     });
     const first = submitPromptTurn(loop, {
@@ -752,12 +765,14 @@ describe('core LoopService integration', () => {
       const loop = subject.get(IAgentLoopService);
       const started = createControlledPromise<void>();
       const release = createControlledPromise<void>();
-      loop.hooks.onWillBeginStep.register('hold-close', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-close',
+        point: 'step.starting',
+        hook: async (hookCtx) => {
+          if (hookCtx.turnId !== 0) return;
           started.resolve();
           await release;
-        }
-        await next();
+        },
       });
       const first = loop.submit({
         role: 'user',
@@ -1070,24 +1085,31 @@ describe('core LoopService integration', () => {
 const testkitTest = base.extend<TestkitAgentFixtures>(testkitAgentFixtures());
 
 testkitTest(
-  'skips onDidFinishStep hooks for aborted steps and keeps them for normal steps',
+  'passes aborted drafts to step.stopping without treating them as normal step completions',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     const finished: number[] = [];
-    loop.hooks.onDidFinishStep.register('observe-finish', async (hookCtx, next) => {
-      finished.push(hookCtx.step);
-      await next();
+    loop.addLoopHook({
+      id: 'observe-finish',
+      point: 'step.stopping',
+      blocking: false,
+      hook: (hookCtx) => {
+        if (hookCtx.draft.type === 'aborted' || hookCtx.draft.type === 'failed') return;
+        finished.push(hookCtx.step);
+      },
     });
     const started = new Promise<void>((resolve) => {
-      loop.hooks.onWillBeginStep.register('hold-active', async (hookCtx, next) => {
-        if (hookCtx.turnId === 0) {
+      loop.addLoopHook({
+        id: 'hold-active',
+        point: 'step.starting',
+        hook: async (hookCtx, signal) => {
+          if (hookCtx.turnId !== 0) return;
           resolve();
           await new Promise<void>((done) => {
-            hookCtx.signal.addEventListener('abort', () => done(), { once: true });
+            signal.addEventListener('abort', () => done(), { once: true });
           });
-        }
-        await next();
+        },
       });
     });
     const first = submitPromptTurn(loop, {
@@ -1423,7 +1445,7 @@ pairedTestkitTest(
 );
 
 testkitTest(
-  'converges onWillBeginStep failures and aborts into core turn.ended without changing step.ended or wire finishReason',
+  'converges step.starting failures and aborts into core turn.ended without changing step.ended or wire finishReason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1431,9 +1453,14 @@ testkitTest(
     const hookError = new Error('before step exploded');
     const abortReason = abortError('before step aborted');
     let mode: 'fail' | 'abort' | 'pass' = 'fail';
-    const hook = loop.hooks.onWillBeginStep.register('test-before-step-terminal', async () => {
-      if (mode === 'pass') return;
-      throw mode === 'fail' ? hookError : abortReason;
+    const hook = loop.addLoopHook({
+      id: 'test-before-step-terminal',
+      point: 'step.starting',
+      onFailure: 'block',
+      hook: () => {
+        if (mode === 'pass') return;
+        throw mode === 'fail' ? hookError : abortReason;
+      },
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
@@ -1481,7 +1508,7 @@ testkitTest(
 );
 
 testkitTest(
-  'converges onDidFinishStep failures and aborts into core turn.ended while preserving filtered and end_turn step.finishReason',
+  'converges step.stopping failures and aborts into core turn.ended while preserving filtered and end_turn step.finishReason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1489,8 +1516,13 @@ testkitTest(
     const hookError = new Error('after step exploded');
     const abortReason = abortError('after step aborted');
     let mode: 'fail' | 'abort' = 'fail';
-    const hook = loop.hooks.onDidFinishStep.register('test-after-step-terminal', async () => {
-      throw mode === 'fail' ? hookError : abortReason;
+    const hook = loop.addLoopHook({
+      id: 'test-after-step-terminal',
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: () => {
+        throw mode === 'fail' ? hookError : abortReason;
+      },
     });
     const coreSteps: Array<Extract<LoopEmitted, { type: 'step.ended' }>> = [];
     const coreEnds: Array<Extract<LoopEmitted, { type: 'turn.ended' }>> = [];
@@ -1512,7 +1544,7 @@ testkitTest(
 
       expect(coreSteps).toHaveLength(2);
       for (const step of coreSteps) {
-        expect(step.outcome).toMatchObject({ type: 'done', cause: { by: 'afterStep', reason: 'step_hook_failed' } });
+        expect(step.outcome).toMatchObject({ type: 'done', cause: { by: 'test-after-step-terminal', reason: 'step_hook_failed' } });
       }
       expect(coreEnds).toHaveLength(2);
       expect(coreEnds[0]!.outcome).toEqual({ type: 'failed', error: hookError });
@@ -1534,7 +1566,7 @@ testkitTest(
 );
 
 testkitTest(
-  'converges loop error handler failures and aborts into core turn.ended with the handler reason',
+  'converges step recovery failures and aborts into core turn.ended with the handler reason',
   async ({ agent, model }) => {
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
@@ -1543,10 +1575,12 @@ testkitTest(
     const handlerError = new Error('recovery exploded');
     const abortReason = abortError('recovery aborted');
     let mode: 'fail' | 'abort' = 'fail';
-    const registration = loop.registerLoopErrorHandler({
+    const registration = loop.addLoopHook({
       id: 'test-handler-terminal',
-      match: () => true,
-      handle: async () => {
+      point: 'step.stopping',
+      onFailure: 'block',
+      hook: (event) => {
+        if (event.draft.type !== 'failed') return undefined;
         throw mode === 'fail' ? handlerError : abortReason;
       },
     });
@@ -1741,12 +1775,14 @@ testkitTest(
     await agent.restorePersisted();
     const loop = agent.get(IAgentLoopService);
     let injected = false;
-    loop.hooks.onWillBeginStep.register('inject-setup-reminder', async (_hookCtx, next) => {
-      if (!injected) {
+    loop.addLoopHook({
+      id: 'inject-setup-reminder',
+      point: 'step.starting',
+      hook: () => {
+        if (injected) return;
         injected = true;
         loop.remind({ role: 'user', content: [{ type: 'text', text: '<setup-reminder>' }] });
-      }
-      await next();
+      },
     });
 
     model.script(say('answer after reminder'));
@@ -2649,7 +2685,11 @@ testkitTest(
       try {
         await hung.restorePersisted();
         const hungLoop = hung.get(IAgentLoopService);
-        hungLoop.hooks.onWillBeginStep.register('hang-forever', () => new Promise(() => {}));
+        hungLoop.addLoopHook({
+          id: 'hang-forever',
+          point: 'step.starting',
+          hook: () => new Promise(() => {}),
+        });
         hungLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'hung' }],

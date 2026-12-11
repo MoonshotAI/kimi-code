@@ -1058,24 +1058,21 @@ export class Conversation {
   }
 
   private observeAutomaticCompaction(): void {
-    this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
-      if (task.trigger === 'auto') {
-        const baseline = this.lastMainRequest(this.loop().getModel());
-        if (baseline !== undefined) {
-          const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-          const capture = capturedTools(this.loop().history(), baseline.lane);
-          const first = this.model.requests().length;
-          void task.promise.then(() => {
-            const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
-            if (entry && capture) this.compactedTools.set(entry.request, capture);
-            if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
-              this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
-              this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
-            }
-          }, () => undefined);
+    this.agent.get(IAgentFullCompactionService).onWillCompact((task) => {
+      if (task.trigger !== 'auto') return;
+      const baseline = this.lastMainRequest(this.loop().getModel());
+      if (baseline === undefined) return;
+      const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+      const capture = capturedTools(this.loop().history(), baseline.lane);
+      const first = this.model.requests().length;
+      void task.promise.then(() => {
+        const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
+        if (entry && capture) this.compactedTools.set(entry.request, capture);
+        if (kept !== undefined && entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+          this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+          this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
         }
-      }
-      await next();
+      }, () => undefined);
     });
   }
 

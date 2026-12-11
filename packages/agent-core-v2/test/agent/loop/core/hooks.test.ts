@@ -170,7 +170,7 @@ describe('step.starting', () => {
     await loop.close();
   });
 
-  it('compacts turn-intake reminders, clears step-starting mailbox reminders for reason=compaction, and appends re-armed reminders after setContext', async () => {
+  it('compacts turn-intake reminders, keeps step-starting mailbox reminders across reason=compaction, and appends re-armed reminders after setContext', async () => {
     const model = scriptedModel(say('done'));
     const seenStepMessages: string[][] = [];
     const inboxAfterCompaction: string[][] = [];
@@ -183,7 +183,7 @@ describe('step.starting', () => {
           id: 'compaction',
           hook: (event) => {
             seenStepMessages.push(event.messages.map((message) => extractText(message)));
-            loop.remind(prompt('dropped-by-compaction'));
+            loop.remind(prompt('queued-before-compaction'));
             expect(loop.setContext([prompt('compacted summary')], 'compaction')?.type).toBe('context.settled');
             inboxAfterCompaction.push(loop.state.inbox.remind.map((message) => extractText(message)));
             loop.remind(prompt('re-armed reminder'));
@@ -200,9 +200,10 @@ describe('step.starting', () => {
     await ended;
     expect(events.find((event) => event.type === 'turn.ended')).toMatchObject({ outcome: { type: 'done' } });
     expect(seenStepMessages).toEqual([['user prompt', 'pre-turn reminder']]);
-    expect(inboxAfterCompaction).toEqual([[]]);
+    expect(inboxAfterCompaction).toEqual([['queued-before-compaction']]);
     expect(model.request(0).view.messages.map((message) => message.text)).toEqual([
       'compacted summary',
+      'queued-before-compaction',
       're-armed reminder',
     ]);
     await loop.close();
@@ -236,7 +237,7 @@ describe('step.starting', () => {
     await loop.close();
   });
 
-  it('rejects setContext with non-privileged reasons during requesting while reason=compaction still settles and clears reminders', async () => {
+  it('rejects setContext with non-privileged reasons during requesting while reason=compaction still settles and keeps reminders', async () => {
     const model = scriptedModel(held('late', say('late answer')));
     const loop = createLoop({ requester: testkitRequester(model), executor: successfulExecutor(['lookup']) });
     const running = loop.runTurn(prompt('stale context'));
@@ -245,12 +246,13 @@ describe('step.starting', () => {
     expect(loop.setContext([prompt('rejected fork')], 'fork')?.type).toBe('context.rejected');
     expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
     expect(loop.setContext([prompt('mid-request compaction')], 'compaction')?.type).toBe('context.settled');
-    expect(loop.state.inbox.remind).toEqual([]);
+    expect(loop.state.inbox.remind.map((message) => extractText(message))).toEqual(['queued during request']);
     model.hold('late').release();
     expect((await running).type).toBe('done');
     expect(loop.state.messages.map((message) => extractText(message))).toEqual([
       'mid-request compaction',
       'late answer',
+      'queued during request',
     ]);
     await loop.close();
   });
@@ -556,9 +558,9 @@ describe('hook failure policies', () => {
     await loop.close();
   });
 
-  it('converts throwing step hooks with the block policy into blocked turns', async () => {
-    let thrown = false;
-    const scripted = requester(say('after'));
+  it('converges throwing step hooks with the block policy into failed turns without queuing notify follow-ups', async () => {
+    const startingError = new Error('nope');
+    const scripted = requester();
     const events: LoopEmitted[] = [];
     const loop = createLoop({
       requester: scripted,
@@ -569,31 +571,32 @@ describe('hook failure policies', () => {
           id: 'strict',
           onFailure: 'block',
           hook: () => {
-            if (thrown) return;
-            thrown = true;
-            throw new Error('nope');
+            throw startingError;
           },
         },
       ],
     });
     loop.subscribe((event) => events.push(event));
-    const followup = once(loop, (event) => event.type === 'turn.ended' && event.turnId === 1);
     const outcome = await loop.runTurn(prompt('hello'));
-    expect(outcome).toEqual({
-      type: 'blocked',
-      at: 'step.starting',
-      cause: { by: 'strict', reason: 'hook_failed', message: '[hook failed] step.starting: nope' },
+    expect(outcome).toEqual({ type: 'failed', error: startingError });
+    expect(events.find((event) => event.type === 'step.ended')).toMatchObject({
+      outcome: {
+        type: 'blocked',
+        at: 'step.starting',
+        cause: { by: 'strict', reason: 'hook_failed', message: '[hook failed] step.starting: nope' },
+      },
     });
-    await followup;
+    expect(loop.state.inbox.notify).toEqual([]);
+    expect(events.filter((event) => event.type === 'prompt.notified')).toEqual([]);
     const failed = events.filter((event) => event.type === 'hook.failed');
     expect(failed).toHaveLength(1);
     expect(failed[0]).toMatchObject({ point: 'step.starting', hookId: 'strict', paused: false });
     await loop.close();
 
-    let stopThrown = false;
+    const stopError = new Error('stop');
     const stoppingEvents: LoopEmitted[] = [];
     const stoppingLoop = createLoop({
-      requester: requester(say('before stop'), say('after notification')),
+      requester: requester(say('before stop')),
       executor: successfulExecutor(['lookup', 'alpha', 'beta', 'work'], ''),
       hooks: [
         {
@@ -601,22 +604,19 @@ describe('hook failure policies', () => {
           id: 'strict-stopping',
           onFailure: 'block',
           hook: () => {
-            if (stopThrown) return;
-            stopThrown = true;
-            throw new Error('stop');
+            throw stopError;
           },
         },
       ],
     });
     stoppingLoop.subscribe((event) => stoppingEvents.push(event));
-    const stoppingFollowup = once(stoppingLoop, (event) => event.type === 'turn.ended' && event.turnId === 1);
     const stoppingOutcome = await stoppingLoop.runTurn(prompt('hello'));
-    expect(stoppingOutcome).toEqual({
-      type: 'blocked',
-      at: 'step.stopping',
-      cause: { by: 'strict-stopping', reason: 'hook_failed', message: '[hook failed] step.stopping: stop' },
+    expect(stoppingOutcome).toEqual({ type: 'failed', error: stopError });
+    expect(stoppingEvents.find((event) => event.type === 'step.ended')).toMatchObject({
+      outcome: { type: 'done', cause: { by: 'strict-stopping', reason: 'step_hook_failed' } },
     });
-    await stoppingFollowup;
+    expect(stoppingLoop.state.inbox.notify).toEqual([]);
+    expect(stoppingEvents.filter((event) => event.type === 'prompt.notified')).toEqual([]);
     expect(stoppingEvents.filter((event) => event.type === 'hook.failed')).toHaveLength(1);
     await stoppingLoop.close();
   });
