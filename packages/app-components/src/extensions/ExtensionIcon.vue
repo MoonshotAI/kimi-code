@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Icon } from '@moonshot-ai/app-ui';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
 
 const props = withDefaults(defineProps<{
   src?: string;
-  size?: 'md' | 'lg';
-}>(), { size: 'md' });
+  icon?: IconName;
+  size?: 'sm' | 'md' | 'lg';
+}>(), {
+  src: undefined,
+  icon: 'plugin',
+  size: 'md',
+});
 
 const failed = ref(false);
 watch(() => props.src, () => {
@@ -22,7 +28,7 @@ watch(() => props.src, () => {
       alt=""
       @error="failed = true"
     >
-    <Icon v-else name="plugin" :size="size === 'lg' ? 'lg' : 'md'" />
+    <Icon v-else :name="icon" :size="size === 'lg' ? 'lg' : 'md'" />
   </span>
 </template>
 
@@ -37,6 +43,11 @@ watch(() => props.src, () => {
   border-radius: var(--radius-lg);
   background: var(--color-surface-sunken);
   color: var(--color-text-faint);
+}
+
+.plugin-icon--sm {
+  width: 32px;
+  height: 32px;
 }
 
 .plugin-icon--md {

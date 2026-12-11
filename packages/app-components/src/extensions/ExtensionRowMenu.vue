@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Menu, MenuItem, menuNavigationIndex } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 
@@ -20,43 +20,11 @@ const emit = defineEmits<{ select: [key: string] }>();
 
 const { t } = useI18n();
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
-let returnFocus: HTMLElement | undefined;
-
-function enabledItems(): HTMLElement[] {
-  return [...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
-}
-
-async function toggleMenu(event: MouseEvent): Promise<void> {
-  returnFocus = event.currentTarget as HTMLElement;
-  await toggleAnchored(event, 'right');
-  if (open.value) enabledItems()[0]?.focus();
-}
-
-function onMenuKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    returnFocus?.focus();
-    return;
-  }
-  const items = enabledItems();
-  const next = menuNavigationIndex(
-    event.key,
-    event.shiftKey,
-    items.indexOf(document.activeElement as HTMLElement),
-    items.length,
-  );
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
-}
+const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
 
 function choose(key: string): void {
   close();
-  if (returnFocus?.isConnected) returnFocus.focus();
+  restoreFocus();
   emit('select', key);
 }
 </script>

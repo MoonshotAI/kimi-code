@@ -8,6 +8,7 @@ import { usePlugins, useSkills } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import ExtensionListState from './ExtensionListState.vue';
 import ExtensionsScopeMenu from './ExtensionsScopeMenu.vue';
 import { trackExtensionsScopeSwitch, trackSkillManageAction } from './extensionsTelemetry';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
@@ -350,27 +351,20 @@ function onPluginAdded(): void {
             />
           </div>
 
-          <template v-if="showPluginListState">
-            <div v-if="state.loading && !state.loaded" class="ext-state">
-              <Spinner size="sm" />
-              <span>{{ t('common.loading') }}</span>
-            </div>
-
-            <div v-else-if="state.error && !state.loaded" class="ext-state ext-state--error" role="alert">
-              <span>{{ state.error }}</span>
-              <Button size="sm" variant="secondary" @click="onRefresh">
-                {{ t('settings.plugins.retry') }}
-              </Button>
-            </div>
-
+          <ExtensionListState
+            v-if="showPluginListState"
+            :loading="state.loading"
+            :loaded="state.loaded"
+            :error="state.error"
+            @retry="onRefresh"
+          >
             <PluginMarketplace
-              v-else-if="topTab === 'marketplace'"
+              v-if="topTab === 'marketplace'"
               layout="grid"
               :search="marketplaceSearch"
               @details="openDetails"
               @installed="onPluginInstalled"
             />
-
             <InstalledPlugins
               v-else
               layout="flat"
@@ -379,7 +373,7 @@ function onPluginAdded(): void {
               @details="openDetails"
               @browse-marketplace="selectTopTab('marketplace')"
             />
-          </template>
+          </ExtensionListState>
 
           <SkillsPanel
             v-else
@@ -615,20 +609,5 @@ function onPluginAdded(): void {
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
-}
-
-.ext-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: 64px 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.ext-state--error {
-  flex-direction: column;
-  color: var(--color-danger);
 }
 </style>

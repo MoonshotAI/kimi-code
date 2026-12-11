@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Icon } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
+import ExtensionIcon from './ExtensionIcon.vue';
 
 withDefaults(defineProps<{
   icon: IconName;
@@ -29,9 +30,7 @@ const emit = defineEmits<{ select: [] }>();
       class="ext-item__main"
       @click="clickable && emit('select')"
     >
-      <span class="ext-item__icon">
-        <Icon :name="icon" size="md" />
-      </span>
+      <ExtensionIcon :icon="icon" size="sm" />
       <span class="ext-item__text">
         <span class="ext-item__title">
           <span class="ext-item__name">{{ title }}</span>
@@ -93,19 +92,6 @@ const emit = defineEmits<{ select: [] }>();
 .ext-item__main:focus-visible {
   outline: none;
   box-shadow: inset var(--p-focus-ring);
-}
-
-.ext-item__icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-sunken);
-  color: var(--color-text-faint);
 }
 
 .ext-item__text {

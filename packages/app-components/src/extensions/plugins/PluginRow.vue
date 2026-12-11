@@ -3,8 +3,8 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
-import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = defineProps<{
@@ -42,7 +42,7 @@ const description = computed(() =>
           :data-plugin-row="row.id"
           @click="emit('details')"
         >
-          <PluginIcon :src="row.iconUrl" />
+          <ExtensionIcon :src="row.iconUrl" :size="flat ? 'sm' : 'md'" />
           <span class="plugin-row__text">
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>
@@ -245,11 +245,6 @@ const description = computed(() =>
 
 .plugin-row--flat :deep(.plugin-actions) {
   padding: 14px 0 14px var(--space-2);
-}
-
-.plugin-row--flat :deep(.plugin-icon--md) {
-  width: 32px;
-  height: 32px;
 }
 
 .plugin-row--dimmed .plugin-row__name,

@@ -190,9 +190,9 @@ describe('ExtensionsView skills tab', () => {
     await openSkillsTab();
 
     expect(host.textContent).not.toContain('添加插件');
-    expect(group('custom')?.querySelector('.skills-section__count')?.textContent).toBe('1');
-    expect(group('plugin')?.querySelector('.skills-section__count')?.textContent).toBe('1');
-    expect(group('builtin')?.querySelector('.skills-section__count')?.textContent).toBe('1');
+    expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(group('builtin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
     expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();

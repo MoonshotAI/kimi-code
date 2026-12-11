@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, EmptyState, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { EmptyState, Icon, Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
+import ExtensionGroupHeader from '../ExtensionGroupHeader.vue';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
+import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
 import SkillDetailDialog from './SkillDetailDialog.vue';
 
@@ -115,24 +117,14 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
 
 <template>
   <div class="skills-view">
-    <div v-if="loading && !loaded" class="skills-state">
-      <Spinner size="sm" />
-      <span>{{ t('common.loading') }}</span>
-    </div>
-
-    <div v-else-if="error && !loaded" class="skills-state skills-state--error" role="alert">
-      <span>{{ error }}</span>
-      <Button size="sm" variant="secondary" @click="emit('retry')">
-        {{ t('settings.plugins.retry') }}
-      </Button>
-    </div>
-
-    <template v-else>
+    <ExtensionListState
+      :loading="loading"
+      :loaded="loaded"
+      :error="error"
+      @retry="emit('retry')"
+    >
       <section v-for="section in sections" :key="section.key" class="skills-section" :data-skill-group="section.key">
-        <h3 class="skills-section__title">
-          <span>{{ section.title }}</span>
-          <span class="skills-section__count">{{ section.rows.length }}</span>
-        </h3>
+        <ExtensionGroupHeader :title="section.title" :count="section.rows.length" />
         <p v-if="section.rows.length === 0" class="skills-section__empty">
           {{ t('extensions.skills.emptyCustom') }}
         </p>
@@ -178,7 +170,7 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
         v-if="searching && !hasVisibleRows"
         :title="t('settings.plugins.searchEmpty')"
       />
-    </template>
+    </ExtensionListState>
 
     <SkillDetailDialog
       :open="selectedSkill !== null"
@@ -201,23 +193,6 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-}
-
-.skills-section__title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
-
-.skills-section__count {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
 }
 
 .skills-section__empty {
@@ -260,20 +235,5 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.skills-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  padding: 64px 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-
-.skills-state--error {
-  flex-direction: column;
-  color: var(--color-danger);
 }
 </style>

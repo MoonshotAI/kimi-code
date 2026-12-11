@@ -13,9 +13,9 @@ import {
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
-import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = withDefaults(defineProps<{
@@ -149,7 +149,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
     </header>
 
     <div class="plugin-details__hero">
-      <PluginIcon :src="row.iconUrl" size="lg" />
+      <ExtensionIcon :src="row.iconUrl" size="lg" />
       <div class="plugin-details__identity">
         <div class="plugin-details__name-line">
           <h4 class="plugin-details__name">{{ row.displayName }}</h4>
