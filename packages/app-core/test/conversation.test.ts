@@ -805,6 +805,23 @@ describe('conversationToTurns', () => {
     ]);
   });
 
+  it('moves the request debug of a hidden empty reply part onto the visible block of the same step', () => {
+    const [, assistant] = project([turn(0, [
+      opener('p0', 'go'),
+      tool('c0', { debug: { finish_reason: 'tool_use' } }),
+      { ...reasoning('r1', 'plan'), step_index: 2 },
+      { ...answer('a1', 'the answer'), step_index: 2 },
+      { ...answer('a2', ''), step_index: 2, debug: { finish_reason: 'end_turn', timing: { first_token_ms: 300 } } },
+      { ...answer('a3', ''), step_index: 3, debug: { finish_reason: 'error' } },
+    ])]);
+
+    expect(assistant?.blocks?.map((block) => [block.kind, block.debug])).toEqual([
+      ['tool', [{ finish_reason: 'tool_use' }]],
+      ['thinking', undefined],
+      ['text', [{ finish_reason: 'end_turn', timing: { first_token_ms: 300 } }]],
+    ]);
+  });
+
   it('carries the note the model received after a tool result onto the projected tool', () => {
     const [noted, plain] = toolsOf(project([turn(0, [
       opener('p0', 'list'),
