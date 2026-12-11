@@ -88,7 +88,6 @@ export default {
     updateFailed: 'MCP 状态更新失败',
     addTitle: '添加 MCP 服务器',
     editTitle: '编辑 {name}',
-    sourceFile: '配置文件',
     jsonLabel: 'JSON 配置',
     hint: '粘贴 JSON 配置，支持 mcpServers 格式：command 为本地进程，url 为远程服务（HTTP）。保存前会测试连接。',
     save: '保存',

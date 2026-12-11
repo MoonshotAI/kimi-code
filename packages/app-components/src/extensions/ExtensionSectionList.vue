@@ -59,20 +59,22 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
   display: flex;
   flex-direction: column;
   gap: 28px;
+  padding-top: 8px;
 }
 
 .ext-section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 6px;
 }
 
 .ext-section__empty {
   margin: 0;
-  padding: 14px 0;
+  padding: 12px 0;
   border-top: var(--p-hairline) solid var(--color-line);
   color: var(--color-text-faint);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 
 .ext-list {

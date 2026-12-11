@@ -33,7 +33,6 @@ const editor = useMcpEntryEditor({
 });
 const {
   text,
-  configPath,
   originalName,
   loadingEntry,
   loadError,
@@ -109,17 +108,11 @@ async function copyError(): Promise<void> {
     :open="true"
     :title="title"
     size="md"
+    :panel-style="{ width: 'min(560px, 100%)' }"
     initial-focus="input"
     @close="onCancel"
   >
     <form id="mcp-entry-form" class="mcp-form" @submit.prevent="onSubmit">
-      <div v-if="entry !== null && configPath" class="mcp-form__source">
-        <span class="mcp-form__source-label">{{ t('extensions.mcp.sourceFile') }}</span>
-        <code class="mcp-form__source-path">{{ configPath }}</code>
-      </div>
-
-      <label class="mcp-form__label" for="mcp-entry-json">{{ t('extensions.mcp.jsonLabel') }}</label>
-
       <div v-if="loadingEntry" class="mcp-form__loading">
         <Spinner size="sm" />
         <span>{{ t('common.loading') }}</span>
@@ -129,7 +122,7 @@ async function copyError(): Promise<void> {
         id="mcp-entry-json"
         v-model="text"
         class="mcp-form__textarea"
-        :rows="12"
+        :rows="10"
         :error="visibleError !== undefined"
         :disabled="submitting"
         :placeholder="PLACEHOLDER_EXAMPLE"
@@ -173,42 +166,14 @@ async function copyError(): Promise<void> {
 .mcp-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-}
-
-.mcp-form__source {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-  margin-bottom: 2px;
-  font-size: var(--text-xs);
-}
-
-.mcp-form__source-label {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
-.mcp-form__source-path {
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
-.mcp-form__label {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  gap: 12px;
 }
 
 .mcp-form__textarea :deep(textarea) {
+  min-height: 200px;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  line-height: 1.6;
+  line-height: 18px;
   tab-size: 2;
 }
 
@@ -217,16 +182,16 @@ async function copyError(): Promise<void> {
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 220px;
+  min-height: 200px;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 
 .mcp-form__hint {
   margin: 0;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
+  line-height: 18px;
 }
 
 .mcp-form__error {

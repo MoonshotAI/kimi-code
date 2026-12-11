@@ -44,7 +44,9 @@ const emit = defineEmits<{ select: [] }>();
           <Icon v-if="statusTone !== 'muted'" name="alert-triangle" size="sm" />
           <span class="ext-item__ellipsis">{{ statusText }}</span>
         </span>
-        <span v-else-if="description" class="ext-item__desc">{{ description }}</span>
+        <slot v-else name="detail">
+          <span v-if="description" class="ext-item__desc">{{ description }}</span>
+        </slot>
       </span>
     </component>
     <div v-if="$slots.actions" class="ext-item__actions" @click.stop>

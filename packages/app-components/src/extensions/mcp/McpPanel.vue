@@ -71,10 +71,6 @@ function transportLabel(transport: AppMcpEntryTransport): string {
   return t('extensions.mcp.transportHttp');
 }
 
-function summaryLine(entry: AppMcpEntry): string {
-  return entry.summary ? `${transportLabel(entry.transport)}　${entry.summary}` : transportLabel(entry.transport);
-}
-
 function isPluginDisabled(entry: AppMcpEntry): boolean {
   if (entry.source !== 'plugin' || entry.plugin === undefined) return false;
   const plugin = pluginsState.installed.find((item) => item.id === entry.plugin?.id);
@@ -224,7 +220,6 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
         <ExtensionItemRow
           icon="mcp"
           :title="displayName(entry)"
-          :description="summaryLine(entry)"
           :status-text="statusFor(entry)?.text ?? ''"
           :status-tone="statusFor(entry)?.tone ?? 'warning'"
           :dimmed="!entry.enabled || isPluginDisabled(entry)"
@@ -237,6 +232,12 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
               :managed="entry.managed"
             />
+          </template>
+          <template #detail>
+            <span class="mcp-row__endpoint">
+              <span class="mcp-row__transport">{{ transportLabel(entry.transport) }}</span>
+              <span v-if="entry.summary" class="mcp-row__summary">{{ entry.summary }}</span>
+            </span>
           </template>
           <template v-if="hasActions(entry)" #actions>
             <Link
@@ -277,6 +278,34 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
 </template>
 
 <style scoped>
+.mcp-row__endpoint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  line-height: 20px;
+}
+
+.mcp-row__transport {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-fill-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+
+.mcp-row__summary {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .mcp-auth-link {
   font-size: var(--text-xs);
   white-space: nowrap;

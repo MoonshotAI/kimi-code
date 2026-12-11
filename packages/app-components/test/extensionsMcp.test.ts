@@ -284,7 +284,8 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('managed')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
 
     const pg = rowByTitle('pg');
-    expect(pg.textContent).toContain('本地　npx -y pg');
+    expect(pg.textContent).toContain('本地');
+    expect(pg.textContent).toContain('npx -y pg');
     expect(pg.querySelector('[role="switch"]')).not.toBeNull();
 
     const pluginRow = rowByTitle('tools');
@@ -494,7 +495,6 @@ describe('ExtensionsView MCP tab', () => {
 
     expect(apiMock.readMcpEntry).toHaveBeenCalledWith({ scope: 'project', projectId: 'p-1' }, 'proj-pg');
     expect(dialog()!.textContent).toContain('编辑 proj-pg');
-    expect(dialog()!.textContent).toContain('/work/kimi-code/.mcp.json');
     expect(dialog()!.querySelector('textarea')!.value).toContain('"proj-pg"');
 
     await typeJson('{"mcpServers":{"renamed":{"command":"npx"}}}');

@@ -88,7 +88,6 @@ export default {
     updateFailed: 'Failed to update MCP server',
     addTitle: 'Add MCP server',
     editTitle: 'Edit {name}',
-    sourceFile: 'Config file',
     jsonLabel: 'JSON configuration',
     hint: 'Paste JSON in mcpServers format: use command for a local process or url for a remote HTTP server. Connection is tested before saving.',
     save: 'Save',
