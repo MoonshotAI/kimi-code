@@ -195,11 +195,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           </button>
         </div>
         <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
+        <p v-if="row.capability?.supported === false" class="plugin-details__unsupported">
+          {{ t('settings.plugins.unsupported') }}
+        </p>
       </div>
       <PluginActions :row="row" @installed="emit('installed', $event)" />
     </div>
 
-    <PluginStatus :row="row" />
+    <PluginStatus :row="row" hide-unsupported />
 
     <div class="plugin-details__content">
       <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
@@ -366,6 +369,13 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   font-size: var(--text-xs);
   line-height: 18px;
   overflow-wrap: anywhere;
+}
+
+.plugin-details__unsupported {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
 }
 
 .plugin-details__content,

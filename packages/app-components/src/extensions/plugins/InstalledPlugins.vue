@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   details: [row: PluginViewModel];
   browseMarketplace: [];
+  addPlugin: [];
 }>();
 
 const { t, locale } = useI18n();
@@ -38,14 +39,25 @@ const searching = computed(() => props.search.trim() !== '');
 <template>
   <div class="pp-view">
     <PluginSectionList
+      v-if="installedRows.length > 0"
       :sections="sections"
       installed
       :layout="layout"
       :show-count="layout === 'flat'"
+      :show-empty-custom="layout === 'flat' && !searching"
       :meta-for="layout === 'flat' ? installedMeta : undefined"
       :attention-for="attentionFor"
       @details="emit('details', $event)"
-    />
+    >
+      <template #empty>
+        <div class="pp-inline-empty">
+          <span class="pp-inline-empty__text">{{ t('extensions.emptyCustomPluginsHint') }}</span>
+          <Button size="xs" variant="secondary" @click="emit('addPlugin')">
+            {{ t('extensions.addPlugin') }}
+          </Button>
+        </div>
+      </template>
+    </PluginSectionList>
     <ExtensionSearchEmpty
       v-if="searching && !hasVisibleRows"
       :query="search.trim()"
@@ -78,29 +90,48 @@ const searching = computed(() => props.search.trim() !== '');
   padding-top: 8px;
 }
 
+.pp-inline-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 50px;
+  padding: 12px 0;
+  border-top: var(--p-hairline) solid var(--color-line);
+  box-sizing: border-box;
+}
+
+.pp-inline-empty__text {
+  min-width: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+
 .pp-empty-installed {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 96px var(--space-4) 40px;
+  padding: 120px 16px 64px;
   text-align: center;
 }
 
 .pp-empty-installed__icon {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 16px;
   color: var(--color-text-faint);
-  margin-bottom: 4px;
 }
 
 .pp-empty-installed__title {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: 20px;
 }
 
 .pp-empty-installed__hint {
-  margin: 0 0 8px;
+  margin: 6px 0 20px;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;

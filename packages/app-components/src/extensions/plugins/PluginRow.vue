@@ -13,6 +13,7 @@ const props = defineProps<{
   statusText?: string;
   statusTone?: 'warning' | 'danger';
   actionLabel?: string;
+  actionTone?: 'warning' | 'danger';
   actionBusy?: boolean;
   flat?: boolean;
   grid?: boolean;
@@ -36,7 +37,7 @@ const description = computed(() =>
 <template>
   <article class="plugin-row" :class="{ 'plugin-row--flat': flat, 'plugin-row--grid': grid, 'plugin-row--dimmed': dimmed }">
     <div class="plugin-row__body">
-      <div class="plugin-row__summary">
+      <div class="plugin-row__summary" :class="{ 'ext-row-hover': flat || grid }">
         <button
           type="button"
           class="plugin-row__main"
@@ -80,6 +81,7 @@ const description = computed(() =>
             v-if="actionLabel"
             size="xs"
             variant="secondary"
+            :class="{ 'plugin-row__action--warning': actionTone === 'warning' }"
             :loading="actionBusy"
             @click="emit('action')"
           >
@@ -124,10 +126,6 @@ const description = computed(() =>
   color: var(--color-text);
   text-align: left;
   cursor: pointer;
-}
-
-.plugin-row__main:hover .plugin-row__name {
-  color: var(--color-accent-hover);
 }
 
 .plugin-row__main:focus-visible {
@@ -225,6 +223,17 @@ const description = computed(() =>
   align-items: center;
   min-height: 0;
   gap: 12px;
+}
+
+.plugin-row__trailing .plugin-row__action--warning {
+  border-color: transparent;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.plugin-row__trailing .plugin-row__action--warning:not(:disabled):hover {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
 }
 
 .plugin-row--flat .plugin-row__main,
