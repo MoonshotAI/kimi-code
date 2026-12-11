@@ -1,8 +1,9 @@
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
 import { describe, expect, it } from 'vitest';
 
+import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { project } from '#/agent/loop/projection';
 import { toLegacyToolReturn } from '#/tool/executor';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 
@@ -19,7 +20,7 @@ function sentLive(name: string, result: ExecutableToolResult, durationMs?: numbe
     isError: returned.outcome === 'failed' ? true : undefined,
     durationMs,
   }) as ContextMessage;
-  return project([calling(name), message]).at(-1);
+  return projectMessages([calling(name), message], { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
 function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?: number): unknown {
@@ -30,7 +31,7 @@ function sentAfterResume(name: string, result: ExecutableToolResult, durationMs?
     note: result.note,
     durationMs,
   };
-  return project([calling(name), message]).at(-1);
+  return projectMessages([calling(name), message], { renderWallTime: shouldRenderWallTime }).at(-1);
 }
 
 describe('a tool result with a note', () => {
