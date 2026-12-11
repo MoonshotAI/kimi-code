@@ -2,11 +2,14 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Input, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import { usePlugins, useSkills } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
+import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import ExtensionsScopeMenu from './ExtensionsScopeMenu.vue';
+import { trackExtensionsScopeSwitch, trackSkillManageAction } from './extensionsTelemetry';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
 import InstalledPlugins from './plugins/InstalledPlugins.vue';
 import PluginDetails from './plugins/PluginDetails.vue';
@@ -15,6 +18,9 @@ import WebBridgeGuideDialog from './plugins/WebBridgeGuideDialog.vue';
 import { usePluginCapabilityGuides } from './plugins/usePluginCapabilityGuides';
 import { usePluginDetails, type PluginSourceView } from './plugins/usePluginDetails';
 import { usePluginRowStates } from './plugins/usePluginRowStates';
+import SkillsPanel from './skills/SkillsPanel.vue';
+
+type InstalledKindTab = 'plugins' | 'skills';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
@@ -42,11 +48,23 @@ const {
 const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows, guides);
 
 const topTab = ref<PluginSourceView>('marketplace');
+const installedTab = ref<InstalledKindTab>('plugins');
 const marketplaceSearch = ref('');
 const pluginsSearch = ref('');
+const skillsSearch = ref('');
+const selectedProjectId = ref<string | null>(null);
 const addPluginOpen = ref(false);
 const refreshing = ref(false);
 const pageRef = ref<HTMLElement | null>(null);
+
+const skills = useSkills({ locale });
+const localProjects = computed(() =>
+  workspacesStore()
+    .workspacesView
+    .filter((workspace) => workspace.hostId === undefined)
+    .map((workspace) => ({ id: workspace.id, name: workspace.name })),
+);
+const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -58,16 +76,30 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
 });
 
 const activeSearch = computed({
-  get: () => (topTab.value === 'marketplace' ? marketplaceSearch.value : pluginsSearch.value),
+  get: () => {
+    if (topTab.value === 'marketplace') return marketplaceSearch.value;
+    return installedTab.value === 'skills' ? skillsSearch.value : pluginsSearch.value;
+  },
   set: (value: string) => {
     if (topTab.value === 'marketplace') marketplaceSearch.value = value;
+    else if (installedTab.value === 'skills') skillsSearch.value = value;
     else pluginsSearch.value = value;
   },
 });
 
+const showAddPlugin = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
+const showPluginListState = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
 const installedCount = computed(() => installedRows.value.length);
+const skillsCount = computed(() => skills.entries.value.length);
 
 let loadedOnce = false;
+let skillsLoadedOnce = false;
+
+function ensureSkillsLoaded(): void {
+  if (skillsLoadedOnce) return;
+  skillsLoadedOnce = true;
+  void skills.refresh(selectedProjectId.value);
+}
 
 watch(
   () => props.active,
@@ -78,18 +110,48 @@ watch(
       clearRowErrors();
       connectEventsIfNeeded();
       void refresh(true).then(() => {
-        if (topTab.value === 'installed') void refreshAuthorizations();
+        if (topTab.value !== 'installed') return;
+        ensureSkillsLoaded();
+        if (installedTab.value === 'plugins') void refreshAuthorizations();
       });
     } else if (topTab.value === 'installed') {
-      void refreshAuthorizations();
+      if (installedTab.value === 'plugins') void refreshAuthorizations();
+      else void skills.refresh(selectedProjectId.value);
     }
   },
   { immediate: true },
 );
 
 watch(topTab, (tab) => {
-  if (tab === 'installed') void refreshAuthorizations();
+  if (tab !== 'installed') return;
+  ensureSkillsLoaded();
+  if (installedTab.value === 'plugins') void refreshAuthorizations();
 });
+
+watch([selectedProjectId, installedTab], ([projectId, tab], previous) => {
+  if (previous !== undefined && previous[0] !== projectId) {
+    trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
+  }
+  if (!skillsLoadedOnce) return;
+  if (tab === 'skills' || previous?.[0] !== projectId) {
+    void skills.refresh(projectId);
+  }
+});
+
+watch(localProjects, (projects) => {
+  if (selectedProjectId.value !== null && !projects.some((project) => project.id === selectedProjectId.value)) {
+    selectedProjectId.value = null;
+  }
+});
+
+watch(
+  () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
+  (next, previous) => {
+    if (skillsLoadedOnce && previous !== undefined && next !== previous) {
+      void skills.refresh(selectedProjectId.value);
+    }
+  },
+);
 
 function selectTopTab(tab: PluginSourceView): void {
   if (topTab.value === tab) return;
@@ -97,25 +159,60 @@ function selectTopTab(tab: PluginSourceView): void {
   track('extensions_tab_switch', { tab });
 }
 
+function selectInstalledTab(tab: InstalledKindTab): void {
+  if (installedTab.value === tab) return;
+  installedTab.value = tab;
+  track('extensions_tab_switch', { tab: `installed_${tab}` });
+}
+
+function showFailureToast(failure: string): void {
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.refreshFailed'),
+    message: failure,
+    duration: 5_000,
+  });
+}
+
 async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    await refresh(true);
-    await refreshAuthorizations();
-    const failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
-    if (failure !== null) {
-      toast({
-        mode: 'replace',
-        variant: 'danger',
-        title: t('extensions.refreshFailed'),
-        message: failure,
-        duration: 5_000,
-      });
+    if (topTab.value === 'installed' && installedTab.value === 'skills') {
+      await skills.refresh(selectedProjectId.value);
+      if (skills.error.value !== null) showFailureToast(skills.error.value);
+      return;
     }
+    await refresh(true);
+    if (topTab.value === 'installed') await refreshAuthorizations();
+    const failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
+    if (failure !== null) showFailureToast(failure);
   } finally {
     refreshing.value = false;
   }
+}
+
+async function onSkillToggle(entry: AppSkillEntry, enabled: boolean): Promise<void> {
+  const ok = await skills.setEnabled(entry, enabled);
+  if (ok) {
+    trackSkillManageAction(entry.scope, enabled ? 'enable' : 'disable');
+    return;
+  }
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.skills.updateFailed'),
+    message: entry.path !== undefined ? skills.rowErrors[entry.path] : undefined,
+    duration: 5_000,
+  });
+}
+
+function openPluginById(pluginId: string): void {
+  const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
+  if (row === undefined) return;
+  if (topTab.value !== 'installed') topTab.value = 'installed';
+  void openDetails(row);
 }
 
 function onPluginAdded(): void {
@@ -209,7 +306,13 @@ function onPluginAdded(): void {
                 <Icon name="close" size="sm" />
               </button>
             </div>
-            <Button variant="primary" size="sm" class="ext-add-btn" @click="addPluginOpen = true">
+            <Button
+              v-if="showAddPlugin"
+              variant="primary"
+              size="sm"
+              class="ext-add-btn"
+              @click="addPluginOpen = true"
+            >
               <Icon name="plus" size="md" />
               {{ t('extensions.addPlugin') }}
             </Button>
@@ -220,42 +323,78 @@ function onPluginAdded(): void {
               <button
                 type="button"
                 role="tab"
-                class="ext-kind-tab is-active"
-                aria-selected="true"
+                class="ext-kind-tab"
+                :class="{ 'is-active': installedTab === 'plugins' }"
+                :aria-selected="installedTab === 'plugins'"
+                @click="selectInstalledTab('plugins')"
               >
                 {{ t('extensions.tabPlugins') }}
                 <span v-if="installedCount > 0" class="ext-kind-tab__count">{{ installedCount }}</span>
               </button>
+              <button
+                type="button"
+                role="tab"
+                class="ext-kind-tab"
+                :class="{ 'is-active': installedTab === 'skills' }"
+                :aria-selected="installedTab === 'skills'"
+                @click="selectInstalledTab('skills')"
+              >
+                {{ t('extensions.tabSkills') }}
+                <span v-if="skills.loaded && skillsCount > 0" class="ext-kind-tab__count">{{ skillsCount }}</span>
+              </button>
             </div>
+            <ExtensionsScopeMenu
+              v-if="installedTab === 'skills'"
+              v-model="selectedProjectId"
+              :projects="localProjects"
+            />
           </div>
 
-          <div v-if="state.loading && !state.loaded" class="ext-state">
-            <Spinner size="sm" />
-            <span>{{ t('common.loading') }}</span>
-          </div>
+          <template v-if="showPluginListState">
+            <div v-if="state.loading && !state.loaded" class="ext-state">
+              <Spinner size="sm" />
+              <span>{{ t('common.loading') }}</span>
+            </div>
 
-          <div v-else-if="state.error && !state.loaded" class="ext-state ext-state--error" role="alert">
-            <span>{{ state.error }}</span>
-            <Button size="sm" variant="secondary" @click="onRefresh">
-              {{ t('settings.plugins.retry') }}
-            </Button>
-          </div>
+            <div v-else-if="state.error && !state.loaded" class="ext-state ext-state--error" role="alert">
+              <span>{{ state.error }}</span>
+              <Button size="sm" variant="secondary" @click="onRefresh">
+                {{ t('settings.plugins.retry') }}
+              </Button>
+            </div>
 
-          <PluginMarketplace
-            v-else-if="topTab === 'marketplace'"
-            layout="grid"
-            :search="marketplaceSearch"
-            @details="openDetails"
-            @installed="onPluginInstalled"
-          />
+            <PluginMarketplace
+              v-else-if="topTab === 'marketplace'"
+              layout="grid"
+              :search="marketplaceSearch"
+              @details="openDetails"
+              @installed="onPluginInstalled"
+            />
 
-          <InstalledPlugins
+            <InstalledPlugins
+              v-else
+              layout="flat"
+              :search="pluginsSearch"
+              :attention-for="attentionFor"
+              @details="openDetails"
+              @browse-marketplace="selectTopTab('marketplace')"
+            />
+          </template>
+
+          <SkillsPanel
             v-else
-            layout="flat"
-            :search="pluginsSearch"
-            :attention-for="attentionFor"
-            @details="openDetails"
-            @browse-marketplace="selectTopTab('marketplace')"
+            :search="skillsSearch"
+            :groups="skills.groups.value"
+            :loading="skills.loading.value"
+            :loaded="skills.loaded.value"
+            :error="skills.error.value"
+            :busy="skills.busy"
+            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :plugin-disabled="skills.pluginDisabled"
+            :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
+            @toggle="onSkillToggle"
+            @manage-plugin="openPluginById"
+            @retry="skills.refresh(selectedProjectId)"
           />
         </template>
       </div>

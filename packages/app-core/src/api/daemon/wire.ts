@@ -893,6 +893,20 @@ export interface WireCapabilityStatus {
   install: WireCapabilityInstallProgress;
 }
 
+export interface WireSkillEntry {
+  name: string;
+  description: string;
+  source: 'custom' | 'plugin' | 'builtin';
+  scope: 'global' | 'project';
+  path?: string;
+  project_id?: string;
+  project_dir?: string;
+  plugin?: { id: string; name: string };
+  enabled: boolean;
+  toggleable: boolean;
+  type?: string;
+}
+
 export interface WirePluginSummary {
   id: string;
   display_name: string;

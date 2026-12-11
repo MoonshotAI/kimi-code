@@ -842,6 +842,65 @@ describe('DaemonKimiWebApi.listSkills', () => {
   });
 });
 
+describe('DaemonKimiWebApi.listSkillEntries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('serializes repeated source and scope filters and maps entries to camelCase', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      skills: [{
+        name: 'deploy',
+        description: 'Deploy service',
+        source: 'custom',
+        scope: 'project',
+        path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+        project_id: 'proj 1',
+        project_dir: '/repo',
+        enabled: false,
+        toggleable: true,
+        type: 'prompt',
+      }],
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entries = await createApi().listSkillEntries({ sources: ['custom'], scopes: ['project'], projectId: 'proj 1' });
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills?source=custom&scope=project&project_id=proj+1');
+    expect(entries).toEqual([{
+      name: 'deploy',
+      description: 'Deploy service',
+      source: 'custom',
+      scope: 'project',
+      path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+      projectId: 'proj 1',
+      projectDir: '/repo',
+      enabled: false,
+      toggleable: true,
+      type: 'prompt',
+    }]);
+  });
+
+  it('posts path and enabled to /skills:set-enabled', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      name: 'acme-skill',
+      description: 'Plugin skill',
+      source: 'plugin',
+      scope: 'global',
+      plugin: { id: 'acme', name: 'Acme' },
+      enabled: true,
+      toggleable: false,
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entry = await createApi().setSkillEntryEnabled('/skills/acme/SKILL.md', true);
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:set-enabled');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/acme/SKILL.md', enabled: true });
+    expect(entry.plugin).toEqual({ id: 'acme', name: 'Acme' });
+  });
+});
+
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

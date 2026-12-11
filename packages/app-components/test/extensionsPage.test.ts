@@ -11,6 +11,7 @@ import type {
 } from '@moonshot-ai/app-core/api';
 import {
   usePlugins,
+  useSkills,
   useMcpAuthorization,
   type McpAuthorizationViewState,
   type PluginsShelfState,
@@ -19,6 +20,7 @@ import {
 
 const fakes = vi.hoisted(() => ({
   current: null as unknown as ReturnType<typeof usePlugins>,
+  skills: null as unknown as ReturnType<typeof useSkills>,
   authorization: null as unknown as ReturnType<typeof useMcpAuthorization>,
   isMacosDesktop: false,
   track: vi.fn(),
@@ -60,6 +62,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       };
     },
     useMcpAuthorization: () => fakes.authorization,
+    useSkills: () => fakes.skills,
   };
 });
 
@@ -161,6 +164,23 @@ function row(
     displayName: id,
     updateAvailable: false,
     ...overrides,
+  };
+}
+
+function makeSkills(): ReturnType<typeof useSkills> {
+  const entries = ref([]);
+  return {
+    entries,
+    groups: computed(() => ({ custom: [], plugin: [], builtin: [] })),
+    loading: ref(false),
+    loaded: ref(true),
+    error: ref(null),
+    busy: reactive({}),
+    rowErrors: reactive({}),
+    pluginDisabled: () => false,
+    isPluginInstalled: () => undefined,
+    refresh: vi.fn(async () => {}),
+    setEnabled: vi.fn(async () => true),
   };
 }
 
@@ -272,6 +292,7 @@ async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
   plugins = makePlugins(rowData);
   authorization = makeAuthorization();
   fakes.current = plugins;
+  fakes.skills = makeSkills();
   fakes.authorization = authorization;
   app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale }));

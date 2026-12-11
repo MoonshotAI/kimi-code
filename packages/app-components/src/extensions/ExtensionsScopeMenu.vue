@@ -23,7 +23,7 @@ const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const submenuRef = ref<InstanceType<typeof Menu> | null>(null);
 const searchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const projectItemRef = ref<HTMLElement | null>(null);
-const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
+const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef, submenuRef);
 
 const submenuOpen = ref(false);
 const submenuLeft = ref(0);

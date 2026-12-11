@@ -26,6 +26,7 @@ import type {
   AppSessionRatingOffer,
   AppSessionUsage,
   AppSessionWorktree,
+  AppSkillEntry,
   AppWorkspace,
   AppWorktree,
   AppWorktreeHeldPrompt,
@@ -82,6 +83,7 @@ import type {
   WireSessionRatingReport,
   WireSessionRatingResult,
   WireSessionWorktree,
+  WireSkillEntry,
   WireWorkspace,
   WireWorkspaceGitBranches,
   WireWorktree,
@@ -719,6 +721,22 @@ export function toAppCapabilityStatus(wire: WireCapabilityStatus): AppCapability
     version: wire.version,
     steps: wire.steps,
     install: toAppCapabilityInstallProgress(wire.install),
+  };
+}
+
+export function toAppSkillEntry(wire: WireSkillEntry): AppSkillEntry {
+  return {
+    name: wire.name,
+    description: wire.description,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.path === undefined ? {} : { path: wire.path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    enabled: wire.enabled,
+    toggleable: wire.toggleable,
+    ...(wire.type === undefined ? {} : { type: wire.type }),
   };
 }
 

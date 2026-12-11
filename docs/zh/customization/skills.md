@@ -128,6 +128,8 @@ extra_skill_dirs = ["~/team-skills", ".agents/team-skills"]
 - **只禁止模型自动调用**：在 `SKILL.md` 的 frontmatter 中设置 `disableModelInvocation: true`。模型不会再自动触发该 Skill，但你仍可通过 `/skill:<name>` 手动调用。
 - **彻底禁用**：在 `~/.kimi-code/config.toml` 的 [`[[skills.config]]`](../configuration/config-files.md#skills) 中按名称或绝对路径将 `enabled` 设为 `false`。被禁用的 Skill 会从模型上下文、斜杠补全和客户端 Skill 列表中隐藏，手动调用和 API 调用也会返回 `Skill "<name>" is disabled`。无需修改 `SKILL.md` 文件本身，适合关闭内置 Skill 或共享仓库中的某个 Skill；把同一条目改为 `enabled = true` 或删除该条目即可恢复。
 
+在桌面端和 Web UI 中，也可以打开侧栏「扩展 → 已安装 → 技能」，通过右上角的下拉菜单切换「全局」或某个项目，查看对应范围的自定义 Skill、来自插件的 Skill 和内置 Skill。自定义 Skill 可直接用开关启停，规则按 `SKILL.md` 的绝对路径写入 `[[skills.config]]`；来自插件和内置的 Skill 不能单独开关。点击 Skill 行可查看完整描述和文件路径，桌面端还能用系统默认编辑器打开 `SKILL.md`。
+
 ## 完整示例
 
 ```markdown
