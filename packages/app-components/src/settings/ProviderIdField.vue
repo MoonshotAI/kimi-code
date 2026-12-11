@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, Input, Tooltip } from '@moonshot-ai/app-ui';
 
-const props = defineProps<{ editable: boolean }>();
+const props = withDefaults(defineProps<{ editable: boolean; error?: boolean }>(), { error: false });
 const id = defineModel<string>({ required: true });
 const emit = defineEmits<{ edited: [] }>();
 
 const { t } = useI18n();
 const editing = ref(false);
+
+watch(() => props.error, (hasError) => {
+  if (hasError) editing.value = true;
+}, { immediate: true });
 </script>
 
 <template>
@@ -24,6 +28,7 @@ const editing = ref(false);
       v-model="id"
       class="pid-input"
       size="sm"
+      :error="props.error"
       autocomplete="off"
       spellcheck="false"
       @input="emit('edited')"

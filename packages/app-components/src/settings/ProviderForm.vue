@@ -24,6 +24,7 @@ import {
   providerIdFromName,
   providerModelRows,
   validateProviderForm,
+  type ProviderFormError,
   type ProviderFormState,
   type ProviderPreset,
 } from '@moonshot-ai/app-core/lib';
@@ -306,6 +307,30 @@ const confirmingDelete = ref(false);
 const deleting = ref(false);
 const showApiKey = ref(false);
 
+type ProviderFieldKey = 'name' | 'id' | 'apiKey' | 'baseUrl';
+const fieldErrors = ref<Partial<Record<ProviderFieldKey, string>>>({});
+
+function clearFieldError(field: ProviderFieldKey): void {
+  if (fieldErrors.value[field] === undefined) return;
+  const next = { ...fieldErrors.value };
+  delete next[field];
+  fieldErrors.value = next;
+}
+
+function applyValidationError(invalid: ProviderFormError): void {
+  const message = t(`providers.error.${invalid}`);
+  if (invalid === 'nameRequired') fieldErrors.value = { name: message };
+  else if (invalid === 'idRequired' || invalid === 'idInvalid') fieldErrors.value = { id: message };
+  else if (invalid === 'apiKeyRequired') fieldErrors.value = { apiKey: message };
+  else if (invalid === 'baseUrlRequired') fieldErrors.value = { baseUrl: message };
+  else fieldErrors.value = {};
+}
+
+watch(() => form.displayName, () => clearFieldError('name'));
+watch(() => form.id, () => clearFieldError('id'));
+watch(() => form.apiKey, () => clearFieldError('apiKey'));
+watch(() => form.baseUrl, () => clearFieldError('baseUrl'));
+
 const errorBox = ref<HTMLElement>();
 function showError(message: string): void {
   error.value = message;
@@ -325,7 +350,11 @@ async function submit(): Promise<void> {
     requireBaseUrl: true,
     editing: props.mode === 'edit',
   });
-  if (invalid !== null) return showError(t(`providers.error.${invalid}`));
+  if (invalid !== null) {
+    applyValidationError(invalid);
+    return showError(t(`providers.error.${invalid}`));
+  }
+  fieldErrors.value = {};
 
   error.value = '';
   submitting.value = true;
@@ -433,16 +462,20 @@ const persistedModelCount = computed(() => {
         size="sm"
         placeholder="My OpenAI"
         :disabled="managed"
+        :error="Boolean(fieldErrors.name)"
         autocomplete="off"
         spellcheck="false"
         @input="onNameInput"
       />
+      <p v-if="fieldErrors.name" class="pf-field-error">{{ fieldErrors.name }}</p>
       <ProviderIdField
         v-if="!managed"
         v-model="form.id"
         :editable="props.mode !== 'edit'"
+        :error="Boolean(fieldErrors.id)"
         @edited="onIdEdited"
       />
+      <p v-if="fieldErrors.id" class="pf-field-error">{{ fieldErrors.id }}</p>
     </div>
 
     <div class="pf-field">
@@ -465,6 +498,7 @@ const persistedModelCount = computed(() => {
           :type="showApiKey ? 'text' : 'password'"
           :placeholder="apiKeyPlaceholder"
           :disabled="managed"
+          :error="Boolean(fieldErrors.apiKey)"
           autocomplete="off"
           spellcheck="false"
         />
@@ -479,6 +513,7 @@ const persistedModelCount = computed(() => {
           <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
         </IconButton>
       </div>
+      <p v-if="fieldErrors.apiKey" class="pf-field-error">{{ fieldErrors.apiKey }}</p>
     </div>
 
     <div class="pf-field">
@@ -488,10 +523,12 @@ const persistedModelCount = computed(() => {
         size="sm"
         :placeholder="t('providers.baseUrlPlaceholder')"
         :disabled="managed"
+        :error="Boolean(fieldErrors.baseUrl)"
         autocomplete="off"
         spellcheck="false"
         @input="contentTouched = true"
       />
+      <p v-if="fieldErrors.baseUrl" class="pf-field-error">{{ fieldErrors.baseUrl }}</p>
     </div>
 
     <div class="pf-field">
@@ -586,11 +623,12 @@ const persistedModelCount = computed(() => {
   padding: 0 7px;
   border-radius: var(--radius-full);
   background: var(--color-accent-soft);
-  color: var(--color-accent-hover);
+  color: var(--color-link);
   font-size: 11px;
 }
 
 .pf-field { display: flex; flex-direction: column; gap: var(--space-1); }
+.pf-field-error { margin: 0; font-size: var(--text-xs); color: var(--color-danger); }
 .pf-label {
   font-family: var(--font-ui);
   font-size: var(--text-sm);

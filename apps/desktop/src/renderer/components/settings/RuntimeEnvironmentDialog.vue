@@ -148,7 +148,7 @@ async function onSwitchToProduction(): Promise<void> {
     <template #head>
       <div class="re-head">
         <span class="re-title">{{ t('settings.runtimeEnvironmentTitle') }}</span>
-        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="warning" size="sm" dot>
+        <Badge v-if="runtimeEnv.appliedEnabled.value" variant="neutral" size="sm" dot>
           {{ t('settings.runtimeEnvironmentActiveBadge') }}
         </Badge>
       </div>
