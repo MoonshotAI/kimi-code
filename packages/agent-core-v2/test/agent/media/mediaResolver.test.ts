@@ -9,13 +9,9 @@ import { Jimp } from 'jimp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
+import { ScopeActivation } from '#/_base/di/scope';
 import { LifecycleScope } from '#/app/scopes';
-import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, createServices, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import type { Event2 } from '#/app/event/event2';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
@@ -2081,19 +2077,12 @@ describe('AgentMediaResolverService request media budget', () => {
   });
 });
 
+const scopedTestServices: ScopedTestServices = {
+  agent: (add) => add(IAgentMediaResolverService, AgentMediaResolverService, ScopeActivation.OnScopeCreated, 'media'),
+};
+
 describe('AgentMediaResolverService scoped registration', () => {
   let host: ReturnType<typeof createScopedTestHost>;
-
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.Agent,
-      IAgentMediaResolverService,
-      AgentMediaResolverService,
-      ScopeActivation.OnScopeCreated,
-      'media',
-    );
-  });
 
   afterEach(() => {
     host.dispose();
@@ -2105,7 +2094,7 @@ describe('AgentMediaResolverService scoped registration', () => {
       stubPair(IBlobStore, blobStore()),
       stubPair(ITelemetryService, telemetry),
       stubPair(IImageLimitsService, stubImageLimits()),
-    ]);
+    ], scopedTestServices);
     return host.child(LifecycleScope.Agent, 'main', [
       stubPair(IAgentStateService, new AgentStateService()),
       stubPair(ISessionMediaStore, stubMediaStore()),

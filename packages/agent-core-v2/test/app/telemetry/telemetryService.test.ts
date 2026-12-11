@@ -1,22 +1,24 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, _clearScopedRegistryForTests, registerScopedService } from '#/_base/di/scope';
-import { createScopedTestHost } from '#/_base/di/test';
+import { ScopeActivation } from '#/_base/di/scope';
+import { createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import {
-  resetUnexpectedErrorHandler,
-  setUnexpectedErrorHandler,
+    resetUnexpectedErrorHandler,
+    setUnexpectedErrorHandler,
 } from '#/_base/errors/unexpectedError';
 import type { TelemetryProperties } from '#/app/telemetry/context';
 import type { TurnStartedEvent as TurnStartedTelemetryEvent } from '#/app/telemetry/events';
 import {
-  type ITelemetryAppender,
-  ITelemetryService,
-  noopTelemetryService,
+    type ITelemetryAppender,
+    ITelemetryService,
+    noopTelemetryService,
 } from '#/app/telemetry/telemetry';
 import {
-  type ITelemetryScopeBindingHost,
-  TelemetryService,
+    type ITelemetryScopeBindingHost,
+    TelemetryService,
 } from '#/app/telemetry/telemetryService';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(ITelemetryService, TelemetryService, ScopeActivation.OnScopeCreated, 'telemetry'),
+};
 
 interface CapturedRecord {
   readonly event: string;
@@ -616,19 +618,8 @@ describe('TelemetryService.track (generic)', () => {
 });
 
 describe('ITelemetryService (scoped)', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      ITelemetryService,
-      TelemetryService,
-      ScopeActivation.OnScopeCreated,
-      'telemetry',
-    );
-  });
-
   it('resolves from the App scope', () => {
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], scopedTestServices);
     const svc = host.app.accessor.get(ITelemetryService);
     expect(() => svc.track2('session_ended', { reason: 'exit' })).not.toThrow();
     host.dispose();

@@ -1,8 +1,5 @@
 import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
-import { LifecycleScope } from '#/app/scopes';
-
 import {
   type AgentPermissionModeMember,
   ISessionPermissionModeCoordinator,
@@ -44,11 +41,3 @@ export class SessionPermissionModeCoordinator
     }
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionPermissionModeCoordinator,
-  SessionPermissionModeCoordinator,
-  ScopeActivation.OnScopeCreated,
-  'permissionMode',
-);

@@ -6,16 +6,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { type CollectionToken, type CollectionView } from '#/_base/di/collection';
 import { SyncDescriptor } from '#/_base/di/descriptors';
-import { DisposableStore } from '#/_base/di/lifecycle';
 import { ScopeActivation } from '#/_base/di/instantiation';
 import { type InstantiationService } from '#/_base/di/instantiationService';
+import { DisposableStore } from '#/_base/di/lifecycle';
 import {
-  _clearScopedRegistryForTests,
-  registerScopedService,
-  type Scope,
+    type Scope,
 } from '#/_base/di/scope';
-import { TestInstantiationService, createScopedTestHost } from '#/_base/di/test';
+import { TestInstantiationService, createScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
+import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { AgentProfileContribution } from '#/app/agentProfileCatalog/agentProfileContribution';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
@@ -28,57 +27,36 @@ import { IFlagRegistry } from '#/app/flag/flagRegistry';
 import { FlagRegistryService } from '#/app/flag/flagRegistryService';
 import { FlagService } from '#/app/flag/flagService';
 import { LifecycleScope } from '#/app/scopes';
-import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
-import { IFeatureAssemblyService } from '#/features/featureAssembly';
-import { FeatureAssemblyService } from '#/features/featureAssemblyService';
-import {
-  _clearFeatureRecipesForTests,
-  registerFeature,
-} from '#/features/featureRegistry';
 import { TOWER_FLAG_ENV } from '#/features/tower/flag';
 import { TOWER_FLAG_ID } from '#/features/tower/tower';
-import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import {
-  TowerFeature,
-  TOWER_TOOL_CONTRIBUTIONS,
-  isTowerFeatureAssembled,
+    TOWER_TOOL_CONTRIBUTIONS,
+    TowerFeature,
+    isTowerFeatureAssembled,
 } from '#/features/tower/towerFeature';
+import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { TomlAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
-import { stubFlag } from '../../app/flag/stubs';
-import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLog } from '../../_base/log/stubs';
+import { stubBootstrap } from '../../app/bootstrap/stubs';
+import { stubFlag } from '../../app/flag/stubs';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IFeatureManager, new SyncDescriptor(FeatureManagerService, [[TowerFeature]]), ScopeActivation.OnScopeCreated, 'feature');
+  },
+};
 
 function collectionViewOf<T>(scope: Scope, token: CollectionToken<T>): CollectionView<T> {
   return (scope.instantiation as InstantiationService).fiberHost.collectionView(token);
 }
 
 describe('TowerFeature — experimental flag gating', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    _clearFeatureRecipesForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureManager,
-      FeatureManagerService,
-      ScopeActivation.OnScopeCreated,
-      'feature',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureAssemblyService,
-      FeatureAssemblyService,
-      ScopeActivation.OnScopeCreated,
-      'features',
-    );
-    registerFeature(TowerFeature);
-  });
 
   it('assembles an empty unit when the tower flag is off', () => {
-    const host = createScopedTestHost([[IFlagService, stubFlag(false)]]);
+    const host = createScopedTestHost([[IFlagService, stubFlag(false)]], scopedTestServices);
     const manager = host.app.accessor.get(IFeatureManager);
     expect(manager.units().map((unit) => unit.name)).toEqual(['tower']);
     expect(manager.contributedServices()).toHaveLength(0);
@@ -91,7 +69,7 @@ describe('TowerFeature — experimental flag gating', () => {
   it('contributes tools, profile, and rate-limit service when the tower flag is on', () => {
     const host = createScopedTestHost([
       [IFlagService, stubFlag((id) => id === TOWER_FLAG_ID)],
-    ]);
+    ], scopedTestServices);
     const manager = host.app.accessor.get(IFeatureManager);
     expect(
       manager
@@ -124,7 +102,7 @@ describe('TowerFeature — experimental flag gating', () => {
 
   it('clears the assembly marker when the feature unit unloads', async () => {
     const flags = stubFlag((id) => id === TOWER_FLAG_ID);
-    const host = createScopedTestHost([[IFlagService, flags]]);
+    const host = createScopedTestHost([[IFlagService, flags]], scopedTestServices);
     const manager = host.app.accessor.get(IFeatureManager);
     expect(isTowerFeatureAssembled(flags)).toBe(true);
 
@@ -142,23 +120,6 @@ describe('TowerFeature — config-sourced flag assembly', () => {
   beforeEach(() => {
     disposables = new DisposableStore();
     homeDir = `/tmp/kimi-code-tower-assembly-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    _clearScopedRegistryForTests();
-    _clearFeatureRecipesForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureManager,
-      FeatureManagerService,
-      ScopeActivation.OnScopeCreated,
-      'feature',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IFeatureAssemblyService,
-      FeatureAssemblyService,
-      ScopeActivation.OnScopeCreated,
-      'features',
-    );
-    registerFeature(TowerFeature);
   });
   afterEach(() => disposables.dispose());
 
@@ -182,7 +143,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
 
   it('assembles a config-sourced flag at startup', async () => {
     const { flags } = await makeRealFlags({ experimental: { cli: { [TOWER_FLAG_ID]: true } } });
-    const host = createScopedTestHost([[IFlagService, flags]]);
+    const host = createScopedTestHost([[IFlagService, flags]], scopedTestServices);
 
     expect(isTowerFeatureAssembled(flags)).toBe(true);
     expect(flags.explain(TOWER_FLAG_ID)).toMatchObject({ enabled: true, source: 'config' });
@@ -201,7 +162,7 @@ describe('TowerFeature — config-sourced flag assembly', () => {
 
   it('does not assemble on a config flip after startup — a restart is required', async () => {
     const { config, flags } = await makeRealFlags();
-    const host = createScopedTestHost([[IFlagService, flags]]);
+    const host = createScopedTestHost([[IFlagService, flags]], scopedTestServices);
     const manager = host.app.accessor.get(IFeatureManager);
     expect(manager.units().map((unit) => unit.name)).toEqual(['tower']);
     expect(isTowerFeatureAssembled(flags)).toBe(false);

@@ -24,7 +24,6 @@ import {
   type ToolOutputAccumulatorResult,
   ToolOutputAccumulator,
 } from '#/tool/output-accumulator';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
@@ -613,11 +612,6 @@ export class BashTool implements IBashTool {
   }
 }
 
-registerAgentToolService(IBashTool, BashTool, {
-  name: 'Bash',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['process'],
-});
 
 function formatTimeoutLabel(timeoutMs: number): string {
   return timeoutMs % 1000 === 0 ? `${String(timeoutMs / 1000)}s` : `${String(timeoutMs)}ms`;

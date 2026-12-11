@@ -1,6 +1,4 @@
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { defineState } from '#/state/state';
 import { escapeXmlAttr } from '#/_base/utils/xml-escape';
@@ -257,11 +255,3 @@ function renderSessionStartBlock(
     `skill="${escapeXmlAttr(skill.name)}">\n${skillContent}\n</plugin_session_start>`
   );
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPluginService,
-  AgentPluginService,
-  ScopeActivation.OnScopeCreated,
-  'agentPlugin',
-);

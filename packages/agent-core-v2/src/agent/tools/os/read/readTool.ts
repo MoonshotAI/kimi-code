@@ -33,7 +33,6 @@ import {
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import {
   resolvePathAccessPath,
   type WorkspaceConfig,
@@ -777,8 +776,3 @@ export class ReadTool implements IReadTool {
   }
 
 }
-
-registerAgentToolService(IReadTool, ReadTool, {
-  name: 'Read',
-  domain: 'os/backends',
-});

@@ -2,7 +2,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable, toDisposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
+import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
@@ -24,7 +24,6 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { IFeatureManager } from '#/app/feature/featureManager';
-import { LifecycleScope } from '#/app/scopes';
 import { IFlagService } from '#/app/flag/flag';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
@@ -1173,11 +1172,3 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTowerService,
-  AgentTowerService,
-  ScopeActivation.OnScopeCreated,
-  'tower',
-);

@@ -1,7 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IConfigService } from '#/app/config/config';
@@ -133,11 +129,3 @@ function missingPermissionRules(
 function dedupePermissionRules(rules: readonly PermissionRule[]): PermissionRule[] {
   return missingPermissionRules([], rules);
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentPermissionRulesService,
-  AgentPermissionRulesService,
-  ScopeActivation.OnScopeCreated,
-  'permissionRules',
-);

@@ -1,5 +1,3 @@
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { resolveProjectDir } from '#/_base/utils/paths';
 
 import { ErrorCodes, Error2 } from '#/errors';
@@ -136,11 +134,3 @@ export class McpRegistryService implements IMcpRegistryService {
     return (await this.projects.projectDirAt({ root }, cwd)) ?? root;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IMcpRegistryService,
-  McpRegistryService,
-  ScopeActivation.OnScopeCreated,
-  'mcpRegistry',
-);

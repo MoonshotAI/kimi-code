@@ -24,7 +24,6 @@ import {
   type ExecutableToolResult,
   type ToolExecution,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 import {
   isWithinDirectory,
   resolvePathAccessPath,
@@ -341,11 +340,6 @@ export class GlobTool implements IGlobTool {
   }
 }
 
-registerAgentToolService(IGlobTool, GlobTool, {
-  name: 'Glob',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
 
 function createRgProbe(processService: IHostProcessService, cwd: string): RgProbe {
   return {

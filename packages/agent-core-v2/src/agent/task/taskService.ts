@@ -1,32 +1,28 @@
-import { event2FromRecord } from '#/app/event/event2';
 import { createDecorator } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { Emitter } from '#/_base/event';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { IEventDispatcher } from '#/state/eventDispatcher';
+import { codePointBoundaryStart } from '#/_base/text/code-points';
+import { userCancellationReason } from '#/_base/utils/abort';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import { IWireService } from '#/wire/wire';
-import type { WireRecord } from '#/wire/record';
-import { ToolTimeoutError } from '#/tool/executor/types';
-import { userCancellationReason } from '#/_base/utils/abort';
-import { codePointBoundaryStart } from '#/_base/text/code-points';
-import { TERMINAL_STATUSES } from './types';
-import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
-import type { AgentTaskInfo, AgentTaskStatus } from './types';
-import { agentTaskInfo } from './handler';
-import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
-import { IAgentTaskService } from './task';
-import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
-import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { WAIT_FOR_FLAG_ID } from '#/agent/tools/task/task-wait/flag';
+import { event2FromRecord } from '#/app/event/event2';
 import { IFlagService } from '#/app/flag/flag';
+import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { ToolTimeoutError } from '#/tool/executor/types';
+import type { WireRecord } from '#/wire/record';
+import { IWireService } from '#/wire/wire';
+import { agentTaskInfo } from './handler';
+import { type AgentTaskOutputSnapshot, type AgentTaskOutputTail, IAgentTaskService } from './task';
+import { taskKey, TaskStarted, TaskTerminated } from './taskOps';
+import { emptyOutputSnapshot, IAgentTaskOutputService } from './taskOutput';
+import { type AgentTaskInfo, type AgentTaskStatus, TERMINAL_STATUSES } from './types';
 
 export function isAgentTaskTerminal(status: AgentTaskStatus): boolean {
   return TERMINAL_STATUSES.has(status);
@@ -283,19 +279,3 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
     return output.slice(codePointBoundaryStart(output, Math.max(0, output.length - tailChars)));
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTaskHistoryService,
-  AgentTaskHistoryService,
-  ScopeActivation.OnScopeCreated,
-  'taskHistory',
-);
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentTaskService,
-  AgentTaskRequestService,
-  ScopeActivation.OnScopeCreated,
-  'taskRequests',
-);

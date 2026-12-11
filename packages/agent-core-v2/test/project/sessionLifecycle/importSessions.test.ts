@@ -8,7 +8,7 @@ import type { ServicesAccessor } from '#/_base/di/instantiation';
 import type { Scope } from '#/_base/di/scope';
 import { logSeed } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
-import { bootstrap } from '#/app/bootstrap/bootstrap';
+import { bootstrap } from '#/app/composition/bootstrap';
 import { IProjectService } from '#/app/project/project';
 import { ISessionIndex, ISessionIndexMirror } from '#/app/sessionIndex/sessionIndex';
 import { drainSessionIndexMirror } from '#/app/sessionIndex/sessionIndexMirrorService';

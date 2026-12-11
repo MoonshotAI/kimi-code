@@ -3,8 +3,6 @@ import type { UserPromptOrigin } from '#/agent/contextMemory/types';
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
 import { BugIndicatingError } from '#/_base/errors/errors';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IAgentConversationUndoParticipantRegistry } from '#/agent/contextMemory/conversationUndoParticipants';
 import { formatUndoUnavailableMessage } from '#/agent/contextMemory/contextOps';
@@ -290,11 +288,3 @@ export class AgentConversationUndoService
     );
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentConversationUndoService,
-  AgentConversationUndoService,
-  ScopeActivation.OnScopeCreated,
-  'undo',
-);

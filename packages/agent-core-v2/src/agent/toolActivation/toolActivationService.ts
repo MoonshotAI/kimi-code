@@ -2,8 +2,6 @@ import { type CollectionView } from '#/_base/di/collection';
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -152,11 +150,3 @@ export class AgentToolActivationService extends Service implements IAgentToolAct
     registration.dispose();
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolActivationService,
-  AgentToolActivationService,
-  ScopeActivation.OnScopeCreated,
-  'toolActivation',
-);

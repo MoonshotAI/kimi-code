@@ -1,23 +1,20 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
-import { BugIndicatingError } from '#/errors';
-import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { type AgentProfile, DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import {
-  IAgentProfileRegistry,
-  isVisibleAgentProfileSource,
-  type AgentProfileRegistration,
+    IAgentProfileRegistry,
+    isVisibleAgentProfileSource,
+    type AgentProfileRegistration,
 } from '#/app/agentProfileCatalog/agentProfileRegistry';
 import { BUILTIN_AGENT_PROFILE_SOURCE_ID } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
+import { BugIndicatingError } from '#/errors';
 
 import { ISessionAgentProfileCatalogSeed } from './agentProfileCatalogSeed';
 import {
-  ISessionAgentProfileCatalog,
-  type AgentProfileInspection,
-  type AgentProfileSuppressedCandidate,
+    ISessionAgentProfileCatalog,
+    type AgentProfileInspection,
+    type AgentProfileSuppressedCandidate,
 } from './sessionAgentProfileCatalog';
 
 interface ProfileCandidate {
@@ -183,11 +180,3 @@ export class SessionAgentProfileCatalogService
     this.inspections = inspections;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionAgentProfileCatalog,
-  SessionAgentProfileCatalogService,
-  ScopeActivation.OnScopeCreated,
-  'sessionAgentProfileCatalog',
-);

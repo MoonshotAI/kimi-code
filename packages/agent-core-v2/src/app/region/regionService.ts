@@ -6,10 +6,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { LifecycleScope } from '#/app/scopes';
-
 import { IRegionService } from './region';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -69,11 +66,3 @@ export class RegionService extends Disposable implements IRegionService {
     return this.resolver.current().region;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IRegionService,
-  RegionService,
-  ScopeActivation.OnScopeCreated,
-  'region',
-);

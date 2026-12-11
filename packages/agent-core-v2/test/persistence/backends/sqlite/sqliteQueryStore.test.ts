@@ -7,13 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { LifecycleScope } from '#/app/scopes';
-import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { ScopeActivation } from '#/_base/di/scope';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { ILogService, type ILogService as LogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
@@ -31,6 +26,10 @@ import {
 
 import { stubBootstrap } from '../../../app/bootstrap/stubs';
 import { stubLog } from '../../../_base/log/stubs';
+
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IQueryStore, SqliteQueryStore, ScopeActivation.OnDemand, 'storage'),
+};
 
 const DOCS = 'docs';
 
@@ -54,14 +53,6 @@ describe('SqliteQueryStore', () => {
   let disposeHost: (() => void) | undefined;
 
   beforeEach(async () => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IQueryStore,
-      SqliteQueryStore,
-      ScopeActivation.OnDemand,
-      'storage',
-    );
     homeDir = await fsp.mkdtemp(join(os.tmpdir(), 'sqlite-qs-'));
   });
 
@@ -81,7 +72,7 @@ describe('SqliteQueryStore', () => {
       stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
       stubPair(ILogService, log),
       stubPair(ITelemetryService, telemetry),
-    ]);
+    ], scopedTestServices);
     disposeHost = () => {
       host.dispose();
     };

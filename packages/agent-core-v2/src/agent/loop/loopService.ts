@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { Disposable, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
 import { IInstantiationService, ref, type LiveRef } from '#/_base/di/instantiation';
 import { ILogService } from '#/_base/log/log';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import {
@@ -1446,11 +1444,3 @@ function machineUserMessage(message: ContextMessage | undefined): UserMessage {
   if (message === undefined) return EMPTY_LOOP_PROMPT;
   return { role: 'user', content: [...message.content] };
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentLoopService,
-  AgentLoopService,
-  ScopeActivation.OnScopeCreated,
-  'loop',
-);

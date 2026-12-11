@@ -2,7 +2,6 @@ import { dirname, join } from 'pathe';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
   blockedErrorMessage,
@@ -12,7 +11,6 @@ import {
 import { IMcpManagementService } from '#/app/mcpManagement/mcpManagement';
 import { IPluginService } from '#/app/plugin/plugin';
 import { IProjectService } from '#/app/project/project';
-import { LifecycleScope } from '#/app/scopes';
 import { ErrorCodes, Error2 } from '#/errors';
 import {
   isMcpServerConfig,
@@ -822,10 +820,3 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-registerScopedService(
-  LifecycleScope.App,
-  IMcpConfigEditor,
-  McpConfigEditor,
-  ScopeActivation.OnDemand,
-  'mcpConfig',
-);

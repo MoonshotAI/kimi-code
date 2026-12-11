@@ -2,35 +2,38 @@ import { CLOSED, STEERED, type LoopEmitted, type TurnOutcome } from '@moonshot-a
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  _clearScopedRegistryForTests,
-  ScopeActivation,
-  registerScopedService,
-  type IAgentScopeHandle,
-  type Scope,
+    ScopeActivation,
+    type IAgentScopeHandle,
+    type Scope,
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { Emitter, Event } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
-import { IEventBus } from '#/app/event/eventBus';
-import type { Event2, Event2Class } from '#/app/event/event2';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { turnKey, type TurnModelState } from '#/agent/loop/turnOps';
-import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { ContextUndone } from '#/agent/undo/undoService';
+import type { Event2, Event2Class } from '#/app/event/event2';
+import { IEventBus } from '#/app/event/eventBus';
+import { LifecycleScope } from '#/app/scopes';
 import {
-  IAgentLifecycleService,
-  MAIN_AGENT_ID,
-  type AgentScopeCreatedEvent,
+    IAgentLifecycleService,
+    MAIN_AGENT_ID,
+    type AgentScopeCreatedEvent,
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionOutcomeMirror } from '#/session/sessionActivity/sessionOutcomeMirror';
 import { SessionOutcomeMirror } from '#/session/sessionActivity/sessionOutcomeMirrorService';
+import { ISessionMetadata, type SessionMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => {
+    add(IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
+    add(ISessionOutcomeMirror, SessionOutcomeMirror, ScopeActivation.OnScopeCreated, 'sessionActivity');
+  },
+};
 
 class FakeBus {
   private readonly handlers = new Map<string, Array<(e: Event2) => void>>();
@@ -141,10 +144,6 @@ describe('SessionOutcomeMirror (Session scope)', () => {
   let failNextWrite: boolean;
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.Session, IAgentLifecycleService, FakeAgentLifecycle, ScopeActivation.OnDemand, 'agentLifecycle');
-    registerScopedService(LifecycleScope.Session, ISessionOutcomeMirror, SessionOutcomeMirror, ScopeActivation.OnScopeCreated, 'sessionActivity');
-
     writes = [];
     touches = [];
     failNextWrite = false;
@@ -164,7 +163,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     };
 
     disposables = new DisposableStore();
-    host = createScopedTestHost();
+    host = createScopedTestHost([], scopedTestServices);
     session = host.child(LifecycleScope.Session, 'session-a', [
       stubPair(ISessionMetadata, metadata as unknown as ISessionMetadata),
     ]);

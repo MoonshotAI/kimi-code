@@ -1,4 +1,5 @@
 import { type CollectionToken } from '#/_base/di/collection';
+import { SyncDescriptor } from '#/_base/di/descriptors';
 import {
   ScopeUnits,
   type Fiber,
@@ -65,34 +66,39 @@ export abstract class Feature extends Service {
   contributeService<T>(
     scope: LifecycleScope,
     id: ServiceIdentifier<T>,
-    ctor: ServiceClassRecipe,
+    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T>,
     opts?: FiberProvideOptions,
   ): FiberHandle {
     this.provide(FeatureServiceContribution, { scope, id });
     return this.provide(ScopeUnits(scope), {
       name: `${this.name}:${String(id)}`,
       apply(fiber: Fiber): void {
-        fiber.provide(id, ctor, opts);
+        fiber.provide(id, ctorOrDescriptor, opts);
       },
     });
   }
 
   contributeAgentService<T>(
     id: ServiceIdentifier<T>,
-    ctor: ServiceClassRecipe,
+    ctorOrDescriptor: ServiceClassRecipe | SyncDescriptor<T>,
     opts?: FiberProvideOptions,
   ): FiberHandle {
-    return this.contributeService(LifecycleScope.Agent, id, ctor, opts);
+    return this.contributeService(LifecycleScope.Agent, id, ctorOrDescriptor, opts);
   }
 
   contributeTool<T extends AnyAgentTool>(
     id: ServiceIdentifier<T>,
-    ctor: AgentToolCtor<T>,
+    ctorOrDescriptor: AgentToolCtor<T> | SyncDescriptor<T>,
     options: AgentToolContributionOptions,
   ): void {
-    this.contributeService(LifecycleScope.Agent, id, ctor, {
+    this.contributeService(LifecycleScope.Agent, id, ctorOrDescriptor, {
       activation: ScopeActivation.OnDemand,
     });
+    const ctor = (
+      ctorOrDescriptor instanceof SyncDescriptor
+        ? ctorOrDescriptor.ctor
+        : ctorOrDescriptor
+    ) as AgentToolCtor<T>;
     this.provide(AgentToolContribution, { id, ctor, options });
   }
 

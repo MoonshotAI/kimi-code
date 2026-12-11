@@ -1,7 +1,5 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import { Service } from "#/_base/di/service";
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -1206,10 +1204,3 @@ function compactionCancelledReason(active: ActiveCompaction | null): Error {
   return error;
 }
 
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentFullCompactionService,
-  AgentFullCompactionService,
-  ScopeActivation.OnScopeCreated,
-  'fullCompaction',
-);

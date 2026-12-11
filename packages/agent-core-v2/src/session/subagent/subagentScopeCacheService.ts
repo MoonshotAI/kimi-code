@@ -1,8 +1,6 @@
 import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -192,11 +190,3 @@ export class SessionSubagentScopeCacheService
     });
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  ISessionSubagentScopeCacheService,
-  SessionSubagentScopeCacheService,
-  ScopeActivation.OnScopeCreated,
-  'subagent',
-);

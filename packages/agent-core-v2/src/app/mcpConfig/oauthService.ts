@@ -1,8 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
-import { LifecycleScope } from '#/app/scopes';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 
 import { IMcpOAuthStore } from './oauthStore';
@@ -33,11 +31,3 @@ export class AppMcpOAuthService extends McpOAuthService {
       });
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IMcpOAuthService,
-  AppMcpOAuthService,
-  ScopeActivation.OnScopeCreated,
-  'mcpConfig',
-);

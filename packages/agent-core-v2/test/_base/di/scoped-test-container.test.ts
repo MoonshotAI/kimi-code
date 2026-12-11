@@ -1,12 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { LifecycleScope } from '#/app/scopes';
-import {
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => add(IConsumer, Consumer),
+};
 
 interface IGreeter {
   greet(): string;
@@ -26,14 +25,9 @@ class Consumer implements IConsumer {
 }
 
 describe('scoped test container', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(LifecycleScope.Session, IConsumer, Consumer);
-  });
-
   it('injects a stubbed ancestor dependency into a child-layer service', () => {
     const stubGreeter: IGreeter = { greet: () => 'hello-from-stub' };
-    const host = createScopedTestHost([stubPair(IGreeter, stubGreeter)]);
+    const host = createScopedTestHost([stubPair(IGreeter, stubGreeter)], scopedTestServices);
     const session = host.child(LifecycleScope.Session, 's1');
 
     const consumer = session.accessor.get(IConsumer);
@@ -43,7 +37,7 @@ describe('scoped test container', () => {
   });
 
   it('stubs are isolated per scope (sibling scopes see different seeds)', () => {
-    const host = createScopedTestHost();
+    const host = createScopedTestHost([], scopedTestServices);
     const s1 = host.child(LifecycleScope.Session, 's1', [
       stubPair(IGreeter, { greet: () => 'one' }),
     ]);
@@ -58,7 +52,7 @@ describe('scoped test container', () => {
   });
 
   it('childOf builds deeper (Agent) scopes under a given parent', () => {
-    const host = createScopedTestHost([stubPair(IGreeter, { greet: () => 'deep' })]);
+    const host = createScopedTestHost([stubPair(IGreeter, { greet: () => 'deep' })], scopedTestServices);
     const session = host.child(LifecycleScope.Session, 's1');
     const agent = host.childOf(session, LifecycleScope.Agent, 'main', [
       stubPair(IGreeter, { greet: () => 'agent-local' }),

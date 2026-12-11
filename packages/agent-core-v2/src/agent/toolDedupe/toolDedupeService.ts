@@ -1,8 +1,6 @@
 import { createHash } from 'node:crypto';
 
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { defineState } from '#/state/state';
 import { canonicalTelemetryArgs } from '#/_base/utils/canonical-args';
 import type {
@@ -452,11 +450,3 @@ export const __testing = {
   REPEAT_FORCE_STOP_STREAK,
   REPEAT_BREAKER_STOP_REASON,
 };
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolDedupeService,
-  AgentToolDedupeService,
-  ScopeActivation.OnScopeCreated,
-  'toolDedupe',
-);

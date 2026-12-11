@@ -3,8 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 
 import { ErrorCodes, Error2 } from '#/errors';
@@ -687,11 +685,3 @@ function standaloneTestResult(
   ];
   return { success: true, output: lines.join('\n') };
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IMcpManagementService,
-  McpManagementService,
-  ScopeActivation.OnScopeCreated,
-  'mcpManagement',
-);

@@ -16,9 +16,6 @@ import {
   type HostWalkVisitor,
   IHostFileSystem,
   ISessionContext,
-  LifecycleScope,
-  registerScopedService,
-  ScopeActivation,
 } from '@moonshot-ai/agent-core-v2';
 
 import { IAcpConnection } from './acpConnection';
@@ -161,11 +158,3 @@ export class AcpHostFileSystem implements IHostFileSystem {
     return this.inner.remove(path);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  IHostFileSystem,
-  AcpHostFileSystem,
-  ScopeActivation.OnDemand,
-  'acp',
-);

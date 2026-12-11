@@ -326,8 +326,6 @@ function regenerateEntry() {
 }
 
 const REGISTER_NAMES = new Set([
-  'registerScopedService',
-  'registerAgentToolService',
   'registerErrorDomain',
   'registerConfigSection',
   'registerAgentProfile',
