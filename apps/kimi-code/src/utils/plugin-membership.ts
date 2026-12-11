@@ -31,23 +31,22 @@ export type PluginInstallMembershipState =
   | { readonly kind: 'signed-out' }
   | { readonly kind: 'signed-in'; readonly codeMember: boolean };
 
-function readBillingType(billing: unknown): string {
-  if (typeof billing === 'string') return billing.trim().toLowerCase();
-  if (typeof billing !== 'object' || billing === null || !('type' in billing)) return '';
-  const type = billing.type;
-  return typeof type === 'string' ? type.trim().toLowerCase() : '';
+function normalizedBillingType(billing: unknown): string {
+  const raw =
+    typeof billing === 'object' && billing !== null && 'type' in billing
+      ? (billing as { type?: unknown }).type
+      : billing;
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
 }
 
 export function isMembershipCreditPluginEntry(
   entry: Pick<PluginMarketplaceEntry, 'id' | 'billing' | 'tier' | 'distribution'>,
 ): boolean {
-  const billingType = readBillingType(entry.billing);
-  if (billingType === 'free') return false;
-  if (MEMBERSHIP_BILLING_TYPES.has(billingType)) return true;
-  const official = entry.distribution?.category !== undefined
-    ? entry.distribution.category === 'official'
-    : entry.tier === 'official';
-  return official && MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING.has(entry.id);
+  const billing = normalizedBillingType(entry.billing);
+  if (billing === 'free') return false;
+  if (MEMBERSHIP_BILLING_TYPES.has(billing)) return true;
+  const category = entry.distribution?.category ?? entry.tier;
+  return category === 'official' && MEMBERSHIP_PLUGIN_IDS_PENDING_CATALOG_BILLING.has(entry.id);
 }
 
 export function isCodeMembershipPlan(userLevel: number, goodsVersion?: number): boolean {
