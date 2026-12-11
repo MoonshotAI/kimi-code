@@ -16,10 +16,10 @@ import { detectFileType, sniffImageDimensions } from '#/agent/media/file-type';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
 import { lowerMessage as lowerOpenAI } from '@moonshot-ai/core/llm/builtin/protocol/openai/lower';
 import { lowerMessage as lowerAnthropic } from '@moonshot-ai/core/llm/builtin/protocol/anthropic/lower';
-import { providerImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES } from '@moonshot-ai/core/llm/protocol/kit/media';
 import type { Message, ToolMessage } from '@moonshot-ai/core/llm/message';
 import { degradeLeadingMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
+import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
@@ -200,7 +200,7 @@ describe('SessionMediaStoreService', () => {
           preserveThinking: false,
           toolMessageConversion: undefined,
         })
-      : lowerAnthropic(message, providerImagePolicy().acceptedMimes);
+      : lowerAnthropic(message, BASELINE_IMAGE_MIMES);
     expect(JSON.stringify(wire)).toContain(JSON.stringify(encodedPath!).slice(1, -1));
     expect(JSON.stringify(wire)).not.toContain(bytes.toString('base64'));
   });
@@ -408,6 +408,16 @@ describe('SessionMediaStoreService', () => {
     expect(stored?.mimeType).toBe('video/mp4');
     expect(stored?.filename).toBe('clip.mp4');
     expect(Buffer.from(stored!.bytes)).toEqual(BYTES);
+  });
+
+  it('resolves budget-qualified daemon references against the single content-addressed file', async () => {
+    const plain = await store.put({ bytes: BYTES, mimeType: 'image/png', filename: 'shot.png' });
+    const ref = parseDaemonFileUrl(plain)!;
+    const readRef = buildDaemonFileUrl(ref.fileId, { budget: 'read' });
+
+    expect(parseDaemonFileUrl(plain)).toEqual({ fileId: ref.fileId });
+    expect(parseDaemonFileUrl(readRef)).toEqual({ fileId: ref.fileId, budget: 'read' });
+    expect(Buffer.from((await store.get(readRef))!.bytes)).toEqual(BYTES);
   });
 
   it('opens canonical media with its persisted download metadata', async () => {

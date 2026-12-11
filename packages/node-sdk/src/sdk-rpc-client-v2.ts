@@ -258,6 +258,7 @@ import {
   type ProjectInstance,
   type ProjectInstanceLease,
   type ClientKind,
+  IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -3347,7 +3348,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     telemetry: rpc.telemetry,
     ensureConfigFile: () => rpc.ensureConfigFile(),
     onClose: () => rpc.close(),
-    imageLimits: undefined,
+    imageLimits: rpc.engineAccessor.get(IImageLimitsService),
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: async ({ sessionId }) => {
       const session = getLiveSessionById(rpc.engineAccessor, sessionId);

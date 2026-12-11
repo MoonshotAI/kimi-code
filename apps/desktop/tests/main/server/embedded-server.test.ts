@@ -356,7 +356,7 @@ describe('startDesktopServer', () => {
     expect(startBrowserTestEndpointMock).not.toHaveBeenCalled();
 
     const handle = await startDesktopServer({ debugEndpoints: true });
-    expect(startBrowserTestEndpointMock).toHaveBeenCalledExactlyOnceWith(browserHost, 'browser-test-token');
+    expect(startBrowserTestEndpointMock).toHaveBeenCalledExactlyOnceWith(browserHost, 'browser-test-token', expect.anything());
     await handle.close();
     expect(testEndpointCloseMock).toHaveBeenCalledOnce();
   });

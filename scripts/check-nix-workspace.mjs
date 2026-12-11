@@ -1,217 +1,68 @@
 #!/usr/bin/env node
-import { readFileSync, existsSync, readdirSync } from "node:fs";
-import { resolve, join } from "node:path";
+import { globSync, readFileSync } from 'node:fs';
+import { join, posix, resolve, sep } from 'node:path';
 
-const ROOT = resolve(import.meta.dirname, "..");
-const FLAKE_NIX = join(ROOT, "flake.nix");
-const START_PKG = "@moonshot-ai/kimi-code";
+const root = resolve(import.meta.dirname, '..');
+const read = (file) => readFileSync(join(root, file), 'utf8');
 
-function getWorkspaceGlobs() {
-  const yamlPath = join(ROOT, "pnpm-workspace.yaml");
-  const content = readFileSync(yamlPath, "utf8");
-  const lines = content.split("\n");
-  const globs = [];
-  let inPackages = false;
-  for (const line of lines) {
-    if (line.startsWith("packages:")) {
-      inPackages = true;
-      continue;
-    }
-    if (inPackages) {
-      const match = line.match(/^\s+-\s+(.+)$/);
-      if (match) {
-        globs.push(match[1]);
-      } else if (line.trim() !== "" && !line.startsWith(" ")) {
-        break;
-      }
-    }
+function workspaceMembers() {
+  const lines = read('pnpm-workspace.yaml').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^packages:\s*(?:#.*)?$/.test(line));
+  if (start === -1) throw new Error('Expected a packages list in pnpm-workspace.yaml');
+  const includes = [];
+  const excludes = ['**/node_modules/**'];
+  for (const line of lines.slice(start + 1)) {
+    const trimmed = line.trim();
+    if (trimmed === '' || trimmed.startsWith('#')) continue;
+    if (/^[\w-]+:/.test(line)) break;
+    const match = trimmed.match(/^-\s+(?:'([^']+)'|"([^"]+)"|([^\s#'"]+))(?:\s+#.*)?$/);
+    if (!match) throw new Error(`Unsupported pnpm-workspace.yaml packages entry: ${line}`);
+    const pattern = match[1] ?? match[2] ?? match[3];
+    if (pattern.startsWith('!')) excludes.push(posix.join(pattern.slice(1), 'package.json'));
+    else includes.push(posix.join(pattern, 'package.json'));
   }
-  return globs;
+  const paths = new Set(globSync(includes, { cwd: root, exclude: excludes })
+    .map((file) => posix.dirname(file.split(sep).join('/'))));
+  if (paths.size === 0) throw new Error('No workspace package manifests found');
+  const names = new Set();
+  for (const dir of paths) {
+    const manifest = posix.join(dir, 'package.json');
+    const { name } = JSON.parse(read(manifest));
+    if (typeof name !== 'string' || !name || names.has(name)) throw new Error(`Invalid or duplicate package name in ${manifest}: ${name}`);
+    names.add(name);
+  }
+  return { workspacePaths: [...paths].map((dir) => `./${dir}`), workspaceNames: [...names] };
 }
 
-function expandGlobsSafe(globs) {
-  const dirs = [];
-  for (const g of globs) {
-    if (g.endsWith("/*")) {
-      const base = g.slice(0, -2);
-      const basePath = join(ROOT, base);
-      if (!existsSync(basePath)) continue;
-      for (const entry of readdirSync(basePath, { withFileTypes: true })) {
-        if (entry.isDirectory()) {
-          dirs.push(join(base, entry.name));
-        }
-      }
-    } else {
-      const p = join(ROOT, g);
-      if (existsSync(p)) {
-        dirs.push(g);
-      }
-    }
-  }
-  return dirs;
+function flakeList(source, key) {
+  const match = source.match(new RegExp(`^\\s*${key}\\s*=\\s*\\[([^\\]]*)\\]\\s*;`, 'm'));
+  if (!match) throw new Error(`Expected literal ${key} list in flake.nix`);
+  const tokens = match[1].trim().split(/\s+/).filter(Boolean);
+  return tokens.map((token) => {
+    const entry = key === 'workspaceNames' ? /^"([^"]+)"$/.exec(token) : /^(\.\/[^\s]+)$/.exec(token);
+    if (!entry) throw new Error(`Invalid ${key} entry: ${token}`);
+    return entry[1];
+  });
 }
 
-function buildWorkspaceMap(dirs) {
-  const map = new Map();
-  for (const dir of dirs) {
-    const pkgPath = join(ROOT, dir, "package.json");
-    if (!existsSync(pkgPath)) continue;
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (pkg.name) {
-      map.set(pkg.name, dir);
-    }
-  }
-  return map;
-}
-
-function resolveWorkspaceDeps(workspaceMap, startName) {
-  const visited = new Set();
-  const closure = new Set();
-
-  function visit(name) {
-    if (visited.has(name)) return;
-    visited.add(name);
-
-    const dir = workspaceMap.get(name);
-    if (!dir) return;
-
-    const pkgPath = join(ROOT, dir, "package.json");
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-    const depSections = [
-      pkg.dependencies,
-      pkg.devDependencies,
-      pkg.peerDependencies,
+try {
+  const expected = workspaceMembers();
+  if (!expected.workspaceNames.includes('@moonshot-ai/kimi-code')) throw new Error('CLI workspace @moonshot-ai/kimi-code missing');
+  const flake = read('flake.nix').replace(/\/\*[\s\S]*?\*\/|#[^\n]*/g, '');
+  for (const [key, values] of Object.entries(expected)) {
+    const actual = flakeList(flake, key);
+    const problems = [
+      ...values.filter((value) => !actual.includes(value)).map((value) => `missing ${value}`),
+      ...actual.filter((value) => !values.includes(value)).map((value) => `stale ${value}`),
+      ...actual.filter((value, index) => actual.indexOf(value) !== index).map((value) => `duplicate ${value}`),
     ];
-
-    for (const section of depSections) {
-      if (!section) continue;
-      for (const [depName, specifier] of Object.entries(section)) {
-        if (
-          typeof specifier === "string" &&
-          (specifier.includes("workspace") || specifier.startsWith("link:"))
-        ) {
-          closure.add(depName);
-          visit(depName);
-        }
-      }
+    if (problems.length) {
+      console.error(`flake.nix ${key}: ${problems.join(', ')}`);
+      process.exitCode = 1;
     }
   }
-
-  visit(startName);
-  return closure;
+  if (!process.exitCode) console.log(`flake.nix matches all ${expected.workspaceNames.length} workspace members.`);
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 }
-
-function parseFlakeNix() {
-  const content = readFileSync(FLAKE_NIX, "utf8");
-
-  function extractArray(label) {
-    const regex = new RegExp(
-      `${label}\\s*=\\s*\\[(.*?)\\]`,
-      "s"
-    );
-    const match = content.match(regex);
-    if (!match) {
-      throw new Error(`Could not find ${label} in flake.nix`);
-    }
-    const items = [];
-    const itemRegex = label === "workspacePaths" ? /\.\/[^\s\]]+/g : /"([^"]+)"/g;
-    let m;
-    if (label === "workspacePaths") {
-      while ((m = itemRegex.exec(match[1])) !== null) {
-        items.push(m[0]);
-      }
-    } else {
-      while ((m = itemRegex.exec(match[1])) !== null) {
-        items.push(m[1]);
-      }
-    }
-    return items;
-  }
-
-  return {
-    names: extractArray("workspaceNames"),
-    paths: extractArray("workspacePaths"),
-  };
-}
-
-function main() {
-  const globs = getWorkspaceGlobs();
-  const dirs = expandGlobsSafe(globs);
-  const workspaceMap = buildWorkspaceMap(dirs);
-
-  if (!workspaceMap.has(START_PKG)) {
-    console.error(`Start package ${START_PKG} not found in workspace.`);
-    process.exit(1);
-  }
-
-  const closure = resolveWorkspaceDeps(workspaceMap, START_PKG);
-  /** @type {string[]} */
-  const closureNames = [...closure].sort((a, b) => a.localeCompare(b));
-
-  const flake = parseFlakeNix();
-  const flakeNameSet = new Set(flake.names);
-  const flakePathSet = new Set(flake.paths);
-
-  const missingNames = closureNames.filter((n) => !flakeNameSet.has(n));
-  /** @type {Array<{name: string, path: string}>} */
-  const missingPaths = [];
-  for (const name of closureNames) {
-    const dir = workspaceMap.get(name);
-    if (dir && !flakePathSet.has(`./${dir}`)) {
-      missingPaths.push({ name, path: `./${dir}` });
-    }
-  }
-
-  if (!flakeNameSet.has(START_PKG)) {
-    missingNames.unshift(START_PKG);
-  }
-  const startDir = workspaceMap.get(START_PKG);
-  if (startDir && !flakePathSet.has(`./${startDir}`)) {
-    missingPaths.unshift({ name: START_PKG, path: `./${startDir}` });
-  }
-
-  const ok = missingNames.length === 0 && missingPaths.length === 0;
-
-  if (!ok) {
-    console.error("❌ flake.nix workspace lists are out of sync.\n");
-
-    if (missingNames.length > 0) {
-      console.error(
-        "The following workspace packages are missing from flake.nix workspaceNames:"
-      );
-      for (const n of missingNames) {
-        console.error(`  - ${n}`);
-      }
-      console.error("");
-    }
-
-    if (missingPaths.length > 0) {
-      console.error(
-        "The following workspace paths are missing from flake.nix workspacePaths:"
-      );
-      for (const { name, path } of missingPaths) {
-        console.error(`  - ${path}  (${name})`);
-      }
-      console.error("");
-    }
-
-    console.error(
-      "Please add the missing entries to both workspaceNames and workspacePaths in flake.nix."
-    );
-    console.error(
-      `\nExpected workspaceNames (${flake.names.length + missingNames.length} total):`
-    );
-    const expectedNames = new Set([...flake.names, ...missingNames.map((m) => m)]);
-    for (const n of [...expectedNames].sort((a, b) => a.localeCompare(b))) {
-      console.error(`  ${n}`);
-    }
-
-    process.exit(1);
-  }
-
-  console.log(
-    `✅ All ${closureNames.length} recursive workspace dependencies are present in flake.nix.`
-  );
-}
-
-main();
