@@ -263,9 +263,7 @@ const description = computed(() =>
   padding: 14px 0 14px var(--space-2);
 }
 
-.plugin-row--dimmed .plugin-row__name,
-.plugin-row--dimmed .plugin-row__description,
-.plugin-row--dimmed .plugin-row__meta {
+.plugin-row--dimmed .plugin-row__name {
   color: var(--color-text-faint);
 }
 </style>
