@@ -7,7 +7,6 @@ import {
 	type Element,
 	EMPTY_RECT,
 	hooksSymbol,
-	type LayoutNode,
 	layoutSymbol,
 	type Rect,
 	ScrollView,
@@ -75,6 +74,10 @@ function allocateMainAxis(
 	gap: number,
 	measure: (child: Element) => number,
 ): number[] {
+	const bases = children.map((child) => {
+		const basis = child[layoutSymbol].style.flexBasis;
+		return typeof basis === "number" ? basis : measure(child);
+	});
 	const items: StackSizing[] = children.map((child) => {
 		const { style } = child[layoutSymbol];
 		return {
@@ -84,10 +87,6 @@ function allocateMainAxis(
 			minSize: direction === "row" ? style.minWidth : style.minHeight,
 			maxSize: direction === "row" ? style.maxWidth : style.maxHeight,
 		};
-	});
-	const bases = children.map((child, index) => {
-		const { basis } = items[index]!;
-		return typeof basis === "number" ? basis : measure(child);
 	});
 	return allocateStackSizes(items, bases, available, gap);
 }
@@ -109,9 +108,16 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 	return { widths, naturalHeights, height: height ?? tallest };
 }
 
+function flowHeight(child: Element, width: number): number {
+	const [height = 0] = allocateMainAxis([child], "column", undefined, 0, (item) => naturalHeight(item, width));
+	return height;
+}
+
 function naturalHeight(element: Element, width: number): number {
 	if (element instanceof CellCanvas) return element[hooksSymbol].measureHeight(Math.max(1, width));
 	if (!(element instanceof Box)) return 0;
+	const measureHeight = element[hooksSymbol]?.naturalHeight;
+	if (measureHeight) return measureHeight(width);
 	const { style } = element[layoutSymbol];
 	const padding = paddingOf(style);
 	const children = visibleChildren(element);
@@ -124,6 +130,8 @@ function naturalHeight(element: Element, width: number): number {
 function intrinsicWidth(element: Element, width: number): number {
 	if (element instanceof CellCanvas) return element[hooksSymbol].measureWidth(width);
 	if (!(element instanceof Box)) return 0;
+	const measureWidth = element[hooksSymbol]?.intrinsicWidth;
+	if (measureWidth) return measureWidth(width);
 	const { style } = element[layoutSymbol];
 	const children = visibleChildren(element);
 	const inner = innerWidth(element, width);
@@ -147,11 +155,17 @@ function placeElement(element: Element, rect: Rect, parentClip: Rect): void {
 	const node = element[layoutSymbol];
 	node.rect = rect;
 	node.clip = intersect(parentClip, rect);
-	if (element instanceof Box) placeContent(element);
+	if (element instanceof CellCanvas) {
+		element[hooksSymbol].beforeLayout?.(rect);
+	} else if (element instanceof Box) {
+		element[hooksSymbol]?.beforeLayout?.(rect);
+		placeContent(element);
+	}
 }
 
-/** Clip for the children of a box: its own clip without its padding. */
-function contentClip(node: LayoutNode): Rect {
+function contentClip(box: Box): Rect {
+	const node = box[layoutSymbol];
+	if (box[hooksSymbol]?.clipsAtRect?.()) return node.clip;
 	const { rect } = node;
 	const padding = paddingOf(node.style);
 	return intersect(node.clip, {
@@ -176,16 +190,17 @@ function placeContent(box: Box): void {
 		return;
 	}
 	const padding = paddingOf(style);
-	const clip = contentClip(node);
+	const clip = contentClip(box);
 	const x = rect.x + padding.left;
 	const y = rect.y + padding.top;
+	const inFlow = box[hooksSymbol]?.placesInFlow?.() ?? false;
 	if (!(box instanceof ScrollView)) {
 		const height = Math.max(0, rect.height - padding.top - padding.bottom);
-		placeChildren(style, children, x, y, width, height, clip);
+		placeChildren(style, children, x, y, width, height, clip, inFlow);
 		return;
 	}
 	const scrollTop = box.scrollTop;
-	const used = placeChildren(style, children, x, y - scrollTop, width, undefined, clip);
+	const used = placeChildren(style, children, x, y - scrollTop, width, undefined, clip, inFlow);
 	box[hooksSymbol].afterLayout(padding.top + used + padding.bottom, rect.height);
 	const deltaY = scrollTop - box.scrollTop;
 	if (deltaY !== 0) {
@@ -201,8 +216,18 @@ function placeChildren(
 	width: number,
 	height: number | undefined,
 	clip: Rect,
+	inFlow: boolean,
 ): number {
 	const gap = style.gap ?? 0;
+	if (inFlow && style.flexDirection !== "row") {
+		let childY = y;
+		for (const child of children) {
+			const childHeight = flowHeight(child, width);
+			placeElement(child, { x, y: childY, width, height: childHeight }, clip);
+			childY += childHeight + gap;
+		}
+		return Math.max(0, childY - y - gap);
+	}
 	if (style.flexDirection === "row") {
 		const plan = planRow(style, children, width, height);
 		const align = style.alignItems ?? "stretch";
@@ -232,6 +257,7 @@ function translate(element: Element, deltaY: number, parentClip: Rect): void {
 	if (node.rect === EMPTY_RECT) return;
 	node.rect = { ...node.rect, y: node.rect.y + deltaY };
 	node.clip = intersect(parentClip, node.rect);
-	const clip = contentClip(node);
+	if (!(element instanceof Box)) return;
+	const clip = contentClip(element);
 	for (const child of node.children) translate(child, deltaY, clip);
 }

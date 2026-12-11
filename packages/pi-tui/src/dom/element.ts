@@ -44,7 +44,6 @@ export interface PaintContext {
 }
 
 export const layoutSymbol = Symbol("pi-tui.dom.layout");
-/** Lets layout and paint call the protected methods of CellCanvas and ScrollView. */
 export const hooksSymbol = Symbol("pi-tui.dom.hooks");
 
 export interface LayoutNode {
@@ -57,13 +56,24 @@ export interface LayoutNode {
 	host?: DocumentHost;
 }
 
-export interface CanvasHooks {
+export interface LayoutHooks {
+	beforeLayout?(rect: Rect): void;
+}
+
+export interface CanvasHooks extends LayoutHooks {
 	measureWidth(width: number): number;
 	measureHeight(width: number): number;
 	paint(context: PaintContext): void;
 }
 
-export interface ScrollHooks {
+export interface BoxHooks extends LayoutHooks {
+	naturalHeight?(width: number): number;
+	intrinsicWidth?(width: number): number;
+	placesInFlow?(): boolean;
+	clipsAtRect?(): boolean;
+}
+
+export interface ScrollHooks extends BoxHooks {
 	contentWidth(width: number): number;
 	afterLayout(contentHeight: number, viewportHeight: number): void;
 }
@@ -161,6 +171,7 @@ export abstract class Element {
 
 export class Box extends Element {
 	declare readonly style: BoxStyle;
+	declare readonly [hooksSymbol]?: BoxHooks;
 
 	append(...elements: Element[]): void {
 		for (const element of elements) this.insertBefore(element, null);
@@ -189,7 +200,7 @@ export class Box extends Element {
 }
 
 export class ScrollView extends Box {
-	readonly [hooksSymbol]: ScrollHooks = {
+	override readonly [hooksSymbol]: ScrollHooks = {
 		contentWidth: (width) => this.contentWidth(width),
 		afterLayout: (contentHeight, viewportHeight) => this.afterLayout(contentHeight, viewportHeight),
 	};
@@ -219,9 +230,11 @@ export abstract class CellCanvas extends Element {
 		measureWidth: (width) => this.measureWidth(width),
 		measureHeight: (width) => this.measureHeight(width),
 		paint: (context) => this.paint(context),
+		beforeLayout: (rect) => this.beforeLayout(rect),
 	};
 
 	protected abstract measureWidth(width: number): number;
 	protected abstract measureHeight(width: number): number;
 	protected abstract paint(context: PaintContext): void;
+	protected beforeLayout(_rect: Rect): void {}
 }

@@ -1,8 +1,9 @@
 import type { TuiDocument } from "../src/dom/document.ts";
+import type { TuiStopOptions } from "../src/tui.ts";
 import { TuiDomScreen, type TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
 import { VirtualTerminal, type VirtualTerminalCell } from "./virtual-terminal.ts";
 
-class RecordingTerminal extends VirtualTerminal {
+export class RecordingTerminal extends VirtualTerminal {
 	readonly writes: string[] = [];
 
 	override write(data: string): void {
@@ -31,12 +32,18 @@ export class TestTui {
 		await this.flush();
 	}
 
-	stop(): void {
-		this.host.stop();
+	stop(options?: TuiStopOptions): void {
+		this.host.stop(options);
 	}
 
 	async flush(): Promise<void> {
 		await this.terminal.waitForRender();
+	}
+
+	async draw(): Promise<string[]> {
+		this.host.renderNow();
+		await this.terminal.flush();
+		return this.screen();
 	}
 
 	async resize(columns: number, rows: number): Promise<void> {
