@@ -80,6 +80,14 @@ async function toggleMenu(event: MouseEvent): Promise<void> {
   }
 }
 
+function moveMenuFocus(event: KeyboardEvent, container: HTMLElement | null | undefined): void {
+  const items = [...(container?.querySelectorAll<HTMLElement>('.ui-menu-item') ?? [])];
+  const next = menuNavigationIndex(event.key, event.shiftKey, items.indexOf(document.activeElement as HTMLElement), items.length);
+  if (next === null) return;
+  event.preventDefault();
+  items[next]?.focus();
+}
+
 function onMenuKeydown(event: KeyboardEvent): void {
   if (event.isComposing) return;
   if (event.key === 'Escape') {
@@ -94,11 +102,7 @@ function onMenuKeydown(event: KeyboardEvent): void {
     void openSubmenu();
     return;
   }
-  const items = [...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item') ?? [])];
-  const next = menuNavigationIndex(event.key, event.shiftKey, items.indexOf(document.activeElement as HTMLElement), items.length);
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
+  moveMenuFocus(event, menuRef.value?.el);
 }
 
 function onSubmenuKeydown(event: KeyboardEvent): void {
@@ -110,11 +114,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
     projectItemRef.value?.focus();
     return;
   }
-  const items = [...(submenuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item') ?? [])];
-  const next = menuNavigationIndex(event.key, event.shiftKey, items.indexOf(document.activeElement as HTMLElement), items.length);
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
+  moveMenuFocus(event, submenuRef.value?.el);
 }
 </script>
 

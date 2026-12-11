@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginSectionList from './PluginSectionList.vue';
-import { usePluginPresentation } from './pluginPresentation';
+import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -23,15 +23,8 @@ const { t, locale } = useI18n();
 const { officialRows, curatedRows } = usePlugins({ locale });
 const { marketplaceMeta } = usePluginPresentation();
 
-function matchesSearch(row: PluginViewModel): boolean {
-  const query = props.search.trim().toLocaleLowerCase();
-  if (query === '') return true;
-  return [row.displayName, row.shortDescription ?? '']
-    .some((value) => value.toLocaleLowerCase().includes(query));
-}
-
-const visibleOfficialRows = computed(() => officialRows.value.filter(matchesSearch));
-const visibleCuratedRows = computed(() => curatedRows.value.filter(matchesSearch));
+const visibleOfficialRows = computed(() => officialRows.value.filter((row) => matchesPluginSearch(row, props.search)));
+const visibleCuratedRows = computed(() => curatedRows.value.filter((row) => matchesPluginSearch(row, props.search)));
 const sections = computed(() => [
   { key: 'official', title: t('settings.plugins.official'), rows: visibleOfficialRows.value },
   { key: 'curated', title: t('settings.plugins.curated'), rows: visibleCuratedRows.value },

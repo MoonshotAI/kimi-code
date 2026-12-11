@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginSectionList from './PluginSectionList.vue';
-import { usePluginPresentation } from './pluginPresentation';
+import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
 import type { PluginRowAttention } from './usePluginRowStates';
 
 const props = withDefaults(defineProps<{
@@ -26,16 +26,9 @@ const { t, locale } = useI18n();
 const { installedRows, installedGroups } = usePlugins({ locale });
 const { installedMeta } = usePluginPresentation();
 
-function matchesSearch(row: PluginViewModel): boolean {
-  const query = props.search.trim().toLocaleLowerCase();
-  if (query === '') return true;
-  return [row.displayName, row.shortDescription ?? '']
-    .some((value) => value.toLocaleLowerCase().includes(query));
-}
-
 const sections = computed(() => [
-  { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom.filter(matchesSearch) },
-  { key: 'marketplace', title: t('settings.plugins.marketplaceGroup'), rows: installedGroups.value.marketplace.filter(matchesSearch) },
+  { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom.filter((row) => matchesPluginSearch(row, props.search)) },
+  { key: 'marketplace', title: t('settings.plugins.marketplaceGroup'), rows: installedGroups.value.marketplace.filter((row) => matchesPluginSearch(row, props.search)) },
 ]);
 const hasVisibleRows = computed(() => sections.value.some((section) => section.rows.length > 0));
 const searching = computed(() => props.search.trim() !== '');
