@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 
 import * as fc from 'fast-check';
-import { batch, call, disconnect, held, say, streamError, think, thinkSigned, type Hold, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import { createTestHome } from '@moonshot-ai/testkit/fixtures';
+import { batch, call, disconnect, held, read, say, streamError, think, thinkSigned, write, type Hold, type ModelRequest, type ReplyStep, type ScriptedStep } from '@moonshot-ai/testkit/model';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPlanService } from '#/features/plan/plan';
@@ -190,7 +192,10 @@ export function holdPlan(ops: SequenceOps = 'pr'): fc.Arbitrary<HoldPlan> {
 export function sequenceCommands(config: SequenceConfig, ops: SequenceOps = 'pr'): fc.Arbitrary<SequenceCommand>[] {
   const prompt = config.images ? fc.constantFrom<TurnKind>('prompt', 'prompt', 'image') : fc.constant<TurnKind>('prompt');
   const reply = replyPlan(config, ops);
-  const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [{ arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 }] : [];
+  const nightly: fc.WeightedArbitrary<SequenceCommand>[] = ops === 'nightly' ? [
+    { arbitrary: fc.constant<SequenceCommand>(new BackgroundTaskCommand()), weight: 2 },
+    { arbitrary: fc.tuple(fc.constantFrom<ToolResultCase>('read after write', 'invalid arguments'), fc.nat({ max: 999 })).map(([kind, value]) => new ToolResultCommand(kind, value)), weight: 1 },
+  ] : [];
   const optional: fc.WeightedArbitrary<SequenceCommand>[] = config.thinking
     ? [{ arbitrary: reply.map((plan): SequenceCommand => new ThinkingCommand(plan)), weight: 1 }]
     : [];
@@ -232,20 +237,33 @@ function mcpEvents(): fc.Arbitrary<SequenceCommand> {
 }
 
 async function runTurn(state: SequenceState, conversation: Conversation, plan: ReplyPlan, kind: TurnKind, step: string): Promise<void> {
+  return runScriptedTurn(state, conversation, stepsOf(state.nextTurn, plan, state), plan.answers, kind, step);
+}
+
+async function runScriptedTurn(
+  state: SequenceState,
+  conversation: Conversation,
+  steps: readonly ScriptedStep[],
+  answers: readonly ApprovalAnswer[],
+  kind: TurnKind,
+  step: string,
+  checkResults?: (requests: readonly ModelRequest[]) => string[],
+): Promise<void> {
   const turn = state.nextTurn;
   state.nextTurn += 1;
   const text = turnText(turn, 'Check the shapes.');
   const since = conversation.model.requests().length;
   const stops = conversation.stops;
-  const script = { turn, text, steps: stepsOf(turn, plan, state), answers: plan.answers };
+  const script = { turn, text, steps, answers };
   if (kind === 'skill') await conversation.activateSkill(script);
   else await conversation.prompt(script, kind === 'image');
   state.turnPrompts.push(text);
   await conversation.settle();
   await syncPlan(state, conversation);
-  const requests = conversation.turnRequests(turn, since).map((request) => request.index);
+  const observed = conversation.turnRequests(turn, since);
+  const requests = observed.map((request) => request.index);
   const finished = requests.length > 0 && conversation.stops === stops ? { turn, text, kind, requests } : undefined;
-  checkStep(state, conversation, step, [], finished);
+  checkStep(state, conversation, step, checkResults?.(conversation.model.requests().slice(since)) ?? [], finished);
 }
 
 export function stepsOf(turn: number, plan: ReplyPlan, state: Readonly<SequenceState>): ScriptedStep[] {
@@ -372,6 +390,45 @@ export class PromptCommand implements SequenceCommand {
   toString(): string {
     const how = { prompt: 'prompt', image: 'prompt with an image', skill: `activate the skill` }[this.kind];
     return `${how}: ${describePlan(this.plan)}`;
+  }
+}
+
+type ToolResultCase = 'read after write' | 'invalid arguments';
+
+export class ToolResultCommand implements SequenceCommand {
+  constructor(readonly kind: ToolResultCase, readonly value: number) {}
+
+  check(state: Readonly<SequenceState>): boolean {
+    return state.planFile === undefined && state.permission !== 'auto';
+  }
+
+  async run(state: SequenceState, conversation: Conversation): Promise<void> {
+    const turn = state.nextTurn;
+    const callId = `result_${String(turn)}`;
+    const observe = (reply: ReplyStep, expected: string) => {
+      const step = state.config.provider === 'google-genai' && state.config.thinking ? withFirstCallSigned(reply) : reply;
+      const steps = [step, say(`Turn ${String(turn)} is done.`)];
+      return runScriptedTurn(state, conversation, steps, [], 'prompt', this.toString(), (requests) => {
+        const result = requests.flatMap((request) => request.view.messages).find((message) => message.role === 'tool' && message.callId === callId);
+        return result?.text.includes(expected) === true ? [] : [`expected tool result ${callId} to contain ${JSON.stringify(expected)}, got ${JSON.stringify(result?.text)}`];
+      });
+    };
+    if (this.kind === 'invalid arguments') {
+      await observe(call(SHAPE_TOOL, { shape: this.value }, { id: callId, invalid: true }), 'Invalid args for tool');
+      return;
+    }
+    const home = await createTestHome('tool-sequence');
+    try {
+      const path = join(home.workspace, 'sample.txt');
+      const content = `sample ${String(turn)}.${String(this.value)}`;
+      await observe(batch(write({ path, content }), read(path, { id: callId })), content);
+    } finally {
+      await home.remove();
+    }
+  }
+
+  toString(): string {
+    return `tool result: ${this.kind} (${String(this.value)})`;
   }
 }
 
@@ -814,6 +871,7 @@ export class PermissionCommand implements SequenceCommand {
 const COMMAND_TYPES = {
   PromptCommand,
   ThinkingCommand,
+  ToolResultCommand,
   ClearPlanCommand,
   ShellCommand,
   PlanModeCommand,

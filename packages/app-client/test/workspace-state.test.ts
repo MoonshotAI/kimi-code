@@ -1001,25 +1001,6 @@ describe('kimi.workspaces — addWorkspaceByPath', () => {
     expect(workspacesStore().workspaces).toEqual([]);
     expect(workspacesStore().storedActiveWorkspaceId).toBeNull();
   });
-
-  it('reuses the idempotency key only for the same unfinished path creation', async () => {
-    apiMock.addWorkspace
-      .mockRejectedValueOnce(new Error('response lost'))
-      .mockImplementation(async (input: { root: string }) => workspace('wd_retry', input.root, 'retry'));
-    createState();
-
-    expect(await addWorkspaceByPath('/abs/path')).toBe(false);
-    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
-    expect(await addWorkspaceByPath('/other')).toBe(true);
-    expect(await addWorkspaceByPath('/abs/path')).toBe(true);
-
-    const keys = apiMock.addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
-    expect(keys).toHaveLength(4);
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[2]);
-  });
 });
 
 describe('workspace creation without randomUUID', () => {

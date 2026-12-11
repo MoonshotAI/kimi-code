@@ -2,14 +2,15 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { E2E_SURFACES, featureFiles, readMap, RISKS } from './checks/e2e-feature-map.mjs';
+import { catalogCaseId } from './e2e-catalog.mjs';
 
 export const COVERAGE_NIGHTS = 7;
 const PLATFORMS = ['linux', 'win32', 'darwin'];
 const PLATFORM_NAMES = { linux: 'Linux', win32: 'Windows', darwin: 'macOS' };
 const SURFACE_NAMES = { tui: 'TUI', desktop: 'Desktop', web: 'Web', acp: 'ACP' };
-const CELL_STATES = ['covered', 'partial', 'failing', 'not_run', 'not_applicable', 'gap'];
-const CELL_SYMBOLS = { covered: '✅', partial: '🟡', failing: '❌', not_run: '·', not_applicable: '—', gap: '✖' };
-const CELL_WORDS = { partial: '有几晚没跑', failing: '有一晚没过', not_run: '一晚都没跑', gap: '还没有金路径场景' };
+const CELL_STATES = ['covered', 'partial', 'failing', 'not_run', 'not_applicable', 'gap', 'unknown'];
+const CELL_SYMBOLS = { covered: '✅', partial: '🟡', failing: '❌', not_run: '·', not_applicable: '—', gap: '✖', unknown: '?' };
+const CELL_WORDS = { partial: '适用用例有通过，仍有缺报或跳过', failing: '有一晚没过', not_run: '适用用例没有实际执行结果', gap: '还没有金路径场景', unknown: '用例目录缺少对应数据' };
 const LAYERS = ['e2e', 'lower', 'none'];
 const FAILED = new Set(['failed', 'timedOut', 'interrupted']);
 const LISTED = 30;
@@ -22,19 +23,21 @@ export function loadFeatureMap(root = resolve(import.meta.dirname, '..')) {
   return readMap(featureFiles(root), (file) => (existsSync(join(root, file)) ? readFileSync(join(root, file), 'utf8') : undefined));
 }
 
-export function featureCoverage({ map, nights }) {
+export function featureCoverage({ map, nights, catalog }) {
   const indexed = new Set(map.scenarios.flatMap((scenario) => scenario.features));
   const features = map.features.map(({ feature }) => feature).filter((feature) => feature.flag === undefined);
   const layerOf = (feature) => (indexed.has(feature.id) ? 'e2e' : (feature.tests ?? []).length > 0 ? 'lower' : 'none');
   const known = nights.filter((night) => night.missing !== true).slice(0, COVERAGE_NIGHTS);
+  const casesByFile = catalog === undefined ? undefined : Object.groupBy(catalog.cases, entry => entry.file);
   const journeys = map.journeys.map((journey) => ({
     id: journey.id,
     name: journey.name,
     risk: journey.risk,
     surfaces: journey.surfaces,
     ...(journey.note === undefined ? {} : { note: journey.note }),
-    cells: journey.surfaces.flatMap((surface) => PLATFORMS.map((platform) => cellOf(journey, surface, platform, known))),
+    cells: journey.surfaces.flatMap((surface) => PLATFORMS.map((platform) => cellOf(journey, surface, platform, known, casesByFile))),
     dimensionGaps: (journey.dimensions ?? []).filter((item) => item.gap !== undefined).map(({ dimension, gap }) => ({ dimension, gap })),
+    dimensionLowerLayer: (journey.dimensions ?? []).filter((item) => item.lowerLayer !== undefined).map(({ dimension, lowerLayer }) => ({ dimension, ...lowerLayer })),
   }));
   const byRisk = RISKS.map((risk) => {
     const tier = features.filter((feature) => feature.risk === risk);
@@ -51,39 +54,38 @@ export function featureCoverage({ map, nights }) {
   return { nights: known.length, journeys, features: byRisk, gaps, lowerLayer, metrics: [...featureMetrics(byRisk), ...journeyMetrics(journeys, known.length)] };
 }
 
-function cellOf(journey, surface, platform, nights) {
-  const files = (journey.golden ?? []).map((file) => `scenarios/${file}`);
+function cellOf(journey, surface, platform, nights, casesByFile) {
+  const files = (journey.golden ?? []).map(file => `scenarios/${file}`);
   if (files.length === 0) return { surface, platform, state: 'gap', passed: 0 };
+  if (casesByFile === undefined || files.some(file => casesByFile[file] === undefined)) return { surface, platform, state: 'unknown', passed: 0 };
   const project = journey.projects?.[surface] ?? surface;
-  const casesByNight = nights.map((night) => casesOn(night, project, platform));
-  const expected = files.filter((file) => casesByNight.some((cases) => cases.some((entry) => entry.file === file)));
-  const outcomes = casesByNight.map((cases) => nightOutcome(expected.map((file) => fileOutcome(cases.filter((entry) => entry.file === file)))));
-  const passed = outcomes.filter((outcome) => outcome === 'passed').length;
+  const expected = new Set(files.flatMap(file => casesByFile[file])
+    .filter(entry => !Object.hasOwn(entry.platforms, platform) && entry.projects.some(option => option.project === project && option.runs))
+    .map(catalogCaseId));
+  if (expected.size === 0) return { surface, platform, state: 'not_applicable', passed: 0 };
+  const outcomes = nights.map(night => nightOutcome(casesOn(night, project, platform), expected));
+  const passed = outcomes.filter(outcome => outcome === 'passed').length;
   return { surface, platform, state: stateOf(outcomes, passed), passed };
 }
 
 function casesOn(night, project, platform) {
   return night.results
-    .filter((result) => result.platform === platform)
-    .flatMap((result) => result.cases ?? [])
-    .filter((entry) => entry.projectName === project);
+    .filter(result => result.platform === platform)
+    .flatMap(result => result.cases ?? [])
+    .filter(entry => entry.projectName === project);
 }
 
-function fileOutcome(cases) {
-  if (cases.length === 0) return 'absent';
-  if (cases.some((entry) => FAILED.has(entry.status))) return 'failed';
-  return cases.every((entry) => entry.status === 'skipped') ? 'skipped' : 'passed';
-}
-
-function nightOutcome(outcomes) {
-  if (outcomes.includes('failed')) return 'failed';
-  if (outcomes.length === 0 || outcomes.includes('absent')) return 'absent';
-  return outcomes.every((outcome) => outcome === 'skipped') ? 'skipped' : 'passed';
+function nightOutcome(cases, expected) {
+  const relevant = cases.filter(entry => expected.has(catalogCaseId(entry)));
+  if (relevant.some(entry => FAILED.has(entry.status))) return 'failed';
+  const passed = new Set(relevant.filter(entry => entry.status === 'passed').map(catalogCaseId)).size;
+  if (passed === expected.size) return 'passed';
+  return passed > 0 ? 'partial' : 'absent';
 }
 
 function stateOf(outcomes, passed) {
   if (outcomes.includes('failed')) return 'failing';
-  if (passed === 0) return outcomes.includes('skipped') ? 'not_applicable' : 'not_run';
+  if (passed === 0 && !outcomes.includes('partial')) return 'not_run';
   return passed === outcomes.length ? 'covered' : 'partial';
 }
 
@@ -106,7 +108,7 @@ function journeyMetrics(journeys, nights) {
     const covered = cells.filter((cell) => cell.state === 'covered').length;
     return [
       ...CELL_STATES.map((state) => metric('e2e.journeys.cells', cells.filter((cell) => cell.state === state).length, 'cells', 'count', { risk, state, nights: String(nights) })),
-      ...(applicable.length === 0 ? [] : [metric('e2e.journeys.coverage', covered / applicable.length, 'ratio', 'ratio', { risk, nights: String(nights) })]),
+      ...(applicable.length === 0 || applicable.some(cell => cell.state === 'unknown') ? [] : [metric('e2e.journeys.coverage', covered / applicable.length, 'ratio', 'ratio', { risk, nights: String(nights) })]),
     ];
   });
 }
@@ -129,7 +131,7 @@ export function featureCoverageMarkdown(coverage) {
   const lines = [
     '## 主链路和功能覆盖',
     '',
-    `旅程的每一格看最近 ${coverage.nights} 晚有记录的夜跑：✅ 金路径场景每晚都跑了、都过了；🟡 跑了的几晚都过了，但有几晚没跑；❌ 有一晚没过；· 一晚都没跑；— 场景声明这个面或平台不适用；✖ 还没有金路径场景。每格三个符号依次是 Linux、Windows、macOS，空格表示这条旅程不经过这个面。`,
+    `旅程用当次用例目录确定应跑的金路径，核对最近 ${coverage.nights} 晚有记录的常规 E2E。✅ 每晚适用用例都通过。🟡 有通过，仍有缺报或跳过。❌ 有失败。· 适用用例没有实际执行结果。— 目录中没有适用用例。✖ 还没有金路径。? 缺少用例目录数据，该风险档暂不算覆盖率。每格依次为 Linux、Windows、macOS，空格表示旅程不经过这个面。`,
     '',
     `| 旅程 | 档 | ${E2E_SURFACES.map((surface) => SURFACE_NAMES[surface]).join(' | ')} |`,
     `|---|---|${E2E_SURFACES.map(() => '---').join('|')}|`,
@@ -151,6 +153,10 @@ export function featureCoverageMarkdown(coverage) {
   if (untested.length > 0) lines.push('', '哪层都没测的 P0 功能：', '', ...listed(untested, (feature) => `- ${feature.id} ${feature.feature}`));
   if (dimensions.length > 0) lines.push('', '旅程的故障维度还没有场景的：', '', ...listed(dimensions, (item) => `- ${item.journey} \`${item.dimension}\`：${item.gap}`));
   if (lowerOnly.length > 0) lines.push('', `只在低层测、没有 E2E 的 P0 功能有 ${lowerOnly.length} 个，清单见 \`scorecard.json\`。`);
+  const lowerDimensions = coverage.journeys.filter(journey => journey.risk === 'P0').flatMap(journey =>
+    (journey.dimensionLowerLayer ?? []).map(item => ({ journey: journey.id, ...item })),
+  );
+  if (lowerDimensions.length > 0) lines.push('', '已有低层守卫的 P0 故障维度', '', ...listed(lowerDimensions, item => `- ${item.journey} \`${item.dimension}\`：${item.reason}（${item.tests.map(test => `\`${test}\``).join('、')}）`));
   if (coverage.lowerLayer.length > 0) lines.push('', `另有 ${coverage.lowerLayer.length} 个 P0 功能写明了在低层测就够、不需要 E2E，理由见功能地图的 \`lowerLayer\`，不算缺口。`);
   return `${lines.join('\n')}\n`;
 }

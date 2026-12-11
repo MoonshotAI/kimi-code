@@ -166,10 +166,12 @@ function headline({ nights, green, streak, cases, unstable, problems }) {
   return `记分卡：${parts.join('；')}`;
 }
 
-export function scorecard({ record, history, metricDocuments = [], problems: readProblems = [], featureMap }) {
+export function scorecard({ record, history, metricDocuments = [], problems: readProblems = [], featureMap, catalog }) {
   const nights = [record, ...history.slice(0, EARLIER_NIGHTS)];
   const problems = [...readProblems, ...(featureMap?.problems ?? []).map(problem => `功能地图：${problem}`)];
-  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
+  const runCatalog = catalog?.commit === record.run.sha ? catalog : undefined;
+  if (featureMap !== undefined && runCatalog === undefined) problems.push('用例目录缺失、无法读取或不属于这次运行的提交，旅程覆盖待核实');
+  const coverage = featureMap === undefined ? undefined : featureCoverage({ map: featureMap, catalog: runCatalog, nights: nights.map(night => (night.missing === true ? night : { ...night, results: caseResults(night.results, 'e2e') })) });
   const known = nights.filter(night => night.missing !== true);
   const green = known.filter(greenNight).length;
   const streak = redStreak(nights);

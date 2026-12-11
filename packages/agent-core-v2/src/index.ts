@@ -296,6 +296,7 @@ export * from '#/features/skill/catalog/inMemorySkillDiscovery';
 export * from '#/features/skill/catalog/skillSource';
 export * from '#/features/skill/catalog/skillRoots';
 export * from '#/features/skill/catalog/projectSkills';
+export * from '#/features/skill/manager/skillManager';
 export * from '#/features/skill/catalog/builtin/builtin';
 export * from '#/features/skill/catalog/builtinSkillSource';
 export * from '#/features/skill/catalog/userFileSkillSource';
