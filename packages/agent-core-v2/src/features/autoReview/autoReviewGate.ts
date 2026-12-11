@@ -130,7 +130,7 @@ function fallbackAsk(
         },
     };
   }
-  const suffix = review.reason !== undefined ? ` ${review.reason}` : '';
+  const reviewReason = review.reason ?? 'The reviewer did not provide a reason.';
   return {
     ...baseAsk,
     kind: 'ask',
@@ -138,14 +138,14 @@ function fallbackAsk(
     approvalDetail: {
       outcome: 'denied',
       risk: review.risk,
-      reason: review.reason ?? 'The reviewer did not provide a reason.',
+      reason: reviewReason,
     },
     resolveNonInteractive: () => denial(context, review, baseAsk.reason),
     resolveApproval: (response) => response.decision === 'approved'
       ? baseAsk.resolveApproval?.(response)
       : {
           kind: 'deny',
-          message: `Tool "${context.toolCall.name}" was not run after Auto Review denial.${suffix}${feedbackSuffix(response.feedback)}`,
+          message: `Tool "${context.toolCall.name}" was not run because ${response.decision === 'cancelled' ? 'the approval request was cancelled' : 'the user rejected the approval request'}.${response.feedback !== undefined && response.feedback.length > 0 ? ` User feedback: ${response.feedback}` : ''}\nAuto Review had flagged this action (${review.risk} risk): ${reviewReason}`,
         },
   };
 }

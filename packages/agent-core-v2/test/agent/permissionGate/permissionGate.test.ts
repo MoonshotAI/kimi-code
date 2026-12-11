@@ -404,11 +404,20 @@ describe('AgentPermissionGate', () => {
     if (result.kind !== 'ask') return;
     expect(result.resolveApproval?.({ decision: 'approved' })).toBeUndefined();
     expect(onUnderlyingApproved).toHaveBeenCalledWith({ decision: 'approved' });
-    expect(result.resolveApproval?.({ decision: 'rejected' })).toMatchObject({
-      kind: 'deny', message: expect.stringContaining('Too broad.'),
+    expect(result.resolveApproval?.({ decision: 'rejected' })).toEqual({
+      kind: 'deny',
+      message:
+        'Tool "Bash" was not run because the user rejected the approval request.\nAuto Review had flagged this action (high risk): Too broad.',
     });
-    expect(result.resolveApproval?.({ decision: 'rejected', feedback: 'Only delete generated/.' })).toMatchObject({
-      kind: 'deny', message: expect.stringContaining('Reason: Only delete generated/.'),
+    expect(result.resolveApproval?.({ decision: 'rejected', feedback: 'Only delete generated/.' })).toEqual({
+      kind: 'deny',
+      message:
+        'Tool "Bash" was not run because the user rejected the approval request. User feedback: Only delete generated/.\nAuto Review had flagged this action (high risk): Too broad.',
+    });
+    expect(result.resolveApproval?.({ decision: 'cancelled' })).toEqual({
+      kind: 'deny',
+      message:
+        'Tool "Bash" was not run because the approval request was cancelled.\nAuto Review had flagged this action (high risk): Too broad.',
     });
     expect(result.resolveNonInteractive?.()).toMatchObject({
       kind: 'deny', message: expect.stringContaining('Too broad.'),
