@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
 import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
 
@@ -40,9 +41,15 @@ const sections = computed(() => [
       @details="emit('details', $event)"
       @installed="emit('installed', $event)"
     />
+    <ExtensionSearchEmpty
+      v-if="search.trim() !== '' && visibleOfficialRows.length === 0 && visibleCuratedRows.length === 0"
+      :query="search.trim()"
+      :target="t('extensions.searchTargetPlugins')"
+      :hint="t('extensions.searchEmptyMarketplaceHint')"
+    />
     <EmptyState
-      v-if="visibleOfficialRows.length === 0 && visibleCuratedRows.length === 0"
-      :title="t(search.trim() ? 'settings.plugins.searchEmpty' : 'settings.plugins.empty')"
+      v-else-if="visibleOfficialRows.length === 0 && visibleCuratedRows.length === 0"
+      :title="t('settings.plugins.empty')"
     />
   </div>
 </template>
