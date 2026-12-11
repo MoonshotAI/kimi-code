@@ -38,7 +38,7 @@ export const EXEMPT_FILES = new Map([
   ['packages/app-components/src/KimiMascotPeek.vue', 'Kimi mascot illustration'],
   ['packages/app-components/src/KimiCodeWordmark.vue', 'Kimi Code wordmark artwork'],
   ['packages/app-components/src/settings/ProviderBrandIcon.vue', 'third-party provider brand marks'],
-  ['packages/app-components/src/settings/WebBridgeGuideDialog.vue', 'Chrome and Edge official browser icons'],
+  ['packages/app-components/src/extensions/plugins/WebBridgeGuideDialog.vue', 'Chrome and Edge official browser icons and brand gradient artwork'],
   ['packages/app-components/src/settings/FontUiPreview.vue', 'skeuomorphic macOS traffic-light preview'],
 ]);
 
