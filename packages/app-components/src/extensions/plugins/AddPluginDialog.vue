@@ -1,13 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, Input } from '@moonshot-ai/app-ui';
 import { CUSTOM_INSTALL_ROW_ID, usePlugins } from '@moonshot-ai/app-client/composables';
 import { canDropWorkspaceFolders, partitionDroppedItems, resolveFilePath } from '@moonshot-ai/app-core/lib';
-import { pluginErrorMessage } from './pluginErrorMessage';
+import { describeCustomPluginInstallError } from './pluginErrorMessage';
 import { trackCustomAddResult } from '../extensionsTelemetry';
+import '../extensionsError.css';
 
-defineProps<{ open: boolean }>();
+const props = defineProps<{ open: boolean }>();
 
 const emit = defineEmits<{
   close: [];
@@ -19,17 +20,24 @@ const { state, installSource, busyKey } = usePlugins();
 
 const source = ref('');
 const dragOver = ref(false);
+const detailsOpen = ref(false);
 const canDrop = canDropWorkspaceFolders();
 const busy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
-const error = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
+const failure = computed(() =>
+  describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t),
+);
+
+watch(() => [props.open, state.rowErrors[CUSTOM_INSTALL_ROW_ID]], () => {
+  detailsOpen.value = false;
+});
 
 async function submit(): Promise<void> {
   const value = source.value.trim();
   if (value === '' || busy.value) return;
   await installSource(value);
-  const failure = state.rowErrors[CUSTOM_INSTALL_ROW_ID];
-  trackCustomAddResult('plugin', failure === undefined ? 'success' : 'failed', failure);
-  if (failure === undefined) {
+  const error = state.rowErrors[CUSTOM_INSTALL_ROW_ID];
+  trackCustomAddResult('plugin', error === undefined ? 'success' : 'failed', error);
+  if (error === undefined) {
     source.value = '';
     emit('installed');
   }
@@ -79,11 +87,24 @@ function onDrop(event: DragEvent): void {
         id="plugin-custom-source"
         v-model="source"
         :disabled="busy"
+        :error="failure !== undefined"
         :placeholder="t('extensions.addPluginPlaceholder')"
         :aria-label="t('extensions.addPluginTitle')"
       />
-      <p class="pp-custom-hint">{{ t(canDrop ? 'extensions.addPluginHint' : 'extensions.addPluginHintWeb') }}</p>
-      <p v-if="error" class="pp-error" role="alert">{{ error }}</p>
+      <p v-if="failure" class="pp-error" role="alert">{{ failure.message }}</p>
+      <p v-else class="pp-custom-hint">{{ t(canDrop ? 'extensions.addPluginHint' : 'extensions.addPluginHintWeb') }}</p>
+      <div v-if="failure?.expandable" class="pp-error-disclosure">
+        <button
+          type="button"
+          class="pp-error-toggle"
+          :aria-expanded="detailsOpen"
+          @click="detailsOpen = !detailsOpen"
+        >
+          <span>{{ t('extensions.errorDetailsTitle') }}</span>
+          <Icon :name="detailsOpen ? 'chevron-down' : 'chevron-right'" size="sm" />
+        </button>
+        <pre v-if="detailsOpen" class="pp-error-details ext-error-raw">{{ failure.raw }}</pre>
+      </div>
     </form>
     <template #foot>
       <Button variant="secondary" :disabled="busy" @click="emit('close')">
@@ -124,7 +145,7 @@ function onDrop(event: DragEvent): void {
 
 .pp-custom-hint,
 .pp-error {
-  margin: 12px 0 0;
+  margin: 6px 0 0;
   font-size: var(--text-xs);
   line-height: 18px;
 }
@@ -135,5 +156,40 @@ function onDrop(event: DragEvent): void {
 
 .pp-error {
   color: var(--color-danger);
+}
+
+.pp-error-disclosure {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-4);
+}
+
+.pp-error-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.pp-error-toggle:hover {
+  color: var(--color-text-muted);
+}
+
+.pp-error-toggle :deep(svg) {
+  width: 14px;
+  height: 14px;
+}
+
+.pp-error-details {
+  max-height: 160px;
 }
 </style>

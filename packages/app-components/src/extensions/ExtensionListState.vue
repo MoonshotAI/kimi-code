@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import './extensionsError.css';
 
 withDefaults(defineProps<{
   loading?: boolean;
@@ -60,7 +61,7 @@ function retry(): void {
       :panel-style="{ width: 'min(560px, 100%)' }"
       @close="detailsOpen = false"
     >
-      <pre class="ext-load-error__raw">{{ error }}</pre>
+      <pre class="ext-load-error__raw ext-error-raw">{{ error }}</pre>
       <template #foot>
         <Button variant="secondary" @click="copyError(error)">
           {{ copied ? t('filePreview.copied') : t('common.copy') }}
@@ -123,14 +124,5 @@ function retry(): void {
 
 .ext-load-error__raw {
   max-height: 320px;
-  margin: 0;
-  overflow: auto;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: 18px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  user-select: text;
 }
 </style>
