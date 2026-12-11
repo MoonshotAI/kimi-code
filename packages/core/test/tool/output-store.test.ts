@@ -1,11 +1,11 @@
 // Memory/file output store 的生命周期与持久化测试，不依赖 executor、loop 或模型投影。
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { FileBody, memoryOutputStore } from '#/tool/output-store';
+import { ExternalFileBody, FileBody, memoryOutputStore } from '#/tool/output-store';
 
 const directories: string[] = [];
 
@@ -232,5 +232,121 @@ describe('As an output consumer, I want explicit persistence failures and safe f
     expect(output.append('x')).toBe(0);
     await output.close();
     expect(await output.read(0, 1)).toBe('x');
+  });
+});
+
+describe('ExternalFileBody', () => {
+  it('reads live file size, tail previews, and windows written by an external process without appending', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'external.log');
+    const output = new ExternalFileBody(path, 0o700).open();
+
+    expect(output.preview()).toMatchObject({ totalBytes: 0, preview: '', truncated: false, path });
+    expect(await output.read(0, 10)).toBe('');
+
+    await writeFile(path, '0123456789');
+    await appendFile(path, 'abcdef');
+
+    expect(output.preview(6)).toMatchObject({
+      totalBytes: 16,
+      preview: 'abcdef',
+      truncated: true,
+      path,
+    });
+    expect(output.preview(0)).toMatchObject({ totalBytes: 16, preview: '', truncated: true });
+    expect(await output.read(4, 5)).toBe('45678');
+    expect(await output.read(14, 10)).toBe('ef');
+    expect(await output.read(16, 1)).toBe('');
+
+    expect(output.append('parent-must-not-write')).toBeUndefined();
+    await output.flush();
+    expect(await output.read(0, 100)).toBe('0123456789abcdef');
+
+    await output.close();
+    expect(output.preview(4)).toMatchObject({ totalBytes: 16, preview: 'cdef', truncated: true });
+  });
+
+  it('follows appended bytes from a start offset and flushes remaining output on close', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'follow.log');
+    await writeFile(path, 'first\n');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const chunks: { readonly offset: number; readonly text: string }[] = [];
+    const unfollow = output.follow?.(6, (text, offset) => chunks.push({ offset, text })) ?? (() => {});
+
+    await appendFile(path, 'second\n');
+    await vi.waitFor(() => {
+      expect(chunks.map((chunk) => chunk.text).join('')).toBe('second\n');
+    });
+    expect(chunks[0]?.offset).toBe(6);
+
+    await appendFile(path, 'tail');
+    await output.close();
+    unfollow();
+    expect(chunks.map((chunk) => chunk.text).join('')).toBe('second\ntail');
+  });
+
+  it('waits for a deferred start offset before reading historical file bytes', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'deferred-follow.log');
+    await writeFile(path, '0123456789');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const start: { offset?: number } = {};
+    const chunks: { readonly offset: number; readonly text: string }[] = [];
+    const unfollow = output.follow?.(() => start.offset, (text, offset) => chunks.push({ offset, text })) ?? (() => {});
+
+    expect(chunks).toEqual([]);
+    start.offset = 8;
+    await appendFile(path, 'ab');
+    await vi.waitFor(() => {
+      expect(chunks.map((chunk) => chunk.text).join('')).toBe('89ab');
+    });
+    expect(chunks[0]?.offset).toBe(8);
+    unfollow();
+    await output.close();
+  });
+
+  it('reads final output written while an in-flight pump was observing EOF during drain', async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, 'drain-race.log');
+    await writeFile(path, 'first\n');
+    const output = new ExternalFileBody(path, 0o700).open();
+    const chunks: string[] = [];
+    const unfollow = output.follow?.(0, (text) => chunks.push(text)) ?? (() => {});
+    await vi.waitFor(() => {
+      expect(chunks.join('')).toBe('first\n');
+    });
+
+    let releaseStat!: () => void;
+    let statEntered!: () => void;
+    const entered = new Promise<void>((resolve) => { statEntered = resolve; });
+    const gate = new Promise<void>((resolve) => { releaseStat = resolve; });
+    let intercepted = false;
+    const probe = await open(path, 'r');
+    const proto = Object.getPrototypeOf(probe) as { stat: () => Promise<{ size: number }> };
+    await probe.close();
+    const originalStat = proto.stat;
+    const spy = vi.spyOn(proto, 'stat').mockImplementation(async function (this: unknown) {
+      const snapshot = await originalStat.call(this as never);
+      if (!intercepted) {
+        intercepted = true;
+        statEntered();
+        await gate;
+      }
+      return snapshot;
+    });
+    try {
+      await entered;
+      await appendFile(path, 'last\n');
+      const draining = output.drain?.();
+      releaseStat();
+      await draining;
+      unfollow();
+      expect(chunks.join('')).toBe('first\nlast\n');
+    } finally {
+      spy.mockRestore();
+      unfollow();
+      await output.close();
+    }
   });
 });

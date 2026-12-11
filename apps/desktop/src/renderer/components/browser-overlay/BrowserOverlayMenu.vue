@@ -18,8 +18,8 @@ import {
 import AnnotationDetails from './AnnotationDetails.vue';
 import AnnotationScroll from './AnnotationScroll.vue';
 import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
-import { ModelQuickMenu } from '@moonshot-ai/app-components';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import { ModelSelectMenu } from '@moonshot-ai/app-components';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
 
 interface BrowserOverlayRendererBridge {
@@ -40,7 +40,7 @@ const bridge = (
 const config = ref<BrowserOverlayConfig | null>(null);
 const stageRef = ref<HTMLElement | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-const modelMenuRef = ref<InstanceType<typeof ModelQuickMenu> | null>(null);
+const modelMenuRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
 const modelMenuOffset = ref<{ x: number; y: number } | null>(null);
 const modelMenuBottom = ref<number | null>(null);
 const modelViewOrigin = ref<{ x: number; y: number } | null>(null);
@@ -404,26 +404,16 @@ onUnmounted(() => {
     :style="stageStyle"
     @mousedown.self="dismiss('dismiss')"
   >
-    <ModelQuickMenu
+    <ModelSelectMenu
       v-if="config?.kind === 'menu' && config.modelMenu !== undefined"
       ref="modelMenuRef"
       class="browser-overlay-menu browser-overlay-model-menu"
       :class="{ 'is-presented': presented, 'is-closing': closing }"
       :style="modelMenuPositionStyle"
-      :models="config.modelMenu.models"
-      :recent-models="config.modelMenu.recentModels"
-      :provider-models="config.modelMenu.providerModels"
-      :providers="config.modelMenu.providers"
-      :active-provider="config.modelMenu.activeProvider"
-      :active-provider-label="config.modelMenu.activeProviderLabel"
-      :current-model-id="config.modelMenu.currentModelId"
-      :current-effort="config.modelMenu.currentEffort"
-      :effort-descriptions="config.modelMenu.effortDescriptions"
+      :payload="config.modelMenu"
       :max-height="config.maxHeight ?? 480"
       :host-frame="modelMenuFrame ?? undefined"
-      @select-model="(modelId, effort, fromSearch) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-model', modelId, ...(effort === undefined ? {} : { effort }), ...(fromSearch === true ? { fromSearch: true } : {}) } satisfies QuickModelMenuAction })"
-      @select-effort="(effort) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-effort', effort } satisfies QuickModelMenuAction })"
-      @select-provider="(providerId) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction: { type: 'select-provider', providerId } satisfies QuickModelMenuAction })"
+      @action="(modelAction: ModelSelectMenuAction) => config?.kind === 'menu' && bridge?.activate({ requestId: config.requestId, itemId: 'model-menu', modelAction })"
       @dismiss="dismiss('escape')"
     />
     <Menu

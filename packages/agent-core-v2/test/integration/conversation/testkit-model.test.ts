@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
@@ -22,6 +22,7 @@ import {
   createCommandRunner,
   createTestAgent,
   execEnvServices,
+  hostEnvironmentServices,
   mcpServices,
   openTestAgent,
   permissionModeServices,
@@ -142,6 +143,51 @@ test('sends the writing rules in the communication section for built-in full and
   }
 });
 
+test('sends a workspace directory listing with VCS metadata and node_modules collapsed and .DS_Store omitted in the model request', async ({ model }) => {
+  const home = await createTestHome('system-prompt-listing');
+  const agent = createTestAgent({ model, cwd: home.workspace }, hostEnvironmentServices(home.home));
+  try {
+    await mkdir(join(home.workspace, '.git', 'objects'), { recursive: true });
+    await mkdir(join(home.workspace, 'node_modules', 'typescript'), { recursive: true });
+    await mkdir(join(home.workspace, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(home.workspace, 'src'), { recursive: true });
+    await writeFile(join(home.workspace, 'src', 'index.ts'), 'export {};\n', 'utf8');
+    await writeFile(join(home.workspace, 'src', '.DS_Store'), '', 'utf8');
+    await writeFile(join(home.workspace, 'package.json'), '{"name":"example-app"}\n', 'utf8');
+    await writeFile(join(home.workspace, '.DS_Store'), '', 'utf8');
+
+    await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+    model.script(say('I see the workspace.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look around the workspace.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(1);
+    const system = requests[0]!.view.system;
+    expect(system).toContain('The directory listing of current working directory is:');
+    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(system);
+    expect(listingMatch?.[1]).toBe(
+      [
+        '├── .git/',
+        '├── .github/',
+        '├── node_modules/',
+        '├── src/',
+        '│   └── index.ts',
+        '└── package.json',
+      ].join('\n'),
+    );
+    expect(listingMatch?.[1]).not.toContain('objects/');
+    expect(listingMatch?.[1]).not.toContain('typescript/');
+    expect(listingMatch?.[1]).not.toContain('.DS_Store');
+  } finally {
+    try {
+      await agent.dispose();
+    } finally {
+      await home.remove();
+    }
+  }
+});
+
 test('holds the provider stream at a named point until the test releases it', async ({ agent, model }) => {
   model.script(held('after-first-chunk', say(['Hel', 'lo']), 1), say('Still here.'));
   await agent.rpc.prompt({ input: [{ type: 'text', text: 'Hi' }] });
@@ -177,6 +223,47 @@ test('keeps room for a complete compaction summary when measured usage is below 
   expect(model.requests('main').at(-1)!.texts('user')).toEqual(
     expect.arrayContaining([expect.stringContaining('Summary retaining the important context.')]),
   );
+});
+
+test('does not trigger auto compaction from full-history re-estimation after a turn is interrupted', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: { maxContextSize: 200_000, tool_use: true } });
+  model.script(withUsage({ input: 100_000, output: 1_000 }, say('{"a":1} '.repeat(80_000))));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Remember this large context.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  model.script(held('interrupt-turn', withUsage(null, say(['Working on it'])), 1));
+  const firstPart = new Promise<void>((resolve) => {
+    const onEvent = (entry: { type: string; event: string; args: unknown }): void => {
+      if (entry.type !== '[rpc]' || entry.event !== 'core.loop.event') return;
+      const loopEvent = (entry.args as { event?: { type?: string; part?: { type?: string; text?: string } } }).event;
+      if (loopEvent?.type !== 'llm.delta.part' || loopEvent.part?.type !== 'text') return;
+      if (!loopEvent.part.text?.includes('Working on it')) return;
+      agent.emitter.off('event', onEvent);
+      resolve();
+    };
+    agent.emitter.on('event', onEvent);
+  });
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Start the next step.' }] });
+  await model.hold('interrupt-turn').reached();
+  await firstPart;
+  const interruptedTurn = agent.untilTurnEnd();
+  await agent.rpc.cancel({});
+  model.hold('interrupt-turn').release();
+  await interruptedTurn;
+
+  const salvaged = agent.contextData().history.filter((message) => message.role === 'assistant').at(-1);
+  expect(salvaged?.content).toEqual([{ type: 'text', text: 'Working on it' }]);
+  expect(salvaged?.usage?.source).toBe('estimated');
+  const salvagedTotal = (salvaged?.usage?.inputOther ?? 0) + (salvaged?.usage?.output ?? 0);
+  expect(salvagedTotal).toBeGreaterThanOrEqual(101_000);
+  expect(salvagedTotal).toBeLessThan(110_000);
+
+  model.script(withUsage({ input: 101_500, output: 20 }, say('Continued without compaction.')));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  expect(model.requests('compaction')).toHaveLength(0);
+  expect(model.requests('main')).toHaveLength(3);
 });
 
 async function withStoppedTurnAfterBackgroundCompletion(

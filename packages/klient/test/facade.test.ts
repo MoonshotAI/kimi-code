@@ -53,7 +53,7 @@ class FakeChannel implements KlientChannel {
 
 const SUMMARY = {
   id: 's1',
-  workspaceId: 'w1',
+  projectId: 'w1',
   createdAt: 1,
   updatedAt: 2,
   archived: false,

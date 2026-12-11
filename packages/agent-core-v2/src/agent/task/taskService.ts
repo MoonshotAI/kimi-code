@@ -264,7 +264,6 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
   }
 
   async readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail> {
-    if (this.getTask(taskId) === undefined) return { offset: 0, data: new Uint8Array() };
     const persisted = await this.outputs.readTaskOutputTail(taskId, maxBytes);
     if (persisted !== undefined) return persisted;
     const live = this.toolExecutor.handler(taskId)?.output(maxBytes);
@@ -274,9 +273,12 @@ export class AgentTaskRequestService extends Service implements IAgentTaskServic
   }
 
   async readOutput(taskId: string, tail?: number): Promise<string> {
-    const output = (await this.getOutputSnapshot(taskId, Number.MAX_SAFE_INTEGER)).preview;
-    if (tail === undefined) return output;
-    const tailChars = Math.max(0, Math.trunc(tail));
+    const tailChars = tail === undefined ? 0 : Math.max(0, Math.trunc(tail));
+    const maxBytes = tailChars > 0
+      ? Math.min(Number.MAX_SAFE_INTEGER, tailChars * 3 + 3)
+      : Number.MAX_SAFE_INTEGER;
+    const chunk = await this.readOutputTail(taskId, maxBytes);
+    const output = Buffer.from(chunk.data).toString('utf8');
     if (tailChars === 0) return output;
     return output.slice(codePointBoundaryStart(output, Math.max(0, output.length - tailChars)));
   }

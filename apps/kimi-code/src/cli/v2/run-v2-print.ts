@@ -475,7 +475,7 @@ async function resolveNativeSession(
       throw new Error(`Session "${opts.session}" not found.`);
     }
     if (target.cwd !== undefined && !sameDir(target.cwd, workDir)) {
-      if (await canResumeAcrossDirs(services, workDir, target.workspaceId)) {
+      if (await canResumeAcrossDirs(services, workDir, target.projectId)) {
         if (isDirectory(target.cwd)) {
           stderr.write(`Switched to ${target.cwd} to resume this session.\n`);
         } else {
@@ -576,7 +576,7 @@ async function listTrustGatedMcpServers(
     target !== undefined &&
     (target.cwd === undefined ||
       sameDir(target.cwd, workDir) ||
-      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.workspaceId)));
+      (await canResumeAcrossDirs(client.engineAccessor, workDir, target.projectId)));
   const { gatedMcpServers } = await client.getWorkspaceTrustInfo(workDir, {
     sessionId: canResume ? target.id : undefined,
     environmentId: opts.environment,

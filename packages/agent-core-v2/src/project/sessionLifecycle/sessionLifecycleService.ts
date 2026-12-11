@@ -340,7 +340,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     const existingHandle = this.sessions.get(sessionId);
     const summary = await this.index.get(sessionId);
-    const persistedHere = summary !== undefined && summary.workspaceId === this.workspaceId;
+    const persistedHere = summary !== undefined && summary.projectId === this.workspaceId;
     if (existingHandle === undefined && !persistedHere) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
     }
@@ -657,7 +657,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     this.indexMirror.record(
       buildSessionSummary({
         id: sessionId,
-        workspaceId: this.workspaceId,
+        projectId: this.workspaceId,
         cwd: oldWorkDir,
         environmentId: restoredMeta.environmentId,
         environmentCwd: restoredMeta.environmentCwd,
@@ -1100,7 +1100,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     if (live !== undefined) return live;
 
     const summary = await this.index.get(sessionId);
-    if (summary === undefined || summary.workspaceId !== this.workspaceId) return undefined;
+    if (summary === undefined || summary.projectId !== this.workspaceId) return undefined;
     const persisted = await this.readMetaFromDisk(sessionId);
     const environment = sessionEnvironment(persisted?.environmentId, persisted?.environmentCwd);
     const fallbackCwd = persisted?.cwd ?? summary.cwd ?? this.projectContext.meta.root;
@@ -1201,7 +1201,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     }
     const handle = this.sessions.get(sessionId);
     const summary = await this.index.get(sessionId);
-    const persistedHere = summary !== undefined && summary.workspaceId === this.workspaceId;
+    const persistedHere = summary !== undefined && summary.projectId === this.workspaceId;
     if (handle === undefined && !persistedHere) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sessionId} does not exist`);
     }
@@ -1245,7 +1245,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const indexSummary = await this.index.get(sourceId);
     if (
       (sourceHandle === undefined && indexSummary === undefined) ||
-      (indexSummary !== undefined && indexSummary.workspaceId !== this.workspaceId)
+      (indexSummary !== undefined && indexSummary.projectId !== this.workspaceId)
     ) {
       throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${sourceId} does not exist`);
     }
@@ -1434,7 +1434,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       this.indexMirror.record(
         buildSessionSummary({
           id: targetId,
-          workspaceId: this.workspaceId,
+          projectId: this.workspaceId,
           cwd: hostCwd,
           environmentId: meta.environmentId,
           environmentCwd: meta.environmentCwd,

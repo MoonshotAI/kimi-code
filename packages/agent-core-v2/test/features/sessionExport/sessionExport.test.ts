@@ -916,7 +916,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_failed_stats',
-        workspaceId: 'ws_demo',
+        projectId: 'ws_demo',
         title: 'Locked session',
         createdAt: 1,
         updatedAt: 1,
@@ -1151,7 +1151,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Live',
         createdAt: 1,
         updatedAt: 2,
@@ -1210,7 +1210,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_live',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1261,7 +1261,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_flush_failure',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Stale title',
         createdAt: 1,
         updatedAt: 1,
@@ -1310,7 +1310,7 @@ describe('sessionExport', () => {
     ix = createTestServices(tmp, {
       summary: {
         id: 'ses_presence',
-        workspaceId: 'ws_live',
+        projectId: 'ws_live',
         title: 'Presence test',
         createdAt: 1,
         updatedAt: 1,

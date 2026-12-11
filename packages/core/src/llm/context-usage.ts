@@ -227,22 +227,13 @@ export function estimateMessagesTokens(
 export function estimateRequestInputTokens(request: LlmRequest): number {
   const keepThinking =
     request.model.thinking?.keep === 'all' && request.model.thinking.effort !== 'off';
-  let total = BASE_REQUEST_SCAFFOLD_TOKENS;
-  if (request.profile?.systemPrompt !== undefined && request.profile.systemPrompt.length > 0) {
-    total += SYSTEM_MESSAGE_ENVELOPE_TOKENS + estimateTextTokens(request.profile.systemPrompt);
-  }
-  if (request.profile?.tools !== undefined) {
-    total += estimateToolsTokens(request.profile.tools);
-  }
-  for (const message of request.content.messages) {
-    total += estimateMessageTokens(message, { keepThinking });
-  }
-  return total;
+  return estimateUsedContextTokens(request.content.messages, request.profile ?? {}, { keepThinking });
 }
 
 export function estimateUsedContextTokens(
   history: readonly Message[],
   prefix?: ContextUsagePrefix,
+  options: MessageTokenEstimateOptions = {},
 ): number {
   let lastUsageIndex = -1;
   let usageTokens = 0;
@@ -258,7 +249,7 @@ export function estimateUsedContextTokens(
   }
   let tokens = usageTokens;
   for (let i = lastUsageIndex + 1; i < history.length; i++) {
-    tokens += estimateMessageTokens(history[i]!);
+    tokens += estimateMessageTokens(history[i]!, options);
   }
   if (lastUsageIndex === -1 && prefix !== undefined) {
     tokens += BASE_REQUEST_SCAFFOLD_TOKENS;

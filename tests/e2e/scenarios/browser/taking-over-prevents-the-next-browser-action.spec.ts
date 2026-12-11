@@ -16,7 +16,7 @@ scenario(
     model.script(
       browse('browser.activate_tab', browserTab),
       browse('page.elements.snapshot', browserTab),
-      (request) => held('before-save', browse('page.element.click', browserElement(request, 'button', 'Save'))),
+      (request) => held('before-save', browse('page.element.click', browserElement(request, 'button', 'Save'), 'BROWSER_USER_TAKEOVER')),
       say('Understood, the browser is yours.'),
     );
     await product.send('Save the receipt.');

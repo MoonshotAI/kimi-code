@@ -37,6 +37,7 @@ const DEFAULT_BACKPRESSURE_MAX_DELAY_MS = 100;
 interface InboundFrame {
   type: string;
   request_id?: unknown;
+  debug_context?: unknown;
 }
 
 export interface WsConnectionV1Options {
@@ -190,7 +191,7 @@ export class WsConnectionV1 implements BroadcastTarget {
       await this.broadcaster.subscribe(sid, this, agentIds ?? [MAIN_AGENT_ID], () => {
         this.respond(requestId, ErrorCode.SUCCESS);
         this.broadcaster.sendPendingInteractions(sid, this);
-      });
+      }, { debugContext: frame.debug_context === true });
     } catch (error) {
       const failure = mapError(error, requestId);
       this.respond(requestId, failure.code, failure.msg);

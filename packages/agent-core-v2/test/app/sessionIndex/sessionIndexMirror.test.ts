@@ -45,7 +45,7 @@ const GENERATION = 1;
 function summary(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
-    workspaceId: WORKSPACE,
+    projectId: WORKSPACE,
     createdAt: 1,
     updatedAt: 2,
     archived: false,
@@ -136,8 +136,8 @@ describe('SessionIndexMirror', () => {
     );
     expect(stored.get('a')).toMatchObject({ title: 'latest', archived: false });
     expect(stored.get('b')).toMatchObject({ archived: true });
-    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: false })).toBe(1);
-    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE })).toBe(2);
+    expect(await queryStore.count(SESSION_COLLECTION, { projectId: WORKSPACE, archived: false })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION, { projectId: WORKSPACE })).toBe(2);
   });
 
   it('tracks archive transitions against the stored summary', async () => {
@@ -148,8 +148,8 @@ describe('SessionIndexMirror', () => {
     mirror.record(summary('a', { archived: true, updatedAt: 9 }));
     await mirror.drain();
 
-    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: false })).toBe(0);
-    expect(await queryStore.count(SESSION_COLLECTION, { workspaceId: WORKSPACE, archived: true })).toBe(1);
+    expect(await queryStore.count(SESSION_COLLECTION, { projectId: WORKSPACE, archived: false })).toBe(0);
+    expect(await queryStore.count(SESSION_COLLECTION, { projectId: WORKSPACE, archived: true })).toBe(1);
   });
 
   it('is a no-op when the read model is disabled', async () => {
