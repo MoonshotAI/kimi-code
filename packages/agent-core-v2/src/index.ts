@@ -482,6 +482,7 @@ export {
 export * from '#/app/mcpConfig/oauthStore';
 export { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import '#/app/mcpConfig/configStore';
+export * from '#/app/mcpConfig/configEditor';
 export { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import '#/app/mcpConfig/oauthService';
 export * from '#/app/managedPolicy/managedPolicy';
