@@ -189,16 +189,22 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   });
 
   seenDispatchers.length = 0;
-  const realTimeout = AbortSignal.timeout;
-  const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => realTimeout(ms === 30_000 ? 10 : ms));
+  const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+    return controller.signal;
+  });
   onTestFinished(() => timeoutSpy.mockRestore());
   const presignHold = kimi.holdNext('upload-url');
-  const failed = await server.app.inject({
+  const failedUpload = server.app.inject({
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
+  await presignHold.reached();
+  expect(timeoutSpy).toHaveBeenCalledWith(FEEDBACK_PRESIGN_TIMEOUT_MS);
+  await vi.advanceTimersByTimeAsync(FEEDBACK_PRESIGN_TIMEOUT_MS);
+  const failed = await failedUpload;
   expect(presignHold.isReached).toBe(true);
-  expect(timeoutSpy).toHaveBeenCalledWith(30_000);
   expect(failed.json()).toMatchObject({ code: ErrorCode.INTERNAL_ERROR });
   expect(seenDispatchers[0]).toBeDefined();
   expect(events.at(-1)).toMatchObject({
@@ -722,8 +728,11 @@ default_model = "alternate"
     const submitted = await fetchSubmitFeedback(`${slow.baseUrl}/feedback`, token, { content: 'complete retry', version: '1.0.0', os: 'win32', model: null });
     assert(submitted.kind === 'ok');
     const feedback = new FeedbackGateway(new URL(`${slow.baseUrl}/feedback`), token);
-    const realTimeout = AbortSignal.timeout;
-    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => realTimeout(ms === 60_000 ? 10 : ms));
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
     onTestFinished(() => timeoutSpy.mockRestore());
     const firstComplete = slow.holdNext('upload-complete');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -732,11 +741,12 @@ default_model = "alternate"
 
     const upload = feedback.upload(submitted.feedbackId, file);
     await firstComplete.reached();
+    expect(timeoutSpy).toHaveBeenCalledWith(FEEDBACK_COMPLETE_TIMEOUT_MS);
+    await vi.advanceTimersByTimeAsync(FEEDBACK_COMPLETE_TIMEOUT_MS);
     await vi.waitFor(() => expect(vi.mocked(timerPromisesSetTimeout)).toHaveBeenCalledTimes(1));
     await vi.advanceTimersByTimeAsync(1_000);
     await expect(upload).resolves.toBe(1);
 
-    expect(timeoutSpy).toHaveBeenCalledWith(60_000);
     expect(slow.requests('upload-complete')).toHaveLength(2);
     expect(slow.requests('storage')).toHaveLength(1);
     expect(slow.feedback()[0]?.uploads[0]?.completion).toEqual({ upload_id: 1, parts: [{ part_number: 1, etag: '"testkit-etag-1"' }] });
