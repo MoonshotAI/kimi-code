@@ -13420,6 +13420,186 @@
         ]
       }
     },
+    "/api/v1/providers:fetch_models": {
+      "post": {
+        "description": "Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` and `custom_headers`) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.",
+        "operationId": "fetchProviderModels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "api_key": {
+                    "maxLength": 16384,
+                    "type": "string"
+                  },
+                  "base_url": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "headers": {
+                    "additionalProperties": {
+                      "maxLength": 16384,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "provider_id": {
+                    "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$",
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "maximum": 30000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "$ref": "#/components/schemas/PostProvidersRequestType"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base_url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "models": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "owned_by": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "ok": {
+                                  "enum": [
+                                    true
+                                  ],
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "ok",
+                                "models"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "detail": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "auth",
+                                    "not_found",
+                                    "network",
+                                    "timeout",
+                                    "parse",
+                                    "http",
+                                    "too_large"
+                                  ],
+                                  "type": "string"
+                                },
+                                "ok": {
+                                  "enum": [
+                                    false
+                                  ],
+                                  "type": "boolean"
+                                },
+                                "status": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "ok",
+                                "kind"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderOauthManaged"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/v1/providers{action}": {
       "post": {
         "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
