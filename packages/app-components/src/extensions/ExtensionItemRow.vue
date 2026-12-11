@@ -64,11 +64,11 @@ const emit = defineEmits<{ select: [] }>();
 .ext-item__main {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: 12px;
   flex: 1;
   min-width: 0;
   align-self: stretch;
-  padding: 14px 0;
+  padding: 12px 0;
   border: none;
   background: transparent;
   color: var(--color-text);
@@ -112,8 +112,8 @@ const emit = defineEmits<{ select: [] }>();
 .ext-item__name {
   overflow: hidden;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -161,9 +161,9 @@ const emit = defineEmits<{ select: [] }>();
 .ext-item__actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 12px;
   flex: none;
-  padding: 14px 0 14px var(--space-2);
+  padding: 12px 0 12px 12px;
 }
 
 .ext-item--dimmed .ext-item__name,

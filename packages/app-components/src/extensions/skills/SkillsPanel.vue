@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, Icon, Switch } from '@moonshot-ai/app-ui';
+import { EmptyState, Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import ExtensionGroupHeader from '../ExtensionGroupHeader.vue';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
@@ -142,10 +142,9 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
           >
             <template #badge>
               <span v-if="entry.scope === 'project'" class="skills-tag">
-                <Icon name="folder" size="sm" />
                 <span class="skills-tag__text">{{ projectLabel(entry) }}</span>
               </span>
-              <span v-else-if="entry.source === 'plugin' && entry.plugin" class="skills-tag skills-tag--plain">
+              <span v-else-if="entry.source === 'plugin' && entry.plugin" class="skills-tag">
                 <span class="skills-tag__text">{{ t('extensions.skills.fromPlugin', { name: entry.plugin.name }) }}</span>
               </span>
             </template>
@@ -187,20 +186,22 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
   display: flex;
   flex-direction: column;
   gap: 28px;
+  padding-top: 8px;
 }
 
 .skills-section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 6px;
 }
 
 .skills-section__empty {
   margin: 0;
-  padding: 14px 0;
+  padding: 12px 0;
   border-top: var(--p-hairline) solid var(--color-line);
   color: var(--color-text-faint);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
 }
 
 .skills-list {
@@ -215,20 +216,12 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
 .skills-tag {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex: none;
   max-width: 220px;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--color-hover);
   color: var(--color-text-faint);
   font-size: var(--text-xs);
-  line-height: 16px;
-}
-
-.skills-tag--plain {
-  padding: 0;
-  background: transparent;
+  font-weight: var(--weight-regular);
+  line-height: 18px;
 }
 
 .skills-tag__text {

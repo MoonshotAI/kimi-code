@@ -70,6 +70,7 @@ async function copyPath(): Promise<void> {
     :open="true"
     :title="skill.name"
     size="md"
+    :panel-style="{ width: 'min(560px, 100%)' }"
     @close="emit('close')"
   >
     <div class="skill-detail">
@@ -124,28 +125,29 @@ async function copyPath(): Promise<void> {
 .skill-detail {
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-4);
 }
 
 .skill-detail__block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
 .skill-detail__label {
   margin: 0;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
 }
 
 .skill-detail__description {
   margin: 0;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
+  font-size: var(--text-base);
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -159,7 +161,7 @@ async function copyPath(): Promise<void> {
 .skill-detail__value {
   margin: 0;
   color: var(--color-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: 20px;
 }
 
@@ -171,9 +173,7 @@ async function copyPath(): Promise<void> {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 8px 10px;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
+  min-height: 26px;
 }
 
 .skill-detail__path {

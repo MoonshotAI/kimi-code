@@ -22,6 +22,7 @@ defineProps<{
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
   letter-spacing: 0;
 }
 
@@ -29,5 +30,6 @@ defineProps<{
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
+  line-height: 18px;
 }
 </style>
