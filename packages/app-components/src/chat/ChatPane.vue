@@ -1810,7 +1810,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
         <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
       </div>
-      <Button v-if="!readOnly" variant="secondary" size="sm" @click="emit('resumeTurn')">
+      <Button v-if="!readOnly" variant="outline" @click="emit('resumeTurn')">
         {{ t('conversation.turnFailedResume') }}
       </Button>
     </div>
@@ -2367,6 +2367,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .turn-failed :deep(.ui-button) {
   user-select: none;
+}
+.turn-failed :deep(.ui-button:not(:disabled)) {
+  background: var(--color-surface-raised);
+}
+.turn-failed :deep(.ui-button:not(:disabled):hover) {
+  background: var(--color-surface-raised);
+  border-color: var(--color-line-strong);
 }
 .tf-chip {
   display: inline-flex;

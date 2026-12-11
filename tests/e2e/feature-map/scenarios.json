@@ -170,6 +170,8 @@
     {"file": "account/reports-a-declined-sign-in-and-signs-in-on-the-next-try.spec.ts", "features": ["02", "A08", "K020", "K091", "T38"]},
     {"file": "account/cancelled-sign-in-never-completes-later.spec.ts", "features": ["02", "K062", "K091", "T38"]},
     {"file": "account/signed-in-session-is-named-after-its-first-turn.spec.ts", "features": ["57", "K112"]},
+    {"file": "sessions/an-older-release-session-can-read-and-edit-files.spec.ts", "features": ["32", "44", "T16", "A13", "A14", "A18", "K104", "L01", "L03", "T56", "T57"]},
+    {"file": "sessions/an-older-release-session-can-steer-queue-and-stop.spec.ts", "features": ["34", "35", "36", "T16", "T53", "T54", "T55", "A17", "K107", "K108", "K120"]},
     {"file": "sessions/session-an-older-release-wrote-carries-on.spec.ts", "features": ["T16"]},
     {"file": "config/config-saved-by-windows-notepad-is-read.spec.ts", "features": ["G19"]},
     {"file": "sessions/editor-resumes-a-session-after-the-agent-restarts.spec.ts", "features": ["A03"]},

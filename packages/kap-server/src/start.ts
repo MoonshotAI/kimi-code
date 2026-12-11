@@ -69,7 +69,6 @@ import {
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
@@ -126,7 +125,6 @@ export interface ServerStartOptions {
   readonly skipInstanceRegistry?: boolean;
   readonly logLevel?: ServerLogLevel;
   readonly logger?: ServerLogger;
-  readonly debugEndpoints?: boolean;
   readonly bindClass?: 'lan' | 'public';
   readonly allowedHosts?: readonly string[];
   readonly corsOrigins?: readonly string[];
@@ -182,7 +180,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await assertWebAssets(opts.webAssetsDir);
   }
   const enableShutdown = exposureClass === 'loopback' || opts.allowRemoteShutdown === true;
-  const debugEndpoints = exposureClass === 'loopback' && opts.debugEndpoints === true;
   const logger = opts.logger ?? createServerLogger({ level: opts.logLevel ?? 'info' });
   const onUnhandledRejection = (reason: unknown): void => {
     logger.error(
@@ -411,9 +408,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
   const close = async (): Promise<void> => {
     await rpcServer?.close();
-    if (wssDebug !== undefined) {
-      for (const client of wssDebug.clients) client.terminate();
-    }
     configChangedPublisher.close();
     await remoteControlManager.close();
     await worktrees.close();
@@ -486,7 +480,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           requestClose,
         );
   const conversations = new ConversationService(core);
-  const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
+  const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -573,7 +567,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     registry: connectionRegistry,
     broadcaster,
   });
-  const wssDebug = debugEndpoints ? registerWsDebug() : undefined;
 
   const handleUpgrade = async (
     req: IncomingMessage,
@@ -582,10 +575,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   ): Promise<void> => {
     const url = req.url ?? '';
     const isV1 = url === WS_PATH_V1 || url.startsWith(`${WS_PATH_V1}?`);
-    const isDebug = url === WS_DEBUG_PATH || url.startsWith(`${WS_DEBUG_PATH}?`);
-    const wss = isV1 ? wssV1 : isDebug ? wssDebug : undefined;
     const hostProxyTarget = matchHostProxyPath(url);
-    if (wss === undefined && hostProxyTarget === undefined) {
+    if (!isV1 && hostProxyTarget === undefined) {
       socket.destroy();
       return;
     }
@@ -647,12 +638,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
 
     (socket as Socket).setNoDelay(true);
-    if (wss === undefined) {
+    if (!isV1) {
       await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
-    if (isV1) hostBridges.activate();
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    hostBridges.activate();
+    wssV1.handleUpgrade(req, socket, head, (ws) => wssV1.emit('connection', ws, req));
   };
   app.server.on('upgrade', (req, socket, head) => {
     void handleUpgrade(req, socket, head).catch((error: unknown) =>
@@ -663,7 +654,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
-    wssDebug?.close();
     httpConnections.closeWhenIdle();
   });
   app.addHook('onClose', async () => {
@@ -683,7 +673,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       serverId: registration.serverId,
       serverVersion,
       hostIdentity: opts.hostIdentity,
-      debugEndpoints,
       enableShutdown,
       remoteControl: {
         service: remoteControlManager,
@@ -730,7 +719,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1, wssDebug });
+      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1 });
       boundPort = 0;
     } else {
       await listenWithPortRetry({

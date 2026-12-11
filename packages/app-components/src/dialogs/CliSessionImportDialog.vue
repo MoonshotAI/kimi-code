@@ -301,7 +301,6 @@ async function submit(): Promise<void> {
           <Button
             class="cli-import-dialog__more-button"
             variant="secondary"
-            size="sm"
             :loading="store.loadingMore"
             :disabled="store.importing"
             @click="store.loadMore"

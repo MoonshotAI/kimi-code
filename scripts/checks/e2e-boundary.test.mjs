@@ -220,7 +220,6 @@ await test('backdoor: each pattern is reported with its line and what to do inst
     'Bearer ': 'const header = `Bearer ${token}`;',
     'kimi-code.bearer.': "const protocol = 'kimi-code.bearer.' + token;",
     'server.token': "const token = join(home, 'server.token');",
-    '--debug-endpoints': "const args = ['web', '--debug-endpoints'];",
     '--dangerous-bypass-auth': "const args = ['web', '--dangerous-bypass-auth'];",
     '--socket': "const args = ['web', '--socket', path];",
     '--allow-remote-shutdown': "const args = ['web', '--allow-remote-shutdown'];",

@@ -546,7 +546,7 @@ async function onLogout(): Promise<void> {
           </div>
           <div v-if="workspacesError && !workspacesLoading" class="user-menu-ws-inline-state user-menu-ws-inline-state--error">
             <span>{{ t('account.loadWorkspacesFailed') }}</span>
-            <Button variant="ghost" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+            <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
               {{ t('account.retryWorkspaces') }}
             </Button>
           </div>
@@ -690,13 +690,13 @@ async function onLogout(): Promise<void> {
             <div v-else-if="workspacesError && overflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <Icon name="warning" size="md" />
               <span>{{ t('account.loadWorkspacesFailed') }}</span>
-              <Button variant="secondary" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+              <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}
               </Button>
             </div>
             <div v-else-if="filteredOverflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <span>{{ t('account.noMatchingWorkspaces') }}</span>
-              <Button variant="secondary" size="sm" @click="clearWorkspaceSearch">
+              <Button variant="secondary" @click="clearWorkspaceSearch">
                 {{ t('account.clearSearch') }}
               </Button>
             </div>
@@ -724,7 +724,7 @@ async function onLogout(): Promise<void> {
             </div>
             <div v-else-if="usageResult?.kind !== 'ok'" class="user-menu-usage-state">
               <span class="user-menu-usage-error">{{ usageErrorMessage }}</span>
-              <Button variant="ghost" size="sm" @click="void loadUsage()">{{ t('settings.planUsage.retry') }}</Button>
+              <Button variant="secondary" size="xs" @click="void loadUsage()">{{ t('settings.planUsage.retry') }}</Button>
             </div>
             <span v-else-if="usageRows.length === 0" class="user-menu-usage-state user-menu-usage-empty">
               {{ t('settings.planUsage.empty') }}

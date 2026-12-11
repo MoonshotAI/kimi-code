@@ -19,8 +19,6 @@ import {
   reconcileProviderCredentialUpdate,
 } from '@moonshot-ai/kimi-code-oauth/provider-credential';
 import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
-import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
-import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
@@ -46,8 +44,10 @@ import {
   listModelsResponseSchema,
   listProvidersResponseSchema,
   providerCollectionActionBodySchema,
+  refreshProviderModelsResponseSchema,
   replaceProviderRequestSchema,
   replaceProviderResponseSchema,
+  setDefaultModelResponseSchema,
   type ProviderCollectionActionBody,
 } from '../protocol/rest-modelCatalog';
 import {

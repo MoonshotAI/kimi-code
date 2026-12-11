@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Button, Icon } from '@moonshot-ai/app-ui';
+import { Icon, Link } from '@moonshot-ai/app-ui';
 
 const props = withDefaults(defineProps<{ value: unknown; name?: string; depth?: number; root?: boolean }>(), { depth: 0, root: false });
 const expanded = ref(false);
@@ -43,7 +43,7 @@ const summary = computed(() => {
   <div v-else class="json-leaf" :class="{ multiline: isLongString && expanded }">
     <span v-if="name !== undefined" class="key">{{ name }}</span>
     <span class="value" :data-kind="kind">{{ isLongString && expanded ? stringText : summary }}</span>
-    <Button v-if="isLongString" size="xs" variant="text" @click="expanded = !expanded">{{ expanded ? '−' : `+${String(value).length.toLocaleString()}` }}</Button>
+    <Link v-if="isLongString" class="jt-expand" @click="expanded = !expanded">{{ expanded ? '−' : `+${String(value).length.toLocaleString()}` }}</Link>
   </div>
 </template>
 
