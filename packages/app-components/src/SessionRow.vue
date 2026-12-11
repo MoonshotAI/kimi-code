@@ -10,6 +10,7 @@ import SessionEmojiPicker from './SessionEmojiPicker.vue';
 import WorkspaceIcon from './WorkspaceIcon.vue';
 import SessionHoverCard from './worktree/SessionHoverCard.vue';
 import SessionWorktreeIcon from './worktree/SessionWorktreeIcon.vue';
+import { pullRequestIcon, pullRequestStateKey } from './worktree/sessionDirectoryDisplay';
 import { useSessionHoverCard } from './sidebar/useSessionHoverCard';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { configStore, sessionsStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
@@ -579,11 +580,11 @@ function openPullRequest(): void {
         v-if="showCompactPr && session.pullRequest"
         type="button"
         class="pr compact-pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
 
@@ -680,11 +681,11 @@ function openPullRequest(): void {
         v-if="session.pullRequest && !(compactPinned && renaming)"
         type="button"
         class="pr"
-        :class="`pr--${session.pullRequest.state}`"
+        :class="`pr--${pullRequestStateKey(session.pullRequest.state)}`"
         :aria-label="`PR #${session.pullRequest.number}`"
         @click.stop="openPullRequest"
       >
-        <Icon :name="session.pullRequest.state === 'merged' ? 'git-merge' : 'git-pull-request'" size="sm" />
+        <Icon :name="pullRequestIcon(session.pullRequest.state)" size="sm" />
         <span>#{{ session.pullRequest.number }}</span>
       </button>
     </div>
@@ -950,15 +951,25 @@ function openPullRequest(): void {
 }
 .pr--open,
 .pr--open:hover {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-bd);
-  color: var(--color-success);
+  background: var(--color-pr-open-soft);
+  border-color: var(--color-pr-open-bd);
+  color: var(--color-pr-open);
 }
 .pr--merged,
 .pr--merged:hover {
-  background: var(--color-done-soft);
-  border-color: var(--color-done-bd);
-  color: var(--color-done);
+  background: var(--color-pr-merged-soft);
+  border-color: var(--color-pr-merged-bd);
+  color: var(--color-pr-merged);
+}
+.pr--closed,
+.pr--closed:hover,
+.pr--draft,
+.pr--draft:hover,
+.pr--unknown,
+.pr--unknown:hover {
+  background: var(--color-pr-draft-soft);
+  border-color: var(--color-pr-draft-bd);
+  color: var(--color-pr-draft);
 }
 .sub-text {
   flex: 1;
