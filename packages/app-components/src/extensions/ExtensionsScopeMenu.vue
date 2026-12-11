@@ -146,6 +146,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
           </span>
         </MenuItem>
         <div
+          v-if="projects.length > 0"
           ref="projectItemRef"
           @mouseenter="openSubmenu"
         >

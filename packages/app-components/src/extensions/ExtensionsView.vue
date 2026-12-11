@@ -529,8 +529,10 @@ function onPluginAdded(): void {
           <ExtensionListState
             v-if="showPluginListState"
             :loading="state.loading"
-            :loaded="state.loaded"
-            :error="state.error"
+            :loaded="topTab === 'marketplace' ? state.catalogLoaded : state.loaded"
+            :error="topTab === 'marketplace' ? (state.catalogError ?? state.error) : state.error"
+            :error-title="topTab === 'marketplace' ? t('extensions.marketplaceUnavailableTitle') : t('extensions.loadFailedTitle')"
+            :error-hint="topTab === 'marketplace' ? t('extensions.marketplaceUnavailableHint') : undefined"
             @retry="onRefresh"
           >
             <PluginMarketplace
@@ -547,6 +549,7 @@ function onPluginAdded(): void {
               :attention-for="attentionFor"
               @details="openDetails"
               @browse-marketplace="selectTopTab('marketplace')"
+              @add-plugin="addPluginOpen = true"
             />
           </ExtensionListState>
 

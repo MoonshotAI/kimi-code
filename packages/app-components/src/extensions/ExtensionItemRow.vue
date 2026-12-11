@@ -2,6 +2,7 @@
 import { Icon } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import ExtensionIcon from './ExtensionIcon.vue';
+import './extensionsRow.css';
 
 withDefaults(defineProps<{
   icon: IconName;
@@ -23,7 +24,7 @@ const emit = defineEmits<{ select: [] }>();
 </script>
 
 <template>
-  <article class="ext-item" :class="{ 'ext-item--dimmed': dimmed, 'ext-item--static': !clickable }">
+  <article class="ext-item" :class="{ 'ext-item--dimmed': dimmed, 'ext-item--static': !clickable, 'ext-row-hover': clickable }">
     <component
       :is="clickable ? 'button' : 'div'"
       :type="clickable ? 'button' : undefined"
@@ -81,14 +82,6 @@ const emit = defineEmits<{ select: [] }>();
 
 .ext-item--static .ext-item__main {
   cursor: default;
-}
-
-.ext-item__main:hover .ext-item__name {
-  color: var(--color-accent-hover);
-}
-
-.ext-item--static .ext-item__main:hover .ext-item__name {
-  color: var(--color-text);
 }
 
 .ext-item__main:focus-visible {

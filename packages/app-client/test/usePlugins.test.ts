@@ -106,6 +106,7 @@ function resetState(): void {
   state.installed = [];
   state.capabilities = [];
   state.loaded = false;
+  state.catalogLoaded = false;
   state.loading = false;
   state.error = null;
   state.catalogError = null;
@@ -215,6 +216,7 @@ describe('usePlugins', () => {
 
     expect(state.entries).toEqual([]);
     expect(state.catalogError).toBe('catalog offline');
+    expect(state.catalogLoaded).toBe(false);
     expect(rows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     expect(installedRows.value.map((row) => row.id)).toEqual(['kimi-webbridge']);
     const installedOnly = rows.value[0]!;
@@ -385,6 +387,7 @@ describe('usePlugins', () => {
 
     await refresh();
     expect(state.error).toBe('engine down');
+    expect(state.loaded).toBe(false);
     expect(state.unsupported).toBe(false);
   });
 

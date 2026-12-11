@@ -191,6 +191,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     installed: [],
     capabilities: [],
     loaded: true,
+    catalogLoaded: true,
     loading: false,
     error: null,
     catalogError: null,
@@ -815,6 +816,42 @@ describe('ExtensionsView', () => {
 
     expect(host.querySelector('.plugin-details')).toBeNull();
     expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('shows a marketplace unavailable state with error details when the initial catalog load fails', async () => {
+    await mountPanel('zh');
+    plugins.state.catalogLoaded = false;
+    plugins.state.catalogError = 'catalog offline';
+    await settle();
+
+    expect(host.querySelector('.ext-load-error__title')?.textContent).toBe('插件市场暂不可用');
+    expect(host.textContent).not.toContain('没有找到插件');
+    const detailTrigger = [...host.querySelectorAll<HTMLButtonElement>('.ext-load-error button')]
+      .find((button) => button.textContent?.includes('查看错误信息'))!;
+    expect(detailTrigger).toBeDefined();
+    detailTrigger.click();
+    await settle();
+    expect(document.body.querySelector('.ui-dialog')?.textContent).toContain('catalog offline');
+  });
+
+  it('shows an inline add action in the custom group when only marketplace plugins are installed', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel'),
+      installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
+      displayName: 'Vercel',
+    }));
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    const custom = host.querySelector('[data-origin="custom"]');
+    expect(custom?.textContent).toContain('还没有自定义插件，可以从 GitHub 或本地目录导入');
+    const addButton = [...(custom?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === '添加插件');
+    expect(addButton).toBeDefined();
+    addButton!.click();
+    await settle();
+    expect(document.body.querySelector('[role="dialog"][aria-label="添加插件"]')).not.toBeNull();
   });
 
   it('shows a refresh-failed toast when refresh cannot load capabilities and keeps the list', async () => {

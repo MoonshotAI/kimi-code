@@ -236,6 +236,23 @@ describe('ExtensionsView skills tab', () => {
     expect(group('builtin')?.textContent).toContain('write-goal');
   });
 
+  it('shows only Global in the scope menu when there are no local projects', async () => {
+    const saved = fakes.workspaces.splice(0);
+    try {
+      await mountView();
+      await openSkillsTab();
+
+      host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+      await settle();
+
+      const items = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim());
+      expect(items).toEqual(['全局']);
+    } finally {
+      fakes.workspaces.push(...saved);
+    }
+  });
+
   it('toggles a custom skill by path, dims the row, and keeps it in the list', async () => {
     await mountView();
     await openSkillsTab();
