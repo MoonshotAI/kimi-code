@@ -85,6 +85,8 @@ extra_agent_dirs = ["~/team-agents", ".agents/team-agents"]
 
 另外，`$KIMI_CODE_HOME/SYSTEM.md` 可永久覆盖默认 main agent 的系统提示词，它不参与 Agent 文件发现，优先级交互见 [SYSTEM.md 小节](#用-systemmd-覆盖-main-agent-的系统提示词)。
 
+默认开启文件监听时，新增、删除或修改上述目录中的 Agent `.md` 文件会自动刷新当前会话的 Agent 列表；无论是名单增删还是同名 Agent 的 `description`、`whenToUse`、工具权限或正文变化，main agent 都会在下一步收到提醒，新派发的 subagent 直接使用最新定义（已在运行中的 subagent 保持启动时的定义）。
+
 ::: warning 信任模型
 Agent 文件属于提示词配置，而项目级文件来自仓库本身，包括你刚刚 clone、尚不可信的仓库。项目作用域的文件可以完全接管内置 Agent：命名为 `agent.md` 并声明 `override: true` 会替换**默认 main agent 的整个系统提示词**，`coder.md` 加 `override: true` 则会替换默认 subagent 类型。不同于把 `AGENTS.md` 内容作为参考资料注入提示词，override 文件本身就是系统提示词，且不写 `tools` 的文件保留全部工具。在不熟悉的仓库中运行 Kimi Code 之前，请以对待脚本同样的谨慎检查其中的 `.kimi-code/agents/` 与 `.agents/agents/` 目录。
 :::

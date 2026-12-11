@@ -376,7 +376,11 @@ describe('AgentPluginService plugin-change reminder', () => {
     const messages = findPluginChangeMessages(ctx);
     expect(messages).toHaveLength(1);
     expect(messageText(messages[0]!)).toContain('Plugin "demo" was enabled.');
-    expect(messageText(messages[0]!)).toContain('run /new or /reload to apply the change');
+    expect(messageText(messages[0]!)).toContain(
+      'Its hooks, MCP servers, skills, and agents are reconciled automatically in this session',
+    );
+    expect(messageText(messages[0]!)).toContain('Only plugin sessionStart hooks run in a new session.');
+    expect(messageText(messages[0]!)).not.toContain('/reload');
     mutateEmitter.dispose();
   });
 

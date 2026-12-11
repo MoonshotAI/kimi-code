@@ -56,7 +56,7 @@ Plugins 把可复用的 Kimi Code CLI 能力打包成可安装单元：可以添
 
 ### 注意事项
 
-- 安装、启用/禁用、移除 plugin 后，当前会话不会更新，运行 `/reload` 或 `/new` 后生效。
+- 普通 plugin 安装、启用/禁用、移除或切换 MCP server 后，其 Hooks、MCP servers、Skills 和 Agent 在当前会话自动生效，无需 `/reload` 或 `/new`；仅 `sessionStart` 钩子在新会话运行。官方能力插件（Kimi Computer Use、Kimi Browser Extension）在本地服务或浏览器扩展就绪后，仍需运行 `/reload` 或 `/new` 连接。
 - 本地安装会被拷贝到 `$KIMI_CODE_HOME/plugins/managed/<id>/`，CLI 始终从这份托管副本运行。安装后编辑原始源目录不会生效，需重新安装。
 - 移除 plugin 只会删除安装记录，托管副本和原始源文件仍保留在磁盘上。
 - Plugin 目前按用户安装，对所有项目生效，暂不支持项目级安装范围。
@@ -429,7 +429,7 @@ my-plugin/
     reviewer.md
 ```
 
-Plugin Agent 的优先级低于其他文件来源：同名时用户级、额外目录、项目级和 `--agent-file` 的 Agent 都会覆盖 plugin 提供的版本；替换内置 Agent 同样需要在 frontmatter 里显式写 `override: true`。安装、启用、禁用或移除 plugin 后，Agent 列表在新会话或 `/reload` 时刷新；v2 引擎的当前会话还会在 `/plugins reload` 后刷新。
+Plugin Agent 的优先级低于其他文件来源：同名时用户级、额外目录、项目级和 `--agent-file` 的 Agent 都会覆盖 plugin 提供的版本；替换内置 Agent 同样需要在 frontmatter 里显式写 `override: true`。安装、启用、禁用或移除 plugin 后，当前会话的 Agent 列表会自动刷新并在下一步提醒 main agent，新派发的 subagent 立即使用最新列表。
 
 ## Plugin 中的 MCP servers
 

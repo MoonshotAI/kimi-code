@@ -1051,6 +1051,7 @@ export interface AgentStateSnapshot {
     readonly agentsMdFiles?: Readonly<Record<string, string>>;
     readonly skillsHash?: string;
     readonly subagentNames?: readonly string[];
+    readonly subagentProfiles?: Readonly<Record<string, string>>;
     readonly modelPool?: /* SubagentModelPoolSnapshot — packages/agent-core-v2/src/agent/changeNotifier/changeNotifier.ts */ {
       readonly defaultModel?: string;
       readonly models: Readonly<Record<string, string>>;

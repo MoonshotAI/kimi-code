@@ -103,6 +103,7 @@ interface ChangeNotifierSnapshotPayload {
   agentsMdFiles?: Record<string, string> | null;
   skillsHash: string | null;
   subagentNames: string[] | null;
+  subagentProfiles?: Record<string, string> | null;
   modelPool?: object | null;
   workspacePrimaryByWorkspace?: Record<string, string> | null;
   workspaceAdditionalDirs?: string[] | null;
