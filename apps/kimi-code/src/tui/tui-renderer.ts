@@ -56,14 +56,14 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
       wheelScrollLines: options.wheelScrollLines,
       onRightClickPaste: () => {
         const ui = options.getUi();
-        if (!(ui instanceof TuiAltScreen)) return;
+        if (!isViewportTUI(ui)) return;
         const target = ui.getFocusedComponent();
         if (!target?.handleInput || clipboard?.getText === undefined) return;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
-            if (!(currentUi instanceof TuiAltScreen)) return;
+            if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
@@ -202,7 +202,7 @@ export class TuiRendererSession {
 
   exitToMainScreen(mountRegularLayout: () => void): void {
     const previous = this.activeRenderer;
-    if (!(previous instanceof TuiAltScreen)) {
+    if (!isViewportTUI(previous)) {
       this.ui.stop();
       return;
     }

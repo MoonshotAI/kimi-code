@@ -327,19 +327,16 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.copyOnSelect = enabled;
 	}
 
-	/** Whether the fullscreen viewport has a non-empty active text selection. */
 	hasActiveSelection(): boolean {
 		return this.getActiveSelectionText() !== undefined;
 	}
 
-	/** Copy the active fullscreen text selection, if any, using the configured selection clipboard path. */
 	async copyActiveSelectionToClipboard(): Promise<boolean> {
 		const text = this.getActiveSelectionText();
 		if (!text) return false;
 		return this.copyTextToClipboard(text);
 	}
 
-	/** Drop the text selection and multi-click history, e.g. before the host replaces the transcript. */
 	resetTextSelection(): void {
 		this.clearTextSelection();
 		this.lastClick = undefined;
@@ -587,7 +584,6 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		}
 	}
 
-	/** Open and focus transcript search, optionally pre-filling a single-line query. */
 	openSearch(query?: string): void {
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
 		const existing = this.activeSearch;

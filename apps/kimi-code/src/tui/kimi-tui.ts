@@ -39,10 +39,10 @@ import {
   type Focusable,
   getCapabilities,
   isKittyProtocolActive,
+  isViewportTUI,
   Key,
   matchesKey,
   Spacer,
-  TuiAltScreen,
 } from '@moonshot-ai/pi-tui';
 
 import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
@@ -422,7 +422,7 @@ const DETACH_HINT_DISPLAY_MS = 4_000;
 function transcriptGroupingActiveIn(state: TUIState): boolean {
   return transcriptGroupingActive({
     ...state.appState.transcript,
-    fullscreen: state.ui instanceof TuiAltScreen,
+    fullscreen: isViewportTUI(state.ui),
   });
 }
 
@@ -1309,7 +1309,7 @@ export class KimiTUI {
     setExperimentalFeatures(await this.harness.getExperimentalFeatures());
     applyTranscriptPresentation(this);
     this.sessionEventHandler.notifications.setEnabled(isExperimentalFlagEnabled('notify_user'));
-    if (this.state.ui instanceof TuiAltScreen) {
+    if (isViewportTUI(this.state.ui)) {
       this.track('transcript_display_settings', {
         tool_call_density: this.state.appState.transcript.toolCallDensity,
         thinking: this.state.appState.transcript.thinking,
@@ -5451,7 +5451,7 @@ export class KimiTUI {
           new TrustPromptComponent({
             info,
             getAvailableRows: () =>
-              this.state.terminal.rows - (this.state.ui instanceof TuiAltScreen ? 1 : 0),
+              this.state.terminal.rows - (isViewportTUI(this.state.ui) ? 1 : 0),
             onSelect: (c) => {
               resolve(c);
             },

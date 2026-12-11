@@ -22,6 +22,7 @@ import {
 	stripImageSequences,
 } from "./terminal-image.ts";
 import { extractSegments, normalizeTerminalOutput, sliceByColumn, sliceWithWidth, visibleWidth } from "./utils.ts";
+import type { WheelScrollLines } from "./wheel-scroll.ts";
 
 /**
  * Component interface - all components must implement this
@@ -563,6 +564,8 @@ export interface TUI extends Component {
 	setShowHardwareCursor(enabled: boolean): void;
 	getClearOnShrink(): boolean;
 	setClearOnShrink(enabled: boolean): void;
+	/** Returns the component that receives keyboard input, or null when nothing has focus. */
+	getFocusedComponent(): Component | null;
 	setFocus(component: Component | null): void;
 	showOverlay(component: Component, options?: OverlayOptions): OverlayHandle;
 	hideOverlay(): void;
@@ -604,11 +607,25 @@ export const VIEWPORT_TUI = Symbol.for("@earendil-works/pi-tui/viewport");
 export interface ViewportTUI extends TUI {
 	readonly [VIEWPORT_TUI]: true;
 	setLayoutRoot(component: Component | undefined): void;
+	/** Return the component set by `setLayoutRoot`, or undefined while the viewport renders `children`. */
+	getLayoutRoot(): Component | undefined;
 	/**
 	 * Register an effect and return an unsubscribe function. requestRender() inside an effect
 	 * repeats layout before output; effects must converge within ten passes. No automatic invalidation.
 	 */
 	addLayoutEffect(effect: LayoutEffect): () => void;
+	/** Set whether releasing the mouse after a text selection copies it to the clipboard. */
+	setCopyOnSelect(enabled: boolean): void;
+	/** Set how many lines each mouse-wheel event scrolls the viewport. */
+	setWheelScrollLines(lines: WheelScrollLines): void;
+	/** Open and focus transcript search, optionally pre-filling a single-line query. */
+	openSearch(query?: string): void;
+	/** Whether the viewport has a non-empty active text selection. */
+	hasActiveSelection(): boolean;
+	/** Copy the active text selection, if any, via the configured clipboard path; resolves whether it was copied. */
+	copyActiveSelectionToClipboard(): Promise<boolean>;
+	/** Drop the text selection and multi-click history, e.g. before the host replaces the transcript. */
+	resetTextSelection(): void;
 }
 
 export function isViewportTUI(tui: TUI): tui is ViewportTUI {
