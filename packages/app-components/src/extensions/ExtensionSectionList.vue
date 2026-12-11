@@ -1,8 +1,8 @@
 <script setup lang="ts" generic="T">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState } from '@moonshot-ai/app-ui';
 import ExtensionGroupHeader from './ExtensionGroupHeader.vue';
+import ExtensionSearchEmpty from './ExtensionSearchEmpty.vue';
 
 export interface ExtensionSection<T> {
   key: string;
@@ -11,13 +11,20 @@ export interface ExtensionSection<T> {
   showEmpty?: boolean;
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   sections: readonly ExtensionSection<T>[];
   rowKey: (row: T) => string;
   emptyCustomText: string;
   searching?: boolean;
+  searchQuery?: string;
+  searchTarget?: string;
   groupAttr?: string;
-}>();
+}>(), {
+  searching: false,
+  searchQuery: '',
+  searchTarget: '',
+  groupAttr: undefined,
+});
 
 const { t } = useI18n();
 const visibleSections = computed(() =>
@@ -47,9 +54,11 @@ const hasVisibleRows = computed(() => visibleSections.value.some((section) => se
       </div>
     </section>
 
-    <EmptyState
+    <ExtensionSearchEmpty
       v-if="searching && !hasVisibleRows"
-      :title="t('settings.plugins.searchEmpty')"
+      :query="searchQuery"
+      :target="searchTarget"
+      :hint="t('extensions.searchEmptyScopedHint')"
     />
   </div>
 </template>

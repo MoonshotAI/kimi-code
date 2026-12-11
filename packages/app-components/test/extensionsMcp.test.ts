@@ -176,6 +176,14 @@ function dialogButton(label: string): HTMLButtonElement {
   return button!;
 }
 
+async function openAddMcpDialog(): Promise<void> {
+  host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+  await settle();
+  [...host.querySelectorAll<HTMLButtonElement>('.ext-add .ui-menu-item')]
+    .find((item) => item.textContent?.includes('添加 MCP'))!.click();
+  await settle();
+}
+
 async function typeJson(value: string): Promise<void> {
   const textarea = dialog()!.querySelector<HTMLTextAreaElement>('textarea')!;
   textarea.value = value;
@@ -278,7 +286,7 @@ describe('ExtensionsView MCP tab', () => {
     await mountView();
     await openMcpTab();
 
-    expect(host.textContent).toContain('添加 MCP');
+    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加');
     expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('2');
     expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(group('managed')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
@@ -374,7 +382,7 @@ describe('ExtensionsView MCP tab', () => {
     await mountView();
     await openMcpTab();
 
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await openAddMcpDialog();
     await settle();
     expect(dialogButton('保存').disabled).toBe(true);
 
@@ -413,7 +421,7 @@ describe('ExtensionsView MCP tab', () => {
     apiMock.testMcpEntry.mockResolvedValue({ status: 'failed', message: 'connect ECONNREFUSED 127.0.0.1:9999' });
     await mountView();
     await openMcpTab();
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await openAddMcpDialog();
     await settle();
 
     await typeJson('{"mcpServers":{"down":{"url":"http://127.0.0.1:9999/mcp"}}}');
@@ -440,7 +448,7 @@ describe('ExtensionsView MCP tab', () => {
     );
     await mountView();
     await openMcpTab();
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await openAddMcpDialog();
     await settle();
 
     await typeJson('{"mcpServers":{"slow":{"command":"sleep","args":["30"]}}}');
@@ -467,7 +475,7 @@ describe('ExtensionsView MCP tab', () => {
     }));
     await mountView();
     await openMcpTab();
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await openAddMcpDialog();
     await settle();
 
     await typeJson('{"mcpServers":{"pg":{"command":"npx"}}}');
@@ -554,7 +562,7 @@ describe('ExtensionsView MCP tab', () => {
     let finishParse!: (value: unknown) => void;
     await mountView();
     await openMcpTab();
-    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await openAddMcpDialog();
     await settle();
 
     await typeJson('{"mcpServers":{"docs":{"command":"npx"}}}');

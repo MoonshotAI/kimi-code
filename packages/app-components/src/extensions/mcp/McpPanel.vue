@@ -214,6 +214,8 @@ async function startAuthorize(entry: AppMcpEntry): Promise<void> {
       :row-key="mcpEntryKey"
       :empty-custom-text="t('extensions.mcp.emptyCustom')"
       :searching="searching"
+      :search-query="search.trim()"
+      :search-target="t('extensions.searchTargetMcp')"
       group-attr="data-mcp-group"
     >
       <template #row="{ row: entry }">
