@@ -438,6 +438,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         promise,
         trigger,
         tokenCount,
+        startedAt: Date.now(),
         originTurnId,
         quiescence,
         get requestId() {

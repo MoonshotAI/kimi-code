@@ -2208,7 +2208,9 @@ const isMainCompactingOrStarting = (sessionId: string): boolean =>
 
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;
-  return sid && isMainCompactingOrStarting(sid) ? { status: 'running' } : null;
+  if (!sid || !isMainCompactingOrStarting(sid)) return null;
+  const startedAt = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.compactingStartedAt;
+  return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
 });
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);

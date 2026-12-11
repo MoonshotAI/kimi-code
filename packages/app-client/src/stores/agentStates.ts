@@ -8,7 +8,7 @@ const NO_TODOS: readonly AppTodoItem[] = Object.freeze([]);
 function withLatestSettings(applied: AppAgentState | undefined, next: AppAgentState): AppAgentState {
   if (applied?.profileRevision === undefined || next.profileRevision === undefined) return next;
   if (next.profileRevision >= applied.profileRevision) return next;
-  return { ...applied, status: next.status, compacting: next.compacting };
+  return { ...applied, status: next.status, compacting: next.compacting, compactingStartedAt: next.compactingStartedAt };
 }
 
 interface AgentEntry {
@@ -51,7 +51,9 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     const entry = entryFor(sessionId, agentId);
     const current = entry.state;
     const settings = withLatestSettings(current, state);
-    entry.state = current === undefined ? settings : { ...settings, status: current.status, compacting: current.compacting };
+    entry.state = current === undefined
+      ? settings
+      : { ...settings, status: current.status, compacting: current.compacting, compactingStartedAt: current.compactingStartedAt };
   }
 
   function forgetProfileRevisions(servedBy: (sessionId: string) => boolean): void {

@@ -248,6 +248,23 @@ describe('agent feed frames', () => {
     ).toMatchObject({ status: 'running', compacting: true });
   });
 
+  it('maps the compaction start time of the agent frame to epoch milliseconds', () => {
+    expect(
+      toAppAgentState({
+        type: 'agent',
+        session_id: 's1',
+        agent_id: 'main',
+        event_created_at: '2026-01-01T00:00:05.000Z',
+        status: 'idle',
+        compacting: true,
+        compacting_started_at: '2026-01-01T00:00:00.000Z',
+        plan_mode: false,
+        swarm_mode: false,
+        tower_mode: false,
+      }),
+    ).toMatchObject({ compacting: true, compactingStartedAt: Date.parse('2026-01-01T00:00:00.000Z') });
+  });
+
   it('treats a goal frame without a goal as no goal', () => {
     expect(toAppGoal(undefined)).toBeNull();
   });
