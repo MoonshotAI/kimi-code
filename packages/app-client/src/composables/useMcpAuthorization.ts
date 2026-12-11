@@ -75,6 +75,10 @@ function clearOpenedRuntime(runtimeName: string): void {
   clearOpenedFlow(runtimeName, flowId);
 }
 
+export function customMcpAuthStateKey(server: { name: string; scope?: 'global' | 'project'; projectDir?: string }): string {
+  return server.scope === 'project' ? `project:${server.projectDir ?? ''}:${server.name}` : `global:${server.name}`;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -174,6 +178,7 @@ interface ServerAuthTarget {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   enabled: boolean;
+  stateKey?: string;
   locator?: AppMcpServerLocator;
   cwd?: string;
 }
@@ -208,7 +213,7 @@ async function refreshServers(targets: readonly ServerAuthTarget[]): Promise<voi
       );
       for (const target of group) {
         merged.push({
-          name: target.name,
+          name: target.stateKey ?? target.name,
           authStatus: mergeAuthStatus(inspectedByName.get(target.name), offlineByName.get(target.name)),
         });
       }
@@ -510,7 +515,7 @@ export function useMcpAuthorization() {
           cancelled: true,
         };
         if (target.source === 'global') {
-          await refreshServers([{ name: target.runtimeName, transport: 'http', enabled: true, ...(target.cwd === undefined ? {} : { cwd: target.cwd }) }]).catch(() => undefined);
+          await refreshServers([{ name: target.name, stateKey: target.runtimeName, transport: 'http', enabled: true, ...(target.cwd === undefined ? {} : { cwd: target.cwd }) }]).catch(() => undefined);
         } else {
           await refresh(target.pluginId).catch(() => undefined);
         }

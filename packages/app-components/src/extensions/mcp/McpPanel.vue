@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Switch } from '@moonshot-ai/app-ui';
 import type { AppMcpEntry, AppMcpEntryTransport } from '@moonshot-ai/app-core/api';
-import { mcpEntryKey, mcpTargetOf, useMcpAuthorization, usePlugins, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
+import { customMcpAuthStateKey, mcpEntryKey, mcpTargetOf, useMcpAuthorization, usePlugins, type McpAuthorizationViewState } from '@moonshot-ai/app-client/composables';
 import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
@@ -81,9 +81,13 @@ function isPluginDisabled(entry: AppMcpEntry): boolean {
   return plugin !== undefined && !plugin.enabled;
 }
 
+function authStateKeyOf(entry: AppMcpEntry): string {
+  return entry.source === 'custom' ? customMcpAuthStateKey(entry) : entry.name;
+}
+
 function authState(entry: AppMcpEntry): McpAuthorizationViewState | undefined {
   if (!entry.enabled || entry.transport === 'stdio' || entry.managed) return undefined;
-  return states[entry.name];
+  return states[authStateKeyOf(entry)];
 }
 
 interface RowStatus {
@@ -147,28 +151,58 @@ function onMenuSelect(entry: AppMcpEntry, key: string): void {
   if (key === 'manage-plugin' && entry.plugin !== undefined) emit('managePlugin', entry.plugin.id);
 }
 
+const pendingAuthEntry = ref<AppMcpEntry | null>(null);
+
+function settlePendingAuth(): void {
+  const entry = pendingAuthEntry.value;
+  if (entry === null) return;
+  const current = states[customMcpAuthStateKey(entry)];
+  if (current === undefined) return;
+  if (current.status === 'oauth-authorized' && current.phase === 'idle' && !current.error) {
+    pendingAuthEntry.value = null;
+    emit('authorized', entry, 'success');
+    return;
+  }
+  if (current.error !== undefined) {
+    pendingAuthEntry.value = null;
+    emit('authorized', entry, 'failed');
+    return;
+  }
+  if (current.cancelled === true) {
+    pendingAuthEntry.value = null;
+    emit('authorized', entry, 'cancelled');
+  }
+}
+
+watch(
+  () => {
+    const entry = pendingAuthEntry.value;
+    if (entry === null) return '';
+    const state = states[customMcpAuthStateKey(entry)];
+    if (state === undefined) return '';
+    return `${state.status ?? ''}:${state.phase}:${state.error ?? ''}:${state.cancelled === true}`;
+  },
+  settlePendingAuth,
+);
+
 async function startAuthorize(entry: AppMcpEntry): Promise<void> {
-  const before = states[entry.name];
+  const key = customMcpAuthStateKey(entry);
+  const before = states[key];
   if (before?.openBlocked && before.authorizationUrl !== undefined) {
     window.open(before.authorizationUrl, '_blank');
     return;
   }
+  if (before?.phase === 'waiting' || before?.phase === 'starting') return;
   const target = mcpTargetOf(entry);
   const cwd = target.scope === 'project' ? entry.projectDir : undefined;
+  pendingAuthEntry.value = entry;
   await authorize({
     source: 'global',
     name: entry.name,
-    runtimeName: entry.name,
+    runtimeName: key,
     ...(cwd === undefined ? {} : { cwd }),
   });
-  const after = states[entry.name];
-  if (after?.status === 'oauth-authorized' && after.phase === 'idle' && !after.error) {
-    emit('authorized', entry, 'success');
-  } else if (after?.error !== undefined) {
-    emit('authorized', entry, 'failed');
-  } else if (after?.cancelled === true) {
-    emit('authorized', entry, 'cancelled');
-  }
+  settlePendingAuth();
 }
 </script>
 

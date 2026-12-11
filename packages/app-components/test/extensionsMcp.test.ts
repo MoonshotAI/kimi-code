@@ -191,6 +191,7 @@ beforeEach(() => {
     unobserve(): void {}
     disconnect(): void {}
   });
+  vi.spyOn(window, 'open').mockImplementation(() => null);
   fakes.track.mockReset();
   fakes.toast.mockReset();
   initClientApi(createFakeKimiWebApi(apiMock as never));
@@ -601,5 +602,79 @@ describe('ExtensionsView MCP tab', () => {
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '刷新失败' }));
     expect(host.querySelector('.ext-item__name')).toBeNull();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('/work/kimi-code/.mcp.json');
+  });
+
+  it('keeps OAuth state and flows separate for same-named servers in global and project scopes', async () => {
+    authByName = { linear: 'oauth-required' };
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) {
+        if (query.projectId === 'p-1') {
+          return [entry({ name: 'linear', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', transport: 'http', summary: 'https://proj.example.com/mcp' })];
+        }
+        return [entry({ name: 'linear', transport: 'http', summary: 'https://global.example.com/mcp' })];
+      }
+      return [];
+    });
+    apiMock.beginMcpAuth
+      .mockResolvedValueOnce({ status: 'authorization-required', flowId: 'flow-global', authorizationUrl: 'https://auth.example.com/global' })
+      .mockResolvedValueOnce({ status: 'authorization-required', flowId: 'flow-project', authorizationUrl: 'https://auth.example.com/project' });
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() => expect(rowByTitle('linear').textContent).toContain('待授权'));
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+    expect(rowByTitle('linear').textContent).toContain('等待授权');
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+    await vi.waitFor(() => expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'linear' }], { cwd: '/work/kimi-code' }));
+    await settle();
+
+    expect(rowByTitle('linear').textContent).toContain('待授权');
+    expect(rowByTitle('linear').textContent).not.toContain('等待授权');
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledTimes(2);
+    expect(apiMock.beginMcpAuth).toHaveBeenNthCalledWith(2, { source: 'global', name: 'linear' }, { cwd: '/work/kimi-code' });
+  });
+
+  it('emits the authorization result telemetry after the OAuth flow finishes in the browser', async () => {
+    authByName = { linear: 'oauth-required' };
+    let finishAuth!: () => void;
+    apiMock.completeMcpAuth.mockImplementationOnce(() => new Promise<null>((resolve) => {
+      finishAuth = () => {
+        authByName = { linear: 'oauth-authorized' };
+        resolve(null);
+      };
+    }));
+    await mountView();
+    await openMcpTab();
+    await vi.waitFor(() => expect(rowByTitle('linear').textContent).toContain('待授权'));
+
+    [...rowByTitle('linear').querySelectorAll<HTMLButtonElement>('button')]
+      .find((item) => item.textContent?.trim() === '授权')!
+      .click();
+    await settle();
+    expect(fakes.track).not.toHaveBeenCalledWith('extensions_auth_result', expect.anything());
+
+    finishAuth();
+    await settle();
+
+    expect(fakes.track).toHaveBeenCalledWith('extensions_auth_result', {
+      origin: 'custom',
+      scope: 'global',
+      result: 'success',
+    });
   });
 });

@@ -133,7 +133,7 @@ describe('useMcpEntries', () => {
 
     const mcp = useMcpEntries();
     await mcp.refresh(null);
-    await vi.waitFor(() => expect(useMcpAuthorization().states['linear']?.status).toBe('oauth-required'));
+    await vi.waitFor(() => expect(useMcpAuthorization().states['global:linear']?.status).toBe('oauth-required'));
 
     expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith(
       expect.arrayContaining([

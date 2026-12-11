@@ -9,7 +9,7 @@ import {
 } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
-import { useMcpAuthorization } from './useMcpAuthorization';
+import { customMcpAuthStateKey, useMcpAuthorization } from './useMcpAuthorization';
 
 export const MCP_SERVER_CONFLICT_CODE = 40944;
 
@@ -63,6 +63,7 @@ export function useMcpEntries() {
           name: entry.name,
           transport: entry.transport,
           enabled: entry.enabled,
+          ...(entry.source === 'custom' ? { stateKey: customMcpAuthStateKey(entry) } : {}),
           ...(locator === undefined ? {} : { locator }),
           ...(entry.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
         };
