@@ -393,7 +393,7 @@ async function submit(): Promise<void> {
 }
 .cli-import-dialog__dir-row:hover,
 .cli-import-dialog__session-row:hover {
-  background: var(--color-surface-hover);
+  background: var(--color-hover);
 }
 .cli-import-dialog__session-row {
   padding-left: var(--space-6);

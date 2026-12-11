@@ -841,7 +841,7 @@ function toggleAutoSessionTitle(): void {
 }
 .mobile-ws-search {
   width: 100%;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
   background: var(--color-bg);
   color: var(--color-text);

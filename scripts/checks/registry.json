@@ -46,6 +46,11 @@
       "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
     },
     {
+      "run": "node scripts/checks/ui-colors.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in packages/app-ui/src/style.css."
+    },
+    {
       "run": "node scripts/checks/cache-check-optouts.mjs",
       "in": "package.json#scripts.lint",
       "why": "Every engine test compares its requests with those of an agent resumed from its wire records, and after a KAP scenario passes the testkit restarts the server and sends each session one more message, so a resume or restart that breaks the prompt cache fails a test. Each skipResumeCheck(), expectResumeBreak(), skipRestartCheck() or expectRestartBreak() is a test where such a break goes unnoticed; this check freezes them per test file so a new one is deliberate and visible in review."

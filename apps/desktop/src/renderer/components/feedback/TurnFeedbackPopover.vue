@@ -348,7 +348,7 @@ async function submit(): Promise<void> {
   line-height: 1.5;
   user-select: none;
 }
-.feedback-count.is-over { color: #ff3849; }
+.feedback-count.is-over { color: var(--color-danger); }
 .feedback-popover-footer { justify-content: space-between; gap: var(--space-2); }
 .feedback-consent { min-width: 0; gap: 6px; }
 .feedback-consent .ui-check { min-width: 0; gap: 6px; }

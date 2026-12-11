@@ -130,9 +130,9 @@ html[data-color-scheme="dark"] {
   --color-danger: #c0392b;
   --color-danger-soft: #fbeaea;
   --color-danger-bd: #f0cccc;
-  --color-diff-add-bg: rgba(22, 196, 86, 0.1);
+  --color-diff-add-bg: var(--color-success-soft);
   --color-diff-del-bg: rgba(255, 77, 77, 0.1);
-  --color-diff-add-fg: #16c456;
+  --color-diff-add-fg: var(--color-success);
   --color-diff-del-fg: #ff4756;
   --color-fill-1: rgba(0, 0, 0, 0.03);
   --color-fill-2: rgba(0, 0, 0, 0.05);
@@ -142,7 +142,6 @@ html[data-color-scheme="dark"] {
   --color-text-quaternary: rgba(0, 0, 0, 0.3);
   --color-bg-translucent: rgba(255, 255, 255, 0.7);
   --color-fill-on-inverted: rgba(255, 255, 255, 0.05);
-  --color-attention: #ff9f0a;
   /* "Done" scale — purple used for GitHub merged PRs (matches GitHub Primer). */
   --color-done: #8250df;
   --color-done-soft: #f3e8ff;
