@@ -399,6 +399,7 @@ export * from '#/agent/tools/task/task-output/task-output';
 export * from '#/agent/tools/task/task-stop/task-stop';
 export * from '#/agent/tools/task/task-wait/task-wait';
 export * from '#/agent/task/task';
+export * from '#/agent/task/taskLifecycle';
 export * from '#/agent/task/taskOps';
 export * from '#/agent/task/taskOutput';
 export * from '#/agent/task/taskService';

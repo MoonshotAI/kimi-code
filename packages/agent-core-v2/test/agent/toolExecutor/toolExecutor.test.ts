@@ -59,6 +59,7 @@ import {
   runLegacyBeforeExecute,
   splitSettledToolContent,
 } from '#/agent/toolExecutor/legacyHooks';
+import { ToolScheduler } from '#/agent/toolExecutor/toolScheduler';
 import {
   LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
@@ -1674,10 +1675,16 @@ describe('persistent tool hook registry', () => {
 
   it('runs dynamic hooks in registration order before the internal lease and event bridge', async () => {
     const trace: string[] = [];
+    const originalLease = ToolScheduler.prototype.lease;
+    vi.spyOn(ToolScheduler.prototype, 'lease').mockImplementationOnce(async function (this: ToolScheduler<void>, concurrencySafe, signal) {
+      const release = await originalLease.call(this, concurrencySafe, signal);
+      return () => {
+        trace.push('releaseLease');
+        release();
+      };
+    });
     const tool = new TestTool('echo', {
       execute: async (_ctx, args) => {
-        const { leases } = executor as unknown as { leases: Map<string, () => void> };
-        expect(leases.size).toBe(1);
         trace.push('execute');
         return { output: String(args['text']) };
       },
@@ -1724,6 +1731,7 @@ describe('persistent tool hook registry', () => {
       'a.beforeExecute',
       'b.beforeExecute',
       'execute',
+      'releaseLease',
       'settle',
       'a.observe',
       'b.observe',

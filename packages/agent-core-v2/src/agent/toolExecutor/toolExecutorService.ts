@@ -83,7 +83,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
   private readonly adapters = new Map<string, AdapterEntry>();
   private readonly batches = new Map<string, SchedulerBatch>();
   private readonly batchByTask = new Map<string, string>();
-  private readonly leases = new Map<string, () => void>();
   private readonly tickets = new Map<string, LeaseTicket>();
   private readonly liveHandlers = new Map<string, AgentToolExecutionHandler>();
   private readonly taskIdsByCall = new Map<string, string[]>();
@@ -126,11 +125,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
         }
         const release = await ticket.leased;
         this.tickets.delete(context.taskId);
-        this.leases.set(context.taskId, release);
-        context.prepared.onExecuted = () => {
-          this.leases.get(context.taskId)?.();
-          this.leases.delete(context.taskId);
-        };
+        context.defer(release);
       },
       observe: (event) => this.observe(event),
     };
@@ -241,8 +236,7 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
       if (remaining.length === 0) this.taskIdsByCall.delete(callId);
       else this.taskIdsByCall.set(callId, remaining);
     }
-    this.leases.get(taskId)?.();
-    this.leases.delete(taskId);
+    handler.release();
     this.settleTicket(taskId);
     const key = this.batchByTask.get(taskId);
     this.batchByTask.delete(taskId);
@@ -341,10 +335,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.announce(event);
     if (!this.announced.has(handler)) return;
     const snapshot = handler.snapshot();
-    if (event.type === 'change' && snapshot.detached) {
-      this.leases.get(handler.taskId)?.();
-      this.leases.delete(handler.taskId);
-    }
     void this.dispatcher.dispatch(new ToolUpdated({
       agentId: this.scopeContext.agentId,
       origin: event.context.origin,
@@ -361,8 +351,6 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     if (status !== 'success' && status !== 'failed' && status !== 'aborted') return;
     if (this.completed.has(handler)) return;
     this.completed.add(handler);
-    this.leases.get(handler.taskId)?.();
-    this.leases.delete(handler.taskId);
     this.settleTicket(handler.taskId);
     const settled = snapshot.result;
     const output = settled === undefined

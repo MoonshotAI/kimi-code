@@ -179,6 +179,7 @@ function decisionContextOf(
       display: context.execution.display,
       description: context.execution.description,
     },
+    defer: () => {},
   };
 }
 

@@ -8,6 +8,7 @@ import type {
   ToolCall,
   ToolDetachAck,
   ToolExecutionResponse,
+  ToolResult,
 } from '#/tool/types';
 import { setClock } from '#/utils/clock';
 import { setLog, type LogArgs, type LogContext } from '#/utils/log';
@@ -1608,5 +1609,154 @@ describe('As a handler caller, I want subscriptions and settled executions to re
     set?.({ progress: 2 });
     expect(handler.fields()).toEqual({ progress: 1 });
     expect(handler.output()).toMatchObject({ totalBytes: 5, preview: 'saved' });
+  });
+});
+
+describe('task primitive stop grace and execution-scoped resources', () => {
+  it('settles a tool without stopping within the grace period as stopped', async () => {
+    vi.useFakeTimers();
+    try {
+      const started = deferred();
+      const finish = deferred();
+      const tool = defineTool('no-stopping-cooperative', {
+        execute: async () => {
+          started.resolve();
+          await finish.promise;
+          return { content: textToolContent('graceful partial') };
+        },
+      });
+      const afterExecute = vi.fn();
+      const handler = new ToolExecutor([tool], {
+        hook: { afterExecute },
+      }).execute(toolCall('no-stopping-cooperative-1', 'no-stopping-cooperative'), undefined);
+      await started.promise;
+
+      const stopping = handler.stop('cancel');
+      finish.resolve();
+      await expect(stopping).resolves.toMatchObject({
+        content: textToolContent('graceful partial'),
+        outcome: { type: 'aborted', error: { type: 'stopped', reason: 'cancel' } },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(handler.snapshot().error?.type).toBe('stopped');
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('abandons a tool without stopping when the grace period expires and drops late returns', async () => {
+    vi.useFakeTimers();
+    try {
+      const started = deferred();
+      const release = deferred<{ content: ReturnType<typeof textToolContent> }>();
+      const tool = defineTool('no-stopping-hung', {
+        execute: (context) => {
+          void context;
+          started.resolve();
+          return release.promise;
+        },
+      });
+      const afterExecute = vi.fn((context: { readonly result: ToolResult }): ToolResult => context.result);
+      const handler = new ToolExecutor([tool], {
+        hook: { afterExecute },
+      }).execute(toolCall('no-stopping-hung-1', 'no-stopping-hung'), undefined);
+      await started.promise;
+
+      let settlements = 0;
+      const stopping = handler.stop('cancel').then((result) => {
+        settlements += 1;
+        return result;
+      });
+      await vi.advanceTimersByTimeAsync(1_999);
+      expect(settlements).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(stopping).resolves.toMatchObject({
+        outcome: { type: 'aborted', error: { type: 'abandoned', reason: 'cancel' } },
+        durationMs: 2_000,
+      });
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+
+      release.resolve({ content: textToolContent('late return') });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(settlements).toBe(1);
+      expect(afterExecute).toHaveBeenCalledTimes(1);
+      expect(handler.snapshot().result?.content).not.toEqual(textToolContent('late return'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases execution-scoped resources exactly once before settlement on return, detach, abandon, and explicit release', async () => {
+    vi.useFakeTimers();
+    try {
+      const makeScenario = (mode: 'return' | 'detach' | 'abandon' | 'explicit') => {
+        const order: string[] = [];
+        const started = deferred();
+        const finish = deferred<{ content: ReturnType<typeof textToolContent> }>();
+        let releases = 0;
+        const tool = defineTool(`resource-${mode}`, {
+          execute: async (context) => {
+            order.push('execute');
+            started.resolve();
+            if (mode === 'detach') context.detach('background');
+            if (mode === 'return') return { content: textToolContent('done') };
+            return finish.promise;
+          },
+        });
+        const executor = new ToolExecutor([tool], {
+          hook: {
+            beforeExecute: (context) => {
+              context.defer(() => {
+                releases += 1;
+                order.push('release');
+              });
+            },
+            afterExecute: (context) => {
+              order.push('afterExecute');
+              return context.result;
+            },
+          },
+        });
+        const handler = executor.execute(toolCall(`resource-${mode}-1`, `resource-${mode}`), undefined);
+        return { handler, started, finish, order, releases: () => releases };
+      };
+
+      const returned = makeScenario('return');
+      await returned.handler.wait();
+      expect(returned.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(returned.releases()).toBe(1);
+
+      const detached = makeScenario('detach');
+      await detached.started.promise;
+      expect(detached.order).toEqual(['execute', 'release']);
+      expect(detached.releases()).toBe(1);
+      detached.handler.release();
+      detached.finish.resolve({ content: textToolContent('done') });
+      await detached.handler.wait();
+      expect(detached.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(detached.releases()).toBe(1);
+
+      const explicit = makeScenario('explicit');
+      await explicit.started.promise;
+      explicit.handler.release();
+      explicit.handler.release();
+      expect(explicit.order).toEqual(['execute', 'release']);
+      explicit.finish.resolve({ content: textToolContent('done') });
+      await explicit.handler.wait();
+      expect(explicit.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(explicit.releases()).toBe(1);
+
+      const abandoned = makeScenario('abandon');
+      await abandoned.started.promise;
+      const stopping = abandoned.handler.stop('halt');
+      await vi.advanceTimersByTimeAsync(2_000);
+      await stopping;
+      expect(abandoned.order).toEqual(['execute', 'release', 'afterExecute']);
+      expect(abandoned.releases()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

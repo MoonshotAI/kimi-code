@@ -153,6 +153,7 @@ export interface ToolPrepareContext<TArgs = unknown, TContext = unknown> {
 export interface ToolDecisionContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
   extends ToolPrepareContext<TArgs, TContext> {
   readonly prepared: TPrepared;
+  defer(release: () => void): void;
 }
 
 export interface ToolExecuteContext<
@@ -173,6 +174,7 @@ export interface ToolStoppingContext<TFields extends object = object, TPrepared 
   extends ToolView<TFields, TPrepared> {
   readonly reason: unknown;
   readonly abandon: (result?: ToolReturn, durationMs?: number) => void;
+  defer(release: () => void): void;
 }
 
 export interface AfterExecuteHookContext<TArgs = unknown, TContext = unknown, TPrepared = unknown>
@@ -204,6 +206,7 @@ export interface ToolExecutionHandler<TFields extends object = object, TPrepared
   wait(timeoutMs?: number, signal?: AbortSignal): Promise<ToolResult>;
   stop(reason?: unknown): Promise<ToolResult>;
   detach(reason?: unknown, acknowledgement?: ToolAcknowledgement): ToolDetachAck | undefined;
+  release(): void;
   observe(listener: (event: ToolHandlerEvent<TFields, TPrepared>) => void): () => void;
 }
 
@@ -256,6 +259,7 @@ export type ToolStartingDecision = ToolCallRejection;
 
 export interface ToolExecutorPolicy<TContext = unknown, TPrepared = unknown> {
   readonly outputStore?: ToolOutputStore;
+  readonly stopGraceMs?: number;
   readonly hook?: ToolExecutorHook<TContext, TPrepared>;
   readonly renderError?: (call: ToolCall, error: ToolError) => ContentPart[];
   readonly detached?: (

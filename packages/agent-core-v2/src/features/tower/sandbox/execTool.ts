@@ -1,10 +1,10 @@
 import type { z } from 'zod';
 
 import { IInstantiationService } from '#/_base/di/instantiation';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { agentTaskInfo } from '#/agent/task/handler';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+import { AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
@@ -161,6 +161,7 @@ export class TowerExecTool implements ITowerExecTool {
   private readonly readMethods: readonly string[];
   private readonly methods: readonly string[];
   private readonly actions = new Map<string, ActionBinding>();
+  private readonly taskLifecycle: AgentTaskLifecycleBridge;
 
   constructor(
     @IAgentTowerService private readonly tower: IAgentTowerService,
@@ -170,9 +171,10 @@ export class TowerExecTool implements ITowerExecTool {
     @ITowerRateLimitService private readonly rateLimit: ITowerRateLimitService,
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
-    @IEventDispatcher private readonly dispatcher: IEventDispatcher,
+    @IEventDispatcher dispatcher: IEventDispatcher,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
+    this.taskLifecycle = new AgentTaskLifecycleBridge(dispatcher, scopeContext, toolExecutor);
     const worker = this.isWorker;
     this.description = worker ? WORKER_DESCRIPTION : DESCRIPTION;
     this.readMethods = worker ? WORKER_READ_METHODS : MAIN_READ_METHODS;
@@ -351,13 +353,14 @@ export class TowerExecTool implements ITowerExecTool {
     inflight: Set<AgentToolExecutionHandler>,
     nextCallId: () => string,
   ): Promise<TowerActionOutcome> {
+    const call: ToolCall = {
+      type: 'function',
+      id: nextCallId(),
+      name: toolName,
+      arguments: JSON.stringify(payload),
+    };
     const handler: AgentToolExecutionHandler = this.toolExecutor.executor.execute(
-      {
-        type: 'function',
-        id: nextCallId(),
-        name: toolName,
-        arguments: JSON.stringify(payload),
-      },
+      call,
       {
         origin: 'loop',
         turnId: ctx.turnId,
@@ -382,31 +385,7 @@ export class TowerExecTool implements ITowerExecTool {
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join('');
       if (isToolDetachAck(response)) {
-        if (handler.snapshot().fields.task !== undefined) {
-          void this.dispatcher.dispatch(
-            new TaskStarted({
-              agentId: this.scopeContext.agentId,
-              info: {
-                ...agentTaskInfo(handler),
-                status: 'running',
-                endedAt: null,
-                terminalNotificationSuppressed: true,
-              },
-            }),
-          );
-          void handler
-            .wait()
-            .catch(() => {})
-            .finally(() => {
-              if (handler.snapshot().fields.task === undefined) return;
-              void this.dispatcher.dispatch(
-                new TaskTerminated({
-                  agentId: this.scopeContext.agentId,
-                  info: { ...agentTaskInfo(handler), terminalNotificationSuppressed: true },
-                }),
-              );
-            });
-        }
+        this.taskLifecycle.trackDetachedTool(call, handler, { notify: false, terminalNotificationSuppressed: true });
         return { ok: true, detached: true, output, fields: handler.snapshot().fields };
       }
       return {

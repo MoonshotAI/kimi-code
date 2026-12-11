@@ -267,6 +267,7 @@ class FakeTaskService implements IAgentTaskService {
     };
     const handler: Omit<AgentToolExecutionHandler, 'then'> = {
       taskId: entry.info.taskId,
+      release: () => {},
       snapshot,
       fields: () => ({ task: fakeTaskFields(entry.info) }),
       output: () => ({

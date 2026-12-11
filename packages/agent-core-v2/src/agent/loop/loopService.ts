@@ -34,7 +34,7 @@ import { credentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { agentTaskInfo } from '#/agent/task/handler';
 import { IAgentTaskHistoryService } from '#/agent/task/taskService';
-import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
+import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { IAgentTaskOutputService, taskNotificationId } from '#/agent/task/taskOutput';
 import { restoreTaskCompletions } from '#/agent/task/completionRestore';
@@ -233,9 +233,21 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @ILogService private readonly logger: ILogService,
     @IAgentMediaResolverService private readonly mediaResolver: IAgentMediaResolverService,
     @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
+    @IAgentTaskLifecycleBridge private readonly taskLifecycle: AgentTaskLifecycleBridge,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
+    this.taskLifecycle.bindNotifications({
+      notify: (entry) => {
+        this.notify(entry);
+      },
+      isSuppressed: (taskId) => this.suppressedTaskNotifications.has(taskId),
+      consumeSuppressed: (taskId) => {
+        if (!this.suppressedTaskNotifications.delete(taskId)) return false;
+        this.dropTaskNotification(taskId);
+        return true;
+      },
+    });
     const space = this.scopeContext.agentContext.space;
     if (space instanceof AgentSpaceImpl) this._register(space._setHistoryProvider(() => this.history()));
     this.observer = instantiation.createInstance(AgentLoopRequestObserver);
@@ -759,13 +771,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private projectTaskEvent(event: LoopEmitted): void {
     if (event.type === 'tool.ended' && event.detached && event.taskId !== undefined) {
       const handler = this.toolExecutor.handler(event.taskId);
-      if (handler?.snapshot().fields.task !== undefined) {
-        const info = agentTaskInfo(handler);
-        void this.dispatcher.dispatch(new TaskStarted({
-          agentId: this.scopeContext.agentId,
-          info: { ...info, status: 'running', endedAt: null },
-        }));
-      }
+      if (handler?.snapshot().fields.task === undefined) return;
+      this.taskLifecycle.started(agentTaskInfo(handler));
       return;
     }
     if (event.type !== 'tool.async_ended' || event.taskId === undefined) return;
@@ -777,8 +784,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       : event.outcome.type === 'failed' && current.status !== 'timed_out'
         ? { ...current, status: 'failed' as const }
         : current;
-    void this.dispatcher.dispatch(new TaskTerminated({ agentId: this.scopeContext.agentId, info }));
-    if (this.suppressedTaskNotifications.delete(info.taskId)) this.dropTaskNotification(info.taskId);
+    this.taskLifecycle.terminated(info);
   }
 
   private dropTaskNotification(taskId: string): void {
