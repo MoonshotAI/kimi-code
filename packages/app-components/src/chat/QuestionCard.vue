@@ -724,6 +724,9 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   .qbtns :deep(.ui-button__cap) {
     display: none;
   }
+  .qbtns > :deep(.ui-button) {
+    min-height: 44px;
+  }
 }
 @container (max-width: 640px) {
   .qopt {
@@ -750,7 +753,7 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   .qbtns > :deep(.ui-button) {
     width: 100%;
     min-width: 0;
-    min-height: 46px;
+    min-height: 32px;
     justify-content: center;
     white-space: normal;
   }

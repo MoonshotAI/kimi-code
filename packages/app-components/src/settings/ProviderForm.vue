@@ -509,6 +509,7 @@ const persistedModelCount = computed(() => {
         <Button
           v-if="!managed"
           variant="outline"
+          size="xs"
           :loading="fetchingModels"
           :disabled="!canFetchModels"
           :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"

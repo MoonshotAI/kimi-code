@@ -1810,7 +1810,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
         <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
       </div>
-      <Button v-if="!readOnly" variant="secondary" @click="emit('resumeTurn')">
+      <Button v-if="!readOnly" variant="primary" @click="emit('resumeTurn')">
         {{ t('conversation.turnFailedResume') }}
       </Button>
     </div>

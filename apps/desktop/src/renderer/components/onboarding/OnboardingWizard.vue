@@ -212,7 +212,7 @@ function onLoginSuccess(): void {
           {{ t('onboarding.login.finish') }}
         </Button>
         <div class="wiz-foot-actions">
-          <Button v-if="stepIndex > 0" variant="secondary" @click="back">
+          <Button v-if="stepIndex > 0" variant="secondary" size="lg" @click="back">
             {{ t('onboarding.back') }}
           </Button>
           <Link
