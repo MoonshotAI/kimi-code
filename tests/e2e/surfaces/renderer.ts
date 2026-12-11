@@ -166,7 +166,6 @@ const UNINSTALL_PLUGIN_CONFIRM = 'Uninstall plugin';
 const PLUGIN_ROW_MAIN = 'button.plugin-row__main';
 const PLUGIN_DETAILS = 'section.plugin-details';
 const PLUGIN_CAPABILITY_GROUP = 'section.plugin-capabilities__group';
-const PLUGIN_APPS = 'Apps';
 const PLUGIN_APP = 'li.plugin-capabilities__item';
 const PLUGIN_APP_NAME = '.plugin-capabilities__name';
 const CONNECT_PLUGIN_APP = 'Connect';
@@ -1569,7 +1568,7 @@ export class RendererSurface implements DriverActionsOn<'desktop' | 'web'> {
     try {
       const row = await this.pluginRow(verb, extensions, plugin, 'installed');
       await this.press(verb, `the details of ${plugin}`, row.locator(PLUGIN_ROW_MAIN));
-      const apps = extensions.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: PLUGIN_APPS, exact: true }) });
+      const apps = extensions.locator(PLUGIN_DETAILS).locator(PLUGIN_CAPABILITY_GROUP).filter({ has: this.page.getByRole('heading', { name: /^MCP/u }) });
       const item = apps.locator(PLUGIN_APP).filter({ has: this.page.locator(PLUGIN_APP_NAME).getByText(app, { exact: true }) });
       const connect = item.getByRole('button', { name: CONNECT_PLUGIN_APP, exact: true });
       const connected = item.getByText(PLUGIN_APP_CONNECTED, { exact: true });
