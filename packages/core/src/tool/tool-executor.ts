@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import type { ContentPart } from '#/llm/message';
-import { isPromiseLike } from '#/hook/result';
+import { isPromiseLike } from '#/utils/promise';
 import { abortedToolOutput, isUserCancellation } from '#/utils/abort';
 import { clock } from '#/utils/clock';
 import { log, type LogContext } from '#/utils/log';

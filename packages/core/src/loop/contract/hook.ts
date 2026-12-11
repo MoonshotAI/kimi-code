@@ -65,7 +65,7 @@ export type StepStoppingVerdict = {
 
 export type StepContinuingVerdict = { readonly type: 'done' | 'blocked'; readonly cause: Cause };
 
-type Hook<E, D> = (event: E, signal: AbortSignal) => Promise<void | D> | void | D;
+type Hook<E, D> = (event: Readonly<E>, signal: AbortSignal) => Promise<void | D> | void | D;
 
 export interface LoopHooks {
   readonly 'turn.starting': Hook<TurnStartingEvent, TurnStartingVerdict>;
@@ -75,5 +75,7 @@ export interface LoopHooks {
   readonly 'step.stopping': Hook<StepStoppingEvent, StepStoppingVerdict>;
   readonly 'step.continuing': Hook<StepContinuingEvent, StepContinuingVerdict>;
 }
+
+export type StepRecoveryHook = LoopHooks['step.stopping'];
 
 export type HookPoint = keyof LoopHooks;
