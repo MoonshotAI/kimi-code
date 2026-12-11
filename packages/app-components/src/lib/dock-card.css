@@ -52,7 +52,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-attention);
+  background: var(--color-warning);
 }
 .akind {
   flex: 1 1 auto;
