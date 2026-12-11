@@ -48,6 +48,7 @@
       "interactions_list": true, "session_wait": true, "agent_close": true, "session_continue": true
     },
     "acp": {
+      "_meta": { "kimi.com/prompt-to-idle": 1 },
       "loadSession": true,
       "promptCapabilities": { "image": true, "audio": false, "embeddedContext": true },
       "sessionCapabilities": { "list": {}, "resume": {}, "close": {}, "delete": {}, "fork": {}, "additionalDirectories": {} },
