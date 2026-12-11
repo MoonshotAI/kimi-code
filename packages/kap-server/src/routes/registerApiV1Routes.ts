@@ -21,7 +21,6 @@ import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerInteractionsRoutes } from './interactions';
-import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { registerMetaRoute } from './meta';
 import { registerMcpRoutes } from './mcp';
 import { registerMcpEntriesRoutes } from './mcpEntries';
@@ -69,7 +68,6 @@ export interface RegisterApiV1RoutesOptions {
   readonly serverId?: string;
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
-  readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
   readonly onShutdown: () => void;
   readonly drainIdleSessions: () => Promise<boolean>;
@@ -93,10 +91,6 @@ export async function registerApiV1Routes(
   await app.register(
     async (apiV1) => {
       registerHealthRoute(apiV1);
-
-      if (opts.debugEndpoints === true) {
-        registerDebugRoutes(apiV1 as unknown as Parameters<typeof registerDebugRoutes>[0], core);
-      }
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,

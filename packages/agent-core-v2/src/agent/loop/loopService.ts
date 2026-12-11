@@ -17,8 +17,9 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
-import { AgentLoopProjector } from './projector';
-import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
+import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
+import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
@@ -184,7 +185,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private readonly requesterExecution = createLlmRequesterExecution();
   private readonly observer: AgentLoopRequestObserver;
-  private readonly projector: AgentLoopProjector;
   private readonly requestMetadata: RequestMetadataTracker;
   readonly hooks: IAgentLoopService['hooks'] = {
     onWillBeginStep: new OrderedHookSlot(),
@@ -248,7 +248,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       historyRevision: this.historyRevision(),
       infiniteRetry: this.infiniteRetryEnabled,
     }));
-    this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
       dispatcher,
@@ -341,11 +340,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       input: snapshot.input,
     });
     this.loop = loop;
+    const structurePolicy = {
+      renderWallTime: shouldRenderWallTime,
+      onRepair: (notices: readonly LlmNoticeInput[]) => this.observer.reportProjectionRepairs(notices),
+    };
     loop.policy.addRecovery(credentialRecovery);
-    loop.policy.addRecovery(createStructureRecovery(this.projector));
+    loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
-    loop.policy.addResolver(createStructureResolver(this.projector));
+    loop.policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(
       this.requestMetadata,

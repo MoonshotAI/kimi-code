@@ -31,6 +31,11 @@
       "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, and app-* packages must not self-import barrels or create new runtime cycles; this check freezes existing violations per file so refactoring only ratchets them down."
     },
     {
+      "run": "node scripts/checks/contract-boundaries.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "@moonshot-ai/kap-server/contract is the single pure-zod source of truth for KAP REST/WS DTOs; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+    },
+    {
       "run": "node scripts/checks/test-doubles.mjs",
       "in": "package.json#scripts.lint",
       "why": "New tests must script models and fake MCP servers through the shared testkit; this check freezes the legacy doubles at their current use per file so new cases cannot add to them."
@@ -44,6 +49,11 @@
       "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint",
       "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
+    },
+    {
+      "run": "node scripts/checks/ui-colors.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in packages/app-ui/src/style.css."
     },
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",

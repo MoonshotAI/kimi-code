@@ -11,8 +11,8 @@ import {
   type Interaction,
 } from '@moonshot-ai/agent-core-v2';
 
-import type { InteractionOutcome, PendingInteraction } from './interaction';
-import { toWireQuestion } from './question-wire';
+import type { InteractionOutcome, PendingInteraction } from '../../protocol/interaction';
+import { toWireQuestion } from './questionWire';
 
 const APPROVAL_EXPIRY_MS = 24 * 60 * 60 * 1000;
 

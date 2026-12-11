@@ -10,6 +10,7 @@ import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf } from './page-driver';
 import { SecondTab } from './second-tab';
+import { holdSessionSubscribe } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -393,7 +394,7 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch): Promise<SurfaceDriver<'web'>> {
   const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
   if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
   const ownPorts = workerWebPorts(test.info().parallelIndex);
@@ -425,6 +426,7 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       viewport: VIEWPORTS[size],
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
+    holdSessionSubscribe(context, sessionLoadLagMs);
     driver = new WebDriver(server, context, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken === 'typed', withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;

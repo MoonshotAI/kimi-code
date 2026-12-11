@@ -3,23 +3,18 @@ import { SESSION_RATING_PREVIEW_ENV, SessionRatingHost } from '@moonshot-ai/kimi
 import type { ServerLogger } from './pinoLoggerService';
 import { isEnvFlagEnabled, isServerTelemetryDisabled } from './telemetry';
 
-export interface ServerSessionRatingOptions {
-  readonly debugEndpoints: boolean;
-  readonly logger: ServerLogger;
-}
-
 export function createServerSessionRating(
   core: Scope,
-  options: ServerSessionRatingOptions,
+  logger: ServerLogger,
 ): SessionRatingHost {
-  const previewRequested = isEnvFlagEnabled(
+  const preview = isEnvFlagEnabled(
     core.accessor.get(IBootstrapService).getEnv(SESSION_RATING_PREVIEW_ENV),
   );
   return new SessionRatingHost(core, {
-    preview: options.debugEndpoints && previewRequested,
+    preview,
     telemetryDisabled: () => isServerTelemetryDisabled(core),
     log: (message, properties) => {
-      options.logger.info(properties, message);
+      logger.info(properties, message);
     },
   });
 }

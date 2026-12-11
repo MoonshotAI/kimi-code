@@ -1067,6 +1067,9 @@ importers:
       '@moonshot-ai/app-i18n':
         specifier: workspace:^
         version: link:../app-i18n
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/testkit':
         specifier: workspace:^
         version: link:../testkit
@@ -1085,6 +1088,9 @@ importers:
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
 
   packages/app-i18n:
     dependencies:
@@ -1381,6 +1387,9 @@ importers:
       '@moonshot-ai/core':
         specifier: workspace:^
         version: link:../core
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/kimi-code-oauth':
         specifier: workspace:^
         version: link:../oauth

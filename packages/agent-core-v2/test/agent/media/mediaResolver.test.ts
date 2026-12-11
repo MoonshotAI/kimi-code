@@ -19,10 +19,9 @@ import { createScopedTestHost, createServices, stubPair } from '#/_base/di/test'
 import type { Event2 } from '#/app/event/event2';
 import { IAgentBlobService } from '#/agent/blob/agentBlobService';
 import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
-import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
+import { renderToolResultForModel, shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from '#/agent/loop/mediaPolicy';
-import { createStructureResolver } from '#/agent/loop/projectionPolicy';
-import { AgentLoopProjector } from '#/agent/loop/projector';
+import { createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { buildDaemonFileUrl, parseDaemonFileUrl } from '#/agent/media/mediaRef';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
@@ -2248,7 +2247,7 @@ describe('AgentMediaResolverService media labels', () => {
     const request = base.with({ protocol: { stream: false }, endpoint: { fetch: mockFetch } });
     const policy = createPolicyRegistry();
     registerAgentMediaTools(policy);
-    policy.addResolver(createStructureResolver(new AgentLoopProjector(() => {})));
+    policy.addResolver(createStructureResolver({ renderWallTime: shouldRenderWallTime }));
     registerAgentMediaPolicy(policy, service);
     const attempts: (readonly Message[])[] = [];
     const outcome = await request.generate({

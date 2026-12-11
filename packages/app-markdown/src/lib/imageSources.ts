@@ -12,6 +12,68 @@ function characterPositions(text: string, character: string): number[] {
   return positions;
 }
 
+const LOCAL_IMAGE_PATH_RE = /^(?:\/|~(?:\/|$)|[a-zA-Z]:[\\/]|\\\\|file:\/\/)/i;
+const LOCAL_IMAGE_EXT_RE = /\.(?:avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/i;
+
+function lineClosingParen(text: string, from: number, lineEnd: number): number {
+  let depth = 0;
+  for (let cursor = from; cursor < lineEnd; cursor += 1) {
+    const ch = text[cursor]!;
+    if (ch === '\\') {
+      cursor += 1;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      if (depth === 0) return cursor;
+      depth -= 1;
+    }
+  }
+  return -1;
+}
+
+function bareImageDestination(text: string, start: number, lineEnd: number): { end: number; close: number } | null {
+  let depth = 0;
+  let cursor = start;
+  while (cursor < lineEnd && !/\s/.test(text[cursor]!)) {
+    const ch = text[cursor]!;
+    if (ch === '\\') {
+      cursor += 2;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      if (depth === 0) return { end: cursor, close: cursor };
+      depth -= 1;
+    }
+    cursor += 1;
+  }
+  if (cursor === start) return null;
+  const end = Math.min(cursor, lineEnd);
+  const spaced = cursor < lineEnd;
+  while (cursor < text.length && /\s/.test(text[cursor]!)) cursor += 1;
+  if (text[cursor] === ')') return { end, close: cursor };
+  const quote = text[cursor];
+  if (quote === '"' || quote === "'") {
+    let quoteEnd = cursor + 1;
+    while (quoteEnd < text.length && text[quoteEnd] !== quote) {
+      if (text[quoteEnd] === '\\') quoteEnd += 1;
+      quoteEnd += 1;
+    }
+    const close = quoteEnd < text.length ? text.indexOf(')', quoteEnd + 1) : -1;
+    return close === -1 ? null : { end, close };
+  }
+  const close = lineClosingParen(text, end, lineEnd);
+  if (close === -1) return null;
+  if (spaced && LOCAL_IMAGE_PATH_RE.test(text.slice(start, start + 12))) {
+    const candidate = text.slice(start, close).trimEnd();
+    if (LOCAL_IMAGE_EXT_RE.test(candidate) && !/["']/.test(candidate)) {
+      return { end: start + candidate.length, close };
+    }
+  }
+  return { end, close };
+}
+
 export function imageSources(text: string): ImageSource[] {
   const sources: ImageSource[] = [];
   const angleCloses = characterPositions(text, '>');
@@ -42,8 +104,17 @@ export function imageSources(text: string): ImageSource[] {
       if (destinationClose === -1) break;
       start += 1;
       end = angleClose;
+    } else if (destinationClose > lineEnd && !/\s["']/.test(text.slice(start, lineEnd))) {
+      i = lineEnd;
+      continue;
     } else {
-      while (end < destinationClose && !/\s/.test(text[end]!)) end += 1;
+      const bare = bareImageDestination(text, start, lineEnd);
+      if (bare === null) {
+        i = destinationClose;
+        continue;
+      }
+      end = bare.end;
+      destinationClose = bare.close;
     }
     if (end > start) sources.push({ start, end, src: text.slice(start, end) });
     i = destinationClose;

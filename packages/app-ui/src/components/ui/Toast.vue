@@ -216,13 +216,13 @@ onUnmounted(() => {
   border: 0;
   padding: 0;
   background: none;
-  color: var(--color-accent);
+  color: var(--color-link);
   cursor: pointer;
   font: inherit;
   font-size: var(--text-xs);
 }
 .ui-toast__link:hover {
-  color: var(--color-accent-hover);
+  color: var(--color-link-hover);
   text-decoration: underline;
 }
 .ui-toast__link:focus-visible {
@@ -277,12 +277,12 @@ onUnmounted(() => {
   padding: 0;
   margin-inline: var(--space-1);
   background: none;
-  color: var(--color-accent);
+  color: var(--color-link);
   cursor: pointer;
   font: inherit;
 }
 .ui-toast-bar__body :deep(button:hover) {
-  color: var(--color-accent-hover);
+  color: var(--color-link-hover);
   text-decoration: underline;
 }
 .ui-toast-bar__body :deep(button:focus-visible) {

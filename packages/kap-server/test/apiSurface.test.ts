@@ -13,20 +13,6 @@ import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 const HOST_CONTRACT = { apiLevel: 1, digest: 'f2c98cea1778993129675014b398e41f1764ee4cc4d2df88f339bbd30ce151c8' };
 
-const DEBUG_ROUTES = [
-  'GET /api/v1/debug/channels',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/environment-binding',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'GET /api/v1/debug/session/{session_id}/association',
-  'GET /api/v1/debug/session/{session_id}/{service}/{method}',
-  'GET /api/v1/debug/workspace/{workspace_id}/snapshot',
-  'GET /api/v1/debug/workspaces',
-  'GET /api/v1/debug/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/{service}/{method}',
-  'POST /api/v1/debug/{service}/{method}',
-];
-
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
 
@@ -57,7 +43,6 @@ describe('KAP API surface', () => {
       homeDir: home,
       logLevel: 'silent',
       serverVersion: '0.0.0-fixture',
-      debugEndpoints: true,
     });
     const origin = `http://${server.host}:${server.port}`;
     const headers = authHeaders(server);
@@ -94,8 +79,8 @@ describe('KAP API surface', () => {
     ).toEqual(HOST_CONTRACT);
   });
 
-  it('lists the internal debug routes outside the reviewed contract', () => {
-    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual(DEBUG_ROUTES);
+  it('exposes no internal debug RPC routes outside the reviewed contract', () => {
+    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual([]);
   });
 
   it('serves no page at the root', async () => {

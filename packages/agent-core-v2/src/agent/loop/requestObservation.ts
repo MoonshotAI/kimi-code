@@ -15,7 +15,8 @@ import { countMediaParts } from '@moonshot-ai/core/llm/builtin/policy/media-degr
 import type { Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 import type { LlmRequest, ThinkingEffort } from '@moonshot-ai/core/llm/request';
 import type { LlmRecoveryRecord } from '@moonshot-ai/core/llm/policy/recovery';
-import { llmErrorRequestId, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
+import { llmErrorRequestId, type LlmNoticeInput, type LlmOutcome, type LlmRunEvent, type LlmTiming } from '@moonshot-ai/core/llm/response';
+import { hasStrictStructureRecovery } from '@moonshot-ai/core/llm/policy/structure';
 import {
   grandTotal,
   inputTotal,
@@ -34,8 +35,6 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { ISessionRequestAttributionService } from '#/session/requestAttribution/requestAttribution';
 import { defineState } from '#/state/state';
-import { summarizeProjectionRepairs, type ProjectionAnomaly } from './projection';
-import { hasStrictStructureRecovery } from './projectionPolicy';
 import { llmRequestTraceKey, LlmToolsSnapshot, llmToolsSnapshotPayload } from './llmRequestOps';
 import type { AgentLLMRequestLogFields, AgentLLMRequestSource } from '#/features/usage/agent/usage';
 import type { LoopLlmRunObservation, LoopLlmRunObserver, LoopRequestRuntime } from '@moonshot-ai/core/loop/index';
@@ -382,16 +381,19 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     observation.setRequestId(requestId, false);
   }
 
-  reportProjectionRepairs(anomalies: readonly ProjectionAnomaly[]): void {
-    const notable = anomalies.filter(
-      (anomaly) => !(anomaly.kind === 'tool_result_synthesized' && anomaly.trailing),
+  reportProjectionRepairs(notices: readonly LlmNoticeInput[]): void {
+    const notable = notices.filter(
+      (notice) => !(notice.code === 'tool_result_synthesized' && notice.data?.['trailing'] === true),
     );
     if (notable.length === 0) {
       this.states.set(contextProjectorLastRepairSignatureKey, null);
       return;
     }
     const signature = notable
-      .map((anomaly) => ('toolCallId' in anomaly ? `${anomaly.kind}:${anomaly.toolCallId}` : anomaly.kind))
+      .map((notice) => {
+        const toolCallId = noticeToolCallId(notice);
+        return toolCallId === undefined ? notice.code : `${notice.code}:${toolCallId}`;
+      })
       .toSorted()
       .join('|');
     if (signature === this.states.get(contextProjectorLastRepairSignatureKey)) return;
@@ -410,7 +412,10 @@ export class AgentLoopRequestObserver implements LoopLlmRunObserver {
     } = summarizeProjectionRepairs(notable);
     const toolCallIds = [
       ...new Set(
-        notable.flatMap((anomaly) => ('toolCallId' in anomaly ? [anomaly.toolCallId] : [])),
+        notable.flatMap((notice) => {
+          const toolCallId = noticeToolCallId(notice);
+          return toolCallId === undefined ? [] : [toolCallId];
+        }),
       ),
     ].slice(0, 5);
     this.log.warn('repaired the request to keep it wire-valid', {
@@ -648,6 +653,37 @@ function requestKindForTelemetry(source: AgentLLMRequestSource): string {
 
 function latestMediaRecovery(recoveries: readonly LlmRecoveryRecord[]): LlmRecoveryRecord | undefined {
   return recoveries.findLast((recovery) => recovery.strategy === 'media-degrade');
+}
+
+function noticeToolCallId(notice: LlmNoticeInput): string | undefined {
+  const value = notice.data?.['toolCallId'];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function summarizeProjectionRepairs(notices: readonly LlmNoticeInput[]) {
+  const summary = {
+    reordered: 0,
+    synthesized: 0,
+    droppedOrphan: 0,
+    duplicateCallsDropped: 0,
+    duplicateResultsDropped: 0,
+    leadingDropped: 0,
+    assistantsMerged: 0,
+    whitespaceDropped: 0,
+    vacuousDropped: 0,
+  };
+  for (const notice of notices) {
+    if (notice.code === 'tool_result_reordered') summary.reordered += 1;
+    else if (notice.code === 'tool_result_synthesized') summary.synthesized += 1;
+    else if (notice.code === 'orphan_tool_result_dropped') summary.droppedOrphan += 1;
+    else if (notice.code === 'duplicate_tool_call_dropped') summary.duplicateCallsDropped += 1;
+    else if (notice.code === 'duplicate_tool_result_dropped') summary.duplicateResultsDropped += 1;
+    else if (notice.code === 'leading_non_user_dropped') summary.leadingDropped += 1;
+    else if (notice.code === 'consecutive_assistants_merged') summary.assistantsMerged += 1;
+    else if (notice.code === 'vacuous_message_dropped') summary.vacuousDropped += 1;
+    else if (notice.code === 'whitespace_text_dropped') summary.whitespaceDropped += 1;
+  }
+  return summary;
 }
 
 function projectionNameOf(
