@@ -61,6 +61,7 @@ import {
   toolCallStartToSessionUpdate,
   toolUpdatedToSessionUpdate,
   toolResultToSessionUpdate,
+  type TurnEndAnswer,
   type TurnEndError,
   usageUpdateNotification,
   isAuthError,
@@ -147,6 +148,9 @@ interface TurnDriver {
   settled: boolean;
   cancelRequested?: boolean;
   early: EarlyDispatch[];
+  waitForIdle?: () => Promise<void>;
+  answer?: TurnEndAnswer;
+  continuationError?: RequestError;
 }
 
 export class AcpSession {
@@ -210,7 +214,10 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) {
+          this.agentStartedTurnId = turnId;
+          if (this.driver?.waitForIdle !== undefined && this.driver.cancelRequested === true) this.cancel();
+        }
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -412,7 +419,11 @@ export class AcpSession {
     }
   }
 
-  async prompt(blocks: readonly ContentBlock[]): Promise<PromptResponse> {
+  async prompt(
+    blocks: readonly ContentBlock[],
+    waitForIdle?: () => Promise<void>,
+  ): Promise<PromptResponse> {
+    if (waitForIdle !== undefined || this.driver?.waitForIdle !== undefined) this.assertNoActiveTurn();
     const text = leadingText(blocks);
     if (text !== undefined) {
       const commands = this.resolveCommands();
@@ -421,7 +432,7 @@ export class AcpSession {
         return this.driveBuiltinCommand(intent.name, intent.args, commands.commands);
       }
       if (intent.kind === 'skill') {
-        return this.driveSkillActivation(intent.skillName, intent.args);
+        return this.driveSkillActivation(intent.skillName, intent.args, waitForIdle);
       }
       if (intent.kind === 'unknown') {
         return this.driveUnknownCommand(intent.name);
@@ -432,7 +443,7 @@ export class AcpSession {
     if (content === undefined) {
       return { stopReason: 'cancelled' };
     }
-    return this.driveTurn(content);
+    return this.driveTurn(content, waitForIdle);
   }
 
   private async preparePromptContent(
@@ -466,10 +477,15 @@ export class AcpSession {
     return { stopReason: 'end_turn' };
   }
 
-  private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
+  private driveSkillActivation(
+    skillName: string,
+    args: string,
+    waitForIdle?: () => Promise<void>,
+  ): Promise<PromptResponse> {
     this.assertNoActiveTurn();
     return this.driveLaunch(
       this.agent.activateSkill({ name: skillName, args: args.length > 0 ? args : undefined }),
+      waitForIdle,
     );
   }
 
@@ -525,14 +541,20 @@ export class AcpSession {
     }
   }
 
-  private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
+  private driveTurn(
+    input: readonly ContentPart[],
+    waitForIdle?: () => Promise<void>,
+  ): Promise<PromptResponse> {
     this.assertNoActiveTurn();
-    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }));
+    return this.driveLaunch(this.agent.prompt({ input, rejectIfBusy: true }), waitForIdle);
   }
 
-  private driveLaunch(launch: Promise<PromptLaunchResult>): Promise<PromptResponse> {
+  private driveLaunch(
+    launch: Promise<PromptLaunchResult>,
+    waitForIdle?: () => Promise<void>,
+  ): Promise<PromptResponse> {
     return new Promise<PromptResponse>((resolve, reject) => {
-      const driver: TurnDriver = { resolve, reject, settled: false, early: [] };
+      const driver: TurnDriver = { resolve, reject, settled: false, early: [], waitForIdle };
       this.driver = driver;
       launch.then(
         (launched) => {
@@ -661,7 +683,7 @@ export class AcpSession {
   }
 
   private onTurnStepRetrying(event: AgentEventPayloads['turn.step.retrying']): void {
-    if (this.driverFor(event.turnId) === undefined) return;
+    if (this.driverFor(event.turnId) === undefined && this.agentStartedTurnId !== event.turnId) return;
     this.emit(retryingToSessionUpdate(this.sessionId, event, this.notices));
   }
 
@@ -797,13 +819,11 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
-      void this.emitUsageUpdate();
-      return;
-    }
-    const driver = this.driverFor(event.turnId);
-    if (driver === undefined) return;
+    const agentStarted = event.turnId === this.agentStartedTurnId;
+    if (agentStarted) this.agentStartedTurnId = undefined;
+    const driver = agentStarted ? this.driver : this.driverFor(event.turnId);
+    if (agentStarted) void this.emitUsageUpdate();
+    if (driver === undefined || (agentStarted && driver.answer === undefined)) return;
     const error = event.error as TurnEndError | undefined;
     const answer =
       event.reason === 'failed' && driver.cancelRequested === true
@@ -816,14 +836,34 @@ export class AcpSession {
         error: error?.message,
       });
     }
+    if (driver.waitForIdle === undefined) {
+      this.completeTurn(driver, answer);
+      void this.emitUsageUpdate();
+      return;
+    }
+    driver.answer = answer;
+    if (agentStarted && 'error' in answer) driver.continuationError ??= answer.error;
+    if (!agentStarted) {
+      void this.emitUsageUpdate();
+      void driver.waitForIdle().then(
+        () => this.completeTurn(driver, driver.continuationError === undefined
+          ? driver.answer ?? answer
+          : { error: driver.continuationError }),
+        (error) => this.settleDriver(driver, () => driver.reject(mapPromptLaunchError(error, this.sessionId))),
+      );
+    }
+  }
+
+  private completeTurn(driver: TurnDriver, answer: TurnEndAnswer): void {
     this.settleDriver(driver, () => {
-      if ('error' in answer) {
+      if (driver.cancelRequested === true && driver.waitForIdle !== undefined) {
+        driver.resolve({ stopReason: 'cancelled' });
+      } else if ('error' in answer) {
         driver.reject(answer.error);
-        return;
+      } else {
+        driver.resolve({ stopReason: answer.stopReason });
       }
-      driver.resolve({ stopReason: answer.stopReason });
     });
-    void this.emitUsageUpdate();
   }
 
   private async emitUsageUpdate(): Promise<void> {
@@ -876,7 +916,7 @@ export class AcpSession {
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     driver.cancelRequested = true;
-    const turnId = driver.turnId;
+    const turnId = driver.answer === undefined ? driver.turnId : this.agentStartedTurnId;
     if (turnId === undefined) {
       if (this.agentStartedTurnId !== undefined) return;
       void this.agent.cancel().catch((error) => {

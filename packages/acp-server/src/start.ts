@@ -28,6 +28,7 @@ import {
   IImageLimitsService,
   sessionMediaOriginalsDir,
 } from '@moonshot-ai/agent-core-v2';
+import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import type { Klient } from '@moonshot-ai/klient';
 import { createKlient } from '@moonshot-ai/klient/memory';
 
@@ -39,7 +40,7 @@ import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'imageLimits' | 'drainTurns'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
@@ -125,6 +126,12 @@ export async function runAcpServerWithStream(
         : sessionMediaOriginalsDir(handle.accessor.get(ISessionContext).sessionDir);
     },
     imageLimits: core.accessor.get(IImageLimitsService),
+    drainTurns: async (sessionId) => {
+      const session = getLiveSessionById(core.accessor, sessionId);
+      const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (main === undefined) throw new Error('Main agent is unavailable');
+      return main.accessor.get(IAgentLoopService).drainTurns();
+    },
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       return session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IEventBus);

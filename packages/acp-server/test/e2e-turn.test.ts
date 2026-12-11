@@ -9,11 +9,14 @@ import {
   askUserQuestion,
   call,
   createFakeModel,
+  createGoal,
   exitPlanMode,
   FAKE_PROVIDER_DEFAULTS,
   fakeModelConfig,
   held,
+  httpError,
   say,
+  updateGoal,
   write,
   type FakeModel,
 } from '@moonshot-ai/testkit/model';
@@ -79,6 +82,75 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     if (clientCapabilities['terminal'] === true) installTerminalClient(client);
     return client;
   }
+
+  it.each(['success', 'failure', 'cancel', 'legacy'] as const)(
+    'handles a goal continuation over JSON-RPC (%s)',
+    { timeout: 30_000 },
+    async (outcome) => {
+      const c = await boot();
+      const fixture = model!;
+      const created = await c.send('session/new', { cwd: homeDir, mcpServers: [] }) as NewSessionResponse;
+      const sessionId = created.sessionId;
+      const first = 'Checking the results...';
+      const final = 'APPROVED';
+      fixture.script(
+        createGoal('Review the results and report your verdict'),
+        say(first),
+        ...outcome === 'failure'
+          ? [httpError(400, { message: 'Continuation rejected by the model fixture.' })]
+          : [
+              held('continuation', updateGoal('complete')),
+              ...(outcome === 'cancel' ? [] : [say(final)]),
+            ],
+      );
+
+      const prompt = (text: string, optIn = true) => c.send('session/prompt', {
+        sessionId,
+        prompt: [{ type: 'text', text }],
+        ...(optIn ? { _meta: { 'kimi.com/prompt-to-idle': 1 } } : {}),
+      });
+      const output = () => c.sessionUpdates().flatMap(({ params }) => {
+        const update = (params as { update?: { sessionUpdate?: string; content?: { text?: string } } }).update;
+        return update?.sessionUpdate === 'agent_message_chunk' ? [update.content?.text ?? ''] : [];
+      }).join('');
+      let answered = false;
+      const result = prompt('Review the results.', outcome !== 'legacy').then(
+        (answer) => { answered = true; return { answer }; },
+        (error: unknown) => { answered = true; return { error }; },
+      );
+      if (outcome === 'failure') {
+        expect(await result).toEqual({ error: expect.any(Error) });
+        expect(output()).toContain(first);
+        return;
+      }
+      await fixture.hold('continuation').reached();
+      expect(output()).toContain(first);
+      if (outcome === 'legacy') {
+        expect(await result).toEqual({ answer: { stopReason: 'end_turn' } });
+        fixture.hold('continuation').release();
+        await expect.poll(output).toContain(final);
+        return;
+      }
+
+      try {
+        expect(answered).toBe(false);
+        await expect(prompt('Do not queue this prompt.')).rejects.toThrow('turn.agent_busy');
+        expect(answered).toBe(false);
+        if (outcome === 'cancel') {
+          c.notify('session/cancel', { sessionId });
+          expect(await result).toEqual({ answer: { stopReason: 'cancelled' } });
+        }
+      } finally {
+        fixture.hold('continuation').release();
+      }
+      if (outcome === 'cancel') {
+        expect(output()).not.toContain(final);
+        return;
+      }
+      expect(await result).toEqual({ answer: { stopReason: 'end_turn' } });
+      expect(output()).toContain(first + final);
+    },
+  );
 
   it('drives initialize → new → prompt and streams the assistant text as agent_message_chunk', async () => {
     const c = await boot();

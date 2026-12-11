@@ -81,6 +81,7 @@ describe('acp-server initialize handshake', () => {
         expect(response.error).toBeUndefined();
         expect(response.result).toMatchObject({
           agentCapabilities: {
+            _meta: { 'kimi.com/prompt-to-idle': 1 },
             loadSession: true,
             auth: { logout: {} },
             mcpCapabilities: { http: true, sse: true },
