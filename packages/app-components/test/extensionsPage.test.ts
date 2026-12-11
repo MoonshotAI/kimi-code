@@ -101,6 +101,7 @@ function makeAuthorization(): ReturnType<typeof useMcpAuthorization> {
   return {
     states: reactive<Record<string, McpAuthorizationViewState>>({}),
     refresh: vi.fn(async () => {}),
+    refreshServers: vi.fn(async () => {}),
     authorize: vi.fn(async () => {}),
     authorizePlugin: vi.fn(async () => {}),
     cancel: vi.fn(async () => {}),

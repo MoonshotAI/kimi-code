@@ -54,6 +54,12 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       getPluginInfo: vi.fn(async () => ({})),
       listSkillEntries: vi.fn(async () => []),
       setSkillEntryEnabled: vi.fn(async () => ({})),
+      listMcpEntries: vi.fn(async () => []),
+      readMcpEntry: vi.fn(async () => ({})),
+      parseMcpEntries: vi.fn(async () => ({ servers: [], errors: [] })),
+      testMcpEntry: vi.fn(async () => ({ status: 'connected', message: '' })),
+      saveMcpEntries: vi.fn(async () => []),
+      setMcpEntryEnabled: vi.fn(async () => ({})),
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
@@ -147,6 +153,12 @@ describe('HostRouter', () => {
     await api.getPluginInfo('plugin');
     await api.listSkillEntries({ sources: ['custom'], scopes: ['global'] });
     await api.setSkillEntryEnabled('/skills/notes/SKILL.md', false);
+    await api.listMcpEntries({ sources: ['custom'], scopes: ['global'] });
+    await api.readMcpEntry({ scope: 'global' }, 'pg');
+    await api.parseMcpEntries('{}');
+    await api.testMcpEntry({ name: 'pg', entry: { command: 'npx' } });
+    await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: { command: 'npx' } }]);
+    await api.setMcpEntryEnabled({ scope: 'global' }, 'pg', false);
     await api.listCapabilities();
     await api.getAuth();
     await api.getUserInfo();
@@ -155,7 +167,7 @@ describe('HostRouter', () => {
     await api.putHost('dev', { host: 'dev' });
     await api.testHost({ host: 'dev' });
 
-    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
+    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'listMcpEntries', 'readMcpEntry', 'parseMcpEntries', 'testMcpEntry', 'saveMcpEntries', 'setMcpEntryEnabled', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
       expect(local.api[method]).toHaveBeenCalledTimes(1);
       expect(remote.api[method]).not.toHaveBeenCalled();
     }

@@ -2,9 +2,9 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
+import type { AppMcpEntry, AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { usePlugins, useSkills, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { mcpEntryKey, useMcpEntries, usePlugins, useSkills, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { workspacesStore } from '@moonshot-ai/app-client/stores';
@@ -12,11 +12,20 @@ import ExtensionAddMenu from './ExtensionAddMenu.vue';
 import ExtensionListState from './ExtensionListState.vue';
 import ExtensionSearchField, { type ExtensionSearchSuggestion } from './ExtensionSearchField.vue';
 import ExtensionsScopeMenu from './ExtensionsScopeMenu.vue';
-import { trackExtensionsScopeSwitch, trackSkillManageAction } from './extensionsTelemetry';
+import {
+  trackCustomAddResult,
+  trackExtensionsScopeSwitch,
+  trackMcpAuthResult,
+  trackMcpManageAction,
+  trackSkillManageAction,
+} from './extensionsTelemetry';
+import McpEntryDialog from './mcp/McpEntryDialog.vue';
+import McpPanel from './mcp/McpPanel.vue';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
 import InstalledPlugins from './plugins/InstalledPlugins.vue';
 import PluginDetails from './plugins/PluginDetails.vue';
 import PluginMarketplace from './plugins/PluginMarketplace.vue';
+import { matchesExtensionQuery } from './extensionItemUtils';
 import { matchesPluginSearch } from './plugins/pluginPresentation';
 import WebBridgeGuideDialog from './plugins/WebBridgeGuideDialog.vue';
 import { usePluginCapabilityGuides } from './plugins/usePluginCapabilityGuides';
@@ -24,7 +33,7 @@ import { usePluginDetails, type PluginSourceView } from './plugins/usePluginDeta
 import { usePluginRowStates } from './plugins/usePluginRowStates';
 import SkillsPanel from './skills/SkillsPanel.vue';
 
-type InstalledKindTab = 'plugins' | 'skills';
+type InstalledKindTab = 'plugins' | 'skills' | 'mcp';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
@@ -57,15 +66,20 @@ const installedTab = ref<InstalledKindTab>('plugins');
 const marketplaceSearch = ref('');
 const pluginsSearch = ref('');
 const skillsSearch = ref('');
+const mcpSearch = ref('');
 const marketplaceDraft = ref('');
 const pluginsDraft = ref('');
 const skillsDraft = ref('');
+const mcpDraft = ref('');
 const selectedProjectId = ref<string | null>(null);
 const addPluginOpen = ref(false);
+const mcpDialogOpen = ref(false);
+const editingMcpEntry = ref<AppMcpEntry | null>(null);
 const refreshing = ref(false);
 const pageRef = ref<HTMLElement | null>(null);
 
 const skills = useSkills({ locale });
+const mcp = useMcpEntries();
 const localProjects = computed(() =>
   workspacesStore()
     .workspacesView
@@ -80,11 +94,12 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
   locale,
   onBeforeOpen: () => {
     addPluginOpen.value = false;
+    mcpDialogOpen.value = false;
   },
 });
 
-const installedSearches = { plugins: pluginsSearch, skills: skillsSearch };
-const installedDrafts = { plugins: pluginsDraft, skills: skillsDraft };
+const installedSearches = { plugins: pluginsSearch, skills: skillsSearch, mcp: mcpSearch };
+const installedDrafts = { plugins: pluginsDraft, skills: skillsDraft, mcp: mcpDraft };
 const skillsPanelRef = ref<InstanceType<typeof SkillsPanel> | null>(null);
 
 const activeDraft = computed({
@@ -96,20 +111,21 @@ const activeDraft = computed({
 });
 
 const showPluginListState = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
+const showScopeMenu = computed(() => installedTab.value === 'skills' || installedTab.value === 'mcp');
 
-const searchPlaceholder = computed(() =>
-  topTab.value === 'installed' && installedTab.value === 'skills'
-    ? t('extensions.searchPlaceholderSkills')
-    : t('extensions.searchPlaceholderPlugins'),
-);
+const searchPlaceholder = computed(() => {
+  if (topTab.value !== 'installed') return t('extensions.searchPlaceholderPlugins');
+  if (installedTab.value === 'skills') return t('extensions.searchPlaceholderSkills');
+  if (installedTab.value === 'mcp') return t('extensions.searchPlaceholderMcp');
+  return t('extensions.searchPlaceholderPlugins');
+});
 
 const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
   const query = activeDraft.value.trim().toLocaleLowerCase();
   if (query === '') return [];
   if (topTab.value === 'installed' && installedTab.value === 'skills') {
     return skills.entries.value
-      .filter((entry) => [entry.name, entry.description, entry.plugin?.name ?? '']
-        .some((value) => value.toLocaleLowerCase().includes(query)))
+      .filter((entry) => matchesExtensionQuery(query, [entry.name, entry.description, entry.plugin?.name]))
       .slice(0, 5)
       .map((entry) => ({
         key: skillsPanelRef.value?.rowKey(entry) ?? entry.path ?? entry.name,
@@ -120,6 +136,21 @@ const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
             ? t('extensions.skills.fromPlugin', { name: entry.plugin?.name ?? '' })
             : t('settings.plugins.custom'),
         icon: 'skill',
+      }));
+  }
+  if (topTab.value === 'installed' && installedTab.value === 'mcp') {
+    return mcp.entries.value
+      .filter((entry) => matchesExtensionQuery(query, [entry.name, entry.summary, entry.plugin?.name]))
+      .slice(0, 5)
+      .map((entry) => ({
+        key: mcpEntryKey(entry),
+        title: entry.name,
+        subtitle: entry.source === 'plugin'
+          ? t('extensions.skills.fromPlugin', { name: entry.plugin?.name ?? '' })
+          : entry.managed
+            ? t('extensions.mcp.managedByOrg')
+            : t('settings.plugins.custom'),
+        icon: 'mcp',
       }));
   }
   const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
@@ -158,22 +189,54 @@ function onSearchSelect(key: string): void {
     if (entry !== undefined) skillsPanelRef.value?.openDetails(entry);
     return;
   }
+  if (topTab.value === 'installed' && installedTab.value === 'mcp') {
+    const entry = mcp.entries.value.find((item) => mcpEntryKey(item) === key);
+    if (entry === undefined) return;
+    if (entry.source === 'custom' && entry.editable) openEditMcp(entry);
+    else if (entry.plugin !== undefined) openPluginById(entry.plugin.id);
+    return;
+  }
   const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
   const row = source.find((item) => item.id === key);
   if (row !== undefined) void openDetails(row);
 }
 
 function onAddSelect(kind: 'plugin' | 'mcp'): void {
-  if (kind === 'plugin') addPluginOpen.value = true;
+  if (kind === 'mcp') {
+    editingMcpEntry.value = null;
+    mcpDialogOpen.value = true;
+    return;
+  }
+  addPluginOpen.value = true;
 }
 
 let loadedOnce = false;
 let skillsLoadedOnce = false;
+let mcpLoadedOnce = false;
 
 function ensureSkillsLoaded(): void {
   if (skillsLoadedOnce) return;
   skillsLoadedOnce = true;
   void skills.refresh(selectedProjectId.value);
+}
+
+async function refreshMcpList(projectId: string | null): Promise<void> {
+  await mcp.refresh(projectId);
+  if (mcp.error.value !== null && props.active && topTab.value === 'installed' && installedTab.value === 'mcp') {
+    showFailureToast(mcp.error.value);
+  }
+}
+
+function ensureMcpLoaded(): void {
+  if (mcpLoadedOnce) return;
+  mcpLoadedOnce = true;
+  void refreshMcpList(selectedProjectId.value);
+}
+
+function refreshCurrentInstalledTab(): void {
+  if (installedTab.value === 'plugins') void refreshAuthorizations();
+  else if (installedTab.value === 'skills') void skills.refresh(selectedProjectId.value);
+  else void refreshMcpList(selectedProjectId.value);
 }
 
 watch(
@@ -187,11 +250,11 @@ watch(
       void refresh(true).then(() => {
         if (topTab.value !== 'installed') return;
         ensureSkillsLoaded();
+        if (installedTab.value === 'mcp') ensureMcpLoaded();
         if (installedTab.value === 'plugins') void refreshAuthorizations();
       });
     } else if (topTab.value === 'installed') {
-      if (installedTab.value === 'plugins') void refreshAuthorizations();
-      else void skills.refresh(selectedProjectId.value);
+      refreshCurrentInstalledTab();
     }
   },
   { immediate: true },
@@ -200,16 +263,21 @@ watch(
 watch(topTab, (tab) => {
   if (tab !== 'installed') return;
   ensureSkillsLoaded();
+  if (installedTab.value === 'mcp') ensureMcpLoaded();
   if (installedTab.value === 'plugins') void refreshAuthorizations();
 });
 
 watch([selectedProjectId, installedTab], ([projectId, tab], previous) => {
-  if (previous !== undefined && previous[0] !== projectId) {
+  const scopeChanged = previous !== undefined && previous[0] !== projectId;
+  if (scopeChanged) {
     trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
   }
-  if (!skillsLoadedOnce) return;
-  if (tab === 'skills' || previous?.[0] !== projectId) {
+  if (tab === 'mcp') ensureMcpLoaded();
+  if (skillsLoadedOnce && (tab === 'skills' || scopeChanged)) {
     void skills.refresh(projectId);
+  }
+  if (mcpLoadedOnce && (tab === 'mcp' || scopeChanged)) {
+    void refreshMcpList(projectId);
   }
 });
 
@@ -222,9 +290,9 @@ watch(localProjects, (projects) => {
 watch(
   () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
   (next, previous) => {
-    if (skillsLoadedOnce && previous !== undefined && next !== previous) {
-      void skills.refresh(selectedProjectId.value);
-    }
+    if (previous === undefined || next === previous) return;
+    if (skillsLoadedOnce) void skills.refresh(selectedProjectId.value);
+    if (mcpLoadedOnce) void refreshMcpList(selectedProjectId.value);
   },
 );
 
@@ -254,6 +322,10 @@ async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
+    if (topTab.value === 'installed' && installedTab.value === 'mcp') {
+      await refreshMcpList(selectedProjectId.value);
+      return;
+    }
     if (topTab.value === 'installed' && installedTab.value === 'skills') {
       await skills.refresh(selectedProjectId.value);
       if (skills.error.value !== null) showFailureToast(skills.error.value);
@@ -280,6 +352,43 @@ async function onSkillToggle(entry: AppSkillEntry, enabled: boolean): Promise<vo
     title: t('extensions.skills.updateFailed'),
     message: entry.path !== undefined ? skills.rowErrors[entry.path] : undefined,
     duration: 5_000,
+  });
+}
+
+function openEditMcp(entry: AppMcpEntry): void {
+  editingMcpEntry.value = entry;
+  mcpDialogOpen.value = true;
+}
+
+async function onMcpToggle(entry: AppMcpEntry, enabled: boolean): Promise<void> {
+  const ok = await mcp.setEnabled(entry, enabled);
+  if (ok) {
+    trackMcpManageAction(entry.scope, enabled ? 'enable' : 'disable');
+    return;
+  }
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.mcp.updateFailed'),
+    message: mcp.rowErrors[mcpEntryKey(entry)],
+    duration: 5_000,
+  });
+}
+
+async function onMcpSaved(mode: 'create' | 'update'): Promise<void> {
+  mcpDialogOpen.value = false;
+  if (mode === 'create') {
+    trackCustomAddResult('mcp', 'success');
+    if (selectedProjectId.value !== null) selectedProjectId.value = null;
+  } else {
+    trackMcpManageAction(editingMcpEntry.value?.scope ?? 'global', 'edit');
+  }
+  await mcp.refresh(selectedProjectId.value);
+  toast({
+    mode: 'replace',
+    variant: 'success',
+    title: t('extensions.mcp.saved'),
+    duration: 3_000,
   });
 }
 
@@ -370,7 +479,7 @@ function onPluginAdded(): void {
               @select="onSearchSelect"
               @clear="clearSearch"
             />
-            <ExtensionAddMenu @select="onAddSelect" />
+            <ExtensionAddMenu show-mcp @select="onAddSelect" />
           </div>
 
           <div v-if="topTab === 'installed'" class="ext-subbar">
@@ -395,9 +504,19 @@ function onPluginAdded(): void {
               >
                 {{ t('extensions.tabSkills') }}
               </button>
+              <button
+                type="button"
+                role="tab"
+                class="ext-kind-tab"
+                :class="{ 'is-active': installedTab === 'mcp' }"
+                :aria-selected="installedTab === 'mcp'"
+                @click="selectInstalledTab('mcp')"
+              >
+                {{ t('extensions.tabMcp') }}
+              </button>
             </div>
             <ExtensionsScopeMenu
-              v-if="installedTab === 'skills'"
+              v-if="showScopeMenu"
               v-model="selectedProjectId"
               :projects="localProjects"
             />
@@ -435,7 +554,7 @@ function onPluginAdded(): void {
           </ExtensionListState>
 
           <SkillsPanel
-            v-else
+            v-else-if="installedTab === 'skills'"
             ref="skillsPanelRef"
             :search="skillsSearch"
             :groups="skills.groups.value"
@@ -450,6 +569,23 @@ function onPluginAdded(): void {
             @manage-plugin="openPluginById"
             @retry="skills.refresh(selectedProjectId)"
           />
+
+          <McpPanel
+            v-else
+            :search="mcpSearch"
+            :groups="mcp.groups.value"
+            :loading="mcp.loading.value"
+            :loaded="mcp.loaded.value"
+            :error="mcp.error.value"
+            :busy="mcp.busy"
+            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            @add="onAddSelect('mcp')"
+            @edit="openEditMcp"
+            @toggle="onMcpToggle"
+            @manage-plugin="openPluginById"
+            @authorized="trackMcpAuthResult"
+            @retry="refreshMcpList(selectedProjectId)"
+          />
         </div>
       </div>
     </div>
@@ -458,6 +594,14 @@ function onPluginAdded(): void {
       :open="addPluginOpen"
       @close="addPluginOpen = false"
       @installed="onPluginAdded"
+    />
+
+    <McpEntryDialog
+      :open="mcpDialogOpen"
+      :entry="editingMcpEntry"
+      @close="mcpDialogOpen = false"
+      @saved="onMcpSaved"
+      @failed="(detail) => editingMcpEntry === null && trackCustomAddResult('mcp', 'failed', detail)"
     />
 
     <WebBridgeGuideDialog

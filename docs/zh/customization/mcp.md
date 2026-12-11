@@ -19,7 +19,11 @@
 - **用户级**：`~/.kimi-code/mcp.json`，跨项目共享；设置 `KIMI_CODE_HOME` 时位于 `$KIMI_CODE_HOME/mcp.json`。
 - **项目级**：仓库根目录下的 `.kimi-code/mcp.json`，只对当前仓库生效。在仓库子目录启动时同样读取根目录配置，每个 worktree 读取各自的文件。
 
-在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。合并与生效规则如下：
+在 TUI 中运行 `/mcp-config` 可交互式增删改 server，运行 `/mcp` 查看连接状态。
+
+在桌面端和 Web UI 中，可以打开侧栏「扩展 → 已安装 → MCP」，通过右上角的下拉菜单切换「全局」或某个本机项目，查看对应范围的自定义 MCP server、来自插件的 server 和企业托管的 server。点「添加 MCP」可粘贴 JSON 配置，保存前会自动测试连接（需要 OAuth 授权视为通过），新建配置写入用户级 `~/.kimi-code/mcp.json`；点击自定义 server 行可编辑其 JSON 配置，或用开关启停（项目级开关会直接在该项目的 MCP 配置文件中写入或移除 `enabled` 字段）。需要 OAuth 的远程 server 会在行上显示「待授权」，可直接点击「授权」完成浏览器授权。
+
+合并与生效规则如下：
 
 - **局部覆盖**：项目级条目若未写 `command`、`url`、`transport` 等连接字段，只能设置 `enabled`、`deferred`、`enabledTools`、`disabledTools`，用于复用用户级同名 server 的连接配置并按项目调整；例如写入 `{ "enabled": false }` 可在当前项目禁用该 server。局部条目一旦带 `env`、`headers` 等凭证字段也会报错。
 - **连接共享**：被禁用或被高优先级同名条目覆盖的 server 不会启动进程或连接。同一项目下的多个会话共享底层 MCP 连接，最后一个使用该连接的会话退出时才关闭。

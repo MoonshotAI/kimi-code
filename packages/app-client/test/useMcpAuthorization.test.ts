@@ -668,4 +668,48 @@ describe('useMcpAuthorization', () => {
       error: 'reset failed',
     });
   });
+
+  it('inspects global and project servers by cwd and skips stdio probes', async () => {
+    apiMock.getMcpAuthStatuses.mockResolvedValue([
+      { name: 'local-cmd', authStatus: 'not-applicable' },
+      { name: 'global-remote', authStatus: 'not-applicable' },
+      { name: 'project-remote', authStatus: 'not-applicable' },
+    ]);
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { name: string }[]) =>
+      locators.map((item) => ({ name: item.name, authStatus: 'oauth-required' })),
+    );
+    const auth = useMcpAuthorization();
+
+    await auth.refreshServers([
+      { name: 'local-cmd', transport: 'stdio', enabled: true },
+      { name: 'global-remote', transport: 'http', enabled: true },
+      { name: 'project-remote', transport: 'http', enabled: true, cwd: '/work/proj' },
+    ]);
+
+    expect(apiMock.getMcpAuthStatuses).toHaveBeenCalledWith(undefined);
+    expect(apiMock.getMcpAuthStatuses).toHaveBeenCalledWith({ cwd: '/work/proj' });
+    expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'global-remote' }], undefined);
+    expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'project-remote' }], { cwd: '/work/proj' });
+    expect(auth.states['local-cmd']?.status).toBe('not-applicable');
+    expect(auth.states['global-remote']?.status).toBe('oauth-required');
+    expect(auth.states['project-remote']?.status).toBe('oauth-required');
+  });
+
+  it('falls back to offline status when inspecting a custom server fails', async () => {
+    apiMock.getMcpAuthStatuses.mockResolvedValue([{ name: 'remote', authStatus: 'oauth-required' }]);
+    apiMock.inspectMcpAuthStatuses.mockRejectedValue(new Error('network down'));
+    const auth = useMcpAuthorization();
+
+    await auth.refreshServers([{ name: 'remote', transport: 'http', enabled: true }]);
+
+    expect(auth.states['remote']?.status).toBe('oauth-required');
+  });
+
+  it('starts OAuth for a project custom server with its cwd', async () => {
+    const auth = useMcpAuthorization();
+    await auth.authorize({ source: 'global', name: 'project-remote', runtimeName: 'project-remote', cwd: '/work/proj' });
+
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'global', name: 'project-remote' }, { cwd: '/work/proj' });
+    expect(auth.states['project-remote']).toMatchObject({ phase: 'waiting', authorizationUrl });
+  });
 });

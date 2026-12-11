@@ -6,11 +6,12 @@ import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { toast } from '@moonshot-ai/app-client/client';
 import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
-import ExtensionGroupHeader from '../ExtensionGroupHeader.vue';
-import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
+import { extensionProjectLabel, matchesExtensionQuery } from '../extensionItemUtils';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
+import ExtensionSectionList, { type ExtensionSection } from '../ExtensionSectionList.vue';
+import ExtensionSourceTag from '../ExtensionSourceTag.vue';
 import SkillDetailDialog from './SkillDetailDialog.vue';
 
 const props = withDefaults(defineProps<{
@@ -49,35 +50,18 @@ const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const selectedSkill = ref<AppSkillEntry | null>(null);
 
-function matches(entry: AppSkillEntry, query: string): boolean {
-  if (query === '') return true;
-  return [entry.name, entry.description, entry.plugin?.name ?? '']
-    .some((value) => value.toLocaleLowerCase().includes(query));
-}
-
 const normalizedQuery = computed(() => props.search.trim().toLocaleLowerCase());
 const searching = computed(() => normalizedQuery.value !== '');
 
-const sections = computed(() => {
+const sections = computed<ExtensionSection<AppSkillEntry>[]>(() => {
   const query = normalizedQuery.value;
-  const custom = props.groups.custom.filter((entry) => matches(entry, query));
-  const plugin = props.groups.plugin.filter((entry) => matches(entry, query));
-  const builtin = props.groups.builtin.filter((entry) => matches(entry, query));
-  if (searching.value) {
-    return [
-      { key: 'custom', title: t('settings.plugins.custom'), rows: custom, showEmpty: false },
-      { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: plugin, showEmpty: false },
-      { key: 'builtin', title: t('extensions.skills.builtin'), rows: builtin, showEmpty: false },
-    ].filter((section) => section.rows.length > 0);
-  }
+  const filterBy = (entry: AppSkillEntry) => matchesExtensionQuery(query, [entry.name, entry.description, entry.plugin?.name]);
   return [
-    { key: 'custom', title: t('settings.plugins.custom'), rows: custom, showEmpty: true },
-    { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: plugin, showEmpty: false },
-    { key: 'builtin', title: t('extensions.skills.builtin'), rows: builtin, showEmpty: false },
-  ].filter((section) => section.showEmpty || section.rows.length > 0);
+    { key: 'custom', title: t('settings.plugins.custom'), rows: props.groups.custom.filter(filterBy), showEmpty: true },
+    { key: 'plugin', title: t('extensions.skills.fromPlugins'), rows: props.groups.plugin.filter(filterBy) },
+    { key: 'builtin', title: t('extensions.skills.builtin'), rows: props.groups.builtin.filter(filterBy) },
+  ];
 });
-
-const hasVisibleRows = computed(() => sections.value.some((section) => section.rows.length > 0));
 
 function rowKey(entry: AppSkillEntry): string {
   return [entry.source, entry.scope, entry.projectId ?? '', entry.plugin?.id ?? '', entry.path ?? entry.name].join(':');
@@ -88,16 +72,11 @@ function isDimmed(entry: AppSkillEntry): boolean {
 }
 
 function statusText(entry: AppSkillEntry): string {
-  if (props.pluginDisabled?.(entry) === true) return t('extensions.skills.pluginDisabled');
-  return '';
+  return props.pluginDisabled?.(entry) === true ? t('extensions.skills.pluginDisabled') : '';
 }
 
 function projectLabel(entry: AppSkillEntry): string {
-  const fromStore = props.projectNameOf?.(entry.projectId);
-  if (fromStore !== undefined && fromStore !== '') return fromStore;
-  const dir = entry.projectDir ?? '';
-  const segments = dir.split(/[/\\]/).filter(Boolean);
-  return segments[segments.length - 1] ?? entry.projectId ?? '';
+  return extensionProjectLabel(entry, props.projectNameOf);
 }
 
 function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
@@ -152,119 +131,60 @@ defineExpose({ openDetails, rowKey });
 </script>
 
 <template>
-  <div class="skills-view">
-    <ExtensionListState
-      :loading="loading"
-      :loaded="loaded"
-      :error="error"
-      @retry="emit('retry')"
+  <ExtensionListState
+    :loading="loading"
+    :loaded="loaded"
+    :error="error"
+    @retry="emit('retry')"
+  >
+    <ExtensionSectionList
+      :sections="sections"
+      :row-key="rowKey"
+      :empty-custom-text="t('extensions.skills.emptyCustom')"
+      :searching="searching"
+      :search-query="search.trim()"
+      :search-target="t('extensions.searchTargetSkills')"
+      group-attr="data-skill-group"
     >
-      <section v-for="section in sections" :key="section.key" class="skills-section" :data-skill-group="section.key">
-        <ExtensionGroupHeader :title="section.title" :count="section.rows.length" />
-        <p v-if="section.rows.length === 0" class="skills-section__empty">
-          {{ t('extensions.skills.emptyCustom') }}
-        </p>
-        <div v-else class="skills-list">
-          <ExtensionItemRow
-            v-for="entry in section.rows"
-            :key="rowKey(entry)"
-            icon="skill"
-            :title="entry.name"
-            :description="entry.description"
-            :status-text="statusText(entry)"
-            status-tone="muted"
-            :dimmed="isDimmed(entry)"
-            @select="selectedSkill = entry"
-          >
-            <template #badge>
-              <span v-if="entry.scope === 'project'" class="skills-tag">
-                <span class="skills-tag__text">{{ projectLabel(entry) }}</span>
-              </span>
-              <span v-else-if="entry.source === 'plugin' && entry.plugin" class="skills-tag">
-                <span class="skills-tag__text">{{ t('extensions.skills.fromPlugin', { name: entry.plugin.name }) }}</span>
-              </span>
-            </template>
-            <template #actions>
-              <Switch
-                v-if="entry.toggleable"
-                :model-value="entry.enabled"
-                :disabled="entry.path !== undefined && busy?.[entry.path] === true"
-                :aria-label="t('extensions.skills.enableSkill')"
-                @update:model-value="emit('toggle', entry, $event)"
-              />
-              <ExtensionRowMenu
-                :items="menuItems(entry)"
-                @select="onMenuSelect(entry, $event)"
-              />
-            </template>
-          </ExtensionItemRow>
-        </div>
-      </section>
+      <template #row="{ row: entry }">
+        <ExtensionItemRow
+          icon="skill"
+          :title="entry.name"
+          :description="entry.description"
+          :status-text="statusText(entry)"
+          status-tone="muted"
+          :dimmed="isDimmed(entry)"
+          @select="selectedSkill = entry"
+        >
+          <template #badge>
+            <ExtensionSourceTag
+              :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
+              :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
+            />
+          </template>
+          <template #actions>
+            <Switch
+              v-if="entry.toggleable"
+              :model-value="entry.enabled"
+              :disabled="entry.path !== undefined && busy?.[entry.path] === true"
+              :aria-label="t('extensions.skills.enableSkill')"
+              @update:model-value="emit('toggle', entry, $event)"
+            />
+            <ExtensionRowMenu
+              :items="menuItems(entry)"
+              @select="onMenuSelect(entry, $event)"
+            />
+          </template>
+        </ExtensionItemRow>
+      </template>
+    </ExtensionSectionList>
+  </ExtensionListState>
 
-      <ExtensionSearchEmpty
-        v-if="searching && !hasVisibleRows"
-        :query="search.trim()"
-        :target="t('extensions.searchTargetSkills')"
-        :hint="t('extensions.searchEmptyScopedHint')"
-      />
-    </ExtensionListState>
-
-    <SkillDetailDialog
-      :open="selectedSkill !== null"
-      :skill="selectedSkill"
-      :project-name="selectedSkill?.scope === 'project' ? projectLabel(selectedSkill) : undefined"
-      :plugin-disabled="selectedSkill ? pluginDisabled?.(selectedSkill) : false"
-      @close="selectedSkill = null"
-    />
-  </div>
+  <SkillDetailDialog
+    :open="selectedSkill !== null"
+    :skill="selectedSkill"
+    :project-name="selectedSkill?.scope === 'project' ? projectLabel(selectedSkill) : undefined"
+    :plugin-disabled="selectedSkill ? pluginDisabled?.(selectedSkill) : false"
+    @close="selectedSkill = null"
+  />
 </template>
-
-<style scoped>
-.skills-view {
-  display: flex;
-  flex-direction: column;
-  gap: 28px;
-  padding-top: 8px;
-}
-
-.skills-section {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.skills-section__empty {
-  margin: 0;
-  padding: 12px 0;
-  border-top: var(--p-hairline) solid var(--color-line);
-  color: var(--color-text-faint);
-  font-size: var(--text-base);
-  line-height: 20px;
-}
-
-.skills-list {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.skills-list > * + * {
-  border-top: var(--p-hairline) solid var(--color-line);
-}
-
-.skills-tag {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  max-width: 220px;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: 18px;
-}
-
-.skills-tag__text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-</style>

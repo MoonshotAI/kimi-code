@@ -19,7 +19,11 @@ Configuration has two levels, and a project-level entry overrides a user-level e
 - **User level**: `~/.kimi-code/mcp.json`, shared across projects, or `$KIMI_CODE_HOME/mcp.json` when `KIMI_CODE_HOME` is set.
 - **Project level**: `.kimi-code/mcp.json` at the repository root, effective only for that repository. Starting in a subdirectory still reads the repository-root file, and each worktree reads its own.
 
-Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Merging and lifecycle rules:
+Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status.
+
+In the desktop and web UI, open **Extensions → Installed → MCP** from the sidebar and use the menu at the top right to switch between **Global** and a local project to view its custom MCP servers alongside plugin and managed servers. Click **Add MCP** to paste a JSON configuration; Kimi Code tests the connection before saving (a server that requires OAuth counts as passing), and new servers are written to the user-level `~/.kimi-code/mcp.json`. Select a custom server to edit its JSON, or toggle it with the switch; toggling a project server writes or removes `enabled` directly in that project's MCP config file. Remote servers that need OAuth show **Authorization needed** with an **Authorize** button to complete browser sign-in.
+
+Merging and lifecycle rules:
 
 - **Partial overrides**: A project-level entry without connection fields such as `command`, `url`, or `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to reuse a same-named user-level server's connection settings and adjust it per project; for example, `{ "enabled": false }` disables that server for the current project. Adding credential fields such as `env` or `headers` to a partial entry is also rejected as invalid configuration.
 - **Connection sharing**: Disabled servers and lower-priority servers shadowed by a same-named higher-priority entry never start a process or connect. Sessions in the same project share underlying MCP connections, and a shared connection closes only after the last session using it exits.

@@ -110,6 +110,7 @@ describe('ExtensionsScopeMenu', () => {
       expect(document.body.querySelector('.ext-scope__submenu')).toBeNull();
     });
     expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('auth-service');
+    expect(host.querySelector('.ext-scope__trigger')?.getAttribute('aria-label')).toBe('auth-service');
 
     host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
     await settle();

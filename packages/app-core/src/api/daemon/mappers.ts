@@ -10,6 +10,11 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpEditTarget,
+  AppMcpEntry,
+  AppMcpEntryContent,
+  AppMcpEntryTestResult,
+  AppMcpParseResult,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
@@ -61,6 +66,11 @@ import type {
   WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpEditTarget,
+  WireMcpEntry,
+  WireMcpEntryContent,
+  WireMcpEntryTestResult,
+  WireMcpParseResult,
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -878,6 +888,56 @@ export function toAppMcpAuthBeginResult(wire: WireMcpAuthBeginResult): AppMcpAut
     status: 'authorization-required',
     flowId: wire.flow_id,
     authorizationUrl: wire.authorization_url,
+  };
+}
+
+export function toWireMcpEditTarget(target: AppMcpEditTarget): WireMcpEditTarget {
+  return target.scope === 'global' ? { scope: 'global' } : { scope: 'project', project_id: target.projectId };
+}
+
+export function toAppMcpEntry(wire: WireMcpEntry): AppMcpEntry {
+  return {
+    name: wire.name,
+    source: wire.source,
+    scope: wire.scope,
+    ...(wire.config_path === undefined ? {} : { configPath: wire.config_path }),
+    ...(wire.project_id === undefined ? {} : { projectId: wire.project_id }),
+    ...(wire.project_dir === undefined ? {} : { projectDir: wire.project_dir }),
+    ...(wire.plugin === undefined ? {} : { plugin: { id: wire.plugin.id, name: wire.plugin.name } }),
+    transport: wire.transport,
+    summary: wire.summary,
+    enabled: wire.enabled,
+    editable: wire.editable,
+    managed: wire.managed,
+  };
+}
+
+export function toAppMcpEntryContent(wire: WireMcpEntryContent): AppMcpEntryContent {
+  return {
+    name: wire.name,
+    scope: wire.scope,
+    configPath: wire.config_path,
+    entry: wire.entry,
+  };
+}
+
+export function toAppMcpParseResult(wire: WireMcpParseResult): AppMcpParseResult {
+  return {
+    servers: wire.servers.map((server) => ({ name: server.name, transport: server.transport, entry: server.entry })),
+    errors: wire.errors.map((error) => ({
+      ...(error.server === undefined ? {} : { server: error.server }),
+      code: error.code,
+      ...(error.field === undefined ? {} : { field: error.field }),
+      message: error.message,
+    })),
+  };
+}
+
+export function toAppMcpEntryTestResult(wire: WireMcpEntryTestResult): AppMcpEntryTestResult {
+  return {
+    status: wire.status,
+    message: wire.message,
+    ...(wire.tool_count === undefined ? {} : { toolCount: wire.tool_count }),
   };
 }
 

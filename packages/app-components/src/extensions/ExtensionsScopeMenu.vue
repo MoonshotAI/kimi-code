@@ -125,7 +125,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
       class="ext-scope__trigger"
       aria-haspopup="menu"
       :aria-expanded="open"
-      :aria-label="t('extensions.scopeGlobal')"
+      :aria-label="selectedLabel"
       @click="toggleMenu"
     >
       <span class="ext-scope__label">{{ selectedLabel }}</span>

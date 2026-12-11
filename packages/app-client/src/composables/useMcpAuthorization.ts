@@ -3,14 +3,23 @@ import { reactive } from 'vue';
 import type {
   AppMcpAuthState,
   AppMcpAuthStatus,
+  AppMcpServerLocator,
   AppPluginCapabilities,
 } from '@moonshot-ai/app-core/api';
 
-export interface McpAuthorizationTarget {
-  pluginId: string;
-  serverName: string;
-  runtimeName: string;
-}
+export type McpAuthorizationTarget =
+  | {
+      source?: 'plugin';
+      pluginId: string;
+      serverName: string;
+      runtimeName: string;
+    }
+  | {
+      source: 'global';
+      name: string;
+      runtimeName: string;
+      cwd?: string;
+    };
 
 export type McpAuthorizationPhase = 'idle' | 'starting' | 'waiting' | 'cancelling' | 'resetting';
 
@@ -66,8 +75,56 @@ function clearOpenedRuntime(runtimeName: string): void {
   clearOpenedFlow(runtimeName, flowId);
 }
 
+export function customMcpAuthStateKey(server: { name: string; scope?: 'global' | 'project'; projectDir?: string }): string {
+  return server.scope === 'project' ? `project:${server.projectDir ?? ''}:${server.name}` : `global:${server.name}`;
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function locatorOf(target: McpAuthorizationTarget): AppMcpServerLocator {
+  if (target.source === 'global') return { source: 'global', name: target.name };
+  return { source: 'plugin', pluginId: target.pluginId, serverName: target.serverName };
+}
+
+function beginTargetAuth(target: McpAuthorizationTarget) {
+  const api = getClientApi();
+  const locator = locatorOf(target);
+  return target.source === 'global' && target.cwd !== undefined
+    ? api.beginMcpAuth(locator, { cwd: target.cwd })
+    : api.beginMcpAuth(locator);
+}
+
+function resetTargetAuth(target: McpAuthorizationTarget) {
+  const api = getClientApi();
+  const locator = locatorOf(target);
+  return target.source === 'global' && target.cwd !== undefined
+    ? api.resetMcpAuth(locator, { cwd: target.cwd })
+    : api.resetMcpAuth(locator);
+}
+
+function mergeAuthStatus(
+  inspected: AppMcpAuthState | undefined,
+  offline: AppMcpAuthState | undefined,
+): AppMcpAuthState {
+  if (inspected === 'not-applicable' && offline === 'oauth-required') return offline;
+  if (inspected === undefined || inspected === 'unavailable') return offline ?? 'unavailable';
+  return inspected;
+}
+
+function applyAuthStatuses(statuses: readonly AppMcpAuthStatus[]): void {
+  for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
+  for (const item of statuses) {
+    const previous = states[item.name];
+    const next: McpAuthorizationViewState = {
+      ...previous,
+      status: item.authStatus,
+      phase: previous?.phase ?? 'idle',
+    };
+    if (item.authStatus === 'oauth-authorized') next.cancelled = undefined;
+    states[item.name] = next;
+  }
 }
 
 interface PluginAuthorizationSnapshot {
@@ -97,17 +154,10 @@ async function inspectPluginAuthorization(pluginId: string): Promise<PluginAutho
   const offlineByName = new Map(
     offlineStatuses.map((item) => [item.name, item.authStatus]),
   );
-  const statuses = capabilities.mcpServers.map((item) => {
-    const inspected = inspectedByName.get(item.runtimeName);
-    const offline = offlineByName.get(item.runtimeName);
-    if (inspected === 'not-applicable' && offline === 'oauth-required') {
-      return { name: item.runtimeName, authStatus: offline };
-    }
-    const authStatus = inspected === undefined || inspected === 'unavailable'
-      ? offline ?? 'unavailable'
-      : inspected;
-    return { name: item.runtimeName, authStatus };
-  });
+  const statuses = capabilities.mcpServers.map((item) => ({
+    name: item.runtimeName,
+    authStatus: mergeAuthStatus(inspectedByName.get(item.runtimeName), offlineByName.get(item.runtimeName)),
+  }));
   return { capabilities, statuses };
 }
 
@@ -118,22 +168,59 @@ async function refresh(pluginId?: string): Promise<void> {
       ? await getClientApi().getMcpAuthStatuses()
       : (await inspectPluginAuthorization(pluginId)).statuses;
     if (generation !== refreshGeneration) return;
-    for (const key of Object.keys(states)) states[key]!.discoveryError = undefined;
-    for (const item of statuses) {
-      const previous = states[item.name];
-      const next: McpAuthorizationViewState = {
-        ...previous,
-        status: item.authStatus,
-        phase: previous?.phase ?? 'idle',
-      };
-      if (item.authStatus === 'oauth-authorized') {
-        next.cancelled = undefined;
-      }
-      states[item.name] = next;
-    }
+    applyAuthStatuses(statuses);
   } catch (error) {
     if (generation === refreshGeneration) throw error;
   }
+}
+
+interface ServerAuthTarget {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse';
+  enabled: boolean;
+  stateKey?: string;
+  locator?: AppMcpServerLocator;
+  cwd?: string;
+}
+
+async function refreshServers(targets: readonly ServerAuthTarget[]): Promise<void> {
+  if (targets.length === 0) return;
+  const generation = ++refreshGeneration;
+  const api = getClientApi();
+  const byCwd = new Map<string | undefined, ServerAuthTarget[]>();
+  for (const target of targets) {
+    const group = byCwd.get(target.cwd) ?? [];
+    group.push(target);
+    byCwd.set(target.cwd, group);
+  }
+  const merged: AppMcpAuthStatus[] = [];
+  await Promise.all(
+    [...byCwd.entries()].map(async ([cwd, group]) => {
+      const options = cwd === undefined ? undefined : { cwd };
+      const [offlineResult, inspectedResult] = await Promise.allSettled([
+        api.getMcpAuthStatuses(options),
+        (async () => {
+          const remote = group.filter((item) => item.enabled && item.transport !== 'stdio');
+          if (remote.length === 0) return [];
+          return api.inspectMcpAuthStatuses(remote.map((item) => item.locator ?? { source: 'global', name: item.name }), options);
+        })(),
+      ]);
+      const offlineByName = new Map(
+        (offlineResult.status === 'fulfilled' ? offlineResult.value : []).map((item) => [item.name, item.authStatus]),
+      );
+      const inspectedByName = new Map(
+        (inspectedResult.status === 'fulfilled' ? inspectedResult.value : []).map((item) => [item.name, item.authStatus]),
+      );
+      for (const target of group) {
+        merged.push({
+          name: target.stateKey ?? target.name,
+          authStatus: mergeAuthStatus(inspectedByName.get(target.name), offlineByName.get(target.name)),
+        });
+      }
+    }),
+  );
+  if (generation !== refreshGeneration) return;
+  applyAuthStatuses(merged);
 }
 
 type AuthorizationPopup = Window | null | undefined;
@@ -210,8 +297,10 @@ async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Pro
         openBlocked: undefined,
         cancelled: undefined,
       };
-      const pluginState = states[target.pluginId];
-      if (pluginState !== undefined) pluginState.discoveryError = undefined;
+      if (target.source !== 'global') {
+        const pluginState = states[target.pluginId];
+        if (pluginState !== undefined) pluginState.discoveryError = undefined;
+      }
     }
     await refresh().catch(() => undefined);
   } catch (error) {
@@ -247,11 +336,7 @@ async function performAuthorization(
       openBlocked: undefined,
       cancelled: undefined,
     };
-    const result = await getClientApi().beginMcpAuth({
-      source: 'plugin',
-      pluginId: target.pluginId,
-      serverName: target.serverName,
-    });
+    const result = await beginTargetAuth(target);
     if (controller.signal.aborted) {
       popup?.close();
       if (result.status === 'authorization-required') {
@@ -417,11 +502,7 @@ export function useMcpAuthorization() {
         cancelled: undefined,
       };
       try {
-        await getClientApi().resetMcpAuth({
-          source: 'plugin',
-          pluginId: target.pluginId,
-          serverName: target.serverName,
-        });
+        await resetTargetAuth(target);
         clearOpenedRuntime(target.runtimeName);
         states[target.runtimeName] = {
           ...states[target.runtimeName],
@@ -433,7 +514,11 @@ export function useMcpAuthorization() {
           openBlocked: undefined,
           cancelled: true,
         };
-        await refresh(target.pluginId).catch(() => undefined);
+        if (target.source === 'global') {
+          await refreshServers([{ name: target.name, stateKey: target.runtimeName, transport: 'http', enabled: true, ...(target.cwd === undefined ? {} : { cwd: target.cwd }) }]).catch(() => undefined);
+        } else {
+          await refresh(target.pluginId).catch(() => undefined);
+        }
       } catch (error) {
         states[target.runtimeName] = {
           ...states[target.runtimeName],
@@ -474,6 +559,7 @@ export function useMcpAuthorization() {
   return {
     states: states as Readonly<Record<string, McpAuthorizationViewState>>,
     refresh,
+    refreshServers,
     authorize,
     authorizePlugin,
     cancel,
