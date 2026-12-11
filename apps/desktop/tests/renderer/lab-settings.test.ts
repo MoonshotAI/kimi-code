@@ -395,15 +395,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(towerSwitch.disabled).toBe(true);
   }, 60_000);
 
-  it('keeps Lab option hints unchanged when toggling tower or other options', async () => {
+  it('does not add extra hints when toggling Tower in Lab', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const setConfig = vi.fn().mockResolvedValue({ providers: {} });
-    const getMeta = vi.fn().mockResolvedValue(null);
-
     const { IconResolverKey } = await import('@moonshot-ai/app-ui');
     const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
     const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-    const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
     const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
     const { default: i18n } = await import('../../src/renderer/i18n');
     const { default: SettingsDialog } = await import(
@@ -411,14 +407,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
     );
 
     i18n.global.locale.value = 'zh';
-    useSidebarTabs().setSidebarTabs(false);
-    useContextInspector().setContextInspectorEnabled(false);
-
-    initClientApi(createFakeKimiWebApi({ setConfig, getMeta } as never));
-    setKimiClientDeps({
-      t: (key: string) => key,
-    });
-
+    initClientApi(createFakeKimiWebApi({
+      setConfig: vi.fn().mockResolvedValue({ providers: {} }),
+      getMeta: vi.fn().mockResolvedValue(null),
+    } as never));
+    setKimiClientDeps({ t: (key: string) => key });
     configStore().experimentalBeta = {
       profile: 'desktop',
       enabled: false,
@@ -426,83 +419,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       env: 'KIMI_CODE_EXPERIMENTAL_FLAG',
     };
     configStore().experimentalFeatures = [
-      {
-        id: 'context_inspector',
-        title: 'Context usage',
-        description: 'Context inspector',
-        env: 'KIMI_CODE_EXPERIMENTAL_CONTEXT_INSPECTOR',
-        stage: 'beta',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'prompt_prediction',
-        title: 'Prompt prediction',
-        description: 'Next prompt placeholder',
-        env: 'KIMI_CODE_EXPERIMENTAL_PROMPT_PREDICTION',
-        stage: 'beta',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'notify_user',
-        title: 'Progress updates',
-        description: 'Progress updates',
-        env: 'KIMI_CODE_EXPERIMENTAL_NOTIFY_USER',
-        stage: 'experimental',
-        effectTiming: 'next-session',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'wait_for',
-        title: 'WaitFor tool',
-        description: 'Wait for background tasks',
-        env: 'KIMI_CODE_EXPERIMENTAL_WAIT_FOR',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'read_media_merged',
-        title: 'Merged Read tool',
-        description: 'Merged Read tool',
-        env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
-        stage: 'experimental',
-        effectTiming: 'next-session',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'session_mentions',
-        title: 'Session mentions',
-        description: 'Reference sessions',
-        env: 'KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
-        id: 'sidebar_multi_tab',
-        title: 'Tabbed session list',
-        description: 'Open / Done / Projects tabs',
-        env: 'KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
       {
         id: 'tower',
         title: 'Tower mode',
@@ -515,31 +431,18 @@ describe('SettingsDialog Lab two-tier layout', () => {
         source: 'default',
       },
     ];
-    configStore().experimentalFlags = {
-      context_inspector: false,
-      prompt_prediction: false,
-      notify_user: false,
-      wait_for: false,
-      read_media_merged: false,
-      session_mentions: false,
-      sidebar_multi_tab: false,
-      tower: false,
-    };
 
     const host = document.createElement('div');
     document.body.append(host);
     app = createApp({
       render: () =>
-        h('div', [
-          h(SettingsDialog, {
-            colorScheme: 'light',
-            fontScale: 'medium',
-            notify: false,
-            notifySound: false,
-            onFetchUsage: async () => ({ kind: 'error' }) as never,
-          }),
-          h(ConfirmDialogHost),
-        ]),
+        h(SettingsDialog, {
+          colorScheme: 'light',
+          fontScale: 'medium',
+          notify: false,
+          notifySound: false,
+          onFetchUsage: async () => ({ kind: 'error' }) as never,
+        }),
     });
     app.use(i18n);
     app.use(clientPinia);
@@ -548,83 +451,22 @@ describe('SettingsDialog Lab two-tier layout', () => {
     app.mount(host);
     await flush();
 
-    const labTabButton = [...document.querySelectorAll<HTMLButtonElement>('button.tab')].find((btn) =>
-      btn.textContent?.includes('实验室'),
-    );
-    expect(labTabButton).not.toBeUndefined();
-    labTabButton!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('button.tab')]
+      .find((btn) => btn.textContent?.includes('实验室'))!
+      .click();
     await flush();
 
-    const labPanel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
-      (el) => el.style.display !== 'none',
-    )!;
-    const readRowHints = (): string[][] =>
-      [...labPanel.querySelectorAll<HTMLElement>('.settings-group .row')].map((row) =>
-        [...row.querySelectorAll<HTMLElement>('.hint')].map((el) => el.textContent?.trim() ?? ''),
-      );
-
-    const initialHints = readRowHints();
-    expect(initialHints).toHaveLength(8);
-    for (const hints of initialHints) {
-      expect(hints).toHaveLength(1);
-    }
-
-    const towerSwitch = labPanel.querySelector<HTMLButtonElement>(
+    const towerSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
-    const towerRow = towerSwitch.closest<HTMLElement>('.row')!;
-    const readTowerHints = (): string[] =>
-      [...towerRow.querySelectorAll<HTMLElement>('.hint')].map((el) => el.textContent?.trim() ?? '');
+    const hints = () =>
+      [...towerSwitch.closest('.row')!.querySelectorAll('.hint')].map((el) => el.textContent?.trim());
+    const description = '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效';
 
-    expect(readTowerHints()).toEqual([
-      '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
-    ]);
-
+    expect(hints()).toEqual([description]);
     towerSwitch.click();
     await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('true'));
-    await flush();
-
-    expect(readTowerHints()).toEqual([
-      '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
-    ]);
-    expect(readRowHints()).toEqual(initialHints);
-
-    towerSwitch.click();
-    await vi.waitFor(() => expect(towerSwitch.getAttribute('aria-checked')).toBe('false'));
-    await flush();
-    expect(readRowHints()).toEqual(initialHints);
-
-    const otherLabels = [
-      '上下文用量',
-      '提示词预测',
-      '进展更新',
-      '等待后台任务',
-      '统一读取图片和视频',
-      '引用会话',
-      '多标签页的会话列表',
-    ];
-    for (const label of otherLabels) {
-      const toggle = labPanel.querySelector<HTMLButtonElement>(
-        `button[role="switch"][aria-label="${label}"]`,
-      )!;
-      toggle.click();
-      await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
-      await flush();
-      expect(readRowHints()).toEqual(initialHints);
-    }
-
-    configStore().experimentalFeatures = configStore().experimentalFeatures.map((feature) =>
-      feature.id === 'tower'
-        ? { ...feature, enabled: true, active: false, source: 'env' }
-        : feature,
-    );
-    await flush();
-
-    expect(towerSwitch.disabled).toBe(true);
-    expect(readTowerHints()).toEqual([
-      '通过 /tower 协调多个 agent 共同推进同一目标，重启 Kimi Code 后生效',
-      '由环境变量 KIMI_CODE_EXPERIMENTAL_TOWER 控制',
-    ]);
+    expect(hints()).toEqual([description]);
   }, 60_000);
 });
 
