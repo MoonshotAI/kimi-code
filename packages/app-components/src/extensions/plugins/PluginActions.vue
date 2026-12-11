@@ -285,6 +285,8 @@ async function removePlugin(): Promise<void> {
       :message="creditDialogCopy.message"
       :confirm-label="creditDialogCopy.action"
       variant="primary"
+      size="sm"
+      panel-class="plugin-credit-dialog"
       initial-focus="confirm"
       @update:open="creditConfirmOpen = $event"
       @confirm="confirmCreditAction"
@@ -292,7 +294,7 @@ async function removePlugin(): Promise<void> {
     >
       <template #head>
         <div class="plugin-actions__credit-identity">
-          <PluginIcon :src="row.iconUrl" size="lg" />
+          <PluginIcon :src="row.iconUrl" size="sm" />
           <span class="plugin-actions__credit-name">{{ row.displayName }}</span>
         </div>
       </template>
@@ -341,9 +343,61 @@ async function removePlugin(): Promise<void> {
 
 .plugin-actions__credit-name {
   color: var(--color-text);
-  font-size: var(--text-lg);
+  font-size: 14px;
   font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
+  line-height: 24px;
   overflow-wrap: anywhere;
+}
+</style>
+
+<style>
+.ui-dialog.plugin-credit-dialog {
+  width: min(360px, 100%);
+  border-radius: 20px;
+  box-shadow: var(--shadow-lg);
+}
+
+.plugin-credit-dialog .ui-dialog__head {
+  align-items: center;
+  gap: 8px;
+  padding: 16px 16px 0;
+}
+
+.plugin-credit-dialog .ui-dialog__close {
+  width: 24px;
+  height: 24px;
+  margin-top: 0;
+}
+
+.plugin-credit-dialog .ui-dialog__body {
+  padding: 12px 16px 0;
+}
+
+.plugin-credit-dialog .confirm-dialog__message {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-text);
+}
+
+.plugin-credit-dialog .ui-dialog__foot {
+  gap: 8px;
+  padding: 12px 16px 16px;
+}
+
+.plugin-credit-dialog .ui-dialog__foot .ui-button {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.plugin-credit-dialog .ui-dialog__foot .confirm-dialog__cancel {
+  background: var(--color-surface-sunken);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.plugin-credit-dialog .ui-dialog__foot .confirm-dialog__cancel:not(:disabled):hover {
+  background: var(--color-hover);
 }
 </style>

@@ -1402,6 +1402,9 @@ describe('PluginsPanel', () => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
     expect(dialog.getAttribute('aria-label')).toBe('Kimi Datasource');
+    expect(dialog.classList.contains('ui-dialog--sm')).toBe(true);
+    expect(dialog.classList.contains('plugin-credit-dialog')).toBe(true);
+    expect(dialog.querySelector('.ui-dialog__head .plugin-icon--sm')).not.toBeNull();
     expect(dialog.querySelector('.ui-dialog__title')).toBeNull();
     expect(dialog.querySelector('.ui-dialog__head .plugin-actions__credit-name')?.textContent?.trim()).toBe(
       'Kimi Datasource',

@@ -17,6 +17,8 @@ const props = withDefaults(defineProps<{
   initialFocus?: 'confirm' | 'cancel';
   checkboxLabel?: string;
   checked?: boolean;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  panelClass?: string;
 }>(), {
   variant: 'danger',
   initialFocus: 'confirm',
@@ -67,6 +69,8 @@ onBeforeUnmount(() => {
   <Dialog
     :open="open"
     :title="title"
+    :size="size"
+    :panel-class="panelClass"
     height="auto"
     :initial-focus="initialFocus === 'cancel' && !hideCancel ? '.confirm-dialog__cancel' : '.confirm-dialog__confirm'"
     :close-on-esc="!loading"
