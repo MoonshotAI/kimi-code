@@ -42,6 +42,7 @@ import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalo
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import type { SecondaryModelConfig } from '#/features/subagent/session/configSection';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import { agentProfileFromFile } from '#/project/projectAgentProfileLoader/internal/agentProfileFromFile';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
 import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/contextEvents';
@@ -108,6 +109,9 @@ interface Harness {
           readonly description?: string;
           readonly whenToUse?: string;
           readonly subagents?: readonly string[];
+          readonly tools?: readonly string[];
+          readonly disallowedTools?: readonly string[];
+          readonly prompt?: string;
         }
       >
     >;
@@ -178,6 +182,9 @@ function createHarness(options: {
           readonly description?: string;
           readonly whenToUse?: string;
           readonly subagents?: readonly string[];
+          readonly tools?: readonly string[];
+          readonly disallowedTools?: readonly string[];
+          readonly prompt?: string;
         }
       >
     >,
@@ -231,13 +238,25 @@ function createHarness(options: {
         onDidChange: agentCatalogChange.event,
         load: async () => {},
         reload: async () => {},
-        get: (name: string) => ({ name, ...profileMeta.value[name] }) as unknown as AgentProfile,
+        get: (name: string) => {
+          const { prompt, ...meta } = profileMeta.value[name] ?? {};
+          return {
+            name,
+            ...meta,
+            ...(prompt !== undefined ? { systemPrompt: () => prompt } : {}),
+          } as unknown as AgentProfile;
+        },
         getDefault: () => ({ name: 'default' }) as unknown as AgentProfile,
         inspect: () => undefined,
         list: () =>
-          profileNames.value.map(
-            (name) => ({ name, ...profileMeta.value[name] }) as unknown as AgentProfile,
-          ),
+          profileNames.value.map((name) => {
+            const { prompt, ...meta } = profileMeta.value[name] ?? {};
+            return {
+              name,
+              ...meta,
+              ...(prompt !== undefined ? { systemPrompt: () => prompt } : {}),
+            } as unknown as AgentProfile;
+          }),
       } as unknown as ISessionAgentProfileCatalog);
       reg.defineInstance(
         IAgentReminderService,
@@ -346,6 +365,7 @@ function createHarness(options: {
               agentsMdFiles: event.agentsMdFiles ?? undefined,
               skillsHash: event.skillsHash ?? undefined,
               subagentNames: event.subagentNames ?? undefined,
+              subagentProfiles: event.subagentProfiles ?? undefined,
               modelPool: event.modelPool ?? undefined,
               workspacePrimaryByWorkspace: event.workspacePrimaryByWorkspace ?? undefined,
               workspaceAdditionalDirs: event.workspaceAdditionalDirs ?? undefined,
@@ -1496,6 +1516,167 @@ describe('notifySubagentChanges', () => {
     expect(h.reminders).toHaveLength(1);
     expect(h.reminders[0]?.content).toContain('Profiles added: deploy');
   });
+
+  it('notifies when a same-named profile description, whenToUse, or prompt changes and dedups', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    h.profileNames.value = ['default', 'reviewer'];
+    h.profileMeta.value = {
+      reviewer: { description: '旧评审描述', whenToUse: '旧时机', prompt: '旧正文 ${cwd}' },
+    };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileMeta.value = {
+      reviewer: { description: '新评审描述', whenToUse: '新时机', prompt: '旧正文 ${cwd}' },
+    };
+    h.agentCatalogChange.fire('workspace');
+    await vi.waitFor(() => {
+      expect(h.reminders).toHaveLength(1);
+    });
+    expect(h.reminders[0]?.variant).toBe('subagents_change');
+    expect(h.reminders[0]?.content).toContain('Profiles updated: reviewer (新评审描述; 新时机)');
+    expect(h.reminders[0]?.content).not.toContain('Profiles added:');
+    expect(h.reminders[0]?.content).not.toContain('Profiles removed:');
+
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(1);
+
+    h.profileMeta.value = {
+      reviewer: { description: '新评审描述', whenToUse: '新时机', prompt: '新正文 ${cwd}' },
+    };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.content).toContain('Profiles updated: reviewer (新评审描述; 新时机)');
+  });
+
+  it('detects adding or removing a context placeholder that renders empty in isolation', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    const basePrompt = () => ({ text: 'base', environment: { cwd: '' } });
+    const reviewerProfile = (prompt: string): AgentProfile =>
+      agentProfileFromFile(
+        {
+          name: 'reviewer',
+          description: '评审',
+          override: false,
+          prompt,
+          path: 'reviewer.md',
+          source: 'project',
+        },
+        basePrompt,
+      );
+    let currentPrompt = 'Review the code.';
+    const catalog = h.ix.get(ISessionAgentProfileCatalog);
+    vi.spyOn(catalog, 'list').mockImplementation(() => [
+      { name: 'default' } as unknown as AgentProfile,
+      reviewerProfile(currentPrompt),
+    ]);
+    await h.notifier.notifySubagentChanges();
+
+    currentPrompt = 'Review the code.${plugin_sections}';
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles updated: reviewer (评审)');
+
+    currentPrompt = 'Review the code.';
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(2);
+    expect(h.reminders[1]?.content).toContain('Profiles updated: reviewer (评审)');
+  });
+
+  it('keeps diffing other profiles when a same-named profile systemPrompt throws', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    h.profileNames.value = ['default', 'broken', 'reviewer'];
+    h.profileMeta.value = { reviewer: { description: 'v1', prompt: 'body v1' } };
+    const catalog = h.ix.get(ISessionAgentProfileCatalog);
+    vi.spyOn(catalog, 'list').mockImplementation(() => [
+      { name: 'default' } as unknown as AgentProfile,
+      {
+        name: 'broken',
+        systemPrompt: () => {
+          throw new Error('prompt build boom');
+        },
+      } as unknown as AgentProfile,
+      {
+        name: 'reviewer',
+        description: h.profileMeta.value['reviewer']?.description,
+        systemPrompt: () => h.profileMeta.value['reviewer']?.prompt ?? '',
+      } as unknown as AgentProfile,
+    ]);
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileMeta.value = { reviewer: { description: 'v2', prompt: 'body v2' } };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles updated: reviewer (v2)');
+  });
+
+  it('seeds a persisted snapshot without subagentProfiles silently before diffing later edits', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    h.profileNames.value = ['default', 'coder'];
+    h.profileMeta.value = { coder: { description: 'v1', prompt: 'body v1' } };
+    await h.ix.get(IEventDispatcher).dispatch(
+      new ChangeNotifierSnapshotEvent({
+        agentId: 'main',
+        agentsMdHash: null,
+        skillsHash: null,
+        subagentNames: ['default', 'coder'],
+      }),
+    );
+
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileMeta.value = { coder: { description: 'v2', prompt: 'body v1' } };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles updated: coder (v2)');
+  });
+
+  it('advances beliefs silently for allowlist-hidden updated profiles or when Agent tools are disabled', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'custom-main', subagents: ['coder'] }),
+    });
+    h.profileNames.value = ['custom-main', 'coder', 'deploy'];
+    h.profileMeta.value = {
+      coder: { description: 'coder v1' },
+      deploy: { description: 'deploy v1' },
+    };
+    await h.notifier.notifySubagentChanges();
+
+    h.sessionDisabledTools.value = ['Agent', 'AgentSwarm'];
+    h.profileMeta.value = {
+      coder: { description: 'coder v2' },
+      deploy: { description: 'deploy v2' },
+    };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(0);
+
+    h.sessionDisabledTools.value = [];
+    h.profileMeta.value = {
+      coder: { description: 'coder v2' },
+      deploy: { description: 'deploy v3' },
+    };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileMeta.value = {
+      coder: { description: 'coder v3' },
+      deploy: { description: 'deploy v3' },
+    };
+    await h.notifier.notifySubagentChanges();
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles updated: coder (coder v3)');
+    expect(h.reminders[0]?.content).not.toContain('deploy');
+  });
 });
 
 describe('notifyWorkspaceDirsChanges', () => {
@@ -1873,5 +2054,6 @@ describe('snapshot schema evolution', () => {
     expect(payload.subagentNames).toEqual(['default']);
     expect(payload.agentsMdFiles).toBeUndefined();
     expect(payload.modelPool).toBeUndefined();
+    expect(payload.subagentProfiles).toBeUndefined();
   });
 });

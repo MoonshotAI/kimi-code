@@ -54,10 +54,6 @@ export type PluginMcpSelection =
 export interface PluginMcpSelectorOptions {
   readonly info: PluginInfo;
   readonly selectedServer?: string;
-  readonly serverHint?: {
-    readonly server: string;
-    readonly text: string;
-  };
   readonly onSelect: (selection: PluginMcpSelection) => void;
   readonly onCancel: () => void;
 }
@@ -157,10 +153,6 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     let line = prefix + labelStyle(item.label);
     if (item.status !== undefined) {
       line += '  ' + statusStyle(item, colors)(item.status);
-    }
-    const serverName = mcpItemServerName(item);
-    if (serverName !== undefined && this.opts.serverHint?.server === serverName) {
-      line += '  ' + chalk.hex(colors.warning)(this.opts.serverHint.text);
     }
     const descriptionWidth = Math.max(1, width - 4);
     const lines = [line];
