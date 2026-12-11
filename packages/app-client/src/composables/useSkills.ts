@@ -1,12 +1,8 @@
-import { computed, reactive, ref, toValue, type MaybeRefOrGetter } from 'vue';
-import { isDaemonApiError, type AppSkillEntriesQuery, type AppSkillEntry, type AppPluginSummary } from '@moonshot-ai/app-core/api';
+import { computed, toValue, type MaybeRefOrGetter } from 'vue';
+import type { AppSkillEntriesQuery, AppSkillEntry, AppPluginSummary } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
+import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
 import { usePlugins } from './usePlugins';
-
-function skillErrorMessage(error: unknown): string {
-  if (isDaemonApiError(error)) return error.message;
-  return error instanceof Error ? error.message : String(error);
-}
 
 function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
   if (a.source === 'plugin') return b.source === 'plugin' && a.plugin?.id === b.plugin?.id && a.name === b.name;
@@ -16,13 +12,8 @@ function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
 
 export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const { state: pluginsState } = usePlugins({ locale: options?.locale });
-  const entries = ref<AppSkillEntry[]>([]);
-  const loading = ref(false);
-  const loaded = ref(false);
-  const error = ref<string | null>(null);
-  const busy = reactive<Record<string, boolean>>({});
-  const rowErrors = reactive<Record<string, string | undefined>>({});
-  let requestGeneration = 0;
+  const list = useExtensionList<AppSkillEntry>();
+  const { entries, busy, rowErrors } = list;
 
   const groups = computed(() => ({
     custom: entries.value.filter((entry) => entry.source === 'custom'),
@@ -66,32 +57,22 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   }
 
   async function refresh(projectId: string | null): Promise<void> {
-    const generation = ++requestGeneration;
-    loading.value = true;
-    error.value = null;
     const customQuery: AppSkillEntriesQuery = projectId === null
       ? { sources: ['custom'], scopes: ['global'] }
       : { sources: ['custom'], scopes: ['project'], projectId };
-    try {
+    await list.runRefresh(async () => {
       const api = getClientApi();
       const [custom, fixed, disabledPluginEntries] = await Promise.all([
         api.listSkillEntries(customQuery),
         api.listSkillEntries({ sources: ['plugin', 'builtin'] }),
         loadDisabledPluginSkills(),
       ]);
-      if (generation !== requestGeneration) return;
       const merged: AppSkillEntry[] = [...custom];
       for (const entry of [...fixed, ...disabledPluginEntries]) {
         if (!merged.some((existing) => sameSkill(existing, entry))) merged.push(entry);
       }
-      entries.value = merged;
-      loaded.value = true;
-    } catch (err) {
-      if (generation !== requestGeneration) return;
-      error.value = skillErrorMessage(err);
-    } finally {
-      if (generation === requestGeneration) loading.value = false;
-    }
+      return merged;
+    });
   }
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
@@ -106,7 +87,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
       );
       return true;
     } catch (err) {
-      rowErrors[path] = skillErrorMessage(err);
+      rowErrors[path] = extensionListErrorMessage(err);
       return false;
     } finally {
       delete busy[path];
@@ -118,13 +99,8 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   }
 
   return {
-    entries,
+    ...list,
     groups,
-    loading,
-    loaded,
-    error,
-    busy,
-    rowErrors,
     pluginDisabled,
     isPluginInstalled,
     refresh,

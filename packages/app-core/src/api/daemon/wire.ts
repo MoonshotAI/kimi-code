@@ -1011,6 +1011,48 @@ export type WireMcpAuthBeginResult =
   | { status: 'authorization-required'; flow_id: string; authorization_url: string }
   | { status: 'already-authorized' };
 
+export interface WireMcpEntry {
+  name: string;
+  source: 'custom' | 'plugin' | 'managed';
+  scope: 'global' | 'project';
+  config_path?: string;
+  project_id?: string;
+  project_dir?: string;
+  plugin?: { id: string; name: string };
+  transport: 'stdio' | 'http' | 'sse';
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+}
+
+export type WireMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; project_id: string };
+
+export interface WireMcpEntryContent {
+  name: string;
+  scope: 'global' | 'project';
+  config_path: string;
+  entry: Record<string, unknown>;
+}
+
+export interface WireMcpParseResult {
+  servers: { name: string; transport: 'stdio' | 'http' | 'sse'; entry: Record<string, unknown> }[];
+  errors: {
+    server?: string;
+    code: 'invalid-json' | 'empty' | 'missing-name' | 'missing-field' | 'unknown-type' | 'unsupported-type' | 'invalid-value';
+    field?: string;
+    message: string;
+  }[];
+}
+
+export interface WireMcpEntryTestResult {
+  status: 'connected' | 'needs-auth' | 'failed';
+  message: string;
+  tool_count?: number;
+}
+
 export interface WireSessionCancelResult {
   cancelled: boolean;
 }

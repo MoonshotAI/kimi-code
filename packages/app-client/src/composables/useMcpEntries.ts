@@ -1,0 +1,100 @@
+import { computed } from 'vue';
+import {
+  isDaemonApiError,
+  type AppMcpEditTarget,
+  type AppMcpEntriesQuery,
+  type AppMcpEntry,
+  type AppMcpServerConflict,
+} from '@moonshot-ai/app-core/api';
+import { getClientApi } from '../client/api';
+import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
+import { useMcpAuthorization } from './useMcpAuthorization';
+
+export const MCP_SERVER_CONFLICT_CODE = 40944;
+
+export function mcpEntryKey(entry: Pick<AppMcpEntry, 'source' | 'scope' | 'projectId' | 'name'>): string {
+  return [entry.source, entry.scope, entry.projectId ?? '', entry.name].join(':');
+}
+
+export function mcpTargetOf(entry: Pick<AppMcpEntry, 'scope' | 'projectId'>): AppMcpEditTarget {
+  return entry.scope === 'project' && entry.projectId !== undefined
+    ? { scope: 'project', projectId: entry.projectId }
+    : { scope: 'global' };
+}
+
+export const mcpErrorMessage = extensionListErrorMessage;
+
+export function mcpConflictDetails(error: unknown): readonly AppMcpServerConflict[] {
+  if (!isDaemonApiError(error) || error.code !== MCP_SERVER_CONFLICT_CODE) return [];
+  const details = error.details as { conflicts?: unknown } | null | undefined;
+  if (details === null || details === undefined || typeof details !== 'object' || !Array.isArray(details.conflicts)) {
+    return [];
+  }
+  return details.conflicts as AppMcpServerConflict[];
+}
+
+export function useMcpEntries() {
+  const authorization = useMcpAuthorization();
+  const list = useExtensionList<AppMcpEntry>();
+  const { entries, busy, rowErrors } = list;
+
+  const bySource = (source: AppMcpEntry['source']) => entries.value.filter((entry) => entry.source === source);
+  const groups = computed(() => ({
+    custom: bySource('custom'),
+    plugin: bySource('plugin'),
+    managed: bySource('managed'),
+  }));
+
+  function refreshAuthorization(items: readonly AppMcpEntry[]): void {
+    const targets = items
+      .filter((entry) => entry.source === 'custom' || (entry.source === 'plugin' && entry.enabled))
+      .map((entry) => ({
+        name: entry.name,
+        transport: entry.transport,
+        enabled: entry.enabled,
+        ...(entry.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
+      }));
+    void authorization.refreshServers(targets).catch(() => undefined);
+  }
+
+  async function refresh(projectId: string | null): Promise<void> {
+    const customQuery: AppMcpEntriesQuery = projectId === null
+      ? { sources: ['custom'], scopes: ['global'] }
+      : { sources: ['custom'], scopes: ['project'], projectId };
+    await list.runRefresh(async () => {
+      const api = getClientApi();
+      const [custom, fixed] = await Promise.all([
+        api.listMcpEntries(customQuery),
+        api.listMcpEntries({ sources: ['plugin', 'managed'] }),
+      ]);
+      return [...custom, ...fixed];
+    }, refreshAuthorization);
+  }
+
+  async function setEnabled(entry: AppMcpEntry, enabled: boolean): Promise<boolean> {
+    const key = mcpEntryKey(entry);
+    if (!entry.editable || busy[key] === true) return false;
+    busy[key] = true;
+    delete rowErrors[key];
+    try {
+      const updated = await getClientApi().setMcpEntryEnabled(mcpTargetOf(entry), entry.name, enabled);
+      entries.value = entries.value.map((item) =>
+        mcpEntryKey(item) === key ? { ...item, enabled: updated.enabled } : item,
+      );
+      if (enabled) refreshAuthorization([entry]);
+      return true;
+    } catch (err) {
+      rowErrors[key] = extensionListErrorMessage(err);
+      return false;
+    } finally {
+      delete busy[key];
+    }
+  }
+
+  return {
+    ...list,
+    groups,
+    refresh,
+    setEnabled,
+  };
+}

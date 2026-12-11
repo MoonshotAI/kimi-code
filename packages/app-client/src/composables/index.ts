@@ -34,6 +34,8 @@ export * from './useWorkspaceTrust';
 export * from './useWorkspaceFolderPicker';
 export * from './usePlugins';
 export * from './useSkills';
+export * from './useMcpEntries';
+export * from './useMcpEntryEditor';
 export * from './useMcpAuthorization';
 
 export * from './usePanelTabDrag';

@@ -1297,6 +1297,87 @@ export type AppMcpServerLocator =
   | { source: 'global'; name: string }
   | { source: 'plugin'; pluginId: string; serverName: string };
 
+export type AppMcpEntrySource = 'custom' | 'plugin' | 'managed';
+
+export type AppMcpEntryScope = 'global' | 'project';
+
+export type AppMcpEntryTransport = 'stdio' | 'http' | 'sse';
+
+export type AppMcpEntryConfig = Readonly<Record<string, unknown>>;
+
+export interface AppMcpEntry {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  transport: AppMcpEntryTransport;
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+}
+
+export interface AppMcpEntriesQuery {
+  sources?: readonly AppMcpEntrySource[];
+  scopes?: readonly AppMcpEntryScope[];
+  projectId?: string;
+}
+
+export type AppMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; projectId: string };
+
+export interface AppMcpEntryContent {
+  name: string;
+  scope: AppMcpEntryScope;
+  configPath: string;
+  entry: AppMcpEntryConfig;
+}
+
+export type AppMcpParseErrorCode =
+  | 'invalid-json'
+  | 'empty'
+  | 'missing-name'
+  | 'missing-field'
+  | 'unknown-type'
+  | 'unsupported-type'
+  | 'invalid-value';
+
+export interface AppMcpParsedServer {
+  name: string;
+  transport: AppMcpEntryTransport;
+  entry: AppMcpEntryConfig;
+}
+
+export interface AppMcpParseError {
+  server?: string;
+  code: AppMcpParseErrorCode;
+  field?: string;
+  message: string;
+}
+
+export interface AppMcpParseResult {
+  servers: AppMcpParsedServer[];
+  errors: AppMcpParseError[];
+}
+
+export interface AppMcpEntryTestResult {
+  status: 'connected' | 'needs-auth' | 'failed';
+  message: string;
+  toolCount?: number;
+}
+
+export interface AppMcpServerConflict {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+}
+
 export type AppMcpAuthBeginResult =
   | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
   | { status: 'already-authorized' };
@@ -1534,6 +1615,19 @@ export interface KimiWebApi {
   completeMcpAuth(input: { flowId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<null>;
   cancelMcpAuth(flowId: string): Promise<null>;
   resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null>;
+  listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]>;
+  readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent>;
+  parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult>;
+  testMcpEntry(
+    input: { name: string; entry: AppMcpEntryConfig; projectId?: string },
+    options?: { signal?: AbortSignal },
+  ): Promise<AppMcpEntryTestResult>;
+  saveMcpEntries(
+    target: AppMcpEditTarget,
+    mode: 'create' | 'update',
+    servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+  ): Promise<AppMcpEntry[]>;
+  setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry>;
   listDirectory(sessionId: string, input: { path?: string; depth?: number; includeGitStatus?: boolean; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;

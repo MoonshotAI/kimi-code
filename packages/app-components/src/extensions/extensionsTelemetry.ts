@@ -1,5 +1,6 @@
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import type { AppMcpEntry } from '@moonshot-ai/app-core/api';
 
 export type ExtensionInstallErrorCategory = 'network' | 'manifest' | 'source' | 'unknown';
 
@@ -56,6 +57,23 @@ export function trackSkillManageAction(scope: 'global' | 'project', action: 'ena
 
 export function trackExtensionsScopeSwitch(scope: 'global' | 'project'): void {
   track('extensions_scope_switch', { scope });
+}
+
+export function trackMcpManageAction(scope: 'global' | 'project', action: 'enable' | 'disable' | 'edit'): void {
+  track('extensions_manage_action', {
+    object_type: 'mcp',
+    origin: 'custom',
+    scope,
+    action,
+  });
+}
+
+export function trackMcpAuthResult(entry: AppMcpEntry, result: 'success' | 'cancelled' | 'failed'): void {
+  track('extensions_auth_result', {
+    origin: 'custom',
+    scope: entry.scope,
+    result,
+  });
 }
 
 export function trackExtensionsAuthResult(

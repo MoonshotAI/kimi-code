@@ -230,7 +230,7 @@ describe('ExtensionsView skills tab', () => {
     expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
     expect(group('custom')?.textContent).toContain('project-notes');
     expect(group('custom')?.textContent).not.toContain('global-notes');
-    expect(rowByTitle('project-notes').querySelector('.skills-tag')?.textContent?.trim()).toBe('kimi-code');
+    expect(rowByTitle('project-notes').querySelector('.ext-tag')?.textContent?.trim()).toBe('kimi-code');
     expect(group('plugin')?.textContent).toContain('acme-helper');
     expect(group('builtin')?.textContent).toContain('write-goal');
   });
