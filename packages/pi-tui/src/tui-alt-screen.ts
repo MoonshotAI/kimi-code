@@ -1,3 +1,4 @@
+import { AltScreenModes, BEGIN_SYNCHRONIZED_OUTPUT, END_SYNCHRONIZED_OUTPUT } from "./alt-screen-modes.ts";
 import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
@@ -14,9 +15,11 @@ import {
 	getScrollViewBox,
 	getScrollViewsAt,
 	type LayoutFrame,
+	OSC133_ZONE_PREFIX,
 	renderLayoutFrame,
 	type ScrollbarGeometry,
 } from "./layout.ts";
+import { LayoutEffects } from "./layout-effects.ts";
 import { getLayoutNode } from "./layout-node.ts";
 import type { Terminal } from "./terminal.ts";
 import {
@@ -34,7 +37,6 @@ import {
 import {
 	type Component,
 	Container,
-	CURSOR_MARKER,
 	compositeTuiLine,
 	dispatchMouseEvent,
 	type LayoutEffect,
@@ -61,18 +63,8 @@ import {
 } from "./utils.ts";
 import { WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
 
-const ENTER_ALT_SCREEN = "\x1b[?1049h";
-const EXIT_ALT_SCREEN = "\x1b[?1049l";
-const DISABLE_AUTOWRAP = "\x1b[?7l";
-const ENABLE_AUTOWRAP = "\x1b[?7h";
-const ENABLE_BUTTON_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h";
-const ENABLE_ALL_MOTION_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h";
-const DISABLE_MOUSE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 const FOCUS_IN = "\x1b[I";
 const FOCUS_OUT = "\x1b[O";
-const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
-const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
-const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
 const OSC133_PROMPT_START = /^\x1b\]133;A(?:\x07|\x1b\\)/;
 const PAGE_SCROLL_OVERLAP = 4;
 const ALT_WHEEL_SCROLL_MULTIPLIER = 5;
@@ -80,7 +72,6 @@ const MAX_CACHED_OFFSCREEN_KITTY_IMAGES = 16;
 const MAX_CACHED_OFFSCREEN_KITTY_TRANSMISSION_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
 const DOUBLE_CLICK_INTERVAL_MS = 500;
-const MAX_LAYOUT_EFFECT_PASSES = 10;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
 // Regular mode delegates double-click selection to the terminal emulator. Fullscreen owns mouse selection,
 // so it uses iTerm2's default "characters considered part of a word" set:
@@ -221,20 +212,15 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	readonly mode = "fullscreen" as const;
 	readonly [VIEWPORT_TUI] = true as const;
 	private previousScreen: string[] = [];
-	private lastDocument: string[] = [];
 	private previousScreenWidth = 0;
 	private previousScreenHeight = 0;
 	private layoutRoot: Component | undefined;
 	private currentLayout: LayoutFrame | undefined;
-	private readonly layoutEffects = new Set<LayoutEffect>();
-	private runningLayoutEffects = false;
-	private layoutEffectRenderRequested = false;
-	private layoutEffectContentChanged = false;
-	private layoutEffectForceRequested = false;
+	private readonly layoutEffects = new LayoutEffects();
 	private readonly implicitDocument: Component;
 	private readonly implicitScrollView: ScrollView;
 	private readonly flashes: AltScreenFlashContainer;
-	private altScreenActive = false;
+	private readonly modes: AltScreenModes;
 	private imageProtocol: ImageProtocol = null;
 	private savedCapabilities?: TerminalCapabilities;
 	private readonly uploadedKittyImages = new Map<number, CachedKittyImage>();
@@ -266,7 +252,6 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	};
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
-	private readonly mouseEnabled: boolean;
 	private readonly refocusMouseGuardMs: number;
 	private readonly searchMatchStyle: (text: string) => string;
 	private readonly searchCurrentMatchStyle: (text: string) => string;
@@ -294,7 +279,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
-		this.mouseEnabled = options.mouse ?? true;
+		this.modes = new AltScreenModes(options.mouse ?? true);
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
 		this.searchCurrentMatchStyle = options.searchCurrentMatchStyle ?? ((text) => `\x1b[1;7m${text}\x1b[22;27m`);
@@ -359,27 +344,16 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	}
 
 	addLayoutEffect(effect: LayoutEffect): () => void {
-		this.layoutEffects.add(effect);
-		return () => {
-			this.layoutEffects.delete(effect);
-		};
+		return this.layoutEffects.add(effect);
 	}
 
 	override requestRender(force = false): void {
-		if (this.runningLayoutEffects) {
-			if (force) this.layoutEffectForceRequested = true;
-			this.layoutEffectContentChanged = true;
-			this.layoutEffectRenderRequested = true;
-			return;
-		}
+		if (this.layoutEffects.deferRender(force)) return;
 		super.requestRender(force);
 	}
 
 	protected override requestViewRender(): void {
-		if (this.runningLayoutEffects) {
-			this.layoutEffectRenderRequested = true;
-			return;
-		}
+		if (this.layoutEffects.deferViewRender()) return;
 		super.requestViewRender();
 	}
 
@@ -405,7 +379,6 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.stopScrollbarHover();
 		this.stopScrollbarDrag();
 		this.flashes.dispose();
-		this.altScreenActive = true;
 		const capabilities = getCapabilities();
 		this.imageProtocol = capabilities.images;
 		this.uploadedKittyImages.clear();
@@ -414,7 +387,6 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			setCapabilities({ ...capabilities, images: null });
 			this.invalidate();
 		}
-		this.lastDocument = [];
 		this.selectionAnchor = undefined;
 		this.selectionFocus = undefined;
 		this.selectionGranularity = "character";
@@ -425,20 +397,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.clearComponentMouseGesture();
 		this.lastComponentClick = undefined;
 		this.resetRenderState();
-		const term = process.env['TERM']?.toLowerCase() ?? "";
-		// Multiplexers can lag when every pointer movement is forwarded. Button-motion
-		// tracking preserves clicks, wheel events, selections, and scrollbar dragging.
-		const mouseSequence =
-			process.env['TMUX'] !== undefined ||
-			process.env['ZELLIJ'] !== undefined ||
-			process.env['STY'] !== undefined ||
-			term.startsWith("tmux") ||
-			term.startsWith("screen")
-				? ENABLE_BUTTON_MOTION_MOUSE
-				: ENABLE_ALL_MOTION_MOUSE;
-		this.terminal.write(
-			`${ENTER_ALT_SCREEN}${DISABLE_AUTOWRAP}${this.mouseEnabled ? mouseSequence : ""}\x1b[2J\x1b[H\x1b[?25l`,
-		);
+		this.terminal.write(this.modes.enter());
 	}
 
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
@@ -449,34 +408,18 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		this.stopScrollbarDrag();
 		this.clearComponentMouseGesture();
 		this.flashes.dispose();
-		if (!this.altScreenActive) return;
-		this.terminal.write(
-			`${BEGIN_SYNCHRONIZED_OUTPUT}${this.deleteKittyImages()}${this.mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${END_SYNCHRONIZED_OUTPUT}`,
-		);
+		const restore = this.modes.restore(this.deleteKittyImages());
+		if (restore === undefined) return;
+		this.terminal.write(restore);
 		this.uploadedKittyImages.clear();
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
-		if (!this.altScreenActive) return;
-		this.altScreenActive = false;
-		if (options.preserveScreen) {
-			this.terminal.write(`${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`);
-		} else {
-			const width = Math.max(1, this.terminal.columns);
-			const documentLines = this.resolveFakeCursors(this.render(width)).map((line) =>
-				line.replace(OSC133_ZONE_PREFIX, ""),
-			);
-			this.lastDocument = this.applyLineResets(documentLines.map((line) => line.replaceAll(CURSOR_MARKER, ""))).map(
-				(line) => (isImageLine(line) || visibleWidth(line) <= width ? line : sliceByColumn(line, 0, width, true)),
-			);
-			let buffer = `${BEGIN_SYNCHRONIZED_OUTPUT}${EXIT_ALT_SCREEN}${DISABLE_AUTOWRAP}`;
-			for (let row = 0; row < this.lastDocument.length; row++) {
-				if (row > 0) buffer += "\r\n";
-				buffer += `\r\x1b[2K${this.lastDocument[row] ?? ""}`;
-			}
-			buffer += `\x1b[0m${ENABLE_AUTOWRAP}\r\n\x1b[?25h${END_SYNCHRONIZED_OUTPUT}`;
-			this.terminal.write(buffer);
-		}
+		const output = this.modes.leave(options.preserveScreen === true, this.terminal.columns, (width) =>
+			this.resolveFakeCursors(this.render(width)),
+		);
+		if (output === undefined) return;
+		this.terminal.write(output);
 		if (this.savedCapabilities) {
 			setCapabilities(this.savedCapabilities);
 			this.savedCapabilities = undefined;
@@ -484,14 +427,11 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	}
 
 	protected override getExitRestorePrefix(): string {
-		const prefix = super.getExitRestorePrefix();
-		if (!this.altScreenActive) return prefix;
-		return `${END_SYNCHRONIZED_OUTPUT}${this.mouseEnabled ? DISABLE_MOUSE : ""}${ENABLE_AUTOWRAP}${prefix}`;
+		return this.modes.exitRestorePrefix(super.getExitRestorePrefix());
 	}
 
 	protected override getExitRestoreSuffix(): string {
-		// Kitty keyboard flags are per screen, so the terminal pops them before the alternate screen is left.
-		return `${super.getExitRestoreSuffix()}${this.altScreenActive ? `${EXIT_ALT_SCREEN}\x1b[?25h` : ""}`;
+		return this.modes.exitRestoreSuffix(super.getExitRestoreSuffix());
 	}
 
 	private deleteKittyImages(): string {
@@ -1847,44 +1787,34 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	}
 
 	protected override doRender(): void {
-		if (this.stopped || !this.altScreenActive) return;
+		if (this.stopped || !this.modes.active) return;
 		const width = Math.max(1, this.terminal.columns);
 		const height = Math.max(1, this.terminal.rows);
 		const revealSelection = this.activeSearch !== undefined && this.activeSearch.selectionMode !== "retain";
 		const requestViewRender = () => this.requestViewRender();
 		let passReusableOutput = this.contentChanged ? undefined : this.currentLayout?.renderCache;
 		this.contentChanged = false;
-		let nextLayout: LayoutFrame;
 		let previousPass: LayoutFrame | undefined;
-		for (let pass = 0; ; pass++) {
-			const root = this.layoutRoot ?? this.implicitScrollView;
-			nextLayout = renderLayoutFrame(root, width, height, requestViewRender, passReusableOutput);
-			if (this.refreshSearch(nextLayout, { retainIndex: pass > 0, revealSelection })) {
-				nextLayout = renderLayoutFrame(root, width, height, requestViewRender, nextLayout.renderCache);
-			}
-			if (previousPass) this.preserveSelectionAcrossPadding(previousPass, nextLayout);
-			if (this.layoutEffects.size === 0) break;
-			this.currentLayout = nextLayout;
-			this.layoutEffectRenderRequested = false;
-			this.layoutEffectContentChanged = false;
-			this.layoutEffectForceRequested = false;
-			this.runningLayoutEffects = true;
-			try {
-				for (const effect of [...this.layoutEffects]) {
-					if (this.layoutEffects.has(effect)) effect();
+		const nextLayout = this.layoutEffects.settle({
+			layout: (pass) => {
+				const root = this.layoutRoot ?? this.implicitScrollView;
+				let layout = renderLayoutFrame(root, width, height, requestViewRender, passReusableOutput);
+				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
+					layout = renderLayoutFrame(root, width, height, requestViewRender, layout.renderCache);
 				}
-			} finally {
-				this.runningLayoutEffects = false;
-			}
-			if (!this.layoutEffectRenderRequested) break;
-			previousPass = nextLayout;
-			if (this.layoutEffectForceRequested) this.resetRenderState();
-			passReusableOutput = this.layoutEffectContentChanged || this.contentChanged ? undefined : nextLayout.renderCache;
-			this.contentChanged = false;
-			if (pass + 1 >= MAX_LAYOUT_EFFECT_PASSES) {
-				throw new Error(`Layout effects did not stabilize after ${MAX_LAYOUT_EFFECT_PASSES} passes`);
-			}
-		}
+				if (previousPass) this.preserveSelectionAcrossPadding(previousPass, layout);
+				return layout;
+			},
+			beforeEffects: (layout) => {
+				this.currentLayout = layout;
+			},
+			beforeNextPass: (layout, force, contentChanged) => {
+				previousPass = layout;
+				if (force) this.resetRenderState();
+				passReusableOutput = contentChanged || this.contentChanged ? undefined : layout.renderCache;
+				this.contentChanged = false;
+			},
+		});
 		// Resolve fake cursors before highlighting and compositing, which only track SGR codes
 		let screen = this.resolveFakeCursors(nextLayout.lines.map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
 		screen = this.applySearchHighlights(screen, nextLayout);

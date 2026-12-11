@@ -485,6 +485,10 @@ export class Container implements Component {
  */
 export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
 
+export function withLineReset(line: string): string {
+	return normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
+}
+
 /** Composite overlay content into a terminal line at a fixed column. */
 export function compositeTuiLine(
 	baseLine: string,
@@ -1637,13 +1641,10 @@ export abstract class TuiBase extends Container implements TUI {
 	}
 
 	protected applyLineResets(lines: string[]): string[] {
-		const reset = SEGMENT_RESET;
 		for (let i = 0; i < lines.length; i++) {
 			const line = lines[i]!;
-			if (!isImageLine(line)) {
-				// Cursor markers are internal render metadata and must never reach terminal output.
-				lines[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + reset;
-			}
+			// Cursor markers are internal render metadata and must never reach terminal output.
+			if (!isImageLine(line)) lines[i] = withLineReset(line);
 		}
 		return lines;
 	}
