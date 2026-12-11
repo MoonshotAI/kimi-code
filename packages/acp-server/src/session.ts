@@ -849,7 +849,7 @@ export class AcpSession {
         () => this.completeTurn(driver, driver.continuationError === undefined
           ? driver.answer ?? answer
           : { error: driver.continuationError }),
-        (error) => this.settleDriver(driver, () => driver.reject(mapPromptLaunchError(error, this.sessionId))),
+        (error: unknown) => this.settleDriver(driver, () => driver.reject(mapPromptLaunchError(error, this.sessionId))),
       );
     }
   }
