@@ -69,7 +69,7 @@ const emit = defineEmits<{
         :row="row"
         flat
         :grid="layout === 'grid'"
-        :dimmed="row.installedPlugin !== undefined && !row.installedPlugin.enabled"
+        :dimmed="installed && row.installedPlugin !== undefined && !row.installedPlugin.enabled"
         :meta="metaFor?.(row)"
         :status-text="attentionFor?.(row)?.text"
         :status-tone="attentionFor?.(row)?.tone"
