@@ -59,6 +59,14 @@ await test('banned color detector ignores comments in TS, Vue SFC, CSS and SVG b
   ].join('\n');
   const cleanedVue = stripComments(vue, VUE_FILE);
   assert.deepEqual(findBannedColors(cleanedVue, VUE_FILE).map((hit) => hit.hex), ['#FF9500', '#16C456']);
+  const trickyVue = [
+    '<template><code>/*</code><span>Don\'t</span><div :style="{ color: \'#ff3849\' }" /></template>',
+    '<style scoped>',
+    '/* #ff3849 */',
+    '.c { color: #16c456; }',
+    '</style>',
+  ].join('\n');
+  assert.deepEqual(findBannedColors(stripComments(trickyVue, VUE_FILE), VUE_FILE).map((hit) => hit.hex), ['#FF3849', '#16C456']);
   const css = stripComments('/* #ff3849 */\n.a { content: "/*"; color: #ff9500; }', CSS_FILE);
   assert.equal(findBannedColors(css, CSS_FILE).length, 1);
   const svg = stripComments('<!-- #16c456 --><path fill="#FF3849"/>', 'icon.svg');

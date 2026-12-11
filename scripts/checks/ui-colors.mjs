@@ -108,15 +108,19 @@ export function stripComments(text, file) {
   }
   if (file.endsWith('.vue')) {
     let out = text;
-    const scriptRanges = [...out.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((m) => ({
-      start: m.index + m[0].indexOf(m[1]),
-      end: m.index + m[0].indexOf(m[1]) + m[1].length,
-    }));
-    for (const { start, end } of scriptRanges.toReversed()) {
-      const cleaned = stripJsComments('script.ts', out.slice(start, end));
-      out = out.slice(0, start) + cleaned + out.slice(end);
-    }
-    out = stripCssComments(out);
+    const mapBlocks = (source, pattern, transform) => {
+      const matches = [...source.matchAll(pattern)].map((m) => ({
+        start: m.index + m[0].indexOf(m[1]),
+        end: m.index + m[0].indexOf(m[1]) + m[1].length,
+      }));
+      let next = source;
+      for (const { start, end } of matches.toReversed()) {
+        next = next.slice(0, start) + transform(next.slice(start, end)) + next.slice(end);
+      }
+      return next;
+    };
+    out = mapBlocks(out, /<script\b[^>]*>([\s\S]*?)<\/script>/g, (block) => stripJsComments('script.ts', block));
+    out = mapBlocks(out, /<style\b[^>]*>([\s\S]*?)<\/style>/g, stripCssComments);
     const htmlRanges = [...out.matchAll(/<!--[\s\S]*?-->/g)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
     return blankRanges(out, htmlRanges);
   }
