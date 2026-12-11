@@ -78,6 +78,15 @@ describe('createKimiI18n', () => {
     expect(i18n.global.t('worktreeSession.createdFrom', { ref: 'origin/main' })).toBe('工作树-基于 origin/main 创建');
   });
 
+  it('renders manual compaction busy notices in en and zh', () => {
+    const i18n = createKimiI18n({ locale: 'en' });
+    expect(i18n.global.t('commands.compactQueue.busy')).toBe('Session is busy — wait for the current turn to finish, then compact again.');
+    expect(i18n.global.t('commands.compactQueue.compacting')).toBe('Compaction is already running — wait for it to finish');
+    i18n.global.locale.value = 'zh';
+    expect(i18n.global.t('commands.compactQueue.busy')).toBe('会话正在生成中，请等待当前回合完成后再压缩。');
+    expect(i18n.global.t('commands.compactQueue.compacting')).toBe('正在压缩上下文，请等待完成后再试');
+  });
+
   it('renders workspace section heading and unnamed workspace fallback in en and zh', () => {
     const i18n = createKimiI18n({ locale: 'en' });
     expect(i18n.global.t('account.workspaceSection')).toBe('Workspace');
