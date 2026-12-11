@@ -1,0 +1,12 @@
+.ext-menu {
+  min-width: 160px;
+}
+
+.ext-menu .ui-menu-item {
+  min-height: 32px;
+  padding: 6px 10px;
+  gap: 8px;
+  font-size: var(--text-base);
+  line-height: 20px;
+  box-sizing: border-box;
+}

@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton, Input, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
+import ExtensionAddMenu from './ExtensionAddMenu.vue';
+import ExtensionSearchField, { type ExtensionSearchSuggestion } from './ExtensionSearchField.vue';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
 import InstalledPlugins from './plugins/InstalledPlugins.vue';
 import PluginDetails from './plugins/PluginDetails.vue';
 import PluginMarketplace from './plugins/PluginMarketplace.vue';
+import { matchesPluginSearch } from './plugins/pluginPresentation';
 import WebBridgeGuideDialog from './plugins/WebBridgeGuideDialog.vue';
 import { usePluginCapabilityGuides } from './plugins/usePluginCapabilityGuides';
 import { usePluginDetails, type PluginSourceView } from './plugins/usePluginDetails';
@@ -22,6 +25,7 @@ const {
   state,
   rows,
   installedRows,
+  marketplaceRows,
   refresh,
   clearRowErrors,
 } = usePlugins({ locale });
@@ -43,6 +47,8 @@ const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows
 const topTab = ref<PluginSourceView>('marketplace');
 const marketplaceSearch = ref('');
 const pluginsSearch = ref('');
+const marketplaceDraft = ref('');
+const pluginsDraft = ref('');
 const addPluginOpen = ref(false);
 const refreshing = ref(false);
 const pageRef = ref<HTMLElement | null>(null);
@@ -56,13 +62,58 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
   },
 });
 
-const activeSearch = computed({
-  get: () => (topTab.value === 'marketplace' ? marketplaceSearch.value : pluginsSearch.value),
+const activeDraft = computed({
+  get: () => (topTab.value === 'marketplace' ? marketplaceDraft.value : pluginsDraft.value),
   set: (value: string) => {
-    if (topTab.value === 'marketplace') marketplaceSearch.value = value;
-    else pluginsSearch.value = value;
+    if (topTab.value === 'marketplace') marketplaceDraft.value = value;
+    else pluginsDraft.value = value;
   },
 });
+
+const searchPlaceholder = computed(() => t('extensions.searchPlaceholderPlugins'));
+
+const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
+  const query = activeDraft.value.trim();
+  if (query === '') return [];
+  const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
+  return source
+    .filter((row) => matchesPluginSearch(row, query))
+    .slice(0, 5)
+    .map((row) => ({
+      key: row.id,
+      title: row.displayName,
+      subtitle: pluginSuggestionSubtitle(row),
+      icon: 'plugin',
+    }));
+});
+
+function pluginSuggestionSubtitle(row: PluginViewModel): string {
+  if (topTab.value === 'marketplace') {
+    if (row.installedPlugin !== undefined) return t('extensions.installedBadge');
+    return row.official ? t('settings.plugins.official') : t('settings.plugins.curated');
+  }
+  return row.installedPlugin?.origin === 'custom' ? t('settings.plugins.custom') : t('settings.plugins.marketplaceGroup');
+}
+
+function commitSearch(): void {
+  if (topTab.value === 'marketplace') marketplaceSearch.value = activeDraft.value;
+  else pluginsSearch.value = activeDraft.value;
+}
+
+function clearSearch(): void {
+  if (topTab.value === 'marketplace') marketplaceSearch.value = '';
+  else pluginsSearch.value = '';
+}
+
+function onSearchSelect(key: string): void {
+  const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
+  const row = source.find((item) => item.id === key);
+  if (row !== undefined) void openDetails(row);
+}
+
+function onAddSelect(kind: 'plugin' | 'mcp'): void {
+  if (kind === 'plugin') addPluginOpen.value = true;
+}
 
 let loadedOnce = false;
 
@@ -132,10 +183,9 @@ function onPluginAdded(): void {
   <section class="ext-page" :class="{ 'macos-desktop': isMacosDesktop }" @keydown.esc="selectedRow && closeDetails()">
     <header class="ext-topbar" aria-hidden="true" />
 
-    <div ref="pageRef" class="ext-scroll">
+    <div v-if="selectedRow" ref="pageRef" class="ext-scroll">
       <div class="ext-container">
         <PluginDetails
-          v-if="selectedRow"
           :row="selectedRow"
           :source-view="topTab"
           :cu-permission-waiting="cuPermissionWaiting"
@@ -145,8 +195,12 @@ function onPluginAdded(): void {
           @open-webbridge-guide="openWebBridgeGuide('detail')"
           @request-cu-permissions="guides.requestCuPermissionsFromDetail"
         />
+      </div>
+    </div>
 
-        <template v-else>
+    <div v-else ref="pageRef" class="ext-body">
+      <div class="ext-fixed">
+        <div class="ext-container ext-container--fixed">
           <div class="ext-header">
             <div class="ext-page-tabs" role="tablist" :aria-label="t('extensions.title')">
               <button
@@ -184,27 +238,15 @@ function onPluginAdded(): void {
           </div>
 
           <div class="ext-toolbar">
-            <div class="ext-search">
-              <Icon name="search" size="sm" class="ext-search__icon" />
-              <Input
-                v-model="activeSearch"
-                class="ext-search__input"
-                :placeholder="t('extensions.searchPlaceholder')"
-                :aria-label="t('extensions.searchPlaceholder')"
-              />
-              <button
-                v-if="activeSearch"
-                type="button"
-                class="ext-search__clear"
-                :aria-label="t('extensions.clearSearch')"
-                @click="activeSearch = ''"
-              >
-                <Icon name="close" size="sm" />
-              </button>
-            </div>
-            <Button variant="primary" icon="plus" class="ext-add-btn" @click="addPluginOpen = true">
-              {{ t('extensions.addPlugin') }}
-            </Button>
+            <ExtensionSearchField
+              v-model="activeDraft"
+              :placeholder="searchPlaceholder"
+              :suggestions="searchSuggestions"
+              @submit="commitSearch"
+              @select="onSearchSelect"
+              @clear="clearSearch"
+            />
+            <ExtensionAddMenu @select="onAddSelect" />
           </div>
 
           <div v-if="topTab === 'installed'" class="ext-subbar">
@@ -219,7 +261,11 @@ function onPluginAdded(): void {
               </button>
             </div>
           </div>
+        </div>
+      </div>
 
+      <div class="ext-scroll ext-scroll--list">
+        <div class="ext-container ext-container--list">
           <div v-if="state.loading && !state.loaded" class="ext-state">
             <Spinner size="sm" />
             <span>{{ t('common.loading') }}</span>
@@ -248,7 +294,7 @@ function onPluginAdded(): void {
             @details="openDetails"
             @browse-marketplace="selectTopTab('marketplace')"
           />
-        </template>
+        </div>
       </div>
     </div>
 
@@ -288,10 +334,26 @@ function onPluginAdded(): void {
   -webkit-app-region: drag;
 }
 
+.ext-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ext-fixed {
+  position: relative;
+  z-index: 10;
+  flex: none;
+  padding-bottom: 16px;
+  background: var(--color-bg);
+}
+
 .ext-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .ext-container {
@@ -303,6 +365,15 @@ function onPluginAdded(): void {
   margin: 0 auto;
   padding: 24px 24px 48px;
   box-sizing: border-box;
+}
+
+.ext-container--fixed {
+  padding-bottom: 0;
+}
+
+.ext-container--list {
+  gap: 0;
+  padding-top: 0;
 }
 
 .ext-header {
@@ -343,73 +414,6 @@ function onPluginAdded(): void {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.ext-search {
-  position: relative;
-  display: flex;
-  flex: 1;
-  align-items: center;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: var(--color-hover);
-  box-sizing: border-box;
-}
-
-.ext-search:focus-within {
-  border-color: var(--color-accent);
-  background: var(--color-bg);
-}
-
-.ext-search__icon {
-  flex: none;
-  color: var(--color-text-faint);
-  margin-right: 6px;
-}
-
-.ext-search__input {
-  flex: 1;
-  min-width: 0;
-}
-
-.ext-search__input :deep(.ui-input) {
-  height: 30px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  box-shadow: none;
-}
-
-.ext-search__input :deep(.ui-input:focus) {
-  border: none;
-  box-shadow: none;
-}
-
-.ext-search__clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-faint);
-  cursor: pointer;
-}
-
-.ext-search__clear:hover {
-  color: var(--color-text);
-  background: var(--color-selected);
-}
-
-.ext-add-btn {
-  flex: none;
 }
 
 .ext-subbar {

@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, EmptyState, Icon } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
 import PluginSectionList from './PluginSectionList.vue';
 import { matchesPluginSearch, usePluginPresentation } from './pluginPresentation';
 import type { PluginRowAttention } from './usePluginRowStates';
@@ -45,9 +46,11 @@ const searching = computed(() => props.search.trim() !== '');
       :attention-for="attentionFor"
       @details="emit('details', $event)"
     />
-    <EmptyState
+    <ExtensionSearchEmpty
       v-if="searching && !hasVisibleRows"
-      :title="t('settings.plugins.searchEmpty')"
+      :query="search.trim()"
+      :target="t('extensions.searchTargetPlugins')"
+      :hint="t('extensions.searchEmptyPluginsHint')"
     />
     <div
       v-else-if="installedRows.length === 0 && layout === 'flat'"

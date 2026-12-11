@@ -302,6 +302,19 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
   await nextTick();
 }
 
+async function submitSearch(input: HTMLInputElement, value: string): Promise<void> {
+  await setInput(input, value);
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await nextTick();
+}
+
+async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
+  host.querySelector<HTMLButtonElement>('.ext-add-btn')!.click();
+  await nextTick();
+  clickButton(label);
+  await nextTick();
+}
+
 describe('ExtensionsView', () => {
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
@@ -332,7 +345,7 @@ describe('ExtensionsView', () => {
     expect(detailsToggle?.disabled).toBe(true);
   });
 
-  it('filters marketplace rows in real time by name and displayed description', async () => {
+  it('shows marketplace suggestions first and filters rows on Enter', async () => {
     rowData.push(
       row('vercel', {
         catalogEntry: entry('vercel', 'Vercel'),
@@ -353,17 +366,32 @@ describe('ExtensionsView', () => {
     );
     await mountPanel();
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
+    expect(host.querySelector('.ext-fixed .ext-toolbar')).not.toBeNull();
+    expect(host.querySelector('.ext-scroll--list .plugin-row')).not.toBeNull();
 
     const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
-    await setInput(search, 'deploy');
+    await setInput(search, 'ver');
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
+    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Vercel');
+    expect(host.querySelector('.ext-search__match')?.textContent).toBe('Ver');
+    expect(host.querySelector('.ext-search__menu')?.textContent).toContain('View all results');
+
+    host.querySelector<HTMLButtonElement>('.ext-search__suggestion')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('Vercel');
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+
+    const searchAfterBack = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await submitSearch(searchAfterBack, 'deploy');
     expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
 
-    await setInput(search, 'super');
+    await submitSearch(searchAfterBack, 'super');
     expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Superpowers']);
 
-    await setInput(search, 'missing');
+    await submitSearch(searchAfterBack, 'missing');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
-    expect(host.textContent).toContain('No matching plugins');
+    expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No plugins matching "missing"');
   });
 
   it('uses the active UI locale for marketplace, installed, and detail rows', async () => {
@@ -380,7 +408,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
 
     const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
-    await setInput(search, '部署');
+    await submitSearch(search, '部署');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
     await setInput(search, '');
 
@@ -415,7 +443,7 @@ describe('ExtensionsView', () => {
     expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Marketplace', 'Installed']);
     const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
-    await setInput(input, 'vercel');
+    await submitSearch(input, 'vercel');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
 
     clickButton('Installed');
@@ -423,7 +451,7 @@ describe('ExtensionsView', () => {
     expect(input.value).toBe('');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(2);
 
-    await setInput(input, 'cloud');
+    await submitSearch(input, 'cloud');
     expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['CloudBase']);
 
     clickButton('Marketplace');
@@ -847,9 +875,9 @@ describe('ExtensionsView', () => {
     document.addEventListener('keydown', parentKeydown);
     try {
       await mountPanel();
-      const trigger = buttons().find((button) => button.textContent?.includes('Add plugin'))!;
+      const trigger = host.querySelector<HTMLButtonElement>('.ext-add-btn')!;
       trigger.focus();
-      trigger.click();
+      await openAddPluginDialog();
       await settle();
 
       const dialog = customDialog();
@@ -875,7 +903,7 @@ describe('ExtensionsView', () => {
     document.addEventListener('keydown', parentKeydown);
     try {
       await mountPanel();
-      clickButton('Add plugin');
+      await openAddPluginDialog();
       await settle();
       const dialog = customDialog()!;
       const cancel = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
@@ -906,7 +934,7 @@ describe('ExtensionsView', () => {
 
   it('switches to the custom group after a successful custom install', async () => {
     await mountPanel();
-    clickButton('Add plugin');
+    await openAddPluginDialog();
     await settle();
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
@@ -925,7 +953,7 @@ describe('ExtensionsView', () => {
 
   it('keeps custom install errors in the modal', async () => {
     await mountPanel();
-    clickButton('Add plugin');
+    await openAddPluginDialog();
     await settle();
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
@@ -943,7 +971,7 @@ describe('ExtensionsView', () => {
   it('shows the missing manifest error in Chinese without changing other errors', async () => {
     const source = 'https://github.com/example/custom-plugin';
     await mountPanel('zh');
-    clickButton('添加插件');
+    await openAddPluginDialog('添加插件');
     await settle();
 
     plugins.state.rowErrors.__custom__ = `Cannot install plugin from ${source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json`;
@@ -1148,7 +1176,7 @@ describe('ExtensionsView', () => {
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelectorAll('.plugin-row .plugin-actions__menu .ui-menu-item').length).toBe(2);
+      expect(host.querySelectorAll('.plugin-row .plugin-actions__menu .ui-menu-item').length).toBe(3);
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -1289,6 +1317,10 @@ describe('ExtensionsView', () => {
     expect(document.activeElement).toBe(item);
 
     item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    const checkItem = host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')[1]!;
+    expect(document.activeElement).toBe(checkItem);
+    expect(checkItem.textContent).toContain('检查更新');
+    checkItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     const removeItem = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')].at(-1)!;
     expect(document.activeElement).toBe(removeItem);
     expect(removeItem.textContent).toContain('卸载');
@@ -2608,7 +2640,7 @@ describe('ExtensionsView', () => {
       result: 'success',
     });
 
-    clickButton('Add plugin');
+    await openAddPluginDialog();
     await settle();
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
