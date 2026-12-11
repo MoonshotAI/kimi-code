@@ -15,6 +15,7 @@ import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceCo
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
+import { IImageLimitsService } from './imageLimits';
 import { IAgentMediaToolsRegistrar } from './mediaTools';
 import { IAgentReadMediaModeService } from './readMediaMode';
 import { registerMediaTools } from './registerMediaTools';
@@ -40,6 +41,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
     @IFlagService flags: IFlagService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
   ) {
@@ -104,6 +106,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
           ).additionalDirs;
         },
       },
+      imageLimits: this.imageLimits,
       telemetry: this.telemetry,
     });
   }

@@ -18,6 +18,7 @@ import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender
 import { countTokenChars, tokensForCharCounts } from '@moonshot-ai/core/llm/context-usage';
 import { stubToolResultTruncationService } from '../../../../agent/toolResultTruncation/stubs';
 import { stubConfigService } from '../../../../app/config/stubs';
+import { stubImageLimits } from '../../../../agent/media/stubs';
 import type { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -125,6 +126,7 @@ function createReadTool(
     undefined,
     undefined,
     { _serviceBrand: undefined, merged: () => mediaMerged },
+    stubImageLimits(),
   );
 }
 

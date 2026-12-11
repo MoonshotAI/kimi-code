@@ -44,7 +44,8 @@ import {
   PERMISSION_SECTION,
 } from '#/agent/permissionRules/configSection';
 import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
-import { IMAGE_SECTION, type ImageConfig } from '#/agent/media/configSection';
+import { IMAGE_SECTION } from '#/agent/media/configSection';
+import type { ImageConfig } from '#/agent/media/imageConfig';
 import { READ_SECTION } from '#/agent/tools/os/read/configSection';
 import {
   TOKEN_COUNTING_SECTION,

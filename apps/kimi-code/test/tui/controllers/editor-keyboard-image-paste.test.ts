@@ -12,7 +12,7 @@ import {
 } from '#/tui/controllers/editor-keyboard';
 import { ImageAttachmentStore } from '#/tui/utils/image-attachment-store';
 import { parseImageMeta } from '#/utils/image/image-mime';
-import { ImageLimits, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
+import { type ImageLimitsReader, type KimiHarness } from '@moonshot-ai/kimi-code-sdk/lite';
 
 const { readClipboardMedia } = vi.hoisted(() => ({ readClipboardMedia: vi.fn() }));
 
@@ -31,7 +31,7 @@ interface PasteHarness {
 function createPasteHarness(
   options: {
     sessionDir?: string;
-    imageLimits?: ImageLimits;
+    imageLimits?: ImageLimitsReader;
     uploadFile?: (
       data: Uint8Array,
       opts: { name: string; mimeType?: string; expiresInSec?: number },
@@ -164,7 +164,7 @@ describe('clipboard image paste compression', () => {
     readClipboardMedia.mockResolvedValue({ kind: 'image', bytes: big, mimeType: 'image/png' });
 
     const { store, pasteImage } = createPasteHarness({
-      imageLimits: new ImageLimits(process.env, { maxEdgePx: 800 }),
+      imageLimits: { maxEdgePx: () => 800, readByteBudget: () => 256 * 1024 },
     });
     await pasteImage();
 

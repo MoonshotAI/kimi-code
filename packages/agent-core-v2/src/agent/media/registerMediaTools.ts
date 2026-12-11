@@ -1,5 +1,6 @@
 import type { VideoUploadEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { IImageLimitsService } from './imageLimits';
 import type { ISessionMediaStore } from './sessionMediaStore';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -13,6 +14,7 @@ export interface RegisterMediaToolsDeps {
   readonly attachmentStore: ISessionMediaStore;
   readonly environment: IAgentEnvironmentService;
   readonly workspace: WorkspaceConfig;
+  readonly imageLimits: IImageLimitsService;
   readonly telemetry?: ITelemetryService;
 }
 
@@ -21,7 +23,13 @@ export function registerMediaTools(
   deps: RegisterMediaToolsDeps,
 ): IDisposable {
   return toolRegistry.register(
-    new ReadMediaFileTool(deps.environment, deps.workspace, deps.attachmentStore, deps.telemetry),
+    new ReadMediaFileTool(
+      deps.environment,
+      deps.workspace,
+      deps.attachmentStore,
+      deps.imageLimits,
+      deps.telemetry,
+    ),
   );
 }
 
