@@ -16,9 +16,11 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
+import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import { trackMarketplaceInstallResult, trackPluginManageAction } from '../extensionsTelemetry';
+import '../extensionsMenu.css';
 
 const props = defineProps<{
   row: PluginViewModel;
@@ -26,7 +28,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
-const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
+const { state, rows, installRow, remove, setEnabled, refresh, busyKey } = usePlugins();
 const { authorizePlugin } = useMcpAuthorization();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -125,6 +127,29 @@ function viewDetails(): void {
   emit('details');
 }
 
+const checkingUpdates = ref(false);
+
+async function checkUpdates(): Promise<void> {
+  close();
+  restoreFocus();
+  if (checkingUpdates.value) return;
+  checkingUpdates.value = true;
+  try {
+    await refresh(true);
+    const current = rows.value.find((item) => item.id === props.row.id);
+    const version = current?.updateAvailable ? current.catalogEntry?.version : undefined;
+    toast({
+      mode: 'replace',
+      title: version !== undefined
+        ? t('extensions.updateAvailableToast', { version })
+        : t('extensions.noUpdateAvailableToast'),
+      duration: 3_000,
+    });
+  } finally {
+    checkingUpdates.value = false;
+  }
+}
+
 async function onToggle(enabled: boolean): Promise<void> {
   const plugin = props.row.installedPlugin;
   if (plugin === undefined) return;
@@ -194,7 +219,7 @@ async function removePlugin(): Promise<void> {
         <Menu
           v-if="open"
           ref="menuRef"
-          class="ui-menu-floating plugin-actions__menu"
+          class="ui-menu-floating ext-menu plugin-actions__menu"
           :style="menuStyle"
           @click.stop
           @keydown="onMenuKeydown"
@@ -202,6 +227,10 @@ async function removePlugin(): Promise<void> {
           <MenuItem :disabled="rowBusy" @click="viewDetails">
             <Icon name="eye" size="sm" />
             {{ t('extensions.viewDetails') }}
+          </MenuItem>
+          <MenuItem :disabled="rowBusy || checkingUpdates" @click="checkUpdates">
+            <Icon name="refresh" size="sm" />
+            {{ t('extensions.checkUpdates') }}
           </MenuItem>
           <MenuItem separator />
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">

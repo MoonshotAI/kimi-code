@@ -185,11 +185,12 @@ async function mountView(options: { openWithDefaultApp?: (path: string) => Promi
 }
 
 describe('ExtensionsView skills tab', () => {
-  it('shows custom, plugin, and builtin groups with counts and no add button', async () => {
+  it('shows custom, plugin, and builtin groups with counts and no add-skill action', async () => {
     await mountView();
     await openSkillsTab();
 
-    expect(host.textContent).not.toContain('添加插件');
+    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加');
+    expect(host.textContent).not.toContain('添加技能');
     expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
     expect(group('builtin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
@@ -207,7 +208,7 @@ describe('ExtensionsView skills tab', () => {
     await openSkillsTab();
 
     expect(group('custom')?.textContent).toContain('还没有自定义技能');
-    expect(host.textContent).not.toContain('添加插件');
+    expect(host.textContent).not.toContain('添加技能');
   });
 
   it('switches between global and one local project while keeping plugin and builtin groups', async () => {
@@ -266,7 +267,7 @@ describe('ExtensionsView skills tab', () => {
     expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', message: 'disk full' }));
   });
 
-  it('offers only view details for custom and builtin skills, and jumps to plugin details from a plugin skill', async () => {
+  it('offers details and path actions for custom skills, and jumps to plugin details from a plugin skill', async () => {
     await mountView();
     await openSkillsTab();
 
@@ -281,7 +282,7 @@ describe('ExtensionsView skills tab', () => {
       return [...row.querySelectorAll<HTMLElement>('.ext-row-menu__menu .ui-menu-item')];
     };
 
-    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情']);
+    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '复制路径']);
     await closeMenu();
 
     expect((await openMenu('write-goal')).map((item) => item.textContent?.trim())).toEqual(['查看详情']);
@@ -294,6 +295,32 @@ describe('ExtensionsView skills tab', () => {
 
     expect(host.querySelector('.plugin-details')).not.toBeNull();
     expect(host.textContent).toContain('Acme Tools');
+  });
+
+  it('shows skill suggestions while typing, opens details on pick, and filters on Enter', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    input.value = 'global';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('global-notes');
+    host.querySelector<HTMLButtonElement>('.ext-search__suggestion')!.click();
+    await settle();
+    expect(document.querySelector('.ui-dialog__title')?.textContent).toBe('global-notes');
+
+    document.querySelector<HTMLButtonElement>('.ui-dialog__close')!.click();
+    await settle();
+
+    const searchAfterClose = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    searchAfterClose.value = 'missing';
+    searchAfterClose.dispatchEvent(new Event('input', { bubbles: true }));
+    searchAfterClose.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+
+    expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('没有找到「missing」相关的技能');
   });
 
   it('shows skill details with copyable path on web and an open button on desktop', async () => {

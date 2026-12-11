@@ -1,0 +1,342 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
+import type { IconName } from '@moonshot-ai/app-ui/icons';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import './extensionsMenu.css';
+
+export interface ExtensionSearchSuggestion {
+  key: string;
+  title: string;
+  subtitle: string;
+  icon: IconName;
+}
+
+const props = withDefaults(defineProps<{
+  modelValue: string;
+  placeholder?: string;
+  suggestions?: readonly ExtensionSearchSuggestion[];
+}>(), {
+  placeholder: '',
+  suggestions: () => [],
+});
+
+const emit = defineEmits<{
+  'update:modelValue': [value: string];
+  submit: [];
+  select: [key: string];
+  clear: [];
+}>();
+
+const { t } = useI18n();
+const rootRef = ref<HTMLElement | null>(null);
+const inputRef = ref<HTMLInputElement | null>(null);
+const menuRef = ref<InstanceType<typeof Menu> | null>(null);
+const activeIndex = ref(-1);
+const focused = ref(false);
+const { open, menuStyle, place, close } = useAnchoredMenu(menuRef);
+
+const hasQuery = computed(() => props.modelValue.trim() !== '');
+const showMenu = computed(() => open.value && hasQuery.value);
+
+watch(
+  () => props.modelValue,
+  () => {
+    activeIndex.value = -1;
+    if (focused.value && hasQuery.value) void openMenu();
+    else close();
+  },
+);
+
+async function openMenu(): Promise<void> {
+  const el = rootRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  await place(rect.left, rect.bottom + 4, { flipAboveGap: rect.height + 8 });
+  menuStyle.value = { ...menuStyle.value, width: `${Math.round(rect.width)}px` };
+}
+
+function onInput(event: Event): void {
+  const value = (event.target as HTMLInputElement).value;
+  focused.value = true;
+  emit('update:modelValue', value);
+  if (value === '') emit('clear');
+}
+
+function onFocus(): void {
+  focused.value = true;
+  if (hasQuery.value) void openMenu();
+}
+
+function onBlur(): void {
+  focused.value = false;
+  close();
+}
+
+function clear(): void {
+  emit('update:modelValue', '');
+  emit('clear');
+  close();
+  inputRef.value?.focus();
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (!showMenu.value) return;
+    event.preventDefault();
+    const count = props.suggestions.length + 1;
+    activeIndex.value = event.key === 'ArrowDown'
+      ? (activeIndex.value + 1) % count
+      : (activeIndex.value - 1 + count) % count;
+    return;
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    const picked = activeIndex.value >= 0 ? props.suggestions[activeIndex.value] : undefined;
+    close();
+    if (picked !== undefined) emit('select', picked.key);
+    else emit('submit');
+    return;
+  }
+  if (event.key === 'Escape' && showMenu.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }
+}
+
+function chooseSuggestion(key: string): void {
+  close();
+  emit('select', key);
+}
+
+function submitAll(): void {
+  close();
+  emit('submit');
+}
+
+function highlightParts(text: string): { text: string; match: boolean }[] {
+  const query = props.modelValue.trim();
+  if (query === '') return [{ text, match: false }];
+  const index = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
+  if (index < 0) return [{ text, match: false }];
+  return [
+    { text: text.slice(0, index), match: false },
+    { text: text.slice(index, index + query.length), match: true },
+    { text: text.slice(index + query.length), match: false },
+  ].filter((part) => part.text !== '');
+}
+
+watch(showMenu, async (visible) => {
+  if (!visible) return;
+  await nextTick();
+  const el = rootRef.value;
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  menuStyle.value = { ...menuStyle.value, width: `${Math.round(rect.width)}px` };
+});
+</script>
+
+<template>
+  <div ref="rootRef" class="ext-search">
+    <Icon name="search" size="sm" class="ext-search__icon" />
+    <input
+      ref="inputRef"
+      class="ext-search__input"
+      type="text"
+      :value="modelValue"
+      :placeholder="placeholder"
+      :aria-label="placeholder"
+      autocomplete="off"
+      spellcheck="false"
+      @input="onInput"
+      @focus="onFocus"
+      @blur="onBlur"
+      @keydown="onKeydown"
+    >
+    <button
+      v-if="modelValue"
+      type="button"
+      class="ext-search__clear"
+      :aria-label="t('extensions.clearSearch')"
+      @mousedown.prevent
+      @click="clear"
+    >
+      <Icon name="close" size="sm" />
+    </button>
+
+    <Transition name="ui-menu-pop">
+      <Menu
+        v-if="showMenu"
+        ref="menuRef"
+        class="ui-menu-floating ext-menu ext-search__menu"
+        :style="menuStyle"
+        role="listbox"
+        @mousedown.prevent
+      >
+        <button
+          v-for="(item, index) in suggestions"
+          :key="item.key"
+          type="button"
+          class="ext-search__suggestion"
+          :class="{ 'is-active': activeIndex === index }"
+          role="option"
+          :aria-selected="activeIndex === index"
+          @mouseenter="activeIndex = index"
+          @click="chooseSuggestion(item.key)"
+        >
+          <Icon :name="item.icon" size="md" class="ext-search__suggestion-icon" />
+          <span class="ext-search__suggestion-text">
+            <span class="ext-search__suggestion-title">
+              <template v-for="(part, i) in highlightParts(item.title)" :key="i">
+                <span v-if="part.match" class="ext-search__match">{{ part.text }}</span>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </span>
+            <span class="ext-search__suggestion-subtitle">{{ item.subtitle }}</span>
+          </span>
+        </button>
+        <MenuItem v-if="suggestions.length > 0" separator />
+        <MenuItem
+          :active="activeIndex === suggestions.length"
+          @mouseenter="activeIndex = suggestions.length"
+          @click="submitAll"
+        >
+          <Icon name="search" size="sm" />
+          {{ t('extensions.viewAllResults') }}
+        </MenuItem>
+      </Menu>
+    </Transition>
+  </div>
+</template>
+
+<style scoped>
+.ext-search {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-fill-1);
+  box-sizing: border-box;
+}
+
+.ext-search:focus-within {
+  border-color: var(--color-line);
+}
+
+.ext-search__icon {
+  flex: none;
+  color: var(--color-text-faint);
+}
+
+.ext-search__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+}
+
+.ext-search__input::placeholder {
+  color: var(--color-text-faint);
+}
+
+.ext-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--color-fill-3);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.ext-search__clear:hover {
+  color: var(--color-text);
+}
+
+.ext-search__clear :deep(svg) {
+  width: 10px;
+  height: 10px;
+}
+
+.ext-search__menu {
+  min-width: 0;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.ext-search__suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 50px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--radius-menu-item);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.ext-search__suggestion:hover,
+.ext-search__suggestion.is-active {
+  background: var(--color-hover);
+}
+
+.ext-search__suggestion-icon {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.ext-search__suggestion-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ext-search__suggestion-title {
+  overflow: hidden;
+  font-size: var(--text-base);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ext-search__match {
+  color: var(--color-link);
+}
+
+.ext-search__suggestion-subtitle {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
