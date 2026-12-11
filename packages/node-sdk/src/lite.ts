@@ -66,6 +66,7 @@ export {
 } from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
 export { PluginAvailabilityStore } from '@moonshot-ai/agent-core-v2/app/plugin/availability';
 export { resolveConfigPath, resolveKimiHome } from '@moonshot-ai/agent-core-v2/app/bootstrap/bootstrap';
+export { formatApprovalReviewTitle } from '@moonshot-ai/agent-core-v2/features/interaction/approval';
 export { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 export type { LogContext, LogLevel, LogPayload, Logger } from '#/logging/index';
 

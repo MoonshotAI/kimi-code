@@ -35,7 +35,7 @@ async function flush(): Promise<void> {
 }
 
 describe('SettingsDialog Lab two-tier layout', () => {
-  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, wait_for, session_mentions, sidebar_multi_tab, tower)', async () => {
+  it('renders Beta (context_inspector, prompt_prediction) and Experimental (notify_user, wait_for, session_mentions, sidebar_multi_tab, tower, auto_review)', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
@@ -157,6 +157,17 @@ describe('SettingsDialog Lab two-tier layout', () => {
         active: false,
         source: 'default',
       },
+      {
+        id: 'auto_review',
+        title: 'Auto Review',
+        description: 'Review Bash and MCP tool calls',
+        env: 'KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW',
+        stage: 'experimental',
+        effectTiming: 'immediate',
+        enabled: false,
+        active: false,
+        source: 'default',
+      },
     ];
     configStore().experimentalFlags = {
       context_inspector: false,
@@ -167,6 +178,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
+      auto_review: false,
     };
 
     const host = document.createElement('div');
@@ -227,7 +239,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
       labSections[0]!.querySelector('.settings-group button[role="switch"][aria-label="开启全部 Beta 功能"]'),
     ).toBeNull();
     expect(labSections[0]!.querySelectorAll('.settings-group .row')).toHaveLength(2);
-    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(6);
+    expect(labSections[1]!.querySelectorAll('.settings-group .row')).toHaveLength(7);
 
     const betaMasterSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="开启全部 Beta 功能"]',
@@ -256,6 +268,9 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const towerSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="Tower 多 Agent 协作模式"]',
     )!;
+    const autoReviewSwitch = document.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="自动复核"]',
+    )!;
 
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
@@ -265,6 +280,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
+    expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('false');
 
     betaMasterSwitch.click();
     await flush();
@@ -356,6 +372,13 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(useSidebarTabs().sidebarTabs.value).toBe(true);
     expect(localStorage.getItem(STORAGE_KEYS.sidebarMultiTab)).toBeNull();
 
+    autoReviewSwitch.click();
+    await flush();
+    expect(setConfig).toHaveBeenCalledWith({
+      experimental: { desktop: { auto_review: true } },
+    });
+    expect(autoReviewSwitch.getAttribute('aria-checked')).toBe('true');
+
     promptPredictionSwitch.click();
     await flush();
 
@@ -393,6 +416,7 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
+    expect(autoReviewSwitch.disabled).toBe(true);
   }, 60_000);
 });
 

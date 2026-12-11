@@ -18,6 +18,7 @@ import { workdirMoveStateKey } from '#/features/worktree/agent/workdirMoveOps';
 import { taskKey } from '#/agent/task/taskOps';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { userToolKey } from '#/agent/userTool/userToolOps';
+import { autoReviewAncestryKey, autoReviewCallDecisionsKey } from '#/features/autoReview/autoReviewEvents';
 import { fileHistoryKey } from '#/features/fileHistory/fileHistoryOps';
 import { planKey } from '#/features/plan/planOps';
 import { swarmKey } from '#/features/swarm/swarmOps';
@@ -41,6 +42,8 @@ export const BUILTIN_REPLAYABLE_STATE_KEYS: readonly ReplayableStateKey<any>[] =
   taskKey,
   toolSelectKey,
   userToolKey,
+  autoReviewAncestryKey,
+  autoReviewCallDecisionsKey,
   fileHistoryKey,
   planKey,
   swarmKey,

@@ -113,6 +113,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | [`models`](#models) | `table` | — | Model alias table |
 | [`thinking`](#thinking) | `table` | — | Default parameters for Thinking mode |
 | [`loop_control`](#loop-control) | `table` | — | Agent loop control parameters |
+| [`auto_review`](#auto-review) | `table` | — | Experimental LLM review in Ask When Needed and Never Ask modes |
 | [`task`](#task) | `table` | — | Background task and Tower agent runtime parameters; `background` is the legacy section name |
 | [`tools`](#tools) | `table` | — | Global tool switch |
 | [`skills`](#skills) | `table` | — | Disable Skills by name or path |
@@ -331,6 +332,28 @@ Configuration errors fail loudly instead of falling back silently. Session creat
 `max_steps_per_turn` can be overridden by the `KIMI_LOOP_MAX_STEPS_PER_TURN` environment variable, and `max_attempts_per_step` by `KIMI_LOOP_MAX_ATTEMPTS_PER_STEP`; both take higher priority than the config file. The former `KIMI_LOOP_MAX_RETRIES_PER_STEP` variable is deprecated but still honored (with a startup warning) when the new one is unset.
 
 Retries only apply to transient failures: connection errors, timeouts, HTTP 429 rate limits, and 5xx server errors. A 429 caused by an exhausted quota or insufficient account balance is not retried and fails immediately, since it cannot succeed until the account is recharged.
+
+## `auto_review`
+
+`auto_review` configures the experimental LLM reviewer for `Bash` and MCP tool calls in Ask When Needed and Never Ask modes. It is disabled by default. Set `KIMI_CODE_EXPERIMENTAL_AUTO_REVIEW=1` or `auto_review = true` under `[experimental.cli]` / `[experimental.desktop]` to enable it.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `model` | `string` | `[secondary_model]` default model, or main model | Model alias used for independent review requests |
+| `effort` | `string` | — | Thinking effort for review requests; must be an effort the review model supports, or a configuration error is reported |
+| `timeout_ms` | `integer` | `30000` | Review deadline in milliseconds, from `1000` to `120000` |
+
+Only `Bash` and MCP tool calls that Always Ask mode would ask you to approve are reviewed; other built-in tools such as `Edit` and `Write` skip review and keep the current permission mode's static result. Among `Bash` and MCP calls, those that a more specific rule already approves — statically read-only `Bash` commands, your `allow` rules, and calls approved for this session — skip review. Your explicit `ask` rules and organization-managed `ask` rules still prompt you directly whenever they match; in Never Ask mode, where your own `ask` rules are suppressed by automatic approval, calls matching those `ask` rules are still sent to the reviewer. Dangerous commands are still reviewed in both modes (including `kimi -p`) even when an `allow` rule or a session approval matches them, because Always Ask mode would ask about them. A reviewer `allow` lets the call run. A `deny`, a configuration or authentication error, or a review model blocked by [managed policy](./managed-policy.md) asks for your approval in Ask When Needed mode; in Never Ask mode the tool returns an error without running and the main agent can continue. If the reviewer is temporarily unavailable (timeout, rate limit, service error, invalid output, or a request that exceeds the model window), Kimi Code shows a warning and falls back to each mode's normal permission handling.
+
+The reviewer receives the current organization-managed instructions in its system prompt, the current working directory, the current AGENTS.md snapshot (loaded on first review and refreshed when workspace instructions change), the user and parent instructions still in context after compaction (each user instruction carries up to the last 2,000 characters of the agent reply it answers), compaction summaries (used only to retain explicit boundaries, never to grant authorization), completed prior tool calls (including whether you approved them; `Edit` `old_string` values are capped at 3,000 characters while `new_string` is kept in full), and the pending tool's complete arguments and target Git working-tree status (probed only within the workspace and approved additional directories). Tool output text and media are not sent. A request that exceeds the model window fails that review. If retained authorization instructions or the working directory change during review, the result is not used to execute the action.
+
+Review requests resolve thinking effort independently of the main loop and global `[thinking]` settings. When `effort` is set, reviews use it. When `effort` is unset and the review borrows the `[secondary_model]` default model, it also borrows that section's `default_effort`. Otherwise, a thinking-capable review model defaults to its lowest non-`off` effort (`on` for toggle-only models, `off` for models without thinking), unaffected by `[thinking].enabled = false` or `[thinking].effort`. Higher efforts take longer; lower `effort` or raise `timeout_ms` if reviews time out.
+
+```toml
+[auto_review]
+model = "kimi-code/kimi-for-coding-highspeed"
+timeout_ms = 30000
+```
 
 ## `token_counting`
 

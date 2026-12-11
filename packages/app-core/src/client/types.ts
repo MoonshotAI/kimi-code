@@ -152,7 +152,7 @@ export interface DiffViewLine {
   newNo?: number;
 }
 
-export type ApprovalBlock =
+export type ApprovalBlock = (
   | { kind: 'diff'; path: string; diff: DiffViewLine[] }
   | { kind: 'shell'; command: string; cwd?: string; danger?: string }
   | { kind: 'file'; path: string; content: string; language?: string }
@@ -168,7 +168,14 @@ export type ApprovalBlock =
       options?: { label: string; description?: string }[];
     }
   | { kind: 'browser'; input: Record<string, unknown> }
-  | { kind: 'generic'; summary: string };
+  | { kind: 'generic'; summary: string }
+) & {
+  review?: {
+    outcome: 'denied' | 'failed';
+    risk?: 'low' | 'medium' | 'high';
+    reason: string;
+  };
+};
 
 export interface TurnCompactionError {
   code: string;

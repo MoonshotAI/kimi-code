@@ -23,6 +23,7 @@ import type { ModelCatalogChangedEvent } from '#/features/providerCatalog/config
 import type { PluginChangedEvent } from '#/app/plugin/pluginEvents';
 import type { SessionCreatedEvent, SessionStatusChangedEvent, SessionWorkChangedEvent } from '#/app/sessionLegacy/sessionProtocol';
 import type { ProjectCreatedEvent, ProjectDeletedEvent, ProjectUpdatedEvent } from '#/app/project/projectProtocol';
+import type { AutoReviewCompletedEvent } from '#/features/autoReview/autoReviewEvents';
 import type { CronFiredEvent } from '#/features/cron/cronOps';
 import type { HookResultEvent } from '#/features/externalHooks/agent/agentExternalHooksService';
 import type { GoalUpdatedEvent } from '#/features/goal/goalOps';
@@ -70,6 +71,7 @@ export type AgentEvent =
   | ToolCallDeltaEvent
   | ToolCallStartedEvent
   | ToolUpdatedEvent
+  | AutoReviewCompletedEvent
   | ShellOutputEvent
   | ShellStartedEvent
   | ShellCompletedEvent

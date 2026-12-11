@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { formatApprovalReviewTitle } from "@moonshot-ai/kimi-code-sdk/lite";
 import type {
   ApprovalRequest,
   ApprovalResponse as CoreApprovalResponse,
@@ -86,12 +87,19 @@ export class ReverseRpcController {
 }
 
 function approvalPayload(id: string, request: ApprovalRequest) {
+  const review = request.approvalDetail;
+  const detail = describeToolDisplay(request.display);
+  const reviewSummary = review === undefined ? undefined : `${formatApprovalReviewTitle(review)}: ${review.reason}`;
   return {
     id,
     tool_call_id: request.toolCallId,
     sender: request.toolName,
     action: request.action,
-    description: describeToolDisplay(request.display),
+    description: reviewSummary === undefined
+      ? detail
+      : detail.length > 0
+        ? `${reviewSummary} — ${detail}`
+        : reviewSummary,
     display: toLegacyDisplay(request.display),
   };
 }
