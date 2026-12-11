@@ -1,23 +1,39 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge } from '@moonshot-ai/app-ui';
+import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginActions from './PluginActions.vue';
 import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
 
-const props = defineProps<{ row: PluginViewModel }>();
-const emit = defineEmits<{ details: []; installed: [row: PluginViewModel] }>();
+const props = defineProps<{
+  row: PluginViewModel;
+  meta?: string;
+  statusText?: string;
+  statusTone?: 'warning' | 'danger';
+  actionLabel?: string;
+  actionBusy?: boolean;
+  flat?: boolean;
+  dimmed?: boolean;
+}>();
+const emit = defineEmits<{
+  details: [];
+  installed: [row: PluginViewModel];
+  action: [];
+}>();
 const { t } = useI18n();
 
 const version = computed(() =>
   props.row.installedPlugin?.version ?? props.row.catalogEntry?.version ?? props.row.capability?.version,
 );
+const description = computed(() =>
+  props.row.shortDescription && props.row.shortDescription !== '-' ? props.row.shortDescription : '',
+);
 </script>
 
 <template>
-  <article class="plugin-row">
+  <article class="plugin-row" :class="{ 'plugin-row--flat': flat, 'plugin-row--dimmed': dimmed }">
     <div class="plugin-row__body">
       <div class="plugin-row__summary">
         <button
@@ -38,17 +54,43 @@ const version = computed(() =>
               >
                 {{ t('settings.plugins.managed') }}
               </Badge>
-              <span v-if="version" class="plugin-row__version">{{ version }}</span>
+              <span v-if="version && !flat" class="plugin-row__version">{{ version }}</span>
             </span>
             <span
-              v-if="row.shortDescription && row.shortDescription !== '-'"
+              v-if="statusText"
+              class="plugin-row__status-line"
+              :class="`plugin-row__status-line--${statusTone ?? 'warning'}`"
+            >
+              <Icon name="alert-triangle" size="sm" />
+              <span class="plugin-row__ellipsis">{{ statusText }}</span>
+            </span>
+            <span
+              v-else-if="description"
               class="plugin-row__description"
             >
-              {{ row.shortDescription }}
+              {{ description }}
             </span>
+            <span v-if="meta && !statusText" class="plugin-row__meta">{{ meta }}</span>
           </span>
         </button>
-        <PluginActions :row="row" install-variant="secondary" @installed="emit('installed', $event)" />
+        <div v-if="actionLabel || $slots.actions" class="plugin-row__trailing" @click.stop>
+          <slot name="actions" />
+          <Button
+            v-if="actionLabel"
+            size="xs"
+            variant="secondary"
+            :loading="actionBusy"
+            @click="emit('action')"
+          >
+            {{ actionLabel }}
+          </Button>
+        </div>
+        <PluginActions
+          :row="row"
+          install-variant="secondary"
+          @details="emit('details')"
+          @installed="emit('installed', $event)"
+        />
       </div>
       <PluginStatus :row="row" />
     </div>
@@ -101,10 +143,10 @@ const version = computed(() =>
 
 .plugin-row__title {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  line-height: 1;
+  line-height: 20px;
 }
 
 .plugin-row__name {
@@ -131,5 +173,88 @@ const version = computed(() =>
   line-height: var(--leading-relaxed);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+.plugin-row__ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-row__meta {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-row__status-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.plugin-row__status-line :deep(svg) {
+  flex: none;
+}
+
+.plugin-row__status-line--warning {
+  color: var(--color-warning);
+}
+
+.plugin-row__status-line--danger {
+  color: var(--color-danger);
+}
+
+.plugin-row__trailing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  align-self: center;
+}
+
+.plugin-row--flat .plugin-row__summary {
+  align-items: center;
+  min-height: 0;
+  gap: var(--space-2);
+}
+
+.plugin-row--flat .plugin-row__main {
+  align-items: center;
+  padding: 14px 0;
+}
+
+.plugin-row--flat .plugin-row__text {
+  gap: 2px;
+}
+
+.plugin-row--flat .plugin-row__description {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plugin-row--flat :deep(.plugin-actions) {
+  padding: 14px 0 14px var(--space-2);
+}
+
+.plugin-row--flat :deep(.plugin-icon--md) {
+  width: 32px;
+  height: 32px;
+}
+
+.plugin-row--dimmed .plugin-row__name,
+.plugin-row--dimmed .plugin-row__description,
+.plugin-row--dimmed .plugin-row__meta {
+  color: var(--color-text-faint);
 }
 </style>

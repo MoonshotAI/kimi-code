@@ -19,12 +19,13 @@ import {
 } from '@moonshot-ai/app-client/composables';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import { trackMarketplaceInstallResult, trackPluginManageAction } from '../extensionsTelemetry';
 
 const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
 }>();
-const emit = defineEmits<{ installed: [row: PluginViewModel] }>();
+const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
 const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
 const { authorizePlugin } = useMcpAuthorization();
@@ -71,6 +72,13 @@ watch(installing, (isInstalling) => {
 async function install(): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
   const result = await installRow(props.row, { confirmStopProcesses });
+  if (firstInstall && props.row.catalogEntry !== undefined) {
+    trackMarketplaceInstallResult(
+      props.row,
+      result === 'installed' ? 'success' : 'failed',
+      state.rowErrors[props.row.catalogEntry.id],
+    );
+  }
   if (firstInstall && result === 'installed') emit('installed', props.row);
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
@@ -147,6 +155,20 @@ function onMenuKeydown(event: KeyboardEvent): void {
 
 const removeConfirmOpen = ref(false);
 
+function viewDetails(): void {
+  close();
+  emit('details');
+}
+
+async function onToggle(enabled: boolean): Promise<void> {
+  const plugin = props.row.installedPlugin;
+  if (plugin === undefined) return;
+  await setEnabled(plugin.id, enabled);
+  if (state.rowErrors[plugin.id] === undefined) {
+    trackPluginManageAction(props.row, enabled ? 'enable' : 'disable');
+  }
+}
+
 function requestRemove(): void {
   if (props.row.installedPlugin === undefined) return;
   close();
@@ -166,6 +188,7 @@ async function removePlugin(): Promise<void> {
   if (id === undefined || removeBusy.value) return;
   try {
     await remove(id);
+    if (state.rowErrors[id] === undefined) trackPluginManageAction(props.row, 'remove');
   } finally {
     removeConfirmOpen.value = false;
     void nextTick(() => {
@@ -192,7 +215,7 @@ async function removePlugin(): Promise<void> {
         :model-value="row.installedPlugin.enabled"
         :disabled="rowBusy || managed"
         :aria-label="t('settings.plugins.enabled')"
-        @update:model-value="setEnabled(row.installedPlugin!.id, $event)"
+        @update:model-value="onToggle"
       />
       <IconButton
         v-if="!managed"
@@ -215,6 +238,11 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
+          <MenuItem :disabled="rowBusy" @click="viewDetails">
+            <Icon name="eye" size="sm" />
+            {{ t('extensions.viewDetails') }}
+          </MenuItem>
+          <MenuItem separator />
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
             <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}

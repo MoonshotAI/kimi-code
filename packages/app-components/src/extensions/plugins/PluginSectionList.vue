@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginRow from './PluginRow.vue';
+import type { PluginRowAttention } from './usePluginRowStates';
 
 export interface PluginListSection {
   key: string;
@@ -8,10 +9,19 @@ export interface PluginListSection {
   rows: readonly PluginViewModel[];
 }
 
-defineProps<{
+withDefaults(defineProps<{
   sections: readonly PluginListSection[];
   installed?: boolean;
-}>();
+  layout?: 'card' | 'flat' | 'grid';
+  showCount?: boolean;
+  metaFor?: (row: PluginViewModel) => string;
+  attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
+}>(), {
+  layout: 'card',
+  showCount: false,
+  metaFor: undefined,
+  attentionFor: undefined,
+});
 
 const emit = defineEmits<{
   details: [row: PluginViewModel];
@@ -28,14 +38,41 @@ const emit = defineEmits<{
     :class="{ 'pp-installed-section': installed }"
     :data-origin="installed ? section.key : undefined"
   >
-    <h3 class="sec-title">{{ section.title }}</h3>
-    <div class="settings-group settings-group-divided">
+    <h3 class="sec-title">
+      <span>{{ section.title }}</span>
+      <span v-if="showCount" class="sec-count">{{ section.rows.length }}</span>
+    </h3>
+    <div
+      v-if="layout === 'card'"
+      class="settings-group settings-group-divided"
+    >
       <PluginRow
         v-for="row in section.rows"
         :key="row.id"
         :row="row"
         @details="emit('details', row)"
         @installed="emit('installed', row)"
+      />
+    </div>
+    <div
+      v-else
+      class="pp-plain-list"
+      :class="{ 'pp-plain-list--grid': layout === 'grid' }"
+    >
+      <PluginRow
+        v-for="row in section.rows"
+        :key="row.id"
+        :row="row"
+        flat
+        :dimmed="row.installedPlugin !== undefined && !row.installedPlugin.enabled"
+        :meta="metaFor?.(row)"
+        :status-text="attentionFor?.(row)?.text"
+        :status-tone="attentionFor?.(row)?.tone"
+        :action-label="attentionFor?.(row)?.actionLabel"
+        :action-busy="attentionFor?.(row)?.busy"
+        @details="emit('details', row)"
+        @installed="emit('installed', row)"
+        @action="attentionFor?.(row)?.run()"
       />
     </div>
   </section>
@@ -49,12 +86,21 @@ const emit = defineEmits<{
 }
 
 .sec-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   margin: 0;
   color: var(--color-text);
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   letter-spacing: 0;
+}
+
+.sec-count {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
 }
 
 .settings-group {
@@ -65,5 +111,33 @@ const emit = defineEmits<{
 
 .settings-group.settings-group-divided > * + * {
   border-top: var(--p-hairline) solid var(--color-line);
+}
+
+.pp-plain-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pp-plain-list--grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 32px;
+}
+
+.pp-plain-list > * + * {
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+
+.pp-plain-list--grid > *:nth-child(2) {
+  border-top: none;
+}
+
+@media (max-width: 960px) {
+  .pp-plain-list--grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pp-plain-list--grid > *:nth-child(2) {
+    border-top: var(--p-hairline) solid var(--color-line);
+  }
 }
 </style>

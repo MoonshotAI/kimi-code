@@ -14,9 +14,9 @@
     {"id": "12", "feature": "调整主题、语言、字体、字号及其他纯外观选项", "surfaces": ["desktop", "web"], "risk": "P2", "sources": ["settings-tab:general"], "tests": ["packages/app-components/test/fontSettingsSubpage.test.ts", "packages/app-core/test/useFontPrefs.test.ts"]},
     {"id": "13", "feature": "查看、修改和恢复快捷键，录制截图快捷键", "surfaces": ["desktop"], "risk": "P2", "sources": ["settings-tab:shortcuts"], "tests": ["apps/desktop/tests/renderer/useShortcuts.test.ts", "apps/desktop/tests/renderer/screenshot-shortcut-recording.test.ts"], "blocked": "操作系统全局快捷键注册及占用冲突需要真实桌面。"},
     {"id": "14", "feature": "控制遥测同意，打开协议和隐私政策", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["apps/desktop/tests/renderer/settingsChangedTelemetry.test.ts", "packages/app-client/test/workspace-state.test.ts"]},
-    {"id": "15", "feature": "搜索插件市场，自定义安装、更新、启停和卸载插件", "surfaces": ["desktop", "web"], "risk": "P1", "sources": ["settings-tab:plugins"], "tests": ["packages/app-components/test/pluginsPanel.test.ts", "packages/kap-server/test/plugins.test.ts"]},
+    {"id": "15", "feature": "搜索插件市场，自定义安装、更新、启停和卸载插件", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/extensionsPage.test.ts", "packages/kap-server/test/plugins.test.ts"]},
     {"id": "16", "feature": "按插件引导安装浏览器扩展／本机能力、修复连接和授予权限", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["packages/app-client/test/usePlugins.test.ts", "apps/desktop/tests/renderer/pluginGuideTelemetry.test.ts"], "blocked": "浏览器扩展安装、本机依赖及系统权限需要真实宿主。"},
-    {"id": "17", "feature": "查看插件技能和 MCP 工具，发起、取消或重置 MCP 授权", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/pluginsPanel.test.ts", "packages/app-client/test/useMcpAuthorization.test.ts"], "note": "MCP OAuth 的完整第三方授权需要相应授权服务。"},
+    {"id": "17", "feature": "查看插件技能和 MCP 工具，发起、取消或重置 MCP 授权", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/extensionsPage.test.ts", "packages/app-client/test/useMcpAuthorization.test.ts"], "note": "MCP OAuth 的完整第三方授权需要相应授权服务。"},
     {"id": "18", "feature": "从斜杠／提及菜单选择并运行技能，识别技能来源", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-client/test/startSessionAndActivateSkill.test.ts", "packages/app-composer/test/features/mention/skill-activation.test.ts"]},
     {"id": "19", "feature": "输入、展开编辑并发送多行／中文消息，看到完整回复", "surfaces": ["desktop", "web"], "risk": "P0", "tests": ["packages/app-client/test/composerSubmit.test.ts", "packages/app-composer/test/runtime/composer-editor.test.ts"]},
     {"id": "20", "feature": "粘贴长文本为可展开、可编辑的文本块", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-composer/test/runtime/pasted-text-paste.test.ts", "packages/app-components/test/pastedTextDialog.test.ts"]},
@@ -129,6 +129,7 @@
     {"id": "127", "feature": "看到 WaitFor 等待后台任务及被插话中断的状态", "surfaces": ["desktop", "web"], "risk": "P2", "tests": ["packages/app-components/test/toolCardState.test.ts"], "flag": "wait_for"},
     {"id": "128", "feature": "回合结束时执行 Stop hook，收到拦截理由后只续跑一次", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/features/externalHooks/integration.test.ts"]},
     {"id": "129", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/mcp/sessionMcpService.test.ts"]},
-    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]}
+    {"id": "130", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/agent-core-v2/test/session/subagent/runAgentTurn.test.ts"]},
+    {"id": "131", "feature": "从侧栏进入扩展页，切换市场／已安装页签并在列表行处理待授权和待配置", "surfaces": ["desktop", "web"], "risk": "P1", "tests": ["packages/app-components/test/extensionsPage.test.ts", "apps/desktop/tests/renderer/workspaceStateMainView.test.ts", "packages/app-components/test/extensionsScopeMenu.test.ts"]}
   ]
 }

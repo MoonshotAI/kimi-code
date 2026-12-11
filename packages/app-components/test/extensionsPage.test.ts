@@ -90,7 +90,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   };
 });
 
-import PluginsPanel from '../src/settings/PluginsPanel.vue';
+import ExtensionsView from '../src/extensions/ExtensionsView.vue';
 
 let authorization: ReturnType<typeof useMcpAuthorization>;
 
@@ -273,7 +273,7 @@ async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsPanel) });
+  app = createApp({ render: () => h(ExtensionsView) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -286,7 +286,7 @@ function buttons(): HTMLButtonElement[] {
 
 function customDialog(): HTMLElement | null {
   return document.body.querySelector<HTMLElement>(
-    '[role="dialog"][aria-label="Install custom plugin"]',
+    '[role="dialog"][aria-label="Add plugin"]',
   );
 }
 
@@ -302,7 +302,7 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
   await nextTick();
 }
 
-describe('PluginsPanel', () => {
+describe('ExtensionsView', () => {
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {
@@ -354,7 +354,7 @@ describe('PluginsPanel', () => {
     await mountPanel();
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
 
-    const search = host.querySelector<HTMLInputElement>('.pp-search input')!;
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
     await setInput(search, 'deploy');
     expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
 
@@ -379,7 +379,7 @@ describe('PluginsPanel', () => {
 
     expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
 
-    const search = host.querySelector<HTMLInputElement>('.pp-search input')!;
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
     await setInput(search, '部署');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
     await setInput(search, '');
@@ -390,36 +390,50 @@ describe('PluginsPanel', () => {
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="返回"]')!.click();
     await settle();
 
-    clickButton('我的插件');
+    clickButton('已安装');
     await settle();
     expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
   });
 
-  it('keeps the search slot stable across views and shortens the English marketplace tab', async () => {
+  it('keeps separate search queries for marketplace and installed views and filters both', async () => {
+    rowData.push(
+      row('vercel', {
+        catalogEntry: entry('vercel', 'Vercel'),
+        installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
+        displayName: 'Vercel',
+        shortDescription: 'Deploy applications',
+      }),
+      row('cloudbase', {
+        catalogEntry: entry('cloudbase', 'CloudBase'),
+        installedPlugin: installed('cloudbase', 'marketplace', { displayName: 'CloudBase' }),
+        displayName: 'CloudBase',
+        shortDescription: 'Cloud services',
+      }),
+    );
     await mountPanel();
-    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs[0]?.textContent?.trim()).toBe('Marketplace');
-    const search = host.querySelector<HTMLElement>('.pp-search')!;
-    const input = search.querySelector<HTMLInputElement>('input')!;
-    expect(search.classList.contains('pp-search--hidden')).toBe(false);
-    expect(input.disabled).toBe(false);
+    const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
+    expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Marketplace', 'Installed']);
+    const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
-    tabs[1]!.click();
-    await nextTick();
+    await setInput(input, 'vercel');
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
 
-    expect(host.querySelector('.pp-search')).toBe(search);
-    expect(search.classList.contains('pp-search--hidden')).toBe(true);
-    expect(search.getAttribute('aria-hidden')).toBe('true');
-    expect(search.hasAttribute('inert')).toBe(true);
-    expect(input.disabled).toBe(true);
+    clickButton('Installed');
+    await settle();
+    expect(input.value).toBe('');
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(2);
 
-    tabs[0]!.click();
-    await nextTick();
+    await setInput(input, 'cloud');
+    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['CloudBase']);
 
-    expect(host.querySelector('.pp-search')).toBe(search);
-    expect(search.classList.contains('pp-search--hidden')).toBe(false);
-    expect(search.hasAttribute('inert')).toBe(false);
-    expect(input.disabled).toBe(false);
+    clickButton('Marketplace');
+    await settle();
+    expect(input.value).toBe('vercel');
+    expect([...host.querySelectorAll('.plugin-row__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+
+    clickButton('Installed');
+    await settle();
+    expect(input.value).toBe('cloud');
   });
 
   it('separates short and long descriptions and falls back when an icon fails to load', async () => {
@@ -538,7 +552,7 @@ describe('PluginsPanel', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details');
-    expect(details?.textContent).toContain('Plugin marketplace / Kimi Computer Use');
+    expect(details?.textContent).toContain('Extensions / Marketplace / Kimi Computer Use');
     expect(details?.textContent).toContain('Official');
     expect(details?.textContent).toContain('Introduction');
     expect(details?.textContent).toContain('Full GUI automation introduction');
@@ -621,7 +635,7 @@ describe('PluginsPanel', () => {
     expect(item?.textContent).not.toContain('stdio');
   });
 
-  it('uses My plugins as the breadcrumb parent for catalog plugins opened from installed view', async () => {
+  it('uses Installed as the breadcrumb parent for catalog plugins opened from installed view', async () => {
     rowData.push(row('cloudbase', {
       catalogEntry: entry('cloudbase', 'CloudBase'),
       installedPlugin: installed('cloudbase', 'marketplace'),
@@ -629,16 +643,16 @@ describe('PluginsPanel', () => {
     }));
     await mountPanel();
 
-    buttons().find((button) => button.textContent?.includes('My plugins'))!.click();
+    buttons().find((button) => button.textContent?.includes('Installed'))!.click();
     await nextTick();
     clickButton('CloudBase');
     await settle();
 
-    expect(host.querySelector('.plugin-details__title')?.textContent).toBe('My plugins / CloudBase');
+    expect(host.querySelector('.plugin-details__title')?.textContent).toBe('Extensions / Installed / CloudBase');
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('My plugins');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
   });
 
   it('keeps installed details selected when catalog rows change ids', async () => {
@@ -649,7 +663,7 @@ describe('PluginsPanel', () => {
     });
     rowData.push(merged);
     await mountPanel();
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -676,7 +690,7 @@ describe('PluginsPanel', () => {
       official: false,
     }));
     await mountPanel();
-    buttons().find((button) => button.textContent?.includes('My plugins'))!.click();
+    buttons().find((button) => button.textContent?.includes('Installed'))!.click();
     await nextTick();
     clickButton('Custom plugin');
     await settle();
@@ -690,7 +704,7 @@ describe('PluginsPanel', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details [aria-label="More actions"]')!.click();
     await settle();
-    host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions__menu .ui-menu-item')!.click();
+    [...host.querySelectorAll<HTMLButtonElement>('.plugin-details .plugin-actions__menu .ui-menu-item')].at(-1)!.click();
     await settle();
     expect(plugins.remove).not.toHaveBeenCalled();
     const confirmation = document.body.querySelector<HTMLElement>(
@@ -708,7 +722,7 @@ describe('PluginsPanel', () => {
     expect(plugins.remove).toHaveBeenCalledWith('custom-plugin');
     expect(host.querySelector('.plugin-details')).toBeNull();
     const selectedTab = host.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;
-    expect(selectedTab.textContent?.trim()).toBe('My plugins');
+    expect(selectedTab.textContent?.trim()).toBe('Installed');
     expect(document.activeElement).toBe(selectedTab);
   });
 
@@ -725,7 +739,7 @@ describe('PluginsPanel', () => {
     trigger.focus();
     trigger.click();
     await settle();
-    host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions__menu .ui-menu-item')!.click();
+    [...host.querySelectorAll<HTMLButtonElement>('.plugin-details .plugin-actions__menu .ui-menu-item')].at(-1)!.click();
     await settle();
     plugins.state.rowErrors['vercel'] = 'network down';
     document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
@@ -751,18 +765,29 @@ describe('PluginsPanel', () => {
     await settle();
 
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
-  it('offers a retry when capability loading fails', async () => {
+  it('shows a refresh-failed toast when refresh cannot load capabilities and keeps the list', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel'),
+      displayName: 'Vercel',
+    }));
     await mountPanel();
-    plugins.state.capabilitiesLoadFailed = true;
-    await nextTick();
+    fakes.toast.mockClear();
+    vi.mocked(plugins.refresh).mockImplementationOnce(async () => {
+      plugins.state.catalogError = 'network down';
+    });
 
-    const notice = host.querySelector('.pp-notice')!;
-    expect(notice.textContent).toContain('Retry');
-    notice.querySelector<HTMLButtonElement>('button')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+    await settle();
+
     expect(plugins.refresh).toHaveBeenCalledWith(true);
+    expect(fakes.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: 'danger', title: 'Failed to refresh', message: 'network down' }),
+      undefined,
+    );
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
   });
 
   it('hides version numbers in details while keeping row versions and the update and uninstall actions', async () => {
@@ -774,7 +799,9 @@ describe('PluginsPanel', () => {
     }));
     await mountPanel();
 
-    expect(host.querySelector('.plugin-row__version')?.textContent).toBe('1.2.3');
+    clickButton('Installed');
+    await settle();
+    expect(host.querySelector('.plugin-row__meta')?.textContent).toContain('Update 2.0.0 available');
     clickButton('CloudBase');
     await settle();
 
@@ -791,7 +818,7 @@ describe('PluginsPanel', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-actions [aria-label="More actions"]')!.click();
     await settle();
-    expect(host.querySelector('.plugin-actions__menu .ui-menu-item')?.textContent).toContain('Uninstall');
+    expect([...host.querySelectorAll('.plugin-actions__menu .ui-menu-item')].at(-1)?.textContent).toContain('Uninstall');
   });
 
   it('shows marketplace and custom groups without an other section', async () => {
@@ -802,7 +829,7 @@ describe('PluginsPanel', () => {
     );
     await mountPanel();
 
-    const tab = buttons().find((button) => button.textContent?.includes('My plugins'))!;
+    const tab = buttons().find((button) => button.textContent?.includes('Installed'))!;
     tab.click();
     await nextTick();
 
@@ -821,7 +848,7 @@ describe('PluginsPanel', () => {
     document.addEventListener('keydown', parentKeydown);
     try {
       await mountPanel();
-      const trigger = buttons().find((button) => button.textContent?.includes('Install custom plugin'))!;
+      const trigger = buttons().find((button) => button.textContent?.includes('Add plugin'))!;
       trigger.focus();
       trigger.click();
       await settle();
@@ -849,7 +876,7 @@ describe('PluginsPanel', () => {
     document.addEventListener('keydown', parentKeydown);
     try {
       await mountPanel();
-      clickButton('Install custom plugin');
+      clickButton('Add plugin');
       await settle();
       const dialog = customDialog()!;
       const cancel = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
@@ -880,7 +907,7 @@ describe('PluginsPanel', () => {
 
   it('switches to the custom group after a successful custom install', async () => {
     await mountPanel();
-    clickButton('Install custom plugin');
+    clickButton('Add plugin');
     await settle();
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
@@ -893,13 +920,13 @@ describe('PluginsPanel', () => {
 
     expect(plugins.installSource).toHaveBeenCalledWith('https://example.test/custom.zip');
     expect(customDialog()).toBeNull();
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('My plugins');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent).toContain('Installed');
     expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
   });
 
   it('keeps custom install errors in the modal', async () => {
     await mountPanel();
-    clickButton('Install custom plugin');
+    clickButton('Add plugin');
     await settle();
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
@@ -917,7 +944,7 @@ describe('PluginsPanel', () => {
   it('shows the missing manifest error in Chinese without changing other errors', async () => {
     const source = 'https://github.com/example/custom-plugin';
     await mountPanel('zh');
-    clickButton('安装自定义插件');
+    clickButton('添加插件');
     await settle();
 
     plugins.state.rowErrors.__custom__ = `Cannot install plugin from ${source}: No manifest at kimi.plugin.json or .kimi-plugin/plugin.json`;
@@ -1122,7 +1149,7 @@ describe('PluginsPanel', () => {
       await settle();
 
       expect(trigger.getAttribute('aria-expanded')).toBe('true');
-      expect(host.querySelector('.plugin-row .plugin-actions__menu .ui-menu-item')).not.toBeNull();
+      expect(host.querySelectorAll('.plugin-row .plugin-actions__menu .ui-menu-item').length).toBe(2);
       const docMouseDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'mousedown')?.[1];
       const docKeyDown = addDocumentListener.mock.calls.findLast(([type]) => type === 'keydown')?.[1];
       const winResize = addWindowListener.mock.calls.findLast(([type]) => type === 'resize')?.[1];
@@ -1259,12 +1286,14 @@ describe('PluginsPanel', () => {
     trigger.click();
     await settle();
     const item = host.querySelector<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')!;
-    expect(item.textContent).toContain('卸载');
+    expect(item.textContent).toContain('查看详情');
     expect(document.activeElement).toBe(item);
 
     item.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
-    expect(document.activeElement).toBe(item);
-    item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    const removeItem = [...host.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')].at(-1)!;
+    expect(document.activeElement).toBe(removeItem);
+    expect(removeItem.textContent).toContain('卸载');
+    removeItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await settle();
 
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
@@ -1534,7 +1563,7 @@ describe('PluginsPanel', () => {
       }],
     });
 
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -1575,7 +1604,7 @@ describe('PluginsPanel', () => {
       }],
     });
 
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -1665,9 +1694,10 @@ describe('PluginsPanel', () => {
       displayName: 'Vercel',
     }));
     await mountPanel();
-    authorization.refresh.mockRejectedValueOnce(new Error('status unavailable'));
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
+    authorization.refresh.mockClear();
+    authorization.refresh.mockRejectedValueOnce(new Error('status unavailable'));
     clickButton('Vercel');
     await settle();
     expect(host.querySelector('.plugin-capabilities__error')?.textContent).toContain('status unavailable');
@@ -1687,7 +1717,7 @@ describe('PluginsPanel', () => {
       displayName: 'Vercel',
     }));
     await mountPanel();
-    buttons().find((button) => button.textContent?.includes('My plugins'))!.click();
+    buttons().find((button) => button.textContent?.includes('Installed'))!.click();
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -1705,7 +1735,7 @@ describe('PluginsPanel', () => {
       official: false,
     }));
     await mountPanel();
-    buttons().find((button) => button.textContent?.includes('My plugins'))!.click();
+    buttons().find((button) => button.textContent?.includes('Installed'))!.click();
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -1722,8 +1752,9 @@ describe('PluginsPanel', () => {
       displayName: 'Vercel',
     }));
     await mountPanel();
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
+    authorization.refresh.mockClear();
     clickButton('Vercel');
     await settle();
     expect(plugins.loadPluginCapabilities).toHaveBeenCalledTimes(1);
@@ -1744,7 +1775,7 @@ describe('PluginsPanel', () => {
     }));
     await mountPanel();
 
-    clickButton('My plugins');
+    clickButton('Installed');
     await settle();
     clickButton('Custom');
     await settle();
@@ -1774,7 +1805,7 @@ describe('PluginsPanel', () => {
       }],
     });
 
-    clickButton('我的插件');
+    clickButton('已安装');
     await nextTick();
     clickButton('Jira');
     await settle();
@@ -1806,7 +1837,7 @@ describe('PluginsPanel', () => {
       }],
     });
 
-    clickButton('My plugins');
+    clickButton('Installed');
     await nextTick();
     clickButton('Vercel');
     await settle();
@@ -2017,7 +2048,9 @@ describe('PluginsPanel', () => {
       updateAvailable: true,
     }));
     await mountPanel();
-    expect(host.querySelector('.plugin-row__version')?.textContent).toBe('1.11.3');
+    clickButton('Installed');
+    await settle();
+    expect(host.querySelector('.plugin-row__status-line')?.textContent).toContain('Setup needed');
     clickButton('Kimi Browser Extension');
     await settle();
 
@@ -2477,6 +2510,130 @@ describe('PluginsPanel', () => {
     await settle();
     expect(host.querySelector('.plugin-details__status-badge')).toBeNull();
     expect(host.querySelector('.plugin-details__status-waiting')).toBeNull();
+  });
+
+  it('shows the installed empty state and jumps to the marketplace from it', async () => {
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    expect(host.querySelector('.pp-empty-installed__title')?.textContent).toBe('还没有安装插件');
+    clickButton('去市场看看');
+    await settle();
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(fakes.track).toHaveBeenCalledWith('extensions_tab_switch', { tab: 'marketplace' });
+  });
+
+  it('shows needs-auth before needs-config on installed rows and starts OAuth from the row action', async () => {
+    fakes.isMacosDesktop = true;
+    rowData.push(row('github', {
+      catalogEntry: entry('github', 'GitHub', { capabilityId: 'kimi-cu' }),
+      installedPlugin: installed('github', 'marketplace', { displayName: 'GitHub', mcpServerCount: 1 }),
+      capability: {
+        id: 'kimi-cu',
+        pluginId: 'github',
+        displayName: 'GitHub',
+        description: 'GitHub tools',
+        supported: true,
+        state: 'partial',
+        steps: [
+          { id: 'app', state: 'ok' },
+          { id: 'service', state: 'ok' },
+          { id: 'permissions', state: 'missing' },
+          { id: 'permissions.screenRecording', state: 'missing' },
+        ],
+        install: { running: false },
+      },
+      capabilityRequired: true,
+      displayName: 'GitHub',
+    }));
+    await mountPanel('zh');
+    authorization.states['plugin-github:github'] = { status: 'oauth-required', phase: 'idle' };
+    vi.mocked(authorization.authorizePlugin).mockImplementation(async () => {
+      authorization.states['plugin-github:github'] = { status: 'oauth-required', phase: 'waiting' };
+    });
+    clickButton('已安装');
+    await settle();
+
+    const statusLine = host.querySelector<HTMLElement>('.plugin-row__status-line')!;
+    expect(statusLine.textContent).toBe('需要授权 GitHub 账号');
+    expect(statusLine.textContent).not.toContain('待配置');
+
+    host.querySelector<HTMLButtonElement>('.plugin-row__trailing button')!.click();
+    await settle();
+    expect(authorization.authorizePlugin).toHaveBeenCalledWith('github');
+    expect(host.querySelector('.plugin-row__status-line')?.textContent).toBe('等待授权…');
+
+    authorization.states['plugin-github:github'] = { status: 'oauth-authorized', phase: 'idle' };
+    await settle();
+    expect(host.querySelector('.plugin-row__status-line')?.textContent).toBe('待配置：需要在系统设置里开启权限');
+    expect(fakes.track).toHaveBeenCalledWith('extensions_auth_result', {
+      origin: 'marketplace',
+      plugin_name: 'GitHub',
+      result: 'success',
+    });
+  });
+
+  it('tracks marketplace install, custom add, toggle, and remove without custom names or paths', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel'),
+      displayName: 'Vercel',
+    }));
+    await mountPanel();
+    fakes.track.mockClear();
+
+    host.querySelector<HTMLButtonElement>('.plugin-row .plugin-actions .ui-button')!.click();
+    await settle();
+    expect(fakes.track).toHaveBeenCalledWith('extensions_market_install_result', {
+      plugin_name: 'Vercel',
+      source: 'official',
+      result: 'success',
+    });
+
+    clickButton('Add plugin');
+    await settle();
+    const dialog = customDialog()!;
+    const input = dialog.querySelector<HTMLInputElement>('input')!;
+    await setInput(input, '/Users/secret/my-private-plugin');
+    dialog.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+
+    expect(fakes.track).toHaveBeenCalledWith('extensions_custom_add_result', {
+      kind: 'plugin',
+      result: 'success',
+    });
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Installed');
+
+    const customRow = host.querySelector<HTMLElement>('[data-origin="custom"]')!;
+    customRow.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+    await settle();
+    expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
+      object_type: 'plugin',
+      origin: 'custom',
+      action: 'disable',
+    });
+
+    customRow.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+    await settle();
+    [...customRow.querySelectorAll<HTMLButtonElement>('.plugin-actions__menu .ui-menu-item')].at(-1)!.click();
+    await settle();
+    document.body.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+    await settle();
+    expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
+      object_type: 'plugin',
+      origin: 'custom',
+      action: 'remove',
+    });
+
+    for (const [event, payload] of fakes.track.mock.calls) {
+      if (!event.startsWith('extensions_')) continue;
+      const serialized = JSON.stringify(payload);
+      expect(serialized).not.toContain('/Users/secret');
+      expect(serialized).not.toContain('my-private-plugin');
+      expect(serialized).not.toContain('Custom plugin');
+    }
   });
 
 });

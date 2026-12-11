@@ -23,7 +23,7 @@ import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
+import { ExtensionsView, SessionAdminView, useSessionAdminBatch } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
@@ -2683,6 +2683,8 @@ function openPr(url: string): void {
       @archive-sessions="(ids) => void runSessionAdminBatch('archive', ids)"
       @restore-sessions="(ids) => void runSessionAdminBatch('restore', ids)"
     />
+
+    <ExtensionsView v-show="mainView === 'extensions'" />
 
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"

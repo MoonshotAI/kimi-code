@@ -4,8 +4,15 @@ import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import PluginSectionList from './PluginSectionList.vue';
+import { usePluginPresentation } from './pluginPresentation';
 
-const props = withDefaults(defineProps<{ search?: string }>(), { search: '' });
+const props = withDefaults(defineProps<{
+  search?: string;
+  layout?: 'card' | 'grid';
+}>(), {
+  search: '',
+  layout: 'card',
+});
 
 const emit = defineEmits<{
   details: [row: PluginViewModel];
@@ -14,6 +21,7 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const { officialRows, curatedRows } = usePlugins({ locale });
+const { marketplaceMeta } = usePluginPresentation();
 
 function matchesSearch(row: PluginViewModel): boolean {
   const query = props.search.trim().toLocaleLowerCase();
@@ -34,6 +42,8 @@ const sections = computed(() => [
   <div class="pp-view">
     <PluginSectionList
       :sections="sections"
+      :layout="layout"
+      :meta-for="layout === 'grid' ? marketplaceMeta : undefined"
       @details="emit('details', $event)"
       @installed="emit('installed', $event)"
     />
@@ -48,6 +58,6 @@ const sections = computed(() => [
 .pp-view {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 28px;
 }
 </style>

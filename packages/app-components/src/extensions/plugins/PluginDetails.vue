@@ -22,8 +22,10 @@ const props = withDefaults(defineProps<{
   row: PluginViewModel;
   sourceView: 'marketplace' | 'installed';
   cuPermissionWaiting?: boolean;
+  breadcrumbRoot?: string;
 }>(), {
   cuPermissionWaiting: false,
+  breadcrumbRoot: undefined,
 });
 const emit = defineEmits<{
   back: [];
@@ -45,11 +47,15 @@ const originLabel = computed(() => {
   }
   return t('settings.plugins.custom');
 });
-const breadcrumbParent = computed(() =>
-  props.sourceView === 'installed'
+const breadcrumbParent = computed(() => {
+  if (props.breadcrumbRoot) {
+    const section = props.sourceView === 'installed' ? t('extensions.installed') : t('extensions.marketplace');
+    return `${props.breadcrumbRoot} / ${section}`;
+  }
+  return props.sourceView === 'installed'
     ? t('settings.plugins.myPlugins')
-    : t('settings.plugins.marketplaceGroup'),
-);
+    : t('settings.plugins.marketplaceGroup');
+});
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
 const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
 const showCuWaitingBadge = computed(() =>

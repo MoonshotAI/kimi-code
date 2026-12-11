@@ -9,7 +9,6 @@ export type SettingsTab =
   | 'hosts'
   | 'remoteControl'
   | 'worktrees'
-  | 'plugins'
   | 'advanced'
   | 'lab'
   | 'archived'
@@ -30,21 +29,16 @@ export const SETTINGS_TABS: readonly SettingsTabDef[] = [
   { id: 'remoteControl', labelKey: 'settings.tabs.remoteControl', icon: 'device-mobile' },
   { id: 'browser', labelKey: 'settings.tabs.browser', icon: 'browser' },
   { id: 'worktrees', labelKey: 'worktreeManage.tabLabel', icon: 'git-fork' },
-  { id: 'plugins', labelKey: 'settings.tabs.plugins', icon: 'plugin' },
   { id: 'shortcuts', labelKey: 'settings.tabs.shortcuts', icon: 'keyboard' },
   { id: 'advanced', labelKey: 'settings.tabs.advanced', icon: 'info' },
   { id: 'lab', labelKey: 'settings.tabs.lab', icon: 'flask' },
   { id: 'archived', labelKey: 'settings.tabs.archived', icon: 'archive' },
 ];
 
-export function visibleSettingsTabs(
-  desktopBridge: boolean,
-  pluginsUnsupported: boolean,
-): SettingsTabDef[] {
+export function visibleSettingsTabs(desktopBridge: boolean): SettingsTabDef[] {
   return SETTINGS_TABS.filter(
     (tab) =>
-      (tab.id !== 'plugins' || !pluginsUnsupported) &&
-      (desktopBridge ||
-        (tab.id !== 'browser' && tab.id !== 'shortcuts' && tab.id !== 'remoteControl')),
+      desktopBridge ||
+      (tab.id !== 'browser' && tab.id !== 'shortcuts' && tab.id !== 'remoteControl'),
   );
 }
