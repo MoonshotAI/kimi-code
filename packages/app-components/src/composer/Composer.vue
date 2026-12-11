@@ -2697,9 +2697,10 @@ const ctxCardUsage = computed(() =>
     ctxSnapshot.value,
     status.value?.ctxUsed,
     status.value?.ctxMax,
+    client.config?.value?.loopControl,
     {
       used: (n) => t('inspector.usedAmount', { n }),
-      remaining: (n) => t('inspector.remainingAmount', { n }),
+      free: (n) => t('inspector.freeAmount', { n }),
     },
   ),
 );
@@ -3904,7 +3905,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               <span class="ctx-card-title">{{ t('inspector.title') }}</span>
               <span v-if="ctxCardUsage" class="ctx-card-usage">
                 <span>{{ ctxCardUsage.used }}</span>
-                <span v-if="ctxCardUsage.remaining" class="ctx-card-usage-faint"> / {{ ctxCardUsage.remaining }}</span>
+                <span v-if="ctxCardUsage.free" class="ctx-card-usage-faint"> / {{ ctxCardUsage.free }}</span>
               </span>
             </div>
 

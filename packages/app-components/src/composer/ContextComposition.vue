@@ -7,7 +7,7 @@ const DEFAULT_RESERVED_CONTEXT_SIZE = 50_000;
 
 export interface ContextUsageParts {
   used: string;
-  remaining?: string;
+  free?: string;
 }
 
 export interface ContextWindowCapacity {
@@ -21,17 +21,15 @@ export function resolveContextUsageParts(
   snapshot: SessionContextSummary | null | undefined,
   ctxUsed: number | undefined,
   ctxMax: number | undefined,
-  labels: { used: (amount: string) => string; remaining: (amount: string) => string },
+  loopControl: unknown,
+  labels: { used: (amount: string) => string; free: (amount: string) => string },
 ): ContextUsageParts | null {
   const usedTokens = snapshot?.tokens.used ?? ctxUsed ?? 0;
-  const maxTokens = snapshot?.tokens.max ?? ctxMax ?? 0;
-  if (maxTokens <= 0 && usedTokens <= 0 && !snapshot) return null;
+  const capacity = resolveContextWindowCapacity(snapshot, ctxUsed, ctxMax, loopControl);
+  if (capacity === null && usedTokens <= 0 && !snapshot) return null;
   const used = labels.used(formatTokens(usedTokens));
-  if (maxTokens <= 0) return { used };
-  return {
-    used,
-    remaining: labels.remaining(formatTokens(Math.max(0, maxTokens - usedTokens))),
-  };
+  if (capacity === null) return { used };
+  return { used, free: labels.free(formatTokens(capacity.freeSpace)) };
 }
 
 export function resolveContextWindowCapacity(

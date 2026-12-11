@@ -5,7 +5,7 @@ export default {
   compactingContext: 'Compacting…',
   compactQueued: 'Queued',
   usedAmount: 'Used {n}',
-  remainingAmount: '{n} left',
+  freeAmount: '{n} free',
   freeSpace: 'Free space',
   freeSpaceHint: 'Available space before auto-compaction triggers',
   autoCompactBuffer: 'Autocompact buffer',

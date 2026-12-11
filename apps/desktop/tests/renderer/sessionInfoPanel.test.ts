@@ -20,6 +20,7 @@ import { ActivityNotice } from '@moonshot-ai/app-components';
 import {
   ContextComposition,
   resolveCompactPhase,
+  resolveContextUsageParts,
   resolveContextWindowCapacity,
 } from '@moonshot-ai/app-components/support';
 import sessionInfoFolderSource from '../../src/renderer/components/chat/SessionInfoFolder.vue?raw';
@@ -821,7 +822,7 @@ describe('SessionInfoPanel', () => {
     const section = host.querySelector<HTMLElement>('.si-context')!;
     expect(section).not.toBeNull();
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 可用 245k');
     expect(section.querySelector('.ctx-usage')).toBeNull();
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
@@ -860,7 +861,7 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(section.querySelector('.ctx-summary')).toBeNull();
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 剩 399k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k / 可用 245k');
 
     app.unmount();
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
@@ -1101,6 +1102,21 @@ describe('SessionInfoPanel', () => {
       freeSpace: 600000,
       autoCompactBuffer: 200000,
     });
+    expect(
+      resolveContextUsageParts(
+        {
+          session_id: 's1',
+          agent_id: 'main',
+          captured_at: 1000,
+          tokens: { used: 200000, max: 1000000 },
+          groups: [{ role: 'user', count: 1, tokens: 200000 }],
+        },
+        undefined,
+        undefined,
+        { compaction_trigger_ratio: 0.8, reserved_context_size: 40000 },
+        { used: (n) => `used ${n}`, free: (n) => `free ${n}` },
+      ),
+    ).toEqual({ used: 'used 195k', free: 'free 586k' });
 
     const overThresholdEl = mount(ContextComposition, {
       snapshot: {

@@ -33,9 +33,9 @@ const loading = computed(() => props.state?.status === 'loading');
 const error = computed(() => props.state?.status === 'error' ? props.state.message : '');
 
 const usageParts = computed(() =>
-  resolveContextUsageParts(snapshot.value, props.ctxUsed, props.ctxMax, {
+  resolveContextUsageParts(snapshot.value, props.ctxUsed, props.ctxMax, props.loopControl, {
     used: (n) => t('inspector.usedAmount', { n }),
-    remaining: (n) => t('inspector.remainingAmount', { n }),
+    free: (n) => t('inspector.freeAmount', { n }),
   }),
 );
 </script>
@@ -46,7 +46,7 @@ const usageParts = computed(() =>
       <span class="sic-title">{{ t('inspector.title') }}</span>
       <span v-if="usageParts" class="sic-usage">
         <span>{{ usageParts.used }}</span>
-        <span v-if="usageParts.remaining" class="sic-usage-faint"> / {{ usageParts.remaining }}</span>
+        <span v-if="usageParts.free" class="sic-usage-faint"> / {{ usageParts.free }}</span>
       </span>
       <Icon class="sic-chevron" :class="{ collapsed: !expanded }" name="chevron-down" size="sm" />
     </button>

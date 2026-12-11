@@ -343,7 +343,7 @@ describe('Composer context ring', () => {
       await nextTick();
       const card = host.querySelector<HTMLElement>('.ctx-card')!;
       expect(card).not.toBeNull();
-      expect(card.querySelector('.ctx-card-usage')?.textContent).toBe('已用 74.4k / 剩 182k');
+      expect(card.querySelector('.ctx-card-usage')?.textContent).toBe('已用 74.4k / 可用 133k');
       expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
       ring.dispatchEvent(mouseEvent('pointerleave'));

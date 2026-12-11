@@ -5,7 +5,7 @@ export default {
   compactingContext: '正在压缩…',
   compactQueued: '等待压缩',
   usedAmount: '已用 {n}',
-  remainingAmount: '剩 {n}',
+  freeAmount: '可用 {n}',
   freeSpace: '可用空间',
   freeSpaceHint: '触发自动压缩前仍可使用的空间',
   autoCompactBuffer: '自动压缩缓冲',
