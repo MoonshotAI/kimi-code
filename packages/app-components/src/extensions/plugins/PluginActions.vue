@@ -17,8 +17,8 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
-import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 
 const props = defineProps<{
   row: PluginViewModel;

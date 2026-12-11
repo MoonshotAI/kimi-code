@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseSessionIdOrLink } from '../src/lib/sessionRoute';
+import { mainViewFromLocation, mainViewPath, parseSessionIdOrLink } from '../src/lib/sessionRoute';
+
+describe('mainView location table', () => {
+  it.each([
+    ['/admin/sessions', 'sessionAdmin'],
+    ['/', 'chat'],
+    ['/sessions/session_123', 'chat'],
+    ['/extensions', 'chat'],
+  ] as const)('maps %s to %s', (pathname, view) => {
+    expect(mainViewFromLocation({ pathname })).toBe(view);
+  });
+
+  it('maps standalone views to their paths and chat to no standalone path', () => {
+    expect(mainViewPath('sessionAdmin')).toBe('/admin/sessions');
+    expect(mainViewPath('chat')).toBeUndefined();
+  });
+});
 
 describe('parseSessionIdOrLink', () => {
   it('parses raw session ids, kimi-code links, paths, and HTTP session URLs', () => {
