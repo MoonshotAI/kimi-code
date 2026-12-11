@@ -54,6 +54,8 @@ import type {
   AppSkill,
   AppSkillAttachment,
   AppSkillActivationOptions,
+  AppSkillEntriesQuery,
+  AppSkillEntry,
   AppSshConfigHosts,
   AppProviderCopyResult,
   AppWorkspace,
@@ -167,6 +169,7 @@ import {
   toSessionTask,
   toWireApprovalResponse,
   toAppSessionRatingOffer,
+  toAppSkillEntry,
   toWireMcpServerLocator,
   toWireMessageContent,
   toWirePromptSubmission,
@@ -252,6 +255,7 @@ import type {
   WireSessionGroupsPage,
   WireSessionsPage,
   WireBatchSessionResponse,
+  WireSkillEntry,
   WireWorkspace,
   WireLogoutResult,
   WireSessionRatingResult,
@@ -1122,6 +1126,24 @@ export class DaemonKimiWebApi implements KimiWebApi {
       { ...options, background: options?.background ?? true },
     );
     return this.toAppSkills(data.skills);
+  }
+
+  async listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]> {
+    const data = await this.http.get<{ skills: WireSkillEntry[] }>(
+      '/skills',
+      {
+        source: query?.sources,
+        scope: query?.scopes,
+        project_id: query?.projectId,
+      },
+      { ...options, background: options?.background ?? true },
+    );
+    return (data.skills ?? []).map(toAppSkillEntry);
+  }
+
+  async setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry> {
+    const data = await this.http.post<WireSkillEntry>('/skills:set-enabled', { path, enabled });
+    return toAppSkillEntry(data);
   }
 
   private toAppSkills(skills: WireSkillDescriptor[] | undefined): AppSkill[] {

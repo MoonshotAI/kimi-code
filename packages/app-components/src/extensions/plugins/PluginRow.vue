@@ -3,9 +3,10 @@ import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Icon } from '@moonshot-ai/app-ui';
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
-import PluginIcon from './PluginIcon.vue';
 import PluginStatus from './PluginStatus.vue';
+import '../extensionsRow.css';
 
 const props = defineProps<{
   row: PluginViewModel;
@@ -37,14 +38,14 @@ const description = computed(() =>
 <template>
   <article class="plugin-row" :class="{ 'plugin-row--flat': flat, 'plugin-row--grid': grid, 'plugin-row--dimmed': dimmed }">
     <div class="plugin-row__body">
-      <div class="plugin-row__summary">
+      <div class="plugin-row__summary" :class="{ 'ext-row-hover': flat || grid }">
         <button
           type="button"
           class="plugin-row__main"
           :data-plugin-row="row.id"
           @click="emit('details')"
         >
-          <PluginIcon :src="row.iconUrl" />
+          <ExtensionIcon :src="row.iconUrl" :size="flat ? 'sm' : 'md'" />
           <span class="plugin-row__text">
             <span class="plugin-row__title">
               <span class="plugin-row__name">{{ row.displayName }}</span>
@@ -220,32 +221,9 @@ const description = computed(() =>
 
 .plugin-row--flat .plugin-row__summary,
 .plugin-row--grid .plugin-row__summary {
-  position: relative;
   align-items: center;
   min-height: 0;
   gap: 12px;
-}
-
-.plugin-row--flat .plugin-row__summary::before,
-.plugin-row--grid .plugin-row__summary::before {
-  content: '';
-  position: absolute;
-  inset: 0 -8px;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-
-.plugin-row--flat:hover .plugin-row__summary::before,
-.plugin-row--grid:hover .plugin-row__summary::before {
-  opacity: 1;
-}
-
-.plugin-row--flat .plugin-row__summary > *,
-.plugin-row--grid .plugin-row__summary > * {
-  position: relative;
 }
 
 .plugin-row__trailing .plugin-row__action--warning {

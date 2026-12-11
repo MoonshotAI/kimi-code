@@ -45,6 +45,19 @@ export function trackPluginManageAction(row: PluginViewModel, action: 'enable' |
   });
 }
 
+export function trackSkillManageAction(scope: 'global' | 'project', action: 'enable' | 'disable'): void {
+  track('extensions_manage_action', {
+    object_type: 'skill',
+    origin: 'custom',
+    scope,
+    action,
+  });
+}
+
+export function trackExtensionsScopeSwitch(scope: 'global' | 'project'): void {
+  track('extensions_scope_switch', { scope });
+}
+
 export function trackExtensionsAuthResult(
   row: PluginViewModel | undefined,
   result: 'success' | 'cancelled' | 'failed',

@@ -2,13 +2,17 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { usePlugins, useSkills, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded, toast } from '@moonshot-ai/app-client/client';
 import { track } from '@moonshot-ai/app-client/contracts';
+import { workspacesStore } from '@moonshot-ai/app-client/stores';
 import ExtensionAddMenu from './ExtensionAddMenu.vue';
 import ExtensionListState from './ExtensionListState.vue';
 import ExtensionSearchField, { type ExtensionSearchSuggestion } from './ExtensionSearchField.vue';
+import ExtensionsScopeMenu from './ExtensionsScopeMenu.vue';
+import { trackExtensionsScopeSwitch, trackSkillManageAction } from './extensionsTelemetry';
 import AddPluginDialog from './plugins/AddPluginDialog.vue';
 import InstalledPlugins from './plugins/InstalledPlugins.vue';
 import PluginDetails from './plugins/PluginDetails.vue';
@@ -18,6 +22,9 @@ import WebBridgeGuideDialog from './plugins/WebBridgeGuideDialog.vue';
 import { usePluginCapabilityGuides } from './plugins/usePluginCapabilityGuides';
 import { usePluginDetails, type PluginSourceView } from './plugins/usePluginDetails';
 import { usePluginRowStates } from './plugins/usePluginRowStates';
+import SkillsPanel from './skills/SkillsPanel.vue';
+
+type InstalledKindTab = 'plugins' | 'skills';
 
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 
@@ -46,13 +53,26 @@ const {
 const { refreshAuthorizations, attentionFor } = usePluginRowStates(installedRows, guides);
 
 const topTab = ref<PluginSourceView>('marketplace');
+const installedTab = ref<InstalledKindTab>('plugins');
 const marketplaceSearch = ref('');
 const pluginsSearch = ref('');
+const skillsSearch = ref('');
 const marketplaceDraft = ref('');
 const pluginsDraft = ref('');
+const skillsDraft = ref('');
+const selectedProjectId = ref<string | null>(null);
 const addPluginOpen = ref(false);
 const refreshing = ref(false);
 const pageRef = ref<HTMLElement | null>(null);
+
+const skills = useSkills({ locale });
+const localProjects = computed(() =>
+  workspacesStore()
+    .workspacesView
+    .filter((workspace) => workspace.hostId === undefined)
+    .map((workspace) => ({ id: workspace.id, name: workspace.name })),
+);
+const projectNameById = computed(() => new Map(localProjects.value.map((project) => [project.id, project.name])));
 
 const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
   activeView: topTab,
@@ -63,19 +83,45 @@ const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetail
   },
 });
 
+const installedSearches = { plugins: pluginsSearch, skills: skillsSearch };
+const installedDrafts = { plugins: pluginsDraft, skills: skillsDraft };
+const skillsPanelRef = ref<InstanceType<typeof SkillsPanel> | null>(null);
+
 const activeDraft = computed({
-  get: () => (topTab.value === 'marketplace' ? marketplaceDraft.value : pluginsDraft.value),
+  get: () => (topTab.value === 'marketplace' ? marketplaceDraft.value : installedDrafts[installedTab.value].value),
   set: (value: string) => {
     if (topTab.value === 'marketplace') marketplaceDraft.value = value;
-    else pluginsDraft.value = value;
+    else installedDrafts[installedTab.value].value = value;
   },
 });
 
-const searchPlaceholder = computed(() => t('extensions.searchPlaceholderPlugins'));
+const showPluginListState = computed(() => topTab.value === 'marketplace' || installedTab.value === 'plugins');
+
+const searchPlaceholder = computed(() =>
+  topTab.value === 'installed' && installedTab.value === 'skills'
+    ? t('extensions.searchPlaceholderSkills')
+    : t('extensions.searchPlaceholderPlugins'),
+);
 
 const searchSuggestions = computed<ExtensionSearchSuggestion[]>(() => {
-  const query = activeDraft.value.trim();
+  const query = activeDraft.value.trim().toLocaleLowerCase();
   if (query === '') return [];
+  if (topTab.value === 'installed' && installedTab.value === 'skills') {
+    return skills.entries.value
+      .filter((entry) => [entry.name, entry.description, entry.plugin?.name ?? '']
+        .some((value) => value.toLocaleLowerCase().includes(query)))
+      .slice(0, 5)
+      .map((entry) => ({
+        key: skillsPanelRef.value?.rowKey(entry) ?? entry.path ?? entry.name,
+        title: entry.name,
+        subtitle: entry.source === 'builtin'
+          ? t('extensions.skills.builtin')
+          : entry.source === 'plugin'
+            ? t('extensions.skills.fromPlugin', { name: entry.plugin?.name ?? '' })
+            : t('settings.plugins.custom'),
+        icon: 'skill',
+      }));
+  }
   const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
   return source
     .filter((row) => matchesPluginSearch(row, query))
@@ -98,15 +144,20 @@ function pluginSuggestionSubtitle(row: PluginViewModel): string {
 
 function commitSearch(): void {
   if (topTab.value === 'marketplace') marketplaceSearch.value = activeDraft.value;
-  else pluginsSearch.value = activeDraft.value;
+  else installedSearches[installedTab.value].value = activeDraft.value;
 }
 
 function clearSearch(): void {
   if (topTab.value === 'marketplace') marketplaceSearch.value = '';
-  else pluginsSearch.value = '';
+  else installedSearches[installedTab.value].value = '';
 }
 
 function onSearchSelect(key: string): void {
+  if (topTab.value === 'installed' && installedTab.value === 'skills') {
+    const entry = skills.entries.value.find((item) => skillsPanelRef.value?.rowKey(item) === key);
+    if (entry !== undefined) skillsPanelRef.value?.openDetails(entry);
+    return;
+  }
   const source = topTab.value === 'marketplace' ? marketplaceRows.value : installedRows.value;
   const row = source.find((item) => item.id === key);
   if (row !== undefined) void openDetails(row);
@@ -117,6 +168,13 @@ function onAddSelect(kind: 'plugin' | 'mcp'): void {
 }
 
 let loadedOnce = false;
+let skillsLoadedOnce = false;
+
+function ensureSkillsLoaded(): void {
+  if (skillsLoadedOnce) return;
+  skillsLoadedOnce = true;
+  void skills.refresh(selectedProjectId.value);
+}
 
 watch(
   () => props.active,
@@ -127,18 +185,48 @@ watch(
       clearRowErrors();
       connectEventsIfNeeded();
       void refresh(true).then(() => {
-        if (topTab.value === 'installed') void refreshAuthorizations();
+        if (topTab.value !== 'installed') return;
+        ensureSkillsLoaded();
+        if (installedTab.value === 'plugins') void refreshAuthorizations();
       });
     } else if (topTab.value === 'installed') {
-      void refreshAuthorizations();
+      if (installedTab.value === 'plugins') void refreshAuthorizations();
+      else void skills.refresh(selectedProjectId.value);
     }
   },
   { immediate: true },
 );
 
 watch(topTab, (tab) => {
-  if (tab === 'installed') void refreshAuthorizations();
+  if (tab !== 'installed') return;
+  ensureSkillsLoaded();
+  if (installedTab.value === 'plugins') void refreshAuthorizations();
 });
+
+watch([selectedProjectId, installedTab], ([projectId, tab], previous) => {
+  if (previous !== undefined && previous[0] !== projectId) {
+    trackExtensionsScopeSwitch(projectId === null ? 'global' : 'project');
+  }
+  if (!skillsLoadedOnce) return;
+  if (tab === 'skills' || previous?.[0] !== projectId) {
+    void skills.refresh(projectId);
+  }
+});
+
+watch(localProjects, (projects) => {
+  if (selectedProjectId.value !== null && !projects.some((project) => project.id === selectedProjectId.value)) {
+    selectedProjectId.value = null;
+  }
+});
+
+watch(
+  () => state.installed.map((plugin) => `${plugin.id}:${plugin.enabled}`).join(','),
+  (next, previous) => {
+    if (skillsLoadedOnce && previous !== undefined && next !== previous) {
+      void skills.refresh(selectedProjectId.value);
+    }
+  },
+);
 
 function selectTopTab(tab: PluginSourceView): void {
   if (topTab.value === tab) return;
@@ -146,25 +234,60 @@ function selectTopTab(tab: PluginSourceView): void {
   track('extensions_tab_switch', { tab });
 }
 
+function selectInstalledTab(tab: InstalledKindTab): void {
+  if (installedTab.value === tab) return;
+  installedTab.value = tab;
+  track('extensions_tab_switch', { tab: `installed_${tab}` });
+}
+
+function showFailureToast(failure: string): void {
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.refreshFailed'),
+    message: failure,
+    duration: 5_000,
+  });
+}
+
 async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    await refresh(true);
-    await refreshAuthorizations();
-    const failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
-    if (failure !== null) {
-      toast({
-        mode: 'replace',
-        variant: 'danger',
-        title: t('extensions.refreshFailed'),
-        message: failure,
-        duration: 5_000,
-      });
+    if (topTab.value === 'installed' && installedTab.value === 'skills') {
+      await skills.refresh(selectedProjectId.value);
+      if (skills.error.value !== null) showFailureToast(skills.error.value);
+      return;
     }
+    await refresh(true);
+    if (topTab.value === 'installed') await refreshAuthorizations();
+    const failure = state.error ?? state.catalogError ?? (state.capabilitiesLoadFailed ? t('settings.plugins.catalogUnavailable') : null);
+    if (failure !== null) showFailureToast(failure);
   } finally {
     refreshing.value = false;
   }
+}
+
+async function onSkillToggle(entry: AppSkillEntry, enabled: boolean): Promise<void> {
+  const ok = await skills.setEnabled(entry, enabled);
+  if (ok) {
+    trackSkillManageAction(entry.scope, enabled ? 'enable' : 'disable');
+    return;
+  }
+  toast({
+    mode: 'replace',
+    variant: 'danger',
+    title: t('extensions.skills.updateFailed'),
+    message: entry.path !== undefined ? skills.rowErrors[entry.path] : undefined,
+    duration: 5_000,
+  });
+}
+
+function openPluginById(pluginId: string): void {
+  const row = installedRows.value.find((item) => item.installedPlugin?.id === pluginId);
+  if (row === undefined) return;
+  if (topTab.value !== 'installed') topTab.value = 'installed';
+  void openDetails(row);
 }
 
 function onPluginAdded(): void {
@@ -255,12 +378,29 @@ function onPluginAdded(): void {
               <button
                 type="button"
                 role="tab"
-                class="ext-kind-tab is-active"
-                aria-selected="true"
+                class="ext-kind-tab"
+                :class="{ 'is-active': installedTab === 'plugins' }"
+                :aria-selected="installedTab === 'plugins'"
+                @click="selectInstalledTab('plugins')"
               >
                 {{ t('extensions.tabPlugins') }}
               </button>
+              <button
+                type="button"
+                role="tab"
+                class="ext-kind-tab"
+                :class="{ 'is-active': installedTab === 'skills' }"
+                :aria-selected="installedTab === 'skills'"
+                @click="selectInstalledTab('skills')"
+              >
+                {{ t('extensions.tabSkills') }}
+              </button>
             </div>
+            <ExtensionsScopeMenu
+              v-if="installedTab === 'skills'"
+              v-model="selectedProjectId"
+              :projects="localProjects"
+            />
           </div>
         </div>
       </div>
@@ -268,6 +408,7 @@ function onPluginAdded(): void {
       <div class="ext-scroll ext-scroll--list">
         <div class="ext-container ext-container--list">
           <ExtensionListState
+            v-if="showPluginListState"
             :loading="state.loading"
             :loaded="topTab === 'marketplace' ? state.catalogLoaded : state.loaded"
             :error="topTab === 'marketplace' ? (state.catalogError ?? state.error) : state.error"
@@ -282,7 +423,6 @@ function onPluginAdded(): void {
               @details="openDetails"
               @installed="onPluginInstalled"
             />
-
             <InstalledPlugins
               v-else
               layout="flat"
@@ -293,6 +433,23 @@ function onPluginAdded(): void {
               @add-plugin="addPluginOpen = true"
             />
           </ExtensionListState>
+
+          <SkillsPanel
+            v-else
+            ref="skillsPanelRef"
+            :search="skillsSearch"
+            :groups="skills.groups.value"
+            :loading="skills.loading.value"
+            :loaded="skills.loaded.value"
+            :error="skills.error.value"
+            :busy="skills.busy"
+            :project-name-of="(id) => (id !== undefined ? projectNameById.get(id) : undefined)"
+            :plugin-disabled="skills.pluginDisabled"
+            :can-manage-plugin="(entry) => entry.plugin !== undefined && skills.isPluginInstalled(entry.plugin.id) !== undefined"
+            @toggle="onSkillToggle"
+            @manage-plugin="openPluginById"
+            @retry="skills.refresh(selectedProjectId)"
+          />
         </div>
       </div>
     </div>

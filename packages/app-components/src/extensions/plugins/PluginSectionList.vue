@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
+import ExtensionGroupHeader from '../ExtensionGroupHeader.vue';
 import PluginRow from './PluginRow.vue';
 import type { PluginRowAttention } from './usePluginRowStates';
 
@@ -44,10 +45,7 @@ const emit = defineEmits<{
     }"
     :data-origin="installed ? section.key : undefined"
   >
-    <h3 class="sec-title">
-      <span>{{ section.title }}</span>
-      <span v-if="showCount" class="sec-count">{{ section.rows.length }}</span>
-    </h3>
+    <ExtensionGroupHeader :title="section.title" :count="showCount ? section.rows.length : undefined" />
     <div
       v-if="layout === 'card'"
       class="settings-group settings-group-divided"
@@ -100,26 +98,6 @@ const emit = defineEmits<{
 
 .pp-section--flat {
   gap: 6px;
-}
-
-.sec-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  line-height: 20px;
-  letter-spacing: 0;
-}
-
-.sec-count {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: 18px;
 }
 
 .settings-group {

@@ -52,6 +52,8 @@ function client(workspaces: AppWorkspace[], overrides: Record<string, unknown> =
       submitPrompt: vi.fn(async () => ({})),
       updateSession: vi.fn(async () => ({})),
       getPluginInfo: vi.fn(async () => ({})),
+      listSkillEntries: vi.fn(async () => []),
+      setSkillEntryEnabled: vi.fn(async () => ({})),
       listCapabilities: vi.fn(async () => []),
       getAuth: vi.fn(async () => ({})),
       getUserInfo: vi.fn(async () => ({})),
@@ -143,6 +145,8 @@ describe('HostRouter', () => {
     await api.readHostFileContent('/same/path');
     await api.uploadFile({ file: new Blob(['x']) });
     await api.getPluginInfo('plugin');
+    await api.listSkillEntries({ sources: ['custom'], scopes: ['global'] });
+    await api.setSkillEntryEnabled('/skills/notes/SKILL.md', false);
     await api.listCapabilities();
     await api.getAuth();
     await api.getUserInfo();
@@ -151,7 +155,7 @@ describe('HostRouter', () => {
     await api.putHost('dev', { host: 'dev' });
     await api.testHost({ host: 'dev' });
 
-    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
+    for (const method of ['listModels', 'readHostFileContent', 'uploadFile', 'getPluginInfo', 'listSkillEntries', 'setSkillEntryEnabled', 'listCapabilities', 'getAuth', 'getUserInfo', 'getUsage', 'setConfig', 'putHost', 'testHost'] as const) {
       expect(local.api[method]).toHaveBeenCalledTimes(1);
       expect(remote.api[method]).not.toHaveBeenCalled();
     }

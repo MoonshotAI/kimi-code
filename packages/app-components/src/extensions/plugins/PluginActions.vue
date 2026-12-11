@@ -8,7 +8,6 @@ import {
   Menu,
   MenuItem,
   Switch,
-  menuNavigationIndex,
 } from '@moonshot-ai/app-ui';
 import {
   pluginRowShowsInstall,
@@ -33,8 +32,7 @@ const { state, rows, installRow, remove, setEnabled, refresh, busyKey } = usePlu
 const { authorizePlugin } = useMcpAuthorization();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
-const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(menuRef);
-let returnFocus: HTMLElement | undefined;
+const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
 
 const installBusy = computed(() => isBusy(props.row.installId, 'install'));
 const removeBusy = computed(() =>
@@ -122,39 +120,6 @@ function finishStopProcessesConfirmation(confirmed: boolean): void {
 
 onBeforeUnmount(() => finishStopProcessesConfirmation(false));
 
-function enabledItems(): HTMLElement[] {
-  return [
-    ...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? []),
-  ];
-}
-
-async function toggleMenu(event: MouseEvent): Promise<void> {
-  returnFocus = event.currentTarget as HTMLElement;
-  await toggleAnchored(event, 'right');
-  if (open.value) enabledItems()[0]?.focus();
-}
-
-function onMenuKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    returnFocus?.focus();
-    return;
-  }
-  const items = enabledItems();
-  const next = menuNavigationIndex(
-    event.key,
-    event.shiftKey,
-    items.indexOf(document.activeElement as HTMLElement),
-    items.length,
-  );
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
-}
-
 const removeConfirmOpen = ref(false);
 
 function viewDetails(): void {
@@ -166,7 +131,7 @@ const checkingUpdates = ref(false);
 
 async function checkUpdates(): Promise<void> {
   close();
-  if (returnFocus?.isConnected) returnFocus.focus();
+  restoreFocus();
   if (checkingUpdates.value) return;
   checkingUpdates.value = true;
   try {
@@ -197,15 +162,13 @@ async function onToggle(enabled: boolean): Promise<void> {
 function requestRemove(): void {
   if (props.row.installedPlugin === undefined) return;
   close();
-  if (returnFocus?.isConnected) returnFocus.focus();
+  restoreFocus();
   removeConfirmOpen.value = true;
 }
 
 function cancelRemove(): void {
   removeConfirmOpen.value = false;
-  void nextTick(() => {
-    if (returnFocus?.isConnected) returnFocus.focus();
-  });
+  void nextTick(restoreFocus);
 }
 
 async function removePlugin(): Promise<void> {
@@ -216,9 +179,7 @@ async function removePlugin(): Promise<void> {
     if (state.rowErrors[id] === undefined) trackPluginManageAction(props.row, 'remove');
   } finally {
     removeConfirmOpen.value = false;
-    void nextTick(() => {
-      if (returnFocus?.isConnected) returnFocus.focus();
-    });
+    void nextTick(restoreFocus);
   }
 }
 </script>

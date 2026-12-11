@@ -1,0 +1,394 @@
+// @vitest-environment jsdom
+import { createApp, h, nextTick, type App } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
+import type { AppPluginSummary, AppSkillEntriesQuery, AppSkillEntry } from '@moonshot-ai/app-core/api';
+import { initClientApi, resetClientApi, setKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { usePlugins, __resetPluginsForTests } from '@moonshot-ai/app-client/composables';
+import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
+
+const fakes = vi.hoisted(() => ({
+  workspaces: [
+    { id: 'p-1', name: 'kimi-code', root: '/work/kimi-code' },
+    { id: 'p-2', name: 'web-app', root: '/work/web-app' },
+    { id: 'p-ssh', name: 'remote-box', root: '/srv/app', hostId: 'ssh-1' },
+  ],
+  track: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock('@moonshot-ai/app-client/stores', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/stores')>();
+  return {
+    ...actual,
+    workspacesStore: () => ({ workspacesView: fakes.workspaces }),
+    hostsStore: () => ({ hosts: [], unavailable: () => false }),
+  };
+});
+
+vi.mock('@moonshot-ai/app-client/contracts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/contracts')>();
+  return {
+    ...actual,
+    track: (event: string, payload?: Record<string, unknown>) => fakes.track(event, payload),
+  };
+});
+
+vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+  return {
+    ...actual,
+    connectEventsIfNeeded: vi.fn(),
+    toast: (options: unknown) => fakes.toast(options),
+  };
+});
+
+import ExtensionsView from '../src/extensions/ExtensionsView.vue';
+
+const apiMock = {
+  listPluginMarketplace: vi.fn(),
+  listPlugins: vi.fn(),
+  listCapabilities: vi.fn(),
+  getPluginInfo: vi.fn(),
+  inspectMcpAuthStatuses: vi.fn(),
+  listSkillEntries: vi.fn(),
+  setSkillEntryEnabled: vi.fn(),
+};
+
+setKimiClientDeps({ t: (key) => key });
+
+let app: App | null = null;
+let host: HTMLDivElement;
+let installedPlugins: AppPluginSummary[];
+
+function pluginSummary(id: string, displayName: string, enabled: boolean, skillCount = 1): AppPluginSummary {
+  return {
+    id,
+    displayName,
+    enabled,
+    state: 'ok',
+    skillCount,
+    mcpServerCount: 0,
+    enabledMcpServerCount: 0,
+    hookCount: 0,
+    commandCount: 0,
+    hasErrors: false,
+    source: 'local-path',
+    origin: 'marketplace',
+    installedAt: '2026-01-01T00:00:00Z',
+  };
+}
+
+function skill(overrides: Partial<AppSkillEntry>): AppSkillEntry {
+  return {
+    name: 'skill',
+    description: 'A skill',
+    source: 'custom',
+    scope: 'global',
+    enabled: true,
+    toggleable: true,
+    ...overrides,
+  };
+}
+
+async function settle(): Promise<void> {
+  for (let index = 0; index < 8; index += 1) await nextTick();
+}
+
+async function openSkillsTab(): Promise<void> {
+  const tabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
+  tabs.find((tab) => tab.textContent?.trim() === '已安装')!.click();
+  await settle();
+  const kindTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-kind-tab')];
+  kindTabs.find((tab) => tab.textContent?.includes('技能'))!.click();
+  await settle();
+}
+
+function group(key: string): HTMLElement | null {
+  return host.querySelector<HTMLElement>(`[data-skill-group="${key}"]`);
+}
+
+function rowByTitle(title: string): HTMLElement {
+  const row = [...host.querySelectorAll<HTMLElement>('.ext-item')]
+    .find((item) => item.querySelector('.ext-item__name')?.textContent?.trim() === title);
+  expect(row, title).toBeDefined();
+  return row!;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  initClientApi(createFakeKimiWebApi(apiMock as never));
+  fakes.track.mockReset();
+  fakes.toast.mockReset();
+  __resetPluginsForTests();
+  const plugins = usePlugins();
+  plugins.state.installed = [];
+  plugins.state.entries = [];
+  plugins.state.capabilities = [];
+  plugins.state.loaded = false;
+  plugins.state.unsupported = false;
+  plugins.state.capabilitiesUnsupported = false;
+
+  installedPlugins = [pluginSummary('acme', 'Acme Tools', true)];
+  apiMock.listPluginMarketplace.mockResolvedValue([]);
+  apiMock.listPlugins.mockImplementation(async () => installedPlugins);
+  apiMock.listCapabilities.mockResolvedValue([]);
+  apiMock.inspectMcpAuthStatuses.mockResolvedValue([]);
+  apiMock.getPluginInfo.mockImplementation(async (id: string) => ({
+    skills: [{ name: `${id}-skill`, description: 'Declared skill' }],
+    mcpServers: [],
+  }));
+  apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+    if (query?.sources?.includes('custom')) {
+      if (query.projectId === 'p-1') {
+        return [
+          skill({ name: 'project-notes', description: 'Project only', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code', path: '/work/kimi-code/.kimi-code/skills/project-notes/SKILL.md' }),
+        ];
+      }
+      return [
+        skill({ name: 'global-notes', description: 'Global only', path: '/Users/me/.kimi-code/skills/global-notes/SKILL.md' }),
+      ];
+    }
+    return [
+      skill({ name: 'acme-helper', description: 'From Acme', source: 'plugin', toggleable: false, path: '/plugins/acme/skills/acme-helper/SKILL.md', plugin: { id: 'acme', name: 'Acme Tools' } }),
+      skill({ name: 'write-goal', description: 'Builtin goal helper', source: 'builtin', toggleable: false }),
+    ];
+  });
+  apiMock.setSkillEntryEnabled.mockImplementation(async (path: string, enabled: boolean) =>
+    skill({ name: path.includes('project-notes') ? 'project-notes' : 'global-notes', path, enabled }),
+  );
+
+  host = document.createElement('div');
+  document.body.append(host);
+});
+
+afterEach(() => {
+  app?.unmount();
+  app = null;
+  resetClientApi();
+  host.remove();
+  document.body.innerHTML = '';
+});
+
+async function mountView(options: { openWithDefaultApp?: (path: string) => Promise<boolean> } = {}): Promise<void> {
+  app = createApp({ render: () => h(ExtensionsView) });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+  if (options.openWithDefaultApp !== undefined) {
+    app.provide(OpenWithDefaultAppKey, options.openWithDefaultApp);
+  }
+  app.mount(host);
+  await settle();
+}
+
+describe('ExtensionsView skills tab', () => {
+  it('shows custom, plugin, and builtin groups with counts and no add-skill action', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    expect(host.querySelector('.ext-add-btn')?.textContent?.trim()).toBe('添加');
+    expect(host.textContent).not.toContain('添加技能');
+    expect(group('custom')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(group('plugin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(group('builtin')?.querySelector('.ext-group-title__count')?.textContent).toBe('1');
+    expect(rowByTitle('global-notes').querySelector('[role="switch"]')).not.toBeNull();
+    expect(rowByTitle('acme-helper').querySelector('[role="switch"]')).toBeNull();
+    expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();
+    expect(host.querySelector('.ext-scope__trigger')?.textContent?.trim()).toBe('全局');
+  });
+
+  it('shows an empty custom section without any upload action', async () => {
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
+      query?.sources?.includes('custom') ? [] : [],
+    );
+    await mountView();
+    await openSkillsTab();
+
+    expect(group('custom')?.textContent).toContain('还没有自定义技能');
+    expect(host.textContent).not.toContain('添加技能');
+  });
+
+  it('switches between global and one local project while keeping plugin and builtin groups', async () => {
+    await mountView();
+    await openSkillsTab();
+    apiMock.listSkillEntries.mockClear();
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+
+    const projectLabels = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')]
+      .map((item) => item.textContent?.trim());
+    expect(projectLabels).toEqual(['kimi-code', 'web-app']);
+
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(apiMock.listSkillEntries).toHaveBeenCalledWith({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+    expect(group('custom')?.textContent).toContain('project-notes');
+    expect(group('custom')?.textContent).not.toContain('global-notes');
+    expect(rowByTitle('project-notes').querySelector('.skills-tag')?.textContent?.trim()).toBe('kimi-code');
+    expect(group('plugin')?.textContent).toContain('acme-helper');
+    expect(group('builtin')?.textContent).toContain('write-goal');
+  });
+
+  it('shows only Global in the scope menu when there are no local projects', async () => {
+    const saved = fakes.workspaces.splice(0);
+    try {
+      await mountView();
+      await openSkillsTab();
+
+      host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+      await settle();
+
+      const items = [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim());
+      expect(items).toEqual(['全局']);
+    } finally {
+      fakes.workspaces.push(...saved);
+    }
+  });
+
+  it('toggles a custom skill by path, dims the row, and keeps it in the list', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    const toggle = rowByTitle('global-notes').querySelector<HTMLButtonElement>('[role="switch"]')!;
+    toggle.click();
+    await settle();
+
+    expect(apiMock.setSkillEntryEnabled).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md', false);
+    const updated = rowByTitle('global-notes');
+    expect(updated.classList.contains('ext-item--dimmed')).toBe(true);
+    expect(updated.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false');
+    expect(fakes.track).toHaveBeenCalledWith('extensions_manage_action', {
+      object_type: 'skill',
+      origin: 'custom',
+      scope: 'global',
+      action: 'disable',
+    });
+  });
+
+  it('shows a toast when toggling fails', async () => {
+    apiMock.setSkillEntryEnabled.mockRejectedValue(new Error('disk full'));
+    await mountView();
+    await openSkillsTab();
+
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+    await settle();
+
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'danger', message: 'disk full' }));
+  });
+
+  it('offers details and path actions for custom skills, and jumps to plugin details from a plugin skill', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    const closeMenu = async () => {
+      document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await settle();
+    };
+    const openMenu = async (title: string) => {
+      const row = rowByTitle(title);
+      row.querySelector<HTMLButtonElement>('.ext-row-menu .ui-icon-button')!.click();
+      await settle();
+      return [...row.querySelectorAll<HTMLElement>('.ext-row-menu__menu .ui-menu-item')];
+    };
+
+    expect((await openMenu('global-notes')).map((item) => item.textContent?.trim())).toEqual(['查看详情', '复制路径']);
+    await closeMenu();
+
+    expect((await openMenu('write-goal')).map((item) => item.textContent?.trim())).toEqual(['查看详情']);
+    await closeMenu();
+
+    const pluginItems = await openMenu('acme-helper');
+    expect(pluginItems.map((item) => item.textContent?.trim())).toEqual(['查看详情', '管理所属插件']);
+    pluginItems[1]!.click();
+    await settle();
+
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.textContent).toContain('Acme Tools');
+  });
+
+  it('shows skill suggestions while typing, opens details on pick, and filters on Enter', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    input.value = 'global';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+
+    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('global-notes');
+    host.querySelector<HTMLButtonElement>('.ext-search__suggestion')!.click();
+    await settle();
+    expect(document.querySelector('.ui-dialog__title')?.textContent).toBe('global-notes');
+
+    document.querySelector<HTMLButtonElement>('.ui-dialog__close')!.click();
+    await settle();
+
+    const searchAfterClose = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    searchAfterClose.value = 'missing';
+    searchAfterClose.dispatchEvent(new Event('input', { bubbles: true }));
+    searchAfterClose.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle();
+
+    expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('没有找到「missing」相关的技能');
+  });
+
+  it('shows skill details with copyable path on web and an open button on desktop', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+
+    let dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain('Global only');
+    expect(dialog.textContent).toContain('全局');
+    expect(dialog.textContent).toContain('已启用');
+    expect(dialog.textContent).toContain('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
+    expect(dialog.querySelector('[aria-label="复制路径"]')).not.toBeNull();
+    expect(dialog.querySelector('[aria-label="用默认应用打开"]')).toBeNull();
+
+    app?.unmount();
+    document.body.innerHTML = '';
+    host = document.createElement('div');
+    document.body.append(host);
+
+    const openWithDefaultApp = vi.fn(async () => true);
+    await mountView({ openWithDefaultApp });
+    await openSkillsTab();
+    rowByTitle('global-notes').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+
+    dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    dialog.querySelector<HTMLButtonElement>('[aria-label="用默认应用打开"]')!.click();
+    await settle();
+    expect(openWithDefaultApp).toHaveBeenCalledWith('/Users/me/.kimi-code/skills/global-notes/SKILL.md');
+
+    document.body.querySelector<HTMLElement>('[role="dialog"] .ui-icon-button')?.click();
+    await settle();
+    rowByTitle('write-goal').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    const builtinDialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(builtinDialog.textContent).not.toContain('文件路径');
+  });
+
+  it('marks skills of a disabled plugin as unavailable', async () => {
+    installedPlugins = [pluginSummary('acme', 'Acme Tools', false, 1)];
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) =>
+      query?.sources?.includes('custom') ? [] : [],
+    );
+    await mountView();
+    await openSkillsTab();
+
+    const row = rowByTitle('acme-skill');
+    expect(row.classList.contains('ext-item--dimmed')).toBe(true);
+    expect(row.textContent).toContain('插件已停用，技能不可用');
+  });
+});

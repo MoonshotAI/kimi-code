@@ -1166,6 +1166,30 @@ export interface AppSkill {
   workspaceDir?: string;
 }
 
+export type AppSkillEntrySource = 'custom' | 'plugin' | 'builtin';
+
+export type AppSkillEntryScope = 'global' | 'project';
+
+export interface AppSkillEntry {
+  name: string;
+  description: string;
+  source: AppSkillEntrySource;
+  scope: AppSkillEntryScope;
+  path?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  enabled: boolean;
+  toggleable: boolean;
+  type?: string;
+}
+
+export interface AppSkillEntriesQuery {
+  sources?: readonly AppSkillEntrySource[];
+  scopes?: readonly AppSkillEntryScope[];
+  projectId?: string;
+}
+
 export type AppCapabilityId = 'kimi-cu' | 'kimi-webbridge';
 
 export type AppCapabilityReadiness = 'not_installed' | 'partial' | 'ready' | 'unsupported';
@@ -1490,6 +1514,8 @@ export interface KimiWebApi {
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
+  listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]>;
+  setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;

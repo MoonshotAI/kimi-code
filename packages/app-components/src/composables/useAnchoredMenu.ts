@@ -1,4 +1,5 @@
 import { nextTick, onScopeDispose, ref, type Ref } from 'vue';
+import { menuNavigationIndex } from '@moonshot-ai/app-ui';
 
 interface AnchoredMenuEl {
   el?: HTMLElement | null;
@@ -11,6 +12,7 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
   const open = ref(false);
   const menuStyle = ref<Record<string, string>>({});
   let trigger: HTMLElement | null = null;
+  let returnFocus: HTMLElement | undefined;
 
   function removeListeners(): void {
     document.removeEventListener('mousedown', onDocMouseDown);
@@ -116,7 +118,42 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     await place(x, y);
   }
 
+  function enabledItems(): HTMLElement[] {
+    return [...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
+  }
+
+  async function toggleMenu(event: MouseEvent): Promise<void> {
+    returnFocus = event.currentTarget as HTMLElement;
+    await toggleAnchored(event, 'right');
+    if (open.value) enabledItems()[0]?.focus();
+  }
+
+  function restoreFocus(): void {
+    if (returnFocus?.isConnected) returnFocus.focus();
+  }
+
+  function onMenuKeydown(event: KeyboardEvent): void {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      restoreFocus();
+      return;
+    }
+    const items = enabledItems();
+    const next = menuNavigationIndex(
+      event.key,
+      event.shiftKey,
+      items.indexOf(document.activeElement as HTMLElement),
+      items.length,
+    );
+    if (next === null) return;
+    event.preventDefault();
+    items[next]?.focus();
+  }
+
   onScopeDispose(removeListeners);
 
-  return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, openAt, close, place };
+  return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, toggleMenu, onMenuKeydown, restoreFocus, openAt, close, place };
 }

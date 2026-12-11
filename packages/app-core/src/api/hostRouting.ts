@@ -71,6 +71,8 @@ const ROUTES = {
   dismissQuestion: 'session',
   listSkills: 'session',
   listSkillsForWorkspace: 'workspace',
+  listSkillEntries: 'local',
+  setSkillEntryEnabled: 'local',
   activateSkill: 'session',
   listCapabilities: 'local',
   getCapability: 'local',

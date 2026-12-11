@@ -97,6 +97,7 @@ import type {
   sessionWarningsResponseSchema,
   sessionWorkspaceGroupSchema,
   sessionWorktreeSchema,
+  skillEntrySchema,
   sshConfigHostsResponseSchema,
   taskEventMessageSchema,
   taskListMessageSchema,
@@ -362,6 +363,8 @@ export type WirePing = z.infer<typeof pingMessageSchema>;
 export type WireCapabilityInstallProgress = z.infer<typeof capabilityInstallProgressSchema>;
 
 export type WireCapabilityStatus = z.infer<typeof capabilityStatusSchema>;
+
+export type WireSkillEntry = z.infer<typeof skillEntrySchema>;
 
 export type WirePluginSummary = z.infer<typeof pluginSummarySchema>;
 
