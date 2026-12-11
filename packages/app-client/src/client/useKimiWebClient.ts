@@ -3673,6 +3673,7 @@ export function useKimiWebClient() {
     taskSourceForSession: sessionSelection.taskSourceForSession,
     openTaskCenter: sessionRoute.openTaskCenter,
     openDashboard: sessionRoute.openDashboard,
+    openCapabilities: sessionRoute.openCapabilities,
     mainView: computed(() => rawState.mainView),
     pendingBySession,
     unreadBySession,

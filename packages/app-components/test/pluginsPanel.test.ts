@@ -239,12 +239,12 @@ async function hoverTooltipText(target: Element | null): Promise<string | undefi
   return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
-async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
+async function mountPanel(locale: 'en' | 'zh' = 'en', initialPluginId?: string): Promise<void> {
   plugins = makePlugins(rowData);
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsPanel) });
+  app = createApp({ render: () => h(PluginsPanel, { initialPluginId }) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -274,6 +274,17 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
 }
 
 describe('PluginsPanel', () => {
+  it('opens the requested installed plugin details from a catalog entry', async () => {
+    rowData.push(row('example-data', {
+      displayName: 'Example data',
+      installedPlugin: installed('example-data', 'custom', { displayName: 'Example data' }),
+    }));
+    await mountPanel('en', 'example-data');
+    await settle();
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Example data');
+    expect(host.querySelector('.plugin-details__title')?.textContent).toBe('My plugins / Example data');
+  });
+
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {

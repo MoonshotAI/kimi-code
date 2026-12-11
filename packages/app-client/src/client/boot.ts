@@ -257,7 +257,8 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       bootStage.value = 'session';
       const dashboard = typeof window === 'undefined' ? undefined : readDashboardTargetFromLocation(routeLocation());
       if (dashboard !== undefined) showDashboard(rawState, dashboard);
-      const permitsSessionSelection = () => rawState.mainView !== 'dashboard' && rawState.mainView !== 'taskCenter';
+      if (typeof window !== 'undefined' && routeLocation().pathname === '/capabilities' && rawState.experimentalFlags['securities_workspace'] === true) rawState.mainView = 'capabilities';
+      const permitsSessionSelection = () => !['dashboard', 'taskCenter', 'capabilities'].includes(rawState.mainView);
       const mostRecent = sessionsStore().sessions[0];
       const persisted = workspacesStore().storedActiveWorkspaceId;
       const persistedStillExists =

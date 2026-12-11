@@ -231,6 +231,9 @@ importers:
       fabric:
         specifier: ^7.4.0
         version: 7.4.0
+      fflate:
+        specifier: ^0.8.2
+        version: 0.8.2
       katex:
         specifier: ^0.17.0
         version: 0.17.0

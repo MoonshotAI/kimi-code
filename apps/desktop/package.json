@@ -67,6 +67,7 @@
     "electron": "45.1.0",
     "electron-builder": "26.15.3",
     "fabric": "^7.4.0",
+    "fflate": "^0.8.2",
     "katex": "^0.17.0",
     "mermaid": "^11.15.0",
     "pdfjs-dist": "6.5.438",

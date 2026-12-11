@@ -60,7 +60,7 @@ export interface QueuedPrompt extends PromptEnvelope {
 
 export type ManagedMembership = 'member' | 'free' | null;
 
-export type MainView = 'chat' | 'sessionAdmin' | 'dashboard' | 'taskCenter';
+export type MainView = 'chat' | 'sessionAdmin' | 'dashboard' | 'taskCenter' | 'capabilities';
 
 export interface ExtendedState extends KimiClientState {
   sessionStatusSettledBySession: Record<string, true>;

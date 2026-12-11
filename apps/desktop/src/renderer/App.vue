@@ -22,6 +22,9 @@ import { OpenMarketCardKey, OpenScheduledTaskKey } from '@moonshot-ai/app-client
 import WorkspaceTaskCenterView from './components/WorkspaceTaskCenterView.vue';
 import WorkspaceTaskProject from './components/WorkspaceTaskProject.vue';
 import WorkspaceDashboardView from './components/WorkspaceDashboardView.vue';
+import SecuritiesCapabilities from './components/securities/SecuritiesCapabilities.vue';
+import { useSecurities } from './components/securities/useSecurities';
+import type { SecuritiesSkill } from './components/securities/catalog';
 import Sidebar from './components/Sidebar.vue';
 import { ResizeHandle } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
@@ -249,7 +252,7 @@ async function openTaskConversation(source: TaskSessionSource, anchor?: { turnNu
     client.notify({ severity: 'warning', title: t('workspace.taskCenter.notFound') });
   }
 }
-const showChatPanels = computed(() => (client.mainView.value !== 'dashboard' && client.mainView.value !== 'taskCenter'));
+const showChatPanels = computed(() => !['dashboard', 'taskCenter', 'capabilities'].includes(client.mainView.value));
 provide(OpenMarketCardKey, (workspaceId, cardId) => {
   if (!workspaces.visibleWorkspaceIds.has(workspaceId) || client.activeWorkspaceId.value !== workspaceId) {
     client.notify({ severity: 'warning', title: t('workspace.market.unavailable') });
@@ -1467,6 +1470,33 @@ function onTerminalWindowResize(): void {
 }
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
+const securities = useSecurities();
+let pendingSecuritiesTask: { skill?: SecuritiesSkill; text: string; title: string } | undefined;
+
+async function openSecuritiesTask(skill: SecuritiesSkill | undefined, text: string, title = skill?.title ?? '证券办公'): Promise<void> {
+  const role = skill?.role ?? securities.role.value;
+  const bound = securities.workspaceByRole.value[role];
+  const workspaceId = client.workspacesView.value.some(workspace => workspace.id === bound) ? bound : client.activeWorkspaceId.value;
+  if (!workspaceId || !client.openWorkspaceDraft(workspaceId)) {
+    pendingSecuritiesTask = { skill, text, title };
+    requestWorkspaceDialog();
+    return;
+  }
+  if (!securities.selectRole(role) || !securities.bindWorkspace(workspaceId)) return;
+  await nextTick();
+  conversationPaneRef.value?.insertSecuritiesPrompt(title, text);
+  conversationPaneRef.value?.focusComposer();
+}
+
+function returnFromCapabilities(): void {
+  const sessionId = client.activeSessionId.value;
+  if (sessionId) void client.selectSession(sessionId);
+  else workspaces.openNewSessionDraft();
+}
+
+watch(client.experimentalFlags, flags => {
+  if (client.mainView.value === 'capabilities' && flags['securities_workspace'] !== true) workspaces.openNewSessionDraft();
+});
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
 
 const layoutMotion = useLayoutMotion({
@@ -2544,6 +2574,7 @@ function closeWorkspaceDialog(): void {
   const dialog = workspaceDialog.value;
   workspaceDialog.value = null;
   if (dialog?.mode === 'create') {
+    pendingSecuritiesTask = undefined;
     workspaces.resetCreateWorkspaceAttempt();
     dropPendingWorkspaceSubmit();
   }
@@ -2558,6 +2589,9 @@ async function onWorkspaceDialogSubmit(payload: { name: string; dirs: string[]; 
       const created = await createWorkspace({ paths: payload.dirs, name: payload.name, hostId: payload.hostId });
       if (created === undefined) return;
       await completeWorkspaceCreation();
+      const pending = pendingSecuritiesTask;
+      pendingSecuritiesTask = undefined;
+      if (pending) await openSecuritiesTask(pending.skill, pending.text, pending.title);
       track('native_feature_used', { feature: 'workspace_picker' });
     } else {
       const current = workspaces.workspaces.find((w) => w.id === dialog.id);
@@ -2740,7 +2774,7 @@ function openPr(url: string): void {
     <MobileTopBar
       v-else
       :workspace="showChatPanels ? visibleWorkspace : null"
-      :label="showChatPanels ? '' : t(mainView === 'taskCenter' ? 'workspace.taskCenter.title' : 'workspace.market.dashboard')"
+      :label="showChatPanels ? '' : mainView === 'capabilities' ? '插件' : t(mainView === 'taskCenter' ? 'workspace.taskCenter.title' : 'workspace.market.dashboard')"
       :session-title="showChatPanels ? sessionViews.activeSessionTitle : ''"
       :status="showChatPanels ? activeDisplayStatus : 'idle'"
       @open-switcher="showMobileSwitcher = true"
@@ -2768,6 +2802,8 @@ function openPr(url: string): void {
       :available-tabs="sessionInfoAvailableTabs"
       @select-workspace="handleDraftWorkspaceSelect($event)"
       @add-workspace="requestWorkspaceDialog()"
+      @open-workspace-files="panel.openFilesPanel()"
+      @open-workspace-file="openFileTarget({ path: $event })"
       @open-pr="openPr"
       @open-diff="panel.openDiffDetail"
       @activate-tab="panel.activateTab"
@@ -2791,6 +2827,7 @@ function openPr(url: string): void {
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
     <WorkspaceTaskCenterView v-if="mainView === 'taskCenter'" :mobile="isMobile" @conversation="openTaskConversation" @add-workspace="requestWorkspaceDialog()" />
+    <SecuritiesCapabilities v-if="mainView === 'capabilities' && client.experimentalFlags.value['securities_workspace']" @prompt="openSecuritiesTask" @plugin="(title, text) => openSecuritiesTask(undefined, text, title)" @back="returnFromCapabilities" />
     <WorkspaceDashboardView v-if="mainView === 'dashboard' || client.dashboardTarget.value" :mobile="isMobile" />
     <SessionAdminView
       v-show="mainView === 'sessionAdmin'"

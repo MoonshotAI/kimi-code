@@ -109,6 +109,22 @@ DOCX, XLSX, PPTX, and image previews have a 10 MiB limit (10,485,760 bytes). Wit
 
 CSV files can switch between table and source views; file links with line numbers open the source at the original file line. For CSV files larger than 10 MiB, only the first 10 MiB of source is shown with a truncation notice. Downloads still contain the complete file.
 
+## Securities workspace {#securities-workspace}
+
+Enable **证券办公** (Securities workspace) under experimental features in Settings to open the Yanxu new-chat page and the **插件** (Plugins) sidebar entry. Both desktop and web support this feature, with Chinese interface text.
+
+1. Select **证券分析师** (Securities analyst) or **投资顾问** (Investment advisor) on the new-chat page, then choose a workspace under **常用工作台** (Frequent workspaces). Switching roles restores the workspace previously selected for that role.
+2. Select a morning brief, daily industry intelligence, research-report review, client follow-up or account explanation to send the task and start a conversation. The current draft and attached materials are included. The conversation requests any missing company or client scope, dates and materials.
+3. Continue a recent conversation or open a workspace under **继续已有工作** (Continue existing work). **最近文稿与资料** (Recent documents and materials) lists documents from the first two directory levels by modification time. Select one to open the actual file, or choose **全部文件与产物** (All files and outputs) to open the current workspace file panel.
+
+Below the composer, **新建项目** (New project), **插件** (Plugins) and **资料库** (Materials) open their corresponding tools. Select the role summary on the right to inspect the work context, switch workspaces and execution environments, and review material scope and selected capabilities.
+
+In **插件**, find capabilities by category or keyword. Plugin details show connection and authorization status, link to the existing plugin manager and offer **在对话中使用** (Use in conversation). Your organization must configure the corresponding data services and account permissions. Coverage depends on each service.
+
+Skill details explain the purpose, required inputs, expected output and applicable role. After installation, choose **使用技能** (Use skill) to add its instructions to a conversation in the selected role's workspace. Skills such as meeting-note organization request an editable Markdown file. Check the file link in the reply to confirm the saved result.
+
+**上传技能** (Upload skill) accepts Markdown files and ZIP archives containing one `SKILL.md`. Uploads are limited to 5 MB and skill instructions to 1 MB. Review the name, purpose and instructions, then choose **安装到我的技能** (Install to my skills). Instructions are added to the conversation as a prompt. Role selections, workspace associations, installed skills and uploaded instructions are stored in the current browser.
+
 ## Dashboard {#workspace-dashboard}
 
 Open **Dashboard** from the sidebar to see saved market cards from all visible projects in the desktop app or browser. On a narrow screen, open it from the switcher at the top of the page. Each card shows its project and remains available after you close the original chat. Select a card to see its closing price, trade date, and source.

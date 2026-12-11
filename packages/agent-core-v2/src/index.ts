@@ -164,6 +164,7 @@ export type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 export type { KimiThinkingConfig } from '@moonshot-ai/core/llm/builtin/provider/kimi/protocol';
 
 export * from '#/app/sessionIndex/flag';
+import '#/app/sessionIndex/securitiesFlag';
 export * from '#/app/sessionIndex/sessionIndex';
 export * from '#/app/sessionIndex/sessionIndexService';
 export * from '#/app/sessionIndex/sessionIndexMirrorService';

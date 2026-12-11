@@ -95,6 +95,7 @@ export function restoreTaskCenter(state: ExtendedState): boolean {
 function onDraftPath(): boolean {
   if (typeof window === 'undefined') return false;
   const location = routeLocation();
+  if (location.pathname === '/capabilities') return false;
   return !isSessionAdminLocation(location) && readDashboardTargetFromLocation(location) === undefined && readTaskCenterTargetFromLocation(location) === undefined && readSessionIdFromLocation(location) === undefined;
 }
 
@@ -146,7 +147,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       if (!deps.isCurrentNavigation(step) || outcome === 'ok') return true;
       warnLoadFailure(outcome);
       if (outcome === 'not-found') return replaceWith(rawState.sessions[0]?.id);
-      if (rawState.mainView === 'dashboard' || rawState.mainView === 'taskCenter') {
+      if (['dashboard', 'taskCenter', 'capabilities'].includes(rawState.mainView)) {
         return { ...replaceWith(undefined), path: routeLocation().pathname, state: undefined };
       }
       return rawState.mainView === 'sessionAdmin'
@@ -188,6 +189,10 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
+    if (location.pathname === '/capabilities' && rawState.experimentalFlags['securities_workspace'] === true) {
+      rawState.mainView = 'capabilities';
+      return;
+    }
     if (restoreTaskCenter(rawState)) {
       const source = historyTaskSource();
       if (source !== undefined) deps.setActiveSessionId(undefined);
@@ -203,7 +208,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       rawState.mainView = 'sessionAdmin';
       return;
     }
-    const returningFromWorkspaceView = rawState.mainView === 'dashboard' || rawState.mainView === 'taskCenter';
+    const returningFromWorkspaceView = ['dashboard', 'taskCenter', 'capabilities'].includes(rawState.mainView);
     rawState.mainView = 'chat';
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
@@ -326,6 +331,12 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     writeUrl(SESSION_ADMIN_PATH, 'push');
   }
 
+  function openCapabilities(): void {
+    if (rawState.experimentalFlags['securities_workspace'] !== true) return;
+    rawState.mainView = 'capabilities';
+    writeUrl('/capabilities', 'push');
+  }
+
   function closeSessionAdmin(opts?: { urlMode?: 'push' | 'replace' }): void {
     if (rawState.mainView !== 'sessionAdmin') return;
     rawState.mainView = 'chat';
@@ -345,6 +356,7 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
   return {
     writeSessionUrl,
     openDashboard,
+    openCapabilities,
     openTaskCenter,
     openTaskConversation,
     openDraft,

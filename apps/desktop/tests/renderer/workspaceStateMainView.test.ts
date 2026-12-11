@@ -220,6 +220,32 @@ async function createBoundState(options: SetupOptions) {
 }
 
 describe('mainView ↔ URL binding (session admin page)', () => {
+  it('opens the securities catalog only when enabled and supports history back to chat', async () => {
+    useWorkspaces('ws1');
+    const { rawState, ws, url } = await createBoundState({ sessions: [pooledSession('a')], activeSessionId: 'a', initialPath: '/sessions/a' });
+    ws.openCapabilities();
+    expect(rawState.mainView).toBe('chat');
+    rawState.experimentalFlags['securities_workspace'] = true;
+    ws.openCapabilities();
+    expect(rawState.mainView).toBe('capabilities');
+    expect(url.path()).toBe('/capabilities');
+    expect(rawState.activeSessionId).toBe('a');
+    await goBack();
+    await vi.waitFor(() => expect(rawState.mainView).toBe('chat'));
+    expect(rawState.activeSessionId).toBe('a');
+    await goForward();
+    await vi.waitFor(() => expect(rawState.mainView).toBe('capabilities'));
+  });
+
+  it('restores the securities catalog deep link without selecting a recent chat', async () => {
+    const { rawState, ws } = createState({ initialPath: '/capabilities', sessions: [pooledSession('a')] });
+    rawState.experimentalFlags['securities_workspace'] = true;
+    await ws.load();
+    await ws.bindSessionRoute();
+    expect(rawState.mainView).toBe('capabilities');
+    expect(rawState.activeSessionId).toBeUndefined();
+  });
+
   it('restores a remote dashboard on boot and keeps rc query parameters on navigation', async () => {
     const initialPath = '/devices/device-a/workspaces/other/dashboard?rc=1&from=test';
     const { rawState, url, ws } = createState({ initialPath, sessions: [pooledSession('old')] });

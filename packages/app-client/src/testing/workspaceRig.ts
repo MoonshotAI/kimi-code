@@ -142,6 +142,7 @@ export function createWorkspaceRig(rawState: ExtendedState, deps: WorkspaceRigDe
     openTaskCenter: sessionRoute.openTaskCenter,
     openTaskConversation: sessionRoute.openTaskConversation,
     openDashboard: sessionRoute.openDashboard,
+    openCapabilities: sessionRoute.openCapabilities,
     openDraft: sessionRoute.openDraft,
     leaveToDraft: sessionRoute.leaveToDraft,
     leaveSession: sessionRoute.leaveSession,

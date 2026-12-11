@@ -64,12 +64,15 @@ const LONG_TEXT = '撤回后必须保留的大段输入\n'.repeat(200);
 let app: App | undefined;
 let host: HTMLDivElement;
 let composer: InstanceType<typeof Composer>;
+const onSubmit = vi.fn();
 
-function mountComposer(deferSubmitReset = false): void {
+function mountComposer(deferSubmitReset = false, beforeSubmit?: () => boolean): void {
   app = createApp({
     render: () => h(Composer, {
       ref: (value) => { composer = value as InstanceType<typeof Composer>; },
       deferSubmitReset,
+      beforeSubmit,
+      onSubmit,
     }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
@@ -81,6 +84,10 @@ function inputText(): string {
 }
 
 beforeEach(() => {
+  onSubmit.mockClear();
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(0, 0, 10, 20)] });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect(0, 0, 10, 20) });
+  vi.spyOn(window, 'scrollBy').mockImplementation(() => {});
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -120,6 +127,34 @@ afterEach(() => {
 });
 
 describe('undo draft across session switches', () => {
+  it.each([true, false])('sends a task through the normal composer gate when allowed is %s', async (allowed) => {
+    app?.unmount();
+    const beforeSubmit = vi.fn(() => allowed);
+    mountComposer(true, beforeSubmit);
+    composer.insertPrompt('请整理一份晨会简报。');
+    await nextTick();
+    composer.submit();
+    expect(beforeSubmit).toHaveBeenCalledOnce();
+    expect(onSubmit.mock.calls.map(([payload]) => payload.text)).toEqual(allowed ? ['请整理一份晨会简报。'] : []);
+    expect(inputText()).toContain('请整理一份晨会简报。');
+  });
+
+  it('inserts a task prompt while preserving the current draft and browser reference', async () => {
+    const doc = composerSchema.nodes.doc.create(null, composerSchema.nodes.paragraph.create(null, [
+      composerSchema.text('已添加资料 '),
+      composerSchema.nodes.browser_reference.create({ refId: 'ref-task', label: 'Research source' }),
+    ]));
+    const references = [{ id: 'ref-task', captureId: 'cap-task', comment: '保留原始出处', includeScreenshot: false }];
+    composer.loadForEdit('', createComposerSnapshot(doc, [], [], { references, captures: [] }));
+    await nextTick();
+    expect(composer.insertPrompt('请整理一份晨会简报。')).toBe(true);
+    await nextTick();
+    expect(inputText()).toContain('已添加资料');
+    expect(inputText()).toContain('请整理一份晨会简报。');
+    expect(host.querySelector('[data-browser-ref-id="ref-task"]')).not.toBeNull();
+    expect(localStorage.getItem('kimi-web.draft-snapshot.__new__')).toContain('保留原始出处');
+  });
+
   it('clears a deferred composer only when dispatch is confirmed', async () => {
     app?.unmount();
     mountComposer(true);

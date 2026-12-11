@@ -1718,6 +1718,14 @@ function restoreDraftEntries(entries: AttachmentEntry[]): void {
   remintMediaPreviews();
 }
 
+function insertPrompt(value: string): boolean {
+  if (editor === null) return false;
+  const current = editor.getText();
+  editor.insertTextAt(current.length, `${current.trim() ? '\n\n' : ''}${value}`);
+  editor.focus();
+  return true;
+}
+
 const pillGate = computed(() => {
   void text.value;
   return pillSubmitBlockers(
@@ -2416,7 +2424,7 @@ watch(uiDocument, async (_next, previous, onCleanup) => {
 
 const isEmpty = () => text.value.trim().length === 0 && activeAttachmentEntries.value.length === 0;
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, insertPrompt, submit: handleSubmit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function hasAnyToolbarMenuOpen(): boolean {
   return dropdownOpen.value || permDropdownOpen.value || ctxCardOpen.value || addMenuOpen.value;
