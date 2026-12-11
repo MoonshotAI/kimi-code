@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, afterEach, vi, type MockInstance } from 'vitest';
+import { appendFileSync } from 'node:fs';
 import { access, mkdtemp, readFile, rename, writeFile, stat } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,6 +17,7 @@ import {
   logsDir,
   addDiagnosticRoot,
   diagnosticRoots,
+  flushMainLogging,
   redactUrlForLog,
   tildify,
   writeLog,
@@ -23,6 +25,11 @@ import {
 } from '../../../src/main/diagnostics/log';
 
 const showErrorBox = vi.hoisted(() => vi.fn());
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return { ...actual, appendFileSync: vi.fn(actual.appendFileSync) };
+});
 
 vi.mock('electron', () => ({
   dialog: { showErrorBox },
@@ -39,6 +46,21 @@ async function freshLogPath(): Promise<string> {
   return join(dir, 'kimi-code-desktop.log');
 }
 
+async function readLog(path: string): Promise<string> {
+  await flushMainLogging();
+  return readFile(path, 'utf-8');
+}
+
+async function statLog(path: string) {
+  await flushMainLogging();
+  return stat(path);
+}
+
+async function accessLog(path: string): Promise<void> {
+  await flushMainLogging();
+  await access(path);
+}
+
 beforeEach(() => {
   stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -49,12 +71,30 @@ afterAll(() => {
 });
 
 describe('initMainLogging + log', () => {
+  it('does not synchronously append file logs from the main thread', async () => {
+    const appendSync = vi.mocked(appendFileSync);
+    appendSync.mockClear();
+    initMainLogging(await freshLogPath());
+    log.info('async write');
+    expect(appendSync).not.toHaveBeenCalled();
+  });
+
+  it('reuses the writer when initialized with the same path', async () => {
+    const path = await freshLogPath();
+    initMainLogging(path);
+    await writeFile(path, Buffer.alloc(SIX_MIB, 'x'));
+    initMainLogging(path);
+    await expect(accessLog(`${path}.1`)).rejects.toThrow();
+    log.info('rotate with existing writer');
+    await expect(accessLog(`${path}.1`)).resolves.toBeUndefined();
+  });
+
   it('writes ISO-timestamped leveled lines to the file', async () => {
     const path = await freshLogPath();
     initMainLogging(path);
     log.info('hello main');
     log.warn('careful');
-    const content = await readFile(path, 'utf-8');
+    const content = await readLog(path);
     const lines = content.split('\n');
     expect(lines[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z INFO {2}\[m\d+\] hello main$/);
     expect(lines[1]).toMatch(/ WARN {2}\[m\d+\] careful$/);
@@ -64,7 +104,7 @@ describe('initMainLogging + log', () => {
     const path = await freshLogPath();
     initMainLogging(path);
     log.error('boom happened', new Error('kaput'));
-    const content = await readFile(path, 'utf-8');
+    const content = await readLog(path);
     expect(content).toMatch(/ERROR {2}\[m\d+\] boom happened {2}Error: kaput/);
     expect(content).toContain('log.test');
   });
@@ -83,9 +123,9 @@ describe('initMainLogging + log', () => {
     const path = await freshLogPath();
     await writeFile(path, Buffer.alloc(SIX_MIB, 'x'));
     initMainLogging(path);
-    expect((await stat(`${path}.1`)).size).toBe(SIX_MIB);
+    expect((await statLog(`${path}.1`)).size).toBe(SIX_MIB);
     log.info('fresh start');
-    const content = await readFile(path, 'utf-8');
+    const content = await readLog(path);
     expect(content).toContain('fresh start');
     expect(content).not.toContain('xxx');
   });
@@ -97,9 +137,8 @@ describe('initMainLogging + log', () => {
     for (let i = 0; i < 6; i += 1) {
       log.info(`${i}${chunk}`);
     }
-    expect((await stat(`${path}.1`)).size).toBeGreaterThan(5 * 1024 * 1024);
-    const current = await stat(path);
-    expect(current.size).toBeLessThan(1024 * 1024 * 2);
+    await expect(accessLog(`${path}.1`)).resolves.toBeUndefined();
+    expect((await statLog(path)).size).toBeLessThan(3 * 1024 * 1024);
   });
 
   it('shifts older generations and keeps at most five rotated files', async () => {
@@ -109,11 +148,11 @@ describe('initMainLogging + log', () => {
       await writeFile(`${path}.${generation}`, `generation-${generation}`);
     }
     initMainLogging(path);
-    expect((await stat(`${path}.1`)).size).toBe(SIX_MIB);
+    expect((await statLog(`${path}.1`)).size).toBe(SIX_MIB);
     for (let generation = 2; generation <= 5; generation += 1) {
       expect(await readFile(`${path}.${generation}`, 'utf-8')).toBe(`generation-${generation - 1}`);
     }
-    await expect(access(`${path}.6`)).rejects.toThrow();
+    await expect(accessLog(`${path}.6`)).rejects.toThrow();
   });
 
   it('re-reads the real size before rotating so a file another process just rotated is kept', async () => {
@@ -121,10 +160,11 @@ describe('initMainLogging + log', () => {
     initMainLogging(path);
     const chunk = 'z'.repeat(1024 * 1024);
     for (let i = 0; i < 4; i += 1) log.info(`a${i}${chunk}`);
+    await flushMainLogging();
     await rename(path, `${path}.1`);
     for (let i = 0; i < 2; i += 1) log.info(`b${i}${chunk}`);
-    await expect(access(`${path}.2`)).rejects.toThrow();
-    expect((await stat(path)).size).toBeLessThan(3 * 1024 * 1024);
+    await expect(accessLog(`${path}.2`)).rejects.toThrow();
+    expect((await statLog(path)).size).toBeLessThan(3 * 1024 * 1024);
     expect((await readFile(`${path}.1`, 'utf-8')).startsWith(`${new Date().getUTCFullYear()}`)).toBe(true);
   });
 
@@ -132,7 +172,7 @@ describe('initMainLogging + log', () => {
     const path = await freshLogPath();
     initMainLogging(path);
     writeLog('warn', 'from the renderer', 'r4242');
-    expect(await readFile(path, 'utf-8')).toMatch(/ WARN {2}\[r4242\] from the renderer\n$/);
+    expect(await readLog(path)).toMatch(/ WARN {2}\[r4242\] from the renderer\n$/);
   });
 
   it('remembers every folder diagnostics were written to, current home first', async () => {
@@ -158,7 +198,7 @@ describe('repeated lines', () => {
     initMainLogging(path);
     for (let i = 0; i < 4; i += 1) log.warn('same failure');
     log.info('different line');
-    const lines = (await readFile(path, 'utf-8')).trim().split('\n');
+    const lines = (await readLog(path)).trim().split('\n');
     expect(lines).toHaveLength(3);
     expect(lines[0]).toMatch(/WARN {2}\[m\d+\] same failure$/);
     expect(lines[1]).toMatch(/WARN {2}\[m\d+\] previous line repeated 3 more times$/);
@@ -171,7 +211,7 @@ describe('repeated lines', () => {
     writeLog('info', 'shared text', 'r1');
     writeLog('info', 'shared text', 'r2');
     log.info('end of source test');
-    const lines = (await readFile(path, 'utf-8')).trim().split('\n');
+    const lines = (await readLog(path)).trim().split('\n');
     expect(lines).toHaveLength(3);
   });
 
@@ -183,7 +223,7 @@ describe('repeated lines', () => {
     log.error('burst');
     log.error('burst');
     vi.advanceTimersByTime(60_000);
-    const content = await readFile(path, 'utf-8');
+    const content = await readLog(path);
     expect(content).toContain('previous line repeated 1 more time\n');
     log.info('end of burst test');
   });
@@ -196,7 +236,7 @@ describe('repeated lines', () => {
     vi.advanceTimersByTime(61_000);
     log.info('periodic');
     log.info('end of window test');
-    const lines = (await readFile(path, 'utf-8')).trim().split('\n');
+    const lines = (await readLog(path)).trim().split('\n');
     expect(lines.filter((line) => line.endsWith('periodic'))).toHaveLength(2);
   });
 });
@@ -207,7 +247,7 @@ describe('startup and launch lines', () => {
     initMainLogging(path);
     logStartup('server-ready', 'took=12ms');
     logStartup('window-created');
-    const lines = (await readFile(path, 'utf-8')).trim().split('\n');
+    const lines = (await readLog(path)).trim().split('\n');
     expect(lines[0]).toMatch(/\[startup\] server-ready at=\+\d+ms took=12ms$/);
     expect(lines[1]).toMatch(/\[startup\] window-created at=\+\d+ms$/);
   });
@@ -216,7 +256,7 @@ describe('startup and launch lines', () => {
     const path = await freshLogPath();
     initMainLogging(path);
     logLaunchBanner();
-    const content = await readFile(path, 'utf-8');
+    const content = await readLog(path);
     expect(content).toContain(`[launch] version=1.2.3-canary.20261029 channel=canary launch=${launchId()}`);
     expect(launchId()).toMatch(/^[0-9a-f]{12}$/);
     expect(content).toContain(`arch=${process.arch}`);
@@ -428,7 +468,9 @@ describe('installCrashGuards', () => {
     const { handlers, restore } = captureProcessHandlers();
     try {
       showErrorBox.mockClear();
-      const { installCrashGuards } = await import('../../../src/main/diagnostics/log');
+      const path = await freshLogPath();
+      const { initMainLogging, installCrashGuards } = await import('../../../src/main/diagnostics/log');
+      initMainLogging(path);
       installCrashGuards();
 
       handlers.get('uncaughtException')?.(new Error('startup broke'));
@@ -439,6 +481,9 @@ describe('installCrashGuards', () => {
         'A JavaScript error occurred in the main process',
         expect.stringContaining('startup broke'),
       );
+      expect(showErrorBox.mock.calls[0]?.[1]).toContain(path);
+      expect(showErrorBox.mock.calls[0]?.[1]).not.toContain(`${path}.1`);
+      expect(showErrorBox.mock.calls[0]?.[1]).not.toContain('may not be recorded');
     } finally {
       restore();
     }

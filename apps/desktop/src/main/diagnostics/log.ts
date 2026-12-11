@@ -1,12 +1,13 @@
 
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { cpus, homedir, release, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { app, dialog } from 'electron';
 
 import { signatureOf } from '../../shared/error-signature';
+import { MainLogWriter } from './main-log-writer';
 import { releaseChannelName, type ReleaseChannelName } from '../release/release-channel';
 import { trackDesktopEvent } from './track';
 
@@ -28,7 +29,9 @@ const MAIN_LOG_SOURCE = `m${process.pid}`;
 const LAUNCH_ID = randomUUID().replaceAll('-', '').slice(0, 12);
 
 let logFilePath: string | null = null;
-let logFileBytes = 0;
+let logWriter: MainLogWriter | null = null;
+const logWriters = new Set<MainLogWriter>();
+let exitFlushInstalled = false;
 let guardsInstalled = false;
 let consoleMirror = true;
 let mainWindowCreated = false;
@@ -111,18 +114,29 @@ function rotateIfOversized(path: string): void {
 }
 
 export function initMainLogging(path: string = defaultMainLogPath()): void {
+  if (logFilePath === path && logWriter !== null) {
+    installCrashGuards();
+    return;
+  }
   try {
     mkdirSync(dirname(path), { recursive: true });
     rotateIfOversized(path);
-    let size = 0;
-    try {
-      size = statSync(path).size;
-    } catch {}
     logFilePath = path;
-    logFileBytes = size;
+    const writer = new MainLogWriter({
+      path,
+      maxBytes: MAX_LOG_BYTES,
+      rotatedFiles: MAX_ROTATED_LOGS,
+      onSettled: (written) => {
+        if (logFilePath === path) lastLineWritten = written;
+      },
+    });
+    logWriter = writer;
+    logWriters.add(logWriter);
     addDiagnosticRoot(dirname(path));
+    installExitFlush();
   } catch {
     logFilePath = null;
+    logWriter = null;
   }
   installCrashGuards();
 }
@@ -134,29 +148,37 @@ function formatError(error: unknown): string {
 
 let lastLineWritten = false;
 
-function rotateAfterGrowth(path: string): void {
-  const actualBytes = statSync(path).size;
-  if (actualBytes > MAX_LOG_BYTES) {
-    rotateLogFiles(path);
-    logFileBytes = 0;
-  } else {
-    logFileBytes = actualBytes;
+function drainLogWriter(writer: MainLogWriter): Promise<boolean> {
+  return writer.flush();
+}
+
+export async function flushMainLogging(): Promise<void> {
+  const writers = [...logWriters];
+  const results = await Promise.all(writers.map(drainLogWriter));
+  for (const [index, writer] of writers.entries()) {
+    if (writer !== logWriter && results[index] === true) logWriters.delete(writer);
   }
+}
+
+function flushMainLoggingSync(): void {
+  for (const writer of logWriters) writer.flushSync();
+}
+
+function installExitFlush(): void {
+  if (exitFlushInstalled) return;
+  exitFlushInstalled = true;
+  process.once('exit', () => {
+    flushRepeats();
+    flushMainLoggingSync();
+  });
 }
 
 function emitLine(level: LogLevel, source: string, message: string): void {
   const line = `${new Date().toISOString()} ${LEVEL_LABELS[level]}  [${source}] ${message}\n`;
   recentLines.push(line.length > 2_000 ? `${line.slice(0, 2_000)}…\n` : line);
   if (recentLines.length > RECENT_LINES) recentLines.shift();
-  lastLineWritten = false;
-  if (logFilePath !== null) {
-    try {
-      appendFileSync(logFilePath, line);
-      lastLineWritten = true;
-      logFileBytes += Buffer.byteLength(line);
-      if (logFileBytes > MAX_LOG_BYTES) rotateAfterGrowth(logFilePath);
-    } catch {}
-  }
+  if (logWriter === null) lastLineWritten = false;
+  else logWriter.enqueue(line);
   if (!consoleMirror) return;
   try {
     (level === 'info' ? process.stdout : process.stderr).write(line);
@@ -193,7 +215,6 @@ export function writeLog(level: LogLevel, message: string, source: string = MAIN
   const now = Date.now();
   if (repeat !== null && repeat.key === key && now - repeat.firstAt < REPEAT_WINDOW_MS) {
     repeat.count += 1;
-    lastLineWritten = true;
     if (repeat.timer === null) {
       repeat.timer = setTimeout(flushRepeats, repeat.firstAt + REPEAT_WINDOW_MS - now);
       repeat.timer.unref?.();
@@ -307,8 +328,11 @@ export function setUncaughtErrorNotice(notice: UncaughtErrorNotice | null): void
 function uncaughtErrorReport(error: unknown): UncaughtErrorReport {
   const zh = app.getLocale().toLowerCase().startsWith('zh');
   const title = zh ? '应用发生内部错误' : 'A JavaScript error occurred in the main process';
+  const rotatedPath = logFilePath === null ? null : `${logFilePath}.1`;
   const shownPath =
-    logFilePath !== null && !existsSync(logFilePath) ? `${logFilePath}.1` : logFilePath;
+    logFilePath !== null && rotatedPath !== null && !existsSync(logFilePath) && existsSync(rotatedPath)
+      ? rotatedPath
+      : logFilePath;
   const logLine =
     shownPath === null
       ? zh
