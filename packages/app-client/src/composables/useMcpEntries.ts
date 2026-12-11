@@ -5,6 +5,7 @@ import {
   type AppMcpEntriesQuery,
   type AppMcpEntry,
   type AppMcpServerConflict,
+  type AppMcpServerLocator,
 } from '@moonshot-ai/app-core/api';
 import { getClientApi } from '../client/api';
 import { extensionListErrorMessage, useExtensionList } from './useExtensionList';
@@ -33,10 +34,18 @@ export function mcpConflictDetails(error: unknown): readonly AppMcpServerConflic
   return details.conflicts as AppMcpServerConflict[];
 }
 
+function authLocatorOf(entry: AppMcpEntry): AppMcpServerLocator | undefined {
+  if (entry.source !== 'plugin' || entry.plugin === undefined) return undefined;
+  const prefix = `plugin-${entry.plugin.id}:`;
+  const serverName = entry.name.startsWith(prefix) ? entry.name.slice(prefix.length) : entry.name;
+  return { source: 'plugin', pluginId: entry.plugin.id, serverName };
+}
+
 export function useMcpEntries() {
   const authorization = useMcpAuthorization();
   const list = useExtensionList<AppMcpEntry>();
-  const { entries, busy, rowErrors } = list;
+  const { entries, loaded, busy, rowErrors } = list;
+  let loadedProjectId: string | null | undefined;
 
   const bySource = (source: AppMcpEntry['source']) => entries.value.filter((entry) => entry.source === source);
   const groups = computed(() => ({
@@ -48,12 +57,16 @@ export function useMcpEntries() {
   function refreshAuthorization(items: readonly AppMcpEntry[]): void {
     const targets = items
       .filter((entry) => entry.source === 'custom' || (entry.source === 'plugin' && entry.enabled))
-      .map((entry) => ({
-        name: entry.name,
-        transport: entry.transport,
-        enabled: entry.enabled,
-        ...(entry.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
-      }));
+      .map((entry) => {
+        const locator = authLocatorOf(entry);
+        return {
+          name: entry.name,
+          transport: entry.transport,
+          enabled: entry.enabled,
+          ...(locator === undefined ? {} : { locator }),
+          ...(entry.scope === 'project' && entry.projectDir !== undefined ? { cwd: entry.projectDir } : {}),
+        };
+      });
     void authorization.refreshServers(targets).catch(() => undefined);
   }
 
@@ -61,14 +74,25 @@ export function useMcpEntries() {
     const customQuery: AppMcpEntriesQuery = projectId === null
       ? { sources: ['custom'], scopes: ['global'] }
       : { sources: ['custom'], scopes: ['project'], projectId };
-    await list.runRefresh(async () => {
-      const api = getClientApi();
-      const [custom, fixed] = await Promise.all([
-        api.listMcpEntries(customQuery),
-        api.listMcpEntries({ sources: ['plugin', 'managed'] }),
-      ]);
-      return [...custom, ...fixed];
-    }, refreshAuthorization);
+    await list.runRefresh(
+      async () => {
+        const api = getClientApi();
+        const [custom, fixed] = await Promise.all([
+          api.listMcpEntries(customQuery),
+          api.listMcpEntries({ sources: ['plugin', 'managed'] }),
+        ]);
+        return [...custom, ...fixed];
+      },
+      (merged) => {
+        loadedProjectId = projectId;
+        refreshAuthorization(merged);
+      },
+      () => {
+        if (loadedProjectId === projectId) return;
+        entries.value = [];
+        loaded.value = false;
+      },
+    );
   }
 
   async function setEnabled(entry: AppMcpEntry, enabled: boolean): Promise<boolean> {
@@ -81,7 +105,9 @@ export function useMcpEntries() {
       entries.value = entries.value.map((item) =>
         mcpEntryKey(item) === key ? { ...item, enabled: updated.enabled } : item,
       );
-      if (enabled) refreshAuthorization([entry]);
+      if (updated.enabled) {
+        refreshAuthorization(entries.value.filter((item) => mcpEntryKey(item) === key));
+      }
       return true;
     } catch (err) {
       rowErrors[key] = extensionListErrorMessage(err);

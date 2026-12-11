@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type AppMcpEntriesQuery, type AppMcpEntry } from '@moonshot-ai/app-core/api';
 import { initClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { __resetMcpAuthorizationForTests } from '../src/composables/useMcpAuthorization';
+import { __resetMcpAuthorizationForTests, useMcpAuthorization } from '../src/composables/useMcpAuthorization';
 import { mcpConflictDetails, mcpTargetOf, useMcpEntries } from '../src/composables/useMcpEntries';
 
 const apiMock = {
@@ -86,9 +86,9 @@ describe('useMcpEntries', () => {
     expect(apiMock.setMcpEntryEnabled).not.toHaveBeenCalled();
   });
 
-  it('keeps the previous list when a broken config file fails a refresh', async () => {
+  it('keeps the previous list when manually refreshing the same scope fails', async () => {
     const mcp = useMcpEntries();
-    await mcp.refresh(null);
+    await mcp.refresh('proj-1');
     apiMock.listMcpEntries.mockRejectedValue(new DaemonApiError({
       code: 40001,
       msg: 'Invalid JSON in /work/proj/.mcp.json',
@@ -99,6 +99,7 @@ describe('useMcpEntries', () => {
 
     expect(mcp.error.value).toContain('/work/proj/.mcp.json');
     expect(mcp.groups.value.custom).toHaveLength(1);
+    expect(mcp.loaded.value).toBe(true);
   });
 
   it('extracts conflict details from a 40944 DaemonApiError', () => {
@@ -113,5 +114,68 @@ describe('useMcpEntries', () => {
       { name: 'pg', source: 'custom', scope: 'global', configPath: '/home/u/.kimi-code/mcp.json' },
     ]);
     expect(mcpConflictDetails(new Error('other'))).toEqual([]);
+  });
+
+  it('inspects plugin servers with plugin locators so custom servers in the same batch still get live OAuth discovery', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? [entry({ name: 'linear', transport: 'http', summary: 'https://mcp.example.com/linear' })]
+        : [entry({ name: 'plugin-acme:tools', source: 'plugin', editable: false, transport: 'http', plugin: { id: 'acme', name: 'Acme' } })],
+    );
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { source: string; name?: string; pluginId?: string; serverName?: string }[]) => {
+      for (const locator of locators) {
+        if (locator.source === 'global' && locator.name?.startsWith('plugin-')) {
+          throw new DaemonApiError({ code: 40408, msg: `MCP server "${locator.name}" was not found`, requestId: 'req-4' });
+        }
+      }
+      return [{ name: 'linear', authStatus: 'oauth-required' as const }];
+    });
+
+    const mcp = useMcpEntries();
+    await mcp.refresh(null);
+    await vi.waitFor(() => expect(useMcpAuthorization().states['linear']?.status).toBe('oauth-required'));
+
+    expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        { source: 'global', name: 'linear' },
+        { source: 'plugin', pluginId: 'acme', serverName: 'tools' },
+      ]),
+      undefined,
+    );
+  });
+
+  it('probes a custom HTTP server for OAuth right after enabling it', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom')
+        ? [entry({ name: 'linear', transport: 'http', enabled: false })]
+        : [],
+    );
+    apiMock.setMcpEntryEnabled.mockResolvedValue(entry({ name: 'linear', transport: 'http', enabled: true }));
+    const mcp = useMcpEntries();
+    await mcp.refresh(null);
+    apiMock.inspectMcpAuthStatuses.mockClear();
+
+    await mcp.setEnabled(mcp.groups.value.custom[0]!, true);
+    await vi.waitFor(() => expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'linear' }], undefined));
+  });
+
+  it('clears stale rows from another scope when switching to a project whose config fails to load', async () => {
+    const mcp = useMcpEntries();
+    await mcp.refresh(null);
+    expect(mcp.groups.value.custom).toHaveLength(1);
+
+    apiMock.listMcpEntries.mockRejectedValueOnce(new DaemonApiError({
+      code: 40001,
+      msg: 'Invalid JSON in /work/proj/.mcp.json',
+      requestId: 'req-5',
+    }));
+    await mcp.refresh('proj-1');
+
+    expect(mcp.groups.value.custom).toHaveLength(0);
+    expect(mcp.loaded.value).toBe(false);
+    expect(mcp.error.value).toContain('/work/proj/.mcp.json');
+
+    await mcp.refresh('proj-1');
+    expect(mcp.groups.value.custom).toHaveLength(1);
   });
 });

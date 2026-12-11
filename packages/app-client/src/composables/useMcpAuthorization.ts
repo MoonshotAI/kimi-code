@@ -174,6 +174,7 @@ interface ServerAuthTarget {
   name: string;
   transport: 'stdio' | 'http' | 'sse';
   enabled: boolean;
+  locator?: AppMcpServerLocator;
   cwd?: string;
 }
 
@@ -196,7 +197,7 @@ async function refreshServers(targets: readonly ServerAuthTarget[]): Promise<voi
         (async () => {
           const remote = group.filter((item) => item.enabled && item.transport !== 'stdio');
           if (remote.length === 0) return [];
-          return api.inspectMcpAuthStatuses(remote.map((item) => ({ source: 'global', name: item.name })), options);
+          return api.inspectMcpAuthStatuses(remote.map((item) => item.locator ?? { source: 'global', name: item.name }), options);
         })(),
       ]);
       const offlineByName = new Map(

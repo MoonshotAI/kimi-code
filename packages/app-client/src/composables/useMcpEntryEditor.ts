@@ -43,14 +43,15 @@ export function useMcpEntryEditor(options: {
     return undefined;
   });
 
-  const canSave = computed(() =>
-    !loadingEntry.value &&
-    !parsing.value &&
-    !submitting.value &&
+  const isValidInput = computed(() =>
     text.value.trim() !== '' &&
     parseErrors.value.length === 0 &&
     parsedServers.value.length > 0 &&
     editStructureError.value === undefined,
+  );
+
+  const canSave = computed(() =>
+    !loadingEntry.value && !parsing.value && !submitting.value && isValidInput.value,
   );
 
   function clearParseTimer(): void {
@@ -96,6 +97,8 @@ export function useMcpEntryEditor(options: {
     (isOpen) => {
       clearParseTimer();
       if (!isOpen) {
+        parseGeneration += 1;
+        loadGeneration += 1;
         activeController?.abort();
         activeController = undefined;
         return;
@@ -143,25 +146,15 @@ export function useMcpEntryEditor(options: {
 
   function cancel(): void {
     clearParseTimer();
+    parseGeneration += 1;
+    loadGeneration += 1;
     activeController?.abort();
     activeController = undefined;
     submitting.value = false;
   }
 
   async function submit(): Promise<boolean> {
-    if (!canSave.value || loadingEntry.value) return false;
-    if (parseTimer !== undefined) {
-      clearParseTimer();
-      parseTimer = undefined;
-      await validateNow(text.value);
-    }
     if (!canSave.value) return false;
-
-    const servers = parsedServers.value.map((server) => ({ name: server.name, entry: server.entry }));
-    const currentEntry = toValue(options.entry);
-    const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
-    const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
-    const projectId = target.scope === 'project' ? target.projectId : undefined;
     const controller = new AbortController();
     activeController = controller;
     submitting.value = true;
@@ -169,12 +162,25 @@ export function useMcpEntryEditor(options: {
     submitError.value = null;
 
     try {
+      if (parseTimer !== undefined) {
+        clearParseTimer();
+        parseTimer = undefined;
+        await validateNow(text.value);
+      }
+      if (controller.signal.aborted || !isValidInput.value) return false;
+
+      const servers = parsedServers.value.map((server) => ({ name: server.name, entry: server.entry }));
+      const currentEntry = toValue(options.entry);
+      const mode: 'create' | 'update' = currentEntry !== null ? 'update' : 'create';
+      const target = currentEntry === null ? { scope: 'global' as const } : mcpTargetOf(currentEntry);
+      const projectId = target.scope === 'project' ? target.projectId : undefined;
       const api = getClientApi();
       for (const server of servers) {
+        const { enabled: _enabled, ...probeEntry } = server.entry;
         const result = await api.testMcpEntry(
           {
             name: server.name,
-            entry: server.entry,
+            entry: probeEntry,
             ...(projectId === undefined ? {} : { projectId }),
           },
           { signal: controller.signal },

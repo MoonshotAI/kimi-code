@@ -18,6 +18,7 @@ export function useExtensionList<T>() {
   async function runRefresh(
     load: () => Promise<readonly T[]>,
     onLoaded?: (items: readonly T[]) => void,
+    onError?: () => void,
   ): Promise<void> {
     const current = ++generation;
     loading.value = true;
@@ -31,6 +32,7 @@ export function useExtensionList<T>() {
     } catch (err) {
       if (current !== generation) return;
       error.value = extensionListErrorMessage(err);
+      onError?.();
     } finally {
       if (current === generation) loading.value = false;
     }

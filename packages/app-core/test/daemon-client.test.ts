@@ -973,6 +973,19 @@ describe('DaemonKimiWebApi MCP entries', () => {
     expect(toggled.enabled).toBe(false);
     expect(tracedRequests.slice(firstTrace, firstTrace + 4).map((item) => item.body)).toEqual([undefined, undefined, undefined, undefined]);
   });
+
+  it('gives connection tests a timeout budget that covers slow startupTimeoutMs', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new DOMException('signal timed out', 'TimeoutError')));
+    const api = createApi();
+
+    const slow = await api.testMcpEntry({ name: 'slow', entry: { command: 'npx', startupTimeoutMs: 180_000 } })
+      .catch((error: unknown) => error);
+    const standard = await api.testMcpEntry({ name: 'standard', entry: { command: 'npx' } })
+      .catch((error: unknown) => error);
+
+    expect(slow).toMatchObject({ timeoutMs: 195_000 });
+    expect(standard).toMatchObject({ timeoutMs: 120_000 });
+  });
 });
 
 describe('DaemonKimiWebApi request timeout budgets', () => {

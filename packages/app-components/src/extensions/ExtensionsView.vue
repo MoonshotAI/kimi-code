@@ -124,18 +124,23 @@ function ensureSkillsLoaded(): void {
   void skills.refresh(selectedProjectId.value);
 }
 
+async function refreshMcpList(projectId: string | null): Promise<void> {
+  await mcp.refresh(projectId);
+  if (mcp.error.value !== null && props.active && topTab.value === 'installed' && installedTab.value === 'mcp') {
+    showFailureToast(mcp.error.value);
+  }
+}
+
 function ensureMcpLoaded(): void {
   if (mcpLoadedOnce) return;
   mcpLoadedOnce = true;
-  void mcp.refresh(selectedProjectId.value).then(() => {
-    if (mcp.error.value !== null && installedTab.value === 'mcp') showFailureToast(mcp.error.value);
-  });
+  void refreshMcpList(selectedProjectId.value);
 }
 
 function refreshCurrentInstalledTab(): void {
   if (installedTab.value === 'plugins') void refreshAuthorizations();
   else if (installedTab.value === 'skills') void skills.refresh(selectedProjectId.value);
-  else void mcp.refresh(selectedProjectId.value);
+  else void refreshMcpList(selectedProjectId.value);
 }
 
 watch(
@@ -176,7 +181,7 @@ watch([selectedProjectId, installedTab], ([projectId, tab], previous) => {
     void skills.refresh(projectId);
   }
   if (mcpLoadedOnce && (tab === 'mcp' || scopeChanged)) {
-    void mcp.refresh(projectId);
+    void refreshMcpList(projectId);
   }
 });
 
@@ -191,7 +196,7 @@ watch(
   (next, previous) => {
     if (previous === undefined || next === previous) return;
     if (skillsLoadedOnce) void skills.refresh(selectedProjectId.value);
-    if (mcpLoadedOnce) void mcp.refresh(selectedProjectId.value);
+    if (mcpLoadedOnce) void refreshMcpList(selectedProjectId.value);
   },
 );
 
@@ -221,10 +226,13 @@ async function onRefresh(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    if (topTab.value === 'installed' && installedTab.value !== 'plugins') {
-      const target = installedTab.value === 'skills' ? skills : mcp;
-      await target.refresh(selectedProjectId.value);
-      if (target.error.value !== null) showFailureToast(target.error.value);
+    if (topTab.value === 'installed' && installedTab.value === 'mcp') {
+      await refreshMcpList(selectedProjectId.value);
+      return;
+    }
+    if (topTab.value === 'installed' && installedTab.value === 'skills') {
+      await skills.refresh(selectedProjectId.value);
+      if (skills.error.value !== null) showFailureToast(skills.error.value);
       return;
     }
     await refresh(true);
@@ -503,7 +511,7 @@ function onPluginAdded(): void {
             @toggle="onMcpToggle"
             @manage-plugin="openPluginById"
             @authorized="trackMcpAuthResult"
-            @retry="mcp.refresh(selectedProjectId)"
+            @retry="refreshMcpList(selectedProjectId)"
           />
         </template>
       </div>

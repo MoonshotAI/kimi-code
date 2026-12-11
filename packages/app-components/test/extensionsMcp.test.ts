@@ -210,8 +210,11 @@ beforeEach(() => {
   apiMock.listCapabilities.mockResolvedValue([]);
   apiMock.listSkillEntries.mockResolvedValue([]);
   apiMock.getMcpAuthStatuses.mockResolvedValue([]);
-  apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { name: string }[]) =>
-    locators.map((item) => ({ name: item.name, authStatus: authByName[item.name] ?? 'not-applicable' })),
+  apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: ({ source: 'global'; name: string } | { source: 'plugin'; pluginId: string; serverName: string })[]) =>
+    locators.map((item) => {
+      const runtimeName = item.source === 'plugin' ? `plugin-${item.pluginId}:${item.serverName}` : item.name;
+      return { name: runtimeName, authStatus: authByName[runtimeName] ?? 'not-applicable' };
+    }),
   );
   apiMock.beginMcpAuth.mockResolvedValue({ status: 'authorization-required', flowId: 'flow-1', authorizationUrl: 'https://auth.example.com/authorize' });
   apiMock.completeMcpAuth.mockImplementation(() => new Promise(() => {}));
@@ -513,5 +516,90 @@ describe('ExtensionsView MCP tab', () => {
       [{ name: 'proj-pg', entry: { command: 'npx', args: ['-y', 'proj-pg', '--readonly'] } }],
     );
     expect(dialog()).toBeNull();
+  });
+
+  it('probes a disabled server without its enabled flag while keeping it disabled on save', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) =>
+      query?.sources?.includes('custom') ? [entry({ name: 'pg', enabled: false })] : [],
+    );
+    apiMock.readMcpEntry.mockResolvedValue({
+      name: 'pg',
+      scope: 'global',
+      configPath: '/home/u/.kimi-code/mcp.json',
+      entry: { command: 'npx', args: ['-y', 'pg'], enabled: false },
+    });
+    await mountView();
+    await openMcpTab();
+
+    rowByTitle('pg').querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await vi.advanceTimersByTimeAsync(20);
+    await settle();
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(20);
+    await settle();
+
+    const testedEntry = apiMock.testMcpEntry.mock.calls[0]?.[0]?.entry as Record<string, unknown>;
+    expect(testedEntry.enabled).not.toBe(false);
+    expect(apiMock.saveMcpEntries).toHaveBeenCalledWith(
+      { scope: 'global' },
+      'update',
+      [{ name: 'pg', entry: { command: 'npx', args: ['-y', 'pg'], enabled: false } }],
+    );
+  });
+
+  it('does not test or save when cancelled while pre-submit validation is still running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let finishParse!: (value: unknown) => void;
+    await mountView();
+    await openMcpTab();
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('添加 MCP'))!.click();
+    await settle();
+
+    await typeJson('{"mcpServers":{"docs":{"command":"npx"}}}');
+    expect(dialogButton('保存').disabled).toBe(false);
+
+    apiMock.parseMcpEntries.mockImplementationOnce(() => new Promise((resolve) => {
+      finishParse = resolve;
+    }));
+    const textarea = dialog()!.querySelector<HTMLTextAreaElement>('textarea')!;
+    textarea.value = '{"mcpServers":{"docs":{"command":"npx","args":["-y","docs"]}}}';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    dialogButton('保存').click();
+    await vi.advanceTimersByTimeAsync(10);
+    dialogButton('取消').click();
+    finishParse({ servers: [{ name: 'docs', transport: 'stdio', entry: { command: 'npx', args: ['-y', 'docs'] } }], errors: [] });
+    await vi.advanceTimersByTimeAsync(50);
+    await settle();
+
+    expect(apiMock.testMcpEntry).not.toHaveBeenCalled();
+    expect(apiMock.saveMcpEntries).not.toHaveBeenCalled();
+  });
+
+  it('shows a toast and error state instead of stale global rows when switching to a project with a broken config', async () => {
+    await mountView();
+    await openMcpTab();
+    expect(rowByTitle('pg')).toBeDefined();
+
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.projectId === 'p-1') {
+        throw new DaemonApiError({ code: 40001, msg: 'Invalid JSON in /work/kimi-code/.mcp.json', requestId: 'req-7' });
+      }
+      return query?.sources?.includes('custom') ? globalEntries() : fixedEntries();
+    });
+    fakes.toast.mockClear();
+
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    expect(fakes.toast).toHaveBeenCalledWith(expect.objectContaining({ title: '刷新失败' }));
+    expect(host.querySelector('.ext-item__name')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('/work/kimi-code/.mcp.json');
   });
 });

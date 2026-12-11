@@ -132,6 +132,9 @@ const HOST_READ_MAX_BYTES = 10_485_760;
 
 const OAUTH_REGION_PROBE_TIMEOUT_MS = 5_000;
 
+const MCP_TEST_MIN_TIMEOUT_MS = 120_000;
+const MCP_TEST_TIMEOUT_BUFFER_MS = 15_000;
+
 const AGENT_TURNS_TIMEOUT_MS = 2 * 60_000;
 const FEEDBACK_UPLOAD_TIMEOUT_MS = Infinity;
 const CAPABILITY_PERMISSIONS_TIMEOUT_MS = 250_000;
@@ -1460,8 +1463,12 @@ export class DaemonKimiWebApi implements KimiWebApi {
   ): Promise<AppMcpEntryTestResult> {
     const body: Record<string, unknown> = { name: input.name, entry: input.entry };
     if (input.projectId !== undefined) body['project_id'] = input.projectId;
+    const configuredStartupMs = typeof input.entry['startupTimeoutMs'] === 'number' && Number.isFinite(input.entry['startupTimeoutMs'])
+      ? Math.max(0, input.entry['startupTimeoutMs'])
+      : 0;
     const data = await this.http.post<WireMcpEntryTestResult>('/mcp/entries:test', body, {
       signal: options?.signal,
+      timeoutMs: Math.max(MCP_TEST_MIN_TIMEOUT_MS, configuredStartupMs + MCP_TEST_TIMEOUT_BUFFER_MS),
       sensitive: true,
     });
     return toAppMcpEntryTestResult(data);
