@@ -22,3 +22,17 @@ it('registers the kimi-markdown custom components once, not once per mounted ins
   expect(vi.mocked(setCustomComponents)).toHaveBeenCalledTimes(1);
   expect(vi.mocked(setCustomComponents)).toHaveBeenCalledWith('kimi-markdown', expect.objectContaining({ image: expect.anything() }));
 });
+
+it('renders raw HTML image tags as native elements', async () => {
+  for (const text of [
+    '<image src="https://example.com/image.png" title="Caption"></image>',
+    '<svg><image href="https://example.com/image.png" /></svg>',
+  ]) {
+    const app = createSSRApp({ render: () => h(Markdown, { text }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(ResolveImageKey, async (src: string) => src);
+    const html = await renderToString(app);
+    expect(html).toContain('<image');
+    expect(html).toContain('https://example.com/image.png');
+  }
+});
