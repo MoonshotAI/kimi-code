@@ -808,7 +808,7 @@ it('reports compaction as running immediately while compactSession is in flight 
   expect(h.client.compaction.value).toBeNull();
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
   expect(h.client.compact()).toBe('sent');
-  expect(h.client.compaction.value).toEqual({ status: 'running' });
+  expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: expect.any(Number) });
   expect(h.client.wouldEnqueuePrompt()).toBe(true);
   expect(h.client.compact()).toBe('compacting');
   expect(api.compactSession).toHaveBeenCalledTimes(1);
@@ -816,6 +816,50 @@ it('reports compaction as running immediately while compactSession is in flight 
   rejectCompact(new Error('network down'));
   await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
+});
+
+it('keeps the compaction start time per session across session switches and refreshes it for the next compaction', async () => {
+  const h = await setup();
+  const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
+  api.compactSession = vi.fn().mockResolvedValue({});
+  await h.client.selectSession('a');
+  await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const startedAt = Date.now();
+
+    expect(h.client.compact()).toBe('sent');
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+    await vi.advanceTimersByTimeAsync(100);
+    h.compaction('a', 'started');
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+
+    await vi.advanceTimersByTimeAsync(7_000);
+    await h.client.selectSession('b');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toBeNull();
+    const otherStartedAt = Date.now();
+    h.compaction('b', 'started');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: otherStartedAt });
+
+    await h.client.selectSession('a');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+
+    h.compaction('a', 'completed');
+    await vi.waitFor(() => expect(h.client.compaction.value).toBeNull());
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    const restartedAt = Date.now();
+    h.compaction('a', 'started');
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: restartedAt });
+    expect(restartedAt).toBeGreaterThan(startedAt + 15_000);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('skips a queued /compact when an auto compaction completed while it waited', async () => {

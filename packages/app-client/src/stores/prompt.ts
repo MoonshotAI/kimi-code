@@ -394,6 +394,7 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
     beginContinueTurnStart,
     settleContinueTurnStart,
     isContinueTurnStarting,
+    compactStartingSessions,
     beginCompactStart,
     holdCompactStartGrace,
     settleCompactStart,
