@@ -37,7 +37,7 @@ followUiPreferences(
 );
 
 watch(
-  () => uiPreferencesStore().synced,
+  () => uiPreferencesStore().liveSynced,
   (synced) => {
     if (!synced) return;
     syncFromPreferences();
@@ -56,7 +56,7 @@ function setRunningSendMode(mode: RunningSendMode): void {
 
 function noteDefaultRunningSteerTriggered(): void {
   if (runningSendTipSeen || runningSendTipPending) return;
-  if (!uiPreferencesStore().synced) {
+  if (!uiPreferencesStore().liveSynced) {
     runningSendTipPending = true;
     return;
   }

@@ -112,6 +112,7 @@ export function uiPreferenceWriteOps(key: string, previous: unknown, next: unkno
 
 export class UiPreferencesState {
   private currentMode: UiPreferencesMode = 'local';
+  private localOnly = false;
   private serverKey: string | undefined;
   private values: Record<string, unknown> = {};
   private revision: number | undefined;
@@ -136,6 +137,7 @@ export class UiPreferencesState {
 
   bind(serverKey: string): void {
     this.serverKey = serverKey;
+    this.localOnly = false;
     this.revision = undefined;
     this.inflight.clear();
     this.skippedWhilePending.clear();
@@ -163,7 +165,7 @@ export class UiPreferencesState {
   }
 
   write(key: string, next: unknown): boolean {
-    if (this.currentMode !== 'server') return false;
+    if (!this.bound || this.localOnly) return false;
     const ops = uiPreferenceWriteOps(key, this.values[key], next);
     if (ops.length === 0) return true;
     if (ops.some((op) => op.op === 'set' || op.op === 'unset')) {
@@ -247,6 +249,7 @@ export class UiPreferencesState {
     if (this.serverKey !== undefined) safeRemove(CACHE_PREFIX + this.serverKey);
     const keys = [...new Set([...Object.keys(this.values), ...Object.keys(UI_PREFERENCE_DEFINITIONS)])];
     this.currentMode = 'local';
+    this.localOnly = true;
     this.revision = undefined;
     this.queued = [];
     this.unconfirmed = [];

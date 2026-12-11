@@ -130,6 +130,7 @@ describe('useRunningSendMode', () => {
       initClientApi(createFakeKimiWebApi({ getUiPreferences: () => snapshot }));
       uiPreferences.bind('http://127.0.0.1:59992');
       uiPreferencesStore().synced = false;
+      uiPreferencesStore().liveSynced = false;
 
       const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
       const state = useRunningSendMode();
@@ -169,6 +170,7 @@ describe('useRunningSendMode', () => {
       uiPreferences.bind('http://127.0.0.1:59993');
       uiPreferences.applySnapshot({ revision: 1, values: {} });
       uiPreferencesStore().synced = false;
+      uiPreferencesStore().liveSynced = false;
 
       const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
       const state = useRunningSendMode();
@@ -176,6 +178,7 @@ describe('useRunningSendMode', () => {
       expect(state.runningSendTipVisible.value).toBe(false);
 
       uiPreferencesStore().synced = true;
+      uiPreferencesStore().liveSynced = true;
       await nextTick();
 
       expect(state.runningSendTipVisible.value).toBe(true);
@@ -184,6 +187,49 @@ describe('useRunningSendMode', () => {
 
       state.dismissRunningSendTip();
       expect(state.runningSendTipVisible.value).toBe(false);
+    } finally {
+      resetClientApi();
+    }
+  });
+
+  it('waits for the first live snapshot even when cached preferences are present', async () => {
+    const server = 'http://127.0.0.1:59996';
+    const map = stubStorage({
+      [`kimi-web.ui-preferences:${server}`]: JSON.stringify({ values: {} }),
+      [`kimi-web.ui-preferences-imported:${server}`]: '2',
+    });
+    const [{ uiPreferences, UI_PREFERENCE_KEYS }, { initClientApi, resetClientApi }, { createFakeKimiWebApi }, { uiPreferencesStore }] = await Promise.all([
+      import('@moonshot-ai/app-core/lib'),
+      import('../src/client/api'),
+      import('../src/testing/fakeKimiWebApi'),
+      import('../src/stores/uiPreferences'),
+    ]);
+    try {
+      let resolveSnapshot!: (value: { revision: number; values: Record<string, unknown> }) => void;
+      const snapshot = new Promise<{ revision: number; values: Record<string, unknown> }>((resolve) => {
+        resolveSnapshot = resolve;
+      });
+      initClientApi(createFakeKimiWebApi({ getUiPreferences: () => snapshot }));
+      uiPreferences.bind(server);
+      expect(uiPreferencesStore().synced).toBe(true);
+      void uiPreferencesStore().refresh();
+
+      const { useRunningSendMode } = await import('../src/composables/useRunningSendMode');
+      const state = useRunningSendMode();
+      state.noteDefaultRunningSteerTriggered();
+      expect(state.runningSendTipVisible.value).toBe(false);
+
+      resolveSnapshot({
+        revision: 4,
+        values: { [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: true },
+      });
+      await vi.waitFor(() => {
+        expect(uiPreferences.value(UI_PREFERENCE_KEYS.runningSendSteerTipDismissed)).toBe(true);
+      });
+      await nextTick();
+
+      expect(state.runningSendTipVisible.value).toBe(false);
+      expect(map.get(KEY_TIP)).toBe('1');
     } finally {
       resetClientApi();
     }

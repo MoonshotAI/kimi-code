@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
 import {
+  loadRunningSendMode,
   loadSidebarViewMode,
   savePinnedSessions,
+  saveRunningSendMode,
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
   uiPreferences,
@@ -227,5 +229,48 @@ describe('UI preferences store', () => {
     expect(localStorage.getItem(`kimi-web.ui-preferences-imported:${serverKey}`)).toBe('2');
     expect(state.values[UI_PREFERENCE_KEYS.sidebarRecentEmojis]).toEqual(['🐛', '🚀']);
     expect(state.values[UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]).toBe(true);
+  });
+
+  it('reimports all legacy keys when upgrading a v1 profile against a reset server', async () => {
+    const serverKey = 'desktop-embedded-reset';
+    uiPreferences.bind(serverKey);
+    localStorage.setItem(`kimi-web.ui-preferences-imported:${serverKey}`, '1');
+    localStorage.setItem(STORAGE_KEYS.pinnedSessions, JSON.stringify(['s1']));
+    localStorage.setItem(STORAGE_KEYS.recentEmojis, JSON.stringify(['🐛']));
+    uiPreferences.bind(serverKey);
+
+    const { api, state } = fakeServer();
+    await uiPreferencesStore().refresh();
+
+    expect(api.importUiPreferences).toHaveBeenCalledTimes(1);
+    expect(api.importUiPreferences.mock.calls[0]?.[0]).toEqual({
+      [PINNED]: ['s1'],
+      [UI_PREFERENCE_KEYS.sidebarRecentEmojis]: ['🐛'],
+    });
+    expect(state.values[PINNED]).toEqual(['s1']);
+    expect(sessionsStore().pinnedSessionIds).toEqual(['s1']);
+  });
+
+  it('keeps an explicit edit made before the first snapshot when the server holds a different value', async () => {
+    const serverKey = 'http://127.0.0.1:59995';
+    uiPreferences.bind(serverKey);
+    let release!: () => void;
+    const { api, state } = fakeServer({ [UI_PREFERENCE_KEYS.composerRunningSendMode]: 'steer' });
+    state.revision = 3;
+    api.getUiPreferences.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ revision: state.revision, values: { ...state.values } });
+        }),
+    );
+
+    const loading = uiPreferencesStore().refresh();
+    saveRunningSendMode('queue');
+    release();
+    await loading;
+    await vi.waitFor(() => expect(uiPreferences.hasQueued()).toBe(false));
+
+    expect(loadRunningSendMode()).toBe('queue');
+    expect(state.values[UI_PREFERENCE_KEYS.composerRunningSendMode]).toBe('queue');
   });
 });

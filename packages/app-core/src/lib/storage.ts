@@ -276,8 +276,8 @@ function writeLegacyPreference<T>(pref: UiPreferenceBinding<T>, value: T | undef
 }
 
 function writePreference<T>(pref: UiPreferenceBinding<T>, value: T): void {
-  if (uiPreferences.write(pref.key, value)) return;
-  writeLegacyPreference(pref, value);
+  const queued = uiPreferences.write(pref.key, value);
+  if (!queued || uiPreferences.mode !== 'server') writeLegacyPreference(pref, value);
 }
 
 uiPreferences.onChange((keys) => {
