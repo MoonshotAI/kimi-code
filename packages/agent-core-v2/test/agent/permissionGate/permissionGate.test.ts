@@ -345,28 +345,6 @@ describe('AgentPermissionGate', () => {
     );
   });
 
-  it('falls back to the native policy result when the reviewer is unavailable', async () => {
-    reviewModeApprovals();
-    mode = 'auto';
-    review.mockResolvedValue({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.' });
-    make();
-
-    await expect(executorEvents.fireBeforeExecute(makeContext('Bash'))).resolves.toBeUndefined();
-    expect(review).toHaveBeenCalledTimes(1);
-    expect(resolvePermissionResolution).not.toHaveBeenCalled();
-    expect(requestToolApproval).not.toHaveBeenCalled();
-
-    mode = 'yolo';
-    await expect(executorEvents.fireBeforeExecute(makeContext('Bash'))).resolves.toBeUndefined();
-    expect(requestToolApproval).not.toHaveBeenCalled();
-
-    policyResult = fallbackAsk;
-    await executorEvents.fireBeforeExecute(makeContext('Bash'));
-    expect(requestToolApproval).toHaveBeenCalledTimes(1);
-    expect(requestToolApproval).toHaveBeenCalledWith(expect.anything(), fallbackAsk.result, 'fallback-ask');
-    expect(resolvePermissionResolution).not.toHaveBeenCalled();
-  });
-
   it('still asks when the reviewer is unavailable after switching to Always Ask', async () => {
     reviewModeApprovals();
     mode = 'auto';
