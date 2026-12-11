@@ -64,6 +64,7 @@ import {
   parseDaemonFileUrl,
 } from './mediaRef';
 import { ISessionMediaStore } from './sessionMediaStore';
+import { fetchRemoteImage, isHttpUrl, RemoteImageFetchError } from './remoteImage';
 import { IAgentMediaResolverService } from './mediaResolver';
 import { createVideoUploader } from './registerMediaTools';
 import {
@@ -88,6 +89,8 @@ const IMAGE_MEMO_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_LOW_BYTES = 10 * 1024 * 1024;
+const REMOTE_IMAGE_UNSUPPORTED_REASON =
+  'the current model does not support image input; use a model with image input capability or convert the file to text';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -161,6 +164,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
   private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
   private readonly inlineOnlyUploads = new Set<string>();
   private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
+  private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
 
   async resolve(
     messages: readonly Message[],
@@ -213,6 +217,33 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           }
           if (daemonRef === undefined) {
             messageSlots.push([omittedMediaText(kind, omitted ?? 'unavailable', {})]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+        }
+        if (daemonRef === undefined && omitted === undefined && part.type === 'image_url' && isHttpUrl(url)) {
+          const model = requestModelOf(request);
+          if (
+            model.spec.capability?.image_in !== true ||
+            mediaSupportForRequest(request, 'image', position) === undefined
+          ) {
+            this.telemetry.track2('media_resolve_fallback', {
+              kind: 'image',
+              reason: 'unsupported',
+              model: model.spec.name,
+            });
+            messageSlots.push([remoteImageText(url, REMOTE_IMAGE_UNSUPPORTED_REASON)]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+          try {
+            const pending = this.localizeRemoteImage(url, model);
+            daemonRef = signal === undefined ? await pending : await abortable(pending, signal);
+            hydratedBlobRef = true;
+          } catch (error) {
+            signal?.throwIfAborted();
+            const reason = error instanceof RemoteImageFetchError ? error.message : 'download failed';
+            messageSlots.push([remoteImageText(url, `remote image could not be downloaded (${reason})`)]);
             changedMessages.add(messageIndex);
             continue;
           }
@@ -382,6 +413,37 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     const pending = this.writeBlobRefToMediaStore(part).catch(() => null);
     this.materializedBlobRefs.set(url, pending);
     return pending;
+  }
+
+  private localizeRemoteImage(url: string, model: RequestModel): Promise<DaemonFileRef> {
+    const cached = this.localizedRemoteImages.get(url);
+    if (cached !== undefined) return cached;
+    const pending = this.downloadRemoteImage(url, model);
+    pending.catch(() => undefined);
+    this.localizedRemoteImages.set(url, pending);
+    return pending;
+  }
+
+  private async downloadRemoteImage(url: string, model: RequestModel): Promise<DaemonFileRef> {
+    try {
+      const image = await fetchRemoteImage(url);
+      const reference = await this.mediaStore.put({
+        bytes: image.bytes,
+        mimeType: image.mimeType,
+        filename: image.filename,
+      });
+      const ref = parseDaemonFileUrl(reference);
+      if (ref === undefined) throw new Error('media store returned an invalid reference');
+      return ref;
+    } catch (error) {
+      this.telemetry.track2('media_resolve_fallback', {
+        kind: 'image',
+        reason: error instanceof RemoteImageFetchError && error.invalidContent ? 'invalid' : 'read_failed',
+        model: model.spec.name,
+      });
+      if (error instanceof RemoteImageFetchError) throw error;
+      throw new RemoteImageFetchError(error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async writeBlobRefToMediaStore(part: MediaPart): Promise<DaemonFileRef | null> {
@@ -933,6 +995,10 @@ function inlinePartBytes(part: ContentPart): number {
   if (!isMediaPart(part)) return 0;
   const url = mediaUrlOf(part);
   return isDataUrl(url) ? url.length : 0;
+}
+
+function remoteImageText(url: string, reason: string): ContentPart {
+  return { type: 'text', text: `[image omitted: ${reason}; source: ${JSON.stringify(url)}]` };
 }
 
 function unsupportedMedia(kind: ResolvedMediaKind, label: MediaLabel): ContentPart {

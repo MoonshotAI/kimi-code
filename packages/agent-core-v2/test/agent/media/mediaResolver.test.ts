@@ -734,7 +734,7 @@ describe('AgentMediaResolverService image strategy', () => {
     const tagPart: ContentPart = { type: 'text', text: IMAGE_TAG };
     const remotePart: ContentPart = {
       type: 'image_url',
-      imageUrl: { url: 'https://example.com/pic.png' },
+      imageUrl: { url: 'ms://provider-blob', id: 'provider-blob' },
     };
     const message = imageMessage(buildDaemonFileUrl(FILE_ID), tagPart, remotePart);
 
@@ -1045,6 +1045,185 @@ describe('AgentMediaResolverService image strategy', () => {
       expect(counting.gets).toBe(reads);
     },
   );
+});
+
+describe('AgentMediaResolverService remote image localization', () => {
+  function diskStore(): SessionMediaStoreService {
+    const storage = new FileStorageService(sessionDir);
+    return new SessionMediaStoreService(
+      makeSessionContext({ sessionId: 's', workspaceId: 'w', sessionDir, sessionScope: 'session', cwd: sessionDir }),
+      storage,
+      new JsonAtomicDocumentStore(storage),
+    );
+  }
+
+  it('downloads an http(s) image once into SessionMediaStore and reuses the upload across turns', async () => {
+    const remoteUrl = 'https://media.example.test/generated/pet.png';
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'application/octet-stream' } }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const store = diskStore();
+    const put = vi.spyOn(store, 'put');
+    const res = resolver(new Map(), sessionDir, store);
+    const upload = vi.fn(async (): Promise<ImageURLPart> => msImagePart('remote-pet'));
+    const req = requester({ uploadImage: upload });
+    const message = imageMessage(remoteUrl);
+
+    const [first, concurrent] = await Promise.all([
+      resolveMedia(res, [message], req),
+      resolveMedia(res, [message], req),
+    ]);
+    const second = await resolveMedia(res, [message], req);
+
+    expect(first).toEqual(concurrent);
+    expect(second).toEqual(first);
+    expect(first[0]!.content).toEqual([
+      { type: 'text', text: expect.stringMatching(/^<image name="pet\.png" path=".*\.png">$/) },
+      msImagePart('remote-pet'),
+      { type: 'text', text: '</image>' },
+    ]);
+    expect(JSON.stringify(first)).not.toContain(remoteUrl);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(put).toHaveBeenCalledTimes(1);
+    expect(upload).toHaveBeenCalledTimes(2);
+  });
+
+  it('inlines a localized remote image when the provider has no upload endpoint', async () => {
+    const remoteUrl = 'https://media.example.test/generated/pet.png';
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(PNG_BYTES, { status: 200 })));
+    const res = resolver(new Map(), sessionDir, diskStore());
+
+    const out = await resolveMedia(res, [imageMessage(remoteUrl)], requester({}));
+
+    expect(out[0]!.content).toEqual([
+      { type: 'text', text: expect.stringMatching(/^<image name="pet\.png" path=".*\.png">$/) },
+      { type: 'image_url', imageUrl: { url: PNG_DATA_URL } },
+      { type: 'text', text: '</image>' },
+    ]);
+  });
+
+  it('delivers an MCP resource_link image as an uploaded reference instead of a remote URL', async () => {
+    const remoteUrl = 'https://media.example.test/canva/pet.png';
+    const remoteFetch = vi.fn<typeof fetch>().mockResolvedValue(new Response(PNG_BYTES, { status: 200 }));
+    vi.stubGlobal('fetch', remoteFetch);
+    const store = diskStore();
+    const res = resolver(new Map(), sessionDir, store);
+    const toolName = 'mcp__canva__generate_image';
+    const result = await mcpResultToExecutableOutput({
+      isError: false,
+      content: [{ type: 'resource_link', uri: remoteUrl, name: 'pet.png', mimeType: 'image/png' }],
+    }, toolName, { attachmentStore: store, providerType: 'kimi' });
+    const messages: Message[] = [
+      { role: 'user', content: [{ type: 'text', text: 'Generate a pet photo.' }] },
+      { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'call_1', name: toolName, arguments: '{}' }] },
+      { role: 'tool', toolCallId: 'call_1', content: renderToolResultForModel(result) },
+    ];
+    const bodies: string[] = [];
+    const providerFetch: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      if (new URL(req.url).pathname === '/v1/files') return Response.json({ id: 'canva-pet' });
+      bodies.push(await req.text());
+      return mockCompletion();
+    };
+
+    const first = await generateKimiMediaRequest(res, messages, providerFetch);
+    const second = await generateKimiMediaRequest(res, [...messages, {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Done.' }],
+      toolCalls: [],
+    }], providerFetch);
+
+    expect(first.type).toBe('done');
+    expect(second.type).toBe('done');
+    expect(remoteFetch).toHaveBeenCalledTimes(1);
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body).toContain('ms://canva-pet');
+      expect(body).not.toContain(remoteUrl);
+    }
+  });
+
+  it.each([
+    { name: 'HTTP 403', response: () => new Response('forbidden', { status: 403 }), reason: 'HTTP 403' },
+    {
+      name: 'an HTML viewer page',
+      response: () => new Response('<!DOCTYPE html><html>viewer</html>', { status: 200, headers: { 'content-type': 'text/html' } }),
+      reason: 'not an image',
+    },
+  ])('degrades $name to a text reference carrying the URL and keeps the request usable', async ({ response, reason }) => {
+    const remoteUrl = 'https://media.example.test/canva/pet.png';
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => response()));
+    const res = resolver(new Map(), sessionDir, diskStore());
+    const messages: Message[] = [{
+      role: 'tool',
+      toolCallId: 'call_1',
+      content: [{ type: 'image_url', imageUrl: { url: remoteUrl } }],
+    }];
+    const bodies: string[] = [];
+    const providerFetch: typeof fetch = async (input, init) => {
+      const req = new Request(input, init);
+      const body = await req.text();
+      if (body.includes(remoteUrl) && body.includes('image_url')) {
+        return Response.json({ error: { message: 'media could not be downloaded' } }, { status: 422 });
+      }
+      bodies.push(body);
+      return mockCompletion();
+    };
+
+    const first = await generateKimiMediaRequest(res, messages, providerFetch);
+    const second = await generateKimiMediaRequest(res, messages, providerFetch);
+
+    expect(first.type).toBe('done');
+    expect(second.type).toBe('done');
+    expect(bodies).toHaveLength(2);
+    for (const body of bodies) {
+      expect(body).not.toContain('image_url');
+      expect(body).toContain('remote image could not be downloaded');
+      expect(body).toContain(reason);
+      expect(body).toContain('https://media.example.test/canva/pet.png');
+    }
+  });
+
+  it('skips downloading entirely when the model has no image_in capability', async () => {
+    const remoteUrl = 'https://media.example.test/canva/pet.png';
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const res = resolver(new Map(), sessionDir, diskStore());
+
+    const out = await resolveMedia(res, [imageMessage(remoteUrl)], requester({ imageIn: false }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(firstPart(out)).toEqual({
+      type: 'text',
+      text: `[image omitted: the current model does not support image input; use a model with image input capability or convert the file to text; source: "${remoteUrl}"]`,
+    });
+  });
+
+  it('propagates caller cancellation without poisoning the shared download cache', async () => {
+    const remoteUrl = 'https://media.example.test/canva/pet.png';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => {
+      await gate;
+      return new Response(PNG_BYTES, { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const res = resolver(new Map(), sessionDir, diskStore());
+    const controller = new AbortController();
+    const req = requester({});
+    const cancelled = resolveMedia(res, [imageMessage(remoteUrl)], req, controller.signal);
+    controller.abort();
+
+    await expect(cancelled).rejects.toMatchObject({ name: 'AbortError' });
+    release();
+    const retried = await resolveMedia(res, [imageMessage(remoteUrl)], req);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(retried[0]!.content[1]).toEqual({ type: 'image_url', imageUrl: { url: PNG_DATA_URL } });
+  });
 });
 
 describe('AgentMediaResolverService image upload', () => {

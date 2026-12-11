@@ -1,8 +1,18 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
-import { createTestHome, deferred, fakeMcpServer, readMcpCalls, readMcpStarts } from '@moonshot-ai/testkit/fixtures';
+import {
+  createTestHome,
+  deferred,
+  fakeMcpServer,
+  readMcpCalls,
+  readMcpStarts,
+  solidPng,
+  startFakeMcpHttpServer,
+} from '@moonshot-ai/testkit/fixtures';
 import { agent as subagent, call, createFakeModel, held, reply, say, thinkSigned, withUsage } from '@moonshot-ai/testkit/model';
 import { verifyModelOnce } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
@@ -633,6 +643,94 @@ base.for(PROVIDERS)('sends MCP tool names that the $type protocol accepts', asyn
       await agent.dispose();
     } finally {
       await manager.shutdown();
+      await model.close();
+      await home.remove();
+    }
+  }
+});
+
+base('localizes a remote MCP resource_link image before handing it to the model and keeps later turns usable', async () => {
+  const home = await createTestHome('mcp-remote-image');
+  const png = solidPng(2, 2);
+  let imageHits = 0;
+  const imageHttp = createServer((req, res) => {
+    imageHits += 1;
+    res.writeHead(200, { 'content-type': 'application/octet-stream' });
+    res.end(png);
+  });
+  await new Promise<void>((resolve) => imageHttp.listen(0, '127.0.0.1', resolve));
+  const imageUrl = `http://127.0.0.1:${String((imageHttp.address() as AddressInfo).port)}/pet.png`;
+  const mcpServer = await startFakeMcpHttpServer({
+    name: 'canva',
+    tools: [{ name: 'generate-image' }],
+    intercept: (request) => {
+      if (!request.rpcMethods.includes('tools/call')) return undefined;
+      const rpc = JSON.parse(request.body) as { id: number | string };
+      return {
+        status: 200,
+        json: {
+          jsonrpc: '2.0',
+          id: rpc.id,
+          result: {
+            content: [
+              { type: 'text', text: '{"jobId":"job-1","status":"SUCCESS"}' },
+              { type: 'resource_link', uri: imageUrl, name: 'pet.png', mimeType: 'image/png' },
+            ],
+          },
+        },
+      };
+    },
+  });
+  const model = createFakeModel();
+  const host = new HostEnvironmentService();
+  await host.ready;
+  const manager: McpConnectionManager = new McpConnectionManager({
+    environmentResolver: {
+      _serviceBrand: undefined,
+      inspect: () => agent.get(IAgentEnvironmentService).inspect(),
+      acquire: (_binding, required) => agent.get(IAgentEnvironmentService).acquire(required),
+      acquireWhenReady: (_binding, required) => agent.get(IAgentEnvironmentService).acquireWhenReady(required),
+    },
+    environmentId: 'local',
+    stdioCwd: home.workspace,
+  });
+  const agent = createTestAgent(
+    { model, cwd: home.workspace },
+    appService(IHostEnvironment, host),
+    execEnvServices({ processRunner: new HostProcessService() }),
+    mcpServices({ manager }),
+    permissionModeServices('yolo'),
+  );
+  try {
+    agent.configure({ modelCapabilities: { image_in: true, tool_use: true, maxContextSize: 131_072 } });
+    await manager.connectAll({ canva: { transport: 'http', url: mcpServer.url } });
+    model.script(
+      reply(call('mcp__canva__generate-image', {}, { id: 'gen-1' })),
+      say('Here is your generated pet photo.'),
+      say('Still able to chat.'),
+    );
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Generate a cute furry pet photo.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Thanks, what next?' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(3);
+    const afterTool = JSON.stringify(requests[1]!.body);
+    const followUp = JSON.stringify(requests[2]!.body);
+    expect(afterTool).not.toContain(imageUrl);
+    expect(followUp).not.toContain(imageUrl);
+    expect(afterTool).toContain('ms://file-0');
+    expect(followUp).toContain('ms://file-0');
+    expect(imageHits).toBe(1);
+    verifyModelOnce(model);
+  } finally {
+    try {
+      await agent.dispose();
+    } finally {
+      await manager.shutdown();
+      await mcpServer.close();
+      await new Promise<void>((resolve, reject) => imageHttp.close((err) => err ? reject(err) : resolve()));
       await model.close();
       await home.remove();
     }

@@ -2846,7 +2846,7 @@ describe('Agent loop', () => {
           type: 'image_url',
           imageUrl: { url: 'kimi-file://file_4', id: 'other' },
         },
-        { type: 'image_url', imageUrl: { url: 'https://example.com/no-id.png' } },
+        { type: 'image_url', imageUrl: { url: 'data:image/png;base64,AAAA' } },
         {
           type: 'image_url',
           imageUrl: { url: 'ms://provider-blob', id: 'prov_1' },

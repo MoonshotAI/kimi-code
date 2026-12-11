@@ -218,7 +218,7 @@ MCP tool results follow three rules: **text and structured data** go directly to
 
 - **Large lists offloaded to files**: Attachment paths and compression notes count toward the tool-output budget. Very long lists are saved to a text file, and a `kimi-file://` pointer remains visible for `Read` pagination even when the accompanying text is truncated.
 - **Cancellation and failures**: Canceling a tool call stops further attachment processing and signals active writes to stop; if decoding or saving fails, the result states clearly that the original could not be preserved while keeping other usable output.
-- **Resource links**: Returned remote resource links are not downloaded automatically.
+- **Resource links**: Non-image remote resource links are not downloaded automatically. Remote image links are downloaded locally before the model request, validated as images, and saved to the session's media storage; if an image cannot be downloaded or the current model does not support image input, the agent receives a text reference with the original URL instead.
 
 ## Security
 
