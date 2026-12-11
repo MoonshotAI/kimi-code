@@ -89,10 +89,10 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   const continuation = held('continuation', reply(say(verdict), updateGoal('complete')));
   const continuationFailure = httpError(400, { message: 'Continuation rejected by the model fixture.' });
 
-  async function bootGoal(step: typeof continuation | typeof continuationFailure) {
+  async function bootGoal(...steps: Array<ReturnType<typeof say> | typeof continuationFailure>) {
     const c = await boot();
     const fixture = model!;
-    fixture.script(createGoal('Review the results and report your verdict'), say(interimText), step);
+    fixture.script(createGoal('Review the results and report your verdict'), say(interimText), ...steps);
     c.onRequest('session/request_permission', () => ({
       outcome: { outcome: 'selected', optionId: 'approve_once' },
     }));
@@ -100,6 +100,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
 
     return {
       continuationHold: fixture.hold('continuation'),
+      waitForGoalSummary: () => fixture.waitForRequest(3),
       prompt: (text: string, optIn = true) => c.send('session/prompt', {
         sessionId,
         prompt: [{ type: 'text', text }],
@@ -114,7 +115,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   }
 
   it('waits for a goal continuation and rejects a second prompt while it runs', { timeout: 90_000 }, async () => {
-    const { prompt, continuationHold, output } = await bootGoal(continuation);
+    const { prompt, continuationHold, output, waitForGoalSummary } = await bootGoal(continuation, say('Goal summary.'));
     let answered = false;
     const result = prompt('Review the results.').finally(() => { answered = true; });
 
@@ -128,6 +129,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     }
     await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
     expect(output()).toBe(interimText + verdict);
+    await waitForGoalSummary();
   });
 
   it('returns a continuation failure on the original prompt', { timeout: 90_000 }, async () => {
@@ -150,7 +152,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
   });
 
   it('answers a prompt without opt-in before its goal continuation finishes', { timeout: 90_000 }, async () => {
-    const { prompt, continuationHold, output } = await bootGoal(continuation);
+    const { prompt, continuationHold, output, waitForGoalSummary } = await bootGoal(continuation, say('Goal summary.'));
     const result = prompt('Review the results.', false);
     try {
       await continuationHold.reached({ timeoutMs: 30_000 });
@@ -160,6 +162,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       continuationHold.release();
     }
     await expect.poll(output, { timeout: 10_000 }).toBe(interimText + verdict);
+    await waitForGoalSummary();
   });
 
   it('drives initialize → new → prompt and streams the assistant text as agent_message_chunk', async () => {
