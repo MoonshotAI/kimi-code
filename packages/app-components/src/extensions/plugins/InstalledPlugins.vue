@@ -56,7 +56,7 @@ const searching = computed(() => props.search.trim() !== '');
       <Icon name="plugin" size="lg" class="pp-empty-installed__icon" />
       <p class="pp-empty-installed__title">{{ t('extensions.emptyInstalledTitle') }}</p>
       <p class="pp-empty-installed__hint">{{ t('extensions.emptyInstalledHint') }}</p>
-      <Button size="sm" variant="secondary" @click="emit('browseMarketplace')">
+      <Button variant="secondary" @click="emit('browseMarketplace')">
         {{ t('extensions.browseMarketplace') }}
       </Button>
     </div>

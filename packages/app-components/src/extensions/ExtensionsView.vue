@@ -209,8 +209,7 @@ function onPluginAdded(): void {
                 <Icon name="close" size="sm" />
               </button>
             </div>
-            <Button variant="primary" size="sm" class="ext-add-btn" @click="addPluginOpen = true">
-              <Icon name="plus" size="md" />
+            <Button variant="primary" icon="plus" class="ext-add-btn" @click="addPluginOpen = true">
               {{ t('extensions.addPlugin') }}
             </Button>
           </div>
@@ -236,7 +235,7 @@ function onPluginAdded(): void {
 
           <div v-else-if="state.error && !state.loaded" class="ext-state ext-state--error" role="alert">
             <span>{{ state.error }}</span>
-            <Button size="sm" variant="secondary" @click="onRefresh">
+            <Button variant="secondary" @click="onRefresh">
               {{ t('settings.plugins.retry') }}
             </Button>
           </div>
@@ -432,8 +431,6 @@ function onPluginAdded(): void {
 
 .ext-add-btn {
   flex: none;
-  height: 32px;
-  border-radius: 10px;
 }
 
 .ext-subbar {
