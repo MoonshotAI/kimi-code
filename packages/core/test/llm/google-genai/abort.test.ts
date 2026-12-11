@@ -101,14 +101,13 @@ describe('Google GenAI cancellation', () => {
   });
 
   it('aborts a stalled stream before the first chunk and closes the HTTP connection', async () => {
-    const started = deferred();
+    const receivedHeaders = deferred();
     const closed = deferred();
     onStreamRequest = async (request, res) => {
       request.resume();
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'x-request-id': 'req-stalled-stream' });
       res.flushHeaders();
       res.on('close', closed.resolve);
-      started.resolve();
     };
 
     const controller = new AbortController();
@@ -116,13 +115,24 @@ describe('Google GenAI cancellation', () => {
       module: testModule(),
       endpoint: endpoint(),
       signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === 'llm.delta.response_header') receivedHeaders.resolve();
+      },
     });
-    await started.promise;
+    await receivedHeaders.promise;
     controller.abort();
-    const { outcome } = await pending;
+    const { outcome, events } = await pending;
     await closed.promise;
 
-    expect(outcome).toMatchObject({ type: 'aborted' });
+    expect(outcome).toMatchObject({
+      type: 'aborted',
+      requestId: 'req-stalled-stream',
+      headers: { 'x-request-id': 'req-stalled-stream' },
+    });
+    expect(events).toContainEqual({
+      type: 'llm.delta.response_header',
+      headers: expect.objectContaining({ 'x-request-id': 'req-stalled-stream' }),
+    });
   });
 
   it('aborts a stalled non-streaming request and closes the HTTP connection', async () => {
