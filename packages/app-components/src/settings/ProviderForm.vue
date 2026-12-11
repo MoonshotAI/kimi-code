@@ -593,7 +593,7 @@ const persistedModelCount = computed(() => {
   padding: 0 7px;
   border-radius: var(--radius-full);
   background: var(--color-accent-soft);
-  color: var(--color-accent-hover);
+  color: var(--color-link);
   font-size: 11px;
 }
 
