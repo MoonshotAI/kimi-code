@@ -16,7 +16,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 2. 推送代码前检查待提的改动：
    - 仅编辑 PR 描述时可直接进入第 3 步。已有开放 PR 时，用 `gh pr view --json url,number,title,state,baseRefName,baseRefOid` 取实际目标分支和提交，以 `baseRefOid` 为 `<base-sha>`；本地缺少该提交时，从目标仓库取回。新建 PR 时，先 `git fetch <目标仓库远端> refs/heads/<目标分支>`，取这次 `git rev-parse FETCH_HEAD` 的结果作为 `<base-sha>`。
    - 首次检查时，读 `git diff <base-sha>...HEAD`，再结合 `git status --short` 检查本次准备提交的暂存、未暂存和新文件。更新已有 PR 时，若此前已做过复用检查，只检查此后改变的代码。
-   - 若代码新增或改写了可能已有实现的能力，或引入第三方工具依赖，先使用 [review-duplication](../review-duplication/SKILL.md) 做作者自查。发现重复时，按该技能向用户汇报并给出建议，暂停提 PR 流程，等用户明确决定。若决定保留独立实现，在 Code Changes 说明理由。
+   - 若代码新增或改写了可能已有实现的能力，或引入第三方工具依赖，核对现有实现的调用方和约束。发现重复时，说明复用的可行性和代价，等用户决定。若决定保留独立实现，在 Code Changes 说明理由。
    - 按仓库的 git 规范提交本次改动。每次推送前运行 `pnpm run check:duplication <base-sha>`，包括只改文档的提交。jscpd 按 `.jscpd.json` 配置的源码范围比较新增重复，文档正文和其中的代码块均不参与比较。若扫描范围内还有本次提交之外的改动，在待推送 HEAD 的干净 worktree 中运行。若 jscpd 报出新增重复，从 `.tmp/jscpd/jscpd-report.json` 读取 `isNew` 条目的两端位置，按同一流程向用户汇报并等待决定。若用户选择修改，完成后重新运行检查。
    - 检查通过后推送分支。新 PR 需要编号来上传视觉证据时，此时可用 `gh pr create` 创建，其余情况在第 5 步发布描述时创建。
 
@@ -26,7 +26,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
    - PR 已存在时，用 `gh pr view` 拿元数据和改动文件列表。
    - 改动让用户看到的界面或输出变了的，准备视觉证据，见"UI/UX 变化的视觉证据"。
 
-4. 按模板各节写描述。描述用用户当前使用的语言，行为变化表也一样；只有三样固定：PR 标题保持英文 Conventional Commit，changeset 保持英文（见 `gen-changesets` skill），节标题沿用模板原文。
+4. 按模板各节写描述。描述用用户当前使用的语言，行为变化表也一样；只有三样固定：PR 标题保持英文 Conventional Commit，changeset 保持英文（见 [gen-changesets](../gen-changesets/SKILL.md) skill），节标题沿用模板原文。
    - **Screenshots / Recordings**：模板里没有这一节。有可见的 UI/UX 变化时作为第一节放在描述最前面（Requirement or Bug 之前），让 reviewer 打开 PR 先看到效果；没有就不加，见"UI/UX 变化的视觉证据"。
    - **Requirement or Bug**：两三句话讲清谁遇到了什么问题、这个 PR 之后能做到什么；有 issue 的写 `Resolve #<number>`，再补一句背景。解决办法留给 Code Changes。
    - **Bug Reproduction Steps**：只有 bug 类 PR 需要；feature 写 `N/A`。步骤已在 issue 里的写 `See linked issue`。
@@ -56,7 +56,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
    |---|---|---|---|---|
    | reasoning parsing when `reasoning_details` is an array | string `reasoning` also read | string ignored | OpenAI-compatible gateways that send both (OpenRouter dialect) | none |
 
-2. 人群要具名，不要写"部分用户"。从 `.agents/skills/review-pr/surfaces.md` 里取：客户端（TUI、print 模式、desktop 与 web、VS Code、ACP、SDK）、provider 方言、平台、配置状态、数据年代、外部脚本。
+2. 人群要具名，不要写"部分用户"。从 `contributing/skills/review-pr/surfaces.md` 里取：客户端（TUI、print 模式、desktop 与 web、VS Code、ACP、SDK）、provider 方言、平台、配置状态、数据年代、外部脚本。
 
 3. 改了 prompt 文本（system prompt、工具描述、提醒）的，每一句单独成行，写清这句改动前约束了什么行为、谁依赖、现在由什么来约束。"没有测试引用这句"不是无影响的证据。
 
@@ -64,7 +64,7 @@ description: 在 kimi-code 仓库里创建或更新 PR 时使用：如何写出�
 
 5. 确实没有可观测变化的，写 `None`，并说明证据：哪些分支、默认值、契约文件没动。
 
-6. 表后面列受影响模块与每一行对应的测试覆盖。默认翻转或删除行为的，必须有一条测试把未被改动的人群的旧行为钉住，并且 changeset 要写明用户失去了什么，见 `gen-changesets` skill；没有退路的，在 PR 里请维护者显式拍板。
+6. 表后面列受影响模块与每一行对应的测试覆盖。默认翻转或删除行为的，必须有一条测试把未被改动的人群的旧行为钉住，并且 changeset 要写明用户失去了什么，见 [gen-changesets](../gen-changesets/SKILL.md) skill；没有退路的，在 PR 里请维护者显式拍板。
 
 ## 讲清楚改动
 

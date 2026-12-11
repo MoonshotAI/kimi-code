@@ -1016,7 +1016,6 @@
     "packages/kap-server/test/instanceRegistry.test.ts": 2,
     "packages/migration-legacy/test/detect.test.ts": 1,
     "packages/migration-legacy/test/golden.test.ts": 1,
-    "scripts/check-nix-workspace.mjs": 2,
     "scripts/merge-mac-update-yml.mjs": 1
   },
   "unicorn/no-new-array": {
