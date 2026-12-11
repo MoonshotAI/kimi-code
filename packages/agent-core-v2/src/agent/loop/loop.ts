@@ -358,6 +358,8 @@ export interface IAgentLoopService extends EffectiveProfileReader {
 
   settled(): Promise<TurnResult | undefined>;
 
+  trackSettlement(task: Promise<void>, cancel?: (reason?: unknown) => void): void;
+
   continueTurn(reminders?: readonly Message[]): void;
 
   retry(): Promise<TurnResult | undefined>;

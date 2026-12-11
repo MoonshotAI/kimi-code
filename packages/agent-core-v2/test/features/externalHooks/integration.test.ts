@@ -15,6 +15,7 @@ import {
   type TestInstantiationService,
 } from '#/_base/di/test';
 import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
@@ -635,6 +636,163 @@ describe('IExternalHooksRunnerService integration', () => {
     } finally {
       await ctx.dispose();
       stops.dispose();
+    }
+  });
+
+  it('keeps a pending Stop hook and its blocking continuation inside settled()', async () => {
+    let releaseStop: (() => void) | undefined;
+    const stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    let stopCalls = 0;
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string) => {
+          if (event !== 'Stop') return undefined;
+          stopCalls += 1;
+          if (stopCalls === 1) await stopGate;
+          return stopCalls === 1 ? { block: true, reason: 'continue from Stop' } : undefined;
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      model().script(say('answer'), say('continued answer'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'ordinary turn' }] });
+      await vi.waitFor(() => {
+        expect(stopCalls).toBe(1);
+      });
+      let settled = false;
+      const settling = loop.settled().then(() => {
+        settled = true;
+      });
+      for (let tick = 0; tick < 5; tick += 1) await flushMicrotasks();
+      expect(settled).toBe(false);
+      releaseStop?.();
+      await settling;
+      expect(stopCalls).toBe(2);
+      expect(model().requests()).toHaveLength(2);
+      expect(ctx.contextData().history).toContainEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          content: [{ type: 'text', text: 'continued answer' }],
+        }),
+      );
+    } finally {
+      releaseStop?.();
+      await ctx.dispose();
+    }
+  });
+
+  it('waits for a pending Stop hook and its blocking continuation before close()', async () => {
+    let releaseStop: (() => void) | undefined;
+    const stopGate = new Promise<void>((resolve) => {
+      releaseStop = resolve;
+    });
+    let stopCalls = 0;
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string) => {
+          if (event !== 'Stop') return undefined;
+          stopCalls += 1;
+          if (stopCalls === 1) await stopGate;
+          return stopCalls === 1 ? { block: true, reason: 'continue from Stop before close' } : undefined;
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    ctx.skipResumeCheck('closes the loop under test before teardown');
+    try {
+      model().script(say('answer'), say('continued answer before close'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'ordinary turn' }] });
+      await vi.waitFor(() => {
+        expect(stopCalls).toBe(1);
+      });
+      let closed = false;
+      const closing = loop.close().then(() => {
+        closed = true;
+      });
+      for (let tick = 0; tick < 5; tick += 1) await flushMicrotasks();
+      expect(closed).toBe(false);
+      releaseStop?.();
+      await closing;
+      expect(closed).toBe(true);
+      expect(model().requests()).toHaveLength(2);
+      expect(ctx.contextData().history).toContainEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          content: [{ type: 'text', text: 'continued answer before close' }],
+        }),
+      );
+    } finally {
+      releaseStop?.();
+      await loop.close();
+      await ctx.dispose();
+    }
+  });
+
+  it('interrupts a pending Stop hook on cancel() without launching a continuation or blocking later turns', async () => {
+    const signals: AbortSignal[] = [];
+    let stopCalls = 0;
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string, args?: { signal?: AbortSignal }) => {
+          if (event !== 'Stop') return undefined;
+          stopCalls += 1;
+          const signal = args?.signal;
+          if (signal !== undefined) signals.push(signal);
+          if (stopCalls !== 1) return undefined;
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted === true) {
+              resolve();
+              return;
+            }
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { block: true, reason: 'continue from Stop' };
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      model().script(say('first answer'), say('second answer'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+      await vi.waitFor(() => {
+        expect(stopCalls).toBe(1);
+      });
+      let settled = false;
+      const settling = loop.settled().then(() => {
+        settled = true;
+      });
+      expect(loop.cancel(undefined, userCancellationReason(), { continue: false })).toBe(true);
+      expect(signals[0]?.aborted).toBe(true);
+      await settling;
+      expect(settled).toBe(true);
+      expect(model().requests()).toHaveLength(1);
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second turn' }] });
+      await loop.settled();
+      expect(stopCalls).toBe(2);
+      expect(model().requests()).toHaveLength(2);
+      expect(
+        ctx.contextData().history.filter(
+          (message) => message.origin?.kind === 'system_trigger' && message.origin.name === 'stop_hook',
+        ),
+      ).toHaveLength(0);
+    } finally {
+      await ctx.dispose();
     }
   });
 

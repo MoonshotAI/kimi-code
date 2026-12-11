@@ -202,6 +202,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private beforeStartClosed = false;
   private readyPromise: Promise<void> | undefined;
   private closePromise: Promise<void> | undefined;
+  private closing = false;
+  private readonly settlementTasks = new Map<Promise<void>, ((reason?: unknown) => void) | undefined>();
   private quiesceClosePromise: Promise<void> | undefined;
   private readonly loopHooks = createLoopHookRegistry();
   private readonly journal: LoopJournal;
@@ -854,22 +856,35 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   close(): Promise<void> {
     if (this.closePromise !== undefined) return this.closePromise;
-    this.disposing = true;
-    const reason = abortError('Agent loop disposed');
-    this.prompts.close();
-    for (const listener of this.promptWaitListeners) listener();
-    this.notifications.close();
-    this.turns.close(reason);
+    this.closing = true;
+    const waitForStop = !this.disposing && this.settlementTasks.size > 0 && this.loop.state.status === 'idle';
     this.closePromise = (async () => {
       try {
-        await this.readyPromise?.catch(() => undefined);
-        await this.taskReconciliation;
+        if (waitForStop) {
+          await this.readyPromise?.catch(() => undefined);
+          await this.taskReconciliation;
+          await this.settleTrackedTasks();
+          await this.loop.waitForIdle();
+          await this.turns.drain();
+          await this.settleTrackedTasks();
+        }
       } finally {
-        this.loop.flushReminders();
-        await this.loop.close();
-        await this.turns.drain();
-        await this.journal.settled();
-        await this.wire.flush();
+        this.disposing = true;
+        const reason = abortError('Agent loop disposed');
+        this.prompts.close();
+        for (const listener of this.promptWaitListeners) listener();
+        this.notifications.close();
+        this.turns.close(reason);
+        try {
+          await this.readyPromise?.catch(() => undefined);
+          await this.taskReconciliation;
+        } finally {
+          this.loop.flushReminders();
+          await this.loop.close();
+          await this.turns.drain();
+          await this.journal.settled();
+          await this.wire.flush();
+        }
       }
     })();
     return this.closePromise;
@@ -1019,6 +1034,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private admit(input: UserMessage): { readonly id: string; readonly entry: UserMessage } {
     if (this.disposing) throw abortError('Agent loop disposed');
+    const origin = (input.attributes?.origin ?? (input as ContextMessage).origin) as PromptOrigin | undefined;
+    const stopHookContinuation = origin?.kind === 'system_trigger' && origin.name === 'stop_hook';
+    if (this.closing && !stopHookContinuation) throw abortError('Agent loop disposed');
     if (this.dispatcher.restorePhase === 'ready') {
       void this.ready().catch(() => this.close().catch(() => undefined));
     }
@@ -1276,6 +1294,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       const awaitingPromptId = this.promptAwaitingItsTurn();
       if (awaitingPromptId !== undefined) return this.cancel({ promptId: awaitingPromptId }, cancellation, options);
       if (this.cancelActiveTurn(undefined, cancellation, options)) return true;
+      if (this.cancelSettlementTasks(cancellation)) return true;
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.cancellation === undefined);
       if (admission === undefined) return false;
       admission.cancellation = cancellation;
@@ -1380,11 +1399,35 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.loop.state.hasPendingWork;
   }
 
+  trackSettlement(task: Promise<void>, cancel?: (reason?: unknown) => void): void {
+    this.settlementTasks.set(task, cancel);
+    const cleanup = (): void => {
+      this.settlementTasks.delete(task);
+    };
+    void task.then(cleanup, cleanup);
+  }
+
+  private cancelSettlementTasks(reason?: unknown): boolean {
+    if (this.settlementTasks.size === 0) return false;
+    const cancels = [...this.settlementTasks.values()];
+    this.settlementTasks.clear();
+    for (const cancel of cancels) cancel?.(reason);
+    return true;
+  }
+
+  private async settleTrackedTasks(): Promise<void> {
+    while (this.settlementTasks.size > 0) await Promise.all(this.settlementTasks.keys());
+  }
+
   async settled(): Promise<TurnResult | undefined> {
     await this.readyPromise;
-    await this.taskReconciliation;
-    await this.loop.waitForIdle();
-    await this.turns.drain();
+    while (true) {
+      await this.taskReconciliation;
+      await this.loop.waitForIdle();
+      await this.turns.drain();
+      if (this.settlementTasks.size === 0) break;
+      await this.settleTrackedTasks();
+    }
     await this.wire.flush();
     return this.turns.lastResult;
   }
