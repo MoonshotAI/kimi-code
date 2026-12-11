@@ -150,6 +150,8 @@ interface TurnDriver {
   early: EarlyDispatch[];
   waitForIdle?: () => Promise<void>;
   answer?: TurnEndAnswer;
+  readonly continuationTurnIds: Set<number>;
+  continuationAnswer?: TurnEndAnswer;
   continuationError?: RequestError;
 }
 
@@ -214,10 +216,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) {
-          this.agentStartedTurnId = turnId;
-          if (this.driver?.waitForIdle !== undefined && this.driver.cancelRequested === true) this.cancel();
-        }
+        if (isAgentStartedOrigin(origin)) this.trackAgentStartedTurn(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -264,6 +263,15 @@ export class AcpSession {
       throw new Error(`acp: main agent event bus is unavailable for session ${this.sessionId}`);
     }
     this.subscriptions.push(
+      onCoreLoopEvent(bus, 'turn.started', (event) => {
+        // A notification can start the goal's final reply without a
+        // system_trigger origin. Attribute it to the opted-in prompt while
+        // it drains subsequent turns.
+        const driver = this.driver;
+        if (event.trigger === 'notify' && driver?.waitForIdle !== undefined) {
+          this.trackAgentStartedTurn(event.turnId);
+        }
+      }),
       onCoreLoopEvent(bus, 'llm.delta.part', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
           this.onStreamPart(event);
@@ -554,7 +562,9 @@ export class AcpSession {
     waitForIdle?: () => Promise<void>,
   ): Promise<PromptResponse> {
     return new Promise<PromptResponse>((resolve, reject) => {
-      const driver: TurnDriver = { resolve, reject, settled: false, early: [], waitForIdle };
+      const driver: TurnDriver = {
+        resolve, reject, settled: false, early: [], waitForIdle, continuationTurnIds: new Set(),
+      };
       this.driver = driver;
       launch.then(
         (launched) => {
@@ -575,7 +585,10 @@ export class AcpSession {
             });
           }
           for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+            if (early.kind === 'interaction' ||
+              early.turnId === driver.turnId || driver.continuationTurnIds.has(early.turnId)) {
+              early.dispatch();
+            }
           }
         },
         (error) => {
@@ -587,18 +600,25 @@ export class AcpSession {
     });
   }
 
-  private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
-      dispatch();
-      return;
-    }
+  private trackAgentStartedTurn(turnId: number): void {
+    this.agentStartedTurnId = turnId;
     const driver = this.driver;
-    if (driver === undefined || driver.settled) return;
-    if (driver.turnId === undefined) {
+    if (driver?.waitForIdle === undefined) return;
+    driver.continuationTurnIds.add(turnId);
+    if (driver.cancelRequested === true) this.cancel();
+  }
+
+  private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
+    const driver = this.driver;
+    const agentStarted = this.agentStartedTurnId === turnId || driver?.continuationTurnIds.has(turnId) === true;
+    // The engine can deliver continuation events before prompt launch
+    // returns its turn ID. Buffer both turns together to retain stream order.
+    if (driver !== undefined && !driver.settled && driver.turnId === undefined &&
+      (!agentStarted || driver.waitForIdle !== undefined)) {
       driver.early.push({ kind: 'turnEvent', turnId, dispatch });
       return;
     }
-    if (driver.turnId === turnId) dispatch();
+    if (agentStarted || (driver !== undefined && !driver.settled && driver.turnId === turnId)) dispatch();
   }
 
   private dispatchInteraction(dispatch: () => void): void {
@@ -819,11 +839,12 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    const agentStarted = event.turnId === this.agentStartedTurnId;
-    if (agentStarted) this.agentStartedTurnId = undefined;
+    const activeContinuation = event.turnId === this.agentStartedTurnId;
+    if (activeContinuation) this.agentStartedTurnId = undefined;
+    const agentStarted = activeContinuation || this.driver?.continuationTurnIds.has(event.turnId) === true;
     const driver = agentStarted ? this.driver : this.driverFor(event.turnId);
     if (agentStarted) void this.emitUsageUpdate();
-    if (driver === undefined || (agentStarted && driver.answer === undefined)) return;
+    if (driver === undefined || (agentStarted && driver.waitForIdle === undefined)) return;
     const error = event.error as TurnEndError | undefined;
     const answer =
       event.reason === 'failed' && driver.cancelRequested === true
@@ -841,17 +862,19 @@ export class AcpSession {
       void this.emitUsageUpdate();
       return;
     }
-    driver.answer = answer;
-    if (agentStarted && 'error' in answer) driver.continuationError ??= answer.error;
-    if (!agentStarted) {
-      void this.emitUsageUpdate();
-      void driver.waitForIdle().then(
-        () => this.completeTurn(driver, driver.continuationError === undefined
-          ? driver.answer ?? answer
-          : { error: driver.continuationError }),
-        (error: unknown) => this.settleDriver(driver, () => driver.reject(mapPromptLaunchError(error, this.sessionId))),
-      );
+    if (agentStarted) {
+      driver.continuationAnswer = answer;
+      if ('error' in answer) driver.continuationError ??= answer.error;
+      return;
     }
+    driver.answer = answer;
+    void this.emitUsageUpdate();
+    void driver.waitForIdle().then(
+      () => this.completeTurn(driver, driver.continuationError === undefined
+        ? driver.continuationAnswer ?? answer
+        : { error: driver.continuationError }),
+      (error: unknown) => this.settleDriver(driver, () => driver.reject(mapPromptLaunchError(error, this.sessionId))),
+    );
   }
 
   private completeTurn(driver: TurnDriver, answer: TurnEndAnswer): void {
@@ -916,7 +939,8 @@ export class AcpSession {
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     driver.cancelRequested = true;
-    const turnId = driver.answer === undefined ? driver.turnId : this.agentStartedTurnId;
+    const activeContinuation = driver.waitForIdle === undefined ? undefined : this.agentStartedTurnId;
+    const turnId = activeContinuation ?? (driver.answer === undefined ? driver.turnId : undefined);
     if (turnId === undefined) {
       if (this.agentStartedTurnId !== undefined) return;
       void this.agent.cancel().catch((error) => {

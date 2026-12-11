@@ -135,6 +135,26 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     await waitForGoalSummary();
   });
 
+  it('streams the goal summary from the notification turn before resolving the original prompt', { timeout: 90_000 }, async () => {
+    const { prompt, continuationHold, output } = await bootGoal(
+      updateGoal('complete'),
+      held('continuation', say(verdict)),
+    );
+    let answered = false;
+    const result = prompt('Review the results.').finally(() => { answered = true; });
+
+    try {
+      await continuationHold.reached({ timeoutMs: 30_000 });
+      await expect(prompt('Do not queue this prompt.')).rejects.toThrow('turn.agent_busy');
+      expect(answered).toBe(false);
+      expect(output()).toBe(interimText);
+    } finally {
+      continuationHold.release();
+    }
+    await expect(result).resolves.toEqual({ stopReason: 'end_turn' });
+    expect(output()).toBe(interimText + verdict);
+  });
+
   it('returns a continuation failure on the original prompt', { timeout: 90_000 }, async () => {
     const { prompt, output } = await bootGoal(continuationFailure);
     await expect(prompt('Review the results.')).rejects.toThrow('Continuation rejected by the model fixture.');
