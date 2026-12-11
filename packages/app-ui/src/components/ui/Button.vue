@@ -90,8 +90,7 @@ const capParts = computed<CapPart[]>(() =>
   box-shadow: none;
   transition: background var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out);
+    color var(--duration-base) var(--ease-out);
 }
 .ui-button:focus-visible {
   outline: none;

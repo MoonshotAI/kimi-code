@@ -541,17 +541,10 @@ const persistedModelCount = computed(() => {
           {{ t('providers.deleteConfirmYes') }}
         </Button>
       </template>
-      <template v-else-if="props.mode === 'edit'">
-        <Button variant="secondary" danger @click="confirmingDelete = true">
+      <template v-else>
+        <Button v-if="props.mode === 'edit'" variant="secondary" danger @click="confirmingDelete = true">
           {{ t('providers.deleteProvider') }}
         </Button>
-        <span class="spacer" />
-        <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
-        <Button variant="primary" :disabled="submitting" @click="submit">
-          {{ t('providers.save') }}
-        </Button>
-      </template>
-      <template v-else>
         <span class="spacer" />
         <Button variant="secondary" @click="emit('cancel')">{{ t('common.cancel') }}</Button>
         <Button variant="primary" :disabled="submitting" @click="submit">
