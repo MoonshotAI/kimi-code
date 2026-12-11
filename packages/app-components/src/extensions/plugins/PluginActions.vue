@@ -20,8 +20,8 @@ import {
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
 import { openUpgrade } from '@moonshot-ai/app-core/lib';
-import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import PluginIcon from './PluginIcon.vue';
 
 const props = defineProps<{

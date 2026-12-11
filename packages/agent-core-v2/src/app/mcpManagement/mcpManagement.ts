@@ -30,6 +30,12 @@ export interface McpServerTestResult {
   readonly output: string;
 }
 
+export interface McpServerProbeResult {
+  readonly status: 'connected' | 'needs-auth' | 'failed';
+  readonly error?: string;
+  readonly toolCount?: number;
+}
+
 export type McpServerLocator =
   | { readonly source: 'global'; readonly name: string }
   | { readonly source: 'plugin'; readonly pluginId: string; readonly serverName: string };
@@ -101,6 +107,11 @@ export interface IMcpManagementService {
   removeServer(name: string, query?: McpRegistryQuery): Promise<readonly McpManagedServer[]>;
 
   testServer(target: McpServerTestTarget): Promise<McpServerTestResult>;
+
+  probeServer(
+    server: GlobalMcpServerConfig,
+    options?: { readonly cwd?: string; readonly signal?: AbortSignal },
+  ): Promise<McpServerProbeResult>;
 
   listAuthStatuses(query?: McpAuthStatusQuery): Promise<readonly McpServerAuthStatus[]>;
 

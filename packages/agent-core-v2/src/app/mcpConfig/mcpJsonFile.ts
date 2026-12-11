@@ -2,6 +2,8 @@ import { Disposable } from '#/_base/di/lifecycle';
 import { AsyncEmitter, type Event, type IWaitUntil } from '#/_base/event';
 import { ErrorCodes, Error2 } from '#/errors';
 
+import { editMcpServers } from './mcpJsonEdit';
+
 export type McpJsonWriteEvent = IWaitUntil;
 
 export interface McpJsonFileIo {
@@ -9,10 +11,20 @@ export interface McpJsonFileIo {
   write(bytes: Uint8Array): Promise<void>;
 }
 
+export interface McpJsonFormat {
+  readonly eol: '\n' | '\r\n';
+  readonly indent: string;
+  readonly finalNewline: boolean;
+}
+
 export interface McpJsonDocument {
+  readonly text: string;
   readonly raw: Record<string, unknown>;
   readonly rawServers: Record<string, unknown>;
+  readonly format: McpJsonFormat;
 }
+
+const DEFAULT_FORMAT: McpJsonFormat = { eol: '\n', indent: '  ', finalNewline: true };
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
@@ -53,12 +65,13 @@ export class McpJsonFile extends Disposable {
       throw configError(`Failed to read ${this.path}: ${describeError(error)}`, error);
     }
     if (bytes === undefined) {
-      return { raw: {}, rawServers: {} };
+      return { text: '', raw: {}, rawServers: {}, format: DEFAULT_FORMAT };
     }
 
     const text = textDecoder.decode(bytes);
+    const format = detectFormat(text);
     if (text.trim().length === 0) {
-      return { raw: {}, rawServers: {} };
+      return { text, raw: {}, rawServers: {}, format };
     }
 
     let parsed: unknown;
@@ -74,14 +87,32 @@ export class McpJsonFile extends Disposable {
     if (rawServersValue !== undefined && !isRecord(rawServersValue)) {
       throw configError(`Invalid MCP config in ${this.path}: "mcpServers" must be an object`);
     }
-    return { raw: parsed, rawServers: rawServersValue ?? {} };
+    return { text, raw: parsed, rawServers: rawServersValue ?? {}, format };
   }
 
   async write(document: McpJsonDocument, rawServers: Record<string, unknown>): Promise<void> {
-    const text = `${JSON.stringify({ ...document.raw, mcpServers: rawServers }, null, 2)}\n`;
+    const text =
+      (document.text.trim().length === 0
+        ? undefined
+        : editMcpServers(document.text, document.rawServers, rawServers, document.format)) ??
+      serialize({ ...document.raw, mcpServers: rawServers }, document.format);
     await this.io.write(textEncoder.encode(text));
     this.writePending = true;
   }
+}
+
+function serialize(value: Record<string, unknown>, format: McpJsonFormat): string {
+  const json = JSON.stringify(value, null, format.indent);
+  return `${format.eol === '\n' ? json : json.replaceAll('\n', format.eol)}${format.finalNewline ? format.eol : ''}`;
+}
+
+function detectFormat(text: string): McpJsonFormat {
+  if (text.trim().length === 0) return DEFAULT_FORMAT;
+  return {
+    eol: text.includes('\r\n') ? '\r\n' : '\n',
+    indent: /\n([ \t]+)\S/.exec(text)?.[1] ?? DEFAULT_FORMAT.indent,
+    finalNewline: /\r?\n$/.test(text),
+  };
 }
 
 function configError(message: string, cause?: unknown): Error2 {

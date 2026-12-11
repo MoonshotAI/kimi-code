@@ -296,6 +296,7 @@ export * from '#/features/skill/catalog/inMemorySkillDiscovery';
 export * from '#/features/skill/catalog/skillSource';
 export * from '#/features/skill/catalog/skillRoots';
 export * from '#/features/skill/catalog/projectSkills';
+export * from '#/features/skill/manager/skillManager';
 export * from '#/features/skill/catalog/builtin/builtin';
 export * from '#/features/skill/catalog/builtinSkillSource';
 export * from '#/features/skill/catalog/userFileSkillSource';
@@ -481,6 +482,7 @@ export {
 export * from '#/app/mcpConfig/oauthStore';
 export { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import '#/app/mcpConfig/configStore';
+export * from '#/app/mcpConfig/configEditor';
 export { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import '#/app/mcpConfig/oauthService';
 export * from '#/app/managedPolicy/managedPolicy';

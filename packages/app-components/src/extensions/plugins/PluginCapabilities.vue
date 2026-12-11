@@ -7,7 +7,7 @@ import type {
   McpAuthorizationTarget,
   McpAuthorizationViewState,
 } from '@moonshot-ai/app-client/composables';
-import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
+import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 
 type McpServer = AppPluginCapabilities['mcpServers'][number];
 

@@ -1008,7 +1008,6 @@
     "packages/app-core/src/client/conversationToTurns.ts": 1,
     "packages/app-core/src/composables/useLocalFonts.ts": 1,
     "packages/app-core/src/lib/fontMetadata.ts": 1,
-    "packages/app-core/src/lib/providerModelsFetch.ts": 1,
     "packages/app-core/src/lib/slashCommands.ts": 4,
     "packages/app-core/src/lib/sourceMappedText.ts": 1,
     "packages/app-markdown/src/lib/codeWrap.test.ts": 2,
