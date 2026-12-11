@@ -179,6 +179,47 @@ test('keeps room for a complete compaction summary when measured usage is below 
   );
 });
 
+test('does not trigger auto compaction from full-history re-estimation after a turn is interrupted', async ({ agent, model }) => {
+  agent.configure({ modelCapabilities: { maxContextSize: 200_000, tool_use: true } });
+  model.script(withUsage({ input: 100_000, output: 1_000 }, say('{"a":1} '.repeat(80_000))));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Remember this large context.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  model.script(held('interrupt-turn', withUsage(null, say(['Working on it'])), 1));
+  const firstPart = new Promise<void>((resolve) => {
+    const onEvent = (entry: { type: string; event: string; args: unknown }): void => {
+      if (entry.type !== '[rpc]' || entry.event !== 'core.loop.event') return;
+      const loopEvent = (entry.args as { event?: { type?: string; part?: { type?: string; text?: string } } }).event;
+      if (loopEvent?.type !== 'llm.delta.part' || loopEvent.part?.type !== 'text') return;
+      if (!loopEvent.part.text?.includes('Working on it')) return;
+      agent.emitter.off('event', onEvent);
+      resolve();
+    };
+    agent.emitter.on('event', onEvent);
+  });
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Start the next step.' }] });
+  await model.hold('interrupt-turn').reached();
+  await firstPart;
+  const interruptedTurn = agent.untilTurnEnd();
+  await agent.rpc.cancel({});
+  model.hold('interrupt-turn').release();
+  await interruptedTurn;
+
+  const salvaged = agent.contextData().history.filter((message) => message.role === 'assistant').at(-1);
+  expect(salvaged?.content).toEqual([{ type: 'text', text: 'Working on it' }]);
+  expect(salvaged?.usage?.source).toBe('estimated');
+  const salvagedTotal = (salvaged?.usage?.inputOther ?? 0) + (salvaged?.usage?.output ?? 0);
+  expect(salvagedTotal).toBeGreaterThanOrEqual(101_000);
+  expect(salvagedTotal).toBeLessThan(110_000);
+
+  model.script(withUsage({ input: 101_500, output: 20 }, say('Continued without compaction.')));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Continue.' }] });
+  expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+  expect(model.requests('compaction')).toHaveLength(0);
+  expect(model.requests('main')).toHaveLength(3);
+});
+
 async function withStoppedTurnAfterBackgroundCompletion(
   run: (context: { readonly agent: ReturnType<typeof createTestAgent>; readonly model: ReturnType<typeof createFakeModel> }) => Promise<void>,
 ): Promise<void> {
