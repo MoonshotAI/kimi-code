@@ -380,6 +380,12 @@ describe('SessionAutoReviewService', () => {
     expect(requestedEfforts).toEqual([]);
   });
 
+  it('derives the reviewer cache key from the session id', async () => {
+    await execute(makeSessionService());
+    const [request] = fakeModel.lane('side').requests();
+    expect(request?.body).toMatchObject({ metadata: { user_id: 'session-1:kc_auto_review' } });
+  });
+
   it('rejects a reviewer tool call', async () => {
     const { outcome } = await execute(makeSessionService({
       respond: () => call('Bash', { command: 'id' }),

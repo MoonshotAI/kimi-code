@@ -56,7 +56,6 @@ import {
   type SessionReviewRun,
 } from './review';
 
-const AUTO_REVIEW_REQUEST_KIND = 'auto_review';
 const MAX_REVIEW_ATTEMPTS = 3;
 const MAX_CONCURRENT_REVIEWS = 4;
 
@@ -261,7 +260,6 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
     void this.usage.record(input.agentContext, binding.modelAlias, outcome.usage, {
       type: 'operation',
       turnId: input.turnId,
-      requestKind: AUTO_REVIEW_REQUEST_KIND,
     });
     if (outcome.message.toolCalls.length > 0) {
       return { decision: 'failed', kind: 'unavailable', reason: 'The reviewer attempted a tool call.' };
@@ -299,7 +297,7 @@ export class SessionAutoReviewService extends Service implements ISessionAutoRev
         : { temperature: overrides.temperature, topP: overrides.topP };
     const params: InitializedLlmRequestPart = {
       model: {
-        cacheKey: `${this.session.sessionId}:${AUTO_REVIEW_REQUEST_KIND}`,
+        cacheKey: `${this.session.sessionId}:kc_auto_review`,
         sampling,
         thinking: {
           effort: thinkingEffort,
