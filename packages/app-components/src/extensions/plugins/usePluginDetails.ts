@@ -36,7 +36,7 @@ export function usePluginDetails(options: {
     selectedRowId.value = selectionId(row, options.activeView.value);
     await nextTick();
     options.containerRef.value
-      ?.querySelector<HTMLButtonElement>('.plugin-details__header .ui-icon-button')
+      ?.querySelector<HTMLButtonElement>('.plugin-details__header .plugin-details__back')
       ?.focus();
   }
 

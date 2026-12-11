@@ -35,7 +35,11 @@ const emit = defineEmits<{
     v-show="section.rows.length > 0"
     :key="section.key"
     class="pp-section"
-    :class="{ 'pp-installed-section': installed }"
+    :class="{
+      'pp-installed-section': installed,
+      'pp-section--grid': layout === 'grid',
+      'pp-section--flat': layout === 'flat',
+    }"
     :data-origin="installed ? section.key : undefined"
   >
     <h3 class="sec-title">
@@ -64,6 +68,7 @@ const emit = defineEmits<{
         :key="row.id"
         :row="row"
         flat
+        :grid="layout === 'grid'"
         :dimmed="row.installedPlugin !== undefined && !row.installedPlugin.enabled"
         :meta="metaFor?.(row)"
         :status-text="attentionFor?.(row)?.text"
@@ -85,6 +90,14 @@ const emit = defineEmits<{
   gap: var(--space-3);
 }
 
+.pp-section--grid {
+  gap: 20px;
+}
+
+.pp-section--flat {
+  gap: 6px;
+}
+
 .sec-title {
   display: flex;
   align-items: baseline;
@@ -94,6 +107,7 @@ const emit = defineEmits<{
   font-family: var(--font-ui);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
   letter-spacing: 0;
 }
 
@@ -101,6 +115,7 @@ const emit = defineEmits<{
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   font-weight: var(--weight-regular);
+  line-height: 18px;
 }
 
 .settings-group {

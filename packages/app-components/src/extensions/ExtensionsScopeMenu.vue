@@ -220,7 +220,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
   background: var(--color-hover);
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   cursor: pointer;
 }
 
@@ -236,7 +236,7 @@ function onSubmenuKeydown(event: KeyboardEvent): void {
 }
 
 .ext-scope__menu {
-  width: 180px;
+  width: 200px;
 }
 
 .ext-scope__submenu {

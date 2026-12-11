@@ -51,6 +51,7 @@ const sections = computed(() => [
 .pp-view {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 32px;
+  padding-top: 16px;
 }
 </style>

@@ -72,6 +72,7 @@ const searching = computed(() => props.search.trim() !== '');
   display: flex;
   flex-direction: column;
   gap: 28px;
+  padding-top: 8px;
 }
 
 .pp-empty-installed {

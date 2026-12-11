@@ -556,8 +556,7 @@ describe('ExtensionsView', () => {
     expect(details?.textContent).toContain('Official');
     expect(details?.textContent).toContain('Introduction');
     expect(details?.textContent).toContain('Full GUI automation introduction');
-    expect(details?.textContent).toContain('Capabilities');
-    expect(details?.textContent).toContain('Apps');
+    expect(details?.textContent).toContain('MCP');
     expect(details?.textContent).toContain('Background GUI operations');
     expect(details?.textContent).toContain('Skills');
     expect(details?.textContent).toContain('Short GUI usage guide');
@@ -648,7 +647,7 @@ describe('ExtensionsView', () => {
     clickButton('CloudBase');
     await settle();
 
-    expect(host.querySelector('.plugin-details__title')?.textContent).toBe('Extensions / Installed / CloudBase');
+    expect(host.querySelector('.plugin-details__header')?.textContent).toBe('Extensions / Installed / CloudBase');
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
