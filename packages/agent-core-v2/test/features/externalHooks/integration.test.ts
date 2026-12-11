@@ -15,6 +15,7 @@ import {
   type TestInstantiationService,
 } from '#/_base/di/test';
 import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
+import { userCancellationReason } from '#/_base/utils/abort';
 import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { appendContext, stubContextMemory } from '../../agent/contextMemory/stubs';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
@@ -734,6 +735,63 @@ describe('IExternalHooksRunnerService integration', () => {
     } finally {
       releaseStop?.();
       await loop.close();
+      await ctx.dispose();
+    }
+  });
+
+  it('interrupts a pending Stop hook on cancel() without launching a continuation or blocking later turns', async () => {
+    const signals: AbortSignal[] = [];
+    let stopCalls = 0;
+    const ctx = await openTestAgent({
+      model: model(),
+      hookEngine: {
+        trigger: async () => [],
+        fireAndForgetTrigger: async () => [],
+        hasHooksFor: (event: string) => event === 'Stop',
+        triggerBlock: async (event: string, args?: { signal?: AbortSignal }) => {
+          if (event !== 'Stop') return undefined;
+          stopCalls += 1;
+          const signal = args?.signal;
+          if (signal !== undefined) signals.push(signal);
+          if (stopCalls !== 1) return undefined;
+          await new Promise<void>((resolve) => {
+            if (signal?.aborted === true) {
+              resolve();
+              return;
+            }
+            signal?.addEventListener('abort', () => resolve(), { once: true });
+          });
+          return { block: true, reason: 'continue from Stop' };
+        },
+      },
+    });
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      model().script(say('first answer'), say('second answer'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first turn' }] });
+      await vi.waitFor(() => {
+        expect(stopCalls).toBe(1);
+      });
+      let settled = false;
+      const settling = loop.settled().then(() => {
+        settled = true;
+      });
+      expect(loop.cancel(undefined, userCancellationReason(), { continue: false })).toBe(true);
+      expect(signals[0]?.aborted).toBe(true);
+      await settling;
+      expect(settled).toBe(true);
+      expect(model().requests()).toHaveLength(1);
+
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second turn' }] });
+      await loop.settled();
+      expect(stopCalls).toBe(2);
+      expect(model().requests()).toHaveLength(2);
+      expect(
+        ctx.contextData().history.filter(
+          (message) => message.origin?.kind === 'system_trigger' && message.origin.name === 'stop_hook',
+        ),
+      ).toHaveLength(0);
+    } finally {
       await ctx.dispose();
     }
   });
