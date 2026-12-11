@@ -126,13 +126,13 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
     if (hasUnsafeControlOrBidi(command)) return this.reject(context, 'parse_failed');
     const readOnly = analyzeBashReadOnly(this.bashParser.parse(command, PARSE_OPTIONS));
     if (readOnly.rejection !== undefined) {
-      return this.reject(context, readOnly.rejection, readOnly.executableName);
+      return this.reject(context, readOnly.rejection);
     }
     const reason = {
       command_family: readOnly.commands.length === 1 ? readOnly.commands[0]! : 'multiple',
       ...(readOnly.commands.length > 1 ? { command_count: readOnly.commands.length } : {}),
     };
-    const reject = () => this.reject(context, 'path_check_failed', readOnly.executableName);
+    const reject = () => this.reject(context, 'path_check_failed');
     if (readOnly.paths.length === 0 && !readOnly.readsCwd && !readOnly.hasRiskyWindowsArg) {
       return { kind: 'approve', reason };
     }
@@ -249,12 +249,8 @@ export class BashReadOnlyApprovePermissionPolicyService implements PermissionPol
   private reject(
     context: ResolvedToolExecutionHookContext,
     rejection: BashReadOnlyRejection,
-    executableName?: string,
   ): undefined {
-    fallbackReasons.set(context, {
-      read_only_rejection: rejection,
-      ...(executableName === undefined ? {} : { executable_name: executableName }),
-    });
+    fallbackReasons.set(context, { read_only_rejection: rejection });
     return undefined;
   }
 }

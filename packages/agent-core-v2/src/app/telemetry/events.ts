@@ -208,7 +208,6 @@ export interface PermissionPolicyDecisionEvent {
   decision: 'approve' | 'deny' | 'ask';
   command_family?: string;
   command_count?: number;
-  executable_name?: string;
   read_only_rejection?:
     | 'parse_failed'
     | 'unsupported_structure'
@@ -1111,7 +1110,6 @@ export const telemetryEventDefinitions = {
       decision: 'Policy decision',
       command_family: 'Approved read-only command family, with a supported subcommand when available; multiple for compound commands',
       command_count: 'Number of commands in an approved compound read-only invocation',
-      executable_name: 'Normalized executable basename considered by read-only analysis',
       read_only_rejection: 'Coarse reason static read-only analysis did not approve the command',
     },
   }),

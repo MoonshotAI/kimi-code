@@ -309,7 +309,7 @@ describe('AgentPermissionPolicyService chain', () => {
     ['echo $(reboot)', 'reboot'],
     ['init 0', 'init'],
     ['telinit 6', 'telinit'],
-    ['mkfs.ext4 /dev/sda1', 'mkfs.ext4'],
+    ['mkfs.ext4 /dev/sda1', 'mkfs'],
     ['wipefs -a /dev/sda', 'wipefs'],
     ['dd if=/dev/zero of=/dev/sda bs=1M', 'dd'],
     ['Restart-Computer -Force', 'restart-computer'],
@@ -857,17 +857,18 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
-  it('tracks command families and executable names without command arguments', async () => {
+  it('tracks command families and read-only rejection reasons without executable names or arguments', async () => {
     ix.get(IAgentPermissionGate);
     const cases = [
       ['cat notes.txt', 'bash-read-only-approve', 'approve', { command_family: 'cat' }],
       ['git stash list', 'bash-read-only-approve', 'approve', { command_family: 'git.stash.list' }],
       ['cat notes.txt | head -n 5', 'bash-read-only-approve', 'approve', { command_family: 'multiple', command_count: 2 }],
-      ['/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file', 'fallback-ask', 'ask', { executable_name: 'wget', read_only_rejection: 'unsupported_command' }],
-      ['tail -f private.log', 'fallback-ask', 'ask', { executable_name: 'tail', read_only_rejection: 'unsafe_arguments' }],
-      ['cat .env', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'path_check_failed' }],
-      ['cat $HOME/private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsafe_arguments' }],
-      ['cat notes.txt > private.txt', 'fallback-ask', 'ask', { executable_name: 'cat', read_only_rejection: 'unsupported_structure' }],
+      ['/usr/bin/wget --directory-prefix=/tmp/private https://example.com/file', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_command' }],
+      ['./deploy-private-service.sh', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_command' }],
+      ['tail -f private.log', 'fallback-ask', 'ask', { read_only_rejection: 'unsafe_arguments' }],
+      ['cat .env', 'fallback-ask', 'ask', { read_only_rejection: 'path_check_failed' }],
+      ['cat $HOME/private.txt', 'fallback-ask', 'ask', { read_only_rejection: 'unsafe_arguments' }],
+      ['cat notes.txt > private.txt', 'fallback-ask', 'ask', { read_only_rejection: 'unsupported_structure' }],
       ['cat private.txt\u202e', 'fallback-ask', 'ask', { read_only_rejection: 'parse_failed' }],
     ] as const;
     for (const [command, policyName, decision, extra] of cases) {

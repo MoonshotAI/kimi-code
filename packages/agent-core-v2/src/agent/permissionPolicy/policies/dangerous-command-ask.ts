@@ -254,8 +254,11 @@ function analyzeInvocation(
     }
     return analyzeInvocation(normalizeCommandName(applet), args.slice(1), dropped, depth, parse);
   }
-  if (SIMPLE_DANGEROUS_COMMANDS.has(name) || name.startsWith('mkfs.')) {
+  if (SIMPLE_DANGEROUS_COMMANDS.has(name)) {
     return { kind: 'dangerous', command: name };
+  }
+  if (name.startsWith('mkfs.')) {
+    return { kind: 'dangerous', command: 'mkfs' };
   }
   if (name === 'init' || name === 'telinit') {
     if (args.some((arg) => arg === '0' || arg === '6')) {
