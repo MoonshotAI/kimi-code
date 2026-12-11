@@ -1380,6 +1380,17 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.loop.state.hasPendingWork;
   }
 
+  async drainTurns(): Promise<void> {
+    await this.readyPromise;
+    await this.loop.waitForIdle();
+    for (;;) {
+      const ended = this.turns.lastResult;
+      await this.turns.drain();
+      await this.loop.waitForIdle();
+      if (ended === this.turns.lastResult) return;
+    }
+  }
+
   async settled(): Promise<TurnResult | undefined> {
     await this.readyPromise;
     await this.taskReconciliation;
