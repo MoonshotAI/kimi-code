@@ -1,40 +1,32 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { z } from 'zod';
-
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { Event2 } from '#/app/event/event2';
 
-export const providerRefreshChangeSchema = z.object({
-  provider_id: z.string().min(1),
-  provider_name: z.string().min(1),
-  added: z.number().int().min(0),
-  removed: z.number().int().min(0),
-});
-export type ProviderRefreshChange = z.infer<typeof providerRefreshChangeSchema>;
+export interface ProviderRefreshChange {
+  provider_id: string;
+  provider_name: string;
+  added: number;
+  removed: number;
+}
 
-export const providerRefreshFailureSchema = z.object({
-  provider: z.string().min(1),
-  reason: z.string().min(1),
-});
-export type ProviderRefreshFailure = z.infer<typeof providerRefreshFailureSchema>;
+export interface ProviderRefreshFailure {
+  provider: string;
+  reason: string;
+}
 
-export const retiredDefaultSchema = z.object({
-  from: z.string().min(1),
-  to: z.string().min(1),
-  from_display_name: z.string().min(1),
-});
-export type RetiredDefault = z.infer<typeof retiredDefaultSchema>;
+export interface RetiredDefault {
+  from: string;
+  to: string;
+  from_display_name: string;
+}
 
-export const refreshProviderModelsResponseSchema = z.object({
-  changed: z.array(providerRefreshChangeSchema),
-  unchanged: z.array(z.string().min(1)),
-  failed: z.array(providerRefreshFailureSchema),
-  retired_default: retiredDefaultSchema.optional(),
-});
-export type RefreshProviderModelsResponse = z.infer<
-  typeof refreshProviderModelsResponseSchema
->;
+export interface RefreshProviderModelsResponse {
+  changed: ProviderRefreshChange[];
+  unchanged: string[];
+  failed: ProviderRefreshFailure[];
+  retired_default?: RetiredDefault;
+}
 
 export type RefreshProviderModelsScope = 'all' | 'oauth';
 

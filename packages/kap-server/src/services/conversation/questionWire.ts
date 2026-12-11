@@ -8,7 +8,7 @@ import type {
   QuestionItem as ProtocolQuestionItem,
   QuestionOption as ProtocolQuestionOption,
   QuestionRequest as ProtocolQuestionRequest,
-} from './question';
+} from '../../protocol/question';
 
 export interface WireQuestionSource {
   readonly id: string;

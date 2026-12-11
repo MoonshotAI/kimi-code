@@ -90,7 +90,7 @@ import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/h
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+import { sessionWarningsResponseSchema } from '../src/protocol/session-profile';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 

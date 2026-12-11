@@ -327,8 +327,6 @@
   "typescript/no-deprecated": {
     "apps/desktop/src/renderer/screenshot/editor.ts": 16,
     "packages/agent-core-v2/src/agent/tools/os/bash/bash.ts": 1,
-    "packages/agent-core-v2/src/app/git/git.ts": 1,
-    "packages/agent-core-v2/src/features/auth/oauthProtocol.ts": 4,
     "packages/agent-core-v2/src/features/cron/tools/cron-create/cron-create.ts": 1,
     "packages/agent-core-v2/src/features/goal/goalOps.ts": 8,
     "packages/agent-core-v2/src/features/providerCatalog/config/configSection.ts": 5,
@@ -366,7 +364,6 @@
     "packages/kap-server/src/protocol/rest-session.ts": 1,
     "packages/kap-server/src/protocol/ws-control.ts": 2,
     "packages/kap-server/src/routes/action-dispatch.ts": 1,
-    "packages/kap-server/src/routes/mcp.ts": 2,
     "packages/kap-server/src/routes/sessionsAcrossHosts.ts": 1,
     "packages/kap-server/src/services/clientConfigs.ts": 1,
     "packages/kap-server/test/authTokenStore.test.ts": 1,

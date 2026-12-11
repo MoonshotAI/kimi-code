@@ -65,7 +65,6 @@ import type {
   DeleteProviderResult,
   FsBrowseResult,
   FsEntry,
-  InteractionOutcome,
   InteractionRespondResult,
   KimiEventConnection,
   TaskCommandResult,
@@ -190,7 +189,20 @@ import {
   toWorktreeLookup,
 } from './mappers';
 import type {
+  fsDiffResponseSchema,
+  fsGrepResponseSchema,
+  fsListResponseSchema,
+  fsReadResponseSchema,
+  fsSearchResponseSchema,
+  interactionRespondResultSchema,
+  metaResponseSchema,
+  promptAbortResponseSchema,
+  skillDescriptorSchema,
+  z,
+} from '@moonshot-ai/kap-server/contract';
+import type {
   WireAgentState,
+  WireArchiveResult,
   WireAuthResult,
   WireCapabilityStatus,
   WireCatalogProvider,
@@ -204,7 +216,6 @@ import type {
   WireSshConfigHosts,
   WireFileMeta,
   WireFsBrowseResult,
-  WireFsEntry,
   WireFsHomeResult,
   WireFsMkdirResult,
   WireFetchProviderModelsResult,
@@ -314,117 +325,23 @@ interface WireHealth {
   uptime_sec: number;
 }
 
-interface WireMetaExperimentalBeta {
-  profile?: 'cli' | 'desktop';
-  enabled: boolean;
-  source: 'env' | 'config' | 'default';
-  env: string;
-  config_value?: boolean;
-}
+type WireMeta = z.infer<typeof metaResponseSchema>;
 
-interface WireMetaExperimentalFeature {
-  id: string;
-  title: string;
-  description: string;
-  stage: 'experimental' | 'beta' | 'ga';
-  effect_timing: 'immediate' | 'next-session' | 'restart';
-  env: string;
-  enabled: boolean;
-  active: boolean;
-  source: 'env' | 'master-env' | 'beta-config' | 'config' | 'default';
-  config_value?: boolean;
-}
+type WireAbortResult = z.infer<typeof promptAbortResponseSchema>;
 
-interface WireMeta {
-  kimi_agent_protocol_version?: string;
-  server_version: string;
-  server_id: string;
-  started_at: string;
-  home_dir: string;
-  capabilities: Record<string, boolean>;
-  open_in_apps?: string[];
-  dangerous_bypass_auth?: boolean;
-  experimental_flags?: Record<string, boolean>;
-  experimental_beta?: WireMetaExperimentalBeta;
-  experimental_features?: WireMetaExperimentalFeature[];
-  web_title?: string;
-}
+type WireInteractionRespondResult = z.infer<typeof interactionRespondResultSchema>;
 
-interface WireAbortResult {
-  aborted: boolean;
-}
+type WireSkillDescriptor = Omit<z.infer<typeof skillDescriptorSchema>, 'scopes'> & { scopes?: string[] };
 
-interface WireInteractionRespondResult {
-  outcome: InteractionOutcome;
-  ended_at: string;
-}
+type WireListDirectoryResult = z.infer<typeof fsListResponseSchema>;
 
-interface WireSkillDescriptor {
-  name: string;
-  description: string;
-  path: string;
-  source: string;
-  workspace_dir?: string;
-  type?: string;
-  disable_model_invocation?: boolean;
-  scopes?: string[];
-}
+type WireReadFileResult = z.infer<typeof fsReadResponseSchema>;
 
-interface WireArchiveResult {
-  archived: true;
-}
+type WireSearchFilesResult = z.infer<typeof fsSearchResponseSchema>;
 
-interface WireListDirectoryResult {
-  items: WireFsEntry[];
-  children_by_path?: Record<string, WireFsEntry[]>;
-  truncated: boolean;
-}
+type WireGrepFilesResult = z.infer<typeof fsGrepResponseSchema>;
 
-interface WireReadFileResult {
-  path: string;
-  content: string;
-  encoding: 'utf-8' | 'base64';
-  size: number;
-  truncated: boolean;
-  etag: string;
-  mime: string;
-  language_id?: string;
-  line_count?: number;
-  is_binary: boolean;
-}
-
-interface WireSearchFilesResult {
-  items: Array<{
-    path: string;
-    name: string;
-    kind: 'file' | 'directory' | 'symlink';
-    score: number;
-    match_positions: number[];
-  }>;
-  truncated: boolean;
-}
-
-interface WireGrepFilesResult {
-  files: Array<{
-    path: string;
-    matches: Array<{
-      line: number;
-      col: number;
-      text: string;
-      before: string[];
-      after: string[];
-    }>;
-  }>;
-  files_scanned: number;
-  truncated: boolean;
-  elapsed_ms: number;
-}
-
-interface WireDiffResult {
-  path: string;
-  diff: string;
-  truncated?: boolean;
-}
+type WireDiffResult = z.infer<typeof fsDiffResponseSchema>;
 
 export interface DaemonKimiWebApiOptions {
   origin: string;
@@ -467,7 +384,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       homeDir: data.home_dir,
       capabilities: data.capabilities,
       openInApps: Array.isArray(data.open_in_apps) ? data.open_in_apps : [],
-      dangerousBypassAuth: data.dangerous_bypass_auth === true,
+      dangerousBypassAuth: data.dangerous_bypass_auth,
       experimentalFlags: data.experimental_flags ?? {},
       experimentalBeta: data.experimental_beta
         ? {
@@ -972,8 +889,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       return {
         promptId: data.prompt_id,
         userMessageId: data.user_message_id,
-        origin: data.origin,
-        status: data.status,
+        status: data.status === 'blocked' ? 'queued' : data.status,
       };
     } catch (error) {
       this.tracer.traceKeyEvent?.('prompt:failed', {
@@ -1978,7 +1894,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async addProvider(input: AddProviderInput): Promise<AppProvider> {
     const body: WireCreateProviderRequest = {
       id: input.id ?? '',
-      type: input.type,
+      type: input.type as WireCreateProviderRequest['type'],
       models: (input.models ?? []).map(toWireProviderModel),
       ...toWireProviderFields(input),
     };
@@ -1988,7 +1904,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
 
   async updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult> {
     const body: WireUpdateProviderRequest = {
-      type: input.type,
+      type: input.type as WireUpdateProviderRequest['type'],
       models: (input.models ?? []).map(toWireProviderModel),
       ...toWireProviderFields(input),
     };

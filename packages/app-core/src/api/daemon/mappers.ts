@@ -478,7 +478,7 @@ export function toWirePromptSubmission(input: PromptSubmission): WirePromptSubmi
     plan_mode: input.planMode,
     swarm_mode: input.swarmMode,
     goal_objective: input.goalObjective,
-    goal_control: input.goalControl,
+    goal_control: input.goalControl === 'edit' ? undefined : input.goalControl,
     skills: input.skills,
   };
 }
@@ -838,7 +838,7 @@ export function toAppPluginMarketplaceEntry(
             weight: wire.distribution.weight,
             userLevel: wire.distribution.user_level,
           },
-    billing: wire.billing,
+    billing: typeof wire.billing === 'string' ? wire.billing : undefined,
   };
 }
 

@@ -31,6 +31,11 @@
       "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, and app-* packages must not self-import barrels or create new runtime cycles; this check freezes existing violations per file so refactoring only ratchets them down."
     },
     {
+      "run": "node scripts/checks/contract-boundaries.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "@moonshot-ai/kap-server/contract is the single pure-zod source of truth for KAP REST/WS DTOs; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+    },
+    {
       "run": "node scripts/checks/test-doubles.mjs",
       "in": "package.json#scripts.lint",
       "why": "New tests must script models and fake MCP servers through the shared testkit; this check freezes the legacy doubles at their current use per file so new cases cannot add to them."
