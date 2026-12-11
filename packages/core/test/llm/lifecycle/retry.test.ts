@@ -88,20 +88,29 @@ describe('LLM retry boundaries', () => {
             }),
           },
     };
-    const replies = [
-      rawMockResponse('openai-chat', {
-        headers: { 'x-request-id': 'req-failed' },
-        sse: { events: [openAIChunk({ content: 'partial' })] },
-      }),
+    let sends = 0;
+    server().llm.on(
+      { predicate: () => sends === 0 },
+      () => {
+        sends += 1;
+        return rawMockResponse('openai-chat', {
+          headers: { 'x-request-id': 'req-failed' },
+          sse: {
+            events: [
+              openAIChunk({ content: 'partial' }),
+              openAIChunk({}, { finishReason: 'stop' }),
+            ],
+          },
+        });
+      },
+      { truncateAfterChunks: 2, streamingProfile: { ttft: 0, tps: 10 } },
+    );
+    server().llm.on(
+      { predicate: () => sends === 1 },
       rawMockResponse('openai-chat', {
         headers: { 'x-request-id': 'req-success' },
         sse: { events: [openAIChunk({ content: 'ok' }, { finishReason: 'stop' })] },
       }),
-    ];
-    let sends = 0;
-    server().llm.on(
-      { predicate: () => true },
-      () => replies[Math.min(sends++, replies.length - 1)]!,
     );
 
     const result = await runGenerate(openAIProtocol, {

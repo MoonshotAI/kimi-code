@@ -19,13 +19,33 @@ import {
 describe('LLM delta finish boundaries', () => {
   const server = useAimockServer();
 
-  it('as a user, I want incomplete streams to fail while non-streaming responses can complete without a finish event', async () => {
+  it('as a user, I want usable streamed output to complete without a finish event like non-streaming responses', async () => {
     server().llm.on({ predicate: () => true }, (request) => rawMockResponse(
       'openai-chat',
       request.stream === true
-        ? { sse: { events: [openAIChunk({ content: 'incomplete text' })] } }
+        ? { sse: { events: [openAIChunk({ content: 'streamed text' })] } }
         : { json: openAICompletion({ content: 'completed text' }) },
     ));
+
+    const streaming = doneOutcome((await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+    })).outcome);
+    expect(streaming.message.content).toEqual([{ type: 'text', text: 'streamed text' }]);
+    expect(streaming.finish).toBeUndefined();
+
+    const nonStreaming = doneOutcome((await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+      stream: false,
+    })).outcome);
+    expect(nonStreaming.message.content).toEqual([{ type: 'text', text: 'completed text' }]);
+  });
+
+  it('as a user, I want a whitespace-only stream without a finish event to fail as retryable', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: { events: [openAIChunk({ content: '   \n' })] },
+    }));
 
     const incomplete = failedOutcome((await runGenerate(openAIProtocol, {
       module: testModule(),
@@ -36,13 +56,6 @@ describe('LLM delta finish boundaries', () => {
       retryable: true,
       message: expect.stringContaining('without a finish event'),
     });
-
-    const nonStreaming = doneOutcome((await runGenerate(openAIProtocol, {
-      module: testModule(),
-      endpoint: aimockEndpoint(server().url),
-      stream: false,
-    })).outcome);
-    expect(nonStreaming.message.content).toEqual([{ type: 'text', text: 'completed text' }]);
   });
 
   it('as a user, I want a provider error frame to preserve partial content and omit synthetic finish events', async () => {
