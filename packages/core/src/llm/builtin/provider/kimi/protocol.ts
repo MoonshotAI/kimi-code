@@ -24,7 +24,7 @@ import {
   openAIResponsesProtocol,
 } from '#/llm/builtin/protocol/openai-responses/index';
 
-import { classifyKimiQuotaError } from './errors';
+import { refineKimiError } from './errors';
 import { normalizeKimiToolSchema } from './schema';
 
 export const KIMI_DEFAULT_BASE_URL = 'https://api.moonshot.ai/v1';
@@ -125,10 +125,8 @@ const kimiImageMimes = providerImagePolicy('kimi').acceptedMimes;
 function withKimiErrors(base: {
   readonly decodeError: (error: unknown, source?: 'stream') => LlmRemoteErrorMessage;
 }) {
-  return (error: unknown, source?: 'stream') =>
-    source === 'stream'
-      ? base.decodeError(error, source)
-      : (classifyKimiQuotaError(error) ?? base.decodeError(error, source));
+  return (error: unknown, source?: 'stream'): LlmRemoteErrorMessage =>
+    refineKimiError(error, base.decodeError(error, source));
 }
 
 function diagnoseKimiError({ error, headers }: LlmErrorDiagnosticsInput) {
@@ -199,6 +197,11 @@ export const kimiResponsesProtocol = openAIResponsesProtocol.with((base) => ({
     ...openAIResponsesModelLegality,
     fillMaxOutputTokens: fillKimiMaxOutputTokens,
   },
+  decoder: (module, sink) =>
+    base.decoder(module, {
+      ...sink,
+      onError: (error) => sink.onError(refineKimiError(undefined, error)),
+    }),
   decodeError: withKimiErrors(base),
 }));
 
