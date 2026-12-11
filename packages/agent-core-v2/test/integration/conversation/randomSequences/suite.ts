@@ -3,7 +3,7 @@ import { relative } from 'node:path';
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 
-import { loadCommand, saveCommand, sequenceSetup, type SavedCommand, type SequenceState } from './grammar';
+import { loadCommand, saveCommand, sequenceSetup, ToolResultCommand, type SavedCommand, type SequenceState } from './grammar';
 import { nightlyProblems, REPLAYS, writeNightlyOutcome, type NightlyFailure, type NightlyOutcome, type Replays } from './nightlyReport';
 import { checkSeed, replaySequence, runSeed, type FailedSequence, type SeedCheck, type SequenceConfig, type SequenceProvider, type SequenceSetup } from './runner';
 
@@ -66,6 +66,12 @@ function describeFixedSeeds(providers: Providers, first: number, last: number): 
     },
     SEED_TIMEOUT_MS,
   );
+  for (const provider of providers) {
+    itReplays(`dependent tool calls and invalid arguments on ${provider}`, {
+      config: { provider, images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [saveCommand(new ToolResultCommand('read after write', first)), saveCommand(new ToolResultCommand('invalid arguments', first))],
+    });
+  }
 }
 
 function nightlyFirstSeed(run: string, first: number): number {

@@ -40,6 +40,7 @@ import type { AgentTaskFields } from '#/agent/task/handler';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolExecutionSnapshot, ToolResult, ToolDetachAck } from '#/tool/executor';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
@@ -1410,50 +1411,84 @@ describe('WaitForTool (harness)', () => {
         call('WaitFor', { timeout: 90, task_id: taskId }, { id: 'wait-again' }),
         say('The background work has finished.'),
       );
+      const steerMessages = [
+        'Check this message before waiting again.',
+        'Keep the background task running.',
+      ] as const;
+      const steerPromises: Promise<unknown>[] = [];
       const steer = async () => {
-        await ctx.rpc.steer({ input: [{ type: 'text', text: 'Check this message before waiting again.' }] });
-        await ctx.rpc.steer({ input: [{ type: 'text', text: 'Keep the background task running.' }] });
+        for (const text of steerMessages) {
+          await ctx.rpc.steer({ input: [{ type: 'text', text }] });
+        }
       };
       if (timing === 'before-request') {
-        let steered = false;
+        let steerIndex = 0;
         ctx.get(IAgentLoopService).hooks.onWillBeginStep.register('steer-before-request', async (event, next) => {
-          if (event.step === 1 && !steered) {
-            steered = true;
-            void steer();
+          const text = event.step === 1 ? steerMessages[steerIndex] : undefined;
+          if (text !== undefined) {
+            steerIndex += 1;
+            const notified = createControlledPromise<void>();
+            const subscription = onCoreLoopEvent(ctx.get(IEventBus), 'prompt.steered', () => {
+              notified.resolve();
+            });
+            const steering = ctx.rpc.steer({ input: [{ type: 'text', text }] });
+            void steering.catch(() => undefined);
+            steerPromises.push(steering);
+            try {
+              await Promise.race([notified, steering]);
+            } finally {
+              subscription.dispose();
+            }
           }
           await next();
         });
       } else {
         ctx.get(IAgentToolExecutorService).registerHook({
           beforeExecute: (event) => {
-            if (event.call.id === 'wait-specific') void steer();
+            if (event.call.id === 'wait-specific') steerPromises.push(steer());
           },
         });
       }
+      const waitingSpecific = createControlledPromise<void>();
       const waitingAgain = createControlledPromise<void>();
       ctx.get(IEventBus).subscribe(ToolUpdated, (event) => {
+        if (event.toolCallId === 'wait-specific' && event.fields['wait'] !== undefined) waitingSpecific.resolve();
         if (event.toolCallId === 'wait-again' && event.fields['wait'] !== undefined) waitingAgain.resolve();
       });
 
+      const baselineRequests = model().requests().length;
       await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Wait for the background work.' }] });
+      let statusWhileWaiting: AgentTaskStatus | undefined;
       if (timing === 'before-request') {
+        await waitingSpecific;
+        await Promise.all(steerPromises);
+        statusWhileWaiting = tasks.getTask(taskId)?.status;
         controlled.resolve('');
         await ctx.get(IAgentLoopService).settled();
       } else {
         await waitingAgain;
+        await Promise.all(steerPromises);
+        statusWhileWaiting = tasks.getTask(taskId)?.status;
       }
+      expect(steerPromises).toHaveLength(timing === 'before-request' ? steerMessages.length : 1);
+      expect(statusWhileWaiting).toBe('running');
 
-      const resumed = model().requests().find((request) =>
-        request.view.messages.some((entry) => entry.role === 'tool' && entry.callId === 'wait-specific') &&
-        request.view.messages.some((entry) => entry.role === 'user' && entry.parts.some((part) => part.type === 'text' && part.text === 'Keep the background task running.')),
-      );
+      const inputRequest = timing === 'before-request'
+        ? model().requests()[baselineRequests]
+        : model().requests().find((request) =>
+          request.view.messages.some((entry) => entry.role === 'tool' && entry.callId === 'wait-specific') &&
+          request.view.messages.some((entry) => entry.role === 'user' && entry.parts.some((part) => part.type === 'text' && part.text === 'Keep the background task running.')),
+        );
+      const resumed = timing === 'before-request'
+        ? model().requests()[baselineRequests + 1]
+        : inputRequest;
       const specificStatus = timing === 'before-request' ? 'completed' : 'interrupted';
       const anyStatus = timing === 'before-request' ? 'no_tasks' : 'interrupted';
       expect(resumed?.view.messages.filter((message) => message.role === 'tool' && (message.callId === 'wait-specific' || message.callId === 'wait-any'))).toMatchObject([
         { callId: 'wait-specific', parts: [{ text: expect.stringContaining(`wait_status: ${specificStatus}`) }] },
         { callId: 'wait-any', parts: [{ text: expect.stringContaining(`wait_status: ${anyStatus}`) }] },
       ]);
-      expect(resumed?.view.messages.filter((message) => message.role === 'user').slice(-2)).toMatchObject([
+      expect(inputRequest?.view.messages.filter((message) => message.role === 'user').slice(-2)).toMatchObject([
         { role: 'user', parts: [{ text: 'Check this message before waiting again.' }] },
         { role: 'user', parts: [{ text: 'Keep the background task running.' }] },
       ]);

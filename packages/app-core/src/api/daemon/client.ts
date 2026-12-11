@@ -893,7 +893,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     options?: ReadRequestOptions,
   ): Promise<ConversationTurnsPage> {
     const data = await this.http.get<ConversationTurnsPage>(
-      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/turns`,
+      `/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(agentId)}/${input?.debugContext === true ? 'debug-turns' : 'turns'}`,
       { before_ordinal: input?.beforeOrdinal, page_size: input?.pageSize },
       { timeoutMs: AGENT_TURNS_TIMEOUT_MS, ...options },
     );
@@ -2476,6 +2476,9 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
       unsubscribeConversation(sessionId: string, agentIds?: string[]): void {
         socket.unsubscribeConversation(sessionId, agentIds);
+      },
+      setDebugContext(enabled: boolean): void {
+        socket.setDebugContext(enabled);
       },
       watchTaskOutput(sessionId: string, agentId: string, taskId: string): void {
         socket.watchTaskOutput(sessionId, agentId, taskId);

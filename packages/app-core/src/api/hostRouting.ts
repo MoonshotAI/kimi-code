@@ -416,6 +416,7 @@ export class HostRouter implements HostRoutingControls {
     const remote = new Map<string, KimiEventConnection>();
     const subscriptions = new Map<string, Set<string>>();
     const taskWatches = new Map<string, { sessionId: string; agentId: string; taskId: string }>();
+    let debugContext = false;
     const connectionFor = (hostId: string | null | undefined): KimiEventConnection | undefined =>
       hostId === undefined || hostId === null ? local : remote.get(hostId);
     const onOwnerChanged = (sessionId: string, hostId: string | null): void => {
@@ -441,6 +442,7 @@ export class HostRouter implements HostRoutingControls {
         if (host.record.status !== 'ready' || remote.has(id)) continue;
         const connection = host.api.connectEvents(this.hostHandlers(id, handlers));
         remote.set(id, connection);
+        if (debugContext) connection.setDebugContext(true);
         for (const [sessionId, agents] of subscriptions) {
           if (this.sessionHost.get(sessionId) !== id) continue;
           for (const agentId of agents) connection.subscribeConversation(sessionId, agentId);
@@ -478,6 +480,11 @@ export class HostRouter implements HostRoutingControls {
           }
         }
         forSession(sessionId)?.unsubscribeConversation(sessionId, agentIds);
+      },
+      setDebugContext: (enabled) => {
+        debugContext = enabled;
+        local.setDebugContext(enabled);
+        for (const connection of remote.values()) connection.setDebugContext(enabled);
       },
       watchTaskOutput: (sessionId, agentId, taskId) => {
         taskWatches.set(`${sessionId}\0${agentId}\0${taskId}`, { sessionId, agentId, taskId });

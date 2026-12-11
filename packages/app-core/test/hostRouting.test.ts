@@ -19,6 +19,7 @@ function connection() {
   return {
     subscribeConversation: vi.fn(),
     unsubscribeConversation: vi.fn(),
+    setDebugContext: vi.fn(),
     watchTaskOutput: vi.fn(),
     unwatchTaskOutput: vi.fn(),
     stopTask: vi.fn(),
@@ -534,5 +535,36 @@ describe('HostRouter', () => {
     expect(remote.stream.subscribeConversation).toHaveBeenCalledWith(session.id, 'main');
     expect(remote.stream.subscribeConversation).toHaveBeenCalledWith(session.id, 'sub-1');
     expect(remote.stream.watchTaskOutput).toHaveBeenCalledWith(session.id, 'main', 'task-1');
+  });
+
+  it('asks every host stream for the debug context, including one that reconnects later', async () => {
+    const { api, local, remote } = await setup();
+    await api.listWorkspaces();
+    const handlers = { onEvent: vi.fn(), onError: vi.fn(), onConnectionChange: vi.fn() } as unknown as KimiEventHandlers;
+    let localHandlers: KimiEventHandlers | undefined;
+    local.api.connectEvents.mockImplementation((next: KimiEventHandlers) => {
+      localHandlers = next;
+      return local.stream;
+    });
+
+    const events = api.connectEvents(handlers);
+    events.setDebugContext(true);
+    expect(local.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+    expect(remote.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+
+    localHandlers!.onEvent(
+      { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'disconnected', connectError: 'Connection reset' }] },
+      { sessionId: '' },
+    );
+    remote.stream.setDebugContext.mockClear();
+    localHandlers!.onEvent(
+      { type: 'hostsChanged', hosts: [{ id: 'dev', host: 'dev.example.test', status: 'ready' }] },
+      { sessionId: '' },
+    );
+    expect(remote.stream.setDebugContext).toHaveBeenCalledExactlyOnceWith(true);
+
+    events.setDebugContext(false);
+    expect(local.stream.setDebugContext).toHaveBeenLastCalledWith(false);
+    expect(remote.stream.setDebugContext).toHaveBeenLastCalledWith(false);
   });
 });

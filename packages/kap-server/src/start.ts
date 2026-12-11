@@ -340,7 +340,18 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
 
   try {
-    await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
+    const startedAt = Date.now();
+    const indexStatus = await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
+    if (indexStatus.state === 'preparing' || indexStatus.state === 'degraded') {
+      logger.warn(
+        {
+          state: indexStatus.state,
+          reason: indexStatus.reason,
+          elapsedMs: Date.now() - startedAt,
+        },
+        'session index not ready within startup budget; serving authoritative reads until ready',
+      );
+    }
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },

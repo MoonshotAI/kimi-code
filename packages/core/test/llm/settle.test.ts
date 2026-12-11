@@ -1,5 +1,7 @@
+import assert from 'node:assert/strict';
 import { describe, expect, it } from 'vitest';
 
+import { estimateMessageTokens } from '#/llm/context-usage';
 import {
   createSystemMessage,
   createUserMessage,
@@ -9,6 +11,14 @@ import {
 } from '#/llm/message';
 import type { LlmModule, Protocol } from '#/llm/protocol/protocol';
 import type { FinishInfo, LlmRemoteErrorMessage, TokenUsage } from '#/llm/response';
+import {
+  addUsage,
+  emptyUsage,
+  grandTotal,
+  inputTotal,
+  mergeUsagePatch,
+  usageSourceOf,
+} from '#/llm/usage';
 
 import {
   asyncChunks,
@@ -550,5 +560,199 @@ describe('tool argument settlement', () => {
       { id: 'call-broken', name: 'broken', arguments: '{}' },
     ]);
     expect(generated.events.some((event) => event.type === 'llm.retry')).toBe(false);
+  });
+});
+
+describe('usage completion and provenance', () => {
+  it('estimates non-empty usage on the outbound attempt when the provider omits usage', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'Hello world' } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({
+        model: { spec: { provider: 'kimi', name: 'kimi-k3.1-pro' } },
+        messages: [
+          createUserMessage('Hi'),
+          {
+            role: 'user',
+            content: [{
+              type: 'image_url',
+              imageUrl: { url: 'ms://img-1' },
+              media: { width: 512, height: 512, byteLength: 1024 },
+            }],
+          },
+        ],
+      }),
+    });
+
+    const outcome = doneOutcome(generated.outcome);
+    expect(outcome.usage.source).toBe('estimated');
+    expect(outcome.usage.inputOther).toBeGreaterThan(363);
+    expect(outcome.usage.output).toBeGreaterThan(0);
+    expect(outcome.usage.inputCacheRead).toBeUndefined();
+    expect(Number.isFinite(grandTotal(outcome.usage))).toBe(true);
+    expect(outcome.message.attributes.usage).toEqual(outcome.usage);
+  });
+
+  it('keeps remote fields and estimates only the missing side for partial usage', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'Hello world' } },
+        { usage: { output: 7 } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages: [createUserMessage('Hi')] }),
+    });
+
+    const outcome = doneOutcome(generated.outcome);
+    expect(outcome.usage.source).toBe('partial');
+    expect(outcome.usage.output).toBe(7);
+    expect(outcome.usage.inputOther).toBeGreaterThan(0);
+  });
+
+  it('anchors missing input side on the latest assistant usage for partial usage', async () => {
+    const tail = createUserMessage('next question');
+    const messages: Message[] = [
+      createUserMessage('{"q":0}'.repeat(5_000)),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"a":1}'.repeat(20_000) }],
+        toolCalls: [],
+        attributes: { usage: { inputOther: 30_000, output: 20_000, inputCacheCreation: 0 } },
+      },
+      tail,
+    ];
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'Hello world' } },
+        { usage: { output: 7 } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages }),
+    });
+
+    const outcome = doneOutcome(generated.outcome);
+    expect(outcome.usage.source).toBe('partial');
+    expect(outcome.usage.output).toBe(7);
+    expect(outcome.usage.inputOther).toBe(50_000 + estimateMessageTokens(tail));
+  });
+
+  it('anchors estimated input on the latest assistant usage when the stream is aborted', async () => {
+    const controller = new AbortController();
+    const tail = createUserMessage('next question');
+    const messages: Message[] = [
+      createUserMessage('{"q":0}'.repeat(5_000)),
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: '{"a":1}'.repeat(20_000) }],
+        toolCalls: [],
+        attributes: { usage: { inputOther: 30_000, output: 20_000, inputCacheCreation: 0 } },
+      },
+      tail,
+    ];
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'kept partial' } },
+        { part: { type: 'text', text: ' never reached' } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages }),
+      maxAttemptsPerStep: 1,
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === 'llm.delta.part') controller.abort();
+      },
+    });
+
+    assert(generated.outcome.type === 'aborted');
+    const usage = generated.outcome.message?.attributes?.usage;
+    expect(usage?.source).toBe('estimated');
+    expect(usage?.inputOther).toBe(50_000 + estimateMessageTokens(tail));
+    expect(usage?.output).toBeGreaterThan(0);
+  });
+
+  it('marks complete remote usage without cache details as remote with numeric totals and preserved raw', async () => {
+    const raw = { prompt_tokens: 120, completion_tokens: 11 };
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'ok' } },
+        { usage: { inputOther: 120, output: 11, inputCacheCreation: 0, raw } },
+        { finish: { finishReason: 'completed', rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages: [createUserMessage('Hi')] }),
+    });
+
+    const outcome = doneOutcome(generated.outcome);
+    expect(usageSourceOf(outcome.usage)).toBe('remote');
+    expect(outcome.usage.inputCacheRead).toBeUndefined();
+    expect(outcome.usage.raw).toBeUndefined();
+    expect(inputTotal(outcome.usage)).toBe(120);
+    expect(grandTotal(outcome.usage)).toBe(131);
+
+    const cached = mergeUsagePatch(undefined, {
+      inputOther: 40,
+      output: 5,
+      inputCacheRead: 80,
+      inputCacheCreation: 0,
+      raw: { prompt_tokens: 120, completion_tokens: 5, cached_tokens: 80 },
+    });
+    expect(cached.cacheReported).toBe(true);
+    const aggregated = addUsage(outcome.usage, cached);
+    expect(inputTotal(aggregated)).toBe(240);
+    expect(aggregated.inputCacheRead).toBe(80);
+    expect(aggregated.source).toBeUndefined();
+    expect(addUsage(cached, cached).source).toBeUndefined();
+    expect(addUsage(cached, emptyUsage('estimated')).source).toBe('partial');
+  });
+
+  it('stamps non-empty estimated usage onto failed salvaged output', async () => {
+    const generated = await runGenerate(fakeProtocol({
+      sendStream: async () => ({
+        headers: { 'x-request-id': 'req-failed' },
+        body: (async function* (): AsyncGenerator<FakeChunk> {
+          yield { part: { type: 'text', text: 'kept partial' } };
+          throw new Error('stream exploded');
+        })(),
+      }),
+    }), {
+      module: testModule({ messages: [createUserMessage('Hi')] }),
+      maxAttemptsPerStep: 1,
+    });
+
+    assert(generated.outcome.type === 'failed');
+    const usage = generated.outcome.message?.attributes?.usage;
+    expect(usage?.source).toBe('estimated');
+    expect(usage?.output).toBeGreaterThan(0);
+    expect(grandTotal(usage!)).toBeGreaterThan(0);
+  });
+
+  it('stamps non-empty estimated usage onto aborted salvaged output', async () => {
+    const controller = new AbortController();
+    const generated = await runGenerate(fakeProtocol({
+      chunks: [
+        { part: { type: 'text', text: 'kept partial' } },
+        { part: { type: 'text', text: ' never reached' } },
+        { finish: { finishReason: 'completed' as const, rawFinishReason: 'stop' } },
+      ],
+    }), {
+      module: testModule({ messages: [createUserMessage('Hi')] }),
+      maxAttemptsPerStep: 1,
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === 'llm.delta.part') controller.abort();
+      },
+    });
+
+    assert(generated.outcome.type === 'aborted');
+    const usage = generated.outcome.message?.attributes?.usage;
+    expect(usage?.source).toBe('estimated');
+    expect(usage?.output).toBeGreaterThan(0);
+    expect(grandTotal(usage!)).toBeGreaterThan(0);
   });
 });

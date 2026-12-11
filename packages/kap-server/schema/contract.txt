@@ -1410,6 +1410,40 @@ GET /api/v1/sessions:importable response 200<code=40922>.msg: string
 GET /api/v1/sessions:importable response 200<code=40922>.request_id: string
 GET /api/v1/sessions:importable response 200<code=40922>: object closed
 GET /api/v1/sessions:importable: operation
+GET /api/v1/skills param query:project_id: string minLength=1 optional
+GET /api/v1/skills param query:scope: anyOf optional
+GET /api/v1/skills param query:scope<#0>: enum "global"|"project"
+GET /api/v1/skills param query:scope<#1>: array minItems=1
+GET /api/v1/skills param query:scope<#1>[]: enum "global"|"project"
+GET /api/v1/skills param query:source: anyOf optional
+GET /api/v1/skills param query:source<#0>: enum "builtin"|"custom"|"plugin"
+GET /api/v1/skills param query:source<#1>: array minItems=1
+GET /api/v1/skills param query:source<#1>[]: enum "builtin"|"custom"|"plugin"
+GET /api/v1/skills response 200: oneOf
+GET /api/v1/skills response 200<code=0>.code: enum 0
+GET /api/v1/skills response 200<code=0>.data.skills: array
+GET /api/v1/skills response 200<code=0>.data.skills[].description: string
+GET /api/v1/skills response 200<code=0>.data.skills[].enabled: boolean
+GET /api/v1/skills response 200<code=0>.data.skills[].name: string minLength=1
+GET /api/v1/skills response 200<code=0>.data.skills[].path: string optional
+GET /api/v1/skills response 200<code=0>.data.skills[].plugin.id: string
+GET /api/v1/skills response 200<code=0>.data.skills[].plugin.name: string
+GET /api/v1/skills response 200<code=0>.data.skills[].plugin: object closed optional
+GET /api/v1/skills response 200<code=0>.data.skills[].project_dir: string optional
+GET /api/v1/skills response 200<code=0>.data.skills[].project_id: string optional
+GET /api/v1/skills response 200<code=0>.data.skills[].scope: enum "global"|"project"
+GET /api/v1/skills response 200<code=0>.data.skills[].source: enum "builtin"|"custom"|"plugin"
+GET /api/v1/skills response 200<code=0>.data.skills[].toggleable: boolean
+GET /api/v1/skills response 200<code=0>.data.skills[].type: string optional
+GET /api/v1/skills response 200<code=0>.data.skills[]: object closed
+GET /api/v1/skills response 200<code=0>.data: object closed
+GET /api/v1/skills response 200<code=0>.details: any optional
+GET /api/v1/skills response 200<code=0>.msg: string
+GET /api/v1/skills response 200<code=0>.request_id: string
+GET /api/v1/skills response 200<code=0>: object closed
+GET /api/v1/skills response 200<code=40001>: shape a642160a
+GET /api/v1/skills response 200<code=40410>: shape 3fb7704d
+GET /api/v1/skills: operation
 GET /api/v1/tools param query:session_id: string minLength=1 optional
 GET /api/v1/tools response 200.code: enum 0
 GET /api/v1/tools response 200.data.tools: array
@@ -3772,6 +3806,32 @@ POST /api/v1/shutdown response 200.msg: string
 POST /api/v1/shutdown response 200.request_id: string
 POST /api/v1/shutdown response 200: object closed
 POST /api/v1/shutdown: operation
+POST /api/v1/skills:set-enabled request.enabled: boolean
+POST /api/v1/skills:set-enabled request.path: string minLength=1
+POST /api/v1/skills:set-enabled request: object
+POST /api/v1/skills:set-enabled response 200: oneOf
+POST /api/v1/skills:set-enabled response 200<code=0>.code: enum 0
+POST /api/v1/skills:set-enabled response 200<code=0>.data.description: string
+POST /api/v1/skills:set-enabled response 200<code=0>.data.enabled: boolean
+POST /api/v1/skills:set-enabled response 200<code=0>.data.name: string minLength=1
+POST /api/v1/skills:set-enabled response 200<code=0>.data.path: string optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.plugin.id: string
+POST /api/v1/skills:set-enabled response 200<code=0>.data.plugin.name: string
+POST /api/v1/skills:set-enabled response 200<code=0>.data.plugin: object closed optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.project_dir: string optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.project_id: string optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data.scope: enum "global"|"project"
+POST /api/v1/skills:set-enabled response 200<code=0>.data.source: enum "builtin"|"custom"|"plugin"
+POST /api/v1/skills:set-enabled response 200<code=0>.data.toggleable: boolean
+POST /api/v1/skills:set-enabled response 200<code=0>.data.type: string optional
+POST /api/v1/skills:set-enabled response 200<code=0>.data: object closed
+POST /api/v1/skills:set-enabled response 200<code=0>.details: any optional
+POST /api/v1/skills:set-enabled response 200<code=0>.msg: string
+POST /api/v1/skills:set-enabled response 200<code=0>.request_id: string
+POST /api/v1/skills:set-enabled response 200<code=0>: object closed
+POST /api/v1/skills:set-enabled response 200<code=40001>: shape a642160a
+POST /api/v1/skills:set-enabled response 200<code=40415>: shape eb0e2a5b
+POST /api/v1/skills:set-enabled: operation
 POST /api/v1/ui-preferences{action} param path:action: string minLength=1
 POST /api/v1/ui-preferences{action} request.client_id: string minLength=1 maxLength=128 optional
 POST /api/v1/ui-preferences{action} request.values: object

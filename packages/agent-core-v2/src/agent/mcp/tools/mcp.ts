@@ -25,6 +25,13 @@ interface McpToolOptions {
   readonly onUnauthorized?: (error: unknown, client: MCPClient) => Promise<boolean>;
 }
 
+export function mcpToolRemovedMessage(qualifiedName: string): string {
+  return (
+    `MCP server for tool "${qualifiedName}" has been removed ` +
+    '(plugin uninstalled or config deleted). Do not call this tool again.'
+  );
+}
+
 export function createMcpTool(
   qualifiedName: string,
   tool: KosongTool,
@@ -42,9 +49,7 @@ export function createMcpTool(
       execute: async (context) => {
         if (options.isRemoved?.() === true) {
           return {
-            output:
-              `MCP server for tool "${qualifiedName}" has been removed ` +
-              `(plugin uninstalled or config deleted). Do not call this tool again.`,
+            output: mcpToolRemovedMessage(qualifiedName),
             isError: true,
           };
         }

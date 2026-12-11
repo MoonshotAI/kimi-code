@@ -1,3 +1,4 @@
+import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -14,6 +15,7 @@ import { IBashParserService } from '#/app/bashParser/bashParser';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
+  DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
   type ExecutableToolContext,
   type ExecutableToolResult,
   type ToolExecution,
@@ -40,6 +42,9 @@ import {
 } from './bash';
 
 const MS_PER_SECOND = 1000;
+const MAX_RELAY_OUTPUT_BYTES = 16 * 1024 * 1024;
+const MAX_OUTPUT_FILE_BYTES = 5 * 1024 * 1024 * 1024;
+const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
@@ -187,6 +192,7 @@ export class BashTool implements IBashTool {
     view: EnvironmentWorkspaceView,
     cwd: string | undefined,
     command: string,
+    outputFile: string | undefined,
   ): Promise<IHostProcess> {
     const env = view.host;
     const effectiveCwd = view.resolve(cwd ?? view.workDir);
@@ -201,7 +207,11 @@ export class BashTool implements IBashTool {
       KIMI_CODE_WORKSPACE_ID: this.ctx.workspaceId,
     };
 
-    return processService.spawn(env.shellPath, ['-c', shellCommand], { cwd: effectiveCwd, env: noninteractiveEnv });
+    return processService.spawn(env.shellPath, ['-c', shellCommand], {
+      cwd: effectiveCwd,
+      env: noninteractiveEnv,
+      outputFile,
+    });
   }
 
   private async execution(
@@ -210,7 +220,7 @@ export class BashTool implements IBashTool {
     expectedGeneration: string | undefined,
     setStop: (stop: (context: BashStopContext) => void) => void,
   ): Promise<ExecutableToolResult> {
-    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach } = ctx;
+    const { signal, toolCallId, onForegroundTaskStart, taskId = toolCallId, write, set, detach, onDetach, useOutputFile } = ctx;
     const validationError = this.validateRunRequest(args, signal);
     if (validationError !== undefined) return validationError;
 
@@ -231,6 +241,9 @@ export class BashTool implements IBashTool {
           ? this.detachTimeoutMs()
           : normalizeTimeoutMs(args.timeout, true)
       : foregroundTimeoutMs;
+    const candidateOutputFile = useOutputFile === undefined || this.taskOutputs.openExternalFile === undefined
+      ? undefined
+      : this.taskOutputs.taskOutputPhysicalPath(taskId);
     const builder = new ToolOutputAccumulator();
     let stopWhileStarting: BashStopContext | undefined;
     setStop((context) => {
@@ -238,7 +251,10 @@ export class BashTool implements IBashTool {
     });
     let proc: IHostProcess;
     try {
-      proc = lease.track(await this.spawn(lease.environment.process!, view, args.cwd, command), this.ctx.sessionId);
+      proc = lease.track(
+        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
+        this.ctx.sessionId,
+      );
     } catch (error) {
       lease.dispose();
       return {
@@ -248,6 +264,8 @@ export class BashTool implements IBashTool {
     }
     closeProcessStdin(proc);
 
+    const outputFile = proc.outputFile;
+    const directOutput = outputFile !== undefined ? useOutputFile?.() : undefined;
     let detached = startsInBackground;
     let timedOut = false;
     let stopReason: string | undefined;
@@ -256,15 +274,36 @@ export class BashTool implements IBashTool {
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let forceHandle: ReturnType<typeof setTimeout> | undefined;
+    let sizeHandle: ReturnType<typeof setInterval> | undefined;
     const onProcessOutput = (_kind: 'stdout' | 'stderr', text: string): void => {
       outputBytes += Buffer.byteLength(text);
-      if (!outputLimitTripped && outputBytes > 16 * 1024 * 1024) {
+      if (!outputLimitTripped && outputBytes > MAX_RELAY_OUTPUT_BYTES) {
         outputLimitTripped = true;
         stopReason = outputLimitReason();
         void proc.kill('SIGTERM').catch(() => {});
       }
       builder.write(text);
     };
+    const onOutputFileSize = (size: number): void => {
+      if (outputLimitTripped || proc.exitCode !== null || size <= MAX_OUTPUT_FILE_BYTES) return;
+      outputLimitTripped = true;
+      stopReason = outputFileLimitReason();
+      void proc.kill('SIGTERM').catch(() => {});
+    };
+    const unfollow = outputFile !== undefined && directOutput?.follow !== undefined && !startsInBackground
+      ? directOutput.follow(0, (text, offset) => {
+          builder.write(text);
+          directOutput.emit(text, offset);
+        })
+      : undefined;
+    if (outputFile !== undefined) {
+      sizeHandle = setInterval(() => {
+        void stat(outputFile)
+          .then((info) => onOutputFileSize(info.size))
+          .catch(() => {});
+      }, OUTPUT_FILE_SIZE_CHECK_MS);
+      sizeHandle.unref?.();
+    }
     const forceStop = async (): Promise<void> => {
       try {
         if (proc.exitCode === null) await proc.kill('SIGKILL');
@@ -297,6 +336,7 @@ export class BashTool implements IBashTool {
         if (this.allowBackground() && this.autoBackgroundOnTimeout() && !detached) {
           detachScenario = 'foreground_detached';
           detached = true;
+          unfollow?.();
           const started = this.backgroundStartedResult(taskId, proc, description, {
             title: 'Command timed out and moved to background',
             brief: `Backgrounded ${taskId} after timeout`,
@@ -318,6 +358,7 @@ export class BashTool implements IBashTool {
     };
     const requestDetach = (output: string, scenario: 'background_started' | 'foreground_detached' | 'foreground_detached_by_user', brief?: string): void => {
       detached = true;
+      unfollow?.();
       detachScenario = scenario === 'background_started' ? 'foreground_detached_by_user' : scenario;
       detach?.(output, brief);
       if (scenario !== 'background_started') armTimeout(this.detachTimeoutMs());
@@ -325,6 +366,7 @@ export class BashTool implements IBashTool {
     onDetach?.(() => {
       if (!detached) armTimeout(this.detachTimeoutMs());
       detached = true;
+      unfollow?.();
       const started = this.backgroundStartedResult(
         taskId,
         proc,
@@ -379,15 +421,32 @@ export class BashTool implements IBashTool {
           stopReason = error instanceof Error ? error.message : String(error);
         }
       } finally {
+        await directOutput?.drain();
+        unfollow?.();
         lease.dispose();
       }
+      const resultBuilder = detached && outputFile !== undefined
+        ? new ToolOutputAccumulator()
+        : builder;
+      const fileSizeBytes = resultBuilder === builder || outputFile === undefined
+        ? 0
+        : await hydrateBuilderFromFile(outputFile, resultBuilder);
       setFields(status, proc.exitCode);
-      return await this.completionResult(taskId, proc, builder, timeoutMs ?? foregroundTimeoutMs, {
-        status,
-        stopReason,
-        exitCode: proc.exitCode,
-      });
+      return await this.completionResult(
+        taskId,
+        proc,
+        resultBuilder,
+        timeoutMs ?? foregroundTimeoutMs,
+        {
+          status,
+          stopReason,
+          exitCode: proc.exitCode,
+        },
+        Math.max(resultBuilder.totalChars, fileSizeBytes),
+      );
     } finally {
+      unfollow?.();
+      if (sizeHandle !== undefined) clearInterval(sizeHandle);
       if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
       if (forceHandle !== undefined) clearTimeout(forceHandle);
     }
@@ -403,6 +462,7 @@ export class BashTool implements IBashTool {
       readonly stopReason?: string;
       readonly exitCode: number | null;
     },
+    totalChars = builder.totalChars,
   ): Promise<ExecutableToolResult> {
     const exitCode = current.exitCode;
     let result: ToolOutputAccumulatorResult;
@@ -429,7 +489,7 @@ export class BashTool implements IBashTool {
         brief: `Failed with exit code: ${String(exitCode)}`,
       });
     }
-    return this.addOutputReference(taskId, result, builder.totalChars);
+    return this.addOutputReference(taskId, result, totalChars);
   }
 
   private async addOutputReference(
@@ -583,6 +643,28 @@ function outputLimitReason(): string {
     'terminated. Redirect large output to a file (e.g. `command > out.txt`) and ' +
     'inspect it in slices instead.'
   );
+}
+
+function outputFileLimitReason(): string {
+  return 'Output limit exceeded: the command produced more than 5 GiB of output and was terminated.';
+}
+
+async function hydrateBuilderFromFile(path: string, builder: ToolOutputAccumulator): Promise<number> {
+  let file: FileHandle | undefined;
+  try {
+    file = await open(path, 'r');
+    const { size } = await file.stat();
+    if (size === 0) return 0;
+    const length = Math.min(size, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await file.read(buffer, 0, length, 0);
+    builder.write(buffer.subarray(0, bytesRead).toString('utf8'));
+    return size;
+  } catch {
+    return 0;
+  } finally {
+    await file?.close();
+  }
 }
 
 function shellQuote(s: string): string {
