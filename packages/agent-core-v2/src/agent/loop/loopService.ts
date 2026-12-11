@@ -205,7 +205,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
   private readyPromise: Promise<void> | undefined;
   private closePromise: Promise<void> | undefined;
   private closing = false;
-  private readonly settlementTasks = new Set<Promise<void>>();
+  private readonly settlementTasks = new Map<Promise<void>, ((reason?: unknown) => void) | undefined>();
   private quiesceClosePromise: Promise<void> | undefined;
   private readonly loopHooks = createLoopHookRegistry();
   private readonly journal: LoopJournal;
@@ -1326,6 +1326,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       for (const barrier of this.suspensionBarriers) {
         if (barrier.cancel(undefined, cancellation)) return true;
       }
+      if (this.cancelSettlementTasks(cancellation)) return true;
       const admission = this.clientPromptAdmissions.find((candidate) => candidate.cancellation === undefined);
       if (admission === undefined) return false;
       admission.cancellation = cancellation;
@@ -1448,16 +1449,24 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return false;
   }
 
-  trackSettlement(task: Promise<void>): void {
-    this.settlementTasks.add(task);
-    void task.then(
-      () => this.settlementTasks.delete(task),
-      () => this.settlementTasks.delete(task),
-    );
+  trackSettlement(task: Promise<void>, cancel?: (reason?: unknown) => void): void {
+    this.settlementTasks.set(task, cancel);
+    const cleanup = (): void => {
+      this.settlementTasks.delete(task);
+    };
+    void task.then(cleanup, cleanup);
+  }
+
+  private cancelSettlementTasks(reason?: unknown): boolean {
+    if (this.settlementTasks.size === 0) return false;
+    const cancels = [...this.settlementTasks.values()];
+    this.settlementTasks.clear();
+    for (const cancel of cancels) cancel?.(reason);
+    return true;
   }
 
   private async settleTrackedTasks(): Promise<void> {
-    while (this.settlementTasks.size > 0) await Promise.all(this.settlementTasks);
+    while (this.settlementTasks.size > 0) await Promise.all(this.settlementTasks.keys());
   }
 
   async settled(): Promise<TurnResult | undefined> {

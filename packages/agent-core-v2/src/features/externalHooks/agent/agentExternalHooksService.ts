@@ -543,10 +543,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private enqueueStop(facts: StepFacts, stopHookContinuation: boolean, responseText: string | undefined): void {
+    const stopAbort = new AbortController();
+    const signal = AbortSignal.any([this.stopHookAbortController.signal, stopAbort.signal]);
     const task = this.stopHookQueue
-      .then(() => this.runStop(facts, stopHookContinuation, responseText))
+      .then(() => this.runStop(facts, stopHookContinuation, responseText, signal))
       .catch((error: unknown) => {
-        if (this.stopHookAbortController.signal.aborted) return;
+        if (signal.aborted) return;
         this.warnHookFailure({
           event: 'Stop',
           sessionId: this.sessionContext.sessionId,
@@ -554,7 +556,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         });
       });
     this.stopHookQueue = task;
-    this.loop.trackSettlement(task);
+    this.loop.trackSettlement(task, (reason?: unknown) => stopAbort.abort(reason));
   }
 
   private notifyStopFailure(error: unknown, signal: AbortSignal): void {
@@ -574,8 +576,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     facts: StepFacts,
     stopHookContinuation: boolean,
     responseText: string | undefined,
+    signal: AbortSignal,
   ): Promise<void> {
-    const signal = this.stopHookAbortController.signal;
     signal.throwIfAborted();
     await this.runner.settled();
     if (!this.runner.hasHooksFor('Stop')) return;
