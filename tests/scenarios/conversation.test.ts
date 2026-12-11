@@ -72,6 +72,21 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
+  test('reports the model behind each step in the step metrics of its last item', async ({ kap, model }) => {
+    model.script(bash('echo hi'), say('done'));
+    const session = await kap.createSession();
+
+    await kap.prompt(session.id, 'run it');
+    await kap.waitIdle(session.id);
+
+    const items = (await kap.turns(session.id))[0]?.items ?? [];
+    const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
+    expect(debugged).toEqual([
+      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model', model_alias: 'testkit' })],
+      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model', model_alias: 'testkit' })],
+    ]);
+  });
+
   test('keeps streamed item ids in the persisted turn and reports the agent idle only after the turn ends', async ({ kap, model }) => {
     model.script(held('second-chunk', withUsage({ input: 10, output: 4 }, say(['hello ', 'world'])), 1));
     const socket = await kap.connect();
