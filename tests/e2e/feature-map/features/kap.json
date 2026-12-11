@@ -156,6 +156,13 @@
     {"id": "K156", "feature": "订阅指定后台任务的完整及增量输出", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:task_watch"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
     {"id": "K157", "feature": "取消会话事件订阅", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:unsubscribe"], "tests": ["packages/kap-server/test/wsConnectionV1.test.ts"]},
     {"id": "K158", "feature": "列出本机全部技能及其作用域和启用状态", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/skills"], "tests": ["packages/kap-server/test/skills.test.ts"]},
-    {"id": "K159", "feature": "按 SKILL.md 路径启用或停用全局、项目技能", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/skills:set-enabled"], "tests": ["packages/kap-server/test/skills.test.ts"]}
+    {"id": "K159", "feature": "按 SKILL.md 路径启用或停用全局、项目技能", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/skills:set-enabled"], "tests": ["packages/kap-server/test/skills.test.ts"]},
+    {"id": "K160", "feature": "代理拉取服务商可用模型列表", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/providers:fetch_models"], "tests": ["packages/kap-server/test/modelCatalogFetchModels.test.ts"]},
+    {"id": "K161", "feature": "按作用域列出全局、项目、插件和托管的 MCP 配置条目", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/mcp/entries"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K162", "feature": "读取一条全局或项目 MCP 配置条目的原文", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:read"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K163", "feature": "校验粘贴的 MCP JSON 并返回带错误码的问题", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:parse"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K164", "feature": "保存前测试一条未保存的 MCP 配置，可随请求断开取消", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:test"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K165", "feature": "新建或编辑全局、项目 MCP 配置条目并按原样落盘", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:save"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]},
+    {"id": "K166", "feature": "在定义 MCP 服务的配置文件里启用或停用它", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/mcp/entries:set-enabled"], "tests": ["packages/kap-server/test/mcpEntries.test.ts"]}
   ]
 }

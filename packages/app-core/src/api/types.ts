@@ -3,7 +3,18 @@ import type { ToolMedia } from '../client/types';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
 import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
 import type { RcDeviceList } from '../lib/rcDevicesApi';
+import type {
+  FetchProviderModelsInput,
+  FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+
+export type {
+  FetchedProviderModel,
+  FetchModelsErrorKind,
+  FetchProviderModelsInput,
+  FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 
 export interface AppUiPreferences {
   readonly revision: number;
@@ -1554,6 +1565,7 @@ export interface KimiWebApi {
   getCatalogProvider(catalogId: string): Promise<AppCatalogProvider>;
   importCatalogProvider(input: ImportCatalogProviderInput): Promise<ImportCatalogProviderResult>;
   importCustomRegistry(input: ImportCustomRegistryInput): Promise<ImportCustomRegistryResult>;
+  fetchProviderModels(input: FetchProviderModelsInput): Promise<FetchProviderModelsResult>;
 
   uploadFile(input: { file: Blob; name?: string; hostId?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }>;
   getFileUrl(fileId: string): string;

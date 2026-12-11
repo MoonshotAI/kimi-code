@@ -9,7 +9,6 @@ import {
   buildUpdateProviderInput,
   catalogModelToRow,
   emptyModelRow,
-  fetchProviderModels,
   importedProviderDisplayName,
   isManagedOAuthProvider,
   kimiCodingProviderFor,
@@ -246,10 +245,13 @@ async function runFetchModels(): Promise<void> {
   const seq = ++fetchSeq;
   fetchingModels.value = true;
   try {
-    const result = await fetchProviderModels({
+    const result = await client.fetchProviderModels({
       type: form.type,
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
+      ...(props.mode === 'edit' && props.provider !== undefined
+        ? { providerId: props.provider.id }
+        : {}),
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {
@@ -257,8 +259,13 @@ async function runFetchModels(): Promise<void> {
         severity: 'error',
         title:
           result.kind === 'http'
-            ? t('providers.fetchModels.error.http', { status: result.status ?? 0 })
+            ? result.status !== undefined
+              ? t('providers.fetchModels.error.http', { status: result.status })
+              : t('providers.fetchModels.error.request')
             : t(`providers.fetchModels.error.${result.kind}`),
+        ...(result.detail !== undefined && result.detail !== ''
+          ? { message: result.detail }
+          : {}),
       });
       return;
     }

@@ -303,6 +303,30 @@ GET /api/v1/mcp/auth-statuses response 200<code=0>.request_id: string
 GET /api/v1/mcp/auth-statuses response 200<code=0>: object closed
 GET /api/v1/mcp/auth-statuses response 200<code=40001>: shape d4845858
 GET /api/v1/mcp/auth-statuses: operation
+GET /api/v1/mcp/entries param query:project_id: string minLength=1 optional
+GET /api/v1/mcp/entries param query:scope: anyOf optional
+GET /api/v1/mcp/entries param query:scope<#0>: enum "global"|"project"
+GET /api/v1/mcp/entries param query:scope<#1>: array minItems=1
+GET /api/v1/mcp/entries param query:scope<#1>[]: enum "global"|"project"
+GET /api/v1/mcp/entries param query:source: anyOf optional
+GET /api/v1/mcp/entries param query:source<#0>: enum "custom"|"managed"|"plugin"
+GET /api/v1/mcp/entries param query:source<#1>: array minItems=1
+GET /api/v1/mcp/entries param query:source<#1>[]: enum "custom"|"managed"|"plugin"
+GET /api/v1/mcp/entries response 200: oneOf
+GET /api/v1/mcp/entries response 200<code=0>.code: enum 0
+GET /api/v1/mcp/entries response 200<code=0>.data.servers: array
+GET /api/v1/mcp/entries response 200<code=0>.data.servers[]: shape 9c8ba515
+GET /api/v1/mcp/entries response 200<code=0>.data: object closed
+GET /api/v1/mcp/entries response 200<code=0>.details: any optional
+GET /api/v1/mcp/entries response 200<code=0>.msg: string
+GET /api/v1/mcp/entries response 200<code=0>.request_id: string
+GET /api/v1/mcp/entries response 200<code=0>: object closed
+GET /api/v1/mcp/entries response 200<code=40001>: shape d4845858
+GET /api/v1/mcp/entries response 200<code=40408>: shape 6c14572c
+GET /api/v1/mcp/entries response 200<code=40410>: shape 3fb7704d
+GET /api/v1/mcp/entries response 200<code=40945>: shape bf3b5304
+GET /api/v1/mcp/entries response 200<code=40946>: shape f5fb0373
+GET /api/v1/mcp/entries: operation
 GET /api/v1/mcp/servers param query:cwd: string minLength=1 optional
 GET /api/v1/mcp/servers response 200: oneOf
 GET /api/v1/mcp/servers response 200<code=0>: shape 1a42e90c
@@ -2087,6 +2111,139 @@ POST /api/v1/mcp/auth:reset response 200<code=40001>: shape d4845858
 POST /api/v1/mcp/auth:reset response 200<code=40408>: shape 6c14572c
 POST /api/v1/mcp/auth:reset response 200<code=40929>: shape 90bfd007
 POST /api/v1/mcp/auth:reset: operation
+POST /api/v1/mcp/entries:parse request.text: string
+POST /api/v1/mcp/entries:parse request: object
+POST /api/v1/mcp/entries:parse response 200: oneOf
+POST /api/v1/mcp/entries:parse response 200<code=0>.code: enum 0
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors: array
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].code: enum "empty"|"invalid-json"|"invalid-value"|"missing-field"|"missing-name"|"unknown-type"|"unsupported-type"
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].field: string optional
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].message: string
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[].server: string optional
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.errors[]: object closed
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers: array
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers[].entry: object
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers[].entry{*}: any optional
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers[].name: string
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers[].transport: enum "http"|"sse"|"stdio"
+POST /api/v1/mcp/entries:parse response 200<code=0>.data.servers[]: object closed
+POST /api/v1/mcp/entries:parse response 200<code=0>.data: object closed
+POST /api/v1/mcp/entries:parse response 200<code=0>.details: any optional
+POST /api/v1/mcp/entries:parse response 200<code=0>.msg: string
+POST /api/v1/mcp/entries:parse response 200<code=0>.request_id: string
+POST /api/v1/mcp/entries:parse response 200<code=0>: object closed
+POST /api/v1/mcp/entries:parse response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:parse: operation
+POST /api/v1/mcp/entries:read request.name: string minLength=1
+POST /api/v1/mcp/entries:read request.target: oneOf
+POST /api/v1/mcp/entries:read request.target<#0>.scope: enum "global"
+POST /api/v1/mcp/entries:read request.target<#0>: object
+POST /api/v1/mcp/entries:read request.target<#1>.project_id: string minLength=1
+POST /api/v1/mcp/entries:read request.target<#1>.scope: enum "project"
+POST /api/v1/mcp/entries:read request.target<#1>: object
+POST /api/v1/mcp/entries:read request: object
+POST /api/v1/mcp/entries:read response 200: oneOf
+POST /api/v1/mcp/entries:read response 200<code=0>.code: enum 0
+POST /api/v1/mcp/entries:read response 200<code=0>.data.config_path: string
+POST /api/v1/mcp/entries:read response 200<code=0>.data.entry: object
+POST /api/v1/mcp/entries:read response 200<code=0>.data.entry{*}: any optional
+POST /api/v1/mcp/entries:read response 200<code=0>.data.name: string
+POST /api/v1/mcp/entries:read response 200<code=0>.data.scope: enum "global"|"project"
+POST /api/v1/mcp/entries:read response 200<code=0>.data: object closed
+POST /api/v1/mcp/entries:read response 200<code=0>.details: any optional
+POST /api/v1/mcp/entries:read response 200<code=0>.msg: string
+POST /api/v1/mcp/entries:read response 200<code=0>.request_id: string
+POST /api/v1/mcp/entries:read response 200<code=0>: object closed
+POST /api/v1/mcp/entries:read response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:read response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:read response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:read response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:read response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:read: operation
+POST /api/v1/mcp/entries:save request.mode: enum "create"|"update"
+POST /api/v1/mcp/entries:save request.servers: array minItems=1
+POST /api/v1/mcp/entries:save request.servers[].entry: object
+POST /api/v1/mcp/entries:save request.servers[].entry{*}: any optional
+POST /api/v1/mcp/entries:save request.servers[].name: string minLength=1
+POST /api/v1/mcp/entries:save request.servers[]: object
+POST /api/v1/mcp/entries:save request.target: oneOf
+POST /api/v1/mcp/entries:save request.target<#0>.scope: enum "global"
+POST /api/v1/mcp/entries:save request.target<#0>: object
+POST /api/v1/mcp/entries:save request.target<#1>.project_id: string minLength=1
+POST /api/v1/mcp/entries:save request.target<#1>.scope: enum "project"
+POST /api/v1/mcp/entries:save request.target<#1>: object
+POST /api/v1/mcp/entries:save request: object
+POST /api/v1/mcp/entries:save response 200: oneOf
+POST /api/v1/mcp/entries:save response 200<code=0>.code: enum 0
+POST /api/v1/mcp/entries:save response 200<code=0>.data.servers: array
+POST /api/v1/mcp/entries:save response 200<code=0>.data.servers[]: shape 9c8ba515
+POST /api/v1/mcp/entries:save response 200<code=0>.data: object closed
+POST /api/v1/mcp/entries:save response 200<code=0>.details: any optional
+POST /api/v1/mcp/entries:save response 200<code=0>.msg: string
+POST /api/v1/mcp/entries:save response 200<code=0>.request_id: string
+POST /api/v1/mcp/entries:save response 200<code=0>: object closed
+POST /api/v1/mcp/entries:save response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:save response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:save response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:save response 200<code=40944>.code: enum 40944
+POST /api/v1/mcp/entries:save response 200<code=40944>.data: enum null nullable
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts: array
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[].config_path: string optional
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[].name: string
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[].project_id: string optional
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[].scope: enum "global"|"project"
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[].source: enum "custom"|"managed"|"plugin"
+POST /api/v1/mcp/entries:save response 200<code=40944>.details.conflicts[]: object closed
+POST /api/v1/mcp/entries:save response 200<code=40944>.details: object nullable closed optional
+POST /api/v1/mcp/entries:save response 200<code=40944>.msg: string
+POST /api/v1/mcp/entries:save response 200<code=40944>.request_id: string
+POST /api/v1/mcp/entries:save response 200<code=40944>: object closed
+POST /api/v1/mcp/entries:save response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:save response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:save: operation
+POST /api/v1/mcp/entries:set-enabled request.enabled: boolean
+POST /api/v1/mcp/entries:set-enabled request.name: string minLength=1
+POST /api/v1/mcp/entries:set-enabled request.target: oneOf
+POST /api/v1/mcp/entries:set-enabled request.target<#0>.scope: enum "global"
+POST /api/v1/mcp/entries:set-enabled request.target<#0>: object
+POST /api/v1/mcp/entries:set-enabled request.target<#1>.project_id: string minLength=1
+POST /api/v1/mcp/entries:set-enabled request.target<#1>.scope: enum "project"
+POST /api/v1/mcp/entries:set-enabled request.target<#1>: object
+POST /api/v1/mcp/entries:set-enabled request: object
+POST /api/v1/mcp/entries:set-enabled response 200: oneOf
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.code: enum 0
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.data: shape 9c8ba515
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.details: any optional
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.msg: string
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>.request_id: string
+POST /api/v1/mcp/entries:set-enabled response 200<code=0>: object closed
+POST /api/v1/mcp/entries:set-enabled response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:set-enabled response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:set-enabled response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:set-enabled response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:set-enabled response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:set-enabled: operation
+POST /api/v1/mcp/entries:test request.entry: object
+POST /api/v1/mcp/entries:test request.entry{*}: any optional
+POST /api/v1/mcp/entries:test request.name: string minLength=1
+POST /api/v1/mcp/entries:test request.project_id: string minLength=1 optional
+POST /api/v1/mcp/entries:test request: object
+POST /api/v1/mcp/entries:test response 200: oneOf
+POST /api/v1/mcp/entries:test response 200<code=0>.code: enum 0
+POST /api/v1/mcp/entries:test response 200<code=0>.data.message: string
+POST /api/v1/mcp/entries:test response 200<code=0>.data.status: enum "connected"|"failed"|"needs-auth"
+POST /api/v1/mcp/entries:test response 200<code=0>.data.tool_count: integer minimum=0 maximum=9007199254740991 optional
+POST /api/v1/mcp/entries:test response 200<code=0>.data: object closed
+POST /api/v1/mcp/entries:test response 200<code=0>.details: any optional
+POST /api/v1/mcp/entries:test response 200<code=0>.msg: string
+POST /api/v1/mcp/entries:test response 200<code=0>.request_id: string
+POST /api/v1/mcp/entries:test response 200<code=0>: object closed
+POST /api/v1/mcp/entries:test response 200<code=40001>: shape d4845858
+POST /api/v1/mcp/entries:test response 200<code=40408>: shape 6c14572c
+POST /api/v1/mcp/entries:test response 200<code=40410>: shape 3fb7704d
+POST /api/v1/mcp/entries:test response 200<code=40945>: shape bf3b5304
+POST /api/v1/mcp/entries:test response 200<code=40946>: shape f5fb0373
+POST /api/v1/mcp/entries:test: operation
 POST /api/v1/mcp/servers param query:cwd: string minLength=1 optional
 POST /api/v1/mcp/servers request: oneOf
 POST /api/v1/mcp/servers request<#0>.args: array optional
@@ -2509,6 +2666,36 @@ POST /api/v1/providers/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/providers/{tail} response 200<code=40412>: shape 76b31cc5
 POST /api/v1/providers/{tail}: operation
 POST /api/v1/providers: operation
+POST /api/v1/providers:fetch_models request.api_key: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.base_url: string minLength=1 maxLength=4096
+POST /api/v1/providers:fetch_models request.headers: object optional
+POST /api/v1/providers:fetch_models request.headers{*}: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.provider_id: string pattern="^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$" optional
+POST /api/v1/providers:fetch_models request.timeout_ms: integer minimum=1 maximum=30000 optional
+POST /api/v1/providers:fetch_models request.type: enum "anthropic"|"bedrock"|"google-genai"|"kimi"|"openai"|"openai_responses"|"vertexai"
+POST /api/v1/providers:fetch_models request: object
+POST /api/v1/providers:fetch_models response 200: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.code: enum 0
+POST /api/v1/providers:fetch_models response 200<code=0>.data: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models: array
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].id: string minLength=1
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].owned_by: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[]: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.ok: enum true
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.detail: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.kind: enum "auth"|"http"|"network"|"not_found"|"parse"|"timeout"|"too_large"
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.ok: enum false
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.details: any optional
+POST /api/v1/providers:fetch_models response 200<code=0>.msg: string
+POST /api/v1/providers:fetch_models response 200<code=0>.request_id: string
+POST /api/v1/providers:fetch_models response 200<code=0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=40001>: shape a642160a
+POST /api/v1/providers:fetch_models response 200<code=40003>: shape 7d120d0e
+POST /api/v1/providers:fetch_models response 200<code=40412>: shape 76b31cc5
+POST /api/v1/providers:fetch_models: operation
 POST /api/v1/providers{action} param path:action: string minLength=1
 POST /api/v1/providers{action} request.api_key: string optional
 POST /api/v1/providers{action} request.base_url: string optional
@@ -5421,6 +5608,20 @@ shape 9bd41b04.data: enum null nullable
 shape 9bd41b04.details: any optional
 shape 9bd41b04.msg: string
 shape 9bd41b04.request_id: string
+shape 9c8ba515.config_path: string optional
+shape 9c8ba515.editable: boolean
+shape 9c8ba515.enabled: boolean
+shape 9c8ba515.managed: boolean
+shape 9c8ba515.name: string minLength=1
+shape 9c8ba515.plugin.id: string
+shape 9c8ba515.plugin.name: string
+shape 9c8ba515.plugin: object closed optional
+shape 9c8ba515.project_dir: string optional
+shape 9c8ba515.project_id: string optional
+shape 9c8ba515.scope: enum "global"|"project"
+shape 9c8ba515.source: enum "custom"|"managed"|"plugin"
+shape 9c8ba515.summary: string
+shape 9c8ba515.transport: enum "http"|"sse"|"stdio"
 shape 9d70335c.code: enum 40930
 shape 9d70335c.data: enum null nullable
 shape 9d70335c.details: any optional
@@ -5579,6 +5780,11 @@ shape bf00a2c5.data: enum null nullable
 shape bf00a2c5.details: any optional
 shape bf00a2c5.msg: string
 shape bf00a2c5.request_id: string
+shape bf3b5304.code: enum 40945
+shape bf3b5304.data: enum null nullable
+shape bf3b5304.details: any optional
+shape bf3b5304.msg: string
+shape bf3b5304.request_id: string
 shape c3b3188f.code: enum 40912
 shape c3b3188f.data: enum null nullable
 shape c3b3188f.details: any optional
@@ -5721,6 +5927,11 @@ shape f48e15d7.prompt_id: string minLength=1
 shape f48e15d7.skill: shape cae788de optional
 shape f48e15d7.skills: array optional
 shape f48e15d7.skills[]: shape cae788de
+shape f5fb0373.code: enum 40946
+shape f5fb0373.data: enum null nullable
+shape f5fb0373.details: any optional
+shape f5fb0373.msg: string
+shape f5fb0373.request_id: string
 shape f7431fdb.code: enum 40910
 shape f7431fdb.data: enum null nullable
 shape f7431fdb.details: any optional

@@ -1,11 +1,12 @@
 import {
-  isSessionAdminLocation,
+  mainViewFromLocation,
+  mainViewPath,
   readSessionIdFromLocation,
-  SESSION_ADMIN_PATH,
   sessionUrl,
   stripRcDevicePrefix,
   withRcQuery,
   type SessionUrlMode,
+  type StandaloneMainView,
 } from '@moonshot-ai/app-core/lib';
 import { v4 as randomUUID } from 'uuid';
 import { createRouter, createWebHistory, parseQuery, type RouteLocationNormalized, type Router } from 'vue-router';
@@ -48,7 +49,7 @@ export function routeLocation(): Pick<Location, 'pathname'> {
 function onDraftPath(): boolean {
   if (typeof window === 'undefined') return false;
   const location = routeLocation();
-  return !isSessionAdminLocation(location) && readSessionIdFromLocation(location) === undefined;
+  return mainViewFromLocation(location) === 'chat' && readSessionIdFromLocation(location) === undefined;
 }
 
 export interface SessionRouteDeps {
@@ -97,8 +98,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
       if (!deps.isCurrentNavigation(step) || outcome === 'ok') return true;
       warnLoadFailure(outcome);
       if (outcome === 'not-found') return replaceWith(rawState.sessions[0]?.id);
-      return rawState.mainView === 'sessionAdmin'
-        ? { ...replaceWith(undefined), path: SESSION_ADMIN_PATH, state: undefined }
+      const standalonePath = mainViewPath(rawState.mainView);
+      return standalonePath !== undefined
+        ? { ...replaceWith(undefined), path: standalonePath, state: undefined }
         : replaceWith(rawState.activeSessionId);
     });
     r.afterEach((to, _from, failure) => {
@@ -136,11 +138,9 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
 
   function applyLocation(to: RouteLocationNormalized): void {
     const location = { pathname: stripRcDevicePrefix(to.path) };
-    if (isSessionAdminLocation(location)) {
-      rawState.mainView = 'sessionAdmin';
-      return;
-    }
-    rawState.mainView = 'chat';
+    const view = mainViewFromLocation(location);
+    rawState.mainView = view;
+    if (view !== 'chat') return;
     const id = readSessionIdFromLocation(location);
     if (id === undefined) {
       restoreDraft();
@@ -215,15 +215,26 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     writeUrl(sessionUrl(sessionId), mode, sessionId === undefined ? currentDraftState() : undefined);
   }
 
+  function openMainView(view: StandaloneMainView): void {
+    const path = mainViewPath(view);
+    if (path === undefined) return;
+    rawState.mainView = view;
+    writeUrl(path, 'push');
+  }
+
+  function closeMainView(opts?: { urlMode?: 'push' | 'replace' }): void {
+    if (rawState.mainView === 'chat') return;
+    rawState.mainView = 'chat';
+    writeSessionUrl(rawState.activeSessionId, opts?.urlMode ?? 'push');
+  }
+
   function openSessionAdmin(): void {
-    rawState.mainView = 'sessionAdmin';
-    writeUrl(SESSION_ADMIN_PATH, 'push');
+    openMainView('sessionAdmin');
   }
 
   function closeSessionAdmin(opts?: { urlMode?: 'push' | 'replace' }): void {
     if (rawState.mainView !== 'sessionAdmin') return;
-    rawState.mainView = 'chat';
-    writeSessionUrl(rawState.activeSessionId, opts?.urlMode ?? 'push');
+    closeMainView(opts);
   }
 
   function bindSessionRoute(): Promise<void> {
@@ -242,6 +253,8 @@ export function createSessionRoute(rawState: ExtendedState, deps: SessionRouteDe
     leaveToDraft,
     leaveSession,
     watchDraftEntry,
+    openMainView,
+    closeMainView,
     openSessionAdmin,
     closeSessionAdmin,
     bindSessionRoute,
