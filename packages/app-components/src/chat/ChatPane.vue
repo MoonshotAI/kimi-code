@@ -2368,6 +2368,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .turn-failed :deep(.ui-button) {
   user-select: none;
 }
+.turn-failed :deep(.ui-button:not(:disabled)) {
+  background: var(--color-surface-raised);
+}
+.turn-failed :deep(.ui-button:not(:disabled):hover) {
+  background: var(--color-surface-raised);
+  border-color: var(--color-line-strong);
+}
 .tf-chip {
   display: inline-flex;
   align-items: center;
