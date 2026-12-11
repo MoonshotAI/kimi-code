@@ -259,6 +259,30 @@ describe('conversation fold', () => {
     ]);
   });
 
+  it('carries the model and request id of each step into its request debug', () => {
+    const records = [
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'hello'),
+      stepBegin(0, 1, 's1'),
+      contentPart(0, 1, 's1', { type: 'text', text: 'answer' }, 0),
+      stepEnd(0, 1, 's1', {
+        finishReason: 'end_turn',
+        provider: 'kimi',
+        model: 'kimi-k3',
+        modelAlias: 'kimi-code/k3',
+        requestId: 'req_example_1',
+      }),
+    ];
+
+    expect(fold(records, undefined, true).turns[0]?.items[1]?.debug).toEqual({
+      finish_reason: 'end_turn',
+      provider: 'kimi',
+      model: 'kimi-k3',
+      model_alias: 'kimi-code/k3',
+      request_id: 'req_example_1',
+    });
+  });
+
   it('keeps visible user content and skill paths while hiding attachment server paths', () => {
     const fileId = 'f_0a1b2c3d-0000-4000-8000-000000000001';
     const state = fold([

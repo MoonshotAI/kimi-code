@@ -78,6 +78,10 @@ export const requestDebugSchema = z.object({
   finish_reason: z.string().optional(),
   usage: usageSchema.optional(),
   timing: requestTimingSchema.optional(),
+  provider: z.string().optional(),
+  model: z.string().optional(),
+  model_alias: z.string().optional(),
+  request_id: z.string().optional(),
 });
 export type RequestDebug = z.infer<typeof requestDebugSchema>;
 

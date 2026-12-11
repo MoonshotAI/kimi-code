@@ -68,11 +68,19 @@ interface PendingTurn {
   prompted: boolean;
 }
 
+interface StepRequestModel {
+  readonly provider: string;
+  readonly model: string;
+  readonly modelAlias?: string;
+}
+
 interface StepJournal {
   readonly uuid: string;
   readonly streamedBlocks: Map<number, { startedAt: number; endedAt: number }>;
   started: boolean;
   assistant?: AssistantMessage;
+  requestModel?: StepRequestModel;
+  requestId?: string;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -427,10 +435,33 @@ export class LoopJournal implements IDisposable {
         const requesting = this.requestingStep;
         if (requesting === undefined) return;
         const key = stepKey(requesting.turnId, requesting.step);
-        if (this.steps.has(key)) return;
-        const step: StepJournal = { uuid: randomUUID(), streamedBlocks: new Map(), started: false };
-        this.steps.set(key, step);
-        this.ensureStepStarted(requesting.turnId, requesting.step, step);
+        let step = this.steps.get(key);
+        if (step === undefined) {
+          step = { uuid: randomUUID(), streamedBlocks: new Map(), started: false };
+          this.steps.set(key, step);
+          this.ensureStepStarted(requesting.turnId, requesting.step, step);
+        }
+        if (event.kind === 'compaction' || event.kind === 'prediction') return;
+        step.requestModel = {
+          provider: event.provider,
+          model: event.model,
+          ...(event.modelAlias === undefined ? {} : { modelAlias: event.modelAlias }),
+        };
+        step.requestId = undefined;
+        return;
+      }
+      case 'llm.delta.request_id': {
+        const requesting = this.requestingStep;
+        if (requesting === undefined) return;
+        const step = this.steps.get(stepKey(requesting.turnId, requesting.step));
+        if (step !== undefined) step.requestId = event.requestId;
+        return;
+      }
+      case 'llm.ended': {
+        const requesting = this.requestingStep;
+        if (requesting === undefined || event.outcome.requestId === undefined) return;
+        const step = this.steps.get(stepKey(requesting.turnId, requesting.step));
+        if (step !== undefined) step.requestId = event.outcome.requestId;
         return;
       }
       case 'message.appended':
@@ -502,6 +533,10 @@ export class LoopJournal implements IDisposable {
           messageId: assistant?.attributes?.messageId,
           providerFinishReason: assistant?.attributes?.finish?.finishReason ?? undefined,
           rawFinishReason: assistant?.attributes?.finish?.rawFinishReason ?? undefined,
+          provider: step.requestModel?.provider,
+          model: step.requestModel?.model,
+          modelAlias: step.requestModel?.modelAlias,
+          requestId: step.requestId,
         });
         return;
       }
