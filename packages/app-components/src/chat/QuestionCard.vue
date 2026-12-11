@@ -719,15 +719,6 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
     margin-inline: max(12px, var(--safe-left)) max(12px, var(--safe-right));
   }
 }
-@media (pointer: coarse) {
-  .qopt-key,
-  .qbtns :deep(.ui-button__cap) {
-    display: none;
-  }
-  .qbtns > :deep(.ui-button) {
-    min-height: 44px;
-  }
-}
 @container (max-width: 640px) {
   .qopt {
     min-height: 44px;
@@ -765,6 +756,15 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   .qbtns > :deep(.qdismiss:first-child),
   .qbtns > :deep(.qback:disabled + .qdismiss) {
     grid-column: 1 / -1;
+  }
+}
+@media (pointer: coarse) {
+  .qopt-key,
+  .qbtns :deep(.ui-button__cap) {
+    display: none;
+  }
+  .qbtns > :deep(.ui-button) {
+    min-height: 44px;
   }
 }
 </style>
