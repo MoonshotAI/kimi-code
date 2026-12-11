@@ -14103,7 +14103,7 @@ capabilities = ["image_in", "video_in"]
       getAccessToken: async () => 'managed-token',
     });
     const cachedToken = vi
-      .spyOn(KimiOAuthToolkit.prototype, 'getCachedAccessToken')
+      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
       .mockResolvedValue('managed-token');
     const services = kimiServices();
     const earlierCatalogRequests = services.requests('plugin-marketplace').length;

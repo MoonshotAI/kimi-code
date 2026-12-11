@@ -3,6 +3,7 @@ import {
   fetchManagedUserInfo,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
+  OAuthUnauthorizedError,
 } from '@moonshot-ai/kimi-code-oauth';
 
 import { currentKimiManagedRuntimeAuth, currentKimiProfile } from '#/utils/region';
@@ -63,10 +64,17 @@ export async function probePluginInstallMembership(
   const auth = currentKimiManagedRuntimeAuth();
   const toolkit = new KimiOAuthToolkit({ homeDir: resolveKimiHome() });
   let token: string | undefined;
+  let refreshUnavailable = false;
   try {
-    token = await toolkit.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
-  } catch {
-    return { kind: 'signed-out' };
+    token = await toolkit.ensureFresh(KIMI_CODE_PROVIDER_NAME, { oauthRef: auth.oauthRef });
+  } catch (error) {
+    if (error instanceof OAuthUnauthorizedError) return { kind: 'signed-out' };
+    refreshUnavailable = true;
+    try {
+      token = await toolkit.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
+    } catch {
+      return { kind: 'signed-out' };
+    }
   }
   if (token === undefined) return { kind: 'signed-out' };
   const baseUrl = auth.baseUrl ?? currentKimiProfile().baseUrl;
@@ -76,7 +84,12 @@ export async function probePluginInstallMembership(
       fetchImpl,
     });
     if (result.kind === 'error') {
-      if (result.status === 401) return { kind: 'signed-out' };
+      if (result.status === 401) {
+        return refreshUnavailable
+          ? { kind: 'signed-in', codeMember: true }
+          : { kind: 'signed-out' };
+      }
+      if (result.status === 402) return { kind: 'signed-in', codeMember: false };
       return { kind: 'signed-in', codeMember: true };
     }
     return {
