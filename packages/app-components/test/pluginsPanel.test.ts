@@ -67,7 +67,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       signedIn: computed(() => membershipState.signedIn),
       hasCodeMembership: computed(() => membershipState.hasCodeMembership),
       refreshMembership: () => fakes.refreshMembership(),
-      openLogin: () => fakes.openLogin(),
+      openLogin: (options?: { onSuccess?: () => void }) => fakes.openLogin(options),
     }),
   };
 });
@@ -87,7 +87,7 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => {
     get isMacosDesktop() {
       return fakes.isMacosDesktop;
     },
-    openUpgrade: () => fakes.openUpgrade(),
+    openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
   };
 });
 
@@ -1498,8 +1498,54 @@ describe('PluginsPanel', () => {
     confirm.click();
     await settle();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(fakes.openUpgrade).toHaveBeenCalledTimes(1);
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
     expect(plugins.installRow).not.toHaveBeenCalled();
+  });
+
+  async function clickLoginFromInstallPrompt(): Promise<() => void> {
+    membershipState.signedIn = false;
+    membershipState.hasCodeMembership = false;
+    rowData.push(row('kimi-datasource', {
+      catalogEntry: entry('kimi-datasource', 'Kimi Datasource', { billing: 'membership' }),
+      displayName: 'Kimi Datasource',
+    }));
+    await mountPanel('zh');
+    host.querySelector<HTMLButtonElement>('.plugin-actions .ui-button')!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>('[role="dialog"] .confirm-dialog__confirm')!.click();
+    await settle();
+    const onSuccess = fakes.openLogin.mock.calls[0]?.[0]?.onSuccess as (() => void) | undefined;
+    expect(onSuccess).toBeTypeOf('function');
+    return onSuccess!;
+  }
+
+  it('installs a membership plugin directly after login when the account is a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = true;
+    onSuccess();
+    await settle();
+
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(plugins.installRow).toHaveBeenCalledTimes(1);
+    expect(fakes.openUpgrade).not.toHaveBeenCalled();
+  });
+
+  it('shows the upgrade prompt after login when the account is not a Code member', async () => {
+    const onSuccess = await clickLoginFromInstallPrompt();
+    membershipState.signedIn = true;
+    membershipState.hasCodeMembership = false;
+    onSuccess();
+    await settle();
+
+    expect(plugins.installRow).not.toHaveBeenCalled();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.querySelector('.confirm-dialog__message')?.textContent?.trim()).toBe(
+      '使用该插件时，Kimi 会调用相应工具或服务，并按实际用量消耗会员额度，请升级会员后使用。',
+    );
+    dialog.querySelector<HTMLButtonElement>('.confirm-dialog__confirm')!.click();
+    await settle();
+    expect(fakes.openUpgrade).toHaveBeenCalledWith('pricing');
   });
 
   it('offers install when a membership refresh picks up a recent upgrade', async () => {

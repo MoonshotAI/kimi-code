@@ -114,15 +114,30 @@ async function requestInstall(): Promise<void> {
 async function confirmCreditAction(): Promise<void> {
   creditConfirmOpen.value = false;
   if (!signedIn.value) {
-    openLogin();
+    const rowId = props.row.id;
+    openLogin({
+      onSuccess: () => {
+        void continueInstallAfterLogin(rowId);
+      },
+    });
     return;
   }
   if (!hasCodeMembership.value) {
-    openUpgrade();
+    openUpgrade('pricing');
     return;
   }
   if (installBusy.value) return;
   await install();
+}
+
+async function continueInstallAfterLogin(rowId: string): Promise<void> {
+  await refreshMembership();
+  if (disposed || props.row.id !== rowId || props.row.installedPlugin !== undefined || installDisabled.value) return;
+  if (hasCodeMembership.value) {
+    await install();
+    return;
+  }
+  creditConfirmOpen.value = true;
 }
 
 async function install(): Promise<void> {
@@ -167,7 +182,12 @@ function finishStopProcessesConfirmation(confirmed: boolean): void {
   resolveStopProcesses = undefined;
 }
 
-onBeforeUnmount(() => finishStopProcessesConfirmation(false));
+let disposed = false;
+
+onBeforeUnmount(() => {
+  disposed = true;
+  finishStopProcessesConfirmation(false);
+});
 
 function enabledItems(): HTMLElement[] {
   return [

@@ -474,7 +474,7 @@ export function useCodeMembership(): {
   signedIn: ComputedRef<boolean>;
   hasCodeMembership: ComputedRef<boolean>;
   refreshMembership: () => Promise<void>;
-  openLogin: () => void;
+  openLogin: (options?: { onSuccess?: () => void }) => void;
 } {
   const auth = authStore();
   const hasCodeMembership = computed(() => {
