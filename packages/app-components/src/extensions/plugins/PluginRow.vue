@@ -15,6 +15,7 @@ const props = defineProps<{
   actionLabel?: string;
   actionBusy?: boolean;
   flat?: boolean;
+  grid?: boolean;
   dimmed?: boolean;
 }>();
 const emit = defineEmits<{
@@ -33,7 +34,7 @@ const description = computed(() =>
 </script>
 
 <template>
-  <article class="plugin-row" :class="{ 'plugin-row--flat': flat, 'plugin-row--dimmed': dimmed }">
+  <article class="plugin-row" :class="{ 'plugin-row--flat': flat, 'plugin-row--grid': grid, 'plugin-row--dimmed': dimmed }">
     <div class="plugin-row__body">
       <div class="plugin-row__summary">
         <button
@@ -152,8 +153,8 @@ const description = computed(() =>
 .plugin-row__name {
   overflow: hidden;
   color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -219,22 +220,31 @@ const description = computed(() =>
   align-self: center;
 }
 
-.plugin-row--flat .plugin-row__summary {
+.plugin-row--flat .plugin-row__summary,
+.plugin-row--grid .plugin-row__summary {
   align-items: center;
   min-height: 0;
-  gap: var(--space-2);
+  gap: 12px;
 }
 
-.plugin-row--flat .plugin-row__main {
+.plugin-row--flat .plugin-row__main,
+.plugin-row--grid .plugin-row__main {
   align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.plugin-row--grid .plugin-row__main {
   padding: 14px 0;
 }
 
-.plugin-row--flat .plugin-row__text {
+.plugin-row--flat .plugin-row__text,
+.plugin-row--grid .plugin-row__text {
   gap: 2px;
 }
 
-.plugin-row--flat .plugin-row__description {
+.plugin-row--flat .plugin-row__description,
+.plugin-row--grid .plugin-row__description {
   display: block;
   overflow: hidden;
   color: var(--color-text-muted);
@@ -244,6 +254,12 @@ const description = computed(() =>
 }
 
 .plugin-row--flat :deep(.plugin-actions) {
+  gap: 12px;
+  padding: 12px 0 12px 12px;
+}
+
+.plugin-row--grid :deep(.plugin-actions) {
+  gap: var(--space-2);
   padding: 14px 0 14px var(--space-2);
 }
 

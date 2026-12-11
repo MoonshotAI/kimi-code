@@ -58,6 +58,7 @@ function onDrop(event: DragEvent): void {
     :open="true"
     :title="t('extensions.addPluginTitle')"
     size="md"
+    :panel-style="{ width: 'min(560px, 100%)' }"
     initial-focus="input"
     :close-on-overlay="!busy"
     :close-on-esc="!busy"
@@ -105,7 +106,6 @@ function onDrop(event: DragEvent): void {
 .pp-custom-form {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   border-radius: var(--radius-md);
 }
 
@@ -115,16 +115,18 @@ function onDrop(event: DragEvent): void {
 }
 
 .pp-custom-label {
+  margin-bottom: 6px;
   color: var(--color-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
 }
 
 .pp-custom-hint,
 .pp-error {
-  margin: 0;
+  margin: 12px 0 0;
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
+  line-height: 18px;
 }
 
 .pp-custom-hint {

@@ -108,7 +108,6 @@ function confirmReset(): void {
 
 <template>
   <section v-if="visible" class="plugin-capabilities">
-    <h4 class="plugin-capabilities__title">{{ t('settings.plugins.capabilities') }}</h4>
     <div v-if="authorizationError" class="plugin-capabilities__error" role="alert">
       <span>{{ authorizationError }}</span>
       <Button size="xs" variant="secondary" @click="emit('retry')">
@@ -124,7 +123,10 @@ function confirmReset(): void {
     </div>
     <template v-else>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.applications') }}</h5>
+        <h5 class="plugin-capabilities__group-title">
+          <span>{{ t('settings.plugins.mcp') }}</span>
+          <span class="plugin-capabilities__count">{{ capabilities?.mcpServers.length ?? 0 }}</span>
+        </h5>
         <ul class="plugin-capabilities__list">
           <li v-for="server in capabilities?.mcpServers" :key="server.runtimeName" class="plugin-capabilities__item">
             <img
@@ -136,90 +138,95 @@ function confirmReset(): void {
               @error="markMcpIconFailed(server)"
             >
             <div v-else class="plugin-capabilities__icon plugin-capabilities__icon--default">
-              <Icon name="mcp" size="md" />
+              <Icon name="mcp" size="sm" />
             </div>
-            <div class="plugin-capabilities__identity">
-              <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
-              <Badge
-                v-if="authState(server)?.status === 'oauth-authorized' && authState(server)?.phase === 'idle'"
-                size="sm"
-                variant="success"
-              >
-                {{ t('settings.plugins.authorized') }}
-              </Badge>
+            <div class="plugin-capabilities__text">
+              <div class="plugin-capabilities__identity">
+                <strong class="plugin-capabilities__name">{{ server.displayName ?? server.name }}</strong>
+                <Badge
+                  v-if="authState(server)?.status === 'oauth-authorized' && authState(server)?.phase === 'idle'"
+                  size="sm"
+                  variant="success"
+                >
+                  {{ t('settings.plugins.authorized') }}
+                </Badge>
+              </div>
+              <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
+              <Tooltip v-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
+                <p
+                  class="plugin-capabilities__error plugin-capabilities__authorization-error"
+                  role="alert"
+                >
+                  {{ t('settings.plugins.authorizationFailed') }}
+                </p>
+              </Tooltip>
             </div>
-            <span v-if="server.description" class="plugin-capabilities__description">{{ server.description }}</span>
-            <template v-if="authVisible(server)">
-              <div class="plugin-capabilities__actions">
-                <template v-if="authState(server)?.status === 'oauth-authorized'">
-                  <template v-if="authState(server)?.phase === 'idle'">
-                    <Button size="xs" variant="secondary" @click="reset(server)">
-                      {{ t('settings.plugins.cancelAuthorization') }}
-                    </Button>
-                  </template>
-                  <span v-else-if="authState(server)?.phase === 'resetting'" class="plugin-capabilities__authorization-status">
-                    <Spinner size="sm" />
-                    {{ t('settings.plugins.resettingAuthorization') }}
-                  </span>
-                </template>
-                <template v-else>
-                  <span v-if="authState(server)?.phase !== 'idle'" class="plugin-capabilities__authorization-status">
-                    <Spinner size="sm" />
-                    {{ t('settings.plugins.authorizing') }}
-                  </span>
-                  <Link
-                    v-if="authState(server)?.openBlocked === true && authState(server)?.authorizationUrl !== undefined"
-                    class="plugin-capabilities__authorization-link"
-                    :href="authState(server)!.authorizationUrl!"
-                    external
-                    variant="muted"
-                  >
-                    {{ t('settings.plugins.openAuthorizationLink') }}
-                    <Icon name="external-link" size="sm" />
-                  </Link>
-                  <Button
-                    v-if="authState(server)?.phase === 'waiting'"
-                    size="xs"
-                    variant="secondary"
-                    @click="emit('cancel', server.runtimeName)"
-                  >
+            <div v-if="authVisible(server)" class="plugin-capabilities__actions">
+              <template v-if="authState(server)?.status === 'oauth-authorized'">
+                <template v-if="authState(server)?.phase === 'idle'">
+                  <Button size="xs" variant="secondary" @click="reset(server)">
                     {{ t('settings.plugins.cancelAuthorization') }}
                   </Button>
-                  <Button
-                    v-else-if="authState(server)?.phase === 'idle'"
-                    size="xs"
-                    variant="secondary"
-                    @click="authorize(server)"
-                  >
-                    {{ authState(server)?.cancelled === true
-                      ? t('settings.plugins.authorize')
-                      : authState(server)?.error !== undefined
-                        ? t('settings.plugins.retryAuthorization')
-                        : t('settings.plugins.authorize') }}
-                  </Button>
                 </template>
-              </div>
-            </template>
-            <Tooltip v-if="authState(server)?.error !== undefined" :text="authState(server)?.error">
-              <p
-                class="plugin-capabilities__error plugin-capabilities__authorization-error"
-                role="alert"
-              >
-                {{ t('settings.plugins.authorizationFailed') }}
-              </p>
-            </Tooltip>
+                <span v-else-if="authState(server)?.phase === 'resetting'" class="plugin-capabilities__authorization-status">
+                  <Spinner size="sm" />
+                  {{ t('settings.plugins.resettingAuthorization') }}
+                </span>
+              </template>
+              <template v-else>
+                <span v-if="authState(server)?.phase !== 'idle'" class="plugin-capabilities__authorization-status">
+                  <Spinner size="sm" />
+                  {{ t('settings.plugins.authorizing') }}
+                </span>
+                <Link
+                  v-if="authState(server)?.openBlocked === true && authState(server)?.authorizationUrl !== undefined"
+                  class="plugin-capabilities__authorization-link"
+                  :href="authState(server)!.authorizationUrl!"
+                  external
+                  variant="muted"
+                >
+                  {{ t('settings.plugins.openAuthorizationLink') }}
+                  <Icon name="external-link" size="sm" />
+                </Link>
+                <Button
+                  v-if="authState(server)?.phase === 'waiting'"
+                  size="xs"
+                  variant="secondary"
+                  @click="emit('cancel', server.runtimeName)"
+                >
+                  {{ t('settings.plugins.cancelAuthorization') }}
+                </Button>
+                <Button
+                  v-else-if="authState(server)?.phase === 'idle'"
+                  size="xs"
+                  variant="secondary"
+                  @click="authorize(server)"
+                >
+                  {{ authState(server)?.cancelled === true
+                    ? t('settings.plugins.authorize')
+                    : authState(server)?.error !== undefined
+                      ? t('settings.plugins.retryAuthorization')
+                      : t('settings.plugins.authorize') }}
+                </Button>
+              </template>
+            </div>
           </li>
         </ul>
       </section>
       <section v-if="hasSkills" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.skills') }}</h5>
+        <h5 class="plugin-capabilities__group-title">
+          <span>{{ t('settings.plugins.skills') }}</span>
+          <span class="plugin-capabilities__count">{{ capabilities?.skills.length ?? 0 }}</span>
+        </h5>
         <ul class="plugin-capabilities__list">
           <li v-for="skill in capabilities?.skills" :key="skill.name" class="plugin-capabilities__item">
             <div class="plugin-capabilities__icon plugin-capabilities__icon--default">
-              <Icon name="skill" size="md" />
+              <Icon name="skill" size="sm" />
             </div>
-            <strong class="plugin-capabilities__name">{{ skill.displayName ?? skill.name }}</strong>
-            <span class="plugin-capabilities__description">{{ skill.description || t('settings.plugins.skillGuide') }}</span>
+            <div class="plugin-capabilities__text">
+              <strong class="plugin-capabilities__name">{{ skill.displayName ?? skill.name }}</strong>
+              <span class="plugin-capabilities__description">{{ skill.description || t('settings.plugins.skillGuide') }}</span>
+            </div>
           </li>
         </ul>
       </section>
@@ -246,66 +253,85 @@ function confirmReset(): void {
 .plugin-capabilities__group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
 }
 
-.plugin-capabilities__title,
+.plugin-capabilities {
+  gap: 32px;
+}
+
+.plugin-capabilities__group {
+  gap: 6px;
+}
+
 .plugin-capabilities__group-title,
 .plugin-capabilities__loading,
 .plugin-capabilities__error {
   margin: 0;
 }
 
-.plugin-capabilities__title {
+.plugin-capabilities__group-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
 }
 
-.plugin-capabilities__group-title {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+.plugin-capabilities__count {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
   font-weight: var(--weight-regular);
+  line-height: 18px;
 }
 
 .plugin-capabilities__list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.plugin-capabilities__list > * + * {
+  border-top: var(--p-hairline) solid var(--color-line);
+}
+
 .plugin-capabilities__item {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  align-items: start;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-3) 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 0;
+  box-sizing: border-box;
   background: transparent;
 }
 
 .plugin-capabilities__icon {
-  grid-row: 1 / span 2;
-  align-self: start;
-  width: 45px;
-  height: 45px;
-  object-fit: contain;
-}
-
-.plugin-capabilities__icon:not(.plugin-capabilities__icon--default) {
-  border: var(--p-hairline) solid var(--color-line);
+  flex: none;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-md);
+  object-fit: contain;
+  box-sizing: border-box;
 }
 
 .plugin-capabilities__icon--default {
   display: flex;
-  flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+  border: var(--p-hairline) solid var(--color-line);
+  background: var(--color-fill-1);
   color: var(--color-text-muted);
+}
+
+.plugin-capabilities__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .plugin-capabilities__identity {
@@ -313,33 +339,34 @@ function confirmReset(): void {
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  line-height: 20px;
 }
 
 .plugin-capabilities__name {
   min-width: 0;
-  font-size: var(--text-sm);
+  color: var(--color-text);
+  font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
 .plugin-capabilities__description {
-  grid-column: 2;
   min-width: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 
 .plugin-capabilities__actions {
   display: flex;
-  grid-column: 3;
-  grid-row: 1 / span 2;
+  flex: none;
   align-items: center;
-  align-self: start;
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--space-2);
+  padding-left: 12px;
 }
 
 .plugin-capabilities__authorization-link {
@@ -359,14 +386,16 @@ function confirmReset(): void {
 }
 
 .plugin-capabilities__authorization-error {
-  grid-column: 2 / -1;
+  color: var(--color-danger);
+  font-size: var(--text-xs);
+  line-height: 18px;
   overflow-wrap: anywhere;
 }
 
 .plugin-capabilities__loading,
 .plugin-capabilities__error {
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
 }
 
 .plugin-capabilities__error {
