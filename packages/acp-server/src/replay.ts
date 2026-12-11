@@ -36,6 +36,7 @@ import {
 export interface ReplayContext {
   readonly cwd?: string;
   readonly skillCommandMap?: ReadonlyMap<string, string>;
+  readonly liveToolCallTurnIds?: ReadonlyMap<string, number>;
 }
 
 export function projectHistoryToSessionUpdates(
@@ -62,8 +63,9 @@ export function projectHistoryToSessionUpdates(
           if (update !== null) out.push(update);
         }
         for (const toolCall of message.toolCalls ?? []) {
-          toolCallTurnIds.set(toolCall.id, turnId);
-          out.push(syntheticToolCall(sessionId, turnId, toolCall, message.toolCallDisplays?.[toolCall.id], context.cwd));
+          const callTurnId = context.liveToolCallTurnIds?.get(toolCall.id) ?? turnId;
+          toolCallTurnIds.set(toolCall.id, callTurnId);
+          out.push(syntheticToolCall(sessionId, callTurnId, toolCall, message.toolCallDisplays?.[toolCall.id], context.cwd));
         }
         break;
       }

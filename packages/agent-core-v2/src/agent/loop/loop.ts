@@ -63,6 +63,7 @@ export interface LoopSnapshot {
   readonly state: 'idle' | 'running';
   readonly activeTurnId?: number;
   readonly activePromptId?: string;
+  readonly pendingPromptId?: string;
   readonly queue: readonly UserMessage[];
   readonly notificationCount: number;
   readonly paused: boolean;

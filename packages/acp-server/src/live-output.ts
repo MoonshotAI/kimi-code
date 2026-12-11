@@ -12,11 +12,29 @@ interface CallOutput {
 
 export class LiveToolOutput {
   private readonly calls = new Map<string, CallOutput>();
+  private paused = false;
 
   constructor(private readonly show: (toolCallId: string, text: string) => void) {}
 
-  append(toolCallId: string, offset: number, text: string): void {
-    const call = this.calls.get(toolCallId) ?? { text: '', truncated: false, nextOffset: 0, unsent: false };
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) return;
+    for (const [toolCallId, call] of this.calls) {
+      if (!call.unsent) continue;
+      clearTimeout(call.timer);
+      call.timer = undefined;
+      this.send(toolCallId, call);
+    }
+  }
+
+  append(toolCallId: string, offset: number, text: string, startAtOffset = false): void {
+    const call = this.calls.get(toolCallId) ?? {
+      text: '',
+      truncated: false,
+      nextOffset: startAtOffset ? offset : 0,
+      unsent: false,
+    };
     if (offset !== call.nextOffset || text.length === 0) return;
     this.calls.set(toolCallId, call);
     call.nextOffset += Buffer.byteLength(text);
@@ -24,7 +42,17 @@ export class LiveToolOutput {
     call.truncated ||= combined.length > LIVE_OUTPUT_MAX_CHARS;
     call.text = combined.length > LIVE_OUTPUT_MAX_CHARS ? combined.slice(-LIVE_OUTPUT_MAX_CHARS) : combined;
     call.unsent = true;
-    if (call.timer === undefined) this.send(toolCallId, call);
+    if (call.timer === undefined && !this.paused) this.send(toolCallId, call);
+  }
+
+  transferTo(next: LiveToolOutput): void {
+    for (const [toolCallId, call] of this.calls) {
+      clearTimeout(call.timer);
+      call.timer = undefined;
+      next.calls.set(toolCallId, call);
+      if (call.unsent && !next.paused) next.send(toolCallId, call);
+    }
+    this.calls.clear();
   }
 
   end(toolCallId: string): void {
@@ -38,6 +66,7 @@ export class LiveToolOutput {
   }
 
   private send(toolCallId: string, call: CallOutput): void {
+    if (this.paused) return;
     call.unsent = false;
     this.show(toolCallId, call.truncated ? `${TRUNCATED_MARKER}${call.text}` : call.text);
     call.timer = setTimeout(() => {
