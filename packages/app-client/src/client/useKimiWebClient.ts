@@ -590,7 +590,6 @@ function forgetSession(sessionId: string): void {
   notifiedInteractionIdsBySession.delete(sessionId);
   failedCompactionSettled.delete(sessionId);
   failedCompactionErrorDue.delete(sessionId);
-  compactionStartedAtBySession.delete(sessionId);
   promptStore().forgetLocalTurnState(sessionId);
   warningsStore().forgetSessionWarnings(sessionId);
   promptStore().clearQueued(sessionId);
@@ -2204,41 +2203,14 @@ const todos = computed<TodoView[]>(() => {
     .map((item) => ({ title: item.title, status: item.status }));
 });
 
-const compactionStartedAtBySession = new Map<string, number>();
-
-watch(
-  () => {
-    const ids = new Set<string>();
-    for (const [sessionId, agents] of Object.entries(agentStatesStore().bySession)) {
-      if (agents[MAIN_AGENT_ID]?.state?.compacting === true) ids.add(sessionId);
-    }
-    for (const sessionId of promptStore().compactStartingSessions) ids.add(sessionId);
-    return ids;
-  },
-  (ids) => {
-    const now = Date.now();
-    for (const sessionId of ids) {
-      if (!compactionStartedAtBySession.has(sessionId)) compactionStartedAtBySession.set(sessionId, now);
-    }
-    for (const sessionId of compactionStartedAtBySession.keys()) {
-      if (!ids.has(sessionId)) compactionStartedAtBySession.delete(sessionId);
-    }
-  },
-  { immediate: true },
-);
-
 const isMainCompactingOrStarting = (sessionId: string): boolean =>
   mainCompacting(sessionId) || promptStore().isCompactStarting(sessionId);
 
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;
   if (!sid || !isMainCompactingOrStarting(sid)) return null;
-  let startedAt = compactionStartedAtBySession.get(sid);
-  if (startedAt === undefined) {
-    startedAt = Date.now();
-    compactionStartedAtBySession.set(sid, startedAt);
-  }
-  return { status: 'running', startedAt };
+  const startedAt = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.compactingStartedAt;
+  return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
 });
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);

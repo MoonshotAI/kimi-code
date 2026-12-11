@@ -151,7 +151,7 @@ async function setup() {
   };
   const compaction = (sid: string, phase: 'started' | 'completed' | 'cancelled', trigger: 'manual' | 'auto' = 'manual') => {
     if (phase === 'started') {
-      handlers.onAgentState?.(sid, 'main', agentState('idle', { compacting: true }));
+      handlers.onAgentState?.(sid, 'main', agentState('idle', { compacting: true, compactingStartedAt: Date.now() }));
       return;
     }
     if (phase === 'completed') {
@@ -808,7 +808,7 @@ it('reports compaction as running immediately while compactSession is in flight 
   expect(h.client.compaction.value).toBeNull();
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
   expect(h.client.compact()).toBe('sent');
-  expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: expect.any(Number) });
+  expect(h.client.compaction.value).toEqual({ status: 'running' });
   expect(h.client.wouldEnqueuePrompt()).toBe(true);
   expect(h.client.compact()).toBe('compacting');
   expect(api.compactSession).toHaveBeenCalledTimes(1);
@@ -818,7 +818,7 @@ it('reports compaction as running immediately while compactSession is in flight 
   expect(h.client.wouldEnqueuePrompt()).toBe(false);
 });
 
-it('keeps the compaction start time per session across session switches and refreshes it for the next compaction', async () => {
+it('uses the server compaction start time across session switches and cold opens, and refreshes it for the next compaction', async () => {
   const h = await setup();
   const api = h.api as typeof h.api & { compactSession: ReturnType<typeof vi.fn> };
   api.compactSession = vi.fn().mockResolvedValue({});
@@ -828,22 +828,25 @@ it('keeps the compaction start time per session across session switches and refr
   vi.useFakeTimers();
   try {
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
-    const startedAt = Date.now();
 
     expect(h.client.compact()).toBe('sent');
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
+    expect(h.client.compaction.value).toEqual({ status: 'running' });
     await vi.advanceTimersByTimeAsync(100);
+    const startedAt = Date.now();
     h.compaction('a', 'started');
     expect(h.client.compaction.value).toEqual({ status: 'running', startedAt });
 
-    await vi.advanceTimersByTimeAsync(7_000);
+    await vi.advanceTimersByTimeAsync(6_000);
+    const coldStartedAt = Date.now();
+    h.compaction('c', 'started');
     await h.client.selectSession('b');
     await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
     expect(h.client.compaction.value).toBeNull();
-    const otherStartedAt = Date.now();
-    h.compaction('b', 'started');
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: otherStartedAt });
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    await h.client.selectSession('c');
+    await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
+    expect(h.client.compaction.value).toEqual({ status: 'running', startedAt: coldStartedAt });
 
     await h.client.selectSession('a');
     await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));

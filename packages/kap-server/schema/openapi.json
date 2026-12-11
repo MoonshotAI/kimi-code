@@ -17376,6 +17376,7 @@
                                 "compacting": {
                                   "type": "boolean"
                                 },
+                                "compacting_started_at": {},
                                 "missing_model": {
                                   "type": "string"
                                 },

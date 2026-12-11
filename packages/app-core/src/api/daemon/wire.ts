@@ -519,6 +519,7 @@ interface WireAgentFrameBase {
 export interface WireAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
+  compacting_started_at?: string;
   model?: string;
   thinking?: string;
   permission_mode?: 'manual' | 'yolo' | 'auto';
