@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import './extensionsMenu.css';
 
 export interface ExtensionRowMenuItem {
   key: string;
@@ -46,7 +47,7 @@ function choose(key: string): void {
       <Menu
         v-if="open"
         ref="menuRef"
-        class="ui-menu-floating ext-row-menu__menu"
+        class="ui-menu-floating ext-menu ext-row-menu__menu"
         :style="menuStyle"
         @click.stop
         @keydown="onMenuKeydown"

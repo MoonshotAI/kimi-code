@@ -131,7 +131,7 @@ const checkingUpdates = ref(false);
 
 async function checkUpdates(): Promise<void> {
   close();
-  if (returnFocus?.isConnected) returnFocus.focus();
+  restoreFocus();
   if (checkingUpdates.value) return;
   checkingUpdates.value = true;
   try {

@@ -1,9 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, Switch } from '@moonshot-ai/app-ui';
+import { Switch } from '@moonshot-ai/app-ui';
 import type { AppSkillEntry } from '@moonshot-ai/app-core/api';
+import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { toast } from '@moonshot-ai/app-client/client';
+import { OpenWithDefaultAppKey, RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import ExtensionGroupHeader from '../ExtensionGroupHeader.vue';
+import ExtensionSearchEmpty from '../ExtensionSearchEmpty.vue';
 import ExtensionItemRow from '../ExtensionItemRow.vue';
 import ExtensionListState from '../ExtensionListState.vue';
 import ExtensionRowMenu, { type ExtensionRowMenuItem } from '../ExtensionRowMenu.vue';
@@ -41,6 +45,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
+const revealInFolder = inject(RevealInFolderKey, undefined);
 const selectedSkill = ref<AppSkillEntry | null>(null);
 
 function matches(entry: AppSkillEntry, query: string): boolean {
@@ -98,21 +104,51 @@ function menuItems(entry: AppSkillEntry): ExtensionRowMenuItem[] {
   const items: ExtensionRowMenuItem[] = [
     { key: 'details', label: t('extensions.viewDetails'), icon: 'eye' },
   ];
+  if (entry.source === 'custom' && entry.path !== undefined) {
+    if (openWithDefaultApp !== undefined) {
+      items.push({ key: 'edit', label: t('extensions.edit'), icon: 'pencil' });
+    }
+    if (revealInFolder !== undefined) {
+      items.push({ key: 'reveal', label: t('conversation.revealInFolder'), icon: 'folder' });
+    }
+    items.push({ key: 'copy-path', label: t('filePreview.copyPath'), icon: 'copy' });
+  }
   if (entry.source === 'plugin' && entry.plugin !== undefined && props.canManagePlugin?.(entry) !== false) {
     items.push({ key: 'manage-plugin', label: t('extensions.skills.managePlugin'), icon: 'plugin' });
   }
   return items;
 }
 
-function onMenuSelect(entry: AppSkillEntry, key: string): void {
+async function onMenuSelect(entry: AppSkillEntry, key: string): Promise<void> {
   if (key === 'details') {
     selectedSkill.value = entry;
     return;
   }
   if (key === 'manage-plugin' && entry.plugin !== undefined) {
     emit('managePlugin', entry.plugin.id);
+    return;
+  }
+  if (entry.path === undefined) return;
+  if (key === 'edit' && openWithDefaultApp !== undefined) {
+    const ok = await openWithDefaultApp(entry.path);
+    if (!ok) toast({ mode: 'replace', variant: 'danger', title: t('filePreview.openFailed'), duration: 4_000 });
+    return;
+  }
+  if (key === 'reveal' && revealInFolder !== undefined) {
+    await revealInFolder(entry.path);
+    return;
+  }
+  if (key === 'copy-path') {
+    const ok = await copyTextToClipboard(entry.path);
+    if (ok) toast({ mode: 'replace', title: t('filePreview.copied'), duration: 2_000 });
   }
 }
+
+function openDetails(entry: AppSkillEntry): void {
+  selectedSkill.value = entry;
+}
+
+defineExpose({ openDetails, rowKey });
 </script>
 
 <template>
@@ -165,9 +201,11 @@ function onMenuSelect(entry: AppSkillEntry, key: string): void {
         </div>
       </section>
 
-      <EmptyState
+      <ExtensionSearchEmpty
         v-if="searching && !hasVisibleRows"
-        :title="t('settings.plugins.searchEmpty')"
+        :query="search.trim()"
+        :target="t('extensions.searchTargetSkills')"
+        :hint="t('extensions.searchEmptyScopedHint')"
       />
     </ExtensionListState>
 
