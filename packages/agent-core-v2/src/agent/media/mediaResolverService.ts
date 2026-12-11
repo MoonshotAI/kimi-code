@@ -913,7 +913,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       if (isMediaUploadAuthError(error)) throw error;
       if (error instanceof ImageUploadUnsupportedError) {
         this.imageUploadUnsupported.add(model.providerType ?? model.protocol);
-      } else if (error instanceof MediaUploadFailedError) {
+      } else {
         await this.markUploadInlineOnly(upload.coords);
       }
       this.telemetry.track2('media_resolve_fallback', {
