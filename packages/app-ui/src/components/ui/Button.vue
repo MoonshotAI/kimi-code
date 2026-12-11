@@ -5,7 +5,8 @@ import Icon from './Icon.vue';
 import Spinner from './Spinner.vue';
 
 const props = withDefaults(defineProps<{
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger' | 'text';
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'text';
+  danger?: boolean;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   disabled?: boolean;
   loading?: boolean;
@@ -15,12 +16,15 @@ const props = withDefaults(defineProps<{
   keys?: readonly string[];
 }>(), {
   variant: 'primary',
+  danger: false,
   size: 'md',
   type: 'button',
   icon: '',
   trailingIcon: '',
   keys: () => [],
 });
+
+const isDanger = computed(() => props.danger || props.variant === 'danger');
 
 interface CapPart {
   id: string;
@@ -39,16 +43,24 @@ const capParts = computed<CapPart[]>(() =>
 <template>
   <button
     class="ui-button"
-    :class="[`ui-button--${variant}`, `ui-button--${size}`, { 'is-loading': loading }]"
+    :class="[
+      `ui-button--${variant}`,
+      `ui-button--${size}`,
+      {
+        'is-loading': loading,
+        'ui-button--danger': isDanger,
+        'has-icon': Boolean(icon || trailingIcon),
+      },
+    ]"
     :type="type"
     :disabled="disabled || loading"
     :aria-busy="loading || undefined"
   >
-    <Spinner v-if="loading" size="sm" class="ui-button__spinner" />
-    <span class="ui-button__content">
-      <Icon v-if="icon" class="ui-button__icon" :name="icon" size="sm" aria-hidden="true" />
+    <Spinner v-if="loading" size="md" class="ui-button__spinner" />
+    <span class="ui-button__content" :aria-hidden="loading || undefined">
+      <Icon v-if="icon" class="ui-button__icon" :name="icon" size="md" aria-hidden="true" />
       <slot />
-      <Icon v-if="trailingIcon" class="ui-button__icon" :name="trailingIcon" size="sm" aria-hidden="true" />
+      <Icon v-if="trailingIcon" class="ui-button__icon" :name="trailingIcon" size="md" aria-hidden="true" />
     </span>
     <span v-if="capParts.length > 0" class="ui-button__cap" :class="{ 'ui-button__cap--combo': capParts.length > 1 }" aria-hidden="true">
       <template v-for="part in capParts" :key="part.id">
@@ -61,84 +73,163 @@ const capParts = computed<CapPart[]>(() =>
 
 <style scoped>
 .ui-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  padding: 0 10px;
   border: var(--p-hairline) solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-button);
   font-family: var(--font-ui);
   font-weight: var(--weight-medium);
-  line-height: 1;
+  line-height: 20px;
   cursor: pointer;
   white-space: nowrap;
+  box-shadow: none;
   transition: background var(--duration-base) var(--ease-out),
     border-color var(--duration-base) var(--ease-out),
     color var(--duration-base) var(--ease-out),
-    box-shadow var(--duration-base) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out);
+    box-shadow var(--duration-base) var(--ease-out);
 }
 .ui-button:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring-strong);
 }
-.ui-button:not(:disabled):active { transform: scale(0.98); }
 .ui-button:disabled {
-  opacity: 0.5;
   cursor: not-allowed;
   box-shadow: none;
-  transform: none;
 }
 
-.ui-button--xs { height: 24px; padding: 0 var(--space-2); font-size: var(--text-xs); border-radius: var(--radius-sm); }
-.ui-button--sm { height: 30px; padding: 0 var(--space-3); font-size: var(--text-sm); border-radius: var(--radius-sm); }
-.ui-button--md { height: 36px; padding: 0 var(--space-4); font-size: var(--text-base); }
-.ui-button--lg { height: 42px; padding: 0 var(--space-5); font-size: 15px; border-radius: var(--radius-lg); }
+.ui-button--xs {
+  height: 26px;
+  min-width: 52px;
+  padding: 0 var(--space-2);
+  gap: 2px;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  border-radius: var(--radius-md);
+}
+.ui-button--xs.has-icon { padding-left: 6px; padding-right: var(--space-2); }
+.ui-button--sm,
+.ui-button--md {
+  height: 32px;
+  min-width: 62px;
+  padding: 0 10px;
+  gap: var(--space-1);
+  font-size: var(--text-base);
+  line-height: 20px;
+  border-radius: var(--radius-button);
+}
+.ui-button--sm.has-icon,
+.ui-button--md.has-icon { padding-left: var(--space-2); padding-right: 10px; }
+.ui-button--lg {
+  height: 44px;
+  min-width: 72px;
+  padding: 0 14px;
+  gap: 6px;
+  font-size: var(--text-lg);
+  line-height: 24px;
+  border-radius: var(--radius-lg);
+}
+.ui-button--lg.has-icon { padding-left: 10px; padding-right: var(--space-3); }
 
-.ui-button__content { display: inline-flex; align-items: center; gap: var(--space-2); }
+.ui-button__content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
 
 .ui-button__content :deep(svg) { flex: none; }
-.ui-button__content :deep(svg:not([width])) { width: 1em; height: 1em; }
-.ui-button__icon { flex: none; }
+.ui-button__icon { flex: none; width: 18px; height: 18px; }
+.ui-button--xs .ui-button__icon { width: 16px; height: 16px; }
+.ui-button--lg .ui-button__icon { width: 20px; height: 20px; }
 
 .ui-button--primary {
-  background: var(--color-send-bg);
-  color: var(--color-send-icon);
-  border-color: transparent;
-  box-shadow: var(--shadow-xs);
+  background: var(--color-text);
+  color: var(--color-bg);
 }
-.ui-button--primary:not(:disabled):hover { background: var(--color-send-bg-hover); }
+.ui-button--primary:not(:disabled):hover,
+.ui-button--primary:not(:disabled):active {
+  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-text), var(--color-text));
+}
 .ui-button--primary:disabled {
-  background: var(--color-send-bg-disabled);
-  color: var(--color-send-icon-disabled);
-  opacity: 1;
+  background: var(--color-fill-3);
+  color: var(--color-text-quaternary);
 }
 
 .ui-button--secondary {
-  background: var(--color-surface-raised);
+  background: var(--color-fill-1);
   color: var(--color-text);
-  border-color: var(--color-line-strong);
-  box-shadow: var(--shadow-xs);
 }
-.ui-button--secondary:not(:disabled):hover { border-color: var(--color-line-strong); background: var(--color-hover); }
+.ui-button--secondary:not(:disabled):hover,
+.ui-button--secondary:not(:disabled):active {
+  background-color: transparent;
+  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
+}
+.ui-button--secondary:disabled {
+  background: var(--color-fill-1);
+  color: var(--color-text-quaternary);
+}
+
+.ui-button--outline {
+  background: transparent;
+  color: var(--color-text);
+  border-color: var(--color-line);
+}
+.ui-button--outline:not(:disabled):hover,
+.ui-button--outline:not(:disabled):active {
+  background: var(--color-fill-1);
+}
+.ui-button--outline:disabled {
+  background: transparent;
+  color: var(--color-text-quaternary);
+  border-color: var(--color-line);
+}
+
+.ui-button--primary.ui-button--danger {
+  background: var(--color-danger);
+  color: #ffffff;
+}
+.ui-button--primary.ui-button--danger:not(:disabled):hover,
+.ui-button--primary.ui-button--danger:not(:disabled):active {
+  background: linear-gradient(var(--color-fill-on-inverted), var(--color-fill-on-inverted)), linear-gradient(var(--color-danger), var(--color-danger));
+}
+.ui-button--primary.ui-button--danger:disabled {
+  background: var(--color-fill-3);
+  color: var(--color-text-quaternary);
+}
+
+.ui-button--secondary.ui-button--danger,
+.ui-button--danger {
+  background: var(--color-fill-1);
+  color: var(--color-danger);
+}
+.ui-button--secondary.ui-button--danger:not(:disabled):hover,
+.ui-button--secondary.ui-button--danger:not(:disabled):active,
+.ui-button--danger:not(:disabled):hover,
+.ui-button--danger:not(:disabled):active {
+  background-color: transparent;
+  background-image: linear-gradient(var(--color-fill-1), var(--color-fill-1)), linear-gradient(var(--color-fill-1), var(--color-fill-1));
+}
+.ui-button--secondary.ui-button--danger:disabled,
+.ui-button--danger:disabled {
+  background: var(--color-fill-1);
+  color: var(--color-text-quaternary);
+}
 
 .ui-button--ghost {
   background: transparent;
   color: var(--color-text-muted);
   border-color: transparent;
 }
-.ui-button--ghost:not(:disabled):hover { background: var(--color-hover); color: var(--color-text-strong); }
-
-.ui-button--danger {
-  background: var(--color-surface-raised);
-  color: var(--color-danger);
-  border-color: var(--color-danger-bd);
-  box-shadow: var(--shadow-xs);
-}
-.ui-button--danger:not(:disabled):hover { background: var(--color-danger-soft); }
+.ui-button--ghost:not(:disabled):hover { background: var(--color-fill-1); color: var(--color-text-strong); }
+.ui-button--ghost:disabled { color: var(--color-text-quaternary); }
 
 .ui-button--text {
   height: auto;
+  min-width: 0;
   padding: 0;
   background: transparent;
   border-color: transparent;
@@ -146,15 +237,26 @@ const capParts = computed<CapPart[]>(() =>
   color: var(--color-text-muted);
   font-size: inherit;
   font-weight: inherit;
+  line-height: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .ui-button--text:not(:disabled):hover { color: var(--color-text); }
-.ui-button--text:not(:disabled):active { transform: none; }
+.ui-button--text:disabled { color: var(--color-text-quaternary); }
 
-.ui-button.is-loading .ui-button__content { opacity: 0.7; }
-.ui-button .ui-button__spinner { flex: none; color: inherit; }
-.ui-button__spinner :deep(.ui-spinner__track) { opacity: 0.35; }
+.ui-button.is-loading .ui-button__content,
+.ui-button.is-loading .ui-button__cap { visibility: hidden; }
+.ui-button__spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 18px;
+  height: 18px;
+  color: inherit;
+}
+.ui-button--xs .ui-button__spinner { width: 16px; height: 16px; }
+.ui-button--lg .ui-button__spinner { width: 20px; height: 20px; }
+.ui-button__spinner :deep(.ui-spinner__track) { stroke: currentColor; opacity: 0.3; }
 
 .ui-button__cap {
   display: inline-flex;
@@ -171,6 +273,9 @@ const capParts = computed<CapPart[]>(() =>
 }
 .ui-button--primary .ui-button__cap {
   background: var(--color-fill-on-inverted);
+}
+.ui-button--primary:disabled .ui-button__cap {
+  background: transparent;
 }
 .ui-button__cap--combo {
   padding: 0 4px;
