@@ -95,6 +95,7 @@ export default {
   collapseSidebar: '收起侧边栏',
   expandSidebar: '展开侧边栏',
   searchPlaceholder: '搜索会话或项目',
+  searchInputPlaceholder: '搜索',
   search: '搜索',
   searchHint: '↑↓ 选择 · ↵ 打开 · Esc 关闭',
   searchHintSelect: '选择',

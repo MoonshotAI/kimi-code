@@ -96,6 +96,7 @@ export default {
   collapseSidebar: 'Collapse sidebar',
   expandSidebar: 'Expand sidebar',
   searchPlaceholder: 'Search sessions and projects',
+  searchInputPlaceholder: 'Search',
   search: 'Search',
   searchHint: '↑↓ navigate · ↵ open · Esc close',
   searchHintSelect: 'navigate',

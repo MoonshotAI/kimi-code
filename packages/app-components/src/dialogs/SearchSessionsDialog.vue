@@ -255,7 +255,7 @@ onMounted(() => {
           ref="inputRef"
           v-model="query"
           embedded
-          :placeholder="t('sidebar.searchPlaceholder')"
+          :placeholder="t('sidebar.searchInputPlaceholder')"
           autocomplete="off"
           spellcheck="false"
           @keydown="onKeydown"
@@ -422,13 +422,13 @@ onMounted(() => {
   padding: 0 11px 0 var(--space-4);
 }
 
-/* ── Type filter: 34 = 0 + tab 26 + 8, tucked under the search row; tab fill starts at x16 ── */
+/* ── Type filter: 36 = 0 + tab 26 + 10, tucked under the search row; tab fill starts at x16 ── */
 .sd-filter {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0 var(--space-4) var(--space-2);
+  padding: 0 var(--space-4) calc(var(--space-2) + var(--space-05));
   border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .sd-tabs {
