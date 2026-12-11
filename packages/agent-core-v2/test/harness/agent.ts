@@ -271,7 +271,8 @@ import {
   TwinDeadline,
   type SentRequest,
 } from './resume-twin';
-import { project as projectContext } from '#/agent/loop/projection';
+import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import {
   DEFAULT_TEST_SYSTEM_PROMPT,
   type EventSnapshot,
@@ -1983,7 +1984,9 @@ export class AgentTestContext {
   }
 
   project(messages?: readonly ContextMessage[]) {
-    return projectContext(messages ?? this.get(IAgentLoopService).history());
+    return projectMessages(messages ?? this.get(IAgentLoopService).history(), {
+      renderWallTime: shouldRenderWallTime,
+    });
   }
 
   toolsData(): Array<

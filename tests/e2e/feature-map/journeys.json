@@ -111,7 +111,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里接着读改文件没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+          "scenarios": [
+            "sessions/an-older-release-session-can-read-and-edit-files.spec.ts"
+          ]
         },
         {
           "dimension": "restart",
@@ -180,7 +182,8 @@
         {
           "dimension": "old-session",
           "scenarios": [
-            "sessions/session-an-older-release-wrote-carries-on.spec.ts"
+            "sessions/session-an-older-release-wrote-carries-on.spec.ts",
+            "sessions/an-older-release-session-can-read-and-edit-files.spec.ts"
           ]
         },
         {
@@ -302,7 +305,9 @@
       "dimensions": [
         {
           "dimension": "old-session",
-          "gap": "在旧版本写下的会话里插话、排队、停止没有场景。E2E 用场景选项 `releasedSession` 装入最新的旧版本语料（`packages/testkit/corpus/`，是 `kimi -p` 写的会话，没有标题和最后一条提示，Desktop、Web 的会话列表不列它，ACP 的 session/list 给它空标题，只在 TUI 打开得到）"
+          "scenarios": [
+            "sessions/an-older-release-session-can-steer-queue-and-stop.spec.ts"
+          ]
         },
         {
           "dimension": "restart",

@@ -591,7 +591,7 @@ onUnmounted(() => {
       <div v-else-if="state.error" class="pb-message" role="alert">
         <p class="pb-error-title">{{ t('browser.loadFailed') }}</p>
         <p class="pb-error-detail">{{ state.error }}</p>
-        <Button size="sm" variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
+        <Button variant="secondary" @click="retry">{{ t('browser.retry') }}</Button>
       </div>
       <div v-else-if="state.url === ''" class="pb-empty">
         <EmptyState class="pb-empty-state" size="lg" :title="t('browser.empty.title')">

@@ -406,11 +406,10 @@ function onPluginAdded(): void {
             <Button
               v-if="addButtonKind !== null"
               variant="primary"
-              size="sm"
+              icon="plus"
               class="ext-add-btn"
               @click="openAddDialog"
             >
-              <Icon name="plus" size="md" />
               {{ addButtonKind === 'mcp' ? t('extensions.addMcp') : t('extensions.addPlugin') }}
             </Button>
           </div>
@@ -696,8 +695,6 @@ function onPluginAdded(): void {
 
 .ext-add-btn {
   flex: none;
-  height: 32px;
-  border-radius: 10px;
 }
 
 .ext-subbar {

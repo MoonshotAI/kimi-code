@@ -400,11 +400,11 @@ onUnmounted(() => {
             <small v-else-if="!agentDownloads.custom && agentDownloads.access === 'unknown'" class="bsp-agent-note">{{ t('browser.settings.agentDownloadAccessHint') }}</small>
           </span>
           <span class="bsp-agent-actions">
-            <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" size="sm" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
+            <Button v-if="!agentDownloads.custom && agentDownloads.access !== 'granted'" variant="secondary" :loading="checkingAccess" @click="checkDownloadsAccess">
               {{ agentDownloads.fallback ? t('browser.settings.agentDownloadAccessRetry') : t('browser.settings.agentDownloadAccess') }}
             </Button>
-            <Button size="sm" variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
-            <Button v-if="agentDownloads.custom" size="sm" variant="ghost" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
+            <Button variant="secondary" @click="chooseAgentDownloadDirectory">{{ t('browser.settings.agentDownloadChoose') }}</Button>
+            <Button v-if="agentDownloads.custom" variant="outline" @click="resetAgentDownloadDirectory">{{ t('browser.settings.agentDownloadReset') }}</Button>
           </span>
         </div>
         <div class="row">
@@ -446,7 +446,7 @@ onUnmounted(() => {
         >
           <Icon name="refresh" />
         </IconButton>
-        <Button v-if="downloads.some(canRemoveDownload)" size="sm" variant="secondary" @click="clearDownloads">
+        <Button v-if="downloads.some(canRemoveDownload)" variant="secondary" @click="clearDownloads">
           {{ t('browser.downloads.clear') }}
         </Button>
       </header>
@@ -589,7 +589,7 @@ onUnmounted(() => {
           </section>
         </div>
         <footer v-if="snapshot.history.length > 0" class="bsp-foot">
-          <Button size="sm" variant="secondary" @click="clearHistory">
+          <Button variant="secondary" @click="clearHistory">
             {{ t('browser.history.clear') }}
           </Button>
         </footer>

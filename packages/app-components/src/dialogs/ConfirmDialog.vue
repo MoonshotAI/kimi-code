@@ -110,7 +110,8 @@ onBeforeUnmount(() => {
       </Button>
       <Button
         class="confirm-dialog__confirm"
-        :variant="variant"
+        :variant="variant === 'danger' ? 'primary' : variant"
+        :danger="variant === 'danger'"
         :loading="loading"
         @click="emit('confirm')"
       >

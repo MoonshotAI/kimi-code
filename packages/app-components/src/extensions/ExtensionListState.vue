@@ -23,7 +23,7 @@ const { t } = useI18n();
   </div>
   <div v-else-if="error && !loaded" class="ext-state ext-state--error" role="alert">
     <span>{{ error }}</span>
-    <Button size="sm" variant="secondary" @click="emit('retry')">
+    <Button variant="secondary" @click="emit('retry')">
       {{ t('settings.plugins.retry') }}
     </Button>
   </div>

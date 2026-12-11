@@ -31,7 +31,7 @@ import type {
   UserMessageItem,
   UserMessageOrigin,
 } from '../../protocol/conversation';
-import { interactionOutcome } from '../../protocol/interaction-wire';
+import { interactionOutcome } from './interactionWire';
 import type { TaskNotification } from './taskNotifications';
 
 export interface ToolInteraction {
