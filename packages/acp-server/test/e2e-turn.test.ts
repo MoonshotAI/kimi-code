@@ -15,6 +15,7 @@ import {
   fakeModelConfig,
   held,
   httpError,
+  reply,
   say,
   updateGoal,
   write,
@@ -101,10 +102,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         say(first),
         ...outcome === 'failure'
           ? [httpError(400, { message: 'Continuation rejected by the model fixture.' })]
-          : [
-              held('continuation', updateGoal('complete')),
-              ...(outcome === 'cancel' ? [] : [say(final)]),
-            ],
+          : [held('continuation', reply(say(final), updateGoal('complete')))],
       );
 
       const prompt = (text: string, optIn = true) => c.send('session/prompt', {
@@ -122,7 +120,9 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
         (error: unknown) => { answered = true; return { error }; },
       );
       if (outcome === 'failure') {
-        expect(await result).toEqual({ error: expect.any(Error) });
+        expect(await result).toEqual({ error: expect.objectContaining({
+          message: expect.stringContaining('Continuation rejected by the model fixture.'),
+        }) });
         expect(output()).toContain(first);
         return;
       }
