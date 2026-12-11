@@ -308,7 +308,7 @@ function onNameKeydown(e: KeyboardEvent): void {
               :text="t('workspace.dialog.importProjectConfigTooltip')"
             >
               <Button
-                variant="ghost"
+                variant="outline"
                 size="xs"
                 :disabled="busy || picking || importing || selectedHostBlocked"
                 :loading="importing"
@@ -319,7 +319,7 @@ function onNameKeydown(e: KeyboardEvent): void {
             </Tooltip>
             <Button
               class="we-add-directory"
-              variant="ghost"
+              variant="outline"
               size="xs"
               :disabled="busy || picking || importing || selectedHostBlocked"
               :loading="picking"
@@ -375,7 +375,7 @@ function onNameKeydown(e: KeyboardEvent): void {
             <span v-else-if="primaryImmutable" aria-hidden="true" />
             <Button
               v-else
-              variant="ghost"
+              variant="secondary"
               size="xs"
               class="we-dir-primary"
               :disabled="busy || picking || importing"
@@ -410,7 +410,7 @@ function onNameKeydown(e: KeyboardEvent): void {
     </div>
 
     <template #foot>
-      <Button variant="ghost" :disabled="busy" @click="emit('cancel')">{{ t('workspace.cancel') }}</Button>
+      <Button variant="secondary" :disabled="busy" @click="emit('cancel')">{{ t('workspace.cancel') }}</Button>
       <Tooltip :text="submitHint" placement="top">
         <Button variant="primary" :disabled="!canSubmit" :loading="busy" @click="submit">
           {{ mode === 'create' ? t('workspace.dialog.create') : t('workspace.dialog.save') }}

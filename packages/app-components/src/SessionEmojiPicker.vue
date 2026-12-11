@@ -1,12 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem, useImeComposition } from '@moonshot-ai/app-ui';
 import {
   EMOJI_ENTRIES,
   EMOJI_GROUPS,
+  followUiPreferences,
+  loadRecentEmojis,
   pushRecentEmoji,
+  saveRecentEmojis,
   searchEmojis,
+  UI_PREFERENCE_KEYS,
   type EmojiGroup,
 } from '@moonshot-ai/app-core/lib';
 
@@ -44,24 +48,16 @@ const grouped = EMOJI_GROUPS.map((id) => ({
   emojis: EMOJI_ENTRIES.filter((e) => e.group === id).map((e) => e.emoji),
 }));
 
-const STORAGE_KEY = 'kimi-web.recent-emojis';
-const recents = ref<string[]>(readRecents());
-function readRecents(): string[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-    return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
-  } catch {
-    return [];
-  }
-}
+const recents = ref<string[]>(loadRecentEmojis());
+onBeforeUnmount(
+  followUiPreferences([UI_PREFERENCE_KEYS.sidebarRecentEmojis], () => {
+    recents.value = loadRecentEmojis();
+  }),
+);
 
 function onPick(emoji: string, method?: 'random'): void {
   recents.value = pushRecentEmoji(recents.value, emoji);
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(recents.value));
-  } catch {
-    // Quota / private mode: recents just don't persist.
-  }
+  saveRecentEmojis(recents.value);
   emit('pick', emoji, method);
 }
 

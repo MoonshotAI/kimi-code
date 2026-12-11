@@ -3,7 +3,18 @@ import type { ToolMedia } from '../client/types';
 import type { AppNoticeCopyLink, AppNoticeDetail, AppNoticePosition } from '../contracts';
 import type { ConversationFrame, ConversationTurnsPage } from '../conversation/types';
 import type { RcDeviceList } from '../lib/rcDevicesApi';
+import type {
+  FetchProviderModelsInput,
+  FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 import type { UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
+
+export type {
+  FetchedProviderModel,
+  FetchModelsErrorKind,
+  FetchProviderModelsInput,
+  FetchProviderModelsResult,
+} from '@moonshot-ai/kimi-code-product/provider-models';
 
 export interface AppUiPreferences {
   readonly revision: number;
@@ -730,6 +741,7 @@ export type AppSessionRatingReport =
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
+  compactingStartedAt?: number;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
@@ -878,6 +890,7 @@ export type AppEvent =
 export interface AgentTurnsQuery {
   beforeOrdinal?: number;
   pageSize?: number;
+  debugContext?: boolean;
 }
 
 export interface KimiEventHandlers {
@@ -909,6 +922,7 @@ export interface TaskCommandResult {
 export interface KimiEventConnection {
   subscribeConversation(sessionId: string, agentId: string): void;
   unsubscribeConversation(sessionId: string, agentIds?: string[]): void;
+  setDebugContext(enabled: boolean): void;
   watchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   unwatchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   stopTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;
@@ -1509,7 +1523,7 @@ export interface KimiWebApi {
   getPullRequestBatch(sessionId: string, input: { roots: string[] }, options?: ReadRequestOptions): Promise<PullRequestBatchResult>;
   getFileDiff(sessionId: string, path: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<{ path: string; diff: string; truncated: boolean }>;
   getFileDownloadUrl(sessionId: string, path: string, opts?: { allowExternalSymlinks?: boolean }): string;
-  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
+  downloadSessionFile(sessionId: string, path: string, opts?: { prefixBytes?: number; maxBytes?: number; allowExternalSymlinks?: boolean }): Promise<Blob>;
   openFile(sessionId: string, input: { path: string; line?: number }): Promise<{ opened: true }>;
   revealFile(sessionId: string, input: { path: string }): Promise<{ revealed: true }>;
   openInApp(sessionId: string, appId: string, path: string, line?: number): Promise<void>;
@@ -1553,6 +1567,7 @@ export interface KimiWebApi {
   getCatalogProvider(catalogId: string): Promise<AppCatalogProvider>;
   importCatalogProvider(input: ImportCatalogProviderInput): Promise<ImportCatalogProviderResult>;
   importCustomRegistry(input: ImportCustomRegistryInput): Promise<ImportCustomRegistryResult>;
+  fetchProviderModels(input: FetchProviderModelsInput): Promise<FetchProviderModelsResult>;
 
   uploadFile(input: { file: Blob; name?: string; hostId?: string; onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal }): Promise<{ id: string; name: string; mediaType: string; size: number }>;
   getFileUrl(fileId: string): string;
@@ -1561,7 +1576,7 @@ export interface KimiWebApi {
   getSessionMediaBlob(sessionId: string, fileId: string, options?: MediaBlobOptions): Promise<Blob>;
 
   readHostFileContent(path: string): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; mime: string; isBinary: boolean; size: number }>;
-  downloadHostFile(path: string, opts?: { prefixBytes?: number }): Promise<Blob>;
+  downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
   setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;

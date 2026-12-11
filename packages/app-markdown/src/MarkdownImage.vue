@@ -1,3 +1,9 @@
+<script lang="ts">
+import type { InjectionKey } from 'vue';
+
+export const MarkdownImageUrlsKey: InjectionKey<(src: string) => string | undefined> = Symbol('markdown-image-urls');
+</script>
+
 <script setup lang="ts">
 import { computed, inject, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ImageNode, type ImageNodeProps } from 'markstream-vue';
@@ -8,10 +14,13 @@ const props = defineProps<Omit<ImageNodeProps, 'node'> & { node?: ImageNodeProps
 
 const openImage = inject(OpenMarkdownImageKey, undefined);
 const sizes = inject(MarkdownImageSizesKey, undefined);
+const imageUrls = inject(MarkdownImageUrlsKey, undefined);
 const nodeRef = ref<ComponentPublicInstance | null>(null);
+const directImgRef = ref<HTMLImageElement | null>(null);
 const loadedSrc = ref<string | null>(null);
 
 const src = computed(() => props.node?.src ?? '');
+const directSrc = computed(() => imageUrls?.(src.value));
 const info = computed(() => (sizes && src.value ? sizes.lookup(src.value) : undefined));
 const sizeStyle = computed(() => {
   const size = info.value?.size;
@@ -21,12 +30,13 @@ const sizeStyle = computed(() => {
 const pending = computed(() => sizes !== undefined && !info.value?.size && (info.value?.pending === true || loadedSrc.value !== src.value));
 
 function imageElement(): HTMLImageElement | null {
+  if (directImgRef.value) return directImgRef.value;
   const root = nodeRef.value?.$el;
   return root instanceof Element ? root.querySelector('img') : null;
 }
 
 function remember(img: HTMLImageElement | null): void {
-  if (!img || !src.value || img.getAttribute('src') !== src.value || !img.complete || img.naturalWidth === 0) return;
+  if (!img || !src.value || img.getAttribute('src') !== (directSrc.value ?? src.value) || !img.complete || img.naturalWidth === 0) return;
   loadedSrc.value = src.value;
   sizes?.remember(src.value, img.naturalWidth, img.naturalHeight);
 }
@@ -63,8 +73,29 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <template>
+  <span
+    v-if="node && directSrc"
+    class="image-node-container"
+    :class="{ 'md-image-sized': sizeStyle !== undefined, 'md-image-pending': pending }"
+    :style="sizeStyle"
+    :data-caption="node.title || undefined"
+  >
+    <img
+      ref="directImgRef"
+      :src="directSrc"
+      :alt="imageAlt() ?? ''"
+      :title="node.title || node.alt || undefined"
+      class="image-node__img"
+      :class="{ 'is-loaded': !pending, 'has-natural-size': !pending, 'cursor-pointer': !pending }"
+      decoding="async"
+      :tabindex="openImage ? 0 : undefined"
+      @load="onLoad"
+      @click="onClick([$event, directSrc])"
+      @keydown="onKeydown"
+    />
+  </span>
   <ImageNode
-    v-if="node"
+    v-else-if="node"
     ref="nodeRef"
     v-bind="{ node, fallbackSrc, lazy, usePlaceholder }"
     :class="{ 'md-image-sized': sizeStyle !== undefined, 'md-image-pending': pending }"

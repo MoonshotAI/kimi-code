@@ -168,7 +168,11 @@ class DesktopDriver extends PageDriver {
   }
 
   private async finishStartup(page: Page): Promise<void> {
-    if (!this.reopening) await page.getByRole('button', { name: basename(this.workspace), exact: true }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    if (!this.reopening) {
+      const name = basename(this.workspace);
+      const workspaceButton = page.getByRole('button', { name, exact: true });
+      await workspaceButton.or(this.window().projectWithActiveSession(name)).first().waitFor({ state: 'visible', timeout: TIMEOUTS.server });
+    }
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);

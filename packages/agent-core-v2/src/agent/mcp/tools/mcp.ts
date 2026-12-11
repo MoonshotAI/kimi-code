@@ -20,9 +20,17 @@ interface McpToolOptions {
   readonly originals?: () => McpOutputOptions['originals'];
   readonly telemetry?: ITelemetryService;
   readonly providerType?: () => string | undefined;
+  readonly maxImageEdgePx?: () => number;
   readonly reconnect?: (signal?: AbortSignal) => Promise<MCPClient | undefined>;
   readonly isRemoved?: () => boolean;
   readonly onUnauthorized?: (error: unknown, client: MCPClient) => Promise<boolean>;
+}
+
+export function mcpToolRemovedMessage(qualifiedName: string): string {
+  return (
+    `MCP server for tool "${qualifiedName}" has been removed ` +
+    '(plugin uninstalled or config deleted). Do not call this tool again.'
+  );
 }
 
 export function createMcpTool(
@@ -42,9 +50,7 @@ export function createMcpTool(
       execute: async (context) => {
         if (options.isRemoved?.() === true) {
           return {
-            output:
-              `MCP server for tool "${qualifiedName}" has been removed ` +
-              `(plugin uninstalled or config deleted). Do not call this tool again.`,
+            output: mcpToolRemovedMessage(qualifiedName),
             isError: true,
           };
         }
@@ -69,6 +75,7 @@ export function createMcpTool(
           originals: options.originals?.(),
           telemetry: options.telemetry,
           providerType: options.providerType?.(),
+          maxImageEdgePx: options.maxImageEdgePx?.(),
         });
       },
     }),

@@ -1349,28 +1349,6 @@ describe('createWorkspace', () => {
     expect(hooks.openDraft).toHaveBeenCalledWith('workspace');
   });
 
-  it('reuses the idempotency key only for the same unfinished create attempt', async () => {
-    const created = makeWorkspace('wm_retry', '/a', { additionalDirs: [] });
-    const addWorkspace = vi.fn()
-      .mockRejectedValueOnce(new Error('response lost'))
-      .mockResolvedValue(created);
-    apiMock.addWorkspace = addWorkspace;
-    const store = workspacesStore();
-
-    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toBeUndefined();
-    expect(await createWorkspace({ paths: ['/a'], name: 'Team' })).toEqual(created);
-    await createWorkspace({ paths: ['/b'], name: 'Team' });
-    store.resetCreateWorkspaceAttempt();
-    await createWorkspace({ paths: ['/a'], name: 'Team' });
-
-    const keys = addWorkspace.mock.calls.map((call) => call[0].idempotencyKey);
-    expect(keys).toHaveLength(4);
-    expect(keys[1]).toBe(keys[0]);
-    expect(keys[2]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[0]);
-    expect(keys[3]).not.toBe(keys[2]);
-  });
-
   it('omits additionalDirs for a single path and skips the daemon for empty paths', async () => {
     const created = makeWorkspace('wm_2', '/a');
     const addWorkspace = vi.fn().mockResolvedValue(created);

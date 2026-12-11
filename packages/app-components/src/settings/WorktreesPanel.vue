@@ -169,13 +169,12 @@ onBeforeUnmount(() => {
       <div class="wtp-actions">
         <template v-if="batchMode">
           <span class="wtp-selected">{{ t('worktreeManage.selectedCount', { n: selectedPaths.length }) }}</span>
-          <Button class="wtp-batch-cancel" variant="ghost" size="sm" @click="exitBatch">
+          <Button class="wtp-batch-cancel" variant="secondary" @click="exitBatch">
             {{ t('worktreeManage.cancelBatch') }}
           </Button>
           <Button
             class="wtp-batch-delete"
-            variant="danger"
-            size="sm"
+            variant="primary" danger
             icon="trash"
             :disabled="selectedPaths.length === 0 || deleteRequestPending"
             @click="requestDelete(selectedPaths)"
@@ -187,8 +186,7 @@ onBeforeUnmount(() => {
           <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
             <Button
               class="wtp-batch"
-              variant="danger"
-              size="sm"
+              variant="secondary" danger
               :disabled="deletablePaths.size === 0"
               @click="batchMode = true"
             >
@@ -211,7 +209,7 @@ onBeforeUnmount(() => {
 
     <div v-if="!store.loaded && store.loadError !== null" class="settings-group wtp-state">
       <span>{{ t('worktreeManage.loadFailed') }}</span>
-      <Button variant="secondary" size="sm" @click="store.load()">{{ t('worktreeManage.retryLoad') }}</Button>
+      <Button variant="secondary" @click="store.load()">{{ t('worktreeManage.retryLoad') }}</Button>
     </div>
     <div v-else-if="!store.loaded" class="settings-loading">
       <Spinner size="sm" />

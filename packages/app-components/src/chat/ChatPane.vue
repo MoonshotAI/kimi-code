@@ -7,7 +7,8 @@ import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '@moon
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '@moonshot-ai/app-core/client/types';
-import type { AppSessionRatingResponse, AppSessionWorktree } from '@moonshot-ai/app-core/api';
+import type { ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
+import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '@moonshot-ai/app-core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '@moonshot-ai/app-core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
@@ -21,6 +22,8 @@ import ActivityRun from './ActivityRun.vue';
 import CreateProgressBlock from '../worktree/CreateProgressBlock.vue';
 import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
+import ContextCueRow from './ContextCueRow.vue';
+import SessionContextPrelude from './SessionContextPrelude.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
@@ -45,7 +48,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import { useActivityRunFolding, useConfirmDialog, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
@@ -66,6 +69,7 @@ import {
   mergeChainFileChanges,
   renderBlockKey,
   splitAssistantFold,
+  toolNoteCue,
   streamingTailIndex as getStreamingTailIndex,
   turnInteractionParked,
   turnActivitySeedMs,
@@ -125,7 +129,7 @@ const props = withDefaults(
     turnActive?: boolean;
     working?: boolean;
     sessionLoading?: boolean;
-    compaction?: { status: 'running' } | null;
+    compaction?: CompactionStatus | null;
     hasMoreMessages?: boolean;
     loadingMore?: boolean;
     loadingMoreError?: boolean;
@@ -142,6 +146,7 @@ const props = withDefaults(
     turnFailed?: boolean;
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
     turnRetry?: ChatTurnRetry | null;
+    modelContext?: ModelContextSnapshot | null;
   }>(),
   {
     approvals: () => [],
@@ -168,8 +173,15 @@ const props = withDefaults(
     turnFailed: false,
     turnError: null,
     turnRetry: null,
+    modelContext: null,
   },
 );
+
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
+const contextPrelude = computed(() => {
+  const snapshot = showDebugContext.value ? props.modelContext : null;
+  return snapshot?.system_prompt !== undefined || (snapshot?.tools?.length ?? 0) > 0 ? snapshot : null;
+});
 
 const worktreeAnchorTurnId = computed<string | null>(() => {
   if (props.worktree === null || props.hasMoreMessages) return null;
@@ -1442,7 +1454,7 @@ function estimateTurnHeight(turn: ChatTurn): number {
   for (const block of visible) {
     if (block.kind === 'text' && block.text) height += Math.max(24, Math.ceil(block.text.length / 50) * 24);
     else if (block.kind === 'activity-run') height += (props.inspector || !activityRunFolding.value ? block.items.length : 1) * 28;
-    else if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification') height += 28;
+    else if (block.kind === 'thinking' || block.kind === 'tool' || block.kind === 'notification' || block.kind === 'context') height += 28;
   }
   return height;
 }
@@ -1460,6 +1472,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Spinner size="sm" />
       <span class="chat-loading-text">{{ t('conversation.loading') }}</span>
     </div>
+    <SessionContextPrelude v-if="!sessionLoading && turns.length === 0 && contextPrelude" :snapshot="contextPrelude" />
     <div v-if="!sessionLoading && turns.length === 0 && (!approvals || approvals.length === 0)" class="chat-empty" />
 
     <div
@@ -1486,6 +1499,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <component :is="historyList.is" ref="historyRef" :key="historyList.key" v-bind="historyList.props">
       <template #default="{ item: turn, index: ti }: { item: ChatTurn; index: number }">
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
+      <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
+      <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
+        <ContextCueRow v-for="cue in turn.contextBefore" :key="cue.id" :cue="cue" />
+      </div>
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
           <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id }" :data-turn-id="turn.id">
@@ -1699,9 +1716,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             @open-media="onOpenMedia"
             @detach="onDetach"
           />
-          <ToolCall v-else-if="blk.kind === 'tool'" :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
+          <template v-else-if="blk.kind === 'tool'">
+            <ToolCall :data-block-key="renderBlockKey(blk, bi)" :tool="blk.tool" mobile :resolve-file-path="turnFilePathResolver(turn)" :resolve-image="turnImageResolver(turn)" @open-media="onOpenMedia" @detach="onDetach" />
+            <ContextCueRow v-if="showDebugContext && blk.tool.note" :cue="toolNoteCue(blk.tool)!" />
+          </template>
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
-          <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
+          <ContextCueRow v-else-if="blk.kind === 'context'" :data-block-key="renderBlockKey(blk, bi)" :cue="blk.cue" />
+          <template v-if="debugModeEnabled && (blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool')"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
         <BrowserSources
           v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn'"
@@ -1772,6 +1793,9 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <span class="cd-label" role="status">{{ t('conversation.turnInterrupted') }}</span>
         <span class="cd-line" aria-hidden="true" />
       </div>
+      <div v-if="turn.contextAfter?.length" class="context-cues context-cues--after">
+        <ContextCueRow v-for="cue in turn.contextAfter" :key="cue.id" :cue="cue" />
+      </div>
       </div>
       </template>
     </component>
@@ -1786,7 +1810,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
         <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
       </div>
-      <Button v-if="!readOnly" variant="secondary" size="sm" @click="emit('resumeTurn')">
+      <Button v-if="!readOnly" variant="outline" @click="emit('resumeTurn')">
         {{ t('conversation.turnFailedResume') }}
       </Button>
     </div>
@@ -1820,7 +1844,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :idle="!showWorking && !isCompacting"
           :static-label="isCompacting"
         >
-          <ActivityNotice v-if="isCompacting" />
+          <ActivityNotice v-if="isCompacting" :started-at="compaction?.startedAt" />
           <span v-else-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>
       </Tooltip>
@@ -2005,6 +2029,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .chat {
   text-autospace: normal;
+  --markdown-image-max-height: 22.5rem;
   --chat-turn-gap: 16px;
   --chat-assistant-gap: 10px;
   --chat-block-gap: 10px;
@@ -2025,6 +2050,17 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 
 .chat-row {
   padding-top: var(--chat-turn-gap);
+}
+.context-cues {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.context-cues--before {
+  margin-bottom: var(--space-2);
+}
+.context-cues--after {
+  margin-top: var(--space-2);
 }
 .chat-row[data-row-kind='assistant'] {
   padding-top: var(--chat-assistant-gap);
@@ -2331,6 +2367,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 }
 .turn-failed :deep(.ui-button) {
   user-select: none;
+}
+.turn-failed :deep(.ui-button:not(:disabled)) {
+  background: var(--color-surface-raised);
+}
+.turn-failed :deep(.ui-button:not(:disabled):hover) {
+  background: var(--color-surface-raised);
+  border-color: var(--color-line-strong);
 }
 .tf-chip {
   display: inline-flex;

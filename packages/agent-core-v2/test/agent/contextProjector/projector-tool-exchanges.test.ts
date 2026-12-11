@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { ILogService, type ILogger } from '#/_base/log/log';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { AgentLoopProjector } from '#/agent/loop/projector';
 import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
@@ -12,6 +12,8 @@ import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import type { ContentPart, MediaPart, Message } from '@moonshot-ai/core/llm/message';
+import { projectMessages, projectMessagesStrict } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
 import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import {
   MEDIA_DEGRADE_KEEP_RECENT,
@@ -103,7 +105,7 @@ function schemaMessage(name: string): ContextMessage {
 
 describe('projector tool-exchange normalization', () => {
   let disposables: DisposableStore;
-  let projector: AgentLoopProjector;
+  let onRepair: (notices: readonly LlmNoticeInput[]) => void;
   let warnings: WarningCall[];
   let telemetryRecords: TelemetryRecord[];
 
@@ -120,13 +122,26 @@ describe('projector tool-exchange normalization', () => {
       new AgentStateService(),
       new SessionRequestAttributionService(),
     );
-    projector = new AgentLoopProjector((anomalies) => observer.reportProjectionRepairs(anomalies));
+    onRepair = (notices) => observer.reportProjectionRepairs(notices);
   });
 
   afterEach(() => disposables.dispose());
 
+  function runProjection(
+    history: readonly ContextMessage[],
+    fn: typeof projectMessages | typeof projectMessagesStrict,
+  ): readonly Message[] {
+    const notices: LlmNoticeInput[] = [];
+    const projected = fn(history, {
+      renderWallTime: shouldRenderWallTime,
+      report: (notice) => notices.push(notice),
+    });
+    onRepair(notices);
+    return projected;
+  }
+
   function project(history: readonly ContextMessage[]): readonly Message[] {
-    return projector.project(history);
+    return runProjection(history, projectMessages);
   }
 
   function shape(history: readonly ContextMessage[]): string[] {
@@ -140,7 +155,7 @@ describe('projector tool-exchange normalization', () => {
   }
 
   function projectStrict(history: readonly ContextMessage[]): readonly Message[] {
-    return projector.project(history, true);
+    return runProjection(history, projectMessagesStrict);
   }
 
   it('leaves a fully resolved exchange untouched', () => {

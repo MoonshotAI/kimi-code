@@ -6,6 +6,7 @@ export * from '#/_base/di/instantiationService';
 export * from '#/_base/di/lifecycle';
 export * from '#/_base/di/scope';
 export * from './app/scopes';
+export * from './app/serviceRouter';
 export * from '#/app/hostsConfig/configSection';
 export * from '#/_base/di/serviceCollection';
 export * from '#/_base/di/cascadeEngine';
@@ -295,6 +296,8 @@ export * from '#/features/skill/catalog/skillDiscovery';
 export * from '#/features/skill/catalog/inMemorySkillDiscovery';
 export * from '#/features/skill/catalog/skillSource';
 export * from '#/features/skill/catalog/skillRoots';
+export * from '#/features/skill/catalog/projectSkills';
+export * from '#/features/skill/manager/skillManager';
 export * from '#/features/skill/catalog/builtin/builtin';
 export * from '#/features/skill/catalog/builtinSkillSource';
 export * from '#/features/skill/catalog/userFileSkillSource';
@@ -480,6 +483,7 @@ export {
 export * from '#/app/mcpConfig/oauthStore';
 export { IMcpConfigStore } from '#/app/mcpConfig/configStore';
 import '#/app/mcpConfig/configStore';
+export * from '#/app/mcpConfig/configEditor';
 export { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
 import '#/app/mcpConfig/oauthService';
 export * from '#/app/managedPolicy/managedPolicy';
@@ -628,18 +632,18 @@ export * from '#/features/auth/authLegacyService';
 export * from '#/app/file/fileService';
 export * from '#/app/file/fileServiceImpl';
 export {
+  buildCompressedImageCaption,
   buildImageCompressionCaption,
   compressBase64ForModel,
   compressImageForModel,
   gateImageFormatParts,
   IMAGE_BYTE_BUDGET,
+  IMAGE_COMPRESSION_CAPTION_OPENING,
   MAX_IMAGE_DECODE_BYTES,
   MAX_IMAGE_EDGE_PX,
   READ_IMAGE_BYTE_BUDGET,
-  resolveMaxImageEdgePx,
-  resolveReadImageByteBudget,
 } from '#/agent/media/image-compress';
-export { providerImagePolicy, type ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
+export type { ProviderImagePolicy } from '@moonshot-ai/core/llm/protocol/kit/media';
 export {
   buildImageConversionGuidance,
   buildUnsupportedImageNotice,
@@ -742,7 +746,8 @@ export * from '#/agent/media/videoUpload';
 export * from '#/agent/media/mediaResolver';
 export * from '#/agent/media/mediaResolverService';
 import '#/agent/media/configSection';
-export * from '#/agent/media/imageConfigBridge';
+export * from '#/agent/media/imageLimits';
+import '#/agent/media/imageLimitsService';
 import '#/agent/permissionMode/configSection';
 export * from '#/agent/permissionMode/permissionMode';
 export * from '#/agent/permissionMode/permissionModeService';

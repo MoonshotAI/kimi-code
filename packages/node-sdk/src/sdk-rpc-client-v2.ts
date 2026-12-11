@@ -147,7 +147,7 @@ import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/towe
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
-import { fsSuggestRequestSchema } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import type { FsSuggestRequest } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
@@ -258,6 +258,7 @@ import {
   type ProjectInstance,
   type ProjectInstanceLease,
   type ClientKind,
+  IImageLimitsService,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -406,6 +407,13 @@ import type {
   WorktreeRemovalCheck,
 } from '#/worktree';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
+import { z } from 'zod';
+
+const suggestFilesInputSchema = z.object({
+  query: z.string(),
+  limit: z.number().int().min(1).max(200).optional(),
+  followGitignore: z.boolean().optional(),
+});
 
 export interface SDKRpcClientV2Options {
   readonly homeDir?: string;
@@ -824,12 +832,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * workspace instance's local fs or a live session's own working directory.
    */
   override async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
-    const parsed = fsSuggestRequestSchema.safeParse({
-      query: input.query,
-      limit: input.limit ?? 50,
-      follow_gitignore: input.followGitignore ?? true,
-      show_hidden: false,
-    });
+    const parsed = suggestFilesInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const where = issue !== undefined && issue.path.length > 0 ? `${String(issue.path[0])}: ` : '';
@@ -838,8 +841,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         `suggestFiles ${where}${issue?.message ?? 'invalid input'}`,
       );
     }
-    const suggest = async (fs: { suggest(input: typeof parsed.data): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(parsed.data);
+    const request: FsSuggestRequest = {
+      query: parsed.data.query,
+      limit: parsed.data.limit ?? 50,
+      follow_gitignore: parsed.data.followGitignore ?? true,
+      show_hidden: false,
+    };
+    const suggest = async (fs: { suggest(input: FsSuggestRequest): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
+      const result = await fs.suggest(request);
       return {
         items: result.items.map((item) => ({
           path: item.path,
@@ -1678,7 +1687,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     item: V2SessionSummary,
     workspacesById: ReadonlyMap<string, { readonly root: string }>,
   ): SessionSummary | undefined {
-    const projectRoot = workspacesById.get(item.workspaceId)?.root;
+    const projectRoot = workspacesById.get(item.projectId)?.root;
     const workDir = item.cwd ?? projectRoot;
     if (workDir === undefined) return undefined;
     const liveHandle = getLiveSessionById(this.engineAccessor, item.id);
@@ -1695,7 +1704,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       projectWorkDir: projectRoot === undefined ? undefined : normalizeWorkDir(projectRoot),
       sessionDir: sessionDirOf(
         bootstrapService.homeDir,
-        projectPersistenceScope(bootstrapService.scope('sessions'), item.workspaceId),
+        projectPersistenceScope(bootstrapService.scope('sessions'), item.projectId),
         item.id,
       ),
     });
@@ -1943,7 +1952,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         if (summary === undefined) return undefined;
         const sessionDir = sessionDirOf(
           bootstrap.homeDir,
-          projectPersistenceScope(bootstrap.scope('sessions'), summary.workspaceId),
+          projectPersistenceScope(bootstrap.scope('sessions'), summary.projectId),
           sessionId,
         );
         return foldAgentWireReplay(
@@ -3347,7 +3356,7 @@ export function createKimiHarness(options: KimiHarnessOptions): KimiHarness {
     telemetry: rpc.telemetry,
     ensureConfigFile: () => rpc.ensureConfigFile(),
     onClose: () => rpc.close(),
-    imageLimits: undefined,
+    imageLimits: rpc.engineAccessor.get(IImageLimitsService),
     sessionStartedProperties: options.sessionStartedProperties,
     sessionStartedDynamicProperties: async ({ sessionId }) => {
       const session = getLiveSessionById(rpc.engineAccessor, sessionId);

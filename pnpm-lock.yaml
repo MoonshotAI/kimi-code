@@ -759,6 +759,9 @@ importers:
       js-yaml:
         specifier: ^4.1.1
         version: 4.1.1
+      jsonc-parser:
+        specifier: ^3.3.1
+        version: 3.3.1
       linkedom:
         specifier: 0.18.12
         version: 0.18.12
@@ -1064,6 +1067,9 @@ importers:
       '@moonshot-ai/app-i18n':
         specifier: workspace:^
         version: link:../app-i18n
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/testkit':
         specifier: workspace:^
         version: link:../testkit
@@ -1082,6 +1088,9 @@ importers:
       vue-tsc:
         specifier: ~3.2.0
         version: 3.2.9(typescript@6.0.2)
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
 
   packages/app-i18n:
     dependencies:
@@ -1378,6 +1387,9 @@ importers:
       '@moonshot-ai/core':
         specifier: workspace:^
         version: link:../core
+      '@moonshot-ai/kap-server':
+        specifier: workspace:^
+        version: link:../kap-server
       '@moonshot-ai/kimi-code-oauth':
         specifier: workspace:^
         version: link:../oauth
@@ -16396,7 +16408,7 @@ snapshots:
       obug: 2.1.1
       std-env: 4.0.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.4(@types/node@24.19.2)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@24.19.2)(typescript@6.0.2))(vite@6.4.6(@types/node@24.19.2)(jiti@2.6.1)(lightningcss@1.32.0)(tsx@4.21.0)(yaml@2.9.1))
+      vitest: 4.1.4(@types/node@22.19.17)(@vitest/coverage-v8@4.1.4)(jsdom@26.1.0)(msw@2.15.0(@types/node@22.19.17)(typescript@7.0.2))(vite@8.1.7(@types/node@22.19.17)(esbuild@0.27.7)(jiti@2.6.1)(tsx@4.21.0)(yaml@2.9.1))
 
   '@vitest/expect@4.1.4':
     dependencies:

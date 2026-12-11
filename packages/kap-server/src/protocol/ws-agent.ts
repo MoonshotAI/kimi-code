@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 
 const agentFrameFields = {
   session_id: z.string().min(1),
@@ -11,6 +11,7 @@ const agentFrameFields = {
 export const agentStateSchema = z.object({
   status: z.enum(['idle', 'running', 'ended']),
   compacting: z.boolean(),
+  compacting_started_at: isoDateTimeSchema.optional(),
   model: z.string().optional(),
   missing_model: z.string().optional(),
   thinking: z.string().optional(),

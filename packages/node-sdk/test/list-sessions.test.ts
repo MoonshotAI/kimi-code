@@ -478,7 +478,7 @@ describe('SDKRpcClientV2.listSessionsPage', () => {
       await index.prepare();
       client.engineAccessor.get(ISessionIndexMirror).record({
         id: 'ses_ghost',
-        workspaceId: 'ws_missing',
+        projectId: 'ws_missing',
         createdAt: 1,
         updatedAt: Date.now() + 60_000,
         archived: false,

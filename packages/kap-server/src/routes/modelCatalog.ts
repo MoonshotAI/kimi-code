@@ -12,9 +12,13 @@ import {
   type ProvidersSection,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { reconcileProviderCredentialUpdate } from '@moonshot-ai/kimi-code-oauth/provider-credential';
-import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
-import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/discovery';
+import {
+  apiKeyEnvMissingMessage,
+  declaredProviderCredential,
+  nonEmptyString,
+  reconcileProviderCredentialUpdate,
+} from '@moonshot-ai/kimi-code-oauth/provider-credential';
+import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
@@ -29,6 +33,9 @@ import { ErrorCode } from '../protocol/error-codes';
 import {
   createProviderRequestSchema,
   createProviderResponseSchema,
+  fetchProviderModelsRequestSchema,
+  fetchProviderModelsResponseSchema,
+  type FetchProviderModelsResponse,
   getCatalogProviderResponseSchema,
   getProviderResponseSchema,
   importCatalogProviderResponseSchema,
@@ -37,10 +44,16 @@ import {
   listModelsResponseSchema,
   listProvidersResponseSchema,
   providerCollectionActionBodySchema,
+  refreshProviderModelsResponseSchema,
   replaceProviderRequestSchema,
   replaceProviderResponseSchema,
+  setDefaultModelResponseSchema,
   type ProviderCollectionActionBody,
 } from '../protocol/rest-modelCatalog';
+import {
+  fetchCustomProviderModels,
+  InvalidModelsBaseUrlError,
+} from '../services/providerModelsFetch';
 import { enqueueProviderWrite } from '../services/providerWrites';
 import { type ActionTable, runAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
@@ -550,6 +563,103 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
     refreshProvidersRoute.handler as Parameters<ModelCatalogRouteHost['post']>[2],
   );
 
+  const fetchProviderModelsRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/providers::fetch_models',
+      body: fetchProviderModelsRequestSchema,
+      success: { data: fetchProviderModelsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROVIDER_OAUTH_MANAGED]: {},
+        [ErrorCode.PROVIDER_NOT_FOUND]: {},
+      },
+      description:
+        'Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` and `custom_headers`) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.',
+      tags: ['providers'],
+      operationId: 'fetchProviderModels',
+    },
+    async (req, reply) => {
+      const {
+        type,
+        base_url: baseUrl,
+        provider_id: providerId,
+        headers,
+        timeout_ms: timeoutMs,
+      } = req.body;
+      let apiKey = req.body.api_key;
+      let storedHeaders: Record<string, string> | undefined;
+      if (providerId !== undefined) {
+        const config = await loadConfig(core);
+        const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[providerId];
+        if (stored === undefined) {
+          reply.send(
+            errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, req.id),
+          );
+          return;
+        }
+        if (stored.oauth !== undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROVIDER_OAUTH_MANAGED,
+              `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        storedHeaders = stored.customHeaders;
+        if (nonEmptyString(apiKey) === undefined) {
+          const declared = declaredProviderCredential(stored, providerId);
+          if (declared.kind === 'conflict') {
+            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, declared.message, req.id));
+            return;
+          }
+          if (declared.kind === 'inline') {
+            apiKey = declared.apiKey;
+          } else if (declared.kind === 'env') {
+            const fromEnv = nonEmptyString(process.env[declared.apiKeyEnv]);
+            if (fromEnv === undefined) {
+              reply.send(
+                okEnvelope(
+                  {
+                    ok: false,
+                    kind: 'auth',
+                    detail: apiKeyEnvMissingMessage(providerId, declared.apiKeyEnv),
+                  },
+                  req.id,
+                ),
+              );
+              return;
+            }
+            apiKey = fromEnv;
+          }
+        }
+      }
+      try {
+        const result = await fetchCustomProviderModels({
+          type,
+          baseUrl,
+          ...(apiKey !== undefined ? { apiKey } : {}),
+          headers: { ...storedHeaders, ...headers },
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        reply.send(okEnvelope(toFetchModelsWire(result), req.id));
+      } catch (error) {
+        if (error instanceof InvalidModelsBaseUrlError) {
+          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+  app.post(
+    fetchProviderModelsRoute.path,
+    fetchProviderModelsRoute.options,
+    fetchProviderModelsRoute.handler as Parameters<ModelCatalogRouteHost['post']>[2],
+  );
+
   const refreshProviderRoute = defineRoute(
     {
       method: 'POST',
@@ -908,6 +1018,30 @@ async function importCatalogProviderAction(ctx: ProviderCollectionActionCtx): Pr
 
 async function importRegistryProviderAction(ctx: ProviderCollectionActionCtx): Promise<void> {
   await enqueueProviderWrite(() => handleImportRegistry(ctx.req, ctx.reply, ctx.core));
+}
+
+function toFetchModelsWire(result: FetchProviderModelsResult): FetchProviderModelsResponse {
+  if (result.ok) {
+    return {
+      ok: true,
+      models: result.models.map((model) => ({
+        id: model.id,
+        ...(model.ownedBy !== undefined ? { owned_by: model.ownedBy } : {}),
+      })),
+    };
+  }
+  const kind =
+    result.kind === 'notFound'
+      ? 'not_found'
+      : result.kind === 'tooLarge'
+        ? 'too_large'
+        : result.kind;
+  return {
+    ok: false,
+    kind,
+    ...(result.status !== undefined ? { status: result.status } : {}),
+    ...(result.detail !== undefined ? { detail: result.detail } : {}),
+  };
 }
 
 function modelDisplayNameFields(

@@ -21,6 +21,7 @@ const {
   registrationDisposeMock,
   startBrowserTestEndpointMock,
   testEndpointCloseMock,
+  isPackagedMock,
   browserHost,
   forgetSessionBrowserDialogsMock,
   collectBrowserDialogReminderMock,
@@ -37,13 +38,14 @@ const {
   registrationDisposeMock: vi.fn(),
   startBrowserTestEndpointMock: vi.fn(),
   testEndpointCloseMock: vi.fn().mockResolvedValue(undefined),
+  isPackagedMock: vi.fn(() => true),
   browserHost: { dispose: vi.fn() },
   forgetSessionBrowserDialogsMock: vi.fn(),
   collectBrowserDialogReminderMock: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
-  app: { getVersion: vi.fn(() => '1.2.3') },
+  app: { getVersion: vi.fn(() => '1.2.3'), get isPackaged() { return isPackagedMock(); } },
   session: { defaultSession: { resolveProxy: resolveProxyMock } },
 }));
 vi.mock('@moonshot-ai/kap-server', () => ({
@@ -123,6 +125,7 @@ describe('startDesktopServer', () => {
     resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
+    isPackagedMock.mockReset().mockReturnValue(true);
   });
 
   it.each(['registration', 'telemetry'])('closes the server and the browser host when %s initialization fails', async (step) => {
@@ -162,7 +165,7 @@ describe('startDesktopServer', () => {
     expect(args.webAssetsDir).toBe('/app/web-dist');
     expect(args.corsOrigins).toEqual(['app://renderer']);
     expect(args.disableAuth).toBeUndefined();
-    expect(args.debugEndpoints).toBe(false);
+    expect(args).not.toHaveProperty('debugEndpoints');
     expect(typeof args.serverVersion).toBe('string');
     expect(args.serverVersion.length).toBeGreaterThan(0);
 
@@ -329,21 +332,7 @@ describe('startDesktopServer', () => {
     expect(Object.values(env)).not.toContain(secret);
   });
 
-  it('passes debugEndpoints through when requested', async () => {
-    startServerMock.mockResolvedValue({
-      host: '127.0.0.1',
-      port: 54321,
-      core: core(),
-      close: vi.fn().mockResolvedValue(undefined),
-    });
-
-    await startDesktopServer({ debugEndpoints: true });
-
-    expect(startServerMock.mock.calls[0]![0].debugEndpoints).toBe(true);
-    expect(startBrowserTestEndpointMock).not.toHaveBeenCalled();
-  });
-
-  it('opens the browser test endpoint only with debug endpoints and a test token', async () => {
+  it('opens the browser test endpoint only in unpackaged builds with a test token', async () => {
     startServerMock.mockResolvedValue({
       host: '127.0.0.1',
       port: 54321,
@@ -352,12 +341,14 @@ describe('startDesktopServer', () => {
     });
     vi.stubEnv('KIMI_BROWSER_TEST_TOKEN', 'browser-test-token');
 
-    await startDesktopServer({});
+    const packaged = await startDesktopServer({});
     expect(startBrowserTestEndpointMock).not.toHaveBeenCalled();
+    await packaged.close();
 
-    const handle = await startDesktopServer({ debugEndpoints: true });
-    expect(startBrowserTestEndpointMock).toHaveBeenCalledExactlyOnceWith(browserHost, 'browser-test-token');
-    await handle.close();
+    isPackagedMock.mockReturnValue(false);
+    const unpackaged = await startDesktopServer({});
+    expect(startBrowserTestEndpointMock).toHaveBeenCalledExactlyOnceWith(browserHost, 'browser-test-token', expect.anything());
+    await unpackaged.close();
     expect(testEndpointCloseMock).toHaveBeenCalledOnce();
   });
 

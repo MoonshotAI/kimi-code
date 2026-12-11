@@ -2,13 +2,6 @@ import { IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
 import {
   managedUsageResultSchema,
   managedUserInfoResultSchema,
-  oauthFlowSnapshotSchema,
-  oauthFlowStartSchema,
-  oauthLoginCancelResponseSchema,
-  oauthLogoutResponseSchema,
-  oauthManagedWorkspacesResultSchema,
-  oauthRegionResultSchema,
-  oauthWorkspaceSwitchResponseSchema,
 } from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import {
   isBusinessMembershipRevokedCode,
@@ -26,10 +19,17 @@ import { requestLog } from '../lib/requestLog';
 import { defineRoute } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
+  oauthFlowSnapshotSchema,
+  oauthFlowStartSchema,
+  oauthLoginCancelResponseSchema,
   oauthLoginQuerySchema,
   oauthLoginStartRequestSchema,
   oauthLogoutRequestSchema,
+  oauthLogoutResponseSchema,
+  oauthManagedWorkspacesResultSchema,
+  oauthRegionResultSchema,
   oauthWorkspaceSwitchRequestSchema,
+  oauthWorkspaceSwitchResponseSchema,
 } from '../protocol/rest-oauth';
 import {
   acquireRemoteControlStartGate,

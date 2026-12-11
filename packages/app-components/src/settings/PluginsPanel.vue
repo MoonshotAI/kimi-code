@@ -1,41 +1,30 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
-  Dialog,
-  EmptyState,
   Icon,
   Input,
   SegmentedControl,
   Spinner,
 } from '@moonshot-ai/app-ui';
-import {
-  CUSTOM_INSTALL_ROW_ID,
-  usePlugins,
-  type PluginViewModel,
-} from '@moonshot-ai/app-client/composables';
+import { usePlugins } from '@moonshot-ai/app-client/composables';
 import { connectEventsIfNeeded } from '@moonshot-ai/app-client/client';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
-import PluginDetails from './PluginDetails.vue';
-import PluginRow from './PluginRow.vue';
-import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
-import { pluginErrorMessage } from './pluginErrorMessage';
-import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
+import AddPluginDialog from '../extensions/plugins/AddPluginDialog.vue';
+import InstalledPlugins from '../extensions/plugins/InstalledPlugins.vue';
+import PluginDetails from '../extensions/plugins/PluginDetails.vue';
+import PluginMarketplace from '../extensions/plugins/PluginMarketplace.vue';
+import WebBridgeGuideDialog from '../extensions/plugins/WebBridgeGuideDialog.vue';
+import { usePluginCapabilityGuides } from '../extensions/plugins/usePluginCapabilityGuides';
+import { usePluginDetails, type PluginSourceView } from '../extensions/plugins/usePluginDetails';
 
 const { t, locale } = useI18n();
 const {
   state,
   rows,
-  marketplaceRows,
-  officialRows,
-  curatedRows,
-  installedRows,
-  installedGroups,
   refresh,
-  installSource,
   clearRowErrors,
-  busyKey,
 } = usePlugins({ locale });
 
 const {
@@ -56,31 +45,18 @@ onMounted(() => {
   void refresh(true);
 });
 
-type PluginView = 'marketplace' | 'installed';
-
-const activeView = ref<PluginView>('marketplace');
-const selectedRowId = ref<string | null>(null);
+const activeView = ref<PluginSourceView>('marketplace');
 const search = ref('');
 const customOpen = ref(false);
-const customSource = ref('');
 const panelRef = ref<HTMLElement | null>(null);
-let detailsReturnRowId: string | null = null;
 
-function selectionId(row: PluginViewModel, view: PluginView): string {
-  return view === 'installed' ? (row.installedPlugin?.id ?? row.id) : row.id;
-}
-
-const selectedRow = computed(() =>
-  selectedRowId.value === null
-    ? undefined
-    : (activeView.value === 'installed' ? installedRows.value : marketplaceRows.value)
-      .find((row) => selectionId(row, activeView.value) === selectedRowId.value),
-);
-
-watch(selectedRow, () => {
-  if (selectedRowId.value !== null && selectedRow.value === undefined) {
-    void closeDetails();
-  }
+const { selectedRow, openDetails, closeDetails, clearDetails } = usePluginDetails({
+  activeView,
+  containerRef: panelRef,
+  locale,
+  onBeforeOpen: () => {
+    customOpen.value = false;
+  },
 });
 
 const viewOptions = computed(() => [
@@ -92,62 +68,11 @@ function selectView(value: string): void {
   activeView.value = value === 'installed' ? 'installed' : 'marketplace';
 }
 
-function matchesSearch(row: PluginViewModel): boolean {
-  const query = search.value.trim().toLocaleLowerCase();
-  if (query === '') return true;
-  return [row.displayName, row.shortDescription ?? '']
-    .some((value) => value.toLocaleLowerCase().includes(query));
-}
-
-const visibleOfficialRows = computed(() => officialRows.value.filter(matchesSearch));
-const visibleCuratedRows = computed(() => curatedRows.value.filter(matchesSearch));
-const marketplaceSections = computed(() => [
-  { key: 'official', title: t('settings.plugins.official'), rows: visibleOfficialRows.value },
-  { key: 'curated', title: t('settings.plugins.curated'), rows: visibleCuratedRows.value },
-]);
-const installedSections = computed(() => [
-  { key: 'custom', title: t('settings.plugins.custom'), rows: installedGroups.value.custom },
-  { key: 'marketplace', title: t('settings.plugins.marketplaceGroup'), rows: installedGroups.value.marketplace },
-]);
-
-const customBusy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
-const customError = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
-
-async function submitCustom(): Promise<void> {
-  const source = customSource.value.trim();
-  if (source === '' || customBusy.value) return;
-  await installSource(source);
-  if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
-    customSource.value = '';
-    customOpen.value = false;
-    activeView.value = 'installed';
-    selectedRowId.value = null;
-  }
-}
-
-async function openDetails(row: PluginViewModel): Promise<void> {
-  detailsReturnRowId = row.id;
+function onCustomInstalled(): void {
   customOpen.value = false;
-  selectedRowId.value = selectionId(row, activeView.value);
-  await nextTick();
-  panelRef.value
-    ?.querySelector<HTMLButtonElement>('.plugin-details__header .ui-icon-button')
-    ?.focus();
+  activeView.value = 'installed';
+  clearDetails();
 }
-
-async function closeDetails(): Promise<void> {
-  selectedRowId.value = null;
-  await nextTick();
-  const rowButton = [
-    ...(panelRef.value?.querySelectorAll<HTMLButtonElement>('[data-plugin-row]') ?? []),
-  ].find((button) => button.dataset.pluginRow === detailsReturnRowId);
-  const selectedTab = panelRef.value?.querySelector<HTMLButtonElement>(
-    '[role="tab"][aria-selected="true"]',
-  );
-  (rowButton ?? selectedTab)?.focus();
-  detailsReturnRowId = null;
-}
-
 </script>
 
 <template>
@@ -179,51 +104,20 @@ async function closeDetails(): Promise<void> {
               :aria-label="t('settings.plugins.searchPlaceholder')"
             />
           </div>
-          <Button size="sm" variant="ghost" @click="customOpen = true">
+          <Button variant="outline" @click="customOpen = true">
             <Icon name="plus" size="md" />
             {{ t('settings.plugins.customInstall') }}
           </Button>
         </div>
       </div>
-      <Dialog
-        v-if="customOpen"
-        :open="true"
-        :title="t('settings.plugins.customInstall')"
-        size="md"
-        initial-focus="input"
-        :close-on-overlay="!customBusy"
-        :close-on-esc="!customBusy"
-        :hide-close="customBusy"
+      <AddPluginDialog
+        :open="customOpen"
         @close="customOpen = false"
-      >
-        <form id="plugin-custom-install-form" class="pp-custom-form" @submit.prevent="submitCustom">
-          <Input
-            v-model="customSource"
-            :disabled="customBusy"
-            :placeholder="t('settings.plugins.customInstallPlaceholder')"
-            :aria-label="t('settings.plugins.customInstall')"
-          />
-          <p class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
-          <p v-if="customError" class="pp-error" role="alert">{{ customError }}</p>
-        </form>
-        <template #foot>
-          <Button variant="secondary" :disabled="customBusy" @click="customOpen = false">
-            {{ t('common.cancel') }}
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            form="plugin-custom-install-form"
-            :loading="customBusy"
-            :disabled="customSource.trim() === ''"
-          >
-            {{ t('settings.plugins.install') }}
-          </Button>
-        </template>
-      </Dialog>
+        @installed="onCustomInstalled"
+      />
       <div v-if="state.catalogError || state.capabilitiesLoadFailed" class="pp-notice" role="status">
         <span>{{ t('settings.plugins.catalogUnavailable') }}</span>
-        <Button size="sm" variant="ghost" @click="refresh(true)">
+        <Button variant="secondary" @click="refresh(true)">
           {{ t('settings.plugins.retry') }}
         </Button>
       </div>
@@ -236,7 +130,7 @@ async function closeDetails(): Promise<void> {
 
     <div v-else-if="state.error" class="pp-load-error" role="alert">
       <span class="pp-load-error-text">{{ state.error }}</span>
-      <Button size="sm" variant="secondary" @click="refresh(true)">
+      <Button variant="secondary" @click="refresh(true)">
         {{ t('settings.plugins.retry') }}
       </Button>
     </div>
@@ -252,56 +146,17 @@ async function closeDetails(): Promise<void> {
       @request-cu-permissions="requestCuPermissionsFromDetail"
     />
 
-    <template v-else>
-      <div v-if="activeView === 'marketplace'" class="pp-view">
-        <section
-          v-for="section in marketplaceSections"
-          v-show="section.rows.length > 0"
-          :key="section.key"
-          class="pp-section"
-        >
-          <h3 class="sec-title">{{ section.title }}</h3>
-          <div class="settings-group settings-group-divided">
-            <PluginRow
-              v-for="row in section.rows"
-              :key="row.id"
-              :row="row"
-              @details="openDetails(row)"
-              @installed="onPluginInstalled"
-            />
-          </div>
-        </section>
-        <EmptyState
-          v-if="visibleOfficialRows.length === 0 && visibleCuratedRows.length === 0"
-          :title="t(search.trim() ? 'settings.plugins.searchEmpty' : 'settings.plugins.empty')"
-        />
-      </div>
+    <PluginMarketplace
+      v-else-if="activeView === 'marketplace'"
+      :search="search"
+      @details="openDetails"
+      @installed="onPluginInstalled"
+    />
 
-      <div v-else class="pp-view">
-        <section
-          v-for="section in installedSections"
-          v-show="section.rows.length > 0"
-          :key="section.key"
-          class="pp-section pp-installed-section"
-          :data-origin="section.key"
-        >
-          <h3 class="sec-title">{{ section.title }}</h3>
-          <div class="settings-group settings-group-divided">
-            <PluginRow
-              v-for="row in section.rows"
-              :key="row.id"
-              :row="row"
-              @details="openDetails(row)"
-            />
-          </div>
-        </section>
-        <EmptyState
-          v-if="installedRows.length === 0"
-          :title="t('settings.plugins.installedEmpty')"
-        />
-      </div>
-
-    </template>
+    <InstalledPlugins
+      v-else
+      @details="openDetails"
+    />
 
     <WebBridgeGuideDialog
       :open="webBridgeGuideOpen"
@@ -322,8 +177,7 @@ async function closeDetails(): Promise<void> {
   gap: var(--space-4);
 }
 
-.pp-panel-title,
-.sec-title {
+.pp-panel-title {
   margin: 0;
   color: var(--color-text);
   font-family: var(--font-ui);
@@ -376,27 +230,6 @@ async function closeDetails(): Promise<void> {
   padding-left: 30px;
 }
 
-.pp-custom-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.pp-custom-hint,
-.pp-error {
-  margin: 0;
-  font-size: var(--text-xs);
-  line-height: var(--leading-relaxed);
-}
-
-.pp-custom-hint {
-  color: var(--color-text-faint);
-}
-
-.pp-error {
-  color: var(--color-danger);
-}
-
 .pp-notice,
 .pp-load-error {
   display: flex;
@@ -428,17 +261,4 @@ async function closeDetails(): Promise<void> {
   color: var(--color-text-muted);
   font-size: var(--text-base);
 }
-
-.pp-view,
-.pp-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.pp-view {
-  gap: var(--space-4);
-}
-
-
 </style>

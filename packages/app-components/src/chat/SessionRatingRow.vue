@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Tooltip } from '@moonshot-ai/app-ui';
+import { Link, Tooltip } from '@moonshot-ai/app-ui';
 import type { AppSessionRatingResponse, AppSessionRatingView } from '@moonshot-ai/app-core/api';
 
 const ENTRANCE_GUARD_MS = 600;
@@ -360,16 +360,14 @@ function onKeydown(event: KeyboardEvent): void {
       </span>
       <span class="sr-lane" :class="{ intro: laneIntro }">
         <span class="sr-thanks" role="status">{{ t('conversation.sessionRatingThanks') }}</span>
-        <Button
+        <Link
           class="sr-undo"
-          variant="ghost"
-          size="xs"
           :disabled="view.phase === 'thanks'"
           :aria-hidden="view.phase === 'thanks' ? true : undefined"
           @click="undo"
         >
           {{ t('conversation.sessionRatingUndo') }}
-        </Button>
+        </Link>
       </span>
     </template>
     <span v-if="ghost" class="sr-ghost" :style="{ left: `${ghost.left}px`, top: `${ghost.top}px` }">{{ ghost.text }}</span>

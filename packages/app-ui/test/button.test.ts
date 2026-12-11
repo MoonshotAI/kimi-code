@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Button, IconResolverKey, Link } from '@moonshot-ai/app-ui';
+
+let app: App | undefined;
+let host: HTMLDivElement | undefined;
+
+function mount(component: Parameters<typeof createApp>[0]): HTMLDivElement {
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  app = createApp(component);
+  app.provide(IconResolverKey, (name) => defineComponent({ setup: () => () => h('svg', { 'data-icon': name }) }));
+  app.mount(host);
+  return host;
+}
+
+afterEach(() => {
+  app?.unmount();
+  app = undefined;
+  host?.remove();
+  host = undefined;
+});
+
+describe('Link', () => {
+  it('renders a real button when href is omitted and emits clicks', async () => {
+    const onClick = vi.fn();
+    const el = mount({ setup: () => () => h(Link, { onClick }, () => '复制链接') });
+    await nextTick();
+    const button = el.querySelector('button.ui-link') as HTMLButtonElement | null;
+    expect(button).not.toBeNull();
+    expect(button?.type).toBe('button');
+    button?.click();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it('disables the button mode when disabled', async () => {
+    const onClick = vi.fn();
+    const el = mount({ setup: () => () => h(Link, { disabled: true, onClick }, () => '复制链接') });
+    await nextTick();
+    const button = el.querySelector('button.ui-link') as HTMLButtonElement | null;
+    expect(button?.disabled).toBe(true);
+    button?.click();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('keeps anchor semantics and external rel when href is provided', async () => {
+    const el = mount({ setup: () => () => h(Link, { href: 'https://example.com', external: true }, () => '打开链接') });
+    await nextTick();
+    const anchor = el.querySelector('a.ui-link');
+    expect(anchor?.getAttribute('href')).toBe('https://example.com');
+    expect(anchor?.getAttribute('target')).toBe('_blank');
+    expect(anchor?.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(el.querySelector('button')).toBeNull();
+  });
+
+  it('supports muted color and opt-in underline without default underline', async () => {
+    const el = mount({
+      setup: () => () => [
+        h(Link, { variant: 'muted', underline: true }, () => '复制链接'),
+        h(Link, null, () => '操作参数'),
+      ],
+    });
+    await nextTick();
+    const [muted, plain] = [...el.querySelectorAll('button.ui-link')];
+    expect(muted?.classList.contains('ui-link--muted')).toBe(true);
+    expect(muted?.classList.contains('ui-link--underline')).toBe(true);
+    expect(plain?.classList.contains('ui-link--underline')).toBe(false);
+  });
+});
+
+describe('Button', () => {
+  it('exposes outline variant and danger modifier', async () => {
+    const el = mount({
+      setup: () => () => [
+        h(Button, { variant: 'outline' }, () => '获取模型列表'),
+        h(Button, { variant: 'primary', danger: true }, () => '永久删除'),
+        h(Button, { variant: 'secondary', danger: true }, () => '删除供应商'),
+      ],
+    });
+    await nextTick();
+    const [outline, primaryDanger, secondaryDanger] = [...el.querySelectorAll('button.ui-button')];
+    expect(outline?.classList.contains('ui-button--outline')).toBe(true);
+    expect(primaryDanger?.classList.contains('ui-button--primary')).toBe(true);
+    expect(primaryDanger?.classList.contains('ui-button--danger')).toBe(true);
+    expect(secondaryDanger?.classList.contains('ui-button--secondary')).toBe(true);
+    expect(secondaryDanger?.classList.contains('ui-button--danger')).toBe(true);
+  });
+
+  it('hides content visually during loading while keeping its accessible name and width', async () => {
+    const onClick = vi.fn();
+    const el = mount({
+      setup: () => () => h(Button, { loading: true, onClick }, () => '保存'),
+    });
+    await nextTick();
+    const button = el.querySelector('button.ui-button') as HTMLButtonElement;
+    const content = button.querySelector('.ui-button__content') as HTMLElement;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.classList.contains('is-loading')).toBe(true);
+    expect(content.textContent).toContain('保存');
+    expect(content.getAttribute('aria-hidden')).toBeNull();
+    expect(button.querySelector('.ui-button__spinner')).not.toBeNull();
+    button.click();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+});

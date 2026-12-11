@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { IconButton, Icon, Input, Pill, Select, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
@@ -7,6 +7,9 @@ import {
   clearTrace,
   downloadTraceLog,
   formatTraceTime,
+  isDebugModeEnabled,
+  isTraceEnabled,
+  setTraceEnabled,
   traceEntries,
   traceHttpExchange,
   tracePaused,
@@ -198,6 +201,12 @@ function clearAll(): void {
   clearTrace();
   selected.value = null;
 }
+
+onMounted(() => {
+  if (isDebugModeEnabled() && !isTraceEnabled()) {
+    setTraceEnabled(true);
+  }
+});
 </script>
 
 <template>
@@ -449,7 +458,7 @@ function clearAll(): void {
 .b-out { background: var(--color-hover); color: var(--color-orange); }
 .b-life { background: var(--color-hover); color: var(--color-text-faint); }
 .b-app { background: var(--color-hover); color: var(--color-text-muted); }
-.b-err { background: var(--color-danger); color: var(--color-bg); }
+.b-err { background: var(--color-danger-soft); color: var(--color-danger); }
 .insp-label {
   flex: 1;
   min-width: 0;

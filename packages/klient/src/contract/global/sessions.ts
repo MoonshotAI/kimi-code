@@ -5,7 +5,7 @@ import type { ServiceContract } from '../types.js';
 
 export const sessionSummarySchema = z.object({
   id: z.string(),
-  workspaceId: z.string(),
+  projectId: z.string(),
   cwd: z.string().optional(),
   title: z.string().optional(),
   lastPrompt: z.string().optional(),
@@ -20,7 +20,7 @@ export const sessionSummarySchema = z.object({
 });
 
 export const sessionListQuerySchema = z.object({
-  workspaceIds: z.array(z.string()).optional(),
+  projectIds: z.array(z.string()).optional(),
   sessionId: z.string().optional(),
   includeArchived: z.boolean().optional(),
   limit: z.number().optional(),
@@ -31,7 +31,7 @@ export const sessionListQuerySchema = z.object({
 });
 
 export const sessionCountQuerySchema = z.object({
-  workspaceIds: z.array(z.string()).optional(),
+  projectIds: z.array(z.string()).optional(),
   includeArchived: z.boolean().optional(),
   visibility: visibilityClientKindSchema.optional(),
 });

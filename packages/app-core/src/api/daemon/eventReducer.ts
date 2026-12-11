@@ -21,6 +21,7 @@ const DEFAULT_REDUCE_CONTEXT: ReduceContext = { t: (key) => key };
 
 export interface CompactionStatus {
   status: 'running';
+  startedAt?: number;
 }
 
 export interface KimiClientState {

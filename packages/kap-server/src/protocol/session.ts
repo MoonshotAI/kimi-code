@@ -1,10 +1,10 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import {
   sessionAgentConfigPartialSchema,
   sessionMetadataSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 import { clientKindSchema, visibilityClientKindSchema, workspaceIdSchema } from './workspace';
 import { sessionWorktreeSchema, worktreeSetupRequestSchema } from './worktree';

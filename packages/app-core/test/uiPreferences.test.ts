@@ -15,11 +15,19 @@ import {
   loadCliSessionImportNoticeDismissed,
   loadOnboarded,
   loadPinnedSessions,
+  loadRecentEmojis,
+  loadRecentModels,
+  loadRunningSendMode,
+  loadRunningSendSteerTipSeen,
   loadSidebarViewMode,
   loadWorkspaceRecencyFloor,
   saveCliSessionImportNoticeDismissed,
   saveOnboarded,
   savePinnedSessions,
+  saveRecentEmojis,
+  saveRecentModels,
+  saveRunningSendMode,
+  saveRunningSendSteerTipSeen,
   saveSidebarViewMode,
   saveWorkspaceRecencyFloor,
   STORAGE_KEYS,
@@ -228,6 +236,45 @@ describe('UI preference sync', () => {
     serverMode({ [UI_PREFERENCE_KEYS.cliSessionImportNoticeDismissed]: true });
     expect(loadCliSessionImportNoticeDismissed()).toBe(true);
   });
+
+  it('persists recent emojis, recent models and running send preferences locally and from server snapshots', () => {
+    expect(loadRecentEmojis()).toEqual([]);
+    expect(loadRecentModels()).toEqual([]);
+    expect(loadRunningSendMode()).toBe('steer');
+    expect(loadRunningSendSteerTipSeen()).toBe(false);
+
+    saveRecentEmojis(['🐛', '🚀']);
+    saveRecentModels(['model-a', 'model-b']);
+    saveRunningSendSteerTipSeen(true);
+
+    expect(loadRecentEmojis()).toEqual(['🐛', '🚀']);
+    expect(loadRecentModels()).toEqual(['model-a', 'model-b']);
+    expect(loadRunningSendSteerTipSeen()).toBe(true);
+    expect(memStorage.get(STORAGE_KEYS.recentEmojis)).toBe('["🐛","🚀"]');
+    expect(memStorage.get(STORAGE_KEYS.recentModels)).toBe('["model-a","model-b"]');
+    expect(memStorage.get(STORAGE_KEYS.runningSendSteerTipSeen)).toBe('1');
+
+    uiPreferences.bind('http://127.0.0.1:59991');
+    serverMode({
+      [UI_PREFERENCE_KEYS.sidebarRecentEmojis]: ['✨'],
+      [UI_PREFERENCE_KEYS.modelsRecentIds]: ['model-c'],
+      [UI_PREFERENCE_KEYS.composerRunningSendMode]: 'queue',
+      [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: false,
+    });
+
+    expect(loadRecentEmojis()).toEqual(['✨']);
+    expect(loadRecentModels()).toEqual(['model-c']);
+    expect(loadRunningSendMode()).toBe('queue');
+    expect(loadRunningSendSteerTipSeen()).toBe(true);
+    expect(memStorage.get(STORAGE_KEYS.recentEmojis)).toBe('["✨"]');
+    expect(memStorage.get(STORAGE_KEYS.runningSendMode)).toBe('queue');
+  });
+
+  it('treats an explicitly saved running send mode as having seen the steer tip', () => {
+    expect(loadRunningSendSteerTipSeen()).toBe(false);
+    saveRunningSendMode('queue');
+    expect(loadRunningSendSteerTipSeen()).toBe(true);
+  });
 });
 
 describe('legacy values to import', () => {
@@ -247,6 +294,20 @@ describe('legacy values to import', () => {
       [UI_PREFERENCE_KEYS.onboardingCompleted]: true,
       [UI_PREFERENCE_KEYS.sidebarViewMode]: 'flat',
       [UI_PREFERENCE_KEYS.sidebarPinnedOrder]: ['session:a', 'ws:b'],
+    });
+  });
+
+  it('converts legacy recent emojis, recent models and running send keys for server import', () => {
+    memStorage.set(STORAGE_KEYS.recentEmojis, JSON.stringify(['🐛', 42, '🚀']));
+    memStorage.set(STORAGE_KEYS.recentModels, JSON.stringify(['model-a']));
+    memStorage.set(STORAGE_KEYS.runningSendMode, 'queue');
+    memStorage.set(STORAGE_KEYS.runningSendSteerTipSeen, '1');
+
+    expect(legacyUiPreferenceValues()).toEqual({
+      [UI_PREFERENCE_KEYS.sidebarRecentEmojis]: ['🐛', '🚀'],
+      [UI_PREFERENCE_KEYS.modelsRecentIds]: ['model-a'],
+      [UI_PREFERENCE_KEYS.composerRunningSendMode]: 'queue',
+      [UI_PREFERENCE_KEYS.runningSendSteerTipDismissed]: true,
     });
   });
 });

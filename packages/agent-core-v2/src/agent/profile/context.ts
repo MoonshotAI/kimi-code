@@ -10,6 +10,18 @@ export const AGENTS_MD_RECOMMENDED_MAX_BYTES = 32 * 1024;
 export const LIST_DIR_ROOT_WIDTH = 30;
 export const LIST_DIR_CHILD_WIDTH = 10;
 
+const LIST_DIR_COLLAPSED_DIRS: ReadonlySet<string> = new Set([
+  '.bzr',
+  '.git',
+  '.hg',
+  '.jj',
+  '.sl',
+  '.svn',
+  'node_modules',
+]);
+
+const LIST_DIR_IGNORED_FILES: ReadonlySet<string> = new Set(['.DS_Store']);
+
 interface ProfileContextDeps {
   readonly fs: IHostFileSystem;
   readonly homeDir: string;
@@ -381,6 +393,7 @@ async function collectEntries(
   try {
     const dirents = await deps.fs.readdir(dirPath);
     for (const d of dirents) {
+      if (!d.isDirectory && LIST_DIR_IGNORED_FILES.has(d.name)) continue;
       all.push({ name: d.name, isDir: d.isDirectory });
     }
   } catch {
@@ -394,7 +407,9 @@ async function collectEntries(
 }
 
 function shouldCollapseDirectory(entry: Entry, options: ListDirectoryOptions): boolean {
-  return options.collapseHiddenDirs === true && entry.isDir && entry.name.startsWith('.');
+  if (!entry.isDir) return false;
+  if (LIST_DIR_COLLAPSED_DIRS.has(entry.name)) return true;
+  return options.collapseHiddenDirs === true && entry.name.startsWith('.');
 }
 
 async function listDirectory(

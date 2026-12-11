@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type {
   AppAgentState,
   AppEvent,
@@ -124,6 +124,7 @@ async function boot(
       });
     }),
     unsubscribeConversation: vi.fn(),
+    setDebugContext: vi.fn(),
     watchTaskOutput: vi.fn(),
     unwatchTaskOutput: vi.fn(),
     stopTask: vi.fn(),
@@ -238,7 +239,7 @@ async function boot(
   const turnEndReads = { getGitStatus, getSessionWarnings, listSkills, generateSessionTitle };
   const event = (sid: string, appEvent: AppEvent) => handlers!.onEvent(appEvent, { sessionId: sid });
 
-  return { api, client, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, connection, submitPrompt, frame, startTurn, endTurn, agentStatus, event, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -798,6 +799,56 @@ describe('conversation events in the client', () => {
     );
     expect(h.client.hasMoreMessages.value).toBe(false);
     expect(h.client.turns.value.map(turn => turn.id)).toEqual(turns.map(turn => turn.items[0]!.item_id));
+  });
+
+  it('swaps the loaded turns for the debug view once hidden context is shown and reads older pages from it', async () => {
+    const h = await boot({ deferPages: true });
+    const { setDebugModeEnabled } = await import('../src/lib/trace');
+    const { useDebugContextOverlay } = await import('../src/composables/useDebugContextOverlay');
+    onTestFinished(() => setDebugModeEnabled(false));
+    const reminder = {
+      type: 'model_context',
+      item_id: 'ctx_0',
+      status: 'ended',
+      created_at: AT,
+      source: 'reminder',
+      name: 'session_start',
+      text: 'Today is Thursday.',
+    } as const;
+    const reads = vi.fn(async () => ({ turns: [endedTurn(1)], has_more: true }));
+    clientApiMock['getAgentTurns'] = reads;
+    h.frame('s1', { type: 'turns', turns: [endedTurn(2)], has_more: true });
+    await h.client.loadOlderMessages('s1');
+    expect(h.client.turns.value.map((turn) => turn.id)).toEqual(['u1', 'u2']);
+    expect(reads).toHaveBeenLastCalledWith('s1', 'main', expect.objectContaining({ debugContext: false }));
+
+    useDebugContextOverlay().setDebugContextVisible(true);
+    setDebugModeEnabled(true);
+    await vi.waitFor(() => expect(h.connection.setDebugContext).toHaveBeenLastCalledWith(true));
+    h.frame('s1', { type: 'turns', turns: [endedTurn(2, { items: [reminder, opener('u2', 'turn 2')] })], has_more: true });
+    h.frame('s1', { type: 'model_context.snapshot', system_prompt: 'You are helpful.' });
+
+    expect(h.client.turns.value.map((turn) => [turn.id, turn.contextBefore?.map((cue) => cue.id)])).toEqual([['u2', ['ctx_0']]]);
+    expect(h.client.activeModelContext.value).toEqual({ system_prompt: 'You are helpful.' });
+    await h.client.loadOlderMessages('s1');
+    expect(reads).toHaveBeenLastCalledWith('s1', 'main', expect.objectContaining({ beforeOrdinal: 2, debugContext: true }));
+
+    const abortPrompt = vi.fn(async () => ({ aborted: true }));
+    clientApiMock['abortPrompt'] = abortPrompt;
+    h.agentStatus('s1', 'running');
+    h.frame('s1', {
+      type: 'turn.started',
+      turn: { turn_id: 't3', ordinal: 3, turn_number: 4, kind: 'agent', status: 'running', started_at: AT, steps: [] },
+    });
+    h.frame('s1', { type: 'item.ended', turn_id: 't3', item: { ...reminder, item_id: 'ctx_1' } });
+    h.frame('s1', { type: 'item.ended', turn_id: 't3', item: opener('u3', 'turn 3') });
+    await h.client.abortCurrentPrompt();
+    expect(abortPrompt).toHaveBeenLastCalledWith('s1', 'u3');
+
+    setDebugModeEnabled(false);
+    await vi.waitFor(() => expect(h.connection.setDebugContext).toHaveBeenLastCalledWith(false));
+    expect(h.client.activeModelContext.value).toBeUndefined();
+    expect(h.client.turns.value.flatMap((turn) => turn.contextBefore ?? [])).toEqual([]);
   });
 
   it('commits prepended older turns before loadOlderMessages resolves and flags a stalled older page', async () => {

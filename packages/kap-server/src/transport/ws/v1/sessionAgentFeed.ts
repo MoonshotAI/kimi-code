@@ -210,6 +210,7 @@ class AgentWatch implements IDisposable {
       ...this.lastState,
       status: 'ended',
       compacting: false,
+      compacting_started_at: undefined,
     });
   }
 

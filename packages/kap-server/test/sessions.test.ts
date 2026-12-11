@@ -90,7 +90,7 @@ import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/h
 import type { ConversationItem, ConversationTurnsPage } from '../src/protocol/conversation';
 import { REMOTE_CONTROL_ACCESS_HEADER } from '@moonshot-ai/remote-control';
 import { EnvironmentSetBinding } from '@moonshot-ai/agent-core-v2/agent/environmentBinding/environmentBindingOps';
-import { sessionWarningsResponseSchema } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+import { sessionWarningsResponseSchema } from '../src/protocol/session-profile';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ConversationFeed } from '../src/services/conversation/conversationFeed';
 
@@ -169,7 +169,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     baselineServer = server;
     base = `http://127.0.0.1:${server.port}`;
@@ -213,7 +212,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -269,7 +267,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   }
@@ -2514,7 +2511,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -2606,7 +2602,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -2787,6 +2782,50 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const res = await postJson<null>(`/api/v1/sessions/${id}:undo`, { turn_id: 't_missing' });
     expect(res.body.code).toBe(40421);
+  });
+
+  it('adds the model context the chat leaves out on the hidden debug-turns route only', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const id = created.body.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, id);
+    if (session === undefined) throw new Error('expected live session');
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const dispatcher = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IEventDispatcher);
+    await dispatcher.dispatch(new TurnPrompt({
+      agentId: MAIN_AGENT_ID,
+      input: [{ type: 'text', text: 'first prompt' }],
+      origin: { kind: 'user' },
+      turnId: 0,
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+    }));
+    await dispatcher.dispatch(new ContextAppendMessage({
+      agentId: MAIN_AGENT_ID,
+      message: {
+        role: 'user',
+        content: [{ type: 'text', text: '<system-reminder>plan mode</system-reminder>' }],
+        origin: { kind: 'injection', variant: 'plan_mode' },
+      },
+    }));
+    await dispatcher.dispatch(new TurnEnded({ agentId: MAIN_AGENT_ID, turnId: 0, reason: 'completed' }));
+
+    const turns = await getJson<ConversationTurnsPage>(`/api/v1/sessions/${id}/agents/main/turns`);
+    const debugTurns = await getJson<{ turns: { items: Record<string, unknown>[] }[] }>(
+      `/api/v1/sessions/${id}/agents/main/debug-turns`,
+    );
+
+    expect(turns.body.data.turns[0]?.items.map((item) => item.type)).toEqual(['user_message']);
+    expect(debugTurns.body.data.turns[0]?.items).toEqual([
+      expect.objectContaining({ type: 'user_message', text: 'first prompt' }),
+      expect.objectContaining({
+        type: 'model_context',
+        source: 'reminder',
+        name: 'plan_mode',
+        text: '<system-reminder>plan mode</system-reminder>',
+      }),
+    ]);
   });
 
   it('returns 40901 when :undo reports a busy session', async () => {
@@ -3566,7 +3605,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3603,7 +3641,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
@@ -3631,7 +3668,6 @@ describe('server-v2 /api/v1/sessions', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const resumedAgain = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
@@ -4292,7 +4328,6 @@ describe('server-v2 /api/v1/sessions status context window', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4431,7 +4466,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -4476,11 +4510,8 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   }
 
   it('prepares the read model at boot and serves immediate reads', async () => {
-    const status = await getJson<{ state: string; generation?: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.code).toBe(0);
-    expect(status.body.data.state).toBe('ready');
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('ready');
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4515,7 +4546,6 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
     const relisted = await getJson<PageWire>('/api/v1/sessions?archived=all');
@@ -4525,20 +4555,19 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
   it('keeps the first session of a new project listed after the read model rebuilds for that project', async () => {
     const project = await mkdtemp(join(tmpdir(), 'kimi-server-v2-sessions-rm-project-'));
     try {
-      const status = async () =>
-        (await getJson<{ state: string; generation?: number }>('/api/v1/debug/sessionIndex/status')).body.data;
-      const generation = async (): Promise<number> => (await status()).generation ?? 0;
-      const before = await generation();
+      const status = () => (server as RunningServer).core.accessor.get(ISessionIndex).status();
+      const generation = (): number => status().generation ?? 0;
+      const before = generation();
       const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: project } });
       expect(created.body.code).toBe(0);
       const { id, workspace_id: workspaceId } = created.body.data;
       await vi.waitFor(
-        async () => {
-          expect(await generation()).toBeGreaterThan(before);
+        () => {
+          expect(generation()).toBeGreaterThan(before);
         },
         { timeout: 10_000 },
       );
-      expect((await status()).state).toBe('ready');
+      expect(status().state).toBe('ready');
 
       await vi.waitFor(
         async () => {
@@ -4568,15 +4597,12 @@ describe('server-v2 /api/v1/sessions (node:sqlite read model)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
 
-    const status = await getJson<{ state: string; reason?: string; degradedCount: number }>(
-      '/api/v1/debug/sessionIndex/status',
-    );
-    expect(status.body.data.state).toBe('degraded');
-    expect(status.body.data.degradedCount).toBeGreaterThan(0);
+    const status = (server as RunningServer).core.accessor.get(ISessionIndex).status();
+    expect(status.state).toBe('degraded');
+    expect(status.degradedCount).toBeGreaterThan(0);
 
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
@@ -4632,7 +4658,6 @@ describe('server-v2 /api/v1/sessions:btw', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
     });
     base = `http://127.0.0.1:${server.port}`;
   });
@@ -5199,6 +5224,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     { type: 'turn.updated', step: undefined, retry: undefined },
     'item.started:assistant_message:recovered after backoff',
     'item.ended:assistant_message:recovered after backoff',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);
@@ -5207,6 +5233,7 @@ kapTest('streams live conversation deltas from core loop events across backoff a
     'item.ended:user_message',
     'item.started:assistant_message:recovered after structure recovery',
     'item.ended:assistant_message:recovered after structure recovery',
+    'item.updated',
     { type: 'turn.updated', step: 'completed', retry: undefined },
     'turn.ended',
   ]);

@@ -30,6 +30,7 @@ import { shapeTool, toolResultCombinations, WRITE_NOTE } from '../../../harness/
 import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/agent/fullCompaction/compactionInstruction';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
 import { compactionSummaryPrefix, shrinkCompactionHistoryAfterOverflow } from '#/agent/fullCompaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -158,6 +159,7 @@ export interface TurnScript {
 const RESUMED_AGENT_BREAKS = 'The agent resumed from the wire breaks the prompt cache that the live agent keeps:';
 const SETTLED_TOOLS_LOST_BREAK = `the agent resumed from the wire works out its tool list again and sends another one (${UNDO_DROPS_SETTLED_TOOLS.issue} ${UNDO_DROPS_SETTLED_TOOLS.title})`;
 const UNDO_BREAK = 'undo removes the last turn from the history';
+const COMPACTION_TAIL_BREAK = 'compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary';
 
 export class SequenceFailure extends Error {
   constructor(step: string, readonly problems: readonly string[]) {
@@ -615,6 +617,7 @@ export class Conversation {
     await mcp.manager.connectAll({ [MCP_SERVER]: { transport: 'http', url: mcp.server.url } });
     if (config.thinking) await agent.rpc.setThinking({ level: THINKING_LEVEL });
     const conversation = new Conversation(model, agent, mcp, clock, processes, ledger, config.hooks, options);
+    conversation.observeAutomaticCompaction();
     conversation.steps.push(describeConfig(config));
     return conversation;
   }
@@ -770,12 +773,8 @@ export class Conversation {
     const prefix = this.summaryPrefix();
     const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
-    const truncatesBaseline = this.compactionTruncatesBaseline(prefix);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
-    if (truncatesBaseline && !dropsOldest) {
-      this.model.expectCacheBreak('compaction summarizes through the latest assistant reply and leaves the unanswered tail after the summary', { at: 'history' });
-    }
-    this.declarePendingBreaks(dropsOldest);
+    if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
     const finished = this.agent.onceAny(['compaction.completed', 'compaction.cancelled', 'compaction.blocked', 'error']);
     this.ledger.act();
     const historyLength = this.loop().history().length;
@@ -845,6 +844,7 @@ export class Conversation {
     const resumed = await this.agent.resumeFromWire({ ...hooks, beforeRestore: (agent) => (reopened = agent) });
     const live = this.agent;
     this.agent = resumed;
+    this.observeAutomaticCompaction();
     this.cursor = 0;
     if (this.settledToolsUndone && this.excludes(UNDO_DROPS_SETTLED_TOOLS)) this.expectSettledToolsLost(live.get(IAgentLoopService).baselineTools());
     await this.closeComparingResume(live, 'restart');
@@ -987,7 +987,8 @@ export class Conversation {
     await Promise.all([...this.planFiles].map((file) => rm(file, { force: true })));
   }
 
-  private declarePendingBreaks(dropsOldest = false): void {
+  private declarePendingBreaks(compaction?: { readonly prefix: readonly ContextMessage[]; readonly dropsOldest: boolean }): void {
+    const dropsOldest = compaction?.dropsOldest ?? false;
     const model = this.loop().getModel();
     const baseline = this.lastMainRequest(model);
     const thinking = this.loop().bindingSnapshot().thinkingLevel;
@@ -1007,9 +1008,18 @@ export class Conversation {
       return [...pending.sentTo].some((sent) => !pending.declaredFor.has(sent) && sent !== model);
     });
     for (const { pending } of due) pending.declaredFor.add(model);
-    const earliest = due.find(({ pending }) => pending.part === 'header')?.pending ?? due.toSorted((left, right) => left.position - right.position)[0]?.pending;
+    const firstDue = due.find(({ pending }) => pending.part === 'header') ?? due.toSorted((left, right) => left.position - right.position)[0];
+    const earliest = firstDue?.pending;
+    const cutoff = compaction !== undefined && !dropsOldest && baseline !== undefined
+      ? this.compactionCutoff(baseline, compaction.prefix)
+      : undefined;
     if (thinkingBreak !== undefined) {
       this.model.expectCacheBreak(`the thinking level is part of the request parameters, and ${model} last got ${thinkingBreak}`, { at: 'header' });
+    } else if (cutoff !== undefined && (firstDue === undefined || (firstDue.pending.part === 'history' && cutoff.position < firstDue.position))) {
+      this.model.expectCacheBreak(COMPACTION_TAIL_BREAK, {
+        at: 'history',
+        ...(cutoff.kept === undefined ? {} : { keepsBefore: cutoff.kept }),
+      });
     } else if (earliest !== undefined && (earliest.part === 'header' || !dropsOldest)) {
       this.model.expectCacheBreak(earliest.reason, { at: earliest.part, ...(earliest.kept === undefined ? {} : { keepsBefore: earliest.kept }) });
     } else if (dropsOldest && baseline !== undefined) {
@@ -1034,28 +1044,53 @@ export class Conversation {
     return compactionSummaryPrefix(this.loop().history());
   }
 
-  private compactionTruncatesBaseline(prefix: readonly ContextMessage[]): boolean {
-    const model = this.loop().getModel();
-    const hasPendingHistoryBreak = this.pendingBreaks.some(
-      (pending) => pending.part === 'history' && pending.sentTo.has(model) && !pending.declaredFor.has(model),
-    );
-    if (hasPendingHistoryBreak) return false;
-    const baseline = this.lastMainRequest(model);
+  private observeAutomaticCompaction(): void {
+    this.agent.get(IAgentFullCompactionService).hooks.onWillCompact.register('sequence-cache-cutoff', async (task, next) => {
+      if (task.trigger === 'auto') {
+        const baseline = this.lastMainRequest(this.loop().getModel());
+        const kept = baseline === undefined ? undefined : this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
+        if (baseline !== undefined && kept !== undefined) {
+          const first = this.model.requests().length;
+          void task.promise.then(() => {
+            const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
+            if (entry?.baseline === baseline.index && entry.break?.part === 'history' && entry.explanation === undefined &&
+              this.model.promptDifference(baseline.index, entry.request, { keepsBefore: kept }) === undefined) {
+              this.model.allowCacheBreak(entry.request, COMPACTION_TAIL_BREAK);
+            }
+          }, () => undefined);
+        }
+      }
+      await next();
+    });
+  }
+
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
     const last = prefix.at(-1);
-    if (baseline === undefined || last === undefined) return false;
+    if (last === undefined) return undefined;
     const messages = baseline.view.messages;
+    let index: number;
     if (last.role === 'assistant') {
       const text = last.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       const callIds = new Set(last.toolCalls.map((call) => call.id));
-      return messages.some((message) =>
+      index = messages.findLastIndex((message) =>
         message.role === 'assistant' &&
         ((callIds.size > 0 && message.calls.some((call) => callIds.has(call.id))) ||
           (callIds.size === 0 && text.length > 0 && message.text === text)),
       );
+    } else if (last.role === 'tool') {
+      index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
+    } else {
+      return undefined;
     }
-    if (last.role !== 'tool') return false;
-    const index = messages.findLastIndex((message) => message.role === 'tool' && message.callId === last.toolCallId);
-    return index >= 0 && index < messages.length - 1;
+    const position = index + 1;
+    const omitted = messages[position];
+    if (index < 0 || omitted === undefined) return undefined;
+    for (const part of omitted.parts) {
+      if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
+        return { position, kept: part.text };
+      }
+    }
+    return { position };
   }
 
   private lastMainRequest(model: string): ModelRequest | undefined {
@@ -1070,7 +1105,7 @@ export class Conversation {
   }
 
   compactedSince(request: number): boolean {
-    return this.model.requests().slice(request).some((sent) => sent.lane === 'compaction');
+    return this.model.requests().slice(request).some((sent) => sent.lane === 'compaction' && !this.rejected(sent.index));
   }
 
   private loop(): IAgentLoopService {
@@ -1145,7 +1180,14 @@ export class Conversation {
         if (!this.leftBehindByUndo(request, problem)) problems.push(`request #${String(request.index)} (${request.lane}): ${problem}`);
       }
       if (request.lane === 'compaction' && !this.rejected(request.index)) {
-        this.keptReminders.clear();
+        const retained = new Set(this.loop().history().flatMap((message) =>
+          message.origin?.kind === 'injection'
+            ? message.content.flatMap((part) => part.type === 'text' ? remindersIn(part.text) : [])
+            : [],
+        ));
+        for (const reminder of this.keptReminders) {
+          if (!retained.has(reminder)) this.keptReminders.delete(reminder);
+        }
         this.reportedLeftovers.clear();
       }
     }

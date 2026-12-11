@@ -32,6 +32,7 @@ import {
 import { HOST_BROWSER_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
 import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
 import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import {
   DESKTOP_BROWSER_APPROVAL_FEEDBACK_GUIDANCE,
@@ -191,7 +192,7 @@ it('offers the browser as a deferred tool with the published schema and restores
     const result = await call(agent);
     expect(result.isError).not.toBe(true);
     expect(result.output).toContain('browser.get_state');
-    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id);
+    expect(runBrowserAutomation).toHaveBeenLastCalledWith(expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id, undefined, MAX_IMAGE_EDGE_PX);
 
     await harness.sessions.close(session.id);
     const restored = await agentOf((await harness.sessions.resume(session.id))!);
@@ -573,10 +574,12 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(1,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'worker', generation: workerContext.generation, turnId: 7 }, profile: 'coder', description: 'Inspect docs' }),
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(2,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'direct', generation: directContext.generation, turnId: 8 } }),
+      MAX_IMAGE_EDGE_PX,
     );
 
     const revoked = vi.fn();
@@ -611,10 +614,12 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(3,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'worker', generation: workerContext.generation, turnId: 9 }, profile: 'coder', description: 'Inspect docs' }),
+      MAX_IMAGE_EDGE_PX,
     );
     expect(runBrowserAutomation).toHaveBeenNthCalledWith(4,
       expect.objectContaining({ operation: 'browser.get_state' }), expect.any(AbortSignal), session.id,
       expect.objectContaining({ run: { agentId: 'direct', generation: directContext.generation, turnId: 8 } }),
+      MAX_IMAGE_EDGE_PX,
     );
 
     const workerRun = { agentId: 'worker', generation: workerContext.generation, turnId: 9 };

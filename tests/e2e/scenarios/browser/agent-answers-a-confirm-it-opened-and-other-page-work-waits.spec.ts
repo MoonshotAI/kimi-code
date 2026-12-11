@@ -10,7 +10,7 @@ scenario(
       ...openBrowserPage(`${site.origin}/desk`),
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Delete draft')),
-      (request) => held('dialog-open', browse('page.text.snapshot', browserTab(request))),
+      (request) => held('dialog-open', browse('page.text.snapshot', browserTab(request), 'DIALOG_OPEN')),
       (request) => browse('page.dialog.respond', { ...browserDialog(request, 'confirm'), accept: true }),
       say('The draft is deleted.'),
     );

@@ -295,7 +295,6 @@ async function submit(): Promise<void> {
         <FeedbackGuideLink :urls="form?.learn_more_url" icon-only />
       </div>
       <Button
-        size="sm"
         :loading="updating"
         :disabled="!canSubmit"
         :aria-label="t(retry ? 'feedback.resubmitDetails' : 'feedback.submitDetails')"

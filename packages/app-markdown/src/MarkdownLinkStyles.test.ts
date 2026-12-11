@@ -36,7 +36,7 @@ it('styles external text links without padding or hover background', () => {
 });
 
 it('shares the hyperlink blue ink and baseline geometry across file path links, mention pills and hyperlinks', () => {
-  expect(sharedStyles).toContain('--color-link: light-dark(#0a5ad0, #3393ff);');
+  expect(sharedStyles).toContain('--color-link: light-dark(#0a5ad0, #47a0ff);');
   expect(sharedStyles).toContain('--p-pill-fg: var(--color-link);');
   expect(sharedStyles).toContain('--p-pill-icon: var(--color-link);');
   expect(tokens).toContain('--markdown-link-color: var(--color-link);');

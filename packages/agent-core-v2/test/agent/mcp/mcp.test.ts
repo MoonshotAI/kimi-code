@@ -22,6 +22,8 @@ import { AgentMcpService } from '#/agent/mcp/mcpService';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
+import { stubImageLimits } from '../media/stubs';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -259,6 +261,7 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.stub(IConfigService, stubConfigService());
+    ix.stub(IImageLimitsService, stubImageLimits());
     ix.set(IAgentStateService, new AgentStateService());
     wire = registerTestAgentWire(ix, 'mcp-test', {
       eventBus: ix.get(IEventBus),
@@ -278,13 +281,11 @@ describe('AgentMcpService', () => {
   function createService(
     manager: FakeMcpManager,
     ready: Promise<void> = Promise.resolve(),
-    isBaselineServer: (name: string) => boolean = () => true,
   ): IAgentMcpService {
     ix.stub(ISessionMcpHandle, {
       _serviceBrand: undefined,
       ready,
       connectionManager: manager as unknown as McpConnectionManager,
-      isBaselineServer,
     } satisfies ISessionMcpHandle);
     ix.stub(ISessionContext, { sessionDir: '/tmp/kimi-code-mcp-test' });
     ix.set(IAgentMcpService, new SyncDescriptor(AgentMcpService));
@@ -466,13 +467,11 @@ describe('AgentMcpService', () => {
     expect(infos.every((info) => info.disclosure === 'deferred')).toBe(true);
   });
 
-  it('ignores status changes from servers outside the session baseline', async () => {
+  it('registers servers that connect after the agent attached and emits status and tool list updates', async () => {
     const manager = new FakeMcpManager();
     const lateClient = fakeMcpClient();
     manager.setResolved('late server', lateClient, await discoverTools(lateClient));
-    const baseClient = fakeMcpClient();
-    manager.setResolved('base server', baseClient, await discoverTools(baseClient));
-    createService(manager, Promise.resolve(), (name) => name === 'base server');
+    createService(manager);
 
     const mcpToolNames = () =>
       ix
@@ -481,32 +480,36 @@ describe('AgentMcpService', () => {
         .filter((tool) => tool.source === 'mcp')
         .map((tool) => tool.name);
 
+    expect(mcpToolNames()).toEqual([]);
+
     manager.connect('late server');
 
-    expect(mcpToolNames()).toEqual([]);
-    expect(
-      events.filter(
-        (event) => event.type === 'mcp.server.status' || event.type === 'tool.list.updated',
-      ),
-    ).toEqual([]);
-
-    manager.connect('base server');
-
     expect(mcpToolNames().toSorted()).toEqual([
-      'mcp__base_server__echo',
-      'mcp__base_server__noop',
+      'mcp__late_server__echo',
+      'mcp__late_server__noop',
     ]);
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'mcp.server.status',
-        server: expect.objectContaining({ name: 'base server', status: 'connected' }),
+        server: expect.objectContaining({ name: 'late server', status: 'connected' }),
       }),
     );
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.list.updated',
         reason: 'mcp.connected',
-        serverName: 'base server',
+        serverName: 'late server',
+      }),
+    );
+
+    manager.markRemoved('late server');
+
+    expect(mcpToolNames()).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.list.updated',
+        reason: 'mcp.disconnected',
+        serverName: 'late server',
       }),
     );
   });
@@ -544,7 +547,7 @@ describe('AgentMcpService', () => {
     );
   });
 
-  it('keeps tools registered when the server is tombstoned as removed, and calls fail with a removal notice', async () => {
+  it('unregisters tools when the server is tombstoned as removed, and stale tool references fail with a removal notice', async () => {
     const manager = new FakeMcpManager();
     const counter = { calls: 0 };
     const client = countingClient(fakeMcpClient(), counter);
@@ -552,17 +555,21 @@ describe('AgentMcpService', () => {
     createService(manager);
     manager.connect('s');
     expect(ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp')).toHaveLength(2);
+    const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
+    expect(echo).toBeDefined();
 
     manager.markRemoved('s');
 
-    const registered = ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp');
-    expect(registered).toHaveLength(2);
-    expect(events).not.toContainEqual(
-      expect.objectContaining({ type: 'tool.list.updated', reason: 'mcp.disconnected' }),
+    expect(ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp')).toEqual([]);
+    expect(ix.get(IAgentToolRegistryService).resolve('mcp__s__echo')).toBeUndefined();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.list.updated',
+        reason: 'mcp.disconnected',
+        serverName: 's',
+      }),
     );
 
-    const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
-    expect(echo).toBeDefined();
     const result = await executeTool(echo!, {
       turnId: 1,
       toolCallId: 'tc-removed',
@@ -1329,6 +1336,37 @@ describe('AgentMcpService', () => {
     );
     expect(properties?.['final_width']).toBeLessThanOrEqual(3000);
     expect(properties?.['final_height']).toBeLessThanOrEqual(3000);
+  });
+
+  it('compresses MCP image output to the configured longest edge', async () => {
+    const manager = new FakeMcpManager();
+    const image = Buffer.from(
+      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
+    ).toString('base64');
+    const client: MCPClient = {
+      async listTools() {
+        return [{ name: 'shot', description: 'Returns a large image', inputSchema: { type: 'object', properties: {} } }];
+      },
+      async callTool() {
+        return { content: [{ type: 'image', data: image, mimeType: 'image/png' }], isError: false };
+      },
+      async ping() {},
+    };
+    manager.setResolved('s', client, await discoverTools(client));
+    ix.stub(IImageLimitsService, stubImageLimits({ maxEdgePx: 1200 }));
+    createService(manager);
+    manager.connect('s');
+
+    const shot = ix.get(IAgentToolRegistryService).resolve('mcp__s__shot');
+    await executeTool(shot!, {
+      turnId: 1,
+      toolCallId: 'tc-configured-edge',
+      args: {},
+      signal: new AbortController().signal,
+    });
+
+    const compressed = telemetryEvents.find((record) => record.event === 'image_compress')?.properties;
+    expect(compressed).toEqual(expect.objectContaining({ outcome: 'compressed', final_width: 1200, final_height: 600 }));
   });
 
   it('forwards the execution AbortSignal through the wrapped MCP tool', async () => {
