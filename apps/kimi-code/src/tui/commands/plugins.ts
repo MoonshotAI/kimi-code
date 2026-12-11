@@ -18,6 +18,7 @@ import {
   PluginRemoveConfirmComponent,
   PluginStopProcessesConfirmComponent,
   PluginsPanelComponent,
+  type PluginInstallTrustConfirmOptions,
   type PluginInstallTrustConfirmResult,
   type PluginMcpSelection,
   type PluginRemoveConfirmResult,
@@ -51,6 +52,12 @@ import {
   withMarketplaceLatestVersions,
   type PluginMarketplaceEntry,
 } from '#/utils/plugin-marketplace';
+import {
+  isMembershipCreditPluginEntry,
+  pluginMembershipUpgradeUrl,
+  probePluginInstallMembership,
+} from '#/utils/plugin-membership';
+import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 interface ShowPluginsPickerOptions {
@@ -397,10 +404,17 @@ async function confirmInstallTrust(
   official: boolean,
 ): Promise<boolean> {
   if (official) return true;
+  return promptInstallTrust(host, { label });
+}
+
+function promptInstallTrust(
+  host: SlashCommandHost,
+  options: Omit<PluginInstallTrustConfirmOptions, 'onDone'>,
+): Promise<boolean> {
   return new Promise((resolveConfirmed) => {
     host.mountEditorReplacement(
       new PluginInstallTrustConfirmComponent({
-        label,
+        ...options,
         onDone: (result: PluginInstallTrustConfirmResult) => {
           host.restoreEditor();
           resolveConfirmed(result.kind === 'confirm');
@@ -408,6 +422,34 @@ async function confirmInstallTrust(
       }),
     );
   });
+}
+
+async function confirmMembershipPluginInstall(
+  host: SlashCommandHost,
+  label: string,
+  official: boolean,
+): Promise<'confirmed' | 'cancelled' | 'blocked'> {
+  const membership = await probePluginInstallMembership();
+  if (membership.kind === 'signed-out') {
+    host.restoreEditor();
+    host.showStatus('Kimi Code membership required. Run /login to log in.', 'warning');
+    return 'blocked';
+  }
+  if (!membership.codeMember) {
+    const url = pluginMembershipUpgradeUrl();
+    host.restoreEditor();
+    host.showStatus(
+      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
+      'warning',
+    );
+    return 'blocked';
+  }
+  const confirmed = await promptInstallTrust(host, {
+    label,
+    official,
+    consumesMembershipCredits: true,
+  });
+  return confirmed ? 'confirmed' : 'cancelled';
 }
 
 const CAPABILITY_POLL_INTERVAL_MS = 700;
@@ -439,6 +481,7 @@ async function pollCapabilityInstall(
 }
 
 export const __pluginsCommandInternals = {
+  confirmMembershipPluginInstall,
   installCapabilityFromPanel,
   installMarketplaceEntryFromPanel,
   installPluginFromSource,
@@ -564,8 +607,9 @@ async function installFromPanel(
   label: string,
   official: boolean,
   install: () => Promise<void>,
+  trustAlreadyConfirmed = false,
 ): Promise<void> {
-  if (!(await confirmInstallTrust(host, label, official))) {
+  if (!trustAlreadyConfirmed && !(await confirmInstallTrust(host, label, official))) {
     host.showStatus(`Install cancelled: ${label}.`);
     host.restoreEditor();
     return;
@@ -603,6 +647,26 @@ async function installMarketplaceEntryFromPanel(
       'Marketplace plugin "kimi-webbridge" is legacy; install "kimi-browser-extension" instead',
     );
   }
+  const official = isOfficialPluginSource(entry.source);
+  let membershipConfirmed = false;
+  if (marketplaceSource === undefined && isMembershipCreditPluginEntry(entry)) {
+    const api = await resolvePluginApi(host);
+    const alreadyInstalled = installedPluginForMarketplaceEntry(
+      entry.id,
+      await api.listPlugins(),
+      undefined,
+      catalogIsDefault,
+    );
+    if (alreadyInstalled === undefined) {
+      const outcome = await confirmMembershipPluginInstall(host, entry.displayName, official);
+      if (outcome === 'blocked') return;
+      if (outcome === 'cancelled') {
+        host.showStatus(`Install cancelled: ${entry.displayName}.`);
+        return;
+      }
+      membershipConfirmed = true;
+    }
+  }
   const capabilityId = capabilityIdForMarketplaceEntry(entry.id, catalogIsDefault);
   if (capabilityId !== undefined) {
     await installCapabilityFromPanel(host, panel, entry, capabilityId);
@@ -612,13 +676,14 @@ async function installMarketplaceEntryFromPanel(
     host,
     panel,
     entry.displayName,
-    isOfficialPluginSource(entry.source),
+    official,
     () => installPluginFromMarketplace(
       host,
       entry,
       panel.expectedMarketplaceVersion(entry),
       marketplaceSource,
     ),
+    membershipConfirmed,
   );
 }
 
@@ -798,7 +863,7 @@ async function installPluginFromMarketplace(
     migrateFrom,
     marketplaceSource,
   });
-  showPluginInstallResult(host, beforeList, summary);
+  showPluginInstallResult(host, beforeList, summary, isMembershipCreditPluginEntry(entry));
 }
 
 const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
@@ -814,12 +879,13 @@ const WEBBRIDGE_POST_INSTALL_MARKDOWN = [
   '2. Run `/reload` or `/new` to apply it.',
 ].join('\n');
 
-const PLUGIN_QUOTA_NOTE = 'Note: This plugin consumes your quota.';
+const PLUGIN_QUOTA_NOTE = 'Note: This plugin consumes membership credits based on usage.';
 
 function showPluginInstallResult(
   host: SlashCommandHost,
   beforeList: readonly PluginSummary[],
   summary: PluginSummary,
+  consumesMembershipCredits = false,
 ): void {
   const previous = beforeList.find((entry) => entry.id === summary.id);
   const serverWord = summary.mcpServerCount === 1 ? 'server' : 'servers';
@@ -830,7 +896,10 @@ function showPluginInstallResult(
   const action = describeInstallAction(previous, summary);
   host.showStatus(`${action} (${summary.id}).${mcpHint}`);
   host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
-  if (QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id) && isOfficialPluginInstall(summary)) {
+  if (
+    (consumesMembershipCredits || QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id)) &&
+    isOfficialPluginInstall(summary)
+  ) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }
 }
