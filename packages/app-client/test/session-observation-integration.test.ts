@@ -39,6 +39,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+async function flushMicrotasks(): Promise<void> {
+  for (let round = 0; round < 10; round++) await Promise.resolve();
+  await nextTick();
+}
+
 const cleanups: (() => void)[] = [];
 
 beforeAll(async () => {
@@ -144,7 +149,7 @@ async function setup() {
     if (state === 'running') handlers.onAgentState?.('a', 'main', agentState('running'));
     handlers.onConversation?.('a', 'main', { type: state === 'running' ? 'turn.started' : 'turn.ended', turn: header });
     if (state === 'completed') handlers.onAgentState?.('a', 'main', agentState('idle'));
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await flushMicrotasks();
   };
   const conversation = (sid: string, frame: ConversationFrame, agentId = 'main') => {
     handlers.onConversation?.(sid, agentId, frame);
@@ -502,7 +507,7 @@ it.each(['revisit', 'stay-offscreen'] as const)('owns background turn-end sideca
   oldSkills.resolve(backgroundSkills);
   oldWarnings.resolve([{ code: 'background', message: 'background', severity: 'warning' }]);
   await Promise.all([oldGit.promise, oldSkills.promise, oldWarnings.promise]);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  await flushMicrotasks();
   expect(h.filesStore().gitStatusBySession.a).toEqual(action === 'revisit' ? freshGit : backgroundGit);
   expect(h.modelsStore().skillsBySession.a).toEqual(action === 'revisit' ? freshSkills : backgroundSkills);
   expect(h.warningsStore().warnings.map(w => typeof w === 'string' ? w : w.title)).toContain(`warnings.noteLabel: ${action === 'revisit' ? 'current' : 'background'}`);
@@ -562,7 +567,7 @@ it('keeps sends queued while the main agent’s WaitFor waits and steers only on
   promptStore().queuedBySession = { a: [{ text: 'queued note', attachments: undefined }] };
 
   h.waitFor('a', 'call-wait', true);
-  await new Promise(resolve => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(api.submitPrompt).not.toHaveBeenCalled();
 
   expect(await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'later note' }))).toBe('queued');
@@ -681,7 +686,7 @@ it('queues /compact while busy, rejects duplicates, fires it FIFO, and holds the
 
   const third = await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'third' }));
   expect(third).toBe('queued');
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(api.submitPrompt).not.toHaveBeenCalled();
 
   h.compaction('a', 'started');
@@ -733,23 +738,40 @@ it('settles a registered compaction wait as request-failed when a queued compact
   const { promptStore } = await import('../src/stores/prompt');
   const { modelSwitchConfirmStore } = await import('../src/stores/modelSwitchConfirm');
   modelSwitchConfirmStore().resetForTest();
-  const wait = modelSwitchConfirmStore().waitCompactionSettled('a', 30_000);
+  let waitOutcome: string | undefined;
+  vi.useFakeTimers();
+  try {
+    const wait = modelSwitchConfirmStore().waitCompactionSettled('a', 30_000);
+    void wait.then((outcome) => { waitOutcome = outcome; });
 
-  promptStore().inFlightBySession = { a: true };
-  expect(h.client.compact()).toBe('queued');
-  promptStore().inFlightBySession = {};
-  const follow = await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
-  expect(follow).toBe('queued');
-  await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledTimes(1));
+    promptStore().inFlightBySession = { a: true };
+    expect(h.client.compact()).toBe('queued');
+    promptStore().inFlightBySession = {};
+    const follow = await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
+    expect(follow).toBe('queued');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(api.compactSession).toHaveBeenCalledTimes(1);
+    expect(waitOutcome).toBeUndefined();
 
-  await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledTimes(3), { timeout: 10_000 });
-  await expect(wait).resolves.toBe('request-failed');
-  await vi.waitFor(() =>
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.compactSession).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.compactSession).toHaveBeenCalledTimes(2);
+    expect(waitOutcome).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.compactSession).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.compactSession).toHaveBeenCalledTimes(3);
+    await expect(wait).resolves.toBe('request-failed');
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.submitPrompt).toHaveBeenCalledWith(
       'a',
       expect.objectContaining({ content: [{ type: 'text', text: 'follow up' }] }),
-    ),
-  );
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('settles a registered compaction wait from the compaction item and leaves the queue resume to the waiter', async () => {
@@ -863,33 +885,36 @@ it('requeues a failed queued /compact at the head and drops it after the retry b
   await vi.waitFor(() => expect(h.client.sessionLoading.value).toBe(false));
   const { promptStore } = await import('../src/stores/prompt');
 
-  promptStore().enqueueCompactForSession('a');
-  await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
-  await vi.waitFor(() =>
-    expect((promptStore().queuedBySession['a'] ?? [])[0]?.compactRetries).toBe(1),
-  );
-  expect(api.compactSession).toHaveBeenCalledTimes(1);
-  expect(api.submitPrompt).not.toHaveBeenCalled();
+  vi.useFakeTimers();
+  try {
+    promptStore().enqueueCompactForSession('a');
+    await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect((promptStore().queuedBySession['a'] ?? [])[0]?.compactRetries).toBe(1);
+    expect(api.compactSession).toHaveBeenCalledTimes(1);
+    expect(api.submitPrompt).not.toHaveBeenCalled();
 
-  promptStore().setQueuedEntries('a', []);
-  promptStore().enqueueCompactForSession('a');
-  const head = (promptStore().queuedBySession['a'] ?? [])[0]!;
-  promptStore().setQueuedEntries('a', [{ ...head, compactRetries: 2 }]);
-  await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'after drop' }));
-  await vi.waitFor(() =>
+    promptStore().setQueuedEntries('a', []);
+    promptStore().enqueueCompactForSession('a');
+    const head = (promptStore().queuedBySession['a'] ?? [])[0]!;
+    promptStore().setQueuedEntries('a', [{ ...head, compactRetries: 2 }]);
+    await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'after drop' }));
+    await vi.advanceTimersByTimeAsync(0);
     expect(api.submitPrompt).toHaveBeenCalledWith(
       'a',
       expect.objectContaining({ content: [{ type: 'text', text: 'after drop' }] }),
-    ),
-  );
-  expect(api.compactSession).toHaveBeenCalledTimes(2);
-  expect(promptStore().queuedBySession['a'] ?? []).toHaveLength(0);
-  expect(h.warningsStore().pushOperationFailure).toHaveBeenCalledWith(
-    'compact',
-    expect.any(Error),
-    { sessionId: 'a' },
-    expect.anything(),
-  );
+    );
+    expect(api.compactSession).toHaveBeenCalledTimes(2);
+    expect(promptStore().queuedBySession['a'] ?? []).toHaveLength(0);
+    expect(h.warningsStore().pushOperationFailure).toHaveBeenCalledWith(
+      'compact',
+      expect.any(Error),
+      { sessionId: 'a' },
+      expect.anything(),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('settles a running compaction from the page a reconnect delivers', async () => {
@@ -910,7 +935,7 @@ it('settles a running compaction from the page a reconnect delivers', async () =
   expect(await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }))).toBe('queued');
   await vi.waitFor(() => expect(api.compactSession).toHaveBeenCalledWith('a', 'shorter'));
   h.compaction('a', 'started');
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(api.submitPrompt).not.toHaveBeenCalled();
 
   h.conversation('a', {
@@ -976,7 +1001,7 @@ it('waits for an active compaction before firing a queued /compact', async () =>
   h.compaction('a', 'started');
   promptStore().enqueueCompactForSession('a', 'focus');
   expect(await h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'follow up' }))).toBe('queued');
-  await new Promise((resolve) => setTimeout(resolve, 30));
+  await flushMicrotasks();
   expect(api.compactSession).not.toHaveBeenCalled();
   expect(api.submitPrompt).not.toHaveBeenCalled();
   expect(promptStore().queuedBySession['a'] ?? []).toHaveLength(2);
@@ -1016,7 +1041,7 @@ it('does not requeue a /compact whose POST rejects after the compaction ended an
   );
 
   rejectCompact(new Error('connection lost'));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushMicrotasks();
   expect(api.compactSession).toHaveBeenCalledTimes(1);
   expect((promptStore().queuedBySession['a'] ?? []).some((entry) => entry.kind === 'compact')).toBe(false);
   expect(h.warningsStore().pushOperationFailure).not.toHaveBeenCalledWith(
@@ -1037,7 +1062,7 @@ it('keeps the live draft editText when the compact barrier reroutes it to the qu
   const { promptStore } = await import('../src/stores/prompt');
   promptStore().enqueueCompactForSession('a', 'focus');
   h.waitFor('a', 'call-wait', true);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   const outcome = await h.client.sendPrompt(
     h.client.createPromptEnvelope({ text: 'live draft' }),
@@ -1108,7 +1133,7 @@ it('refreshes skills once when a local save responds before its workspace event'
     expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
@@ -1140,7 +1165,7 @@ it('refreshes skills once when a workspace event precedes a local primary respon
   });
   response.resolve(updated);
   await expect(saving).resolves.toBe(true);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
   expect(h.api.listSkills).toHaveBeenCalledTimes(1);
@@ -1173,7 +1198,7 @@ it('reloads stale workspace and session skills when revisiting a background work
       additionalDirs: ['/background'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalledWith('ws1', expect.anything());
   expect(h.api.listSkills).not.toHaveBeenCalledWith('a', expect.anything());
 
@@ -1214,7 +1239,7 @@ it('retries stale workspace skills after a roots refresh is cancelled by a works
   h.client.selectWorkspace('ws2');
   await vi.waitFor(() => expect(h.client.activeWorkspaceId.value).toBe('ws2'));
   workspaceRequest.resolve([]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   h.api.listSkillsForWorkspace.mockClear();
 
   h.client.selectWorkspace('ws1');
@@ -1249,7 +1274,7 @@ it('retries stale session skills after a roots refresh is cancelled by a session
   await h.client.selectSession('b');
   await vi.waitFor(() => expect(cancelledOptions.signal?.aborted).toBe(true));
   sessionRequest.resolve([]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   h.api.listSkills.mockClear();
 
   await h.client.selectSession('a');
@@ -1294,7 +1319,7 @@ it('does not reuse stale in-flight skills requests after roots change', async ()
   oldWorkspaceRequest.resolve([{ name: 'stale-workspace' } as AppSkill]);
   oldSessionRequest.resolve([{ name: 'stale-session' } as AppSkill]);
   await Promise.all([oldWorkspaceLoad, oldSessionLoad]);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
   expect(h.api.listSkills).toHaveBeenCalledTimes(2);
@@ -1329,7 +1354,7 @@ it('retries failed skills refreshes for the same roots and dedupes after success
     expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(1);
     expect(h.api.listSkills).toHaveBeenCalledTimes(1);
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
   await vi.waitFor(() => {
@@ -1340,7 +1365,7 @@ it('retries failed skills refreshes for the same roots and dedupes after success
   expect(Object.prototype.hasOwnProperty.call(h.modelsStore().skillsBySession, 'a')).toBe(true);
 
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).toHaveBeenCalledTimes(2);
   expect(h.api.listSkills).toHaveBeenCalledTimes(2);
 });
@@ -1362,7 +1387,7 @@ it('refreshes the active session after trusting a workspace with invalidated roo
     additionalDirs: ['/pending-trust'],
   };
   h.event('a', { type: 'workspaceUpdated', workspace: updated });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 
@@ -1392,7 +1417,7 @@ it('does not refresh skills for metadata-only workspace updates', async () => {
       sessionCount: 4,
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
 
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
@@ -1421,7 +1446,7 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
       additionalDirs: ['/additional'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 
@@ -1441,7 +1466,7 @@ it('does not refresh skills for untrusted or non-current workspaces', async () =
       additionalDirs: ['/additional'],
     },
   });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushMicrotasks();
   expect(h.api.listSkillsForWorkspace).not.toHaveBeenCalled();
   expect(h.api.listSkills).not.toHaveBeenCalled();
 });
