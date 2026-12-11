@@ -2666,6 +2666,36 @@ POST /api/v1/providers/{tail} response 200<code=40001>: shape a642160a
 POST /api/v1/providers/{tail} response 200<code=40412>: shape 76b31cc5
 POST /api/v1/providers/{tail}: operation
 POST /api/v1/providers: operation
+POST /api/v1/providers:fetch_models request.api_key: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.base_url: string minLength=1 maxLength=4096
+POST /api/v1/providers:fetch_models request.headers: object optional
+POST /api/v1/providers:fetch_models request.headers{*}: string maxLength=16384 optional
+POST /api/v1/providers:fetch_models request.provider_id: string pattern="^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$" optional
+POST /api/v1/providers:fetch_models request.timeout_ms: integer minimum=1 maximum=30000 optional
+POST /api/v1/providers:fetch_models request.type: enum "anthropic"|"bedrock"|"google-genai"|"kimi"|"openai"|"openai_responses"|"vertexai"
+POST /api/v1/providers:fetch_models request: object
+POST /api/v1/providers:fetch_models response 200: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.code: enum 0
+POST /api/v1/providers:fetch_models response 200<code=0>.data: oneOf
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models: array
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].id: string minLength=1
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[].owned_by: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.models[]: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>.ok: enum true
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.detail: string optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.kind: enum "auth"|"http"|"network"|"not_found"|"parse"|"timeout"|"too_large"
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.ok: enum false
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>.status: integer minimum=-9007199254740991 maximum=9007199254740991 optional
+POST /api/v1/providers:fetch_models response 200<code=0>.data<#1>: object closed
+POST /api/v1/providers:fetch_models response 200<code=0>.details: any optional
+POST /api/v1/providers:fetch_models response 200<code=0>.msg: string
+POST /api/v1/providers:fetch_models response 200<code=0>.request_id: string
+POST /api/v1/providers:fetch_models response 200<code=0>: object closed
+POST /api/v1/providers:fetch_models response 200<code=40001>: shape a642160a
+POST /api/v1/providers:fetch_models response 200<code=40003>: shape 7d120d0e
+POST /api/v1/providers:fetch_models response 200<code=40412>: shape 76b31cc5
+POST /api/v1/providers:fetch_models: operation
 POST /api/v1/providers{action} param path:action: string minLength=1
 POST /api/v1/providers{action} request.api_key: string optional
 POST /api/v1/providers{action} request.base_url: string optional

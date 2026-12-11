@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 
@@ -22,6 +22,7 @@ import {
   createCommandRunner,
   createTestAgent,
   execEnvServices,
+  hostEnvironmentServices,
   mcpServices,
   openTestAgent,
   permissionModeServices,
@@ -139,6 +140,51 @@ test('sends the writing rules in the communication section for built-in full and
     expect(section).toContain(
       'state it once, plainly and specifically.\n\nWhen you have evidence the user is wrong',
     );
+  }
+});
+
+test('sends a workspace directory listing with VCS metadata and node_modules collapsed and .DS_Store omitted in the model request', async ({ model }) => {
+  const home = await createTestHome('system-prompt-listing');
+  const agent = createTestAgent({ model, cwd: home.workspace }, hostEnvironmentServices(home.home));
+  try {
+    await mkdir(join(home.workspace, '.git', 'objects'), { recursive: true });
+    await mkdir(join(home.workspace, 'node_modules', 'typescript'), { recursive: true });
+    await mkdir(join(home.workspace, '.github', 'workflows'), { recursive: true });
+    await mkdir(join(home.workspace, 'src'), { recursive: true });
+    await writeFile(join(home.workspace, 'src', 'index.ts'), 'export {};\n', 'utf8');
+    await writeFile(join(home.workspace, 'src', '.DS_Store'), '', 'utf8');
+    await writeFile(join(home.workspace, 'package.json'), '{"name":"example-app"}\n', 'utf8');
+    await writeFile(join(home.workspace, '.DS_Store'), '', 'utf8');
+
+    await agent.rpc.setModel({ model: MOCK_PROVIDER.model });
+    model.script(say('I see the workspace.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Look around the workspace.' }] });
+    expect(await agent.untilTurnEnd()).toContainEqual(completed);
+
+    const requests = model.requests('main');
+    expect(requests).toHaveLength(1);
+    const system = requests[0]!.view.system;
+    expect(system).toContain('The directory listing of current working directory is:');
+    const listingMatch = /The directory listing of current working directory is:\n\n```\n([\s\S]*?)\n```/.exec(system);
+    expect(listingMatch?.[1]).toBe(
+      [
+        '├── .git/',
+        '├── .github/',
+        '├── node_modules/',
+        '├── src/',
+        '│   └── index.ts',
+        '└── package.json',
+      ].join('\n'),
+    );
+    expect(listingMatch?.[1]).not.toContain('objects/');
+    expect(listingMatch?.[1]).not.toContain('typescript/');
+    expect(listingMatch?.[1]).not.toContain('.DS_Store');
+  } finally {
+    try {
+      await agent.dispose();
+    } finally {
+      await home.remove();
+    }
   }
 });
 
