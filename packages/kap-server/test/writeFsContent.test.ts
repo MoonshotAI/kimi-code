@@ -27,9 +27,8 @@ describe('PUT /api/v1/fs:content', () => {
   afterEach(async () => { await rm(file, { recursive: true, force: true }); });
   afterAll(async () => { await server?.close(); if (root) await rm(root, { recursive: true, force: true }); });
 
-  function put(path: string, text: string, revision = 'missing', environment?: string) {
+  function put(path: string, text: string, revision = 'missing') {
     const query = new URLSearchParams({ path, revision });
-    if (environment) query.set('environment_id', environment);
     return authedFetch(server, base, `/api/v1/fs:content?${query.toString()}`, { method: 'PUT', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: text });
   }
 
@@ -50,7 +49,7 @@ describe('PUT /api/v1/fs:content', () => {
     expect(await readFile(file, 'utf8')).toBe('');
   });
 
-  it('denies other home files, project instruction files, relative paths and other environments', async () => {
+  it('denies other home files, project instruction files and relative paths', async () => {
     const project = join(root, 'AGENTS.md');
     await writeFile(project, 'keep');
     for (const path of [project, join(home, 'other.txt'), 'AGENTS.md']) {
@@ -58,7 +57,6 @@ describe('PUT /api/v1/fs:content', () => {
       expect(denied.status).toBe(403);
       expect(await denied.json()).toMatchObject({ code: 40302 });
     }
-    expect((await put(file, 'no', 'missing', 'remote')).status).toBe(403);
     expect(await readFile(project, 'utf8')).toBe('keep');
     await expect(readFile(file, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });

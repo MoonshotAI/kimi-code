@@ -87,6 +87,25 @@ describe('bounded text scanning', () => {
     );
   });
 
+  it('reads balanced parentheses and spaces in bare local image paths without swallowing titles', () => {
+    const text = [
+      '![a](/Users/alice/cat(2).png)',
+      '![b](D:\\work\\截图(1).png)',
+      '![c](/Users/Alex Doe/Desktop/cat.png)',
+      '![d](D:\\My Pics\\cat(2).png)',
+      '![e](/Users/alice/cat(2).png "A (cat)")',
+      '![f](https://example.com/a b.png)',
+    ].join('\n');
+    expect(imageSources(text).map(({ src }) => src)).toEqual([
+      '/Users/alice/cat(2).png',
+      'D:\\work\\截图(1).png',
+      '/Users/Alex Doe/Desktop/cat.png',
+      'D:\\My Pics\\cat(2).png',
+      '/Users/alice/cat(2).png',
+      'https://example.com/a',
+    ]);
+  });
+
   it('bounds scanning of unclosed angle-bracketed candidates', () => {
     const text = '![x](<)'.repeat(200_000);
     const started = performance.now();

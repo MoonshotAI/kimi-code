@@ -115,6 +115,7 @@ interface RequestContext {
   revision?: number;
   workspaceRoot?: string | null;
   permissionMode?: BrowserUploadPermissionMode;
+  imageMaxEdgePx?: number;
 }
 
 const requestSession = new AsyncLocalStorage<RequestContext>();
@@ -214,7 +215,6 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
         try { context?.run?.assertActive(); }
         catch (error) { reject(error); return; }
         if (context?.sessionId) {
-          if (response.state !== undefined && context.run === undefined) browserControlOwnership.observeTurn(context.sessionId, response.state.turnId);
           if (!refreshing) {
             const allowRelease = context.run !== undefined && (command.action === 'release_tab' || command.action === 'close_tab');
             try { browserControlOwnership.assertAllowed(context.sessionId, context.revision, context.run?.run, allowRelease); }
@@ -438,8 +438,9 @@ export function runBrowserAutomation(
   signal?: AbortSignal,
   sessionId?: string,
   run?: DesktopBrowserSubagentRun,
+  imageMaxEdgePx?: number,
 ): Promise<BrowserRunResult> {
-  return requestSession.run({ sessionId, run }, () => executeBrowserAutomation(request, signal));
+  return requestSession.run({ sessionId, run, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
 }
 
 export function fitPendingDialog(dialog: BrowserPendingDialog, room: number): BrowserPendingDialog | null {
@@ -819,12 +820,12 @@ async function dispatchBrowserAutomation(
       case 'page.visual.crop': {
         const tab = await requirePageTab(request.tabId, signal);
         announce(tab.browserId);
-        return success(operation, { crop: cropBrowserScreenshot(tab.browserId, request) });
+        return success(operation, { crop: cropBrowserScreenshot(tab.browserId, request, requestSession.getStore()?.imageMaxEdgePx) });
       }
       case 'page.visual.snapshot': {
         const tab = await requireReadablePageTab(request.tabId, signal);
         announce(tab.browserId);
-        return success(operation, { tab, visual: await captureBrowserVisual(tab.browserId, signal) });
+        return success(operation, { tab, visual: await captureBrowserVisual(tab.browserId, signal, requestSession.getStore()?.imageMaxEdgePx) });
       }
       case 'page.visual.click_if_interactive': {
         const tab = await requireActivePageTab(request.tabId, signal);

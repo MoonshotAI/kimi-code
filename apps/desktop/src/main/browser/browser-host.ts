@@ -15,7 +15,7 @@ import {
   type DesktopBrowserAgentControl,
 } from './browser-tool';
 import { BrowserSubagentRunRegistry, type DesktopBrowserSubagentRun } from './browser-subagent-control';
-import { restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
+import { observeBrowserMainTurn, restoreBrowserSubagentRuns, revokeBrowserSubagentRun } from './browser-control';
 import type { BrowserControlTrigger } from '../diagnostics/telemetry-events';
 import type { BrowserDialogReminder } from './browser-automation';
 import { formatBrowserDialogReminder } from './browser-dialog-reminder';
@@ -95,6 +95,7 @@ export function createDesktopBrowserHost(
     onDidChangeAvailability: availability.event,
     allows: (sessionId) => control.enabled() || kept.has(sessionId),
     keepSession: (sessionId) => { kept.add(sessionId); },
+    observeMainTurn: observeBrowserMainTurn,
     resolveRun: (sessionId, run) => runs.resolve(sessionId, run),
     run: (request) => runDesktopBrowserTool(host, request),
     attachSubagent: (sessionId, agent) => runs.attach(sessionId, agent),

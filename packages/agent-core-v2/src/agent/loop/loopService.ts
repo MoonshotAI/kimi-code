@@ -17,12 +17,12 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
-import { AgentLoopProjector } from './projector';
-import { createStructureRecovery, createStructureResolver } from './projectionPolicy';
+import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
+import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
 import { RequestMetadataTracker, createRequestMetadataResolver } from './requestMetadata';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
-import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { createToolSelectResolver } from '#/features/toolSelect/toolSelectPolicy';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
@@ -85,7 +85,6 @@ import {
   type InitializedLlmRequestPart,
 } from '@moonshot-ai/core/llm/requester';
 import { createLlmRequesterExecution } from '@moonshot-ai/core/llm/policy/policy';
-import { withCompactionUsageBudget } from '#/agent/fullCompaction/compactionBudget';
 import { resolveMaxOutputTokens } from '#/features/providerCatalog/catalog/model/completion-budget';
 import type { ModelOverrides } from '#/features/providerCatalog/catalog/model/model.types';
 import { getProviderDefinition } from '#/features/providerCatalog/catalog/provider/provider-definition';
@@ -186,7 +185,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
 
   private readonly requesterExecution = createLlmRequesterExecution();
   private readonly observer: AgentLoopRequestObserver;
-  private readonly projector: AgentLoopProjector;
   private readonly requestMetadata: RequestMetadataTracker;
   readonly hooks: IAgentLoopService['hooks'] = {
     onWillBeginStep: new OrderedHookSlot(),
@@ -229,7 +227,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     @IAgentStateService private readonly states: IAgentStateService,
     @IWireService private readonly wire: IWireService,
     @IInstantiationService private readonly instantiation: IInstantiationService,
-    @ISessionTokenCountingService private readonly tokenCounting: ISessionTokenCountingService,
     @IProviderCatalogService private readonly providerCatalog: IProviderCatalogService,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @ISessionRequestAttributionService attribution: ISessionRequestAttributionService,
@@ -251,7 +248,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       historyRevision: this.historyRevision(),
       infiniteRetry: this.infiniteRetryEnabled,
     }));
-    this.projector = new AgentLoopProjector((anomalies) => this.observer.reportProjectionRepairs(anomalies));
     this.requestMetadata = new RequestMetadataTracker(
       scopeContext,
       dispatcher,
@@ -344,11 +340,15 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       input: snapshot.input,
     });
     this.loop = loop;
+    const structurePolicy = {
+      renderWallTime: shouldRenderWallTime,
+      onRepair: (notices: readonly LlmNoticeInput[]) => this.observer.reportProjectionRepairs(notices),
+    };
     loop.policy.addRecovery(credentialRecovery);
-    loop.policy.addRecovery(createStructureRecovery(this.projector));
+    loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);
-    loop.policy.addResolver(createStructureResolver(this.projector));
+    loop.policy.addResolver(createStructureResolver(structurePolicy));
     registerAgentMediaPolicy(loop.policy, this.mediaResolver);
     loop.policy.addResolver(createRequestMetadataResolver(
       this.requestMetadata,
@@ -375,10 +375,9 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     this.states.contributeState(turnKey);
     this.states.contributeState(loopLastRequestIdKey);
     this.states.contributeState(loopDisposingKey);
-    this._register(this.dispatcher.hooks.onDidRestore.register('loop.profile', async (_ctx, next) => {
+    this._register(this.dispatcher.afterRestore('loop.profile', async () => {
       this.profileAdapter.restore(this.journal.snapshot());
       await this.profileAdapter.afterRestore();
-      await next();
     }));
     this._register(this.catalog.onDidChange(() => {
       void this.profileAdapter.refreshBoundSubagentAllowlist().catch(() => {});
@@ -538,7 +537,6 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       profile: { systemPrompt: config.systemPrompt },
       attributes: { modelAlias: resolved.modelAlias, providerType: model.providerType },
       policy: {
-        resolvers: [{ id: 'compaction-budget', resolve: async (request: LlmRequest) => withCompactionUsageBudget(request) }],
         retry: {
           maxAttemptsPerStep: this.config.get<LoopControl>(LOOP_CONTROL_SECTION)?.maxAttemptsPerStep,
           infiniteRetry: this.infiniteRetryEnabled,

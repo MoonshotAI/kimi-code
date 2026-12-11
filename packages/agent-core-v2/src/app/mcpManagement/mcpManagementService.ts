@@ -48,6 +48,7 @@ import {
   type McpServerDescriptor,
   type McpServerInspection,
   type McpServerLocator,
+  type McpServerProbeResult,
   type McpServerTestResult,
   type McpServerTestTarget,
 } from './mcpManagement';
@@ -213,10 +214,31 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
     return { name: entry.name, ...entry.config };
   }
 
+  async probeServer(
+    server: GlobalMcpServerConfig,
+    options: { readonly cwd?: string; readonly signal?: AbortSignal } = {},
+  ): Promise<McpServerProbeResult> {
+    await this.waitForReadiness();
+    const policy = this.managedPolicy?.policy.mcp;
+    if (policy !== undefined && !isMcpServerAllowedByPolicy(policy, server.name, false)) {
+      throw new Error2(
+        ErrorCodes.REQUEST_INVALID,
+        blockedErrorMessage(`MCP server "${server.name}" cannot be tested`),
+      );
+    }
+    return this.withProbe(
+      server,
+      options.cwd,
+      (manager) => probeResult(server.name, manager),
+      options.signal,
+    );
+  }
+
   private async withProbe<T>(
     server: GlobalMcpServerConfig,
     cwd: string | undefined,
     inspect: (manager: McpConnectionManager) => T,
+    signal?: AbortSignal,
   ): Promise<T> {
     await this.waitForReadiness();
     const section = this.config.get<McpSection | undefined>(MCP_SECTION);
@@ -231,12 +253,20 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
       resolveDefaults: () => ({
         startupTimeoutMs: section?.startupTimeoutMs,
         toolTimeoutMs: section?.toolTimeoutMs,
+        maxStdioMessageBytes: section?.maxStdioMessageBytes,
       }),
     });
+    const abort = (): void => {
+      void manager.shutdown();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     try {
+      signal?.throwIfAborted();
       await manager.connectAll({ [server.name]: mcpConfigWithoutName(server) });
+      signal?.throwIfAborted();
       return inspect(manager);
     } finally {
+      signal?.removeEventListener('abort', abort);
       await manager.shutdown();
     }
   }
@@ -457,6 +487,7 @@ export class McpManagementService extends Disposable implements IMcpManagementSe
           resolveDefaults: () => ({
             startupTimeoutMs: section?.startupTimeoutMs,
             toolTimeoutMs: section?.toolTimeoutMs,
+            maxStdioMessageBytes: section?.maxStdioMessageBytes,
           }),
         });
         await manager.connectAll(probeConfigs);
@@ -623,6 +654,20 @@ function configuredMcpAuthState(
   return undefined;
 }
 
+function probeResult(name: string, manager: McpConnectionManager): McpServerProbeResult {
+  const entry = manager.get(name);
+  if (entry?.status === 'connected') {
+    return { status: 'connected', toolCount: manager.resolved(name)?.rawTools.length ?? 0 };
+  }
+  if (entry?.status === 'needs-auth') {
+    return { status: 'needs-auth', ...(entry.error === undefined ? {} : { error: entry.error }) };
+  }
+  return {
+    status: 'failed',
+    error: entry?.error ?? `MCP server "${name}" finished with status ${entry?.status ?? 'unknown'}`,
+  };
+}
+
 function standaloneTestResult(
   name: string,
   manager: McpConnectionManager,
@@ -647,6 +692,6 @@ registerScopedService(
   LifecycleScope.App,
   IMcpManagementService,
   McpManagementService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'mcpManagement',
 );

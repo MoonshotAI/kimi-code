@@ -60,6 +60,8 @@ test('reads a reply from the side lane', async ({ model }) => {
 
 ## 决定在哪一层断言
 
+`model.requests()` 和 `model.request(index)` 返回的记录带有 `receivedAt`：假模型开始处理完整请求时，测试进程的 `performance.now()` 值，单位为毫秒。它与测试进程使用同一个时钟，可用于测量发起操作到模型收到请求的耗时，不是日历时间。同一个时钟上还有 `replyStartedAt`（假模型为这个请求选定剧本步骤、开始回复的时刻）和 `settledAt`（请求进入 `finished`、`aborted`、`cut` 或 `failed` 的时刻）；还没到那一步时是 `undefined`。
+
 - **多个 provider 的共同行为**可以断言 `request.view.messages`、`view.tools`、`firstUserText` 或 `userTextsSinceReply`。例如，工具调用的下一次请求应包含一条具有匹配 `callId` 的 `role: 'tool'` 消息。[四种 provider 的同一条验收场景](../../../tests/scenarios/providers.test.ts)
 - **协议特有的字段和分块**可以断言 `request.body`、`rawBody` 或 SDK 解析出的事件。OpenAI 工具参数是字符串。Anthropic 流可携带分段参数文本，非流式的 `tool_use.input` 和 Google 的 `functionCall.args` 要求 JSON 对象。要构造畸形 SSE 或 JSON 文本，用 `rawResponse({ chunks: [...] })` 提供字符串块。[官方 SDK 的协议测试](../test/protocols.test.ts)
 - **验证 OpenAI 的思考签名**时，用 `thinkSigned('分析', 'sig-1', say('回答'))` 安排回复。流式请求读取 `choices[0].delta.reasoning_details`，非流式请求读取 `choices[0].message.reasoning_details`。在数组中找到 `type: 'encrypted'` 的项，再核对它的 `encrypted` 是否等于传入的签名。
@@ -119,9 +121,11 @@ test('reuses the first request as the cached prefix of the second', async ({ mod
 });
 ```
 
-第二个请求改了 tools、system 或者更早的消息时，夹具收尾的 `verify()` 会报出第一处不同，例如 `tools[1] Bash is missing`，并给出复用了多少 token。产品有意改写前缀时（撤销、清空上下文、媒体恢复），在触发它的请求之前用 `model.expectCacheBreak('撤销改写了上一轮回答', { at: 'history' })` 写明原因：声明只解释它之后到达的请求，声明了却没有后续请求断开同样会失败。撤销这类只该丢掉最后一段历史的操作，再加上 `keepsBefore: '被撤回的提示词'`，断点早于这条消息就会失败。创建模型时传 `requirePromptCacheKey: true`，不带缓存键的主请求也会失败（Google 协议没有键，除外）。换模型不用声明，每个模型各有一份缓存；被服务端拒绝的请求也不参与比较；子 agent 的压缩请求只压缩它自己的历史，不和主 agent 比较。子 agent 开新回合的请求（`/btw` 这类分叉、恢复后的子 agent 的下一回合）和产出它历史里最后一段回复的请求比较：分叉要完整延续给出它开头那段回答的主请求，恢复的子 agent 要延续它自己最后作答的那一步；那段回复出自另一个模型时不比较，找不到发过这段历史的请求时（例如产品重建了历史），和共享历史最长的请求比较；连第一条历史都没有请求共享时，和模型参数、system、tools 都相同的最近一个请求比较，所以重建改了第一条消息（例如子 agent 的任务）也会报出来。压缩请求生效后的第一个主请求可以换一段新历史，但模型参数、system 和 tools 仍不能变，这条只在 `kimi` provider 类型下自动识别。完整规则见 [README](../README.md#prompt-cache)。[规则用例](../test/prompt-cache.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
+第二个请求改了 tools、system 或者更早的消息时，夹具收尾的 `verify()` 会报出第一处不同，例如 `tools[1] Bash is missing`，并给出复用了多少 token。产品有意改写前缀时（撤销、清空上下文、媒体恢复），在触发它的请求之前用 `model.expectCacheBreak('撤销改写了上一轮回答', { at: 'history' })` 写明原因：声明只解释它之后到达的请求，声明了却没有后续请求断开同样会失败。撤销这类只该丢掉最后一段历史的操作，再加上 `keepsBefore: '被撤回的提示词'`，断点早于这条消息就会失败。创建模型时传 `requirePromptCacheKey: true`，不带缓存键的主请求也会失败（Google 协议没有键，除外）。换模型不用声明，每个模型各有一份缓存；被服务端拒绝的请求也不参与比较；子 agent 的压缩请求只压缩它自己的历史，不和主 agent 比较。子 agent 开新回合的请求（`/btw` 这类分叉、恢复后的子 agent 的下一回合）和产出它历史里最后一段回复的请求比较：分叉要完整延续给出它开头那段回答的主请求，恢复的子 agent 要延续它自己最后作答的那一步；那段回复出自另一个模型时不比较，找不到发过这段历史的请求时（例如产品重建了历史），和共享历史最长的请求比较；连第一条历史都没有请求共享时，和模型参数、system、tools 都相同的最近一个请求比较，所以重建改了第一条消息（例如子 agent 的任务）也会报出来。压缩请求在上一个主请求历史之后续接最新一条 Assistant 回复（含其已闭合的工具结果）和摘要指令，只要模型参数、system、tools 和之前的所有 parts 都逐字节不变就算延续前缀；因超长收缩而丢弃开头消息的重试需要显式声明 `history` 断点。压缩请求生效后的第一个主请求可以换一段新历史，但模型参数、system 和 tools 仍不能变，这条只在 `kimi` provider 类型下自动识别。完整规则见 [README](../README.md#prompt-cache)。[规则用例](../test/prompt-cache.test.ts) · [经过真实引擎](../../../tests/scenarios/providers.test.ts)
 
 `historyFeatures(messages)` 把一个请求历史里的每一项归成种类，例如 `user: text`、`reminder: Today's date is`、`assistant: thinking`、`assistant: call Bash`、`assistant: parallel calls`、`tool result: Bash in several text parts`。新 E2E 用它统计哪些种类在重启、重载或切换会话之后被账本比较过。[用例](../test/model.test.ts)
+
+`requestCost(request)` 量一个请求有多大：整个请求体的字节数，以及按协议拆出的系统提示词、工具定义、消息三段各自的字节数和条数（OpenAI 的 system、developer 消息和 Responses 的 `instructions` 算系统提示词，Google 的工具按 `functionDeclarations` 一个个算）。KAP 场景用它和入库的基线比较，挡住发给模型的内容悄悄变大。[用例](../test/model.test.ts) · [请求代价基线](../../../tests/scenarios/request-cost.test.ts)
 
 ## 检查客户端是否依赖整齐的分块
 

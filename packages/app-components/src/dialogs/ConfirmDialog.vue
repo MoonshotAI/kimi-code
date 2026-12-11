@@ -46,7 +46,8 @@ function onKeydown(event: KeyboardEvent): void {
     target instanceof HTMLAnchorElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement ||
-    target instanceof HTMLInputElement
+    target instanceof HTMLInputElement ||
+    (target instanceof Element && target.closest('[contenteditable]:not([contenteditable="false"])') !== null)
   ) {
     return;
   }
@@ -109,7 +110,8 @@ onBeforeUnmount(() => {
       </Button>
       <Button
         class="confirm-dialog__confirm"
-        :variant="variant"
+        :variant="variant === 'danger' ? 'primary' : variant"
+        :danger="variant === 'danger'"
         :loading="loading"
         @click="emit('confirm')"
       >

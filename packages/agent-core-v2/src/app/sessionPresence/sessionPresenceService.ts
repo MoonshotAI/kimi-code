@@ -146,7 +146,7 @@ export class SessionPresenceService extends Disposable implements ISessionPresen
   private hasLiveMarker(summary: SessionSummary, excludeOwnMarker: boolean): boolean {
     const sessionDir = sessionDirOf(
       this.bootstrap.homeDir,
-      projectPersistenceScope(this.bootstrap.scope('sessions'), summary.workspaceId),
+      projectPersistenceScope(this.bootstrap.scope('sessions'), summary.projectId),
       summary.id,
     );
     const ownCount = this.openDirs.get(resolve(sessionDir)) ?? 0;
@@ -210,6 +210,6 @@ registerScopedService(
   LifecycleScope.App,
   ISessionPresence,
   SessionPresenceService,
-  ScopeActivation.OnDemand,
+  ScopeActivation.OnScopeCreated,
   'sessionPresence',
 );

@@ -1,10 +1,11 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
-import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SubagentConversation, SubagentExpectation, SurfaceDriver, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, KimiAccount, PermissionMode, PlanModeState, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges } from '../support/verbs';
+import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
 const TRUST_DIALOG = 'Trust this project';
@@ -32,14 +33,25 @@ function reachesBeyondThisMachine(url: string, localHosts: ReadonlySet<string>):
   return !LOCAL_SCHEMES.has(target.protocol) && !localHosts.has(target.hostname);
 }
 
+function pageName(url: string): string {
+  const path = URL.canParse(url) ? new URL(url).pathname : '';
+  const last = path.split('/').findLast((part) => part !== '');
+  return last === undefined ? 'page' : last.replace(/\.html$/, '').replaceAll(/[^\w.-]+/g, '_');
+}
+
 export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected readonly beyond: string[] = [];
   protected readonly trace: string;
   protected readonly context: BrowserContext;
   private readonly pageErrors: string[] = [];
   private readonly name: string;
+  private readonly root: string;
+  private readonly launch: number;
   private tracing = false;
+  private traceStartedAt: number | undefined;
+  private grouped = false;
   private traceProblem: string | undefined;
+  private readonly opened: { readonly page: Page; readonly startedAt: number }[] = [];
   private renderer: RendererSurface | undefined;
   private page: Page | undefined;
   private lastPage = 'The page never became ready.';
@@ -50,6 +62,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected constructor(context: BrowserContext, root: string, name: string, launch: number, account: KimiAccount | undefined, localHosts = LOOPBACK_HOSTS) {
     this.context = context;
     this.name = name;
+    this.root = root;
+    this.launch = launch;
     this.signInAccount = account;
     this.localHosts = localHosts;
     this.trace = join(root, `${name}-${launch}-trace.zip`);
@@ -61,9 +75,13 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       this.pageErrors.push(error.stack ?? error.message);
     });
     context.on('page', (page) => {
+      this.opened.push({ page, startedAt: performance.now() });
       this.watchSockets(page);
     });
-    for (const page of context.pages()) this.watchSockets(page);
+    for (const page of context.pages()) {
+      this.opened.push({ page, startedAt: performance.now() });
+      this.watchSockets(page);
+    }
   }
 
   abstract close(): Promise<void>;
@@ -73,6 +91,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   abstract reopenState(): ReopenState;
 
   abstract kill(): Promise<void>;
+
+  abstract processId(): number | undefined;
 
   abstract networkViolations(): Promise<readonly string[]>;
 
@@ -84,8 +104,17 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   protected abstract leaveSignInPage(url: string): Promise<void>;
 
-  async signIn(): Promise<void> {
-    await this.window().signIn();
+  protected abstract titleInBrowser(url: string): Promise<string>;
+
+  protected abstract approveInBrowser(url: string): Promise<void>;
+
+  protected abstract closeInBrowser(url: string): Promise<void>;
+
+  private readonly answeredInBrowser = new Set<string>();
+
+  async signIn(ending: SignInEnding = 'signed-in'): Promise<void> {
+    await this.window().signIn(ending);
+    if (ending !== 'signed-in') return;
     const finish = this.unfinishedSetup;
     this.unfinishedSetup = undefined;
     if (finish !== undefined) await finish();
@@ -185,6 +214,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   uninstallPlugin(name: string): Promise<void> {
     return this.window().uninstallPlugin(name);
+  }
+
+  authorizeMcp(server: string): Promise<void> {
+    return this.window().authorizeMcp(server);
+  }
+
+  closeAuthorizationPage(app: string): Promise<void> {
+    return this.window().closeAuthorizationPage(app);
+  }
+
+  connectPluginApp(plugin: string, app: string): Promise<void> {
+    return this.window().connectPluginApp(plugin, app);
   }
 
   stop(): Promise<void> {
@@ -351,6 +392,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().openSession(title);
   }
 
+  openBrokenSession(title: string, problem: string): Promise<void> {
+    return this.window().openBrokenSession(title, problem);
+  }
+
   searchSession(query: string, title: string): Promise<void> {
     return this.window().searchSession(query, title);
   }
@@ -383,6 +428,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().setPlanMode(state);
   }
 
+  setSwarmMode(state: SwarmModeState): Promise<void> {
+    return this.window().setSwarmMode(state);
+  }
+
+  expectSwarm(description: string, members: readonly SwarmMemberStatus[]): Promise<void> {
+    return this.window().expectSwarm(description, members);
+  }
+
   btw(question: string, reply: string): Promise<void> {
     return this.window().btw(question, reply);
   }
@@ -409,6 +462,22 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
 
   sendWithoutModel(text: string): Promise<void> {
     return this.window().sendWithoutModel(text);
+  }
+
+  sendWithoutSignIn(text: string): Promise<void> {
+    return this.window().sendWithoutSignIn(text);
+  }
+
+  sendWithoutProject(text: string): Promise<void> {
+    return this.window().sendWithoutProject(text);
+  }
+
+  sendWhileInUse(text: string, holder: string): Promise<void> {
+    return this.window().sendWhileInUse(text, holder);
+  }
+
+  retrySend(): Promise<void> {
+    return this.window().retrySend();
   }
 
   idle(): Promise<boolean> {
@@ -485,13 +554,56 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected async startTrace(): Promise<void> {
+    this.traceStartedAt = performance.now();
     await this.context.tracing.start({ screenshots: true, snapshots: true });
     this.tracing = true;
+  }
+
+  async mark(label: string): Promise<void> {
+    if (!this.tracing) return;
+    try {
+      if (this.grouped) await this.context.tracing.groupEnd();
+      await this.context.tracing.group(label);
+      this.grouped = true;
+    } catch (error) {
+      this.traceProblem ??= `The trace could not group the step ${JSON.stringify(label)}: ${reasonOf(error)}`;
+    }
+  }
+
+  async recordings(): Promise<readonly Recording[]> {
+    const found: Recording[] = [];
+    if (this.traceStartedAt !== undefined && existsSync(this.trace)) found.push({ name: TRACE, path: this.trace, contentType: REPLAY_TYPES.trace, startedAt: this.traceStartedAt });
+    const names = new Set<string>();
+    for (const { page, startedAt } of this.opened) {
+      const video = page.video();
+      if (video === null || page.url() === 'about:blank') continue;
+      const base = page === this.page ? `${this.name}-${this.launch}` : `${this.name}-${this.launch}-${pageName(page.url())}`;
+      let name = `${base}.webm`;
+      for (let copy = 2; names.has(name); copy += 1) name = `${base}-${copy}.webm`;
+      const target = join(this.root, name);
+      const path = await video.saveAs(target).then(
+        () => target,
+        () => video.path().catch(() => undefined),
+      );
+      if (path === undefined || !existsSync(path) || statSync(path).size === 0) continue;
+      names.add(name);
+      found.push({ name, path, contentType: REPLAY_TYPES.video, startedAt });
+    }
+    return found;
   }
 
   async frame(): Promise<Frame> {
     if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
     return { kind: 'image', png: await this.page.screenshot({ scale: 'css', caret: 'initial', timeout: TIMEOUTS.wait }) };
+  }
+
+  protected shownAddress(): string {
+    if (this.page === undefined) throw new Error(`The ${this.name} page is not ready.`);
+    return this.page.url();
+  }
+
+  protected showScreen(page: Page): void {
+    this.page = page;
   }
 
   protected show(page: Page, workspace: string, menus: MenuPage): void {
@@ -504,6 +616,18 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
       account === undefined
         ? undefined
         : { account, opened: () => this.openedInBrowser(), visit: (url) => this.visitSignInPage(url), leave: (url) => this.leaveSignInPage(url) },
+      {
+        opened: () => this.openedInBrowser().filter((url) => !this.answeredInBrowser.has(url)),
+        title: (url) => this.titleInBrowser(url),
+        approve: async (url) => {
+          await this.approveInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+        close: async (url) => {
+          await this.closeInBrowser(url);
+          this.answeredInBrowser.add(url);
+        },
+      },
     );
   }
 
@@ -528,6 +652,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   protected async saveTrace(): Promise<void> {
     if (!this.tracing) return;
     this.tracing = false;
+    if (this.grouped) {
+      this.grouped = false;
+      await this.context.tracing.groupEnd().catch(() => undefined);
+    }
     try {
       await this.context.tracing.stop({ path: this.trace });
     } catch (error) {
@@ -536,7 +664,7 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
   }
 
   protected pageDiagnostics(): readonly Diagnostic[] {
-    return [...(existsSync(this.trace) ? [{ name: `${this.name}-trace`, path: this.trace }] : []), { name: `${this.name}-page`, body: this.lastPage }];
+    return [{ name: `${this.name}-page`, body: this.lastPage }];
   }
 
   protected pageProblems(): readonly string[] {

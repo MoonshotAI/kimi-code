@@ -42,7 +42,7 @@ async function onConfirm(): Promise<void> {
       {{ t('account.membershipRevokedBody') }}
     </p>
     <template #foot>
-      <Button variant="primary" size="sm" class="membership-revoked-confirm" :disabled="acknowledging" @click="void onConfirm()">
+      <Button variant="primary" class="membership-revoked-confirm" :disabled="acknowledging" @click="void onConfirm()">
         {{ t('account.membershipRevokedConfirm') }}
       </Button>
     </template>

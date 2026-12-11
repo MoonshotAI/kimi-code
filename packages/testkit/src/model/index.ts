@@ -3,6 +3,7 @@ export { acceptanceProblems, type AcceptanceOptions } from '#/model/acceptance/c
 export type { ChatDialect } from '#/model/acceptance/shared';
 export { callProblems, messageProblems } from '#/model/checks';
 export type { ChunkingOptions } from '#/model/chunking';
+export { requestCost, type RequestCost } from '#/model/cost';
 export { createFakeModel, startFakeModel, type FakeModel, type FakeModelOptions, type RequestTarget } from '#/model/fake-model';
 export type { Hold } from '#/model/holds';
 export type { PlaybackSink } from '#/model/playback';

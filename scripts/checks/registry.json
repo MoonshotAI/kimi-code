@@ -8,12 +8,12 @@
     {
       "run": "node scripts/check-comments.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md forbids comments in JS/TS code, and this check is what enforces it."
+      "why": "Reject new JS/TS comments outside the permitted syntax and ignored paths."
     },
     {
       "run": "node packages/agent-core-v2/scripts/check-import-boundaries.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md states that the agent-core-v2 layering, including the light remote executor, is enforced by this check."
+      "why": "Protect the agent-core-v2 import boundaries, including the lightweight remote executor."
     },
     {
       "run": "node scripts/checks/ratchet.mjs",
@@ -31,6 +31,11 @@
       "why": "Desktop and Web UI must compose business hooks instead of calling API or IPC directly, Pinia stores must stay isolated, and app-* packages must not self-import barrels or create new runtime cycles; this check freezes existing violations per file so refactoring only ratchets them down."
     },
     {
+      "run": "node scripts/checks/contract-boundaries.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "@moonshot-ai/kap-server/contract is the single pure-zod source of truth for KAP REST/WS DTOs; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+    },
+    {
       "run": "node scripts/checks/test-doubles.mjs",
       "in": "package.json#scripts.lint",
       "why": "New tests must script models and fake MCP servers through the shared testkit; this check freezes the legacy doubles at their current use per file so new cases cannot add to them."
@@ -38,12 +43,17 @@
     {
       "run": "node scripts/checks/fixed-waits.mjs",
       "in": "package.json#scripts.lint",
-      "why": "AGENTS.md rules out sleep- and timeout-based synchronization in tests; this check freezes the existing fixed waits per test file so new code waits for a signal instead."
+      "why": "Freeze existing fixed waits per test file so new tests synchronize on observable signals."
     },
     {
       "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint",
       "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."
+    },
+    {
+      "run": "node scripts/checks/ui-colors.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "The team bans the high-saturation colors #FF3849, #FF9500 and #16C456; this check rejects them (including RGB equivalents, alpha variants and SVG fills) with zero baseline, rejects undefined or dynamically concatenated --color-* references, and freezes legacy hardcoded chromatic colors and private color tokens per file so new UI code uses the shared semantic tokens in packages/app-ui/src/style.css."
     },
     {
       "run": "node scripts/checks/cache-check-optouts.mjs",
@@ -53,7 +63,7 @@
     {
       "run": "node scripts/checks/instructions.mjs",
       "in": "package.json#scripts.lint",
-      "why": "Agents follow the paths and links in AGENTS.md files, and every session loads the root one; this check fails on a dead reference and keeps the root file within its byte budget."
+      "why": "Keep the root instructions present and reject broken local references or stale exceptions in contributor guides."
     },
     {
       "run": "node scripts/checks/e2e-boundary.mjs",
@@ -66,9 +76,19 @@
       "why": "tests/e2e/scenarios/cache/catalog.yaml lists what may change the requests the product sends to the model service; this check fails when an entry has neither a test nor a recorded gap, when a cache scenario is not listed, when a scenario declares a different cache break than its entry promises, or when its sources registry misses a request resolver, recovery, history rebuild, wire record type, config section or slash command found in product code, or lists one that is gone."
     },
     {
+      "run": "node scripts/checks/e2e-feature-map.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "tests/e2e/feature-map lists what the product lets users do, which scenarios cover each feature and which journeys matter most, and the nightly E2E coverage report counts against it; this check fails when a slash command, settings tab, built-in tool or skill, config section, KAP operation, ACP method or experimental flag in the code has no feature, when a feature names an entry point the code no longer has or a test that does not exist, or when a scenario is not indexed. CLI commands and options are checked by apps/kimi-code/test/cli/feature-map.test.ts, which reads them from the Commander program."
+    },
+    {
       "run": "node scripts/checks/e2e-readme.mjs",
       "in": "package.json#scripts.lint",
       "why": "Each scenario directory in tests/e2e has a README saying what every scenario guards, which pull request it came from and which assertions may change; this check fails when a directory has no README, a scenario is missing from its case table or listed without a file, a row names no source pull request, or the tests/e2e/README.md index misses a directory."
+    },
+    {
+      "run": "node scripts/checks/e2e-expect-messages.mjs",
+      "in": "package.json#scripts.lint",
+      "why": "Every expect(), expect.soft() and expect.poll() written in an E2E scenario carries a Chinese description: Playwright shows it as the title of the step in the report and the run record, and as the first line of the error, so a reader learns what broke without opening the code; this check fails on an assertion in tests/e2e/scenarios without one, or whose description is not a Chinese string literal."
     },
     {
       "run": "node scripts/checks/test-preset.mjs",
@@ -86,9 +106,9 @@
       "why": "The guards are code too. Their tests keep a broken guard from silently passing everything."
     },
     {
-      "run": "node --test scripts/check-comments.test.mjs",
+      "run": "node --test 'scripts/check-*.test.mjs'",
       "in": ".github/workflows/ci.yml#jobs.lint",
-      "why": "The comment check is code too. Its tests keep a broken check from silently passing every file."
+      "why": "Discover regression tests next to root check scripts, including the comment checker. A new check test must run without a separate workflow edit."
     },
     {
       "run": "pnpm run sherif",

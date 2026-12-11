@@ -45,6 +45,7 @@ const SHORTCUT_ACTION_DEFINITIONS: Record<
   selectNextSibling: { scope: 'global', labelKey: 'shortcuts.actions.selectNextSibling.label', descKey: 'shortcuts.actions.selectNextSibling.desc', defaultBinding: 'shift+mod+]' },
   navigateBack: { scope: 'global', labelKey: 'shortcuts.actions.navigateBack.label', descKey: 'shortcuts.actions.navigateBack.desc', get defaultBinding() { return isApplePlatform() ? 'mod+[' : 'alt+arrowleft'; } },
   navigateForward: { scope: 'global', labelKey: 'shortcuts.actions.navigateForward.label', descKey: 'shortcuts.actions.navigateForward.desc', get defaultBinding() { return isApplePlatform() ? 'mod+]' : 'alt+arrowright'; } },
+  toggleDebugContext: { scope: 'global', labelKey: 'shortcuts.actions.toggleDebugContext.label', descKey: 'shortcuts.actions.toggleDebugContext.desc', defaultBinding: 'shift+mod+m', requiresSession: true },
   'composer.send': { scope: 'composer', labelKey: 'shortcuts.actions.send.label', descKey: 'shortcuts.actions.send.desc', defaultBinding: 'enter', extraBindings: ['mod+enter', 'ctrl+enter'] },
   'composer.newline': { scope: 'composer', labelKey: 'shortcuts.actions.newline.label', descKey: 'shortcuts.actions.newline.desc', defaultBinding: 'shift+enter' },
 };

@@ -42,7 +42,7 @@ import {
   fsSuggestRequestSchema,
   fsSuggestResponseSchema,
   type FsSuggestRequest,
-} from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+} from '../protocol/project-fs';
 import type { EnvironmentCapability, EnvironmentLease } from '@moonshot-ai/agent-core-v2/environment/environment';
 import { z } from 'zod';
 
@@ -64,7 +64,7 @@ import {
   fsOpenRequestSchema,
   fsRevealRequestSchema,
 } from '../protocol/rest-fs';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 
 interface FsPostReply {
   send(payload: unknown): unknown;

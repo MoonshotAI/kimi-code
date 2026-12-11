@@ -23,17 +23,7 @@ Kimi Code 对 CLI/TUI 行为、agent 工作流和公开 API 已有自己的主�
 
 ## 项目结构
 
-本仓库是 pnpm monorepo，最常用的入口：
-
-- `apps/kimi-code` — CLI / TUI
-- `apps/vscode` — VS Code 插件
-- `apps/vis` — 会话调试可视化工具
-- `packages/node-sdk` — 公开 TypeScript SDK（`@moonshot-ai/kimi-code-sdk`）
-- `packages/agent-core-v2` — 当前的 agent 引擎（v2，DI Scope 架构）；`packages/agent-core` 为 v1，正在逐步废弃
-- `packages/klient`、`kap-server`、`protocol`、`transcript`、`oauth`、`telemetry` — 内部引擎包
-- `docs/` — VitePress 双语文档站
-
-完整项目地图见 [AGENTS.md](AGENTS.md)。
+运行 `pnpm -r list --depth -1` 查看工作区包名和对应目录。
 
 ## 开发环境
 
@@ -80,11 +70,11 @@ PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会
 - 每个影响发布产物（代码、行为、公开 API）的 PR **必须**包含 changeset。
 - 仅文档、仅测试或仅 CI 的 PR 可以不加。
 - 用 `pnpm changeset` 生成并按提示操作（涉及哪些包、什么 bump 级别）。
-- 包选择与 bump 级别的仓库约定见 `.changeset/README.md`。在本仓库使用编程 agent 时，使用 `gen-changesets` 技能。
+- 包选择与版本升级级别见 [changeset 技能](contributing/skills/gen-changesets/SKILL.md)。在会话中使用[贡献者技能](contributing/skills/)时，给出对应的 `SKILL.md` 路径。
 
 ## Pull Requests
 
-PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 `gen-docs` 技能。
+PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
 
 ## 代码风格
 

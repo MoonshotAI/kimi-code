@@ -27,7 +27,7 @@ export function createHistoryImageCache() {
     },
     set(key: object, text: string, resolved: ReadonlyMap<string, string>): void {
       remove(key);
-      const images = new Map([...resolved].filter(([src, url]) => url && url !== src));
+      const images = new Map([...resolved].filter(([src, url]) => url && url !== src && !url.startsWith('blob:')));
       const size = 2 * (text.length + [...images].reduce((total, [src, url]) => total + src.length + url.length, 0));
       if (!images.size || images.size > 128 || size > 32 * 1024 * 1024) return;
       entries.set(key, { text, images, bytes: size });

@@ -110,6 +110,9 @@
             "compacting": {
               "type": "boolean"
             },
+            "compacting_started_at": {
+              "type": "string"
+            },
             "event_created_at": {
               "type": "string"
             },
@@ -2486,13 +2489,6 @@
                       "type": "string"
                     },
                     "cwd": {
-                      "deprecated": true,
-                      "type": "string"
-                    },
-                    "environment_cwd": {
-                      "type": "string"
-                    },
-                    "environment_id": {
                       "type": "string"
                     },
                     "git": {

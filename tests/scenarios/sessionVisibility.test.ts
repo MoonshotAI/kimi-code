@@ -110,6 +110,11 @@ async function postWithRc<T>(
   });
 }
 
+function directoryGroupKeyOf(workDir: string): string {
+  const dir = slashPathOf(workDir);
+  return process.platform === 'win32' ? dir.toLowerCase() : dir;
+}
+
 function workspaceKeyOf(workDir: string): string {
   const normalized = workDir.replaceAll('\\', '/').replace(/\/+$/, '');
   const base = normalized.split('/').pop() ?? normalized;
@@ -286,13 +291,13 @@ test('lists and imports sessions for an explicit target with server grouping, se
     const p1 = await listImportable(desktop.client, { target: 'desktop', limit: '1' });
     expect(p1.total).toBe(2);
     expect(p1.groups).toHaveLength(1);
-    expect(p1.groups[0]).toMatchObject({ key: cliA!.workDir, cwd: cliA!.workDir, total: 2 });
+    expect(p1.groups[0]).toMatchObject({ key: directoryGroupKeyOf(cliA!.workDir), cwd: slashPathOf(cliA!.workDir), total: 2 });
     expect(p1.groups[0]!.items).toMatchObject([{ id: cliA!.id, client_kind: 'cli' }]);
     expect(p1.next_cursor).toBeDefined();
 
     const p2 = await listImportable(desktop.client, { target: 'desktop', limit: '1', cursor: p1.next_cursor! });
     expect(p2.groups).toHaveLength(1);
-    expect(p2.groups[0]!.key).toBe(cliB!.workDir);
+    expect(p2.groups[0]!.key).toBe(directoryGroupKeyOf(cliB!.workDir));
     expect(p2.groups[0]!.items.map((item) => item.id)).toEqual([cliB!.id]);
     expect(p2.next_cursor).toBeUndefined();
 
@@ -345,7 +350,7 @@ test('lists and imports sessions for an explicit target with server grouping, se
     const workspaces = await desktop.client.rest.get<{
       items: { root: string; session_count: number; visibility?: string[] }[];
     }>('/api/v1/workspaces');
-    const wsCli = workspaces.items.find((w) => w.root === cliA!.workDir);
+    const wsCli = workspaces.items.find((w) => w.root === slashPathOf(cliA!.workDir));
     expect(wsCli?.session_count).toBe(1);
     expect(wsCli?.visibility).toEqual(['cli', 'desktop']);
 

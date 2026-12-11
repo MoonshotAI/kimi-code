@@ -241,6 +241,8 @@ export function createTaskChannel(
   const outputs: IAgentTaskOutputService = {
     _serviceBrand: undefined,
     open: (taskId) => store.open(taskId),
+    openExternalFile: (taskId) => store.openExternalFile?.(taskId) ?? store.open(taskId),
+    taskOutputPhysicalPath: (taskId) => persistence?.taskOutputPhysicalPath(taskId) ?? `/tmp/${taskId}/output.log`,
     appendTaskOutput: async (taskId, chunk) => {
       if (persistence !== undefined) {
         await persistence.appendTaskOutput(taskId, chunk);
@@ -268,6 +270,13 @@ export function createTaskChannel(
       if (output === undefined) return undefined;
       const data = Buffer.from(output.preview, 'utf-8');
       return { offset: output.totalBytes - data.byteLength, data };
+    },
+    followTaskOutput: (taskId, startOffset, listener) => {
+      const output = store.open(taskId);
+      if (output.follow !== undefined) return output.follow(startOffset, listener);
+      return output.onAppend?.((chunk, offset) => {
+        if (typeof startOffset !== 'number' || offset >= startOffset) listener(chunk, offset);
+      }) ?? (() => {});
     },
     createCompletion: async (info, toolCallId) => {
       const output = handlers.get(info.taskId)?.output(info.kind === 'question' ? 16_000 : 0);

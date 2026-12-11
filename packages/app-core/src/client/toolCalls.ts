@@ -9,6 +9,7 @@ const READ_MEDIA_TOOL_RE = /^read(?:[_-]?media(?:file)?)?$/i;
 const DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
 const MEDIA_PATH_TAG_RE = /^<(image|video|audio)\s+path="([^"]+)">$/;
 const MEDIA_PATH_IN_TEXT_RE = /<(?:image|video|audio)\s+path="([^"]+)">/;
+const MEDIA_WRAPPER_ONLY_RE = /^<(image|video|audio)\s+path="[^"]*">\s*(?:<\/\1>)?$/;
 const SYSTEM_MIME_RE = /Mime type:\s*([^.\s]+)/i;
 const SYSTEM_SIZE_RE = /Size:\s*(\d+)\s*bytes/i;
 const SYSTEM_DIMENSIONS_RE = /Original dimensions:\s*(\d+)x(\d+)\s*pixels/i;
@@ -246,7 +247,8 @@ function parseToolResultTrailer(text: string): { body: string; notices: RegExpEx
 }
 
 function stripToolResultNotices(text: string): string {
-  return parseToolResultTrailer(text).body;
+  const { body } = parseToolResultTrailer(text);
+  return MEDIA_WRAPPER_ONLY_RE.test(body.trim()) ? '' : body;
 }
 
 export function toolResultText(output: unknown): string | undefined {

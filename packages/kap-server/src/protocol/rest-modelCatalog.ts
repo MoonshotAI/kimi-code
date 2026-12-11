@@ -1,10 +1,79 @@
 import { z } from 'zod';
 
-import { PROVIDER_ID_PATTERN } from '@moonshot-ai/agent-core-v2';
-import {
-  modelCatalogItemSchema,
-  providerCatalogItemSchema,
-} from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/model/catalog';
+import { PROVIDER_ID_PATTERN } from './primitives';
+
+export const modelCatalogItemSchema = z.object({
+  provider: z.string().min(1),
+  model: z.string().min(1),
+  display_name: z.string().min(1).optional(),
+  max_context_size: z.number().int().min(1),
+  capabilities: z.array(z.string()).optional(),
+  support_efforts: z.array(z.string()).optional(),
+  default_effort: z.string().optional(),
+  upgrade: z
+    .object({
+      model: z.string().min(1),
+      migration_markdown: z.string(),
+      retirement_at: z.string().optional(),
+    })
+    .optional(),
+});
+export type ModelCatalogItem = z.infer<typeof modelCatalogItemSchema>;
+
+export const providerCatalogStatusSchema = z.enum([
+  'connected',
+  'error',
+  'unconfigured',
+]);
+export type ProviderCatalogStatus = z.infer<typeof providerCatalogStatusSchema>;
+
+export const providerCatalogItemSchema = z.object({
+  id: z.string().min(1),
+  display_name: z.string().min(1).optional(),
+  type: z.string().min(1),
+  base_url: z.string().min(1).optional(),
+  default_model: z.string().min(1).optional(),
+  api_key_env: z.string().optional(),
+  has_api_key: z.boolean(),
+  status: providerCatalogStatusSchema,
+  models: z.array(z.string().min(1)).optional(),
+});
+export type ProviderCatalogItem = z.infer<typeof providerCatalogItemSchema>;
+
+export const setDefaultModelResponseSchema = z.object({
+  default_model: z.string().min(1),
+  model: modelCatalogItemSchema,
+});
+export type SetDefaultModelResponse = z.infer<typeof setDefaultModelResponseSchema>;
+
+export const providerRefreshChangeSchema = z.object({
+  provider_id: z.string().min(1),
+  provider_name: z.string().min(1),
+  added: z.number().int().min(0),
+  removed: z.number().int().min(0),
+});
+export type ProviderRefreshChange = z.infer<typeof providerRefreshChangeSchema>;
+
+export const providerRefreshFailureSchema = z.object({
+  provider: z.string().min(1),
+  reason: z.string().min(1),
+});
+export type ProviderRefreshFailure = z.infer<typeof providerRefreshFailureSchema>;
+
+export const retiredDefaultSchema = z.object({
+  from: z.string().min(1),
+  to: z.string().min(1),
+  from_display_name: z.string().min(1),
+});
+export type RetiredDefault = z.infer<typeof retiredDefaultSchema>;
+
+export const refreshProviderModelsResponseSchema = z.object({
+  changed: z.array(providerRefreshChangeSchema),
+  unchanged: z.array(z.string().min(1)),
+  failed: z.array(providerRefreshFailureSchema),
+  retired_default: retiredDefaultSchema.optional(),
+});
+export type RefreshProviderModelsResponse = z.infer<typeof refreshProviderModelsResponseSchema>;
 
 export const listModelsResponseSchema = z.object({
   items: z.array(modelCatalogItemSchema),
@@ -164,3 +233,32 @@ export const importCustomRegistryResponseSchema = z.object({
   credential_env: z.record(z.string(), z.string()).optional(),
 });
 export type ImportCustomRegistryResponse = z.infer<typeof importCustomRegistryResponseSchema>;
+
+export const fetchProviderModelsRequestSchema = z.object({
+  type: providerWireTypeSchema,
+  base_url: z.string().trim().min(1).max(4096),
+  api_key: z.string().max(16_384).optional(),
+  provider_id: providerIdSchema.optional(),
+  headers: z.record(z.string().min(1).max(256), z.string().max(16_384)).optional(),
+  timeout_ms: z.number().int().min(1).max(30_000).optional(),
+});
+export type FetchProviderModelsRequest = z.infer<typeof fetchProviderModelsRequestSchema>;
+
+export const fetchProviderModelsResponseSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    models: z.array(
+      z.object({
+        id: z.string().min(1),
+        owned_by: z.string().optional(),
+      }),
+    ),
+  }),
+  z.object({
+    ok: z.literal(false),
+    kind: z.enum(['auth', 'not_found', 'network', 'timeout', 'parse', 'http', 'too_large']),
+    status: z.number().int().optional(),
+    detail: z.string().optional(),
+  }),
+]);
+export type FetchProviderModelsResponse = z.infer<typeof fetchProviderModelsResponseSchema>;

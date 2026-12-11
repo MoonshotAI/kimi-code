@@ -1,4 +1,5 @@
 import { LoopControlSchema } from '@moonshot-ai/agent-core-v2/agent/loop/loopControlConfig';
+import { ImageConfigSchema as CoreImageConfigSchema } from '@moonshot-ai/agent-core-v2/agent/media/imageConfig';
 import { PermissionConfigSchema } from '@moonshot-ai/agent-core-v2/agent/permissionRules/permissionConfig';
 import {
   PermissionRuleDecisionSchema,
@@ -160,10 +161,7 @@ export const McpConfigSchema = z.object({
 
 export type McpConfig = z.infer<typeof McpConfigSchema>;
 
-export const ImageConfigSchema = z.object({
-  maxEdgePx: z.number().int().min(1).optional(),
-  readByteBudget: z.number().int().min(1).optional(),
-});
+export const ImageConfigSchema = CoreImageConfigSchema;
 
 export type ImageConfig = z.infer<typeof ImageConfigSchema>;
 

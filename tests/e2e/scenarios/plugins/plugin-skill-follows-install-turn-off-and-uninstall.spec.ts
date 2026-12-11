@@ -2,11 +2,11 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { expect, offersPluginSkill, publishPlugin, scenario, type MarketplacePlugin } from '../../support/scenario';
 
-const RELEASE_KIT: MarketplacePlugin = {
+const RELEASE_KIT = {
   id: 'release-kit',
   displayName: 'Release Kit',
   skill: { name: 'release-notes', description: 'Write release notes for the project.', body: 'Start every release note with the word Shipped.' },
-};
+} satisfies MarketplacePlugin;
 
 scenario(
   'offers the skill of a plugin installed from the marketplace in new sessions, and stops offering it once the user turns the plugin off or uninstalls it',
@@ -53,7 +53,7 @@ scenario(
     await product.expectReply('Written after the uninstall.');
 
     const [installed, skilled, turnedOff, turnedOn, uninstalled] = model.requests('main');
-    expect(skilled?.userTextsSinceReply.join('\n')).toContain(RELEASE_KIT.skill.body);
-    expect([installed, turnedOff, turnedOn, uninstalled].map((request) => offersPluginSkill(request, RELEASE_KIT))).toEqual([true, false, true, false]);
+    expect(skilled?.userTextsSinceReply.join('\n'), '使用插件技能时模型收到技能正文').toContain(RELEASE_KIT.skill.body);
+    expect([installed, turnedOff, turnedOn, uninstalled].map((request) => offersPluginSkill(request, RELEASE_KIT)), '安装和重新启用后提供技能，停用和卸载后不提供').toEqual([true, false, true, false]);
   },
 );

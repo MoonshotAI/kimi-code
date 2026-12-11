@@ -119,7 +119,7 @@ function hintKeys(binding: string): string[] {
   return bindingKeyNames(binding);
 }
 
-const COLORS = ['#ff3b30', '#ff9500', '#ffcc00', '#34c759', '#00c7be', '#1783ff', '#af52de', '#ffffff'];
+const COLORS = ['#ff3b30', '#d97706', '#ffcc00', '#34c759', '#00c7be', '#1783ff', '#af52de', '#ffffff'];
 const bridge = window.shotBridge;
 const context = ref<ScreenshotOverlayContext | null>(null);
 const i18n = useI18n();

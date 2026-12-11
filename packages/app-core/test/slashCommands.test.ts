@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, formatSkillSourceLabel, hasMultipleSkillWorkspaces, matchRanges, matchSlashItem, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
+import { analyzeLeadingSlashCommand, buildSlashItems, filterCommandMatches, formatSkillSourceLabel, matchRanges, matchSlashItem, skillCommandArgs, skillDirectoryName, skillIdentity, skillRefMatches, skillSourceKind, stripSkillPrefix, type SlashCommand } from '../src/lib/slashCommands';
 import { replaceWithSourceMap } from '../src/lib/sourceMappedText';
 
 const passThrough = (item: SlashCommand): string => item.desc;
@@ -360,13 +360,13 @@ describe('same-name skill variants', () => {
     ]);
   });
 
-  it('omits the folder basename when project skills come from a single workspace', () => {
+  it('labels project skills with their folder basename even from a single workspace', () => {
     const items = buildSlashItems([
       { name: 'review', description: 'Primary', source: 'project', path: '/work/workspace/review/SKILL.md', workspaceDir: '/work/workspace/' },
       { name: 'deploy', description: 'Deploy', source: 'project', path: '/work/workspace/deploy/SKILL.md', workspaceDir: '/work/workspace' },
     ]).filter((item) => item.isSkill);
     expect(items.map((item) => item.sourceKind)).toEqual(['project', 'project']);
-    expect(items.map((item) => item.workspaceLabel)).toEqual([undefined, undefined]);
+    expect(items.map((item) => item.workspaceLabel)).toEqual(['workspace', 'workspace']);
   });
 
   it('normalizes directory basenames across separators', () => {
@@ -395,7 +395,7 @@ describe('skill source labels', () => {
     expect(items.map((item) => item.sourceKind)).toEqual(['global', 'builtin', 'plugin', 'project']);
   });
 
-  it('formats localized source labels and only appends the workspace folder when present', () => {
+  it('shows only the folder name for project skills and the localized source for the rest', () => {
     const labels: Record<string, string> = {
       'mention.project': '项目',
       'mention.global': '全局',
@@ -404,17 +404,11 @@ describe('skill source labels', () => {
     };
     const t = (key: string) => labels[key] ?? key;
     expect(formatSkillSourceLabel('project', undefined, t)).toBe('项目');
-    expect(formatSkillSourceLabel('project', 'workspace', t)).toBe('项目 · workspace');
+    expect(formatSkillSourceLabel('project', 'workspace', t)).toBe('workspace');
     expect(formatSkillSourceLabel('global', undefined, t)).toBe('全局');
     expect(formatSkillSourceLabel('builtin', undefined, t)).toBe('内置');
     expect(formatSkillSourceLabel('plugin', undefined, t)).toBe('插件');
     expect(formatSkillSourceLabel(undefined, 'workspace', t)).toBeUndefined();
-  });
-
-  it('detects multiple skill workspaces across trailing and Windows separators', () => {
-    expect(hasMultipleSkillWorkspaces([{ workspaceDir: '/work/A/' }, { workspaceDir: '/work/A' }])).toBe(false);
-    expect(hasMultipleSkillWorkspaces([{ workspaceDir: '/work/A' }, { workspaceDir: 'C:\\work\\B\\' }])).toBe(true);
-    expect(hasMultipleSkillWorkspaces([{}, { workspaceDir: '' }, { workspaceDir: '/work/A' }])).toBe(false);
   });
 });
 

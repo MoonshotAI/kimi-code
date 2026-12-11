@@ -1163,19 +1163,27 @@ describe('server-v2 session worktree recovery', () => {
 });
 
 describe('server-v2 session worktrees with a remote default environment', () => {
-  const { project, createWorktreeSession, settled } = useWorktreeServer('worktrees-remote-default', {
+  const { project, post, createWorktreeSession, settled } = useWorktreeServer('worktrees-remote-default', {
     extraConfig: ['[environments]', 'default = "far"', '', '[environments.far]', 'command = "/bin/false"', 'defaultCwd = "/tmp"', ''].join('\n'),
   });
 
-  it('creates the worktree session in the local environment', async () => {
-    const { workspaceId } = await project('remote-default');
+  it('creates plain and worktree sessions in the local environment without exposing environment fields', async () => {
+    const { root, workspaceId } = await project('remote-default');
+
+    const plainResponse = await post<Session>('/sessions', { workspace_id: workspaceId });
+    expect(plainResponse.code).toBe(0);
+    const plain = plainResponse.data;
+    expect(plain.cwd).toBe(slashPathOf(root));
+    expect(plain).not.toHaveProperty('environment_id');
+    expect(plain).not.toHaveProperty('environment_cwd');
 
     const created = await createWorktreeSession(workspaceId);
-    expect(created.environment_id).toBe('local');
+    expect(created).not.toHaveProperty('environment_id');
     const ready = await settled(created.id);
 
     expect(ready.worktree?.setup.status).toBe('ready');
-    expect(ready.environment_id).toBe('local');
+    expect(ready).not.toHaveProperty('environment_id');
+    expect(ready).not.toHaveProperty('environment_cwd');
     expect(ready.cwd).toBe(slashPathOf(ready.worktree!.path!));
   });
 });

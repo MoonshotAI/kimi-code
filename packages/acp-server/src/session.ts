@@ -8,7 +8,7 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, type ContextMessage, type IEventBus } from '@moonshot-ai/agent-core-v2';
+import { onCoreLoopEvent, type ContextMessage, type IEventBus, type IImageLimitsService } from '@moonshot-ai/agent-core-v2';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
 import { toLlmMessage } from '@moonshot-ai/agent-core-v2/wire/message';
@@ -183,6 +183,7 @@ export class AcpSession {
     private readonly acpConnection: IAcpConnection,
     elicitationForm: boolean,
     private readonly resolveOriginalsDir: ((sessionId: string) => string | undefined) | undefined,
+    private readonly imageLimits: IImageLimitsService,
     private readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined,
     private readonly hostCommands:
       | ReadonlyArray<AvailableCommand>
@@ -443,6 +444,7 @@ export class AcpSession {
     try {
       content = await compressPromptImageParts(acpBlocksToContentParts(blocks), {
         originalsDir: this.resolveOriginalsDir?.(this.sessionId),
+        maxImageEdgePx: this.imageLimits.maxEdgePx(),
       });
     } finally {
       this.pendingPromptAborts.delete(pending);

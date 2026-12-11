@@ -65,11 +65,15 @@ const contextCompactionBaseShape = {
   tokensBefore: z.number().optional(),
   tokensAfter: z.number().optional(),
   summaryOutputTokens: z.number().optional(),
+  anchorInputTokens: z.number().optional(),
   keptUserMessageCount: z.number().optional(),
   keptHeadUserMessageCount: z.number().optional(),
   appendedInjectionCount: z.number().optional(),
   droppedCount: z.number().optional(),
   legacyTail: z.boolean().optional(),
+  postCompactionBudget: z.number().optional(),
+  protectedTailStart: z.number().int().nonnegative().optional(),
+  retentionStrategy: z.string().optional(),
   wireLines: z
     .object({ start: z.number().int().nonnegative(), end: z.number().int().nonnegative() })
     .optional(),

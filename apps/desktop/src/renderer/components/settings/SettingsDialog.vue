@@ -34,8 +34,8 @@ import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
 import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
@@ -554,6 +554,7 @@ function copyServerAddress(): void {
 }
 
 const updateTracker = useUpdateStatus();
+const { debugContextVisible, setDebugContextVisible } = useDebugContextOverlay();
 const checkingUpdate = ref(false);
 const checkResult = ref<UpdateCheckResult | null>(null);
 
@@ -996,7 +997,7 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
+              <Button variant="secondary" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
                 {{ t('settings.preventLidSleepRepair') }}
               </Button>
             </div>
@@ -1120,8 +1121,8 @@ defineExpose({ confirmDiscard });
                 </span>
                 <span class="account-sub">{{ accountSubtitle }}</span>
               </span>
-              <Button v-if="signedIn && !rcMode" variant="danger" size="sm" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-              <Button v-else-if="!signedIn" variant="primary" size="sm" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+              <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+              <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
             </div>
             </div>
           </section>
@@ -1314,7 +1315,7 @@ defineExpose({ confirmDiscard });
                 <span v-if="checkResultText" class="hint">{{ checkResultText }}</span>
                 <span v-else class="hint">{{ t('settings.checkUpdateHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="checkingUpdate" @click="onCheckUpdate">
+              <Button variant="secondary" :disabled="checkingUpdate" @click="onCheckUpdate">
                 {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
               </Button>
             </div>
@@ -1339,11 +1340,29 @@ defineExpose({ confirmDiscard });
               <span class="rlabel">
                 {{ t('settings.debugMode') }}
                 <span class="hint">{{ t('settings.debugModeHint') }}</span>
+                <span v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+                </span>
+                <span v-else-if="debugModeLockSource() === '?debug=1'" class="hint">
+                  {{ t('settings.debugModeLockedByUrl') }}
+                </span>
               </span>
               <Switch
-                :model-value="isTraceEnabled()"
+                :model-value="isDebugModeEnabled()"
+                :disabled="debugModeLockSource() !== null"
                 :label="t('settings.debugMode')"
-                @update:model-value="setTraceEnabled"
+                @update:model-value="setDebugModeEnabled"
+              />
+            </div>
+            <div v-if="isDebugModeEnabled()" class="row debug-context-row">
+              <span class="rlabel">
+                {{ t('settings.debugContext') }}
+                <span class="hint">{{ t('settings.debugContextHint') }}</span>
+              </span>
+              <Switch
+                :model-value="debugContextVisible"
+                :label="t('settings.debugContext')"
+                @update:model-value="setDebugContextVisible"
               />
             </div>
             <div class="row">
@@ -1351,7 +1370,7 @@ defineExpose({ confirmDiscard });
                 {{ t('settings.exportLog') }}
                 <span class="hint">{{ t('settings.exportLogHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
+              <Button variant="secondary" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
             </div>
             </div>
           </section>
@@ -1613,11 +1632,11 @@ defineExpose({ confirmDiscard });
                       <div class="archive-name">{{ s.title }}</div>
                       <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
                     </div>
-                    <Button variant="secondary" size="sm" @click="onRestore(s.id)">
+                    <Button variant="secondary" @click="onRestore(s.id)">
                       <Icon name="undo" size="sm" />
                       <span>{{ t('settings.archivedRestore') }}</span>
                     </Button>
-                    <Button variant="danger" size="sm" @click="onDeleteArchived(s)">
+                    <Button variant="secondary" danger @click="onDeleteArchived(s)">
                       <Icon name="trash" size="sm" />
                       <span>{{ t('admin.delete') }}</span>
                     </Button>
@@ -1664,6 +1683,9 @@ defineExpose({ confirmDiscard });
 <style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
 
 <style scoped>
+.settings-group > .row.debug-context-row {
+  padding-left: calc(var(--space-4) + var(--space-6));
+}
 .sd {
   display: grid;
   grid-template-columns: 184px 1fr;

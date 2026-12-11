@@ -14,7 +14,7 @@ scenario(
     await product.approve();
     await product.waitIdle();
 
-    expect(model.requests('main')).toHaveLength(2);
+    expect(model.requests('main'), '批准编辑后只向模型回传一次执行结果').toHaveLength(2);
     await product.expectTool({ name: 'Edit', target: 'notes/n.txt', status: 'done' });
     await product.expectReply('Marked n.txt as final.');
     await workspace.expectFile('notes/n.txt', 'title: launch\nstatus: final\nreviewed: yes\nowner: ops\n');

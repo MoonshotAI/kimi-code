@@ -30,6 +30,7 @@ import {
   ISessionContext,
   reloadOnStale,
   resumeSessionById,
+  IImageLimitsService,
   ITelemetryService,
   applyPromptMetadataUpdate,
   Error2,
@@ -74,7 +75,7 @@ import { requestLog } from '../lib/requestLog';
 import { defineRoute, type RouteDefinition } from '../middleware/defineRoute';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, resolveActionTarget, runAction } from './action-dispatch';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { withdrawHeldPrompt } from '../services/worktrees/heldPrompts';
 import { skillsForCheckout } from './checkoutSkillPaths';
 import { holdSubmissionForWorktree } from './worktreeHold';
@@ -146,6 +147,9 @@ async function assertActivatableSkills(
   for (const skill of skills) {
     const definition = catalog.catalog.getSkill(skill.name, skill.path);
     if (definition === undefined) {
+      if (catalog.catalog.isDisabled(skill.name, skill.path)) {
+        throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" is disabled`);
+      }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skill.name}" was not found`);
     }
     if (!isUserActivatableSkillType(definition.metadata.type)) {
@@ -458,6 +462,7 @@ export async function runPromptSubmission(
           core.accessor.get(IBootstrapService).cacheDir,
           {
             telemetry,
+            maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
             providerType: resolved.profile.getModelProviderType(body.model),
             resolveOriginalsTarget: environmentMedia.resolveOriginalsTarget ?? (async () => {
               try {

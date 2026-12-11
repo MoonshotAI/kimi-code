@@ -2,7 +2,7 @@ import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '@moonshot-ai/app-core/api';
 import type { BootStage } from '@moonshot-ai/app-core/lib';
-import { isSessionAdminLocation, logError, logInfo, logWarn, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
+import { logError, logInfo, logWarn, mainViewFromLocation, readSessionIdFromLocation } from '@moonshot-ai/app-core/lib';
 import { traceKeyEvent } from '../lib/trace';
 import { authStore, type AuthCheckResult } from '../stores/auth';
 import { configStore } from '../stores/config';
@@ -254,9 +254,8 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
       }
 
       await deps.bindSessionRoute();
-      const sessionAdminDeepLink =
-        typeof window !== 'undefined' && isSessionAdminLocation(routeLocation());
-      if (sessionAdminDeepLink) rawState.mainView = 'sessionAdmin';
+      const deepLinkMainView = typeof window !== 'undefined' ? mainViewFromLocation(routeLocation()) : 'chat';
+      rawState.mainView = deepLinkMainView;
       const urlSessionId =
         typeof window !== 'undefined' ? readSessionIdFromLocation(routeLocation()) : undefined;
       let allowMostRecent = true;
@@ -280,7 +279,7 @@ export function createWorkspaceBoot(rawState: ExtendedState, deps: WorkspaceBoot
         await hydrateTarget(nextSession.id);
         if (!sessionsStore().activeSessionId && !sessionListStore().hasDeletedTombstone(nextSession.id)) {
           await trace('session', 'select', () => deps.sessionSelection.selectSession(nextSession.id, {
-            urlMode: sessionAdminDeepLink ? 'none' : 'replace',
+            urlMode: deepLinkMainView !== 'chat' ? 'none' : 'replace',
             skipTrack: true,
           }));
           options.signal.throwIfAborted();

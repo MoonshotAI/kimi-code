@@ -8,10 +8,15 @@ on:
         type: string
         default: ''
       shards:
-        description: Windows runners that split the whole suite. Ignored when tests are given.
+        description: Runners that split the whole suite. Ignored when tests are given.
         type: choice
         options: ['1', '2', '4', '6', '8']
         default: '6'
+      system:
+        description: The system the tests run on
+        type: choice
+        options: [windows, macos]
+        default: windows
   pull_request:
     paths:
       - '.github/workflows/desktop-ci.yml'
@@ -51,11 +56,14 @@ jobs:
           apps/desktop/tests/main/server/embedded-server.test.ts apps/desktop/tests/main/server/windows-bash-runtime.test.ts
           apps/desktop/tests/main/terminal/manager.test.ts --testTimeout=30000
 
-  # 手动触发：在 Windows 上跑单测，不填 tests 时按 shards 分片跑全量，填了就只跑这些文件。E2E 的每晚运行也调用同一个工作流。
-  windows-suite:
-    name: Windows unit tests
+  # 手动触发：在 Windows 或 macOS 上跑单测，不填 tests 时按 shards 分片跑全量，填了就只跑这些文件。E2E 的每晚运行也调用同一个工作流。
+  # macOS 的 runner 全组织同时最多 5 台，发版、canary 和每晚的 E2E 都要用，手动跑 macOS 时 shards 别超过 2。
+  unit-suite:
+    name: ${{ inputs.system == 'macos' && 'macOS' || 'Windows' }} unit tests
     if: github.event_name == 'workflow_dispatch'
-    uses: ./.github/workflows/windows-unit-tests.yml
+    uses: ./.github/workflows/unit-tests.yml
     with:
+      os: ${{ inputs.system == 'macos' && 'macos-15' || 'windows-latest' }}
+      label: ${{ inputs.system }}
       tests: ${{ inputs.tests }}
       shards: ${{ inputs.shards }}

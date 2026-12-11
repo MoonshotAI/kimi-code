@@ -1,39 +1,28 @@
 import {
-  builtinProductSkillsEnabled,
-  visibleBuiltinSkills,
   Error2,
   ErrorCodes,
-  EXTRA_SKILL_DIRS_SECTION,
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentSkillService,
   IBootstrapService,
-  IConfigService,
   IFileService,
-  IFlagService,
-  IPluginService,
   ISessionContext,
   ISessionIndex,
   ISessionMediaStore,
   ISessionSkillCatalog,
-  ISkillDiscovery,
+  IImageLimitsService,
   ITelemetryService,
   IProjectService,
-  InMemorySkillCatalog,
+  ISkillManager,
+  isError2,
+  listProjectSkills,
   isUserActivatableSkillType,
   reloadOnStale,
   resumeSessionById,
-  MERGE_ALL_AVAILABLE_SKILLS_SECTION,
-  SKILL_SOURCE_PRIORITY,
-  configuredRoots,
-  projectRootsForDirs,
   sessionMediaOriginalsDir,
-  userRoots,
   type ISessionScopeHandle,
   type Scope,
-  type SkillDefinition,
-  type ExtraSkillDirsConfig,
-  type MergeAllAvailableSkillsConfig,
+  type SkillEntry,
   IAgentLoopService,
 } from '@moonshot-ai/agent-core-v2';
 import { join } from 'node:path';
@@ -52,19 +41,24 @@ import {
   type PromptMediaPreparation,
 } from '../lib/promptMedia';
 import { requestLog } from '../lib/requestLog';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import { ensureMainAgent as ensureMainAgentHandle } from '../transport/mainAgent';
 import {
   activateSkillRequestSchema,
   activateSkillResultSchema,
+  listSkillEntriesQuerySchema,
+  listSkillEntriesResponseSchema,
   listSkillsResponseSchema,
+  setSkillEnabledRequestSchema,
+  skillEntrySchema,
   type ActivateSkillRequest,
+  type SkillEntryWire,
 } from '../protocol/rest-skill';
 import { workspaceIdParamSchema } from '../protocol/rest-workspace';
 import type { SkillDescriptor } from '../protocol/skill';
 import { parseActionSuffix } from './action-suffix';
-import { sendEnvironmentError } from './environment';
+import { sendEnvironmentError } from '../lib/environmentError';
 import { beginPromptAttempt, type PromptAttempt } from './prompts';
 import {
   sendMappedError as sendSessionMappedError,
@@ -73,24 +67,7 @@ import {
 import { holdSkillActivationForWorktree } from './worktreeHold';
 import { skillsForCheckout } from './checkoutSkillPaths';
 
-interface SkillsRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type SkillsRouteHost = GetRouteHost & PostRouteHost;
 
 const sessionIdParamSchema = z.object({
   session_id: z.string().min(1),
@@ -182,7 +159,7 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
         return;
       }
       const skills = (
-        await listWorkspaceSkillsForRoots(core, ws.root, ws.additionalDirs)
+        await listProjectSkills(core.accessor, ws.root, ws.additionalDirs)
       ).map(toProtocolSkill);
       reply.send(okEnvelope({ skills }, req.id));
     },
@@ -191,6 +168,84 @@ export function registerSkillsRoutes(app: SkillsRouteHost, core: Scope): void {
     listWorkspaceSkillsRoute.path,
     listWorkspaceSkillsRoute.options,
     listWorkspaceSkillsRoute.handler as Parameters<SkillsRouteHost['get']>[2],
+  );
+
+  const listSkillEntriesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/skills',
+      querystring: listSkillEntriesQuerySchema,
+      success: { data: listSkillEntriesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.WORKSPACE_NOT_FOUND]: {},
+      },
+      description:
+        'List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project and does not filter global ones. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.',
+      tags: ['skills'],
+      operationId: 'listSkillEntries',
+    },
+    async (req, reply) => {
+      try {
+        const entries = await core.accessor.get(ISkillManager).list({
+          ...(req.query.source === undefined ? {} : { sources: [req.query.source].flat() }),
+          ...(req.query.scope === undefined ? {} : { scopes: [req.query.scope].flat() }),
+          ...(req.query.project_id === undefined ? {} : { projectId: req.query.project_id }),
+        });
+        reply.send(okEnvelope({ skills: entries.map(toSkillEntryWire) }, req.id));
+      } catch (error) {
+        if (isError2(error) && error.code === ErrorCodes.WORKSPACE_NOT_FOUND) {
+          reply.send(errEnvelope(ErrorCode.WORKSPACE_NOT_FOUND, error.message, req.id));
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+  app.get(
+    listSkillEntriesRoute.path,
+    listSkillEntriesRoute.options,
+    listSkillEntriesRoute.handler as Parameters<SkillsRouteHost['get']>[2],
+  );
+
+  const setSkillEnabledRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/skills::set-enabled',
+      body: setSkillEnabledRequestSchema,
+      success: { data: skillEntrySchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.SKILL_NOT_FOUND]: {},
+      },
+      description:
+        'Enable or disable one custom skill (global or project) by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry; when several local projects read the same skill, the first one is returned.',
+      tags: ['skills'],
+      operationId: 'setSkillEnabled',
+    },
+    async (req, reply) => {
+      try {
+        const entry = await core.accessor.get(ISkillManager).setEnabled(req.body.path, req.body.enabled);
+        reply.send(okEnvelope(toSkillEntryWire(entry), req.id));
+      } catch (error) {
+        if (isError2(error)) {
+          if (error.code === ErrorCodes.SKILL_NOT_FOUND) {
+            reply.send(errEnvelope(ErrorCode.SKILL_NOT_FOUND, error.message, req.id));
+            return;
+          }
+          if (error.code === ErrorCodes.REQUEST_INVALID || error.code === ErrorCodes.CONFIG_INVALID) {
+            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
+            return;
+          }
+        }
+        throw error;
+      }
+    },
+  );
+  app.post(
+    setSkillEnabledRoute.path,
+    setSkillEnabledRoute.options,
+    setSkillEnabledRoute.handler as Parameters<SkillsRouteHost['post']>[2],
   );
 
   const activateSkillRoute = defineRoute(
@@ -307,6 +362,9 @@ export async function runSkillActivation(
         await catalog.ready;
         const skill = catalog.catalog.getSkill(skillId, body.path);
         if (skill === undefined) {
+          if (catalog.catalog.isDisabled(skillId, body.path)) {
+            throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" is disabled`);
+          }
           throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${skillId}" was not found`);
         }
         if (!isUserActivatableSkillType(skill.metadata.type)) {
@@ -335,6 +393,7 @@ export async function runSkillActivation(
             core.accessor.get(IBootstrapService).cacheDir,
             {
               telemetry,
+              maxImageEdgePx: core.accessor.get(IImageLimitsService).maxEdgePx(),
               providerType: mainAgent.accessor
                 .get(IAgentLoopService)
                 .getModelProviderType(),
@@ -378,62 +437,20 @@ export async function runSkillActivation(
   return reloadOnStale(core.accessor, session_id, activateOnce);
 }
 
-async function listWorkspaceSkillsForRoots(
-  core: Scope,
-  workDir: string,
-  additionalDirs: readonly string[],
-): Promise<readonly SkillDefinition[]> {
-  const discovery = core.accessor.get(ISkillDiscovery);
-  const bootstrap = core.accessor.get(IBootstrapService);
-  const plugins = core.accessor.get(IPluginService);
-  const config = core.accessor.get(IConfigService);
-  const flags = core.accessor.get(IFlagService);
-  await config.ready;
-  const extraSkillDirs = config.get<ExtraSkillDirsConfig>(EXTRA_SKILL_DIRS_SECTION) ?? [];
-  const mergeAllAvailableSkills =
-    config.get<MergeAllAvailableSkillsConfig>(MERGE_ALL_AVAILABLE_SKILLS_SECTION) ?? true;
-  const explicitDirs = bootstrap.args.skillDirs ?? [];
-  const useExplicitDirs = explicitDirs.length > 0;
-  const rootOptions = { mergeAllAvailableSkills };
-
-  const [userRootList, projectRootList, explicitRootList, extraRootList, pluginRootList] = await Promise.all([
-    useExplicitDirs ? Promise.resolve([]) : userRoots(bootstrap.homeDir, bootstrap.osHomeDir, rootOptions),
-    useExplicitDirs
-      ? Promise.resolve([])
-      : projectRootsForDirs([workDir, ...additionalDirs], rootOptions),
-    useExplicitDirs
-      ? configuredRoots(explicitDirs, [workDir], bootstrap.osHomeDir, 'user')
-      : Promise.resolve([]),
-    configuredRoots(extraSkillDirs, [workDir, ...additionalDirs], bootstrap.osHomeDir, 'extra'),
-    plugins.pluginSkillRoots(),
-  ]);
-  const [user, project, explicit, extra, plugin] = await Promise.all([
-    discovery.discover(userRootList),
-    discovery.discover(projectRootList),
-    discovery.discover(explicitRootList),
-    discovery.discover(extraRootList),
-    discovery.discover(pluginRootList),
-  ]);
-
-  const catalog = new InMemorySkillCatalog();
-  const builtinSkills = visibleBuiltinSkills(builtinProductSkillsEnabled(config), flags);
-  const ordered = [
-    {
-      skills: builtinSkills,
-      variants: builtinSkills,
-      priority: SKILL_SOURCE_PRIORITY.builtin,
-    },
-    { skills: plugin.skills, variants: plugin.variants, priority: SKILL_SOURCE_PRIORITY.plugin },
-    { skills: extra.skills, variants: extra.variants, priority: SKILL_SOURCE_PRIORITY.extra },
-    { skills: user.skills, variants: user.variants, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: explicit.skills, variants: explicit.variants, priority: SKILL_SOURCE_PRIORITY.user },
-    { skills: project.skills, variants: project.variants, priority: SKILL_SOURCE_PRIORITY.workspace },
-  ].toSorted((a, b) => a.priority - b.priority);
-  for (const { skills, variants } of ordered) {
-    for (const skill of skills) catalog.register(skill, { replace: true });
-    catalog.registerVariants(variants, { replace: true });
-  }
-  return catalog.listSkills();
+function toSkillEntryWire(entry: SkillEntry): SkillEntryWire {
+  return {
+    name: entry.name,
+    description: entry.description,
+    source: entry.source,
+    scope: entry.scope,
+    ...(entry.path === undefined ? {} : { path: entry.path }),
+    ...(entry.projectId === undefined ? {} : { project_id: entry.projectId }),
+    ...(entry.projectDir === undefined ? {} : { project_dir: entry.projectDir }),
+    ...(entry.plugin === undefined ? {} : { plugin: { ...entry.plugin } }),
+    enabled: entry.enabled,
+    toggleable: entry.toggleable,
+    ...(entry.type === undefined ? {} : { type: entry.type }),
+  };
 }
 
 type SkillElement = ReturnType<ISessionSkillCatalog['catalog']['listSkills']>[number];

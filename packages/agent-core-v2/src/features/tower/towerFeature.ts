@@ -37,7 +37,7 @@ export class TowerFeature extends Feature {
       assembledFlagServices.delete(flags);
     });
     this.contributeService(LifecycleScope.App, ITowerRateLimitService, TowerRateLimitService, {
-      activation: ScopeActivation.OnDemand,
+      activation: ScopeActivation.OnScopeCreated,
     });
     this.contributeService(LifecycleScope.Agent, ITowerExecTool, TowerExecTool, {
       activation: ScopeActivation.OnDemand,

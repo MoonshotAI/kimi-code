@@ -7,10 +7,9 @@ import type { SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import {
   SessionInfoPopover,
+  SessionPullRequestState,
   SessionWorktreeIcon,
   pullRequestIcon,
-  pullRequestStateKey,
-  pullRequestStateLabel,
   type SessionWorktreeDisplay,
 } from '@moonshot-ai/app-components/support';
 
@@ -231,7 +230,7 @@ function openPr(url: string): void {
           >
             <span class="sif-ico"><Icon :name="pullRequestIcon(pr.state)" size="md" /></span>
             <span class="sif-pr-number">PR #{{ pr.number }}</span>
-            <span class="sif-pr-state" :class="`pr-${pullRequestStateKey(pr.state)}`">{{ pullRequestStateLabel(pr.state) }}</span>
+            <SessionPullRequestState class="sif-pr-state" :state="pr.state" />
           </button>
         </Tooltip>
         <div v-else-if="prPending" class="sif-line sif-pr-pending">
@@ -288,10 +287,5 @@ function openPr(url: string): void {
 .sif-add { color: var(--color-diff-add-fg); }
 .sif-del { color: var(--color-diff-del-fg); }
 .sif-pr-number { flex: 1; font-family: var(--font-ui); }
-.sif-pr-state { flex: none; padding: 0 var(--space-1-5); border: var(--p-hairline) solid transparent; border-radius: var(--radius-full); font-size: 11px; line-height: 16px; }
-.sif-pr-state.pr-open { color: var(--color-success); background: var(--color-success-soft); border-color: var(--color-success-bd); }
-.sif-pr-state.pr-merged { color: var(--color-done); background: var(--color-done-soft); border-color: var(--color-done-bd); }
-.sif-pr-state.pr-closed { color: var(--color-danger); background: var(--color-danger-soft); border-color: var(--color-danger-bd); }
-.sif-pr-state.pr-draft,
-.sif-pr-state.pr-unknown { color: var(--color-text-muted); background: var(--color-well); border-color: var(--color-line); }
+.sif-pr-state { flex: none; }
 </style>

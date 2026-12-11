@@ -68,7 +68,7 @@ import {
   type SessionCreateSource,
   type SessionWillCloseEvent,
 } from '#/project/sessionLifecycle/sessionLifecycle';
-import { createHooks, OrderedHookSlot } from '#/hooks';
+import { createHooks } from '#/hooks';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
@@ -415,7 +415,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: async () => {},
           } as unknown as IEventDispatcher);
         },
@@ -906,7 +905,6 @@ describe('IExternalHooksRunnerService integration', () => {
           reg.defineInstance(IWireService, stubAgentWire());
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: async () => {},
           } as unknown as IEventDispatcher);
         },
@@ -1322,7 +1320,6 @@ describe('IExternalHooksRunnerService integration', () => {
           });
           reg.defineInstance(IEventDispatcher, {
             _serviceBrand: undefined,
-            hooks: { onDidRestore: new OrderedHookSlot() },
             dispatch: async () => {},
           } as unknown as IEventDispatcher);
           reg.definePartialInstance(IAgentFullCompactionService, {
@@ -1957,6 +1954,7 @@ describe('IExternalHooksRunnerService integration', () => {
         promise: Promise.resolve({ tokensAfter: 0 } as unknown as CompactionResult),
         trigger: 'auto',
         tokenCount: 1,
+        startedAt: Date.now(),
       });
       await flushMicrotasks();
       await new Promise<void>((resolve) => setTimeout(resolve, 0));

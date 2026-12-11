@@ -37,10 +37,10 @@ scenario('shows the to-do list the agent keeps while a turn runs and after it, f
   await product.expectTodos(FINISHED);
 
   const requests = model.requests('main');
-  expect(requests).toHaveLength(5);
-  expect(requests[1]?.texts('tool').join('\n')).toContain('[in_progress] Draft the notes');
-  expect(requests[2]?.texts('tool').join('\n')).toContain('[in_progress] Tag the release');
-  expect(requests[4]?.texts('tool').join('\n')).toContain('[done] Publish the build');
+  expect(requests, '三次待办更新各回传一次结果，无额外请求').toHaveLength(5);
+  expect(requests[1]?.texts('tool').join('\n'), '首次更新后模型获知起草说明正在进行').toContain('[in_progress] Draft the notes');
+  expect(requests[2]?.texts('tool').join('\n'), '同一轮更新后模型获知标记发布正在进行').toContain('[in_progress] Tag the release');
+  expect(requests[4]?.texts('tool').join('\n'), '完成后模型获知发布构建已完成').toContain('[done] Publish the build');
 
   await product.newSession();
   await product.expectTodos([]);

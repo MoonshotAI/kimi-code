@@ -29,8 +29,6 @@
 }
 
 .global-feedback-form {
-  --feedback-red: light-dark(#ff3849, #ff4756);
-  --feedback-blue-wash: color-mix(in srgb, var(--color-accent) 10%, transparent);
   --feedback-label-height: round(calc(var(--ui-b2) * 1.42), 1px);
   --feedback-caption-height: round(calc(var(--ui-c1) * 1.5), 1px);
   --color-text: var(--color-send-bg);
@@ -113,7 +111,7 @@
 
 .global-feedback-categories .ui-pill.is-active,
 .global-feedback-categories .ui-pill.is-active:hover:enabled {
-  background: var(--feedback-blue-wash);
+  background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
@@ -134,7 +132,7 @@
 
 .global-feedback-label { justify-content: space-between; }
 .global-feedback-label label { font-weight: var(--weight-medium); }
-.global-feedback-label label span { margin-inline-start: 2px; color: var(--feedback-red); }
+.global-feedback-label label span { margin-inline-start: 2px; color: var(--color-danger); }
 
 .global-feedback-count,
 .global-feedback-media-hint,
@@ -146,7 +144,7 @@
 }
 
 .global-feedback-count { color: var(--color-text-quaternary); }
-.global-feedback-form .is-over { color: var(--feedback-red); }
+.global-feedback-form .is-over { color: var(--color-danger); }
 
 .global-feedback-description .ui-textarea {
   height: 112px;
@@ -346,7 +344,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--feedback-red);
+  color: var(--color-danger);
 }
 
 .global-feedback-error::before {
@@ -360,7 +358,6 @@
 
 .global-feedback-drag {
   --drop-accent: var(--color-accent);
-  --drop-wash: light-dark(#e7f2ff, #131e2a);
   position: absolute;
   inset: 56px 16px 16px;
   display: flex;
@@ -370,7 +367,7 @@
   gap: var(--space-2);
   padding: var(--space-4);
   border-radius: 12px;
-  background: var(--drop-wash);
+  background: var(--color-accent-soft);
   color: var(--color-text-faint);
   text-align: center;
   pointer-events: none;
@@ -388,8 +385,8 @@
 .global-feedback-drag-border rect { width: calc(100% - 1.5px); height: calc(100% - 1.5px); }
 
 .global-feedback-drag.is-full {
-  --drop-accent: var(--feedback-red);
-  --drop-wash: light-dark(#ffeded, #2a1818);
+  --drop-accent: var(--color-danger);
+  background: var(--color-danger-soft);
 }
 .global-feedback-drag > strong { color: var(--drop-accent); font-weight: var(--weight-medium); }
 .global-feedback-drag > span:last-child { font-size: var(--ui-c1); line-height: var(--feedback-caption-height); }

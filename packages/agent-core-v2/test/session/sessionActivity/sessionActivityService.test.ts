@@ -15,7 +15,6 @@ import { Emitter } from '#/_base/event';
 import { abortError, userCancellationReason } from '#/_base/utils/abort';
 import { IEventBus } from '#/app/event/eventBus';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import { OrderedHookSlot } from '#/hooks';
 import type { Event2, Event2Class } from '#/app/event/event2';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -68,7 +67,7 @@ class FakeAgentHandle {
   readonly kind = LifecycleScope.Agent;
   readonly bus = new FakeBus();
   readonly state = new AgentStateService();
-  readonly restoreSlot = new OrderedHookSlot<Record<string, never>>();
+  readonly afterRestoreTasks: Array<() => void | Promise<void>> = [];
   loopState: 'idle' | 'running' = 'idle';
   activeTasks: string[] = [];
   compactingValue: unknown = null;
@@ -80,7 +79,14 @@ class FakeAgentHandle {
     this.accessor = {
       get: (token: unknown) => {
         if (token === IEventBus) return this.bus;
-        if (token === IEventDispatcher) return { hooks: { onDidRestore: this.restoreSlot } };
+        if (token === IEventDispatcher) {
+          return {
+            afterRestore: (_id: string, task: () => void | Promise<void>) => {
+              this.afterRestoreTasks.push(task);
+              return { dispose: () => {} };
+            },
+          };
+        }
         if (token === IAgentLoopService) {
           return { snapshot: () => ({ state: this.loopState }) };
         }
@@ -151,7 +157,7 @@ class FakeAgentHandle {
   }
 
   async runRestore(): Promise<void> {
-    await this.restoreSlot.run({});
+    for (const task of this.afterRestoreTasks) await task();
   }
 
   dispose(): void {}
@@ -208,9 +214,6 @@ class FakeAgentLifecycle implements IAgentLifecycleService {
     throw new Error('not implemented');
   }
   remove(): Promise<void> {
-    throw new Error('not implemented');
-  }
-  broadcastPermissionMode(): void {
     throw new Error('not implemented');
   }
   adopt(): AgentContext {

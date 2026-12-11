@@ -1,3 +1,4 @@
+import type { MediaMetadata } from '#/llm/media-metadata';
 import type { TokenUsage } from '#/llm/usage';
 
 export type FinishReason =
@@ -55,18 +56,21 @@ export interface ImageURLPart {
   type: 'image_url';
   imageUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface AudioURLPart {
   type: 'audio_url';
   audioUrl: { url: string; id?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export interface VideoURLPart {
   type: 'video_url';
   videoUrl: { url: string; id?: string; name?: string };
   omitted?: MediaPlaceholderReason;
+  media?: MediaMetadata;
 }
 
 export type MediaPart = ImageURLPart | AudioURLPart | VideoURLPart;
@@ -273,6 +277,14 @@ export interface AssistantMessage {
   attributes?: AssistantMessageAttributes;
 }
 
+export interface SettledAssistantMessageAttributes extends AssistantMessageAttributes {
+  readonly usage: TokenUsage;
+}
+
+export interface SettledAssistantMessage extends AssistantMessage {
+  readonly attributes: SettledAssistantMessageAttributes;
+}
+
 export interface ToolMessage {
   readonly role: 'tool';
   content: ContentPart[];
@@ -421,6 +433,16 @@ export function createUserMessage(
 
 export function createAssistantMessage(
   content: ContentPart[],
+  toolCalls: ToolCall[] | undefined,
+  attributes: SettledAssistantMessageAttributes,
+): SettledAssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
+  toolCalls?: ToolCall[],
+  attributes?: AssistantMessageAttributes,
+): AssistantMessage;
+export function createAssistantMessage(
+  content: ContentPart[],
   toolCalls?: ToolCall[],
   attributes?: AssistantMessageAttributes,
 ): AssistantMessage {
@@ -455,9 +477,39 @@ const TOOL_OUTPUT_EMPTY_TEXT = 'Tool output is empty.';
 export interface RenderableToolResult {
   readonly output: string | readonly ContentPart[];
   readonly isError?: boolean;
+  readonly note?: string;
+  readonly durationMs?: number;
 }
 
 export function renderToolResultForModel(result: RenderableToolResult): ContentPart[] {
+  const rendered = renderToolResultStatus({
+    output: toolOutputWithNote(result.output, result.note),
+    isError: result.isError,
+  });
+  if (result.durationMs === undefined) return rendered;
+  const header = `Wall time: ${(result.durationMs / 1000).toFixed(3)} seconds`;
+  const [first, ...rest] = rendered;
+  if (first?.type !== 'text') return [{ type: 'text', text: header }, ...rendered];
+  return [{ ...first, text: `${header}\n${first.text}` }, ...rest];
+}
+
+function toolOutputWithNote(
+  output: RenderableToolResult['output'],
+  note: string | undefined,
+): RenderableToolResult['output'] {
+  if (note === undefined || note.length === 0) return output;
+  const parts = typeof output === 'string' ? [{ type: 'text' as const, text: output }] : output;
+  const empty = parts.every((part) => part.type === 'text' && part.text.length === 0);
+  return [
+    ...(empty ? [{ type: 'text' as const, text: TOOL_OUTPUT_EMPTY_TEXT }] : parts),
+    { type: 'text', text: note },
+  ];
+}
+
+function renderToolResultStatus(result: {
+  readonly output: string | readonly ContentPart[];
+  readonly isError?: boolean;
+}): ContentPart[] {
   const output = result.output;
   const sourcePart = typeof output === 'string' ? undefined : output[0];
   const single =
@@ -469,7 +521,7 @@ export function renderToolResultForModel(result: RenderableToolResult): ContentP
   if (single !== undefined) {
     if (result.isError === true) {
       if (single.length === 0) return [{ type: 'text', text: TOOL_EMPTY_ERROR_STATUS }];
-      return [{ type: 'text', text: TOOL_ERROR_STATUS + '\n' + single }];
+      return [{ type: 'text', text: `${TOOL_ERROR_STATUS}\n${single}` }];
     }
     const trimmed = single.trim();
     if (trimmed.length === 0 || trimmed === TOOL_OUTPUT_EMPTY_TEXT) {

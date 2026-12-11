@@ -11,7 +11,8 @@ import { OpenInMenu } from '@moonshot-ai/app-components';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
 
 const { t } = useI18n();
@@ -24,10 +25,12 @@ const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
-  sessionInfoDisabled?: boolean;
+  debugContextEnabled?: boolean;
+  debugContextActive?: boolean;
 }>(), {
   sessionInfoEnabled: true,
-  sessionInfoDisabled: false,
+  debugContextEnabled: false,
+  debugContextActive: false,
 });
 
 const emit = defineEmits<{
@@ -35,6 +38,7 @@ const emit = defineEmits<{
   copyFinalSummary: [onCopied: (ok: boolean) => void];
   togglePin: [id: string];
   toggleSessionInfo: [];
+  toggleDebugContext: [];
 }>();
 
 const sessionId = computed(() => client.activeSessionId.value);
@@ -43,10 +47,10 @@ const panelRoot = computed(() => workspacesStore().activePanelRoot);
 const sessionTitle = computed(() => sessionViews.activeSessionTitle);
 const archived = client.activeSessionArchived;
 const pinned = computed(() => sessionViews.activeSessionPinned);
-const sessionInfoTooltip = computed(() => {
-  if (props.sessionInfoDisabled) return t('header.sessionInfoWideTable');
-  return props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo');
-});
+const sessionInfoTooltip = computed(() =>
+  props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
+);
+const debugContextShortcutKeys = computed(() => resolvedBindingKeys('toggleDebugContext'));
 
 const menuOpen = ref(false);
 const kebabRef = ref<InstanceType<typeof IconButton> | null>(null);
@@ -86,6 +90,17 @@ const nativeMenu = registerBrowserOverlayMenu({
       ...(archived.value && sidebarTabs.value ? [{ kind: 'item' as const, id: 'restore', label: t('header.reopenSession'), icon: 'undo' }] : []),
       ...(!archived.value ? [{ kind: 'item' as const, id: 'archive', label: t(sidebarTabs.value ? 'header.markSessionDone' : 'header.archiveSession'), icon: sidebarTabs.value ? 'state-done' : 'archive' }] : []),
     ] : []),
+    ...(props.debugContextEnabled ? [
+      { kind: 'separator' as const },
+      {
+        kind: 'item' as const,
+        id: 'toggle-debug-context',
+        label: t('header.debugContextMenu'),
+        icon: 'microscope',
+        selected: props.debugContextActive,
+        shortcut: debugContextShortcutKeys.value,
+      },
+    ] : []),
     ];
     return items.map(item => item.kind === 'item' ? { ...item, id: `${menuContext}:${item.id}` } : item);
   },
@@ -97,6 +112,7 @@ const nativeMenu = registerBrowserOverlayMenu({
       'copy-all': onCopyAll, 'copy-summary': onCopyFinalSummary, 'copy-id': copySessionId, 'copy-link': copySessionLink,
       pin: togglePin, rename: () => { void startRename(); }, fork: forkSession,
       export: exportSession, reload: reloadSession, restore: startRestore, archive: startArchive,
+      'toggle-debug-context': onToggleDebugContext,
     };
     actions[action]?.();
   },
@@ -106,6 +122,10 @@ watch(nativeMenu.open, value => {
   menuOpen.value = value;
   if (!value) resetCopyFeedback();
 });
+watch(
+  () => [props.debugContextEnabled, props.debugContextActive] as const,
+  () => { if (menuOpen.value) nativeMenu.refresh(); },
+);
 watch([sessionId, panelRoot], () => { menuContext = randomUUID(); closeMenu(); }, { flush: 'sync' });
 
 function onDocClick(e: MouseEvent): void {
@@ -226,6 +246,11 @@ function copySessionLink(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'copySessionLink' });
   void copyTextToClipboard(sessionLink(sessionId.value)).then(copyFeedback('link'));
+}
+
+function onToggleDebugContext(): void {
+  closeMenu();
+  emit('toggleDebugContext');
 }
 
 const renaming = ref(false);
@@ -405,6 +430,21 @@ const isDev = import.meta.env.DEV;
             {{ sidebarTabs ? t('header.markSessionDone') : t('header.archiveSession') }}
           </MenuItem>
         </template>
+        <template v-if="debugContextEnabled">
+          <MenuItem separator />
+          <MenuItem
+            role="menuitemradio"
+            :aria-checked="debugContextActive"
+            :active="debugContextActive"
+            data-debug-context-toggle
+            @click="onToggleDebugContext"
+          >
+            <Icon name="microscope" size="sm" />
+            <span class="ch-menu-grow">{{ t('header.debugContextMenu') }}</span>
+            <Icon v-if="debugContextActive" class="ch-menu-check" name="check" size="sm" />
+            <Kbd v-if="debugContextShortcutKeys.length" :keys="debugContextShortcutKeys" />
+          </MenuItem>
+        </template>
       </Menu>
     </Transition>
 
@@ -423,7 +463,6 @@ const isDev = import.meta.env.DEV;
       :label="sessionInfoTooltip"
       :tooltip="sessionInfoTooltip"
       :aria-pressed="sessionInfoEnabled"
-      :disabled="sessionInfoDisabled"
       @click="emit('toggleSessionInfo')"
     >
       <Icon name="session-info" size="sm" />
@@ -455,9 +494,6 @@ const isDev = import.meta.env.DEV;
 .chat-header.macos-desktop button,
 .chat-header.macos-desktop input {
   -webkit-app-region: no-drag;
-}
-:global(.app:not(.mobile) .chat-header) {
-  transition: padding-left 0.28s cubic-bezier(0.4, 0, 0.2, 1);
 }
 :global(.app.sidebar-collapsed .chat-header) {
   padding-left: var(--header-collapsed-clearance);
@@ -500,6 +536,8 @@ const isDev = import.meta.env.DEV;
 .chat-header .ch-session-info :deep(svg) { width: var(--p-ic-md); height: var(--p-ic-md); }
 .ch-session-info.open { background: var(--color-well); color: var(--color-text); }
 .ch-spacer { flex: 1; min-width: 0; }
+.ch-menu-grow { flex: 1; min-width: 0; }
+.ch-menu-check { color: var(--color-accent); }
 
 @container (max-width: 720px) {
   .ch-ws,

@@ -79,6 +79,7 @@ import {
 } from '@moonshot-ai/app-core/client';
 import {
   findPromptMessage,
+  openingItem,
   turnResult,
   undoableOpener,
   type CompactionItem,
@@ -87,6 +88,7 @@ import {
   type ConversationNotice,
   type ConversationTurn,
   type ConversationTurnHeader,
+  type ModelContextSnapshot,
 } from '@moonshot-ai/app-core/conversation';
 import { useAppearance, useHostProfile, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import type { AppNoticeDetail } from '@moonshot-ai/app-core/contracts';
@@ -99,6 +101,7 @@ import { useTaskClock } from './useTaskClock';
 import { useTaskOutputStream } from './useTaskOutputStream';
 import type { ExtendedState, ManagedMembership } from './types';
 import { createConversationPool, type ConversationEntry } from '../composables/useConversations';
+import { useDebugContextOverlay } from '../composables/useDebugContextOverlay';
 import { createWorkspaceBoot } from './boot';
 import { createSessionRoute } from './sessionRoute';
 import { createSessionSelection } from './sessionSelection';
@@ -839,9 +842,12 @@ function failConversations(sessionId: string, code: number, msg: string): void {
   auxiliaryConversations.failSession(sessionId, { code, msg });
 }
 
+const { showDebugContext } = useDebugContextOverlay();
+
 const auxiliaryConversations = createConversationPool({
   api: getClientApi,
   connection: conversationConnection,
+  debugContext: () => showDebugContext.value,
   maxParked: 6,
   listener: {
     onChange: (entry) => sideChat.pruneEchoedMessages(entry.sessionId, entry.agentId),
@@ -867,6 +873,7 @@ const mainConversationProjector = createConversationProjector();
 const mainConversations = createConversationPool({
   api: getClientApi,
   connection: conversationConnection,
+  debugContext: () => showDebugContext.value,
   maxParked: 3,
   retain: (entry) => hasPendingLocalWork(entry.sessionId),
   listener: {
@@ -1012,7 +1019,7 @@ function mainWaitForWaiting(sessionId: string): boolean {
 }
 
 function openerPromptId(turn: ConversationTurn | undefined): string | undefined {
-  const opener = turn?.items[0];
+  const opener = turn === undefined ? undefined : openingItem(turn);
   return opener?.type === 'user_message' && opener.placement === 'opener' ? opener.prompt_ids[0] : undefined;
 }
 
@@ -1589,7 +1596,14 @@ export function connectEventsIfNeeded(): void {
       onTaskOutputFailed: taskOutputStream.fail,
     }),
   );
+  if (showDebugContext.value) getEventConn()?.setDebugContext(true);
 }
+
+watch(showDebugContext, (enabled) => {
+  mainConversations.replaceWithNextPage();
+  auxiliaryConversations.replaceWithNextPage();
+  getEventConn()?.setDebugContext(enabled);
+});
 
 function hasLoadedMessages(sessionId: string): boolean {
   return mainConversationOf(sessionId)?.loaded === true;
@@ -1600,15 +1614,15 @@ function whenMainConversationLoaded(sessionId: string): Promise<void> {
   return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
 }
 
-function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>): void {
+function mergeSessionRowDurable(sessionId: string, row: Partial<AppSession>, before: AppSession | undefined): void {
   updateSession(sessionId, (s) => ({
     ...s,
-    title: row.title ?? s.title,
+    title: s.title === before?.title ? (row.title ?? s.title) : s.title,
     archived: row.archived ?? s.archived,
     archivedAt: row.archivedAt ?? s.archivedAt,
     updatedAt:
       row.updatedAt !== undefined && row.updatedAt > s.updatedAt ? row.updatedAt : s.updatedAt,
-    lastPrompt: row.lastPrompt ?? s.lastPrompt,
+    lastPrompt: s.lastPrompt === before?.lastPrompt ? (row.lastPrompt ?? s.lastPrompt) : s.lastPrompt,
     messageCount: row.messageCount ?? s.messageCount,
   }));
 }
@@ -1619,8 +1633,9 @@ function scheduleSessionRowRefresh(sessionId: string): void {
   if (sessionRowRefreshBySession.has(sessionId)) return;
   const task = (async () => {
     try {
+      const before = rawState.sessions.find((s) => s.id === sessionId);
       const row: Partial<AppSession> | undefined = await getClientApi().getSession(sessionId);
-      if (row != null) mergeSessionRowDurable(sessionId, row);
+      if (row != null) mergeSessionRowDurable(sessionId, row, before);
     } catch {} finally {
       sessionRowRefreshBySession.delete(sessionId);
     }
@@ -1922,6 +1937,7 @@ const turns = computed<ChatTurn[]>(() => {
     getFileUrl: getFileUrlById,
     getSessionMediaUrl,
     swarmMode: modeStore().swarmModeBySession[sid] ?? false,
+    debugContext: showDebugContext.value,
   };
   const base = mainConversationProjector(conversation.view.turns, options);
   const held = promptStore().heldFirstPromptBySession[sid];
@@ -1931,6 +1947,10 @@ const turns = computed<ChatTurn[]>(() => {
   const startNo = base.filter((turn) => turn.role !== 'compaction').length + 1;
   return [...base, ...uncovered.map((msg, index) => pendingPromptTurn(msg, startNo + index, options))];
 });
+
+const activeModelContext = computed<ModelContextSnapshot | undefined>(() =>
+  showDebugContext.value ? activeMainConversation()?.view.modelContext : undefined,
+);
 
 const promptPending = computed<boolean>(() => {
   const sid = rawState.activeSessionId;
@@ -2188,7 +2208,9 @@ const isMainCompactingOrStarting = (sessionId: string): boolean =>
 
 const compaction = computed<CompactionStatus | null>(() => {
   const sid = rawState.activeSessionId;
-  return sid && isMainCompactingOrStarting(sid) ? { status: 'running' } : null;
+  if (!sid || !isMainCompactingOrStarting(sid)) return null;
+  const startedAt = agentStatesStore().stateOf(sid, MAIN_AGENT_ID)?.compactingStartedAt;
+  return { status: 'running', ...(startedAt === undefined ? {} : { startedAt }) };
 });
 
 const connection = computed<ConnectionState>(() => connectionStore().connection);
@@ -3655,6 +3677,7 @@ export function useKimiWebClient() {
     unreadBySession,
 
     turns,
+    activeModelContext,
     tasks,
     activeAppTasks,
     findBashCommandForTask,
@@ -3791,6 +3814,8 @@ export function useKimiWebClient() {
       }
       sessionRoute.openSessionAdmin();
     },
+    openMainView: sessionRoute.openMainView,
+    closeMainView: sessionRoute.closeMainView,
     closeSessionAdmin: sessionRoute.closeSessionAdmin,
 
     sessionAdminItems: computed(() => sessionAdmin.state.items),
@@ -3992,6 +4017,7 @@ export function useKimiWebClient() {
     loadCatalogProviders: modelProvider.loadCatalogProviders,
     importCatalogProvider: modelProvider.importCatalogProvider,
     importCustomRegistry: modelProvider.importCustomRegistry,
+    fetchProviderModels: modelProvider.fetchProviderModels,
 
     modelsReady,
     presetCatalogProviders,

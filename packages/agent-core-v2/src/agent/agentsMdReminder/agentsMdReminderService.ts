@@ -103,7 +103,7 @@ export class AgentAgentsMdReminderService
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('agentsMdReminder', async (_ctx, next) => {
+      this.dispatcher.afterRestore('agentsMdReminder', () => {
         const profile = this.instantiation.invokeFunction((accessor) => accessor.get(IAgentLoopService)).data();
         const promptPaths =
           profile.agentsMdPaths ?? extractAgentsMdPathsFromSystemPrompt(profile.systemPrompt);
@@ -114,7 +114,6 @@ export class AgentAgentsMdReminderService
         } catch {}
         const effectiveCwd = this.environment.workspaceRoots().workDir || this.sessionContext.cwd;
         this.seedInjected([...promptPaths, ...snapshotPaths], effectiveCwd);
-        await next();
       }),
     );
     this._register(toolExecutor.registerHook({

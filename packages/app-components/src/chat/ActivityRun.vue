@@ -5,10 +5,12 @@ import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import { HistoryStateKey, PinScrollKey } from '@moonshot-ai/app-core/contracts';
 import BlockList from './BlockList.vue';
 import { useHistoryState } from './historyState';
-import { useActivityRunFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolCall from './ToolCall.vue';
+import ContextCueRow from './ContextCueRow.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
+import { useAnimatedFoldBody } from './useAnimatedFoldBody';
 import BrowserReceiptStrip from './tool-calls/browser/BrowserReceiptStrip.vue';
 import BrowserLiveEntry from './tool-calls/browser/BrowserLiveEntry.vue';
 import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
@@ -16,7 +18,7 @@ import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { toolStackKey, type ActivityItem } from '../chatTurnRendering';
+import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
@@ -71,36 +73,9 @@ const openKey = `activity:${props.items[0] ? itemKey(props.items[0]) : ''}`;
 const open = ref((historyState?.get(openKey) as boolean | undefined) ?? (runStatus.value === 'running'));
 watch(open, value => historyState?.set(openKey, value), { flush: 'sync' });
 const { activityRunFolding } = useActivityRunFolding();
+const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
-
-const bodyMounted = ref(effectiveOpen.value);
-const bodyOpen = ref(effectiveOpen.value);
-let unmountTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(effectiveOpen, (now) => {
-  if (now) {
-    if (unmountTimer !== null) {
-      clearTimeout(unmountTimer);
-      unmountTimer = null;
-    }
-    if (bodyMounted.value) {
-      bodyOpen.value = true;
-      return;
-    }
-    bodyMounted.value = true;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (effectiveOpen.value) bodyOpen.value = true;
-      });
-    });
-    return;
-  }
-  bodyOpen.value = false;
-  unmountTimer = setTimeout(() => {
-    unmountTimer = null;
-    bodyMounted.value = false;
-  }, 200);
-});
+const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -254,16 +229,18 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
             @open-media="emit('openMedia', $event)"
             @detach="emit('detach', $event)"
           />
-          <ToolCall
-            v-else
-            :tool="item.tool"
-            :mobile="mobile"
-            :resolve-file-path="props.resolveFilePath"
-            :resolve-image="props.resolveImage"
-            @open-media="emit('openMedia', $event)"
-            @detach="emit('detach', $event)"
-          />
-          <template v-if="item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
+          <template v-else>
+            <ToolCall
+              :tool="item.tool"
+              :mobile="mobile"
+              :resolve-file-path="props.resolveFilePath"
+              :resolve-image="props.resolveImage"
+              @open-media="emit('openMedia', $event)"
+              @detach="emit('detach', $event)"
+            />
+            <ContextCueRow v-if="showDebugContext && item.tool.note" :cue="toolNoteCue(item.tool)!" />
+          </template>
+          <template v-if="debugModeEnabled && item.kind !== 'browser-retry'"><RequestDebugRow v-for="(debug, di) in item.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
       </div>
     </div>

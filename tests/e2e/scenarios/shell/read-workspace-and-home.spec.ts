@@ -11,7 +11,7 @@ scenario('reads files in the workspace and the user home with Bash', {
   await product.setPermissionMode('auto');
   await product.send('Read both markers with Bash.');
   await product.waitIdle();
-  expect(model.requests('main')[1]?.texts('tool').join('\n')).toContain('from the workspace\nfrom the user profile');
+  expect(model.requests('main')[1]?.texts('tool').join('\n'), 'Bash 读到的工作区和主目录内容都交给模型').toContain('from the workspace\nfrom the user profile');
   await product.expectTool({ name: 'Bash', target: command, status: 'done', output: 'from the user profile' });
   await product.expectReply('Read both files.');
 });

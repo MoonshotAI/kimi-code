@@ -16,6 +16,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import { environmentTempTarget, IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -72,6 +73,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     @IAgentStateService private readonly states: IAgentStateService,
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
   ) {
     super();
     this.states.contributeState(mcpDiscoveryKey);
@@ -93,10 +95,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
       }),
     );
     this._register(
-      this.dispatcher.hooks.onDidRestore.register('mcp', async (_ctx, next) => {
-        await this.flushPendingDiscoveries();
-        await next();
-      }),
+      this.dispatcher.afterRestore('mcp', () => this.flushPendingDiscoveries()),
     );
   }
 
@@ -182,7 +181,6 @@ export class AgentMcpService extends Service implements IAgentMcpService {
   }
 
   private handleMcpServerStatusChange(entry: McpServerEntry): void {
-    if (!this.mcpHandle.isBaselineServer(entry.name)) return;
     void this.dispatcher.dispatch(
       new McpServerStatus({
         agentId: this.scopeContext.agentId,
@@ -213,12 +211,8 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     if (entry.status === 'pending') {
       return;
     }
-    if (entry.status === 'removed') {
-      this.resolveServerFailure(entry, 'removed');
-      return;
-    }
-    if (entry.status === 'disabled') {
-      this.resolveServerFailure(entry, 'disabled');
+    if (entry.status === 'removed' || entry.status === 'disabled') {
+      this.resolveServerFailure(entry, entry.status);
       const removed = this.unregisterMcpServer(entry.name);
       if (removed) {
         void this.dispatcher.dispatch(
@@ -380,6 +374,7 @@ export class AgentMcpService extends Service implements IAgentMcpService {
             originals: () => environmentTempTarget(this.environment, 'original-images'),
             telemetry: this.telemetry,
             providerType: () => this.loop.getModelProviderType(),
+            maxImageEdgePx: () => this.imageLimits.maxEdgePx(),
             reconnect: (signal) => this.reconnectForToolCall(serverName, client, signal),
             isRemoved: () =>
               this.mcpHandle.connectionManager.get(serverName)?.status === 'removed',

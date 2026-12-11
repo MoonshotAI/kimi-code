@@ -222,6 +222,7 @@ describe('AgentConversationUndoService', () => {
       promise: new Promise<never>(() => {}),
       trigger: 'manual',
       tokenCount: 2,
+      startedAt: Date.now(),
     });
 
     try {
@@ -463,6 +464,11 @@ describe('AgentConversationUndoService', () => {
   it.each(['degraded', 'stripped'] as const)(
     'restores visible media after undoing the turn that triggered %s recovery',
     async (mode) => {
+      const inlineImageUrl = (label: string): string =>
+        `data:image/png;base64,${Buffer.concat([
+          Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+          Buffer.from(label),
+        ]).toString('base64')}`;
       const imageCounts: number[] = [];
       await setup();
       const replyByImages: StepFactory = (request) => {
@@ -473,7 +479,7 @@ describe('AgentConversationUndoService', () => {
         if (mode === 'degraded' && images.length > 3) {
           return httpError(413, { message: 'Request Entity Too Large' });
         }
-        if (mode === 'stripped' && images.some((part) => part.url.endsWith('/1-0.png'))) {
+        if (mode === 'stripped' && images.some((part) => part.url === inlineImageUrl('1-0.png'))) {
           return httpError(400, { message: 'unsupported image format' });
         }
         return say('ok');
@@ -493,7 +499,7 @@ describe('AgentConversationUndoService', () => {
             ...Array.from({ length: count }, (_, index) => ({
               type: 'image_url' as const,
               imageUrl: {
-                url: `https://example.test/${imageCounts.length}-${index}.png`,
+                url: inlineImageUrl(`${imageCounts.length}-${index}.png`),
               },
             })),
           ],
@@ -1294,7 +1300,6 @@ describe('AgentLoopService disposing hold guard', () => {
           return mcpReady.promise;
         },
         connectionManager: new McpConnectionManager(),
-        isBaselineServer: () => true,
       }),
       { model: model() },
     );

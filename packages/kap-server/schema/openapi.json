@@ -1321,6 +1321,38 @@
         ],
         "type": "object"
       },
+      "ErrorMcpServerReadOnly": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40945
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorMessageNotFound": {
         "additionalProperties": false,
         "properties": {
@@ -1487,6 +1519,38 @@
           "code": {
             "enum": [
               40419
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorProjectUntrusted": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40946
             ],
             "type": "number"
           },
@@ -2832,6 +2896,46 @@
         ],
         "type": "object"
       },
+      "GetMcpEntriesResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "additionalProperties": false,
+            "properties": {
+              "servers": {
+                "items": {
+                  "$ref": "#/components/schemas/PostMcpEntriesSetEnabledResponseOk"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "servers"
+            ],
+            "type": "object"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "GetMcpServersResponse": {
         "oneOf": [
           {
@@ -2858,20 +2962,7 @@
             "type": "string"
           },
           "plugin": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
           },
           "source": {
             "enum": [
@@ -3988,6 +4079,101 @@
         ],
         "type": "object"
       },
+      "GetSkillsParamScope": {
+        "anyOf": [
+          {
+            "enum": [
+              "global",
+              "project"
+            ],
+            "type": "string"
+          },
+          {
+            "items": {
+              "enum": [
+                "global",
+                "project"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        ]
+      },
+      "GetSkillsResponseOkSkill": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
+          },
+          "project_dir": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "global",
+              "project"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "custom",
+              "plugin",
+              "builtin"
+            ],
+            "type": "string"
+          },
+          "toggleable": {
+            "type": "boolean"
+          },
+          "type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "source",
+          "scope",
+          "enabled",
+          "toggleable"
+        ],
+        "type": "object"
+      },
+      "GetSkillsResponseOkSkillPlugin": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "GetWorkspacesResponseItemVisibility": {
         "items": {
           "enum": [
@@ -4612,6 +4798,110 @@
             "$ref": "#/components/schemas/ErrorMcpOauthFailed"
           }
         ]
+      },
+      "PostMcpEntriesReadRequestTarget": {
+        "oneOf": [
+          {
+            "properties": {
+              "scope": {
+                "enum": [
+                  "global"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "project_id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "scope": {
+                "enum": [
+                  "project"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "scope",
+              "project_id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "PostMcpEntriesSetEnabledResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "config_path": {
+            "type": "string"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "plugin": {
+            "$ref": "#/components/schemas/GetSkillsResponseOkSkillPlugin"
+          },
+          "project_dir": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "global",
+              "project"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "custom",
+              "plugin",
+              "managed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "transport": {
+            "enum": [
+              "stdio",
+              "http",
+              "sse"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "source",
+          "scope",
+          "transport",
+          "summary",
+          "enabled",
+          "editable",
+          "managed"
+        ],
+        "type": "object"
       },
       "PostMcpServersInspectRequestTarget": {
         "oneOf": [
@@ -6473,13 +6763,6 @@
           },
           "created_at": {},
           "cwd": {
-            "deprecated": true,
-            "type": "string"
-          },
-          "environment_cwd": {
-            "type": "string"
-          },
-          "environment_id": {
             "type": "string"
           },
           "git": {
@@ -8216,22 +8499,13 @@
     },
     "/api/v1/fs:content": {
       "get": {
-        "description": "Serve the raw content of any file on the host filesystem by absolute path. Supports ETag caching and single-range requests. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Serve the raw content of any file on the local host filesystem by absolute path. Supports ETag caching and single-range requests.",
         "operationId": "fsContent",
         "parameters": [
           {
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -8334,15 +8608,6 @@
             "in": "query",
             "name": "path",
             "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "environment_id",
-            "required": false,
             "schema": {
               "minLength": 1,
               "type": "string"
@@ -8552,26 +8817,13 @@
     },
     "/api/v1/fs:mkdir": {
       "post": {
-        "description": "Create a directory on the host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist. `environment_id` selects the filesystem of a shared app-level environment; defaults to local.",
+        "description": "Create a directory on the local host filesystem by absolute path (folder-picker \"new folder\" backend). Non-recursive: the parent directory must already exist.",
         "operationId": "fsMkdir",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "properties": {
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "path": {
-                    "minLength": 1,
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "path"
-                ],
-                "type": "object"
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
               }
             }
           },
@@ -8630,13 +8882,7 @@
                       "$ref": "#/components/schemas/ErrorFsPermissionDenied"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorFsAlreadyExists"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     }
                   ]
                 }
@@ -9826,6 +10072,734 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorMcpOauthFailed"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries": {
+      "get": {
+        "description": "List MCP server entries as written in configuration files. `source` (custom | plugin | managed) is where an entry comes from; `scope` (global | project) is where it applies: custom + global is the user `mcp.json`, custom + project is a trusted project's `.mcp.json` and `.kimi-code/mcp.json` merged as sessions do, plugin and managed entries are global. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including every trusted local project. `project_id` narrows project-scope entries to one project and does not filter global ones. Unlike `/mcp/servers`, same-named servers from different scopes are all listed. Secrets are not included; use `/mcp/entries:read` to edit one entry.",
+        "operationId": "listMcpEntries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "custom",
+                    "plugin",
+                    "managed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "custom",
+                      "plugin",
+                      "managed"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GetSkillsParamScope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GetMcpEntriesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries:parse": {
+      "post": {
+        "description": "Validate pasted MCP JSON (`{\"mcpServers\":{…}}`, `{\"<name>\":{…}}`, or a single `\"<name>\": {…}` fragment) without saving. Problems come back in `errors` with a stable `code` and optional `field`. A Claude Code style `type` is accepted only when it matches the transport inferred from `url` (`http`, `streamable-http`) or `command` (`stdio`); `\"type\": \"sse\"` is rejected with `unsupported-type` (set `\"transport\": \"sse\"` for a legacy SSE server).",
+        "operationId": "parseMcpEntries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "code": {
+                                    "enum": [
+                                      "invalid-json",
+                                      "empty",
+                                      "missing-name",
+                                      "missing-field",
+                                      "unknown-type",
+                                      "unsupported-type",
+                                      "invalid-value"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "field": {
+                                    "type": "string"
+                                  },
+                                  "message": {
+                                    "type": "string"
+                                  },
+                                  "server": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "code",
+                                  "message"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "servers": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "entry": {
+                                    "additionalProperties": {},
+                                    "description": "Pass-through MCP server entry exactly as written in mcp.json (camelCase keys, optional Claude Code `type`).",
+                                    "type": "object"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "transport": {
+                                    "enum": [
+                                      "stdio",
+                                      "http",
+                                      "sse"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "transport",
+                                  "entry"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "servers",
+                            "errors"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries:read": {
+      "post": {
+        "description": "Read one global or project MCP server entry exactly as written, including secrets, together with the file that defines it.",
+        "operationId": "readMcpEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "target": {
+                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
+                  }
+                },
+                "required": [
+                  "target",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "config_path": {
+                              "type": "string"
+                            },
+                            "entry": {
+                              "additionalProperties": {},
+                              "description": "Pass-through MCP server entry exactly as written in mcp.json (camelCase keys, optional Claude Code `type`).",
+                              "type": "object"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "enum": [
+                                "global",
+                                "project"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "scope",
+                            "config_path",
+                            "entry"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries:save": {
+      "post": {
+        "description": "Create (one or more, all-or-nothing) or update (exactly one, no rename) MCP server entries in the target file, written exactly as given. Creating checks names across global, managed, plugin and every trusted project (`40944` lists the conflicts). This does not probe the servers.",
+        "operationId": "saveMcpEntries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "create",
+                      "update"
+                    ],
+                    "type": "string"
+                  },
+                  "servers": {
+                    "items": {
+                      "properties": {
+                        "entry": {
+                          "additionalProperties": {},
+                          "description": "Pass-through MCP server entry exactly as written in mcp.json (camelCase keys, optional Claude Code `type`).",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "type": "object"
+                        },
+                        "name": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "entry"
+                      ],
+                      "type": "object"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "target": {
+                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
+                  }
+                },
+                "required": [
+                  "target",
+                  "mode",
+                  "servers"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/GetMcpEntriesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            40944
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "enum": [
+                            null
+                          ],
+                          "nullable": true,
+                          "type": "string"
+                        },
+                        "details": {
+                          "additionalProperties": false,
+                          "nullable": true,
+                          "properties": {
+                            "conflicts": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "config_path": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "project_id": {
+                                    "type": "string"
+                                  },
+                                  "scope": {
+                                    "enum": [
+                                      "global",
+                                      "project"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "source": {
+                                    "enum": [
+                                      "custom",
+                                      "plugin",
+                                      "managed"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "source",
+                                  "scope"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "conflicts"
+                          ],
+                          "type": "object"
+                        },
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries:set-enabled": {
+      "post": {
+        "description": "Enable or disable a global or project MCP server by adding or removing `\"enabled\": false` in the file that defines it. Enabling a project server also clears a disabling override in `.kimi-code/mcp.json`. Plugin and managed servers return `40945`.",
+        "operationId": "setMcpEntryEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "target": {
+                    "$ref": "#/components/schemas/PostMcpEntriesReadRequestTarget"
+                  }
+                },
+                "required": [
+                  "target",
+                  "name",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/PostMcpEntriesSetEnabledResponseOk"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/api/v1/mcp/entries:test": {
+      "post": {
+        "description": "Probe an unsaved MCP server entry. Local commands run in the project root when `project_id` is given. `needs-auth` means the server answered and wants OAuth. Closing the request cancels the probe and stops a started command. Messages are redacted.",
+        "operationId": "testMcpEntry",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "entry": {
+                    "additionalProperties": {},
+                    "description": "Pass-through MCP server entry exactly as written in mcp.json (camelCase keys, optional Claude Code `type`).",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "project_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "entry"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "message": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "connected",
+                                "needs-auth",
+                                "failed"
+                              ],
+                              "type": "string"
+                            },
+                            "tool_count": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "message"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailedWithDetails"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorMcpServerReadOnly"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectUntrusted"
                     }
                   ]
                 }
@@ -13404,6 +14378,186 @@
         ]
       }
     },
+    "/api/v1/providers:fetch_models": {
+      "post": {
+        "description": "Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` and `custom_headers`) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.",
+        "operationId": "fetchProviderModels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "api_key": {
+                    "maxLength": 16384,
+                    "type": "string"
+                  },
+                  "base_url": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "headers": {
+                    "additionalProperties": {
+                      "maxLength": 16384,
+                      "type": "string"
+                    },
+                    "propertyNames": {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "provider_id": {
+                    "pattern": "^[\\p{L}\\p{N}][\\p{L}\\p{N}\\-_ ]*$",
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "maximum": 30000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "$ref": "#/components/schemas/PostProvidersRequestType"
+                  }
+                },
+                "required": [
+                  "type",
+                  "base_url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "models": {
+                                  "items": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "id": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "owned_by": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "ok": {
+                                  "enum": [
+                                    true
+                                  ],
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "ok",
+                                "models"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "detail": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "enum": [
+                                    "auth",
+                                    "not_found",
+                                    "network",
+                                    "timeout",
+                                    "parse",
+                                    "http",
+                                    "too_large"
+                                  ],
+                                  "type": "string"
+                                },
+                                "ok": {
+                                  "enum": [
+                                    false
+                                  ],
+                                  "type": "boolean"
+                                },
+                                "status": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "ok",
+                                "kind"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderOauthManaged"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProviderNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "providers"
+        ]
+      }
+    },
     "/api/v1/providers{action}": {
       "post": {
         "description": "Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, \"\" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).",
@@ -14360,14 +15514,6 @@
                     "minLength": 1,
                     "type": "string"
                   },
-                  "environment_cwd": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "environment_id": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
                   "metadata": {
                     "$ref": "#/components/schemas/PostSessionsRequestMetadata"
                   },
@@ -14430,9 +15576,6 @@
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     },
                     {
-                      "$ref": "#/components/schemas/ErrorEnvironmentNotFound"
-                    },
-                    {
                       "$ref": "#/components/schemas/ErrorGoalAlreadyExists"
                     },
                     {
@@ -14452,9 +15595,6 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorGoalUnsupportedAgent"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorEnvironmentUnavailable"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWorktreeUnsupported"
@@ -16183,206 +17323,6 @@
         ]
       }
     },
-    "/api/v1/sessions/{session_id}/environment": {
-      "get": {
-        "description": "Get the main agent environment binding",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "cwd": {
-                              "deprecated": true,
-                              "type": "string"
-                            },
-                            "environment_cwd": {
-                              "type": "string"
-                            },
-                            "environment_id": {
-                              "type": "string"
-                            },
-                            "workspace_id": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "workspace_id",
-                            "environment_id"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
-    "/api/v1/sessions/{session_id}/environments": {
-      "get": {
-        "description": "List the environments available to the session",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "oneOf": [
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "environments": {
-                              "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "connect_error": {
-                                    "type": "string"
-                                  },
-                                  "environment_id": {
-                                    "type": "string"
-                                  },
-                                  "status": {
-                                    "enum": [
-                                      "pending",
-                                      "connecting",
-                                      "ready",
-                                      "disconnected",
-                                      "disposed"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "local",
-                                      "ssh",
-                                      "docker",
-                                      "command"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "environment_id",
-                                  "type",
-                                  "status"
-                                ],
-                                "type": "object"
-                              },
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "environments"
-                          ],
-                          "type": "object"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorSessionNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
-                    }
-                  ]
-                }
-              }
-            },
-            "description": "Default Response"
-          }
-        },
-        "tags": [
-          "sessions"
-        ]
-      }
-    },
     "/api/v1/sessions/{session_id}/export": {
       "post": {
         "description": "Export a session and diagnostic logs as a zip archive",
@@ -17394,6 +18334,7 @@
                                 "compacting": {
                                   "type": "boolean"
                                 },
+                                "compacting_started_at": {},
                                 "missing_model": {
                                   "type": "string"
                                 },
@@ -21513,6 +22454,201 @@
         },
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/api/v1/skills": {
+      "get": {
+        "description": "List skills on this machine for skill management. `source` (custom | plugin | builtin) is where a skill comes from; `scope` (global | project) is where it applies. Both are repeatable filters (OR within a field, AND across fields); omitting both returns everything, including the project skills of every local project. `project_id` (ids from `GET /workspaces`) narrows project-scope entries to one project and does not filter global ones. Unlike `/workspaces/{workspace_id}/skills`, same-named skills are all listed, a skill directory read by several projects appears once per project, and disabled skills are included with `enabled: false`. `custom` + `global` covers the user skill directories and `extra_skill_dirs`.",
+        "operationId": "listSkillEntries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "custom",
+                    "plugin",
+                    "builtin"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "enum": [
+                      "custom",
+                      "plugin",
+                      "builtin"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                }
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/GetSkillsParamScope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "skills": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetSkillsResponseOkSkill"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "skills"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
+        ]
+      }
+    },
+    "/api/v1/skills:set-enabled": {
+      "post": {
+        "description": "Enable or disable one custom skill (global or project) by its `SKILL.md` path, recorded as a path rule in `[[skills.config]]` of the user `config.toml`. Plugin and built-in skills are rejected with `40001`; unknown paths return `40415`. Returns the updated entry; when several local projects read the same skill, the first one is returned.",
+        "operationId": "setSkillEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetSkillsResponseOkSkill"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSkillNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "skills"
         ]
       }
     },

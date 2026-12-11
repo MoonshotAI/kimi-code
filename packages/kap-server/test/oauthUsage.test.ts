@@ -10,13 +10,15 @@ import {
 import {
   managedUsageResultSchema,
   managedUserInfoResultSchema,
-  oauthManagedWorkspacesResultSchema,
-  oauthWorkspaceSwitchResponseSchema,
   type ManagedUsageResult,
   type ManagedUserInfoResult,
+} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
+import {
+  oauthManagedWorkspacesResultSchema,
+  oauthWorkspaceSwitchResponseSchema,
   type OAuthManagedWorkspacesResult,
   type OAuthWorkspaceSwitchResponse,
-} from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
+} from '../src/protocol/rest-oauth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';

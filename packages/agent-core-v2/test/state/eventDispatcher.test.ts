@@ -703,10 +703,9 @@ describe('EventDispatcherService', () => {
     const hookKey = defineState('state.test.late.hook', () => 0)
       .replayable({ schema: z.number() })
       .on(CounterAdd, (state, event) => state + event.by);
-    dispatcher.hooks.onDidRestore.register('test-late-key', async (_ctx, next) => {
+    dispatcher.afterRestore('test-late-key', () => {
       agentState.contributeState(hookKey);
       expect(agentState.get(hookKey)).toBe(3);
-      await next();
     });
 
     await restore;
@@ -1115,9 +1114,8 @@ describe('EventDispatcherService', () => {
     const after = makeParticipant('runtime.test.phase.after');
 
     dispatcher.attach(before.participant);
-    dispatcher.hooks.onDidRestore.register('test-attach-in-hook', async (_ctx, next) => {
+    dispatcher.afterRestore('test-attach-in-hook', () => {
       dispatcher.attach(inHook.participant);
-      await next();
     });
     const restoring = dispatcher.restore();
     dispatcher.attach(during.participant);
@@ -1370,5 +1368,85 @@ describe('EventDispatcherService', () => {
     } finally {
       scoped.dispose();
     }
+  });
+
+  describe('afterRestore', () => {
+    it('runs tasks concurrently without registration-order blocking', async () => {
+      const order: string[] = [];
+      let unblockFirst!: () => void;
+      const secondStarted = new Promise<void>((resolve) => { unblockFirst = resolve; });
+      dispatcher.afterRestore('first', async () => {
+        order.push('first:start');
+        await secondStarted;
+        order.push('first:end');
+      });
+      dispatcher.afterRestore('second', () => {
+        order.push('second:start');
+        unblockFirst();
+        order.push('second:end');
+      });
+
+      await dispatcher.restore();
+
+      expect(order).toEqual(['first:start', 'second:start', 'second:end', 'first:end']);
+    });
+
+    it('preserves synchronous wire order and runs tasks only on the first restore', async () => {
+      dispatcher.afterRestore('write-a', () => dispatcher.dispatch(new CounterAdd({ by: 1 })));
+      dispatcher.afterRestore('write-b', () => dispatcher.dispatch(new CounterAdd({ by: 2 })));
+
+      await dispatcher.restore();
+      expect(journal.map((record) => record['by'])).toEqual([1, 2]);
+
+      await dispatcher.restore();
+      expect(journal).toHaveLength(2);
+    });
+
+    it('rejects duplicate ids before restore and skips disposed registrations', async () => {
+      const calls: string[] = [];
+      const first = dispatcher.afterRestore('dup', () => { calls.push('first'); });
+      expect(() => dispatcher.afterRestore('dup', () => { calls.push('second'); })).toThrow(BugIndicatingError);
+
+      first.dispose();
+      dispatcher.afterRestore('dup', () => { calls.push('third'); });
+      await dispatcher.restore();
+
+      expect(calls).toEqual(['third']);
+    });
+
+    it('rejects registrations once the after-restore barrier has started', async () => {
+      dispatcher.afterRestore('during-barrier', () => {
+        expect(() => dispatcher.afterRestore('too-late-in-barrier', () => {})).toThrow(BugIndicatingError);
+      });
+      await dispatcher.restore();
+      expect(() => dispatcher.afterRestore('after-restore', () => {})).toThrow(BugIndicatingError);
+    });
+
+    it('fails restore after all barrier tasks settle and rejects registrations once failed', async () => {
+      let releaseSlow!: () => void;
+      const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve; });
+      let slowFinished = false;
+      dispatcher.afterRestore('failing', async () => {
+        throw new Error('barrier failure');
+      });
+      dispatcher.afterRestore('slow', async () => {
+        await slowGate;
+        slowFinished = true;
+      });
+
+      const restore = dispatcher.restore();
+      const rejection = expect(restore).rejects.toThrow('barrier failure');
+      releaseSlow();
+      await rejection;
+
+      expect(slowFinished).toBe(true);
+      expect(dispatcher.restorePhase).toBe('failed');
+      expect(() => dispatcher.afterRestore('after-failed', () => {})).toThrow(BugIndicatingError);
+    });
+
+    it('rejects registration after the dispatcher is disposed', () => {
+      (dispatcher as EventDispatcherService).dispose();
+      expect(() => dispatcher.afterRestore('disposed', () => {})).toThrow(/disposed event dispatcher/);
+    });
   });
 });

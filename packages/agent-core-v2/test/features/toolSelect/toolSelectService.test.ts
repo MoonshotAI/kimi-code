@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'immer';
 
 import { DisposableStore, toDisposable, type IDisposable } from '#/_base/di/lifecycle';
@@ -68,7 +68,7 @@ import { registerLogServices } from '../../_base/log/stubs';
 import { IConfigService } from '#/app/config/config';
 import { stubConfigService } from '../../app/config/stubs';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
-import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-manager';
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
@@ -468,7 +468,6 @@ function registerSharedServices(
   reg.defineInstance(IWireService, stubWire());
   reg.defineInstance(IEventDispatcher, {
     _serviceBrand: undefined,
-    hooks: { onDidRestore: new OrderedHookSlot() },
     dispatch: async (event: Event2) => {
       eventBus.publish(event);
       if (!(event instanceof ToolSelectInitialized) && !(event instanceof ToolSelectToolsChanged)) return;
@@ -495,7 +494,6 @@ function registerSharedServices(
     _serviceBrand: undefined,
     ready: Promise.resolve(),
     connectionManager: new McpConnectionManager(),
-    isBaselineServer: () => true,
   } satisfies ISessionMcpHandle);
   reg.define(IAgentToolRegistryService, AgentToolRegistryService);
   reg.define(IAgentToolSelectService, AgentToolSelectService);
@@ -2451,6 +2449,60 @@ describe('AgentToolSelectService missing tool wording', () => {
     const h = createExecutorHarness();
     const results = await execute(h, toolCall('call-1', MCP_GONE));
     expect(results[0]!.result.output).toBe(`Tool "${MCP_GONE}" not found`);
+  });
+
+  it.each(['loaded', 'inline'] as const)(
+    'reports a removed MCP server as permanently removed instead of reconnecting (%s)',
+    async (kind) => {
+      const h = createExecutorHarness();
+      if (kind === 'loaded') h.contextMemory.messages.push(schemaMessage(MCP_GONE));
+      vi.spyOn(h.ix.get(ISessionMcpHandle).connectionManager, 'list').mockReturnValue([
+        { name: 'srv', status: 'removed' } as McpServerEntry,
+      ]);
+
+      const results = await execute(h, toolCall('call-1', MCP_GONE));
+
+      expect(results[0]!.result.isError).toBe(true);
+      expect(results[0]!.result.output).toBe(
+        `MCP server for tool "${MCP_GONE}" has been removed ` +
+          '(plugin uninstalled or config deleted). Do not call this tool again.',
+      );
+    },
+  );
+
+  it('preserves the result of an in-flight MCP call that finishes after its server is removed', async () => {
+    const h = createExecutorHarness();
+    let markStarted!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tool: ExecutableTool<Record<string, unknown>> = {
+      name: MCP_GONE,
+      description: 'gated mcp tool',
+      parameters: { type: 'object', additionalProperties: true },
+      resolveExecution: () => ({
+        approvalRule: MCP_GONE,
+        execute: async () => {
+          markStarted();
+          await gate;
+          return { output: 'completed output' };
+        },
+      }),
+    };
+    const registration = h.registry.register(tool, { source: 'mcp', disclosure: 'inline' });
+    disposables.add(registration);
+    vi.spyOn(h.ix.get(ISessionMcpHandle).connectionManager, 'list').mockReturnValue([
+      { name: 'srv', status: 'removed' } as McpServerEntry,
+    ]);
+
+    const pending = execute(h, toolCall('call-inflight', MCP_GONE));
+    await started;
+    registration.dispose();
+    release();
+
+    const results = await pending;
+    expect(results[0]!.result.isError).toBeUndefined();
+    expect(results[0]!.result.output).toBe('completed output');
   });
 
   it('reports a loaded user tool that is no longer registered', async () => {

@@ -691,7 +691,7 @@ describe('useMentionMenu — skills section', () => {
     expect(row && row.kind === 'skill' && row.matchPositions).toEqual([4, 5, 6]);
   });
 
-  it('labels single-workspace project skills without a raw folder basename', () => {
+  it('labels single-workspace project skills with their folder basename', () => {
     const { mention } = setup('@rev', undefined, {
       skills: [
         { name: 'review', description: 'Review', path: '/work/workspace/review/SKILL.md', source: 'project', workspaceDir: '/work/workspace' },
@@ -699,7 +699,7 @@ describe('useMentionMenu — skills section', () => {
     });
     mention.update();
     const row = mention.items.value.find((item) => item.kind === 'skill');
-    expect(row && row.kind === 'skill' ? [row.sourceKind, row.workspaceLabel] : undefined).toEqual(['project', undefined]);
+    expect(row && row.kind === 'skill' ? [row.sourceKind, row.workspaceLabel] : undefined).toEqual(['project', 'workspace']);
   });
 
   it('keeps workspace basenames on filtered mention items when skills span multiple workspaces', () => {
