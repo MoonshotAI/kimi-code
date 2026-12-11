@@ -67,7 +67,7 @@ Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=
 
 ### Notes
 
-- Plugin changes apply after `/reload` or in new sessions. After installing, enabling/disabling, or removing a plugin, run `/reload` or `/new`; the current session will not update.
+- Installing, enabling/disabling, removing, or toggling MCP servers on a regular plugin applies its hooks, MCP servers, skills, and agents to the current session automatically without `/reload` or `/new`; only `sessionStart` hooks run in a new session. Official capability plugins (Kimi Computer Use, Kimi Browser Extension) still require `/reload` or `/new` to connect once their local service or browser extension is ready.
 - Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall. On Windows, if a session is using the plugin during an update, the new version goes into a sibling `<id>~…` folder, and a later update or removal cleans up the old one.
 - Removing a plugin only deletes the installation record; the managed copy and original source files remain on disk.
 - Plugins are currently installed per-user and apply to all projects; project-level installation scope is not yet supported.
@@ -441,7 +441,7 @@ my-plugin/
     reviewer.md
 ```
 
-Plugin agents rank below every other file source: on a name collision, user-level, extra, project-level, and `--agent-file` agents all win over the plugin-provided one, and replacing a built-in agent still requires an explicit `override: true` in the frontmatter. After installing, enabling, disabling, or removing a plugin, the agent list refreshes in a new session (or on `/reload`); on the v2 engine the live session also refreshes after `/plugins reload`.
+Plugin agents rank below every other file source: on a name collision, user-level, extra, project-level, and `--agent-file` agents all win over the plugin-provided one, and replacing a built-in agent still requires an explicit `override: true` in the frontmatter. After installing, enabling, disabling, or removing a plugin, the current session's agent list refreshes automatically and notifies the main agent on the next step, and newly spawned subagents use the latest list right away.
 
 ## MCP Servers in Plugins
 
