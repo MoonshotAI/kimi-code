@@ -6,6 +6,7 @@ import type { PluginViewModel } from '@moonshot-ai/app-client/composables';
 import ExtensionIcon from '../ExtensionIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginStatus from './PluginStatus.vue';
+import '../extensionsRow.css';
 
 const props = defineProps<{
   row: PluginViewModel;
