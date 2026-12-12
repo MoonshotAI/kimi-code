@@ -1,14 +1,15 @@
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
 import { visibleStackEntries } from "../components/stack.ts";
 import {
+	type LayoutBox,
+	type LayoutFrame,
 	type LayoutRenderCache,
 	cursorLineOffset,
 	type MeasureContext,
 	measureHeight,
 	measureWidth,
 	naturalLayoutHeight,
-	paintLines,
-	paintScrollbar,
+	paintBox,
 	renderCached,
 } from "../layout.ts";
 import {
@@ -27,6 +28,7 @@ import {
 	type BoxStyle,
 	CellCanvas,
 	type Element,
+	EMPTY_RECT,
 	type FlexItemStyle,
 	hooksSymbol,
 	layoutSymbol,
@@ -60,15 +62,10 @@ interface Placement {
 
 interface BridgeNode {
 	readonly kind: NodeKind;
+	readonly component: Component;
 	readonly element: Element;
 	readonly children: BridgeNode[];
 	paintFrame?: BoxLayoutNode["paintFrame"];
-}
-
-/** What one frame rendered, to pass to a later frame whose components did not change. */
-export interface LegacyFrame {
-	readonly renderCache: LayoutRenderCache;
-	readonly primaryScrollView: LegacyScrollView | undefined;
 }
 
 export interface LegacyBridgeHost {
@@ -217,28 +214,43 @@ function reparent(element: Element, parent: Box | null): void {
 	element[layoutSymbol].parent = parent;
 }
 
-function paintNode(node: BridgeNode, screen: string[], totalWidth: number): void {
+function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined): LayoutBox {
 	const { rect, clip } = node.element[layoutSymbol];
-	if (node.kind === "leaf") {
-		const leaf = node.element as LegacyLeafElement;
-		paintLines(leaf.lines, leaf.lineOffset, rect, clip, screen, totalWidth);
+	const box: LayoutBox = { component: node.component, rect, clip, children: [], layer: 0 };
+	if (parent) box.parent = parent;
+	switch (node.kind) {
+		case "leaf": {
+			const leaf = node.element as LegacyLeafElement;
+			box.lines = leaf.lines;
+			box.lineOffset = leaf.lineOffset;
+			break;
+		}
+		case "box":
+			box.paintFrame = node.paintFrame;
+			break;
+		case "scroll": {
+			const scroll = node.element as LegacyScrollElement;
+			box.scrollView = scroll.state;
+			box.scrollContentLines = scroll.contentLines;
+			break;
+		}
 	}
-	for (const child of node.children) paintNode(child, screen, totalWidth);
-	if (node.kind === "scroll") {
-		const scroll = node.element as LegacyScrollElement;
-		const contentHeight = node.children[0]?.element[layoutSymbol].rect.height ?? scroll.contentLines.length;
-		paintScrollbar({ scrollView: scroll.state, rect, clip, contentHeight }, screen, totalWidth);
+	for (const child of node.children) {
+		const { rect: childRect, clip: childClip } = child.element[layoutSymbol];
+		if (childRect === EMPTY_RECT) continue;
+		if (node.kind !== "hstack" || childRect.width > 0) {
+			box.children.push(layoutBoxOf(child, box));
+			continue;
+		}
+		const insideScroll = (node.element as LegacyBoxElement).clipAtRect;
+		const clip = insideScroll ? childClip : { ...childRect, height: 0 };
+		box.children.push({ component: child.component, rect: childRect, clip, children: [], parent: box, layer: 0 });
 	}
-	node.paintFrame?.(rect, clip, screen, totalWidth);
+	return box;
 }
 
-/**
- * Projects a tree of legacy components onto the elements of a document and draws it the way TuiAltScreen does: the
- * components render to strings, the strings are composited into screen rows, and the host turns the rows into cells.
- *
- * Each frame reuses the element of every component it saw in the frame before, so scroll positions and the element
- * identities a host hands out survive. A component that appears twice in one tree gets a second, temporary element.
- */
+const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
+
 export class LegacyComponentBridge implements LegacyMeasures {
 	private readonly requestViewRender: () => void;
 	private context: MeasureContext = {
@@ -248,7 +260,6 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	};
 	private nodes = new Map<Component, BridgeNode>();
 	private previousNodes = new Map<Component, BridgeNode>();
-	private root: BridgeNode | undefined;
 	private attached: Element | undefined;
 	private primaryScrollView: LegacyScrollView | undefined;
 	private primaryElement: LegacyScrollElement | undefined;
@@ -257,41 +268,38 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.requestViewRender = () => host.requestViewRender();
 	}
 
-	/** Project `component` into `document` and lay the document out for a `width` x `height` viewport. */
 	layout(
 		document: TuiDocument,
 		component: Component | undefined,
 		width: number,
 		height: number,
 		reusableOutput: LayoutRenderCache | undefined,
-	): LegacyFrame {
+	): LayoutFrame {
 		this.context = { viewport: { width, height }, renderCache: new Map(), reusableOutput };
 		this.previousNodes = this.nodes;
 		this.nodes = new Map();
 		this.primaryScrollView = undefined;
 		this.primaryElement = undefined;
-		this.root =
+		const root =
 			component === undefined
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", style: FILL });
-		this.attachRoot(document.root, this.root?.element);
+		this.attachRoot(document.root, root?.element);
 		layoutDocument(document, width, height);
 		document.scrollingElement = this.primaryElement ?? null;
-		return { renderCache: this.context.renderCache, primaryScrollView: this.primaryScrollView };
-	}
-
-	/** Composite the projected tree into `height` rows of `width` columns, as the legacy renderer paints a frame. */
-	paint(width: number, height: number): string[] {
-		const screen: string[] = Array.from({ length: height }, () => "");
-		if (this.root) paintNode(this.root, screen, width);
-		return screen;
-	}
-
-	/** Drop every element, so that the next frame projects the tree again. */
-	reset(): void {
-		this.nodes.clear();
-		this.previousNodes = new Map();
-		this.root = undefined;
+		const rootBox: LayoutBox = root
+			? layoutBoxOf(root, undefined)
+			: { component: NO_COMPONENT, rect: EMPTY_RECT, clip: EMPTY_RECT, children: [], layer: 0 };
+		const lines = Array.from({ length: height }, () => "");
+		paintBox(rootBox, lines, width);
+		return {
+			root: rootBox,
+			width,
+			height,
+			lines,
+			...(this.primaryScrollView === undefined ? {} : { primaryScrollView: this.primaryScrollView }),
+			renderCache: this.context.renderCache,
+		};
 	}
 
 	render(component: Component, width: number): readonly string[] {
@@ -421,7 +429,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const node: BridgeNode =
 			previous?.kind === kind
 				? previous
-				: { kind, element: this.createElement(component, kind, legacy), children: [] };
+				: { kind, component, element: this.createElement(component, kind, legacy), children: [] };
 		if (!duplicate) this.nodes.set(component, node);
 		return node;
 	}

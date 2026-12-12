@@ -8,7 +8,11 @@ import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { CellPools } from "../src/dom/cell-buffer.ts";
+import { TuiDocument } from "../src/dom/document.ts";
 import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
+import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
+import { type LayoutBox, type LayoutFrame, type LayoutRenderCache, renderLayoutFrame } from "../src/layout.ts";
+import { getLayoutNode } from "../src/layout-node.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import {
 	type Component,
@@ -925,5 +929,134 @@ describe("TuiDomScreen component bridge", () => {
 		const random = createRandom(0x7b16);
 		for (let tree = 0; tree < 400; tree++) await compareTree(random.int(0, 0xffffff), tree);
 		assert.ok(skippedFrames < 20, `skipped ${skippedFrames} frames`);
+	});
+});
+
+function componentNames(root: Component): Map<Component, string> {
+	const names = new Map<Component, string>();
+	const visit = (component: Component, path: string): void => {
+		if (names.has(component)) return;
+		names.set(component, path);
+		const node = getLayoutNode(component);
+		if (node?.type === "box") node.children.forEach((child, index) => visit(child, `${path}.${index}`));
+		else if (node?.type === "scroll") visit(node.component, `${path}.content`);
+		else node?.entries.forEach((entry, index) => visit(entry.component, `${path}.${index}`));
+	};
+	visit(root, "root");
+	return names;
+}
+
+function describeBoxes(frame: LayoutFrame, names: ReadonlyMap<Component, string>): Record<string, unknown>[] {
+	const boxes: Record<string, unknown>[] = [];
+	const visit = (box: LayoutBox, parent: LayoutBox | undefined, path: string): void => {
+		boxes.push({
+			path,
+			component: names.get(box.component),
+			linkedToParent: box.parent === parent,
+			rect: { ...box.rect },
+			clip: { ...box.clip },
+			layer: box.layer,
+			lines: box.lines,
+			lineOffset: box.lineOffset,
+			scrollView: box.scrollView && names.get(box.scrollView),
+			scrollContentLines: box.scrollContentLines,
+			paintsFrame: box.paintFrame !== undefined,
+		});
+		box.children.forEach((child, index) => visit(child, box, `${path}.${index}`));
+	};
+	visit(frame.root, undefined, "root");
+	return boxes;
+}
+
+interface FrameRun {
+	readonly tree: Tree;
+	readonly names: Map<Component, string>;
+	readonly layout: (width: number, height: number, reusableOutput: LayoutRenderCache | undefined) => LayoutFrame;
+	frame?: LayoutFrame;
+}
+
+function frameRun(seed: number, columns: number, engine: "legacy" | "bridge"): FrameRun {
+	const tree = buildTree(seed, columns);
+	const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
+	const document = new TuiDocument({ requestRender: () => {} });
+	return {
+		tree,
+		names: componentNames(tree.root),
+		layout:
+			engine === "legacy"
+				? (width, height, reusableOutput) => renderLayoutFrame(tree.root, width, height, () => {}, reusableOutput)
+				: (width, height, reusableOutput) => bridge.layout(document, tree.root, width, height, reusableOutput),
+	};
+}
+
+function compareFrames(
+	legacy: FrameRun,
+	bridged: FrameRun,
+	width: number,
+	height: number,
+	reuse: boolean,
+	where: string,
+): void {
+	const runs = [legacy, bridged];
+	for (const run of runs) run.frame = run.layout(width, height, reuse ? run.frame?.renderCache : undefined);
+	const expected = describeBoxes(legacy.frame!, legacy.names);
+	const actual = describeBoxes(bridged.frame!, bridged.names);
+	const shape = (boxes: Record<string, unknown>[]) => boxes.map((box) => `${box["path"]} ${box["component"]}`);
+	assert.deepStrictEqual(shape(actual), shape(expected), `${where}: tree`);
+	expected.forEach((box, index) => assert.deepStrictEqual(actual[index], box, `${where}: box ${box["path"]}`));
+	const summary = (run: FrameRun) => ({
+		width: run.frame!.width,
+		height: run.frame!.height,
+		lines: run.frame!.lines,
+		primaryScrollView: run.frame!.primaryScrollView && run.names.get(run.frame!.primaryScrollView),
+	});
+	assert.deepStrictEqual(summary(bridged), summary(legacy), `${where}: frame`);
+}
+
+function compareTreeFrames(seed: number, tree: number): void {
+	const random = createRandom(seed);
+	const columns = random.int(1, 40);
+	const rows = random.int(1, 16);
+	const nextColumns = random.int(1, 40);
+	const nextRows = random.int(1, 16);
+	const narrowest = Math.min(columns, nextColumns);
+	const legacy = frameRun(seed, narrowest, "legacy");
+	const bridged = frameRun(seed, narrowest, "bridge");
+	const label = `tree ${tree} (seed ${seed}) ${columns}x${rows}`;
+	const runs = [legacy, bridged];
+
+	compareFrames(legacy, bridged, columns, rows, false, `${label} first frame`);
+
+	const changed = random.int(0, 3);
+	const text = "changed".slice(0, narrowest);
+	const style = random.pick(STYLES);
+	const count = random.int(0, 4);
+	for (const run of runs) {
+		const leaf = run.tree.leaves[changed % Math.max(1, run.tree.leaves.length)];
+		leaf?.setLines(Array.from({ length: count }, () => (leaf.wraps ? text : `${style}${text}\x1b[0m`)));
+	}
+	compareFrames(legacy, bridged, columns, rows, false, `${label} after a content change`);
+
+	const scrolled = random.int(0, 3);
+	const lines = random.int(-4, 8);
+	for (const run of runs) run.tree.scrolls[scrolled % Math.max(1, run.tree.scrolls.length)]?.scrollBy(lines);
+	compareFrames(legacy, bridged, columns, rows, true, `${label} after scrolling`);
+	compareFrames(legacy, bridged, columns, rows, true, `${label} laid out again`);
+
+	compareFrames(legacy, bridged, nextColumns, nextRows, false, `${label} after a resize to ${nextColumns}x${nextRows}`);
+}
+
+describe("LegacyComponentBridge layout frames", () => {
+	it("builds the frame renderLayoutFrame builds for random legacy component trees", () => {
+		const random = createRandom(0x1a70);
+		for (let tree = 0; tree < 400; tree++) compareTreeFrames(random.int(0, 0xffffff), tree);
+	});
+
+	it("builds an empty frame when it projects no component tree", () => {
+		const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
+		const frame = bridge.layout(new TuiDocument({ requestRender: () => {} }), undefined, 4, 2, undefined);
+		assert.deepStrictEqual(frame.lines, ["", ""]);
+		assert.deepStrictEqual(frame.root.children, []);
+		assert.strictEqual(frame.primaryScrollView, undefined);
 	});
 });

@@ -15,6 +15,7 @@ import {
 	getScrollViewBox,
 	getScrollViewsAt,
 	type LayoutFrame,
+	type LayoutRenderCache,
 	OSC133_ZONE_PREFIX,
 	renderLayoutFrame,
 	type ScrollbarGeometry,
@@ -83,6 +84,13 @@ interface CachedKittyImage {
 	transmissionGeneration: number;
 	transmissionBytes: number;
 	estimatedDecodedBytes: number;
+}
+
+export interface ImageFrame {
+	readonly before: string;
+	readonly rewriteRows: boolean;
+	readonly lines: readonly string[];
+	readonly drawImagesLast: boolean;
 }
 
 interface SelectionPoint {
@@ -207,13 +215,10 @@ function terminalPastesOnRightClick(): boolean {
 	return termProgram !== undefined && RIGHT_CLICK_PASTING_TERMINALS.has(termProgram);
 }
 
-/** Alternate-screen TUI with a scrollable, application-owned viewport. */
-export class TuiAltScreen extends TuiBase implements ViewportTUI {
+export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	readonly mode = "fullscreen" as const;
 	readonly [VIEWPORT_TUI] = true as const;
-	private previousScreen: string[] = [];
-	private previousScreenWidth = 0;
-	private previousScreenHeight = 0;
+	protected previousScreen: string[] = [];
 	private layoutRoot: Component | undefined;
 	private currentLayout: LayoutFrame | undefined;
 	private readonly layoutEffects = new LayoutEffects();
@@ -325,11 +330,6 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 	resetTextSelection(): void {
 		this.clearTextSelection();
 		this.lastClick = undefined;
-	}
-
-	/** The lines of the last rendered frame, one per terminal row, as written to the terminal. */
-	getScreenLines(): string[] {
-		return [...this.previousScreen];
 	}
 
 	setLayoutRoot(component: Component | undefined): void {
@@ -488,10 +488,60 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		return { lines, evictedImageDeletion };
 	}
 
+	protected prepareImageFrame(screen: string[], fullRedraw: boolean): ImageFrame {
+		const changedRows = screen.map((line, row) => line !== this.previousScreen[row]);
+		const imageAnchorsNeedRedraw = screen.some(
+			(line, row) => changedRows[row] && (isImageLine(line) || isImageLine(this.previousScreen[row] ?? "")),
+		);
+		const imageCellsNeedRedraw =
+			!imageAnchorsNeedRedraw &&
+			this.imageProtocol === "kitty" &&
+			changedRows.some(Boolean) &&
+			screen.some((line, row) => {
+				const placementRows = getKittyImagePlacementRows(line);
+				if (placementRows === undefined) return false;
+				for (let coveredRow = row; coveredRow < row + placementRows; coveredRow++) {
+					if (changedRows[coveredRow]) return true;
+				}
+				return false;
+			});
+		const imagesNeedRedraw = imageAnchorsNeedRedraw || imageCellsNeedRedraw;
+		const redrawImages = fullRedraw || imagesNeedRedraw;
+		const hadUploadedKittyImages = this.uploadedKittyImages.size > 0;
+		const preparedKittyScreen =
+			redrawImages && this.imageProtocol === "kitty"
+				? this.prepareKittyScreen(screen)
+				: { lines: screen, evictedImageDeletion: "" };
+
+		let before = "";
+		if (fullRedraw) {
+			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {
+				// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
+				// Every row is rewritten after an EL 2, so keep the uploads and skip the screen clear.
+				before += deleteAllKittyPlacements();
+			} else {
+				before += `${this.deleteKittyImages()}\x1b[2J`;
+			}
+		} else if (imagesNeedRedraw) {
+			if (this.imageProtocol === "iterm2") before += "\x1b[2J";
+			else if (this.imageProtocol === "kitty") before += deleteAllKittyPlacements();
+		}
+		before += preparedKittyScreen.evictedImageDeletion;
+
+		return {
+			before,
+			rewriteRows: redrawImages,
+			lines: preparedKittyScreen.lines,
+			// Some terminals store Kitty images in the cells they cover (WezTerm, xterm.js's image addon in Orca),
+			// so clearing or writing a covered row erases that part of the image. Draw placements after every clear
+			// and text write so nothing later intersects them. Terminals that keep images on a separate layer
+			// (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
+			drawImagesLast: redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine),
+		};
+	}
+
 	protected override resetRenderState(): void {
 		this.previousScreen = [];
-		this.previousScreenWidth = 0;
-		this.previousScreenHeight = 0;
 		this.currentLayout = undefined;
 	}
 
@@ -1786,21 +1836,34 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		return result;
 	}
 
+	protected abstract layoutFrame(
+		root: Component,
+		width: number,
+		height: number,
+		reusableOutput: LayoutRenderCache | undefined,
+	): LayoutFrame;
+
+	protected abstract writeFrame(
+		screen: string[],
+		width: number,
+		height: number,
+		cursor: { row: number; col: number } | null,
+	): void;
+
 	protected override doRender(): void {
 		if (this.stopped || !this.modes.active) return;
 		const width = Math.max(1, this.terminal.columns);
 		const height = Math.max(1, this.terminal.rows);
 		const revealSelection = this.activeSearch !== undefined && this.activeSearch.selectionMode !== "retain";
-		const requestViewRender = () => this.requestViewRender();
 		let passReusableOutput = this.contentChanged ? undefined : this.currentLayout?.renderCache;
 		this.contentChanged = false;
 		let previousPass: LayoutFrame | undefined;
 		const nextLayout = this.layoutEffects.settle({
 			layout: (pass) => {
 				const root = this.layoutRoot ?? this.implicitScrollView;
-				let layout = renderLayoutFrame(root, width, height, requestViewRender, passReusableOutput);
+				let layout = this.layoutFrame(root, width, height, passReusableOutput);
 				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
-					layout = renderLayoutFrame(root, width, height, requestViewRender, layout.renderCache);
+					layout = this.layoutFrame(root, width, height, layout.renderCache);
 				}
 				if (previousPass) this.preserveSelectionAcrossPadding(previousPass, layout);
 				return layout;
@@ -1830,77 +1893,73 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 			return sliceByColumn(line, 0, width, true);
 		});
 
+		this.writeFrame(screen, width, height, cursorPos);
+		this.previousScreen = screen;
+		this.currentLayout = nextLayout;
+	}
+}
+
+/** Alternate-screen TUI with a scrollable, application-owned viewport, written as lines of text. */
+export class TuiAltScreen extends AltScreenTuiBase {
+	private previousScreenWidth = 0;
+	private previousScreenHeight = 0;
+
+	/** The lines of the last rendered frame, one per terminal row, as written to the terminal. */
+	getScreenLines(): string[] {
+		return [...this.previousScreen];
+	}
+
+	protected override resetRenderState(): void {
+		super.resetRenderState();
+		this.previousScreenWidth = 0;
+		this.previousScreenHeight = 0;
+	}
+
+	protected override layoutFrame(
+		root: Component,
+		width: number,
+		height: number,
+		reusableOutput: LayoutRenderCache | undefined,
+	): LayoutFrame {
+		return renderLayoutFrame(root, width, height, () => this.requestViewRender(), reusableOutput);
+	}
+
+	protected override writeFrame(
+		screen: string[],
+		width: number,
+		height: number,
+		cursor: { row: number; col: number } | null,
+	): void {
 		const fullRedraw =
 			this.previousScreen.length === 0 || this.previousScreenWidth !== width || this.previousScreenHeight !== height;
-		const changedRows = screen.map((line, row) => line !== this.previousScreen[row]);
-		const imageAnchorsNeedRedraw = screen.some(
-			(line, row) => changedRows[row] && (isImageLine(line) || isImageLine(this.previousScreen[row] ?? "")),
-		);
-		const imageCellsNeedRedraw =
-			!imageAnchorsNeedRedraw &&
-			this.imageProtocol === "kitty" &&
-			changedRows.some(Boolean) &&
-			screen.some((line, row) => {
-				const placementRows = getKittyImagePlacementRows(line);
-				if (placementRows === undefined) return false;
-				for (let coveredRow = row; coveredRow < row + placementRows; coveredRow++) {
-					if (changedRows[coveredRow]) return true;
-				}
-				return false;
-			});
-		const imagesNeedRedraw = imageAnchorsNeedRedraw || imageCellsNeedRedraw;
-		const redrawImages = fullRedraw || imagesNeedRedraw;
-		const hadUploadedKittyImages = this.uploadedKittyImages.size > 0;
-		const preparedKittyScreen =
-			redrawImages && this.imageProtocol === "kitty"
-				? this.prepareKittyScreen(screen)
-				: { lines: screen, evictedImageDeletion: "" };
+		if (fullRedraw) this.fullRedrawCount += 1;
+		const images = this.prepareImageFrame(screen, fullRedraw);
 
-		let buffer = BEGIN_SYNCHRONIZED_OUTPUT;
-		if (fullRedraw) {
-			this.fullRedrawCount += 1;
-			if (this.imageProtocol === "kitty" && hadUploadedKittyImages) {
-				// Kitty frees image data without placements on ED 2, which would break placement-only reuse.
-				// Every row is cleared with EL 2 below, so keep the uploads and skip the screen clear.
-				buffer += deleteAllKittyPlacements();
-			} else {
-				buffer += `${this.deleteKittyImages()}\x1b[2J`;
-			}
-		} else if (imagesNeedRedraw) {
-			if (this.imageProtocol === "iterm2") buffer += "\x1b[2J";
-			else if (this.imageProtocol === "kitty") buffer += deleteAllKittyPlacements();
-		}
-		buffer += preparedKittyScreen.evictedImageDeletion;
-
-		// Some terminals store Kitty images in the cells they cover (WezTerm, xterm.js's image addon in Orca),
-		// so clearing or writing a covered row erases that part of the image. Draw placements after every clear
-		// and text write so nothing later intersects them. Terminals that keep images on a separate layer
-		// (Kitty, Ghostty) render the same result; text-only frames keep the interleaved output.
-		const drawKittyImagesLast = redrawImages && this.imageProtocol === "kitty" && screen.some(isImageLine);
-		if (drawKittyImagesLast) {
+		let buffer = BEGIN_SYNCHRONIZED_OUTPUT + images.before;
+		if (images.drawImagesLast) {
 			for (let row = 0; row < height; row++) {
-				if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row]) continue;
+				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
 				buffer += `\x1b[${row + 1};1H\x1b[2K`;
 			}
 			for (let row = 0; row < height; row++) {
-				if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row]) continue;
-				if (isImageLine(preparedKittyScreen.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${preparedKittyScreen.lines[row] ?? ""}`;
+				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
+				if (isImageLine(images.lines[row] ?? "")) continue;
+				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
 			}
 			for (let row = 0; row < height; row++) {
-				if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row]) continue;
-				if (!isImageLine(preparedKittyScreen.lines[row] ?? "")) continue;
-				buffer += `\x1b[${row + 1};1H${preparedKittyScreen.lines[row] ?? ""}`;
+				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
+				if (!isImageLine(images.lines[row] ?? "")) continue;
+				buffer += `\x1b[${row + 1};1H${images.lines[row] ?? ""}`;
 			}
 		} else {
 			for (let row = 0; row < height; row++) {
-				if (!fullRedraw && !imagesNeedRedraw && screen[row] === this.previousScreen[row]) continue;
-				buffer += `\x1b[${row + 1};1H\x1b[2K${preparedKittyScreen.lines[row] ?? ""}`;
+				if (!images.rewriteRows && screen[row] === this.previousScreen[row]) continue;
+				buffer += `\x1b[${row + 1};1H\x1b[2K${images.lines[row] ?? ""}`;
 			}
 		}
 
-		if (cursorPos) {
-			buffer += `\x1b[${cursorPos.row + 1};${Math.min(width, cursorPos.col) + 1}H`;
+		if (cursor) {
+			buffer += `\x1b[${cursor.row + 1};${Math.min(width, cursor.col) + 1}H`;
 			buffer += this.getShowHardwareCursor() ? "\x1b[?25h" : "\x1b[?25l";
 		} else {
 			buffer += "\x1b[?25l";
@@ -1908,9 +1967,7 @@ export class TuiAltScreen extends TuiBase implements ViewportTUI {
 		buffer += END_SYNCHRONIZED_OUTPUT;
 		this.terminal.write(buffer);
 
-		this.previousScreen = screen;
 		this.previousScreenWidth = width;
 		this.previousScreenHeight = height;
-		this.currentLayout = nextLayout;
 	}
 }

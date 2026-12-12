@@ -74,14 +74,6 @@ interface LayoutContext extends MeasureContext {
 	primaryScrollView: ScrollView | undefined;
 }
 
-/** The parts of a scroll view's layout that its scrollbar is drawn from. */
-export interface ScrollbarTrack {
-	scrollView: ScrollView;
-	rect: LayoutRect;
-	clip: LayoutRect;
-	contentHeight: number;
-}
-
 interface VStackPlan {
 	entries: StackLayoutEntry[];
 	heights: number[];
@@ -414,24 +406,13 @@ function replaceScrollbarCell(
 	return `${before}${beforePadding}${targetStyle}${cellPaddingBefore}${replacement}${cellPaddingAfter}${after}`;
 }
 
-function scrollbarTrackOf(box: LayoutBox): ScrollbarTrack | undefined {
-	if (!box.scrollView) return undefined;
-	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
-	return { scrollView: box.scrollView, rect: box.rect, clip: box.clip, contentHeight };
-}
-
 export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false): ScrollbarGeometry | undefined {
-	const track = scrollbarTrackOf(box);
-	return track && scrollbarGeometry(track, includeHiddenAuto);
-}
+	if (!box.scrollView || box.rect.width <= 0 || box.rect.height <= 0) return undefined;
 
-export function scrollbarGeometry(track: ScrollbarTrack, includeHiddenAuto = false): ScrollbarGeometry | undefined {
-	const { scrollView, rect, clip, contentHeight } = track;
-	if (rect.width <= 0 || rect.height <= 0) return undefined;
-
-	const trackHeight = rect.height;
-	const canRevealHiddenAuto = includeHiddenAuto && scrollView.scrollbar === "auto" && contentHeight > trackHeight;
-	if (!scrollView.isScrollbarVisible && !canRevealHiddenAuto) return undefined;
+	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
+	const trackHeight = box.rect.height;
+	const canRevealHiddenAuto = includeHiddenAuto && box.scrollView.scrollbar === "auto" && contentHeight > trackHeight;
+	if (!box.scrollView.isScrollbarVisible && !canRevealHiddenAuto) return undefined;
 
 	const minThumbHeight = Math.min(2, trackHeight);
 	const thumbHeight = Math.max(
@@ -440,80 +421,68 @@ export function scrollbarGeometry(track: ScrollbarTrack, includeHiddenAuto = fal
 	);
 	const maxScrollTop = Math.max(0, contentHeight - trackHeight);
 	const maxThumbTop = trackHeight - thumbHeight;
-	const thumbOffset = maxScrollTop === 0 ? 0 : Math.round((scrollView.scrollTop / maxScrollTop) * maxThumbTop);
-	const column = rect.x + rect.width - 1;
-	if (column < clip.x || column >= clip.x + clip.width) return undefined;
+	const thumbOffset = maxScrollTop === 0 ? 0 : Math.round((box.scrollView.scrollTop / maxScrollTop) * maxThumbTop);
+	const column = box.rect.x + box.rect.width - 1;
+	if (column < box.clip.x || column >= box.clip.x + box.clip.width) return undefined;
 
 	return {
 		column,
-		trackTop: rect.y,
+		trackTop: box.rect.y,
 		trackHeight,
-		thumbTop: rect.y + thumbOffset,
+		thumbTop: box.rect.y + thumbOffset,
 		thumbHeight,
 		maxScrollTop,
 	};
 }
 
-/** Draw the scrollbar of a laid-out scroll view over the rows of `screen`. */
-export function paintScrollbar(track: ScrollbarTrack, screen: string[], totalWidth: number): void {
-	const geometry = scrollbarGeometry(track);
-	if (!geometry) return;
+function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): void {
+	const geometry = getScrollbarGeometry(box);
+	if (!geometry || !box.scrollView) return;
 
-	const { scrollView, clip } = track;
 	for (let offset = 0; offset < geometry.trackHeight; offset++) {
 		const row = geometry.trackTop + offset;
-		if (row < clip.y || row >= clip.y + clip.height || row < 0 || row >= screen.length) continue;
+		if (row < box.clip.y || row >= box.clip.y + box.clip.height || row < 0 || row >= screen.length) continue;
 		const isThumb = row >= geometry.thumbTop && row < geometry.thumbTop + geometry.thumbHeight;
 		const replacement = isThumb
-			? scrollView.scrollbarThumbStyle(scrollView.isScrollbarActive ? "█" : "┃")
-			: scrollView.scrollbarTrackStyle("│");
+			? box.scrollView.scrollbarThumbStyle(box.scrollView.isScrollbarActive ? "█" : "┃")
+			: box.scrollView.scrollbarTrackStyle("│");
 		screen[row] = replaceScrollbarCell(
 			screen[row] ?? "",
 			geometry.column,
 			totalWidth,
 			replacement,
-			scrollView.scrollbar !== "always",
+			box.scrollView.scrollbar !== "always",
 		);
 	}
 }
 
-/** Draw the rendered lines of a laid-out component over the rows of `screen` that its clip leaves visible. */
-export function paintLines(
-	lines: readonly string[],
-	lineOffset: number,
-	rect: LayoutRect,
-	clip: LayoutRect,
-	screen: string[],
-	totalWidth: number,
-): void {
-	if (clip.width <= 0 || clip.height <= 0) return;
-	const firstRow = Math.max(rect.y, clip.y, 0);
-	const lastRow = Math.min(rect.y + rect.height, clip.y + clip.height, screen.length);
-	for (let row = firstRow; row < lastRow; row++) {
-		const sourceLine = lines[lineOffset + row - rect.y];
-		if (sourceLine === undefined) continue;
-		let line = sourceLine.replace(OSC133_ZONE_PREFIX, "");
-		const imageMetadata = getKittyImageMetadata(line);
-		if (imageMetadata) {
-			const clipBottom = Math.min(screen.length, clip.y + clip.height);
-			const visibleRows = Math.min(imageMetadata.rows, clipBottom - row);
-			if (visibleRows < imageMetadata.rows) line = cropKittyImageLine(line, 0, visibleRows);
-		}
-		// Fast path: a full-width box painting onto an untouched row can use the
-		// source line reference directly. Compositing here would rebuild the row
-		// string through ANSI/grapheme segmentation every frame; padding is
-		// unnecessary because rows are written with erase-line and the final
-		// width clamp still truncates over-wide lines.
-		if (rect.x === 0 && rect.width >= totalWidth && (isImageLine(line) || !screen[row])) {
-			screen[row] = line;
-		} else {
-			screen[row] = compositeTuiLine(screen[row] ?? "", line, rect.x, rect.width, totalWidth);
+export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
+	if (box.lines && box.clip.width > 0 && box.clip.height > 0) {
+		const offset = box.lineOffset ?? 0;
+		const firstRow = Math.max(box.rect.y, box.clip.y, 0);
+		const lastRow = Math.min(box.rect.y + box.rect.height, box.clip.y + box.clip.height, screen.length);
+		for (let row = firstRow; row < lastRow; row++) {
+			const sourceLine = box.lines[offset + row - box.rect.y];
+			if (sourceLine === undefined) continue;
+			let line = sourceLine.replace(OSC133_ZONE_PREFIX, "");
+			const imageMetadata = getKittyImageMetadata(line);
+			if (imageMetadata) {
+				const clipBottom = Math.min(screen.length, box.clip.y + box.clip.height);
+				const visibleRows = Math.min(imageMetadata.rows, clipBottom - row);
+				if (visibleRows < imageMetadata.rows) line = cropKittyImageLine(line, 0, visibleRows);
+			}
+			// Fast path: a full-width box painting onto an untouched row can use the
+			// source line reference directly. Compositing here would rebuild the row
+			// string through ANSI/grapheme segmentation every frame; padding is
+			// unnecessary because rows are written with erase-line and the final
+			// width clamp still truncates over-wide lines.
+			if (box.rect.x === 0 && box.rect.width >= totalWidth && (isImageLine(line) || !screen[row])) {
+				screen[row] = line;
+			} else {
+				screen[row] = compositeTuiLine(screen[row] ?? "", line, box.rect.x, box.rect.width, totalWidth);
+			}
 		}
 	}
-}
-
-function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
-	if (box.lines) paintLines(box.lines, box.lineOffset ?? 0, box.rect, box.clip, screen, totalWidth);
 	for (const child of box.children) paintBox(child, screen, totalWidth);
 
 	if (box.scrollView && box.scrollContentLines && box.scrollView.scrollTop > 0 && box.rect.height > 0) {
@@ -537,8 +506,7 @@ function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
 		}
 	}
 
-	const track = scrollbarTrackOf(box);
-	if (track) paintScrollbar(track, screen, totalWidth);
+	paintScrollbar(box, screen, totalWidth);
 	box.paintFrame?.(box.rect, box.clip, screen, totalWidth);
 }
 
