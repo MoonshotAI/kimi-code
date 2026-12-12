@@ -1,5 +1,14 @@
 import { watch } from 'vue';
-import { isDaemonApiError, isFileTooLargeError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
+import {
+  isDaemonApiError,
+  isFileTooLargeError,
+  type AppSession,
+  type FsEntry,
+  type KimiWebApi,
+  type ReadRequestOptions,
+  type SuggestFilesOptions,
+} from '@moonshot-ai/app-core/api';
+import type { FileItem } from '@moonshot-ai/app-core/client';
 import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
@@ -56,7 +65,7 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
   }
 }
 
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 function toSessionPullRequest(
@@ -101,7 +110,9 @@ async function suggestAtRoots(
     const [workDir, ...additional] = roots as [string, ...string[]];
     const [input, options] = request;
     const reachable = await Promise.all(
-      additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      additional.map((root) =>
+        api.suggestFilesAtRoots([root], { ...input, limit: 1 }, { signal: options.signal }).then(() => [root], () => []),
+      ),
     );
     return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
   }
@@ -366,13 +377,22 @@ export function useWorkspaceFiles() {
         : workspacesStore().workspaceIdForSession(session);
     if (!(root ?? workspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
+    const toFileItems = (result: SuggestResult): FileItem[] =>
+      result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+    const onPreview = options?.onPreview;
+    const request: SuggestRequest = [
+      { query, limit: 20 },
+      {
+        signal: options?.signal,
+        onPreview: onPreview === undefined ? undefined : (result) => onPreview(toFileItems(result)),
+      },
+    ];
     try {
-      const { items } =
+      const result =
         roots.length > 0
           ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
           : await suggestInWorkspace(workspaceId!, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      return toFileItems(result);
     } catch {
       return [];
     }

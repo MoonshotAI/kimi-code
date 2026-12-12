@@ -4563,6 +4563,26 @@ describe('kimi.files — searchFiles (fs:suggest with fs:search fallback)', () =
     expect(apiMock.suggestFiles).toHaveBeenCalledWith('ws_1', { query: 'app', limit: 20 }, { signal: controller.signal });
   });
 
+  it('forwards onPreview with mapped file items to fs:suggest', async () => {
+    apiMock.suggestFiles.mockImplementation(async (_ws, _input, opts) => {
+      opts?.onPreview?.({
+        items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', score: 0.7, matchPositions: [4, 5, 6] }],
+        truncated: true,
+      });
+      return {
+        items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', score: 0.9, matchPositions: [4, 5, 6] }],
+        truncated: false,
+      };
+    });
+    setupSearch();
+    const onPreview = vi.fn();
+
+    const items = await searchFiles('app', { onPreview });
+
+    expect(onPreview).toHaveBeenCalledWith([{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: [4, 5, 6] }]);
+    expect(items).toEqual([{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: [4, 5, 6] }]);
+  });
+
   it('falls back to fs:search on a bare 404 and stops probing fs:suggest', async () => {
     apiMock.suggestFiles.mockRejectedValue(
       new DaemonApiError({ code: 404, msg: 'Not Found', requestId: 'r1' }),

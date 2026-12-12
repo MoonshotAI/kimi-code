@@ -319,6 +319,73 @@ describe('useMentionMenu — update', () => {
     expect(mention.active.value).toBe(0);
   });
 
+  it('renders streaming previews while loading and anchors manual selection across updates', async () => {
+    let emitPreview: ((items: FileItem[]) => void) | undefined;
+    let resolveFinal!: (items: FileItem[]) => void;
+    const searchFiles = vi.fn<FileSearch>((_q, options) => {
+      emitPreview = options?.onPreview;
+      return new Promise<FileItem[]>((resolve) => { resolveFinal = resolve; });
+    });
+    const { mention } = setup('@a', searchFiles);
+    mention.update();
+    await vi.advanceTimersByTimeAsync(0);
+
+    emitPreview?.([{ path: 'src/a.ts', name: 'a.ts' }, { path: 'src/ab.ts', name: 'ab.ts' }]);
+    await nextTick();
+    expect(mention.loading.value).toBe(true);
+    expect(mention.fileItems.value.map((item) => item.path)).toEqual(['src/a.ts', 'src/ab.ts']);
+
+    mention.navigate(1);
+    emitPreview?.([
+      { path: 'src/a.ts', name: 'a.ts' },
+      { path: 'src/aa.ts', name: 'aa.ts' },
+      { path: 'src/ab.ts', name: 'ab.ts' },
+    ]);
+    await nextTick();
+    expect(mention.active.value).toBe(2);
+
+    resolveFinal([{ path: 'src/ab.ts', name: 'ab.ts' }, { path: 'src/a.ts', name: 'a.ts' }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mention.loading.value).toBe(false);
+    expect(mention.active.value).toBe(0);
+    expect(mention.items.value[mention.active.value]).toMatchObject({ file: { path: 'src/ab.ts' } });
+  });
+
+  it('drops stale previews from a superseded token', async () => {
+    const previews: Array<(items: FileItem[]) => void> = [];
+    const searchFiles = vi.fn<FileSearch>((_q, options) => {
+      if (options?.onPreview) previews.push(options.onPreview);
+      return new Promise<FileItem[]>(() => {});
+    });
+    const { text, editor, mention } = setup('@a', searchFiles);
+    mention.update();
+    text.value = '@ab';
+    editor.value = '@ab';
+    editor.selectionStart = 3;
+    mention.update();
+    expect(previews).toHaveLength(2);
+
+    previews[0]!([{ path: 'stale.ts', name: 'stale.ts' }]);
+    await nextTick();
+    expect(mention.fileItems.value).toEqual([]);
+
+    previews[1]!([{ path: 'src/ab.ts', name: 'ab.ts' }]);
+    await nextTick();
+    expect(mention.fileItems.value.map((item) => item.path)).toEqual(['src/ab.ts']);
+  });
+
+  it('treats subsequence filename matches as strong files above substring skills', async () => {
+    const searchFiles = vi.fn<FileSearch>(async () => [
+      { path: 'src/FileSystemSearch.ts', name: 'FileSystemSearch.ts' },
+    ]);
+    const { mention } = setup('@fss', searchFiles, {
+      skills: [{ name: 'x-fss-y', description: '', path: '/s/x-fss-y/SKILL.md', source: 'builtin' }],
+    });
+    mention.update();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mention.items.value.map((item) => item.kind)).toEqual(['file', 'skill']);
+  });
+
   it('aborts the in-flight search when a newer keystroke supersedes it', async () => {
     const signals: AbortSignal[] = [];
     const searchFiles = vi.fn<FileSearch>((_q, options) => {
