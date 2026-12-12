@@ -29,11 +29,18 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
   ) {
     super();
+    this.config.assertValid(TOOLS_SECTION);
     this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
     this._register(
       this.config.onDidSectionChange((event) => {
         if (event.domain !== TOOLS_SECTION) return;
-        this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
+        this.applyToolsSection();
+      }),
+    );
+    this._register(
+      this.config.onDidChangeConfiguration((event) => {
+        if (event.domain !== TOOLS_SECTION) return;
+        this.applyToolsSection();
       }),
     );
     this._register(toolExecutor.registerHook({
@@ -61,6 +68,15 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
   private isManagedDisabled(name: string, source: ToolSource): boolean {
     const disabled = this.managedPolicy?.policy?.tools?.disabled;
     return disabled !== undefined && !isToolActive({ disallowedTools: disabled }, name, source);
+  }
+
+  private applyToolsSection(): void {
+    try {
+      this.config.assertValid(TOOLS_SECTION);
+      this.globalPolicy = this.config.get<ToolsConfig | undefined>(TOOLS_SECTION);
+    } catch {
+      return;
+    }
   }
 
   isToolActive(name: string, source: ToolSource = 'builtin'): boolean {
