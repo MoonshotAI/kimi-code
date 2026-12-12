@@ -1,5 +1,5 @@
 import { chmodSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -219,6 +219,30 @@ describe('server-v2 /api/v1/config', () => {
     const after = await getConfig();
     expect(after.secondary_model).toBeUndefined();
     expect(after.default_model).toBe('provider/main');
+  });
+
+  it('POST { secondary_model } persists per-entry effort, preserves model aliases, and drops default_effort from older clients', async () => {
+    await boot();
+    await patchConfig({
+      secondary_model: {
+        default_model: 'provider/fast_model',
+        default_effort: 'high',
+        models: {
+          'provider/fast_model': { description: 'fast', effort: 'low' },
+          'provider/smart_model': 'smart',
+        },
+      },
+    });
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    expect((await getConfig()).secondary_model).toEqual({
+      defaultModel: 'provider/fast_model',
+      models: {
+        'provider/fast_model': { description: 'fast', effort: 'low' },
+        'provider/smart_model': 'smart',
+      },
+    });
+    const onDisk = await readFile(join(home as string, 'config.toml'), 'utf-8');
+    expect(onDisk).not.toContain('default_effort');
   });
 
   it('POST { providers } converts fields of a provider id colliding with a map-valued key', async () => {

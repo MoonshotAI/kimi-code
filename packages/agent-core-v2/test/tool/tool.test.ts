@@ -1488,6 +1488,59 @@ describe('subagent models reminder', () => {
     expect(subagentModelReminders()).toHaveLength(3);
   });
 
+  it('marks per-entry efforts and re-announces when only an entry effort changes', async () => {
+    ctx = createTestAgent(
+      { model: model() },
+      modelProviderServices(modelCatalogResolving('mock-model', 'provider/fast', 'provider/smart')),
+      {
+        initialConfig: {
+          secondaryModel: {
+            defaultModel: 'provider/fast',
+            models: {
+              'provider/fast': { description: 'fast and cheap', effort: 'low' },
+              'provider/smart': 'hard tasks',
+            },
+          },
+          models: POOL_MODEL_ENTRIES,
+        },
+      },
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    await runTurn('turn 2');
+    expect(subagentModelReminders()).toEqual([
+      [
+        '<system-reminder>',
+        'Available subagent models (pass via model):',
+        '- provider/fast [default] [effort: low]: fast and cheap',
+        '- provider/smart: hard tasks',
+        '</system-reminder>',
+      ].join('\n'),
+    ]);
+
+    await (ctx.get(IConfigService) as StubConfigService).replace(SECONDARY_MODEL_SECTION, {
+      defaultModel: 'provider/fast',
+      models: {
+        'provider/fast': 'fast and cheap',
+        'provider/smart': { description: 'hard tasks', effort: 'high' },
+      },
+    });
+    await runTurn('turn 3');
+    expect(subagentModelReminders()).toHaveLength(2);
+    expect(subagentModelReminders()[1]).toBe(
+      [
+        '<system-reminder>',
+        'The available subagent models changed; the list below replaces any earlier subagent model list.',
+        '',
+        'Available subagent models (pass via model):',
+        '- provider/fast [default]: fast and cheap',
+        '- provider/smart [effort: high]: hard tasks',
+        '</system-reminder>',
+      ].join('\n'),
+    );
+  });
+
   it('skips leaf profiles that have no active subagent-spawning tools', async () => {
     ctx = await openTestAgent({ model: model() }, {
       initialConfig: {
@@ -2169,7 +2222,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({
         binding: expect.objectContaining({
           model: 'provider/fast',
-          thinking: undefined,
+          thinking: 'off',
         }),
       }),
     );
@@ -2206,7 +2259,7 @@ describe('Agent tool execution contract', () => {
     expect(lifecycle.create).not.toHaveBeenCalled();
   });
 
-  it('binds the caller-in-pool alias like any pool entry, without inheriting thinking', async () => {
+  it('binds the caller-in-pool alias like any pool entry, resolving thinking from that model', async () => {
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
     const context = await createAgentToolContext(lifecycle, {
       initialConfig: {
@@ -2225,7 +2278,7 @@ describe('Agent tool execution contract', () => {
 
     expect(lifecycle.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        binding: expect.objectContaining({ model: 'mock-model', thinking: undefined }),
+        binding: expect.objectContaining({ model: 'mock-model', thinking: 'off' }),
       }),
     );
   });
@@ -2251,7 +2304,7 @@ describe('Agent tool execution contract', () => {
       expect.objectContaining({
         binding: expect.objectContaining({
           model: 'provider/smart',
-          thinking: undefined,
+          thinking: 'off',
         }),
       }),
     );
@@ -4098,11 +4151,11 @@ describe('AgentSwarm tool execution contract', () => {
         tasks: [
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
           expect.objectContaining({
             kind: 'spawn',
-            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
+            plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: 'off' },
           }),
         ],
       }),

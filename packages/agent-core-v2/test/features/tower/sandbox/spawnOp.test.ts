@@ -240,7 +240,8 @@ describe('TowerSpawnOp', () => {
               : undefined) as IConfigService['get'],
     });
     ix.stub(IProviderCatalogService, {
-      get: (alias: string) => ({ id: alias, ...modelMeta[alias] }) as Model,
+      get: (alias: string) =>
+        ({ id: alias, spec: { provider: 'test', name: alias }, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);
     executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
     executor.addExecute(new LegacyExecutableToolAdapter(ix.createInstance(TowerSpawnOp)));
@@ -803,8 +804,18 @@ describe('TowerSpawnOp', () => {
     async (kind) => {
       secondaryModel = {
         defaultModel: 'cheap/fast',
-        defaultEffort: 'low',
-        models: { 'cheap/fast': 'fast and cheap', 'smart/slow': 'careful and thorough' },
+        models: {
+          'cheap/fast': 'fast and cheap',
+          'smart/slow': { description: 'careful and thorough', effort: 'low' },
+        },
+      };
+      modelMeta['smart/slow'] = {
+        spec: {
+          provider: 'test',
+          name: 'smart/slow',
+          capability: { thinking: true },
+          thinking: { supportEfforts: ['low', 'high'] },
+        },
       };
 
       const result = await execute(argsFor(kind, 'smart/slow'));
@@ -858,15 +869,23 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
     const activityLog = await readFile(join(repo, '.tower/comms/log/activity.log'), 'utf8');
     expect(activityLog).toMatch(/spawn .*model=cheap\/fast/);
   });
 
-  it('passes [secondary_model].default_effort to the spawned worker', async () => {
-    secondaryModel = { model: 'cheap/fast', defaultEffort: 'low' };
+  it('passes the pool entry effort to the spawned worker', async () => {
+    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'low' } } };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
 
     const result = await execute(WORKER_ARGS);
 
@@ -897,7 +916,7 @@ describe('TowerSpawnOp', () => {
     });
   });
 
-  it('leaves thinking unset for global resolution when thinking is disabled', async () => {
+  it('keeps a pool worker on its model default when thinking is disabled globally', async () => {
     secondaryModel = { model: 'cheap/fast' };
     thinkingEnabled = false;
     modelMeta['cheap/fast'] = {
@@ -913,7 +932,7 @@ describe('TowerSpawnOp', () => {
 
     expect(result.isError).toBeUndefined();
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'max' },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -979,7 +998,7 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBeUndefined();
     expect(result.output).toContain('model: cheap/fast');
     expect(createAgent).toHaveBeenCalledWith({
-      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: undefined },
+      binding: { profile: 'tower-worker', model: 'cheap/fast', thinking: 'off' },
       labels: { parentAgentId: 'main' },
     });
   });
@@ -996,6 +1015,26 @@ describe('TowerSpawnOp', () => {
     expect(result.isError).toBe(true);
     expect(result.output).toContain(
       'Invalid model "other/valid". Available models: cheap/fast, smart/slow.',
+    );
+    await expectNoWorkerSpawnSideEffects();
+  });
+
+  it('rejects an unsupported pool entry effort before any spawn side effect', async () => {
+    secondaryModel = { defaultModel: 'cheap/fast', models: { 'cheap/fast': { effort: 'max' } } };
+    modelMeta['cheap/fast'] = {
+      spec: {
+        provider: 'test',
+        name: 'cheap/fast',
+        capability: { thinking: true },
+        thinking: { supportEfforts: ['low', 'high'] },
+      },
+    };
+
+    const result = await execute(WORKER_ARGS);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(
+      '[secondary_model.models]."cheap/fast".effort "max" is not supported by model "cheap/fast". Supported efforts: low, high.',
     );
     await expectNoWorkerSpawnSideEffects();
   });

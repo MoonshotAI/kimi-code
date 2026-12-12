@@ -19,7 +19,6 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type { Environment } from '#/environment/environment';
 import { IConfigService } from '#/app/config/config';
-import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { ILogService } from '#/_base/log/log';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
@@ -35,11 +34,7 @@ import {
   type RunAgentOptions,
 } from './subagent';
 import { runAgentTurn } from './runAgentTurn';
-import {
-  resolveSubagentBinding,
-  resolveSubagentThinking,
-  wrapSubagentModelError,
-} from './configSection';
+import { resolveSubagentBinding, wrapSubagentModelError } from './configSection';
 import {
   DEFAULT_PROFILE_NAME,
   type SpawnSubagentOptions,
@@ -114,12 +109,12 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
     }
     const binding = resolveSubagentBinding(
       this.configService,
+      this.modelCatalog,
       { modelAlias: own.modelAlias, thinkingLevel: own.thinkingLevel },
       input.model,
     );
-    let model: Model;
     try {
-      model = this.modelCatalog.get(binding.model);
+      this.modelCatalog.get(binding.model);
     } catch (error) {
       throw wrapSubagentModelError(error, binding.model, own.modelAlias);
     }
@@ -127,7 +122,7 @@ export class SessionSubagentService extends Service implements ISessionSubagentS
       profileName: profile.name,
       model: binding.model,
       modelSource: binding.modelSource,
-      thinking: resolveSubagentThinking(this.configService, model, binding.thinking),
+      thinking: binding.thinking,
     };
   }
 

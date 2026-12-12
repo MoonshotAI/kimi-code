@@ -19,6 +19,7 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
+  readSecondaryModelEntry,
   logWarn,
   nativePath,
   workspaceRootKey,
@@ -652,7 +653,9 @@ function formatConfigModelLabel(id: string, raw: unknown, provider?: string): st
 const secondaryModel = computed(
   () => props.config?.secondaryModel?.defaultModel ?? props.config?.secondaryModel?.model ?? '',
 );
-const secondaryModelEffort = computed(() => props.config?.secondaryModel?.defaultEffort ?? '');
+const secondaryModelEffort = computed(
+  () => readSecondaryModelEntry(props.config?.secondaryModel?.models?.[secondaryModel.value]).effort,
+);
 
 const modelInfoById = computed(() =>
   Object.fromEntries((props.models ?? []).map((model) => [model.id, model])),

@@ -5,7 +5,6 @@ import {
   requiresStrictThinkingValidation,
 } from '#/features/providerCatalog/catalog/model/thinking';
 import {
-  declaredDefaultEffortForModel,
   defaultThinkingEffortForModel,
   modelSupportsThinkingEffort,
   resolveForcedThinkingEffort,
@@ -106,24 +105,6 @@ describe('resolveThinkingEffortForModel', () => {
     expect(modelSupportsThinkingEffort('extreme', thinkingModel, true)).toBe(false);
     expect(modelSupportsThinkingEffort('off', thinkingModel, true)).toBe(true);
     expect(modelSupportsThinkingEffort('extreme', thinkingModel, false)).toBe(true);
-  });
-
-  it('declaredDefaultEffortForModel returns the declared default only when the model lists it', () => {
-    expect(declaredDefaultEffortForModel(thinkingModel)).toBe('high');
-    expect(
-      declaredDefaultEffortForModel(spec({
-        capabilities: ['thinking'],
-        supportEfforts: ['low', 'medium'],
-        defaultEffort: 'high',
-      })),
-    ).toBeUndefined();
-    expect(
-      declaredDefaultEffortForModel(spec({ capabilities: ['thinking'], supportEfforts: ['low'] })),
-    ).toBeUndefined();
-    expect(
-      declaredDefaultEffortForModel(spec({ supportEfforts: ['max'], defaultEffort: 'max' })),
-    ).toBeUndefined();
-    expect(declaredDefaultEffortForModel(undefined)).toBeUndefined();
   });
 });
 

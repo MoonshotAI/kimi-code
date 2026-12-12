@@ -4,7 +4,10 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IConfigService } from '#/app/config/config';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
-import { resolveSubagentModelPool } from '#/session/subagent/configSection';
+import {
+  resolveSubagentModelPool,
+  type NormalizedSubagentModelEntry,
+} from '#/session/subagent/configSection';
 
 import {
   IAgentSubagentModelsReminderService,
@@ -74,6 +77,13 @@ function offersModels(disclosure: SubagentModelsDisclosure): boolean {
   return Object.keys(disclosure.models).length > 0;
 }
 
+function sameEntry(
+  left: NormalizedSubagentModelEntry | undefined,
+  right: NormalizedSubagentModelEntry | undefined,
+): boolean {
+  return left?.description === right?.description && left?.effort === right?.effort;
+}
+
 function sameDisclosure(
   left: SubagentModelsDisclosure,
   right: SubagentModelsDisclosure,
@@ -83,7 +93,7 @@ function sameDisclosure(
   const rightKeys = Object.keys(right.models);
   return (
     leftKeys.length === rightKeys.length &&
-    leftKeys.every((key, index) => rightKeys[index] === key && right.models[key] === left.models[key])
+    leftKeys.every((key, index) => rightKeys[index] === key && sameEntry(left.models[key], right.models[key]))
   );
 }
 
@@ -109,8 +119,10 @@ function renderSubagentModelsReminder(
   }
   const lines = ['Available subagent models (pass via model):'];
   for (const alias of orderedAliases(disclosure)) {
-    const marker = alias === disclosure.defaultModel ? ' [default]' : '';
-    lines.push(formatModelLine(`${alias}${marker}`, disclosure.models[alias] ?? ''));
+    const entry = disclosure.models[alias];
+    const defaultMarker = alias === disclosure.defaultModel ? ' [default]' : '';
+    const effortMarker = entry?.effort !== undefined ? ` [effort: ${entry.effort}]` : '';
+    lines.push(formatModelLine(`${alias}${defaultMarker}${effortMarker}`, entry?.description ?? ''));
   }
   const listing = lines.join('\n');
   if (!changed) return listing;

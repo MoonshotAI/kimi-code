@@ -37,7 +37,6 @@ import { subagentLabels } from '#/session/agentLifecycle/subagentMetadata';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   resolveSubagentBinding,
-  resolveSubagentThinking,
   resolveSubagentTimeoutMs,
   wrapSubagentModelError,
 } from '#/session/subagent/configSection';
@@ -88,13 +87,14 @@ async function reviewExcerpt(store: TowerStore, file: string): Promise<string> {
 
 function resolveSpawnBinding(
   config: IConfigService,
+  modelCatalog: IProviderCatalogService,
   args: TowerSpawnInput,
   own: { modelAlias: string; thinkingLevel: string },
 ): SubagentBinding {
   if (args.kind === 'reviewer' && args.model === undefined) {
     return { model: own.modelAlias, thinking: own.thinkingLevel, modelSource: 'inherited' };
   }
-  return resolveSubagentBinding(config, own, args.model);
+  return resolveSubagentBinding(config, modelCatalog, own, args.model);
 }
 
 async function findCompletionReport(
@@ -257,7 +257,7 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
         binding =
           own.modelAlias === undefined
             ? undefined
-            : resolveSpawnBinding(this.config, args, {
+            : resolveSpawnBinding(this.config, this.modelCatalog, args, {
                 modelAlias: own.modelAlias,
                 thinkingLevel: own.thinkingLevel,
               });
@@ -553,12 +553,11 @@ export class TowerSpawnOp implements ExecutableTool<TowerSpawnInput> {
 
   private async createWorker(binding: SubagentBinding | undefined): Promise<AgentContext> {
     try {
-      const model = binding === undefined ? undefined : this.modelCatalog.get(binding.model);
       const createdContext = await this.agentLifecycle.create({
         binding: {
           profile: TOWER_WORKER_PROFILE,
           model: binding?.model,
-          thinking: resolveSubagentThinking(this.config, model, binding?.thinking),
+          thinking: binding?.thinking,
         },
         labels: subagentLabels(this.callerAgentId),
       });

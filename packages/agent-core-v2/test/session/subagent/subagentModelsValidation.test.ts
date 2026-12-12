@@ -227,7 +227,7 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_effort is not supported by a pool model', () => {
+  it('validates each pool entry effort against its own model', () => {
     modelIds.add('provider/fast').add('provider/smart');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
@@ -235,33 +235,37 @@ describe('SessionSubagentModelsValidationService', () => {
     });
     modelMeta.set('provider/smart', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+      alwaysThinking: true,
+      supportEfforts: ['high', 'xhigh'],
     });
-    setup({
+    const withEfforts = (fast: string, smart: string) => ({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/smart',
-        models: { 'provider/fast': 'fast and cheap', 'provider/smart': 'hard tasks' },
-        defaultEffort: 'xhigh',
+        models: {
+          'provider/fast': { description: 'fast and cheap', effort: fast },
+          'provider/smart': { description: 'hard tasks', effort: smart },
+        },
       },
     });
+
+    setup(withEfforts('low', 'xhigh'));
+    expect(resolve()).toBeUndefined();
+
+    setup(withEfforts('xhigh', 'high'));
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('[secondary_model].default_effort "xhigh"');
-    expect((error as Error2).message).toContain('"provider/fast"');
+    expect((error as Error2).message).toContain('[secondary_model.models]."provider/fast".effort "xhigh"');
     expect((error as Error2).message).toContain('low, high, max');
   });
 
-  it('constructs fine when every pool model supports default_effort', () => {
+  it('ignores the removed default_effort instead of failing session creation', () => {
     modelIds.add('provider/fast').add('provider/smart');
     modelMeta.set('provider/fast', {
       capabilities: { thinking: true },
-      supportEfforts: ['low', 'high', 'xhigh', 'max'],
+      supportEfforts: ['low', 'high', 'max'],
     });
-    modelMeta.set('provider/smart', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    });
+    modelMeta.set('provider/smart', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
@@ -272,32 +276,13 @@ describe('SessionSubagentModelsValidationService', () => {
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when a lone default_model does not support default_effort', () => {
-    modelIds.add('provider/fast');
-    modelMeta.set('provider/fast', {
-      capabilities: { thinking: true },
-      supportEfforts: ['low', 'high', 'max'],
-    });
-    setup({
-      [SECONDARY_MODEL_SECTION]: {
-        defaultModel: 'provider/fast',
-        defaultEffort: 'xhigh',
-      },
-    });
-    const error = resolve();
-    expect(isError2(error)).toBe(true);
-    expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('not supported by model "provider/fast"');
-  });
-
   it('constructs fine when a pool model declares no effort list', () => {
     modelIds.add('provider/fast');
     modelMeta.set('provider/fast', { capabilities: { thinking: true } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/fast',
-        models: { 'provider/fast': 'fast and cheap' },
-        defaultEffort: 'xhigh',
+        models: { 'provider/fast': { description: 'fast and cheap', effort: 'xhigh' } },
       },
     });
     expect(resolve()).toBeUndefined();
@@ -312,8 +297,7 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/adaptive',
-        models: { 'provider/adaptive': 'adaptive thinking' },
-        defaultEffort: 'high',
+        models: { 'provider/adaptive': { description: 'adaptive thinking', effort: 'high' } },
       },
     });
     expect(resolve()).toBeUndefined();
@@ -325,8 +309,7 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/plain',
-        models: { 'provider/plain': 'no thinking' },
-        defaultEffort: 'xhigh',
+        models: { 'provider/plain': { description: 'no thinking', effort: 'xhigh' } },
       },
     });
     const error = resolve();
@@ -337,20 +320,19 @@ describe('SessionSubagentModelsValidationService', () => {
     );
   });
 
-  it('constructs fine when default_effort is off even for a non-thinking pool model', () => {
+  it('constructs fine when an entry effort is off even for a non-thinking pool model', () => {
     modelIds.add('provider/plain');
     modelMeta.set('provider/plain', { capabilities: { thinking: false } });
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/plain',
-        models: { 'provider/plain': 'no thinking' },
-        defaultEffort: 'off',
+        models: { 'provider/plain': { description: 'no thinking', effort: 'off' } },
       },
     });
     expect(resolve()).toBeUndefined();
   });
 
-  it('fails session creation when default_effort is off but a pool model always thinks', () => {
+  it('fails session creation when an entry effort is off but its model always thinks', () => {
     modelIds.add('provider/always');
     modelMeta.set('provider/always', {
       capabilities: { thinking: true },
@@ -360,14 +342,73 @@ describe('SessionSubagentModelsValidationService', () => {
     setup({
       [SECONDARY_MODEL_SECTION]: {
         defaultModel: 'provider/always',
-        models: { 'provider/always': 'always reasoning' },
-        defaultEffort: 'off',
+        models: { 'provider/always': { description: 'always reasoning', effort: 'off' } },
       },
     });
     const error = resolve();
     expect(isError2(error)).toBe(true);
     expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
-    expect((error as Error2).message).toContain('[secondary_model].default_effort "off"');
+    expect((error as Error2).message).toContain('[secondary_model.models]."provider/always".effort "off"');
     expect((error as Error2).message).toContain('"provider/always"');
+  });
+
+  it('requires off_effort for entry effort off only when the wire protocol encodes reasoning effort', () => {
+    modelIds
+      .add('openai/reasoner')
+      .add('openai/with-off')
+      .add('responses/reasoner')
+      .add('anthropic/reasoner')
+      .add('kimi/reasoner');
+    modelMeta.set('openai/reasoner', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('openai/with-off', {
+      protocol: 'openai',
+      providerType: 'openai',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+      offEffort: 'none',
+    });
+    modelMeta.set('responses/reasoner', {
+      protocol: 'openai_responses',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('anthropic/reasoner', {
+      protocol: 'anthropic',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    modelMeta.set('kimi/reasoner', {
+      protocol: 'openai',
+      providerType: 'kimi',
+      capabilities: { thinking: true },
+      supportEfforts: ['low', 'high'],
+    });
+    const poolWith = (alias: string) => ({
+      [SECONDARY_MODEL_SECTION]: {
+        defaultModel: alias,
+        models: { [alias]: { effort: 'off' } },
+      },
+    });
+
+    for (const allowed of ['openai/with-off', 'anthropic/reasoner', 'kimi/reasoner']) {
+      setup(poolWith(allowed));
+      expect(resolve()).toBeUndefined();
+    }
+
+    for (const rejected of ['openai/reasoner', 'responses/reasoner']) {
+      setup(poolWith(rejected));
+      const error = resolve();
+      expect(isError2(error)).toBe(true);
+      expect((error as Error2).code).toBe(ErrorCodes.CONFIG_INVALID);
+      expect((error as Error2).message).toContain(
+        `[secondary_model.models]."${rejected}".effort "off"`,
+      );
+      expect((error as Error2).message).toContain('off_effort');
+    }
   });
 });
