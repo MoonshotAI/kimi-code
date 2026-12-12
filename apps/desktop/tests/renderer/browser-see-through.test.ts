@@ -1,7 +1,7 @@
 import { createRenderer, defineComponent, nextTick, reactive, ssrContextKey } from 'vue';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { asBrowserBounds, EMPTY_BROWSER_STATE, type BrowserState } from '../../src/shared/browser';
-import { browserDeviceViewBounds } from '../../src/shared/browser-device';
+import { browserDeviceViewBounds, type BrowserDeviceModeRequest } from '../../src/shared/browser-device';
 
 const native = vi.hoisted(() => ({ bridge: null as unknown }));
 
@@ -63,6 +63,7 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
   let release!: () => void;
   let publish: (next: BrowserState) => void = () => {};
   const holeAtRaise: Array<Record<string, string>> = [];
+  const holeAtDeviceMode: Array<Record<string, string>> = [];
   const bridge = {
     getBrowserState: vi.fn(async () => ({ ...initial })),
     onBrowserState: vi.fn((listener: (browserId: string, next: BrowserState) => void) => { publish = next => listener(browserId, next); return () => {}; }),
@@ -73,10 +74,16 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
     }),
     browserSetVisible: vi.fn(),
     browserSetBounds: vi.fn(),
+    browserSetDeviceMode: vi.fn(async (_browserId: string, request: BrowserDeviceModeRequest): Promise<BrowserState> => {
+      holeAtDeviceMode.push(root.classes.has('browser-see-through') ? hole() : {});
+      const device = initial.device!;
+      const size = request.enabled && request.profileId === 'responsive' ? { width: request.width, height: request.height } : {};
+      return { ...initial, device: { ...device, ...size } };
+    }),
   };
   native.bridge = new Proxy(bridge, { get: (target, key) => (key in target ? target[key as keyof typeof target] : vi.fn()) });
   const props = reactive({ browserId, active, occluded: false });
-  let state!: { viewportEl: { value: unknown } };
+  let state!: { viewportEl: { value: unknown }; updateDeviceMode: (request: BrowserDeviceModeRequest) => Promise<void> };
   const app = renderer.createApp(defineComponent(() => {
     state = (PanelBrowserTab as unknown as { setup: (props: unknown, context: unknown) => typeof state }).setup(props, { expose() {}, emit() {} });
     return () => null;
@@ -84,7 +91,7 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
   app.provide(ssrContextKey, {});
   app.mount({});
   state.viewportEl.value = { getBoundingClientRect: () => ownRect ?? rect };
-  return { app, props, bridge, holeAtRaise, release: () => release(), publish: (next: BrowserState) => publish(next) };
+  return { app, props, bridge, holeAtRaise, holeAtDeviceMode, updateDeviceMode: state.updateDeviceMode, release: () => release(), publish: (next: BrowserState) => publish(next) };
 }
 
 function hole(): Record<string, string> {
@@ -315,5 +322,51 @@ it('waits for the native page to become renderable before punching the hole', as
   publish({ ...restoring, renderable: true });
   await settle();
   expect(hole()).toEqual(VIEWPORT_HOLE);
+  app.unmount();
+});
+
+const RESPONSIVE = {
+  profileId: 'responsive', orientation: 'portrait', width: 400, height: 300, deviceScaleFactor: 2, mobile: false, touch: false,
+  scaleMode: 'fit', requestedScale: 1, displayScale: 1, maxDisplayScale: 1,
+} as const;
+
+function responsiveSize(width: number): BrowserDeviceModeRequest {
+  return { enabled: true, profileId: 'responsive', width, height: 300, orientation: 'portrait', scaleMode: 'fit' };
+}
+
+async function flushPromises(): Promise<void> {
+  for (let round = 0; round < 5; round++) await Promise.resolve();
+}
+
+it('takes the hole off the page before shrinking it so the window never shows around the page', async () => {
+  const { app, bridge, holeAtDeviceMode, updateDeviceMode } = mountTab({ ...PAGE_STATE, device: RESPONSIVE });
+  await settle();
+  expect(hole()).toEqual({ '--browser-hole-x': '440px', '--browser-hole-y': '138px', '--browser-hole-w': '400px', '--browser-hole-h': '300px' });
+  const first = updateDeviceMode(responsiveSize(200));
+  await flushPromises();
+  expect(root.classes.has('browser-see-through')).toBe(false);
+  expect(bridge.browserSetDeviceMode).not.toHaveBeenCalled();
+  for (const callback of frames.splice(0)) callback();
+  await flushPromises();
+  expect(bridge.browserSetDeviceMode).not.toHaveBeenCalled();
+  for (const callback of frames.splice(0)) callback();
+  await first;
+  const second = updateDeviceMode(responsiveSize(150));
+  await second;
+  expect(holeAtDeviceMode).toEqual([{}, {}]);
+  await settle();
+  expect(hole()).toEqual({ '--browser-hole-x': '565px', '--browser-hole-y': '138px', '--browser-hole-w': '150px', '--browser-hole-h': '300px' });
+  app.unmount();
+});
+
+it('keeps the hole and sends the size at once while the app renderer draws above the page', async () => {
+  const { app, props, bridge, holeAtDeviceMode, updateDeviceMode } = mountTab({ ...PAGE_STATE, device: RESPONSIVE });
+  await settle();
+  props.occluded = true;
+  await settle();
+  const shown = hole();
+  await updateDeviceMode(responsiveSize(200));
+  expect(bridge.browserSetDeviceMode).toHaveBeenCalledOnce();
+  expect(holeAtDeviceMode).toEqual([shown]);
   app.unmount();
 });
