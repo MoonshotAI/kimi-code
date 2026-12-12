@@ -809,7 +809,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 .dock-work-panel.panel-plan .dock-work-body,
 .dock-work-panel.panel-subagent .dock-work-body,
 .dock-work-panel.panel-bash .dock-work-body {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
   padding: 0 var(--space-4) var(--space-4);
 }
 /* Task rows carry their own horizontal hover padding; fold it into the body
@@ -820,7 +820,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 }
 .dock-work-panel.panel-goal .dock-work-body {
   margin-top: 0;
-  padding-top: var(--space-2);
+  padding-top: var(--space-3);
 }
 .dock-work-tab.tab-progress {
   display: inline-flex;

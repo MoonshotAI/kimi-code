@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -127,4 +129,54 @@ it('keeps the stopped task in the list while the other task and running count st
   expect(idlePill).not.toBeNull();
   expect(idlePill!.textContent?.trim()).toBe('Bash');
   expect(host.querySelector('button[aria-label^="Bash "]')).toBeNull();
+});
+
+it('gives the Bash and todo panels the same gap below the header as between list rows', async () => {
+  const readCss = (file: string) => readFileSync(resolve(__dirname, file), 'utf8').match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const style = document.createElement('style');
+  style.textContent = [
+    readCss('../../src/renderer/components/chat/ChatDock.vue'),
+    readCss('../../../../packages/app-components/src/chat/dock/TasksPane.vue'),
+    readCss('../../../../packages/app-components/src/chat/dock/TodoCard.vue'),
+  ].join('\n');
+  document.head.append(style);
+  try {
+    const panel = ref<'bash' | 'todos'>('bash');
+    app = createApp({
+      render: () => h(ChatDock, {
+        dockPanel: panel.value,
+        bashTasks: [
+          { id: 'build', name: 'Release build', kind: 'bash', state: 'run', timing: '' },
+          { id: 'watch', name: 'Watch logs', kind: 'bash', state: 'done', timing: '' },
+        ],
+        subagentTasks: [],
+        bashRunning: 1,
+        subagentRunning: 0,
+        todoDoneCount: 1,
+        hasDockWork: true,
+        todos: [{ title: 'Build', status: 'done' }, { title: 'Ship', status: 'pending' }],
+      }),
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, name => ({ render: () => h('svg', { 'data-icon': name }) }));
+    app.provide(panelApiKey, undefined);
+    app.mount(host);
+    await nextTick();
+
+    const gapBelowHeader = (name: 'bash' | 'todos', listSelector: string) => {
+      const body = host.querySelector(`.panel-${name} .dock-work-body`)!;
+      const list = host.querySelector(`.panel-${name} ${listSelector}`)!;
+      return { headerGap: getComputedStyle(body).marginTop, rowGap: getComputedStyle(list).gap };
+    };
+    const bashGaps = gapBelowHeader('bash', '.tp-list');
+    panel.value = 'todos';
+    await nextTick();
+    const todoGaps = gapBelowHeader('todos', '.todo-card');
+
+    expect(bashGaps.headerGap).toBe('var(--space-3)');
+    expect(bashGaps.headerGap).toBe(bashGaps.rowGap);
+    expect(todoGaps).toEqual(bashGaps);
+  } finally {
+    style.remove();
+  }
 });
