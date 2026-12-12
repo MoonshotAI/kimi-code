@@ -1647,4 +1647,79 @@ default_model = "alternate"
     }
     await completedTurn(session.id, 'The helper has finished.');
   });
+
+  it('forwards valid trimmed contact on global create and turn detail update, omits when absent, and rejects invalid or overlong values', async () => {
+    const omitted = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Without contact',
+    });
+    expect(omitted.code).toBe(0);
+    expect(created().at(-1)).not.toHaveProperty('contact');
+
+    const withContact = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'suggestion',
+      content: 'With contact',
+      contact: '  user+test@example.com  ',
+    });
+    expect(withContact.code).toBe(0);
+    expect(created().at(-1)).toMatchObject({ content: 'With contact', contact: 'user+test@example.com' });
+
+    const invalidGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Bad email',
+      contact: 'not-an-email',
+    });
+    expect(invalidGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const overlongEmail = `${'a'.repeat(243)}@example.com`;
+    const tooLongGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Overlong email',
+      contact: overlongEmail,
+    });
+    expect(tooLongGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const updateOmitted = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'No contact update',
+    });
+    expect(updateOmitted.code).toBe(0);
+    expect(updates().at(-1)).not.toHaveProperty('contact');
+
+    const updateWithContact = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'With contact update',
+      contact: '  reply@example.com  ',
+    });
+    expect(updateWithContact.code).toBe(0);
+    expect(updates().at(-1)).toMatchObject({
+      feedback_id: withContact.data.feedback_id,
+      content: 'With contact update',
+      contact: 'reply@example.com',
+    });
+
+    const invalidUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: 'bad-email',
+    });
+    expect(invalidUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const tooLongUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: overlongEmail,
+    });
+    expect(tooLongUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
+  });
 });

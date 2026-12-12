@@ -2,7 +2,8 @@
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
-import { Button, Checkbox, IconButton, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Icon, IconButton, Input, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
+import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, type FeedbackForm, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 import { track } from '../../lib/track';
 import FeedbackGuideLink from './FeedbackGuideLink.vue';
@@ -19,6 +20,7 @@ const isDark = useIsDark();
 const feedback = inject(DesktopFeedbackKey, undefined);
 const menu = ref<InstanceType<typeof Menu>>();
 const editor = ref<InstanceType<typeof Textarea>>();
+const contactInput = ref<InstanceType<typeof Input>>();
 const scrolls = ref(false);
 const deferPreview = ref(false);
 const position = shallowRef<{ top: number; left: number; maxHeight: number }>();
@@ -34,9 +36,13 @@ const reasonOptions = computed(() => {
 });
 const selected = ref<string[]>([]);
 const detail = ref('');
+const initialContact = feedback?.savedContact?.() ?? '';
+const contact = ref(initialContact);
+const contactInvalid = ref(false);
 const includeSession = ref(false);
 const retry = ref(false);
 const countId = useId();
+const contactErrorId = useId();
 const overLimit = computed(() => detail.value.length > FEEDBACK_DESCRIPTION_LIMIT);
 const canSubmit = computed(() => selected.value.length > 0 && !overLimit.value && !props.saving && !props.updating);
 let observer: ResizeObserver | undefined;
@@ -51,7 +57,7 @@ function trackClosed(): void {
   track('reply_feedback_popover_closed', {
     outcome: reason === 'submitted' ? 'submitted' : 'abandoned',
     close_reason: reason,
-    has_draft: selected.value.length > 0 || hasText || includeSession.value,
+    has_draft: selected.value.length > 0 || hasText || contact.value.trim() !== initialContact || includeSession.value,
     reason_count: selected.value.length,
     has_text: hasText,
     over_limit: overLimit.value,
@@ -101,6 +107,12 @@ function escape(event: KeyboardEvent): void {
 }
 
 watch(form, measure, { flush: 'post' });
+watch(contactInvalid, measure, { flush: 'post' });
+watch(contact, () => {
+  if (contactInvalid.value && parseFeedbackContact(contact.value).ok) {
+    contactInvalid.value = false;
+  }
+});
 
 onMounted(() => {
   const panel = menu.value?.el;
@@ -145,12 +157,39 @@ function toggle(id: string): void {
   selected.value = selected.value.includes(id) ? selected.value.filter(selectedId => selectedId !== id) : [...selected.value, id];
 }
 
+function focusContact(event: MouseEvent): void {
+  const input = contactInput.value?.el;
+  if (!input || event.target === input || props.updating) return;
+  if (event.target instanceof Element && event.target.closest('button')) return;
+  event.preventDefault();
+  input.focus();
+}
+
+function clearContact(): void {
+  if (props.updating) return;
+  contact.value = '';
+  contactInvalid.value = false;
+  contactInput.value?.focus();
+}
+
+function validateContact(): void {
+  contactInvalid.value = !parseFeedbackContact(contact.value).ok;
+}
+
 async function submit(): Promise<void> {
   if (!canSubmit.value || !feedback) return;
+  const parsedContact = parseFeedbackContact(contact.value);
+  if (!parsedContact.ok) {
+    contactInvalid.value = true;
+    contactInput.value?.focus();
+    return;
+  }
+  contactInvalid.value = false;
   retry.value = false;
   const error = await feedback.submitDetails(props.target, {
     reasons: selected.value,
     content: detail.value,
+    ...(parsedContact.value === undefined ? {} : { contact: parsedContact.value }),
     includeSession: includeSession.value,
   });
   retry.value = error !== undefined;
@@ -192,24 +231,63 @@ async function submit(): Promise<void> {
         @click="toggle(reason.id)"
       ><span>{{ reason.label }}</span></Pill>
     </div>
-    <div
-      class="feedback-editor"
-      :class="{ 'is-scrollable': scrolls, 'defer-preview': deferPreview }"
-      @mousedown="focusEditor"
-    >
-      <Textarea
-        ref="editor"
-        v-model="detail"
-        :aria-label="t('feedback.detail')"
-        :aria-invalid="overLimit"
-        :aria-describedby="countId"
-        :placeholder="t('feedback.detailPlaceholder')"
-        :rows="1"
-        :disabled="updating"
-        autosize
-        @input="measure"
-      />
-      <span :id="countId" class="feedback-count" :class="{ 'is-over': overLimit }">{{ detail.length.toLocaleString(locale) }} / {{ FEEDBACK_DESCRIPTION_LIMIT }}</span>
+    <div class="feedback-inputs">
+      <div
+        class="feedback-editor"
+        :class="{ 'is-scrollable': scrolls, 'defer-preview': deferPreview }"
+        @mousedown="focusEditor"
+      >
+        <Textarea
+          ref="editor"
+          v-model="detail"
+          :aria-label="t('feedback.detail')"
+          :aria-invalid="overLimit"
+          :aria-describedby="countId"
+          :placeholder="t('feedback.detailPlaceholder')"
+          :rows="1"
+          :disabled="updating"
+          autosize
+          @input="measure"
+        />
+        <span :id="countId" class="feedback-count" :class="{ 'is-over': overLimit }">{{ detail.length.toLocaleString(locale) }} / {{ FEEDBACK_DESCRIPTION_LIMIT }}</span>
+      </div>
+      <div class="feedback-contact">
+        <div
+          class="feedback-contact-field"
+          :class="{ 'has-error': contactInvalid, 'is-disabled': updating }"
+          @mousedown="focusContact"
+        >
+          <Icon name="mail" size="sm" class="feedback-contact-icon" />
+          <Input
+            ref="contactInput"
+            v-model="contact"
+            size="sm"
+            type="email"
+            autocomplete="email"
+            embedded
+            :aria-label="t('feedback.contact')"
+            :placeholder="t('feedback.contactPlaceholder')"
+            :error="contactInvalid"
+            :aria-invalid="contactInvalid || undefined"
+            :aria-describedby="contactInvalid ? contactErrorId : undefined"
+            :disabled="updating"
+            @blur="validateContact"
+          />
+          <button
+            v-if="contact.length > 0 && !updating"
+            type="button"
+            class="feedback-contact-clear"
+            :aria-label="t('feedback.clearContact')"
+            @mousedown.prevent
+            @click="clearContact"
+          >
+            <Icon name="close" size="sm" />
+          </button>
+        </div>
+        <span v-if="contactInvalid" :id="contactErrorId" class="feedback-contact-error" role="alert">
+          {{ t('feedback.invalidContact') }}
+        </span>
+      </div>
     </div>
     <div class="feedback-popover-footer">
       <div class="feedback-consent">
@@ -348,6 +426,95 @@ async function submit(): Promise<void> {
   user-select: none;
 }
 .feedback-count.is-over { color: var(--color-danger); }
+.feedback-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.feedback-contact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.feedback-contact-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: var(--radius-md);
+  outline: 1px solid transparent;
+  outline-offset: -1px;
+  background: var(--color-fill-1);
+  cursor: text;
+}
+.feedback-contact-field.is-disabled { cursor: default; }
+.feedback-contact-field:focus-within { outline-color: var(--color-accent); }
+.feedback-contact-field.has-error,
+.feedback-contact-field.has-error:focus-within { outline-color: var(--color-danger); }
+.feedback-contact-field.has-error:focus-within { box-shadow: 0 0 0 3px var(--color-danger-soft); }
+.feedback-contact-icon {
+  flex: none;
+  color: var(--color-text-quaternary);
+}
+.feedback-contact-field:focus-within .feedback-contact-icon { color: var(--color-text-faint); }
+.feedback-contact-field .ui-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--ui-c1);
+  line-height: 1.5;
+}
+.feedback-contact-field .ui-input::placeholder { color: var(--color-text-quaternary); }
+.feedback-contact-field .ui-input:focus,
+.feedback-contact-field .ui-input.has-error,
+.feedback-contact-field .ui-input.has-error:focus {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.feedback-contact-field .ui-input:disabled { opacity: 1; }
+.feedback-contact-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+.feedback-contact-clear:hover {
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+}
+.feedback-contact-clear:focus-visible {
+  outline: 1.5px solid var(--color-accent);
+  outline-offset: -1px;
+}
+.feedback-contact-clear :deep(svg) {
+  width: 11px;
+  height: 11px;
+}
+.feedback-contact-error {
+  color: var(--color-danger);
+  font-size: var(--ui-c1);
+  line-height: 1.5;
+}
 .feedback-popover-footer { justify-content: space-between; gap: var(--space-2); }
 .feedback-consent { min-width: 0; gap: 6px; }
 .feedback-consent .ui-check { min-width: 0; gap: 6px; }

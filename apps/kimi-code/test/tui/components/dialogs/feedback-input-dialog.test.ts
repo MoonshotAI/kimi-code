@@ -1,9 +1,18 @@
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 
-import { visibleWidth, type Component, type Focusable, type TUI } from '@moonshot-ai/pi-tui';
+import {
+  TuiAltScreen,
+  visibleWidth,
+  type Component,
+  type Focusable,
+  type TUI,
+  type TuiMouseEvent,
+} from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { VirtualTerminal } from '../../../../../../packages/pi-tui/test/virtual-terminal';
 
 import { promptFeedbackAttachment } from '#/tui/commands/prompts';
 import {
@@ -15,9 +24,31 @@ import { darkColors } from '#/tui/theme/colors';
 const ESC = String.fromCodePoint(27);
 const CTRL_C = String.fromCodePoint(3);
 const ANSI_RE = new RegExp(`${ESC}\\[[0-9;]*m`, 'g');
+const APC_RE = new RegExp(`${ESC}_[^\\u0007]*\\u0007`, 'g');
 
 function strip(text: string): string {
-  return stripVTControlCharacters(text).replaceAll(ANSI_RE, '');
+  return stripVTControlCharacters(text.replaceAll(APC_RE, '')).replaceAll(ANSI_RE, '');
+}
+
+function mouse(
+  overrides: Partial<TuiMouseEvent> & Pick<TuiMouseEvent, 'type' | 'x' | 'y'>,
+): TuiMouseEvent {
+  return {
+    button: 'left',
+    shift: false,
+    alt: false,
+    ctrl: false,
+    screenX: overrides.x,
+    screenY: overrides.y,
+    width: 60,
+    height: 15,
+    ...overrides,
+  };
+}
+
+function sendSgrClick(vt: VirtualTerminal, col: number, row: number): void {
+  vt.sendInput(`${ESC}[<0;${String(col + 1)};${String(row + 1)}M`);
+  vt.sendInput(`${ESC}[<0;${String(col + 1)};${String(row + 1)}m`);
 }
 
 beforeAll(() => {
@@ -226,6 +257,225 @@ describe('FeedbackInputDialogComponent', () => {
     dialog.handleInput(ESC);
     expect(collected).toEqual([{ kind: 'ok', value: 'hi' }]);
   });
+
+  it('switches to optional contact with Tab and submits the trimmed email', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Great tool') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of '  user+cli@example.com  ') dialog.handleInput(ch);
+    dialog.handleInput('\r');
+
+    expect(collected).toEqual([{ kind: 'ok', value: 'Great tool', contact: 'user+cli@example.com' }]);
+  });
+
+  it('blocks submit on an invalid email, preserves content, and clears the error on edit', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Broken flow') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of 'not-an-email') dialog.handleInput(ch);
+    dialog.handleInput(`${ESC}[Z`);
+    submit(dialog);
+
+    expect(collected).toEqual([]);
+    const errorRender = strip(dialog.render(60).join('\n'));
+    expect(errorRender).toContain('Please enter a valid email address.');
+    expect(errorRender).toContain('Broken flow');
+
+    for (let i = 0; i < 'not-an-email'.length; i++) dialog.handleInput('\x7f');
+    for (const ch of 'fixed@example.com') dialog.handleInput(ch);
+    expect(strip(dialog.render(60).join('\n'))).not.toContain('Please enter a valid email address.');
+
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'Broken flow', contact: 'fixed@example.com' }]);
+  });
+
+  it('rejects emails over 254 characters and keeps empty contact omitted', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Too long email') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of `${'a'.repeat(243)}@example.com`) dialog.handleInput(ch);
+    dialog.handleInput('\r');
+
+    expect(collected).toEqual([]);
+    expect(strip(dialog.render(60).join('\n'))).toContain('Please enter a valid email address.');
+
+    for (let i = 0; i < 255; i++) dialog.handleInput('\x7f');
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'Too long email' }]);
+  });
+
+  it('switches fields and positions cursors when clicking feedback and contact inputs', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'First line') dialog.handleInput(ch);
+    dialog.handleInput('\n');
+    for (const ch of 'Second line') dialog.handleInput(ch);
+
+    const lines = dialog.render(60).map((line) => strip(line));
+    const contactLabelRow = lines.findIndex((line) => line.includes('Contact (optional)'));
+    const contactInputRow = contactLabelRow + 2;
+    const firstLineRow = lines.findIndex((line) => line.includes('First line'));
+    const secondLineRow = lines.findIndex((line) => line.includes('Second line'));
+    expect(contactLabelRow).toBeGreaterThan(0);
+    expect(firstLineRow).toBeGreaterThan(0);
+    expect(secondLineRow).toBe(firstLineRow + 1);
+
+    expect(
+      dialog.handleMouse(mouse({ type: 'press', x: 5, y: contactInputRow, height: lines.length })),
+    ).toEqual({ handled: true, focus: true, render: true });
+    for (const ch of 'user@example.com') dialog.handleInput(ch);
+
+    const updated = dialog.render(60).map((line) => strip(line));
+    const atCol = updated[contactInputRow]!.indexOf('@');
+    expect(
+      dialog.handleMouse(
+        mouse({ type: 'press', x: atCol, y: contactInputRow, height: updated.length }),
+      ),
+    ).toEqual({ handled: true, focus: true, render: true });
+    for (const ch of '+cli') dialog.handleInput(ch);
+
+    const firstSpaceCol = updated[firstLineRow]!.indexOf(' line');
+    expect(
+      dialog.handleMouse(
+        mouse({ type: 'press', x: firstSpaceCol, y: firstLineRow, height: updated.length }),
+      ),
+    ).toEqual({ handled: true, focus: true, render: true });
+    dialog.handleInput('!');
+
+    expect(
+      dialog.handleMouse(
+        mouse({ type: 'press', x: firstSpaceCol, y: secondLineRow, height: updated.length }),
+      ),
+    ).toBeUndefined();
+    const secondSpaceCol = updated[secondLineRow]!.indexOf(' line');
+    expect(
+      dialog.handleMouse(
+        mouse({ type: 'click', x: secondSpaceCol, y: secondLineRow, height: updated.length }),
+      ),
+    ).toEqual({ handled: true, focus: true, render: true });
+    dialog.handleInput('?');
+
+    submit(dialog);
+    expect(collected).toEqual([
+      {
+        kind: 'ok',
+        value: 'First! line\nSecond? line',
+        contact: 'user+cli@example.com',
+      },
+    ]);
+  });
+
+  it('supports clicking fields, labels, and refocusing via SGR mouse events in fullscreen mode', async () => {
+    const collected: FeedbackInputDialogResult[] = [];
+    const vt = new VirtualTerminal(80, 20);
+    const ui = new TuiAltScreen(vt);
+    const dialog = new FeedbackInputDialogComponent(ui, (result) => {
+      collected.push(result);
+    });
+    ui.setLayoutRoot(dialog);
+    ui.setFocus(dialog);
+    ui.start();
+    await vt.waitForRender();
+    try {
+      for (const ch of 'Alpha') vt.sendInput(ch);
+      vt.sendInput('\n');
+      for (const ch of 'Beta') vt.sendInput(ch);
+      await vt.waitForRender();
+
+      let screen = vt.getViewport().map((line) => strip(line));
+      const contactLabelRow = screen.findIndex((line) => line.includes('Contact (optional)'));
+      const contactInputRow = contactLabelRow + 2;
+      const alphaRow = screen.findIndex((line) => line.includes('Alpha'));
+      const betaRow = screen.findIndex((line) => line.includes('Beta'));
+      const titleRow = screen.findIndex((line) => line.includes('Send feedback to Kimi Code'));
+      expect(contactLabelRow).toBeGreaterThan(0);
+      expect(alphaRow).toBeGreaterThan(0);
+      expect(betaRow).toBe(alphaRow + 1);
+
+      sendSgrClick(vt, 4, contactLabelRow);
+      await vt.waitForRender();
+      for (const ch of 'dev@example.com') vt.sendInput(ch);
+      await vt.waitForRender();
+
+      screen = vt.getViewport().map((line) => strip(line));
+      const atCol = screen[contactInputRow]!.indexOf('@');
+      expect(atCol).toBeGreaterThan(0);
+      sendSgrClick(vt, atCol, contactInputRow);
+      await vt.waitForRender();
+      for (const ch of '+tui') vt.sendInput(ch);
+      await vt.waitForRender();
+
+      const alphaStart = screen[alphaRow]!.indexOf('Alpha');
+      sendSgrClick(vt, alphaStart + 2, alphaRow);
+      await vt.waitForRender();
+      vt.sendInput('-');
+      await vt.waitForRender();
+
+      const betaStart = screen[betaRow]!.indexOf('Beta');
+      sendSgrClick(vt, betaStart + 4, betaRow);
+      await vt.waitForRender();
+      vt.sendInput('!');
+      await vt.waitForRender();
+
+      ui.setFocus(null);
+      await vt.waitForRender();
+      expect(dialog.focused).toBe(false);
+      sendSgrClick(vt, 4, titleRow);
+      await vt.waitForRender();
+      expect(dialog.focused).toBe(true);
+      vt.sendInput('?');
+      await vt.waitForRender();
+
+      ui.setFocus(null);
+      await vt.waitForRender();
+      sendSgrClick(vt, atCol + 4, contactInputRow);
+      await vt.waitForRender();
+      expect(dialog.focused).toBe(true);
+
+      vt.sendInput('\r');
+      await vt.waitForRender();
+      expect(collected).toEqual([
+        {
+          kind: 'ok',
+          value: 'Al-pha\nBeta!?',
+          contact: 'dev+tui@example.com',
+        },
+      ]);
+    } finally {
+      ui.stop();
+    }
+  });
+
+  it('ignores right-clicks and mouse events after submission, and focuses contact when clicking the error line', () => {
+    const { dialog, collected } = makeDialog();
+    for (const ch of 'Need fix') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    for (const ch of 'bad-email') dialog.handleInput(ch);
+    dialog.handleInput('\t');
+    submit(dialog);
+    expect(collected).toEqual([]);
+
+    const lines = dialog.render(60).map((line) => strip(line));
+    const errorRow = lines.findIndex((line) => line.includes('Please enter a valid email address.'));
+    const contentRow = lines.findIndex((line) => line.includes('Need fix'));
+    expect(errorRow).toBeGreaterThan(0);
+
+    dialog.handleMouse(mouse({ type: 'press', x: 5, y: contentRow, height: lines.length }));
+    expect(
+      dialog.handleMouse(mouse({ type: 'press', button: 'right', x: 5, y: errorRow, height: lines.length })),
+    ).toBeUndefined();
+    expect(
+      dialog.handleMouse(mouse({ type: 'press', x: 5, y: errorRow, height: lines.length })),
+    ).toEqual({ handled: true, focus: true, render: true });
+
+    for (let i = 0; i < 'bad-email'.length; i++) dialog.handleInput('\x7f');
+    for (const ch of 'ok@example.com') dialog.handleInput(ch);
+    dialog.handleInput('\r');
+    expect(collected).toEqual([{ kind: 'ok', value: 'Need fix', contact: 'ok@example.com' }]);
+
+    expect(
+      dialog.handleMouse(mouse({ type: 'press', x: 5, y: contentRow, height: lines.length })),
+    ).toBeUndefined();
+  });
 });
 
 describe('promptFeedbackAttachment', () => {
@@ -328,5 +578,43 @@ describe('promptFeedbackAttachment', () => {
     expect(rendered).not.toContain('No attachment');
     expect(rendered).toContain('Current session logs');
     expect(rendered).not.toContain('Session logs + project code');
+  });
+
+  it('supports clicking attachment choices in fullscreen mode', async () => {
+    let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let mounted: (Component & Focusable) | undefined;
+    const host = {
+      mountEditorReplacement: (component: Component & Focusable) => {
+        mounted = component;
+      },
+      restoreEditor: vi.fn(),
+      state: { dockContainer: {} },
+    };
+
+    const resultPromise = promptFeedbackAttachment(host as never, false, {
+      sessionId: 'ses-42',
+      sessionDir: '/tmp/sessions/ses-42',
+      files: ['state.json'],
+    });
+    expect(mounted).toBeDefined();
+
+    const vt = new VirtualTerminal(100, 20);
+    const ui = new TuiAltScreen(vt);
+    ui.setLayoutRoot(mounted!);
+    ui.setFocus(mounted!);
+    ui.start();
+    await vt.waitForRender();
+    try {
+      now += 500;
+      const screen = vt.getViewport().map((line) => strip(line));
+      const codebaseRow = screen.findIndex((line) => line.includes('Session logs + project code'));
+      expect(codebaseRow).toBeGreaterThan(0);
+      sendSgrClick(vt, 8, codebaseRow);
+      await expect(resultPromise).resolves.toBe('logs+codebase');
+    } finally {
+      ui.stop();
+      vi.restoreAllMocks();
+    }
   });
 });

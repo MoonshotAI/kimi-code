@@ -67,8 +67,8 @@ it('submits feedback and attachments without tracing text or local filenames', a
   vi.stubGlobal('fetch', request);
   const firstTrace = tracedRequests.length;
   const api = createApi();
-  await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description' })).resolves.toEqual({ feedback_id: 42 });
-  await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description', contact: 'private@example.com' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details', contact: 'private@example.com' })).resolves.toEqual({ feedback_id: 42 });
   await expect(api.uploadFeedbackAttachment(42, { kind: 'media', file: new Blob(['file']), fileName: 'private.png' })).resolves.toEqual({ upload_id: 9 });
 
   await expect(api.uploadFeedbackSession(42, 'example-session')).resolves.toEqual({ upload_id: 10 });
@@ -79,10 +79,18 @@ it('submits feedback and attachments without tracing text or local filenames', a
     ['http://daemon.test/api/v1/feedback/42/attachments?kind=media', 'POST'],
     ['http://daemon.test/api/v1/feedback/42/attachments/session', 'POST'],
   ]);
-  expect(JSON.parse(request.mock.calls[0]?.[1].body).content).toBe('Private description');
+  expect(JSON.parse(request.mock.calls[0]?.[1].body)).toMatchObject({
+    content: 'Private description',
+    contact: 'private@example.com',
+  });
+  expect(JSON.parse(request.mock.calls[1]?.[1].body)).toMatchObject({
+    content: 'Private details',
+    contact: 'private@example.com',
+  });
   expect(request.mock.calls[2]?.[1].body.get('file').name).toBe('private.png');
   expect(request.mock.calls.map(([, options]) => options.redirect)).toEqual(['error', 'error', 'error', 'error']);
   expect(tracedRequests.slice(firstTrace).map((entry) => entry.body)).toEqual([undefined, undefined, undefined, undefined]);
+  expect(JSON.stringify(tracedRequests.slice(firstTrace))).not.toContain('private@example.com');
 });
 
 it('keeps feedback content out of tracing when the host returns an invalid response', async () => {

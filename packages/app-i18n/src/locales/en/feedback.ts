@@ -8,6 +8,10 @@ export default {
     other: 'Other',
   },
   description: 'Description',
+  contact: 'Contact',
+  contactPlaceholder: '(Optional) Email address for follow-up',
+  clearContact: 'Clear email',
+  invalidContact: 'Please enter a valid email address',
   placeholders: {
     bug: 'Describe what happened, what you expected, and the steps to reproduce it',
     suggestion: 'Describe your use case, the feature you need, and the problem it would solve',

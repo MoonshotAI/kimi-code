@@ -1,26 +1,60 @@
+import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import {
-  Container,
   Editor,
+  Input,
   isKeyRelease,
   Key,
   matchesKey,
   truncateToWidth,
   visibleWidth,
+  type Component,
   type Focusable,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import { normalizeCapsLockedCtrl } from '#/tui/components/editor/custom-editor';
 import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 
 export type FeedbackInputDialogResult =
-  | { readonly kind: 'ok'; readonly value: string }
+  | { readonly kind: 'ok'; readonly value: string; readonly contact?: string }
   | { readonly kind: 'cancel' };
+
+type FeedbackDialogField = 'content' | 'contact';
+
+interface DialogMouseLayout {
+  readonly width: number;
+  readonly contentStartRow: number;
+  readonly contentFieldStartRow: number;
+  readonly contentFieldEndRow: number;
+  readonly contentEditorX: number;
+  readonly contentEditorYOffset: number;
+  readonly contentEditorWidth: number;
+  readonly contentEditorHeight: number;
+  readonly contactStartRow: number;
+  readonly contactEndRow: number;
+  readonly contactInputRow: number;
+  readonly contactInputX: number;
+  readonly contactInputWidth: number;
+}
+
+interface HandledFieldPress {
+  readonly field: FeedbackDialogField;
+  readonly x: number;
+  readonly y: number;
+}
 
 const TITLE = 'Send feedback to Kimi Code';
 const SUBTITLE_DEFAULT = "Tell us what's working or what's not.";
 const SUBTITLE_EMPTY = 'Feedback cannot be empty.';
-const FOOTER = 'Enter submit · Shift-Enter/Ctrl-J newline · Esc cancel';
+const CONTACT_LABEL = 'Contact (optional)';
+const CONTACT_PLACEHOLDER = 'you@example.com';
+const CONTACT_INVALID = 'Please enter a valid email address.';
+const FOOTER_PRIMARY = 'Enter submit · Tab switch field';
+const FOOTER_SECONDARY = 'Shift-Enter/Ctrl-J newline · Esc cancel';
+const FOOTER = `${FOOTER_PRIMARY} · ${FOOTER_SECONDARY}`;
 const MIN_FIELD_LINES = 3;
 
 class FeedbackField extends Editor {
@@ -33,23 +67,35 @@ class FeedbackField extends Editor {
   }
 }
 
-export class FeedbackInputDialogComponent extends Container implements Focusable {
+export class FeedbackInputDialogComponent implements Component, Focusable {
   focused = false;
 
   private readonly input: FeedbackField;
+  private readonly contactInput: Input;
   private readonly onDone: (result: FeedbackInputDialogResult) => void;
+  private activeField: FeedbackDialogField = 'content';
   private done = false;
   private emptyHinted = false;
+  private contactError: string | undefined;
+  private mouseLayout: DialogMouseLayout | undefined;
+  private handledFieldPress: HandledFieldPress | undefined;
 
   constructor(tui: TUI, onDone: (result: FeedbackInputDialogResult) => void) {
-    super();
     this.onDone = onDone;
     this.input = new FeedbackField(tui, createEditorTheme(), { paddingX: 1 });
     this.input.onSubmit = (value) => {
-      this.submit(value);
+      this.submit(value, true);
     };
     this.input.onChange = () => {
       this.emptyHinted = false;
+    };
+    this.contactInput = new Input({
+      prompt: '',
+      placeholder: CONTACT_PLACEHOLDER,
+      placeholderStyle: (text) => currentTheme.fg('textMuted', text),
+    });
+    this.contactInput.onSubmit = () => {
+      this.submit(this.input.getExpandedText(), false);
     };
   }
 
@@ -64,34 +110,236 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
       this.cancel();
       return;
     }
+    if (matchesKey(key, Key.tab) || matchesKey(key, Key.shift('tab'))) {
+      this.activeField = this.activeField === 'content' ? 'contact' : 'content';
+      return;
+    }
+    if (this.activeField === 'contact') {
+      const before = this.contactInput.getValue();
+      this.contactInput.handleInput(key);
+      if (this.contactInput.getValue() !== before) {
+        this.contactError = undefined;
+      }
+      return;
+    }
     this.input.handleInput(key);
   }
 
-  override invalidate(): void {
-    super.invalidate();
-    this.input.invalidate();
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.done) return undefined;
+    if (event.type === 'wheel' || event.type === 'move') return undefined;
+
+    const layout = this.ensureMouseLayout(event.width);
+    if (layout === undefined) return this.focused ? undefined : focusOnUnfocusedMouse(event);
+
+    if (event.y >= layout.contactStartRow && event.y < layout.contactEndRow) {
+      return this.handleFieldMouse('contact', event, layout);
+    }
+    if (event.y >= layout.contentStartRow && event.y < layout.contentFieldEndRow) {
+      return this.handleFieldMouse('content', event, layout);
+    }
+
+    if (event.type === 'press' || event.type === 'release' || event.type === 'drag') {
+      this.handledFieldPress = undefined;
+    }
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
   }
 
-  override render(width: number): string[] {
-    this.input.focused = this.focused && !this.done;
+  invalidate(): void {
+    this.input.invalidate();
+    this.contactInput.invalidate();
+  }
+
+  render(width: number): string[] {
+    const contentFocused = this.focused && !this.done && this.activeField === 'content';
+    const contactFocused = this.focused && !this.done && this.activeField === 'contact';
+    this.input.focused = contentFocused;
+    this.contactInput.focused = contactFocused;
 
     const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
+    if (safeWidth <= 0) {
+      this.mouseLayout = undefined;
+      return [''];
+    }
 
     const rule = currentTheme.fg('primary', '─'.repeat(safeWidth));
     const title = truncateToWidth(currentTheme.boldFg('primary', ` ${TITLE}`), safeWidth);
-    const hint = truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER}`), safeWidth);
+    const hintLines =
+      visibleWidth(` ${FOOTER}`) <= safeWidth
+        ? [truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER}`), safeWidth)]
+        : [
+            truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER_PRIMARY}`), safeWidth),
+            truncateToWidth(currentTheme.fg('textMuted', ` ${FOOTER_SECONDARY}`), safeWidth),
+          ];
     const subtitleText = this.emptyHinted ? SUBTITLE_EMPTY : SUBTITLE_DEFAULT;
-    const subtitle = truncateToWidth(currentTheme.fg('textDim', ` ${subtitleText}`), safeWidth);
+    const subtitleColor = this.emptyHinted ? 'error' : 'textDim';
+    const subtitle = truncateToWidth(currentTheme.fg(subtitleColor, ` ${subtitleText}`), safeWidth);
     const fieldWidth = Math.max(1, safeWidth - 2);
-    const field = this.renderField(fieldWidth).map((line) => truncateToWidth(` ${line}`, safeWidth));
+    const field = this.renderField(fieldWidth, this.activeField === 'content').map((line) =>
+      truncateToWidth(` ${line}`, safeWidth),
+    );
+    const contactHeader = truncateToWidth(
+      this.activeField === 'contact'
+        ? currentTheme.boldFg('primary', ` ${CONTACT_LABEL}`)
+        : currentTheme.fg('textDim', ` ${CONTACT_LABEL}`),
+      safeWidth,
+    );
+    const contactField = this.renderContactField(fieldWidth, contactFocused).map((line) =>
+      truncateToWidth(` ${line}`, safeWidth),
+    );
+    const contactErrorLine =
+      this.contactError === undefined
+        ? []
+        : [truncateToWidth(currentTheme.fg('error', ` ${this.contactError}`), safeWidth)];
 
-    return [rule, title, hint, '', subtitle, ...field, '', rule].map((line) =>
-      truncateToWidth(line, safeWidth),
+    const contentStartRow = 2 + hintLines.length + 1;
+    const contentFieldStartRow = contentStartRow + 1;
+    const contentFieldEndRow = contentFieldStartRow + field.length;
+    const contactStartRow = contentFieldEndRow + 1;
+    const contactFieldStartRow = contactStartRow + 1;
+    const contactEndRow = contactFieldStartRow + contactField.length + contactErrorLine.length;
+    const hasFieldBorder = fieldWidth >= 4;
+    this.mouseLayout = {
+      width: safeWidth,
+      contentStartRow,
+      contentFieldStartRow,
+      contentFieldEndRow,
+      contentEditorX: hasFieldBorder ? 2 : 1,
+      contentEditorYOffset: hasFieldBorder ? 0 : 1,
+      contentEditorWidth: hasFieldBorder ? fieldWidth - 2 : Math.max(1, fieldWidth),
+      contentEditorHeight: hasFieldBorder ? field.length : field.length + 2,
+      contactStartRow,
+      contactEndRow,
+      contactInputRow: hasFieldBorder ? contactFieldStartRow + 1 : contactFieldStartRow,
+      contactInputX: hasFieldBorder ? 3 : 1,
+      contactInputWidth: hasFieldBorder ? Math.max(1, fieldWidth - 4) : Math.max(1, fieldWidth),
+    };
+
+    return [
+      rule,
+      title,
+      ...hintLines,
+      '',
+      subtitle,
+      ...field,
+      '',
+      contactHeader,
+      ...contactField,
+      ...contactErrorLine,
+      '',
+      rule,
+    ].map((line) => truncateToWidth(line, safeWidth));
+  }
+
+  private ensureMouseLayout(width: number): DialogMouseLayout | undefined {
+    if (this.mouseLayout !== undefined && (width <= 0 || this.mouseLayout.width === width)) {
+      return this.mouseLayout;
+    }
+    if (width <= 0) return this.mouseLayout;
+    this.render(width);
+    return this.mouseLayout;
+  }
+
+  private handleFieldMouse(
+    field: FeedbackDialogField,
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+  ): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'drag') {
+      this.handledFieldPress = undefined;
+      return undefined;
+    }
+    if (event.type === 'release') return undefined;
+    if (event.type === 'press') {
+      if (field === 'content' && this.focused && this.activeField === 'content') {
+        this.handledFieldPress = undefined;
+        return undefined;
+      }
+      const switched = this.activeField !== field;
+      this.activeField = field;
+      this.handledFieldPress = { field, x: event.x, y: event.y };
+      const positioned = this.positionFieldCursor(field, event, layout, switched);
+      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+    }
+    if (event.type === 'click') {
+      if (this.consumeHandledPress(field, event)) {
+        return { handled: true, focus: true, render: !this.focused };
+      }
+      const switched = this.activeField !== field;
+      this.activeField = field;
+      const positioned = this.positionFieldCursor(field, event, layout, switched);
+      return { handled: true, focus: true, render: switched || !this.focused || positioned };
+    }
+    return undefined;
+  }
+
+  private positionFieldCursor(
+    field: FeedbackDialogField,
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+    switched: boolean,
+  ): boolean {
+    return field === 'contact'
+      ? this.positionContactCursor(event, layout, switched)
+      : this.positionContentCursor(event, layout);
+  }
+
+  private consumeHandledPress(field: FeedbackDialogField, event: TuiMouseEvent): boolean {
+    const previous = this.handledFieldPress;
+    this.handledFieldPress = undefined;
+    return (
+      previous !== undefined &&
+      previous.field === field &&
+      previous.x === event.x &&
+      previous.y === event.y
     );
   }
 
-  private renderField(width: number): string[] {
+  private positionContactCursor(
+    event: TuiMouseEvent,
+    layout: DialogMouseLayout,
+    switched: boolean,
+  ): boolean {
+    if (event.y !== layout.contactInputRow) return false;
+    if (switched && visibleWidth(this.contactInput.getValue()) >= layout.contactInputWidth) {
+      return false;
+    }
+    const localX = Math.max(0, Math.min(layout.contactInputWidth, event.x - layout.contactInputX));
+    return (
+      this.contactInput.handleMouse({
+        ...event,
+        type: 'press',
+        x: localX,
+        y: 0,
+        width: layout.contactInputWidth,
+        height: 1,
+      }) !== undefined
+    );
+  }
+
+  private positionContentCursor(event: TuiMouseEvent, layout: DialogMouseLayout): boolean {
+    if (event.y < layout.contentFieldStartRow || event.y >= layout.contentFieldEndRow) {
+      return false;
+    }
+    const localX = Math.max(
+      0,
+      Math.min(layout.contentEditorWidth - 1, event.x - layout.contentEditorX),
+    );
+    const localY = event.y - layout.contentFieldStartRow + layout.contentEditorYOffset;
+    return (
+      this.input.handleMouse({
+        ...event,
+        type: 'click',
+        x: localX,
+        y: localY,
+        width: layout.contentEditorWidth,
+        height: layout.contentEditorHeight,
+      }) !== undefined
+    );
+  }
+
+  private renderField(width: number, active: boolean): string[] {
     if (width < 4) {
       const lines = this.input.render(Math.max(1, width)).slice(1, -1);
       while (lines.length < MIN_FIELD_LINES) lines.push('');
@@ -106,7 +354,8 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
     const body = hasBorders ? rendered.slice(1, -1) : [...rendered];
     while (body.length < MIN_FIELD_LINES) body.push('');
 
-    const paint = (text: string): string => currentTheme.fg('primary', text);
+    const borderToken = active ? 'primary' : 'textDim';
+    const paint = (text: string): string => currentTheme.fg(borderToken, text);
     const row = (line: string): string => {
       const gap = Math.max(0, editorWidth - visibleWidth(line));
       return paint('│') + line + ' '.repeat(gap) + paint('│');
@@ -118,15 +367,58 @@ export class FeedbackInputDialogComponent extends Container implements Focusable
     return [cap('╭', top, '╮'), ...body.map(row), cap('╰', bottom, '╯')];
   }
 
-  private submit(value: string): void {
+  private renderContactField(width: number, active: boolean): string[] {
+    if (width < 4) {
+      return [this.renderContactLine(Math.max(1, width), active)];
+    }
+
+    const innerWidth = width - 2;
+    const contentWidth = Math.max(1, innerWidth - 2);
+    const borderToken =
+      this.contactError !== undefined ? 'error' : this.activeField === 'contact' ? 'primary' : 'textDim';
+    const paint = (text: string): string => currentTheme.fg(borderToken, text);
+    const line = ` ${this.renderContactLine(contentWidth, active)}`;
+    const gap = Math.max(0, innerWidth - visibleWidth(line));
+    return [
+      paint(`╭${'─'.repeat(innerWidth)}╮`),
+      paint('│') + line + ' '.repeat(gap) + paint('│'),
+      paint(`╰${'─'.repeat(innerWidth)}╯`),
+    ];
+  }
+
+  private renderContactLine(width: number, active: boolean): string {
+    if (active) {
+      return this.contactInput.render(width)[0] ?? '';
+    }
+    const value = this.contactInput.getValue();
+    return value === ''
+      ? currentTheme.fg('textMuted', truncateToWidth(CONTACT_PLACEHOLDER, width))
+      : currentTheme.fg('text', truncateToWidth(value, width, '…'));
+  }
+
+  private submit(value: string, editorCleared: boolean): void {
     if (this.done) return;
     const trimmed = value.trim();
     if (trimmed.length === 0) {
       this.emptyHinted = true;
+      this.activeField = 'content';
+      return;
+    }
+    const parsedContact = parseFeedbackContact(this.contactInput.getValue());
+    if (!parsedContact.ok) {
+      if (editorCleared) {
+        this.input.setText(value);
+      }
+      this.contactError = CONTACT_INVALID;
+      this.activeField = 'contact';
       return;
     }
     this.done = true;
-    this.onDone({ kind: 'ok', value: trimmed });
+    this.onDone({
+      kind: 'ok',
+      value: trimmed,
+      ...(parsedContact.value === undefined ? {} : { contact: parsedContact.value }),
+    });
   }
 
   private cancel(): void {

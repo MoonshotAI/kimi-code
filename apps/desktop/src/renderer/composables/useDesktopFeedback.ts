@@ -2,7 +2,8 @@ import { onScopeDispose, shallowReactive, shallowRef, watch, type InjectionKey }
 import { getDeviceApi } from '@moonshot-ai/app-client/client';
 import type { ChatTurn } from '@moonshot-ai/app-core/client';
 import { isDaemonApiError, KIMI_AUTH_REJECTED_CODE, KIMI_AUTH_REQUIRED_CODE, type CreateFeedbackInput } from '@moonshot-ai/app-core/api';
-import { isDesktop } from '@moonshot-ai/app-core/lib';
+import { isDesktop, safeGetJson, safeRemove, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { parseFeedbackContact } from '@moonshot-ai/kap-server/protocol/feedback-contact';
 import { FEEDBACK_FORM_CONFIG_NAME, feedbackFormSchema, type FeedbackForm } from '@moonshot-ai/kap-server/protocol/feedback-reasons';
 import { getKimiWebApi } from '../api';
 import { showFeedbackError, showFeedbackReceipt, type FeedbackAttachment } from '../lib/feedbackReceipt';
@@ -75,6 +76,42 @@ export function feedbackTurnTarget(sessionId: string | undefined, turn: ChatTurn
 
 function turnFeedbackKey(target: TurnFeedbackTarget): string {
   return JSON.stringify([target.sessionId, target.turnId, target.replyId]);
+}
+
+function readSavedContacts(): Record<string, string> {
+  const raw = safeGetJson<unknown>(STORAGE_KEYS.feedbackContactByAccount);
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const contacts: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string') contacts[key] = value;
+  }
+  return contacts;
+}
+
+function loadSavedContact(accountId: string | undefined): string {
+  if (!accountId) return '';
+  const stored = readSavedContacts()[accountId];
+  if (stored === undefined) return '';
+  const parsed = parseFeedbackContact(stored);
+  return parsed.ok && parsed.value !== undefined ? parsed.value : '';
+}
+
+function persistSavedContact(accountId: string | undefined, contact: string | undefined): void {
+  if (!accountId) return;
+  const contacts = readSavedContacts();
+  const trimmed = contact?.trim() ?? '';
+  if (trimmed.length === 0) {
+    if (!(accountId in contacts)) return;
+    delete contacts[accountId];
+    if (Object.keys(contacts).length === 0) safeRemove(STORAGE_KEYS.feedbackContactByAccount);
+    else safeSetJson(STORAGE_KEYS.feedbackContactByAccount, contacts);
+    return;
+  }
+  const parsed = parseFeedbackContact(trimmed);
+  if (!parsed.ok || parsed.value === undefined) return;
+  if (contacts[accountId] === parsed.value) return;
+  contacts[accountId] = parsed.value;
+  safeSetJson(STORAGE_KEYS.feedbackContactByAccount, contacts);
 }
 
 export function useDesktopFeedback(deps: {
@@ -159,6 +196,11 @@ export function useDesktopFeedback(deps: {
 
   function formHost(sessionId?: string): string | undefined {
     return sessionId === undefined ? undefined : deps.sessionHost(sessionId);
+  }
+
+  function savedContact(): string {
+    if (!deps.signedIn()) return '';
+    return loadSavedContact(deps.accountId());
   }
 
   function hostKind(sessionId?: string): 'local' | 'ssh' | 'none' {
@@ -288,6 +330,7 @@ export function useDesktopFeedback(deps: {
         track('feedback_submit_result', { ...base(), outcome: 'aborted', feedback_id: id, error_class: 'aborted' });
         return;
       }
+      persistSavedContact(submitter ?? deps.accountId(), input.contact);
       const authorizeSession = session === undefined || host === undefined ? undefined : async () => {
         if (!requireLogin(session.sessionId)) return;
         const hostSignal = accountFor(host).controller.signal;
@@ -404,7 +447,7 @@ export function useDesktopFeedback(deps: {
 
   async function submitDetails(
     target: TurnFeedbackTarget,
-    details: { reasons: string[]; content: string; includeSession: boolean },
+    details: { reasons: string[]; content: string; contact?: string; includeSession: boolean },
   ): Promise<string | undefined> {
     if (!requireLogin(target.sessionId)) return;
     const key = turnFeedbackKey(target);
@@ -415,6 +458,7 @@ export function useDesktopFeedback(deps: {
     const current = turnStates.get(key);
     if (current?.kind !== 'recorded' || current.record.rating !== 'down') return;
     const { record } = current;
+    const submitter = deps.accountId();
     const startedAt = Date.now();
     const base = () => ({
       kind: 'turn_details' as const,
@@ -430,10 +474,12 @@ export function useDesktopFeedback(deps: {
         track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
         return;
       }
+      const contact = details.contact?.trim() || undefined;
       await getKimiWebApi().updateFeedback(record.feedbackId, {
         kind: 'details',
         reasons: details.reasons,
         content: details.content.trim() || undefined,
+        ...(contact === undefined ? {} : { contact }),
         upload_session: details.includeSession,
       }, target.sessionId);
     } catch (error) {
@@ -450,6 +496,7 @@ export function useDesktopFeedback(deps: {
       track('feedback_submit_result', { ...base(), outcome: 'aborted', error_class: 'aborted' });
       return;
     }
+    persistSavedContact(submitter ?? deps.accountId(), details.contact);
     track('feedback_submit_result', { ...base(), outcome: 'succeeded' });
     const sessionUpload = details.includeSession ? new AbortController() : undefined;
     turnStates.set(key, { kind: 'recorded', record: { ...record, status: 'thanks', sessionUpload } });
@@ -475,7 +522,7 @@ export function useDesktopFeedback(deps: {
     }, 2000));
   }
 
-  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, isPopoverOpen, closePopover, consumePopoverClose, hostKind, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
+  return { accountEpoch, clearHostAccount: (hostId: string) => clearAccountState(hostId), state, isPopoverOpen, closePopover, consumePopoverClose, hostKind, savedContact, peekForm, prefetchForm, loadForm, requireLogin, submitGlobal, chooseRating, submitDetails };
 }
 
 export const DesktopFeedbackKey: InjectionKey<ReturnType<typeof useDesktopFeedback>> = Symbol('desktop-feedback');
