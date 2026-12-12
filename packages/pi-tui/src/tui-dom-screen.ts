@@ -67,14 +67,25 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		height: number,
 		cursor: { row: number; col: number } | null,
 	): void {
+		const fullRedraw = width !== this.presentedWidth || height !== this.presentedHeight;
+		if (fullRedraw) this.fullRedrawCount += 1;
+		const images = this.prepareImageFrame(screen, fullRedraw);
+		const imageLines = new Map<number, string>();
+		if (images.rewriteRows) {
+			images.lines.forEach((line, row) => {
+				if (isImageLine(line)) imageLines.set(row, line);
+			});
+		}
 		const buffer = this.bufferFor(width, height);
 		const documentCursor = paintDocument(this.document, buffer);
 		this.writeRows(buffer, screen);
-		const fullRedraw = width !== this.presentedWidth || height !== this.presentedHeight;
-		if (fullRedraw) this.fullRedrawCount += 1;
 		this.terminal.write(
 			this.presenter.present(buffer, {
 				fullRedraw,
+				rewriteRows: images.rewriteRows,
+				before: images.before,
+				rawLines: imageLines,
+				rawLinesLast: images.drawImagesLast,
 				cursor: cursor ?? documentCursor,
 				showHardwareCursor: this.getShowHardwareCursor(),
 			}),
@@ -87,7 +98,6 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		const parsed = new Map<string, ParsedLine>();
 		for (let row = 0; row < rows.length; row++) {
 			const line = rows[row]!;
-			// Images are placed by a later commit; writing their escape sequences as cells would only garble them.
 			if (line.length === 0 || isImageLine(line)) continue;
 			let cells = parsed.get(line);
 			if (!cells) {

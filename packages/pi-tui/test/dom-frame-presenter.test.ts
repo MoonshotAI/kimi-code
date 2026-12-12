@@ -179,4 +179,37 @@ describe("FramePresenter", () => {
 		);
 		assert.strictEqual(presenter.present(bufferWithLines(12, ["a", "b"]), options), `${BEGIN}\x1b[?25l${END}`);
 	});
+
+	it("writes sequences before the rows, every row on request, and raw lines with their rows or after every row", () => {
+		const presenter = new FramePresenter();
+		const options = { fullRedraw: false, cursor: null, showHardwareCursor: false };
+		const deletion = "\x1b_Ga=d,d=a,q=2\x1b\\";
+		const image = "\x1b_Ga=p,i=1,q=2\x1b\\";
+		const rawLines = new Map([[1, image]]);
+		presenter.present(bufferWithLines(10, ["one", "", "three"]), { ...options, fullRedraw: true });
+
+		assert.strictEqual(
+			presenter.present(bufferWithLines(10, ["one", "", "three"]), {
+				...options,
+				fullRedraw: true,
+				rewriteRows: true,
+				before: deletion,
+				rawLines,
+			}),
+			`${BEGIN}${deletion}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[2;1H${image}\x1b[3;1H\x1b[2Kthree\x1b[?25l${END}`,
+		);
+		assert.strictEqual(
+			presenter.present(bufferWithLines(10, ["one", "", "three"]), {
+				...options,
+				rewriteRows: true,
+				rawLines,
+				rawLinesLast: true,
+			}),
+			`${BEGIN}\x1b[1;1H\x1b[2Kone\x1b[2;1H\x1b[2K\x1b[3;1H\x1b[2Kthree\x1b[2;1H${image}\x1b[?25l${END}`,
+		);
+		assert.strictEqual(
+			presenter.present(bufferWithLines(10, ["one", "", "3"]), { ...options, rawLines }),
+			`${BEGIN}\x1b[3;1H\x1b[2K3\x1b[?25l${END}`,
+		);
+	});
 });

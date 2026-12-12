@@ -7,8 +7,11 @@ const CLEAR_SCREEN = "\x1b[2J";
 const CLEAR_LINE = "\x1b[2K";
 
 export interface PresentOptions {
-	/** Clear the screen and draw every cell. Required for the first frame and whenever the size changes. */
 	readonly fullRedraw: boolean;
+	readonly rewriteRows?: boolean;
+	readonly before?: string;
+	readonly rawLines?: ReadonlyMap<number, string>;
+	readonly rawLinesLast?: boolean;
 	readonly cursor: { readonly row: number; readonly col: number } | null;
 	readonly showHardwareCursor: boolean;
 }
@@ -18,11 +21,19 @@ export class FramePresenter {
 
 	present(next: CellBuffer, options: PresentOptions): string {
 		const previous = this.previousFrameFor(next, options.fullRedraw);
-		let output = BEGIN_SYNCHRONIZED_OUTPUT;
-		if (options.fullRedraw) output += CLEAR_SCREEN;
+		let output = BEGIN_SYNCHRONIZED_OUTPUT + (options.before ?? "");
+		if (options.fullRedraw && !options.rewriteRows) output += CLEAR_SCREEN;
+		let lastLines = "";
 		for (let y = 0; y < next.height; y++) {
-			if (rowChanged(previous, next, y)) output += writeRow(next, y);
+			if (!options.rewriteRows && !rowChanged(previous, next, y)) continue;
+			output += writeRow(next, y);
+			const raw = options.rawLines?.get(y);
+			if (raw === undefined) continue;
+			const line = `\x1b[${y + 1};1H${raw}`;
+			if (options.rawLinesLast) lastLines += line;
+			else output += line;
 		}
+		output += lastLines;
 		const { cursor } = options;
 		if (cursor) {
 			output += `\x1b[${cursor.row + 1};${Math.min(next.width, cursor.col) + 1}H`;
