@@ -342,6 +342,143 @@ export class DaemonHttpClient {
     return this.request<T>('POST', path, body, undefined, opts);
   }
 
+  async postStream(
+    path: string,
+    body: unknown,
+    opts: DaemonRequestOptions & { onEvent: (data: unknown) => void },
+  ): Promise<void> {
+    const method = 'POST';
+    const url = buildRestUrl(this.opts.origin, path);
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const callerSignal = opts.signal;
+    this.backgroundRequests.assertOpen();
+    const requestId = createRequestId();
+    const headers: Record<string, string> = {
+      'X-Request-Id': requestId,
+      Accept: 'application/x-ndjson, application/json',
+      'Content-Type': 'application/json; charset=utf-8',
+    };
+    this.addClientHeaders(headers);
+    const startedAt = Date.now();
+    this.tracer.restRequest?.({
+      method,
+      path,
+      url,
+      requestId,
+      headers: traceRequestHeaders(headers),
+      body: opts.sensitive ? undefined : body,
+    });
+
+    const response = await this.fetchJsonOrText(
+      method,
+      path,
+      url,
+      headers,
+      JSON.stringify(body),
+      opts,
+      requestId,
+      startedAt,
+    );
+
+    const isNdjson = response.headers.get('content-type')?.toLowerCase().includes('application/x-ndjson') === true;
+    if (!response.ok || !isNdjson || response.body === null) {
+      let envelope: WireEnvelope<unknown>;
+      try {
+        envelope = await response.json() as WireEnvelope<unknown>;
+      } catch (err) {
+        if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+          this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt });
+          throw err;
+        }
+        throw await this.responseParseError(response, err, {
+          method, path, url, requestId, startedAt, timeoutMs, sensitive: opts.sensitive,
+        });
+      }
+      this.handleResponseEnvelope(
+        response,
+        envelope,
+        { method, path, requestId, durationMs: Date.now() - startedAt },
+        opts.sensitive,
+      );
+      this.throwForErrorEnvelope(response, envelope, requestId, startedAt, opts.allowCodes);
+      opts.onEvent(envelope.data);
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let lastCode = 0;
+    let lastMsg = '';
+    let completed = false;
+    const handleLine = (line: string): void => {
+      const trimmed = line.trim();
+      if (trimmed === '') return;
+      const envelope = JSON.parse(trimmed) as WireEnvelope<unknown>;
+      lastCode = envelope.code;
+      lastMsg = envelope.msg;
+      this.checkAuthRequired(response, envelope.code);
+      this.throwForErrorEnvelope(response, envelope, requestId, startedAt, opts.allowCodes);
+      opts.onEvent(envelope.data);
+    };
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf('\n');
+        while (nl >= 0) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          handleLine(line);
+          nl = buffer.indexOf('\n');
+        }
+      }
+      if (buffer.length > 0) handleLine(buffer);
+      completed = true;
+      this.tracer.restResponse?.({
+        method,
+        path,
+        requestId,
+        status: response.status,
+        statusText: response.statusText,
+        headers: traceResponseHeaders(response.headers),
+        durationMs: Date.now() - startedAt,
+        code: lastCode,
+        msg: opts.sensitive ? '' : lastMsg,
+      });
+    } catch (err) {
+      if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt });
+        throw err;
+      }
+      if (err instanceof DaemonApiError) {
+        this.tracer.restResponse?.({
+          method,
+          path,
+          requestId,
+          status: response.status,
+          statusText: response.statusText,
+          headers: traceResponseHeaders(response.headers),
+          durationMs: Date.now() - startedAt,
+          code: err.code ?? 0,
+          msg: opts.sensitive ? '' : err.message,
+        });
+        throw err;
+      }
+      throw await this.responseParseError(response, err, {
+        method, path, url, requestId, startedAt, timeoutMs, sensitive: opts.sensitive,
+      });
+    } finally {
+      if (!completed) await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
   async postWithDetails<T>(
     path: string,
     body?: unknown,

@@ -113,10 +113,12 @@ import type {
   WorktreeInspection,
   WorktreeList,
   WorktreeLookup,
+  SuggestFilesOptions,
+  SuggestFilesResult,
 } from '../types';
 import type { RcDeviceList } from '../../lib/rcDevicesApi';
 import { DaemonHttpClient, FORK_TIMEOUT_MS, type RestQuery } from './http';
-import { FileTooLargeError, isDaemonApiError } from '../errors';
+import { DaemonApiError, FileTooLargeError, isDaemonApiError } from '../errors';
 
 const HOST_READ_MAX_BYTES = 10_485_760;
 
@@ -194,6 +196,7 @@ import type {
   fsListResponseSchema,
   fsReadResponseSchema,
   fsSearchResponseSchema,
+  fsSuggestStreamDataSchema,
   interactionRespondResultSchema,
   metaResponseSchema,
   promptAbortResponseSchema,
@@ -338,6 +341,26 @@ type WireListDirectoryResult = z.infer<typeof fsListResponseSchema>;
 type WireReadFileResult = z.infer<typeof fsReadResponseSchema>;
 
 type WireSearchFilesResult = z.infer<typeof fsSearchResponseSchema>;
+
+type WireSuggestStreamData = z.infer<typeof fsSuggestStreamDataSchema>;
+
+type WireSuggestStreamFrame =
+  | WireSuggestStreamData
+  | WireSearchFilesResult
+  | { phase: 'error'; error: { code: number; message: string } };
+
+function mapSuggestResult(data: WireSearchFilesResult): SuggestFilesResult {
+  return {
+    items: data.items.map((item) => ({
+      path: item.path,
+      name: item.name,
+      kind: item.kind,
+      score: item.score,
+      matchPositions: item.match_positions,
+    })),
+    truncated: data.truncated,
+  };
+}
 
 type WireGrepFilesResult = z.infer<typeof fsGrepResponseSchema>;
 
@@ -1443,69 +1466,64 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async suggestFiles(
     workspace: string,
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { workspace, query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/workspace/fs:suggest`,
-      body,
-      { signal: opts?.signal },
-    );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return this.requestSuggest(`/workspace/fs:suggest`, body, opts);
   }
 
   async suggestFilesAtRoots(
     roots: readonly string[],
     input: { query: string; limit?: number; showHidden?: boolean },
-    opts?: { signal?: AbortSignal },
-  ): Promise<{
-    items: Array<{
-      path: string;
-      name: string;
-      kind: 'file' | 'directory' | 'symlink';
-      score: number;
-      matchPositions: number[];
-    }>;
-    truncated: boolean;
-  }> {
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
     const body: Record<string, unknown> = { roots: [...roots], query: input.query };
     if (input.limit !== undefined) body['limit'] = input.limit;
     if (input.showHidden !== undefined) body['show_hidden'] = input.showHidden;
-    const data = await this.http.post<WireSearchFilesResult>(
-      `/fs:suggest`,
-      body,
-      { signal: opts?.signal },
+    return this.requestSuggest(`/fs:suggest`, body, opts);
+  }
+
+  private async requestSuggest(
+    path: string,
+    body: Record<string, unknown>,
+    opts?: SuggestFilesOptions,
+  ): Promise<SuggestFilesResult> {
+    if (opts?.onPreview === undefined) {
+      const data = await this.http.post<WireSearchFilesResult>(path, body, { signal: opts?.signal });
+      return mapSuggestResult(data);
+    }
+    const { onPreview } = opts;
+    let finalResult: SuggestFilesResult | undefined;
+    await this.http.postStream(
+      path,
+      { ...body, stream: true },
+      {
+        signal: opts.signal,
+        onEvent: (data) => {
+          const frame = data as WireSuggestStreamFrame;
+          if ('error' in frame && frame.phase === 'error') {
+            throw new DaemonApiError({
+              code: frame.error.code,
+              msg: frame.error.message,
+              requestId: '',
+              timestamp: Date.now(),
+            });
+          }
+          if (!('phase' in frame)) {
+            finalResult = mapSuggestResult(frame);
+            return;
+          }
+          if (frame.phase === 'preview') {
+            if (frame.items.length > 0) onPreview(mapSuggestResult(frame));
+            return;
+          }
+          finalResult = mapSuggestResult(frame);
+        },
+      },
     );
-    return {
-      items: data.items.map((item) => ({
-        path: item.path,
-        name: item.name,
-        kind: item.kind,
-        score: item.score,
-        matchPositions: item.match_positions,
-      })),
-      truncated: data.truncated,
-    };
+    return finalResult ?? { items: [], truncated: false };
   }
 
   async grepFiles(

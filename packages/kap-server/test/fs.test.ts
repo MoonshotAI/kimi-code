@@ -1423,6 +1423,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     try {
       streamSpy.mockImplementation(async function* () {
         yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        yield { phase: 'preview' as const, response: { items: [finalItem, previewItem], truncated: true } };
         yield { phase: 'final' as const, response: { items: [finalItem], truncated: false } };
       });
       const origin = 'http://127.0.0.1:5174';
@@ -1434,11 +1435,26 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(streamed.headers.get('content-type')).toContain('application/x-ndjson');
       expect(streamed.headers.get('access-control-allow-origin')).toBe(origin);
       const events = (await streamed.text()).trim().split('\n').map((line) => JSON.parse(line) as Envelope<{ phase: string; items: { path: string }[]; truncated: boolean }>);
-      expect(events.map((event) => event.data.phase)).toEqual(['preview', 'final']);
+      expect(events.map((event) => event.data.phase)).toEqual(['preview', 'preview', 'final']);
       expect(events[0]?.data.items.map((item) => item.path)).toEqual(['preview.ts']);
       expect(events[0]?.data.truncated).toBe(true);
-      expect(events[1]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts']);
-      expect(events[1]?.data.truncated).toBe(false);
+      expect(events[1]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts', 'preview.ts']);
+      expect(events[1]?.data.truncated).toBe(true);
+      expect(events[2]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts']);
+      expect(events[2]?.data.truncated).toBe(false);
+
+      streamSpy.mockImplementation(async function* () {
+        yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        throw new Error('engine blew up mid-stream');
+      });
+      const failed = await fetch(`${base}/api/v1/workspace/fs:suggest`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace: created.data.id, query: 'epsilon', stream: true }),
+      } as never);
+      const failedEvents = (await failed.text()).trim().split('\n').map((line) => JSON.parse(line) as Envelope<{ phase: string; error?: { code: number; message: string } }>);
+      expect(failedEvents.map((event) => event.data.phase)).toEqual(['preview', 'error']);
+      expect(failedEvents[1]?.data.error?.message).toBe('engine blew up mid-stream');
 
       let engineSignal: AbortSignal | undefined;
       streamSpy.mockImplementation(async function* (_request, signal) {

@@ -57,6 +57,7 @@ export type MentionEntry =
 export interface FileSearchOptions {
   signal?: AbortSignal;
   root?: string;
+  onPreview?: (items: FileItem[]) => void;
 }
 
 export type FileSearch = (
@@ -138,7 +139,14 @@ function rankSkills(skills: AppSkill[], token: string): Array<{ skill: AppSkill;
 
 function fileIsStrong(file: FileItem, tokenLower: string): boolean {
   if (tokenLower.includes('/')) return true;
-  return file.name.toLowerCase().includes(tokenLower);
+  const nameLower = file.name.toLowerCase();
+  let index = 0;
+  for (const ch of tokenLower) {
+    const found = nameLower.indexOf(ch, index);
+    if (found < 0) return false;
+    index = found + 1;
+  }
+  return true;
 }
 
 function fileKind(file: FileItem): 'file' | 'folder' {
@@ -410,7 +418,12 @@ export function useMentionMenu(deps: MentionMenuDeps) {
       return seq === searchSeq && live !== null && live.token === token && open.value;
     };
     try {
-      const results = await search(token, { signal: controller.signal });
+      const results = await search(token, {
+        signal: controller.signal,
+        onPreview: (items) => {
+          if (stillCurrent()) applyFileItems(items, token);
+        },
+      });
       if (stillCurrent()) applyFileItems(results, token);
     } catch {
       if (stillCurrent()) applyFileItems([], token);
