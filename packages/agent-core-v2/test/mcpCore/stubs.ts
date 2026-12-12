@@ -16,8 +16,8 @@ import type {
 } from '#/mcpCore/oauth/service';
 import type { MCPClient, MCPToolDefinition } from '#/mcpCore/types';
 import type { PathClass } from '#/os/interface/hostEnvironment';
-import type { ExecutableToolContext } from '#/tool/toolContract';
-import { runNativeTool, type NativeToolRunResult } from '../tools/fixtures/execute-tool';
+
+import { runNativeTool, type NativeToolRunResult, type TestNativeToolContext } from '../tools/fixtures/execute-tool';
 
 export const hostPathClass: PathClass = process.platform === 'win32' ? 'win32' : 'posix';
 export const UNREACHABLE_SERVER_ORIGIN = 'https://127.0.0.1:9';
@@ -228,13 +228,9 @@ export async function discoverTools(client: MCPClient): Promise<KosongTool[]> {
   }));
 }
 
-export type TestExecutableToolContext<Input> = ExecutableToolContext & {
-  readonly args: Input;
-};
-
 export function executeTool<Input>(
-  tool: Parameters<typeof runNativeTool>[0],
-  context: TestExecutableToolContext<Input>,
+  tool: Parameters<typeof runNativeTool<Input>>[0],
+  context: TestNativeToolContext<Input>,
 ): Promise<NativeToolRunResult> {
   return runNativeTool(tool, context);
 }

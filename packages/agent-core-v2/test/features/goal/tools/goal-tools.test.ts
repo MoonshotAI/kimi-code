@@ -30,7 +30,7 @@ import { stubLoopHookRegistry, stubLoopWithHooks } from '../../../agent/loop/stu
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import { stubAgentSwarm } from '../stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
-import { executeLegacyTool, type LegacyExecutionResult } from '../../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../../agent/toolExecutor/execute';
 import {
   executePreparedTool,
   executeTool,
@@ -487,8 +487,8 @@ describe('goal tools', () => {
   async function executeGoalCalls(
     calls: ToolCall[],
     turnId: number,
-  ): Promise<LegacyExecutionResult[]> {
-    return executeLegacyTool(toolExecutor, calls, { turnId, signal });
+  ): Promise<ExecutedAgentToolResult[]> {
+    return executeAgentTool(toolExecutor, calls, { turnId, signal });
   }
 
   function goalToolCall(

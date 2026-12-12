@@ -1,11 +1,11 @@
 import { BugIndicatingError } from '#/errors';
-import type { LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
+import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 
 import type { PermissionPolicyContext } from './types';
 
 export function toPermissionPolicyContext(
-  context: LegacyDecisionContext,
+  context: AgentToolDecisionContext,
 ): PermissionPolicyContext {
   const execution = toolExecutionMetadata(context.prepared, context.call.name);
   if (execution === undefined) {

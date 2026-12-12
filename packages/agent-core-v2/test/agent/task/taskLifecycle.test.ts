@@ -7,7 +7,8 @@ import { AgentTaskLifecycleBridge, type AgentTaskNotificationSink } from '#/agen
 import { TaskStarted, TaskTerminated } from '#/agent/task/taskOps';
 import type { ProcessTaskInfo } from '#/agent/task/types';
 import type { AgentToolExecutionHandler, AgentToolFields, IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { LegacyToolPreparation, ToolExecutionSnapshot, ToolResult } from '#/tool/executor';
+import type { ToolExecutionSnapshot, ToolResult } from '@moonshot-ai/core/tool/types';
+import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 
 function processInfo(taskId: string, status: ProcessTaskInfo['status'] = 'running'): ProcessTaskInfo {
@@ -31,7 +32,7 @@ function stubHandler(options: {
   readonly wait: () => Promise<ToolResult>;
   readonly preview?: string;
 }): Omit<AgentToolExecutionHandler, 'then'> {
-  const snapshot = (): ToolExecutionSnapshot<AgentToolFields, LegacyToolPreparation> => ({
+  const snapshot = (): ToolExecutionSnapshot<AgentToolFields, AgentToolPrepared> => ({
     id: 'call-1',
     taskId: options.info.taskId,
     name: 'Bash',

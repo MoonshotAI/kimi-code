@@ -10,7 +10,7 @@ import {
   failedContentToolReturn,
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
 import { gateImageFormatParts } from '#/agent/media/image-compress';
@@ -126,11 +126,11 @@ export function convertMCPContentBlock(block: MCPContentBlock, providerType?: st
   return droppedBlockNotice(`content block of unsupported type "${block.type}" was not delivered.`);
 }
 
-export async function mcpResultToExecutableOutput(
+export async function mcpResultToToolResultData(
   result: MCPToolResult,
   qualifiedToolName: string,
   options: McpOutputOptions,
-): Promise<ExecutableToolResult> {
+): Promise<AgentToolResultData> {
   options.signal?.throwIfAborted();
   const converted: ContentPart[] = [];
   const attachmentNotices: string[] = [];
@@ -231,7 +231,7 @@ export async function mcpResultToToolReturn(
   qualifiedToolName: string,
   options: McpOutputOptions,
 ): Promise<ToolReturn> {
-  const converted = await mcpResultToExecutableOutput(result, qualifiedToolName, options);
+  const converted = await mcpResultToToolResultData(result, qualifiedToolName, options);
   if (converted.truncated !== undefined) ctx.set({ truncated: converted.truncated });
   if (converted.spill !== undefined) ctx.set({ spill: converted.spill });
   if (converted.isError === true) {

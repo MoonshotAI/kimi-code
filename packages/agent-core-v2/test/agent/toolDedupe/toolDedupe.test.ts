@@ -18,8 +18,16 @@ import { EventBusService } from '#/app/event/eventBusService';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { ExecutableTool, ExecutableToolContext, ExecutableToolResult, ToolExecution, ToolResult } from '#/tool/toolContract';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import {
+  openFieldsFromResultData,
+  toolResultDataToReturn,
+  type AgentToolResultData,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
+import type { TestNativeToolContext } from '../../tools/fixtures/execute-tool';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { IAgentToolDedupeService, type ToolDedupeResult } from '#/agent/toolDedupe/toolDedupe';
 import {
   AgentToolDedupeService,
@@ -33,7 +41,7 @@ import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultP
 import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { registerLogServices } from '../../_base/log/stubs';
@@ -41,7 +49,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop } from '../loop/stubs';
 import { stubToolExecutorEvents } from '../toolExecutor/stubs';
-import { executeLegacyTool, type LegacyExecutionResult } from '../toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../toolExecutor/execute';
 import { registerToolResultTruncationServices } from '../toolResultTruncation/stubs';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { createTestAgent, execEnvServices, openTestAgent, permissionRulesServices, telemetryServices, useTestkitModel } from '../../harness';
@@ -140,26 +148,34 @@ function toolCall(id: string, name: string, args: unknown): ToolCall {
   };
 }
 
-class EchoTool implements ExecutableTool<Record<string, unknown>> {
+class EchoTool implements AgentCoreTool<Record<string, unknown>> {
   readonly description = 'Echo input text.';
   readonly parameters = { type: 'object', additionalProperties: true };
-  readonly calls: Array<ExecutableToolContext & { readonly args: Record<string, unknown> }> = [];
+  readonly calls: Array<TestNativeToolContext<Record<string, unknown>>> = [];
 
   constructor(
     readonly name = 'Echo',
-    private readonly resultFor: (args: Record<string, unknown>) => ExecutableToolResult = (args) => ({
+    private readonly resultFor: (args: Record<string, unknown>) => AgentToolResultData = (args) => ({
       output: typeof args['text'] === 'string' ? args['text'] : '',
     }),
   ) {}
 
-  resolveExecution(args: Record<string, unknown>): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async (ctx) => {
-        this.calls.push({ ...ctx, args });
-        return this.resultFor(args);
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(ctx: Parameters<AgentCoreTool<Record<string, unknown>>['execute'] & object>[0]): ToolReturn {
+    const { args } = ctx;
+    this.calls.push({
+      args,
+      turnId: ctx.context.turnId,
+      toolCallId: ctx.call.id,
+      signal: ctx.signal,
+      ...(ctx.context.trace === undefined ? {} : { trace: ctx.context.trace }),
+    });
+    const data = this.resultFor(args);
+    ctx.set({ ...openFieldsFromResultData(data) });
+    return toolResultDataToReturn({ ...data, note: undefined }, this.name);
   }
 }
 
@@ -201,8 +217,8 @@ async function executeAll(
   turnId: number,
   signal = new AbortController().signal,
   requestId?: string,
-): Promise<LegacyExecutionResult[]> {
-  return executeLegacyTool(h.executor, calls, { turnId, signal, trace: { requestId } });
+): Promise<ExecutedAgentToolResult[]> {
+  return executeAgentTool(h.executor, calls, { turnId, signal, trace: { requestId } });
 }
 
 async function runStep(
@@ -211,7 +227,7 @@ async function runStep(
   step: number,
   calls: ToolCall[],
   signal?: AbortSignal,
-): Promise<LegacyExecutionResult[]> {
+): Promise<ExecutedAgentToolResult[]> {
   const sig = signal ?? new AbortController().signal;
   await beforeStep(h, turnId, step, sig);
   const results = await executeAll(h, calls, turnId, sig);
@@ -243,8 +259,8 @@ describe('AgentToolDedupeService', () => {
       return tool;
     }
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -415,8 +431,8 @@ describe('AgentToolDedupeService', () => {
       return stopTurnOutcome(h.steps.at(-1)).stopTurn;
     }
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -477,7 +493,7 @@ describe('AgentToolDedupeService', () => {
     it('keeps an error result error when force-stopping after the reminder', async () => {
       const h = createHarness();
       h.registry.register(new EchoTool('Read', () => ({ output: 'boom', isError: true })));
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 13; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -498,7 +514,7 @@ describe('AgentToolDedupeService', () => {
     it('injects no reminders and never force-stops when KIMI_CODE_REPEAT_BREAKER is 0', async () => {
       const h = disabledHarness();
       h.registry.register(new EchoTool('Read'));
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 14; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -512,8 +528,8 @@ describe('AgentToolDedupeService', () => {
   describe('repeat breaker direct stop', () => {
     const { REPEAT_BREAKER_STOP_REASON } = toolDedupeTesting;
 
-    async function runStreak(h: Harness, count: number): Promise<ToolResult> {
-      let last: ToolResult | undefined;
+    async function runStreak(h: Harness, count: number): Promise<ExecutedAgentToolResult['result']> {
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < count; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [toolCall(`c${String(i)}`, 'Read', { p: 1 })]);
         last = result!.result;
@@ -829,7 +845,7 @@ describe('AgentToolDedupeService', () => {
   });
 
   describe('preflight-rejected calls (bypass onBeforeExecuteTool)', () => {
-    class StrictTool implements ExecutableTool<Record<string, unknown>> {
+    class StrictTool implements AgentCoreTool<Record<string, unknown>> {
       readonly name = 'Strict';
       readonly description = 'Requires a command string.';
       readonly parameters = {
@@ -840,14 +856,13 @@ describe('AgentToolDedupeService', () => {
       };
       readonly calls: Array<Record<string, unknown>> = [];
 
-      resolveExecution(args: Record<string, unknown>): ToolExecution {
-        return {
-          approvalRule: this.name,
-          execute: async () => {
-            this.calls.push(args);
-            return { output: 'ran' };
-          },
-        };
+      prepare(): ToolPreparation<AgentToolPrepared> {
+        return { type: 'execute', prepared: { approvalRule: this.name } };
+      }
+
+      execute(ctx: { readonly args: Record<string, unknown> }): ToolReturn {
+        this.calls.push(ctx.args);
+        return textToolReturn('ran');
       }
     }
 
@@ -863,7 +878,7 @@ describe('AgentToolDedupeService', () => {
       const h = createHarness();
       const tool = new StrictTool();
       h.registry.register(tool);
-      let last: ToolResult | undefined;
+      let last: ExecutedAgentToolResult['result'] | undefined;
       for (let i = 0; i < 13; i += 1) {
         const [result] = await runStep(h, 1, i + 1, [invalidCall(`c${String(i)}`)]);
         last = result!.result;

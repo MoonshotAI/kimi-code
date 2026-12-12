@@ -44,7 +44,7 @@ import {
 } from '#/agent/toolApproval/toolApprovalService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
-import type { ExecutableTool } from '#/tool/toolContract';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunner';
 import { ExternalHooksRunnerService } from '#/features/externalHooks/app/externalHooksRunnerService';
 import { makeHookRunner } from './runner-stub';
@@ -584,7 +584,7 @@ describe('IExternalHooksRunnerService integration', () => {
       expect(stopInputs).toEqual([]);
 
       const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool = stubNativeTool<{ query: string }>({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -593,11 +593,8 @@ describe('IExternalHooksRunnerService integration', () => {
           required: ['query'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({
-          approvalRule: 'Lookup',
-          execute: async () => ({ output: 'lookup-result' }),
-        }),
-      };
+        execute: () => ({ output: 'lookup-result' }),
+      });
       loop.update({ activeToolNames: ['Lookup'] });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
       model().script(

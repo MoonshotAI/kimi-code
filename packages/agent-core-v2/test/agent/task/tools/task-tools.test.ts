@@ -30,8 +30,8 @@ import { abortError } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { compileToolArgsValidator, validateToolArgs } from '#/tool/args-validator';
-import { LegacyExecutableToolAdapter, ToolExecutor as HandlerToolExecutor } from '#/tool/executor';
-import { isLegacyExecutableTool } from '#/tool/toolContract';
+import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionSnapshot, ToolResult, ToolDetachAck } from '@moonshot-ai/core/tool/types';
 import {
   createTaskChannel,
   installControlledTask,
@@ -40,13 +40,12 @@ import {
 } from '../stubs';
 import type { AgentTaskFields } from '#/agent/task/handler';
 import type { AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolExecutionSnapshot, ToolResult, ToolDetachAck } from '#/tool/executor';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
-import { runNativeTool as executeTool, startNativeTool } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool, startNativeTool, stubNativeTool } from '../../../tools/fixtures/execute-tool';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
@@ -1285,19 +1284,24 @@ describe('WaitForTool', () => {
     const tasks = new FakeTaskService();
     tasks.add(processTask({ taskId: 'bash-prog002' }));
     const handler = new HandlerToolExecutor([
-      new LegacyExecutableToolAdapter({
+      stubNativeTool({
         name: 'WaitFor',
         description: 'WaitFor',
         parameters: {},
-        resolveExecution: () => ({
-          approvalRule: 'WaitFor',
-          execute: async (ctx) => {
-            const progress = startWaitProgress({ timeout: 600 }, tasks, ctx.onUpdate, Date.now() - 30_000);
-            progress.tick();
-            progress.stop();
-            return { output: 'done' };
-          },
-        }),
+        execute: (ctx) => {
+          const progress = startWaitProgress(
+            { timeout: 600 },
+            tasks,
+            (update) => {
+              if (update.fields !== undefined) ctx.set(update.fields);
+              ctx.set({ status: update.text, statusReplace: update.replace });
+            },
+            Date.now() - 30_000,
+          );
+          progress.tick();
+          progress.stop();
+          return { output: 'done' };
+        },
       }),
     ]).execute(
       { type: 'function', id: 'wait-fields', name: 'WaitFor', arguments: '{}' },
@@ -1613,7 +1617,7 @@ describe('WaitForTool (harness)', () => {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
-      if (tool === undefined || isLegacyExecutableTool(tool)) throw new Error('expected a native WaitFor tool');
+      if (tool === undefined) throw new Error('expected a registered WaitFor tool');
 
       const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'wait target' });
       const taskId = controlled.handler.taskId;
@@ -1653,7 +1657,7 @@ describe('WaitForTool (harness)', () => {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
-      if (tool === undefined || isLegacyExecutableTool(tool)) throw new Error('expected a native WaitFor tool');
+      if (tool === undefined) throw new Error('expected a registered WaitFor tool');
 
       const taskAControlled = await startControlledTaskInLoop(ctx, model(), { description: 'slow' });
       const taskA = taskAControlled.handler.taskId;

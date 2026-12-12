@@ -45,9 +45,9 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
 import type { ExitPlanModeInput } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 
@@ -154,7 +154,7 @@ describe('ExitPlanMode approval branches end to end', () => {
         reg.defineInstance(ITelemetryService, { track2: () => {}, setContext: () => {} } as unknown as ITelemetryService);
         reg.defineInstance(IAgentToolResultTruncationService, {
           _serviceBrand: undefined,
-          truncateForModel: async (input: { result: ExecutableToolResult }) => input.result,
+          truncateForModel: async (input: { result: AgentToolResultData }) => input.result,
           isSpillFilePath: () => false,
           isWireJournalPath: () => false,
         } as unknown as IAgentToolResultTruncationService);

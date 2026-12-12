@@ -38,10 +38,8 @@ import {
   type AgentToolPrepared,
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
-import {
-  ToolAccesses,
-  type ExecutableToolResult,
-} from '#/tool/toolContract';
+import { ToolAccesses } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   resolvePathAccessPath,
   type WorkspaceConfig,
@@ -150,7 +148,7 @@ function approximateTokenCount(counts: CharWeights): number {
   );
 }
 
-function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], tokenLimit: number): ExecutableToolResult {
+function rangeTooLarge(page: ReadPage, lineCounts: readonly CharWeights[], tokenLimit: number): AgentToolResultData {
   const indexes = page.renderedLines.map((_, index) => index);
   if (page.fromTail) indexes.reverse();
   let total: CharWeights = EMPTY_CHAR_WEIGHTS;
@@ -259,7 +257,7 @@ export type ReadPrepared = AgentToolPrepared & (
 
 function readToolReturn(
   ctx: { set(fields: Partial<AgentToolResultFields>): void },
-  result: ExecutableToolResult,
+  result: AgentToolResultData,
 ): ToolReturn {
   ctx.set({
     ...(result.note === undefined ? {} : { note: result.note }),
@@ -562,7 +560,7 @@ export class ReadTool implements IReadTool {
   private async readForward(
     lines: AsyncIterable<string>,
     request: ReadRequest,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const columnOffset = args.column_offset ?? 0;
@@ -631,7 +629,7 @@ export class ReadTool implements IReadTool {
     });
   }
 
-  private finishPage(page: ReadPage): ExecutableToolResult {
+  private finishPage(page: ReadPage): AgentToolResultData {
     const { args, maxChars, tokenLimit, maxCharsLimit, eventLog, detectedEncoding, lossyDecoding } = page.request;
     let first = 0;
     let end = page.renderedLines.length;
@@ -740,7 +738,7 @@ export class ReadTool implements IReadTool {
       }
       if (count === 0) {
         if (!complete) {
-          const recovery: ExecutableToolResult = {
+          const recovery: AgentToolResultData = {
             isError: true,
             output: 'No complete line fits. Continue with the forward Next Read.',
             note,
@@ -768,7 +766,7 @@ export class ReadTool implements IReadTool {
   private async readTail(
     readLines: () => AsyncIterable<string>,
     request: ReadRequest,
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const { args, maxChars } = request;
     const lineOffset = args.line_offset ?? 1;
     const requestedLines = args.n_lines ?? Infinity;

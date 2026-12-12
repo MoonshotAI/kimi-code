@@ -22,7 +22,7 @@ import { IAgentTaskService } from '#/agent/task/task';
 import { installControlledTask, startControlledTaskInLoop } from '../../agent/task/stubs';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/update-goal';
-import { prepareNativeTool, toolResultText } from '../../tools/fixtures/execute-tool';
+import { prepareNativeTool, stubNativeTool, toolResultText } from '../../tools/fixtures/execute-tool';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
@@ -36,7 +36,7 @@ import type { PermissionMode, PermissionPolicyResult } from '#/agent/permissionP
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolCallStarted } from '#/agent/toolExecutor/toolExecutorEvents';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import type { WireRecord } from '#/wire/record';
 import { IEventBus } from '#/app/event/eventBus';
@@ -44,7 +44,8 @@ import { APIConnectionError, APIStatusError } from '#/features/providerCatalog/c
 import type { ToolCall } from '#human/message';
 import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { ErrorCodes, errorInfo } from '#/errors';
-import type { ExecutableTool, RunnableToolExecution } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
 import {
@@ -66,8 +67,8 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import { stubFlag } from '../../app/flag/stubs';
 import { IFlagService } from '#/app/flag/flag';
 import { stubLoopHookRegistry, stubLoopWithHooks, type StubLoop, type StubTurn } from '../../agent/loop/stubs';
-import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
-import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
+import { stubToolExecutorEvents, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../agent/toolExecutor/execute';
 import { stubAgentSwarm } from './stubs';
 import { stubAgentContext } from '../../agent/agentContext/stubs';
 
@@ -256,8 +257,8 @@ async function executeToolCall(
   toolExecutor: IAgentToolExecutorService,
   turn: StubTurn,
   toolCall: ToolCall,
-): Promise<LegacyExecutionResult[]> {
-  return executeLegacyTool(toolExecutor, [toolCall], {
+): Promise<ExecutedAgentToolResult[]> {
+  return executeAgentTool(toolExecutor, [toolCall], {
     turnId: turn.id,
     signal: turn.signal,
   });
@@ -907,18 +908,17 @@ describe('AgentGoalService goal-start review', () => {
     await ctx?.dispose();
   });
 
-  function createGoalHookContext(display: ToolInputDisplay | undefined): ResolvedToolExecutionHookContext {
+  function createGoalHookContext(display: ToolInputDisplay | undefined): TestToolHookContext {
     const toolCall: ToolCall = {
       type: 'function',
       id: 'call_create_goal',
       name: 'CreateGoal',
       arguments: JSON.stringify({ objective: 'Ship feature X' }),
     };
-    const execution: RunnableToolExecution = {
+    const execution: AgentToolExecutionMetadata = {
       description: 'Creating a goal',
       display,
       approvalRule: 'CreateGoal',
-      execute: async () => ({ output: '' }),
     };
     return {
       turnId: 1,
@@ -2163,20 +2163,17 @@ describe('AgentGoalService hard wall-clock deadline', () => {
     const clock = new ManualGoalDeadlineScheduler();
     const toolStarted = deferred();
     let toolSignal: AbortSignal | undefined;
-    const tool: ExecutableTool = {
+    const tool: AgentCoreTool = stubNativeTool({
       name: 'SlowWork',
       description: 'Wait for cancellation.',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'SlowWork',
-        accesses: [],
-        execute: async ({ signal }) => {
-          toolSignal = signal;
-          toolStarted.resolve();
-          return waitForAbort(signal);
-        },
-      }),
-    };
+      prepared: { approvalRule: 'SlowWork', accesses: [] },
+      execute: async ({ signal }) => {
+        toolSignal = signal;
+        toolStarted.resolve();
+        return waitForAbort(signal);
+      },
+    });
     const ctx = await createTestAgent(
       { model: model() },
       appService(IGoalDeadlineScheduler, clock),

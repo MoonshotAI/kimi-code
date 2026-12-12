@@ -37,23 +37,28 @@ import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import type { Environment, EnvironmentCapability } from '#/environment/environment';
-import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
-class StubTool implements AgentTool {
+class StubTool implements NativeAgentTool {
   declare readonly _serviceBrand: undefined;
   readonly description = 'stub';
   readonly parameters: Record<string, unknown> = {};
   constructor(readonly name: string) {}
-  resolveExecution(): ToolExecution {
-    return { isError: true, output: 'stub' };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'synthetic', prepared: { approvalRule: this.name }, result: failedToolReturn('stub') };
+  }
+  execute(): ToolReturn {
+    return failedToolReturn('stub');
   }
 }
 
-const IAlphaTool = createDecorator<AgentTool>('activationTestAlphaTool');
-const IBetaTool = createDecorator<AgentTool>('activationTestBetaTool');
-const IGammaTool = createDecorator<AgentTool>('activationTestGammaTool');
-const IAgentStubTool = createDecorator<AgentTool>('activationTestAgentTool');
-const ISelectToolsStub = createDecorator<AgentTool>('activationTestSelectToolsStub');
+const IAlphaTool = createDecorator<NativeAgentTool>('activationTestAlphaTool');
+const IBetaTool = createDecorator<NativeAgentTool>('activationTestBetaTool');
+const IGammaTool = createDecorator<NativeAgentTool>('activationTestGammaTool');
+const IAgentStubTool = createDecorator<NativeAgentTool>('activationTestAgentTool');
+const ISelectToolsStub = createDecorator<NativeAgentTool>('activationTestSelectToolsStub');
 
 let alphaConstructions = 0;
 let betaConstructions = 0;

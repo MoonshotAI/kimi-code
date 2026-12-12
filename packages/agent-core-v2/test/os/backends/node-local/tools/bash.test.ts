@@ -32,20 +32,19 @@ import {
   workspaceContextAdditionalDirsKey,
   workspaceContextWorkDirKey,
 } from '#/session/workspaceContext/workspaceContextService';
-import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   channelsByService,
   channelsByTool,
   createTaskChannel,
 } from '../../../../agent/task/stubs';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import {
   isToolDetachAck,
-  memoryOutputStore,
   ToolExecutor as HandlerToolExecutor,
-  type ToolExecutionHandler,
-  type ToolOutputStore,
-} from '#/tool/executor';
-import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
+} from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionHandler, ToolOutputStore } from '@moonshot-ai/core/tool/types';
+import { splitSettledToolContent } from '#/agent/toolExecutor/toolResult';
 import { settledToolNote, toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { prepareNativeTool } from '../../../../tools/fixtures/execute-tool';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -340,7 +339,7 @@ function context(
 async function executeTool(
   tool: BashTool,
   ctx: ReturnType<typeof context>,
-): Promise<ExecutableToolResult & { readonly brief?: string }> {
+): Promise<AgentToolResultData & { readonly brief?: string }> {
   const channel = channelsByTool.get(tool)!;
   const handler = channel.raw.execute({
     type: 'function',

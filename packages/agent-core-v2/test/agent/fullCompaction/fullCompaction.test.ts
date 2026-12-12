@@ -82,10 +82,11 @@ import {
   IAgentToolRegistryService,
   DYNAMIC_TOOL_SCHEMA_VARIANT,
   normalizeAgentProfile,
-  type ExecutableTool,
   type ResolvedAgentProfile,
-  type ToolExecution,
 } from '#/index';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '#/agent/toolExecutor/toolPrepared';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -383,7 +384,7 @@ describe('FullCompaction', () => {
       maxOutputSize: 180_000,
     };
     ctx.notifyModelConfigChanged();
-    const lookupTool: ExecutableTool<{ query: string }> = {
+    const lookupTool = stubNativeTool<{ query: string }>({
       name: 'Lookup',
       description: 'Look up a short test value.',
       parameters: {
@@ -392,11 +393,8 @@ describe('FullCompaction', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+      execute: () => ({ output: 'lookup-result' }),
+    });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
     let historyAtCompact: readonly import('#/agent/contextMemory/types').ContextMessage[] = [];
     const capture = ctx.get(IAgentFullCompactionService).onWillCompact(() => {
@@ -476,7 +474,7 @@ describe('FullCompaction', () => {
       provider: CATALOGUED_PROVIDER,
       modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
     });
-    const readBigTool: ExecutableTool<{ path: string }> = {
+    const readBigTool = stubNativeTool<{ path: string }>({
       name: 'ReadBig',
       description: 'Read a large test payload.',
       parameters: {
@@ -485,11 +483,8 @@ describe('FullCompaction', () => {
         required: ['path'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'ReadBig',
-        execute: async () => ({ output: largeToolOutput }),
-      }),
-    };
+      execute: () => ({ output: largeToolOutput }),
+    });
     ctx.get(IAgentToolRegistryService).register(readBigTool);
 
     model().script(
@@ -1919,7 +1914,7 @@ describe('FullCompaction', () => {
   testkitTest(
     'sends turn and compaction requests the same paired history for a failed turn with unanswered tool calls',
     async ({ agent: ctx, model }) => {
-      const lookupTool: ExecutableTool<{ query: string }> = {
+      const lookupTool = stubNativeTool<{ query: string }>({
         name: 'Lookup',
         description: 'Look up a short test value.',
         parameters: {
@@ -1928,11 +1923,8 @@ describe('FullCompaction', () => {
           required: ['query'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({
-          approvalRule: 'Lookup',
-          execute: async () => ({ output: 'lookup-result' }),
-        }),
-      };
+        execute: () => ({ output: 'lookup-result' }),
+      });
       ctx.get(IAgentToolRegistryService).register(lookupTool);
       const hook = ctx.get(IAgentToolExecutorService).registerHook({
         beforeExecute: () => {
@@ -2135,16 +2127,13 @@ describe('FullCompaction', () => {
   testkitTest(
     'renders one identical wall time header for tool results across turn, compaction and resume',
     async ({ agent: ctx, model }) => {
-      ctx.get(IAgentToolRegistryService).register({
+      ctx.get(IAgentToolRegistryService).register(stubNativeTool({
         name: 'mcp__test__run',
         description: 'Run a short test task.',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'mcp__test__run',
-          execute: async () => ({ output: 'run-result' }),
-        }),
-      } satisfies ExecutableTool);
-      ctx.get(IAgentToolRegistryService).register({
+        execute: () => ({ output: 'run-result' }),
+      }));
+      ctx.get(IAgentToolRegistryService).register(stubNativeTool<{ url: string }>({
         name: 'mcp__test__fetch',
         description: 'Fetch a short test page.',
         parameters: {
@@ -2153,8 +2142,13 @@ describe('FullCompaction', () => {
           required: ['url'],
           additionalProperties: false,
         },
-        resolveExecution: () => ({ output: 'fetch-result', isError: true }),
-      } satisfies ExecutableTool);
+        prepare: () => ({
+          type: 'synthetic',
+          prepared: { approvalRule: 'mcp__test__fetch' },
+          result: failedToolReturn('fetch-result'),
+        }),
+        execute: () => ({ output: 'fetch-result', isError: true }),
+      }));
       model.script(
         batch(
           call('mcp__test__run', {}, { id: 'call_run', text: 'I will run both tools.' }),
@@ -4375,18 +4369,13 @@ function textMessage(role: 'user' | 'assistant', text: string): Message {
 function mcpTool(
   name: string,
   parameters: Record<string, unknown>,
-): ExecutableTool<Record<string, unknown>> {
-  return {
+): AgentCoreTool<Record<string, unknown>> {
+  return stubNativeTool<Record<string, unknown>>({
     name,
     description: `${name} desc`,
     parameters,
-    resolveExecution(): ToolExecution {
-      return {
-        approvalRule: name,
-        execute: async () => ({ output: 'mcp ok' }),
-      };
-    },
-  };
+    execute: () => ({ output: 'mcp ok' }),
+  });
 }
 
 function countRequestMedia(request: ModelRequest): number {

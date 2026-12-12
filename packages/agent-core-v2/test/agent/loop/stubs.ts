@@ -5,7 +5,7 @@ import { createLoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
-import { ToolExecutor } from '#/tool/executor';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
 import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
 import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
@@ -56,7 +56,6 @@ export function submitPromptTurn(
   };
 }
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
 import type { IWireService } from '#/wire/wire';
 

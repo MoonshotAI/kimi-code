@@ -42,7 +42,7 @@ import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
@@ -63,7 +63,7 @@ import {
 } from '../../wire/stubs';
 
 import { discoverTools, executeTool, fakeMcpClient } from '../../mcpCore/stubs';
-import { startNativeTool, type NativeToolRunResult } from '../../tools/fixtures/execute-tool';
+import { startNativeTool, stubNativeTool, type NativeToolRunResult } from '../../tools/fixtures/execute-tool';
 
 async function toolErrorOf(call: Promise<NativeToolRunResult>): Promise<unknown> {
   const { result } = await call;
@@ -683,7 +683,7 @@ describe('AgentMcpService', () => {
     createService(manager);
     const registry = ix.get(IAgentToolRegistryService);
     registry.register(
-      { name: 'mcp__host_server__run', description: 'host tool', parameters: {}, resolveExecution: () => ({ approvalRule: 'mcp__host_server__run', execute: async () => ({ output: 'host' }) }) },
+      stubNativeTool({ name: 'mcp__host_server__run', description: 'host tool', parameters: {}, execute: () => ({ output: 'host' }) }),
       { source: 'mcp', disclosure: 'deferred' },
     );
 

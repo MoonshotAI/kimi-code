@@ -28,7 +28,7 @@ import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { ToolAuthorizationDecision } from '#/agent/permissionPolicy/types';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+
 import { STATE_FILE, TowerStore, type TowerState } from '#/features/tower/protocol/index';
 import { TowerCompleteOp, TowerReviewOp, TowerSendOp } from '#/features/tower/sandbox/ops/messaging';
 import {
@@ -80,7 +80,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ToolAccesses } from '#/tool/toolContract';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
-import { stubToolExecutorEvents, vetoOf, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { stubToolExecutorEvents, vetoOf, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { runNativeTool as executeTool } from '../../tools/fixtures/execute-tool';
 import { stubFlag } from '../../app/flag/stubs';
 import { stubLog } from '../../_base/log/stubs';
@@ -156,7 +156,7 @@ function toolCall(name: string, id: string): ToolCall {
   return { type: 'function', id, name, arguments: '{}' };
 }
 
-function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
+function hookContext(toolCalls: ToolCall[]): TestToolHookContext {
   return {
     turnId: 0,
     signal,
@@ -167,7 +167,7 @@ function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
   };
 }
 
-function writeHookContext(toolName: string, paths: readonly string[]): ResolvedToolExecutionHookContext {
+function writeHookContext(toolName: string, paths: readonly string[]): TestToolHookContext {
   const call = toolCall(toolName, `call_${toolName.toLowerCase()}`);
   return {
     turnId: 0,
@@ -291,7 +291,7 @@ describe('AgentTowerService', () => {
   afterEach(() => disposables.dispose());
 
   async function fire(
-    ctx: ResolvedToolExecutionHookContext,
+    ctx: TestToolHookContext,
   ): Promise<ToolAuthorizationDecision | undefined> {
     return executorEvents.fireBeforeExecute(ctx);
   }
@@ -1185,7 +1185,7 @@ describe('AgentTowerService', () => {
   function goalHookContext(
     toolName: 'CreateGoal' | 'UpdateGoal',
     args: Record<string, unknown>,
-  ): ResolvedToolExecutionHookContext {
+  ): TestToolHookContext {
     const call = toolCall(toolName, `call_${toolName.toLowerCase()}`);
     return {
       turnId: 0,
@@ -4366,7 +4366,7 @@ describe('AgentTowerService', () => {
       await rm(repo, { recursive: true, force: true });
     });
 
-    function agentHookContext(args: Record<string, unknown>): ResolvedToolExecutionHookContext {
+    function agentHookContext(args: Record<string, unknown>): TestToolHookContext {
       const call = toolCall('Agent', 'call_agent');
       return {
         turnId: 0,
@@ -4518,7 +4518,7 @@ describe('AgentTowerService', () => {
       await rm(repo, { recursive: true, force: true });
     });
 
-    function bashHookContext(command: string, cwd?: string): ResolvedToolExecutionHookContext {
+    function bashHookContext(command: string, cwd?: string): TestToolHookContext {
       const call = toolCall('Bash', 'call_bash');
       return {
         turnId: 0,

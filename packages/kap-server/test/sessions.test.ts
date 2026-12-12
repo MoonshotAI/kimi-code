@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as slowDisk } from 'node:timers/promises';
 import { inflateRawSync } from 'node:zlib';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
-import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
+import { mcpResultToToolResultData } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
@@ -3396,7 +3396,7 @@ describe('server-v2 /api/v1/sessions', () => {
     const core = (server as RunningServer).core;
     const session = getLiveSessionById(core.accessor, parentId)!;
     const body = '😀'.repeat(600) + '\n' + Array.from({ length: 30 }, (_, i) => `line ${String(i)} é`).join('\n');
-    const output = await mcpResultToExecutableOutput({
+    const output = await mcpResultToToolResultData({
       isError: false,
       content: [{ type: 'resource', resource: {
         uri: 'example://report', mimeType: 'text/plain', blob: Buffer.from(body).toString('base64'),

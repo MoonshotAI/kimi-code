@@ -31,16 +31,14 @@ import {
 import { IEventBus } from '#/app/event/eventBus';
 import { AgentEvent2 } from '#/app/event/event2';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { ToolDecision, ToolPrepareContext } from '@moonshot-ai/core/tool/types';
 import { denyToolExecution } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import { IAgentToolExecutorService, type AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 import {
-  toLegacyToolReturn,
-  type LegacyToolAgentContext,
-  type ToolDecision,
-  type ToolPrepareContext,
-} from '#/tool/executor';
+  toolResultDataToReturn,
+  type AgentToolResultData,
+  type ToolDidExecuteContext,
+} from '#/agent/toolExecutor/toolResult';
 import { toKimiErrorPayload } from '#/errors';
 import { fromCorePart } from '#human/message';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
@@ -361,7 +359,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private async runPreToolUse(
-    context: ToolPrepareContext<unknown, LegacyToolAgentContext>,
+    context: ToolPrepareContext<unknown, AgentToolContext>,
   ): Promise<ToolDecision | void> {
     await this.runner.settled();
     if (!this.runner.hasHooksFor('PreToolUse')) return;
@@ -383,7 +381,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     if (block !== undefined) {
       return {
         reject: block.reason,
-        result: toLegacyToolReturn(denyToolExecution(block.reason), context.call.name),
+        result: toolResultDataToReturn(denyToolExecution(block.reason), context.call.name),
       };
     }
     const mutation = updatedInputDecision(results);
@@ -397,7 +395,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   async rewriteToolOutput(
     ctx: ToolDidExecuteContext,
     steerSignal?: AbortSignal,
-  ): Promise<ExecutableToolResult['output'] | undefined> {
+  ): Promise<AgentToolResultData['output'] | undefined> {
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
     const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
@@ -631,7 +629,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
 }
 
-function toolOutputText(output: ExecutableToolResult['output']): string {
+function toolOutputText(output: AgentToolResultData['output']): string {
   if (typeof output === 'string') return output;
   return output
     .filter((part): part is Extract<(typeof output)[number], { type: 'text' }> => {
@@ -643,7 +641,7 @@ function toolOutputText(output: ExecutableToolResult['output']): string {
 
 function updatedToolOutputValue(
   value: string | readonly unknown[],
-): ExecutableToolResult['output'] | undefined {
+): AgentToolResultData['output'] | undefined {
   if (typeof value === 'string') return value;
   const parts: ContentPart[] = [];
   for (const item of value) {

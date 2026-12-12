@@ -6,7 +6,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { rejectToolExecution } from '#/agent/toolExecutor/legacyHooks';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IConfigService } from '#/app/config/config';
@@ -49,7 +49,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
         const name = context.call.name;
         const source = this.toolRegistry.listReferences().find((entry) => entry.name === name)?.source ?? 'builtin';
         if (this.isManagedDisabled(name, source)) {
-          return rejectToolExecution(context, {
+          return rejectToolCall(context, {
             output: blockedErrorMessage(`tool "${name}" is disabled`),
             isError: true,
           });
@@ -59,7 +59,7 @@ export class AgentToolPolicyService extends Disposable implements IAgentToolPoli
           : this.isToolActive(name, source);
         if (active) return undefined;
         const text = `Tool "${name}" is disabled by the active tool policy`;
-        return rejectToolExecution(context, { output: text, isError: true });
+        return rejectToolCall(context, { output: text, isError: true });
       },
     }));
   }

@@ -9,11 +9,10 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { ToolUpdate } from '#/tool/toolContract';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import { IAgentTaskLifecycleBridge, type AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { isToolDetachAck } from '#/tool/executor';
+import { isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
 import { AgentEvent2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IEventDispatcher } from '#/state/eventDispatcher';
@@ -27,7 +26,7 @@ import {
 export interface ShellOutputPayload {
   readonly agentId: string;
   readonly commandId: string;
-  readonly update: ToolUpdate;
+  readonly update: { readonly kind: 'stdout' | 'stderr'; readonly text: string };
   readonly taskId?: string;
 }
 

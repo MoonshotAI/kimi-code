@@ -35,20 +35,20 @@ import { StubEffectiveProfileReader, stubToolExecutor, stubWire } from '../../ag
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import type {
-  ExecutableTool,
-  ToolDisclosure,
-  ToolExecution,
-} from '#/tool/toolContract';
+import type { ToolDisclosure } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import { runNativeTool, stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { executeLegacyTool, type LegacyExecutionResult } from '../../agent/toolExecutor/execute';
+import { executeAgentTool, type ExecutedAgentToolResult } from '../../agent/toolExecutor/execute';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
 import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
 import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { DYNAMIC_TOOL_SCHEMA_VARIANT, LOADABLE_TOOLS_VARIANT } from '#/features/toolSelect/dynamicTools';
@@ -78,7 +78,6 @@ import { McpConnectionManager, type McpServerEntry } from '#/mcpCore/connection-
 import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { registerStateServices } from '../../state/stubs';
 import { registerToolResultTruncationServices } from '../../agent/toolResultTruncation/stubs';
-import { runNativeTool } from '../../tools/fixtures/execute-tool';
 
 function runSelectTools(
   tool: SelectToolsTool,
@@ -167,7 +166,7 @@ function schemaMessage(...names: string[]): ContextMessage {
   };
 }
 
-class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
+class StubMcpTool implements AgentCoreTool<Record<string, unknown>> {
   description: string;
   calls = 0;
   readonly parameters: Record<string, unknown>;
@@ -184,31 +183,29 @@ class StubMcpTool implements ExecutableTool<Record<string, unknown>> {
     };
   }
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: this.output };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn(this.output);
   }
 }
 
-class EchoTool implements ExecutableTool<Record<string, unknown>> {
+class EchoTool implements AgentCoreTool<Record<string, unknown>> {
   readonly parameters: Record<string, unknown> = { type: 'object', additionalProperties: true };
   calls = 0;
 
   constructor(readonly name = 'Echo', readonly description = 'Echo input text.') {}
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => {
-        this.calls += 1;
-        return { output: 'echo ok' };
-      },
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    this.calls += 1;
+    return textToolReturn('echo ok');
   }
 }
 
@@ -737,8 +734,8 @@ async function announceAfterCompaction(h: Harness): Promise<string | undefined> 
 async function execute(
   h: ExecutorHarness,
   call: ToolCall,
-): Promise<readonly LegacyExecutionResult[]> {
-  const results = await executeLegacyTool(h.executor, [call], {
+): Promise<readonly ExecutedAgentToolResult[]> {
+  const results = await executeAgentTool(h.executor, [call], {
     signal: new AbortController().signal,
     turnId: 1,
   });
@@ -2490,19 +2487,16 @@ describe('AgentToolSelectService missing tool wording', () => {
     let release!: () => void;
     const started = new Promise<void>((resolve) => { markStarted = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const tool: ExecutableTool<Record<string, unknown>> = {
+    const tool: AgentCoreTool<Record<string, unknown>> = stubNativeTool<Record<string, unknown>>({
       name: MCP_GONE,
       description: 'gated mcp tool',
       parameters: { type: 'object', additionalProperties: true },
-      resolveExecution: () => ({
-        approvalRule: MCP_GONE,
-        execute: async () => {
-          markStarted();
-          await gate;
-          return { output: 'completed output' };
-        },
-      }),
-    };
+      execute: async () => {
+        markStarted();
+        await gate;
+        return { output: 'completed output' };
+      },
+    });
     const registration = h.registry.register(tool, { source: 'mcp', disclosure: 'inline' });
     disposables.add(registration);
     vi.spyOn(h.ix.get(ISessionMcpHandle).connectionManager, 'list').mockReturnValue([

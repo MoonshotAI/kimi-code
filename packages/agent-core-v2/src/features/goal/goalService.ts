@@ -41,11 +41,8 @@ import { toPermissionPolicyContext } from '#/agent/permissionPolicy/context';
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import {
-  rejectToolExecution,
-  type LegacyDecisionContext,
-} from '#/agent/toolExecutor/legacyHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall, type AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
@@ -68,7 +65,7 @@ import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/
 import { Forked } from '#/session/agentLifecycle/forked';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+
 
 import type { GoalReasonInput, ResumeGoalInput } from './goal';
 import { IGoalDeadlineScheduler } from './goalDeadlineScheduler';
@@ -821,7 +818,7 @@ function isActiveGoal(context: GoalOperationContext, goalId: string): boolean {
   return state?.status === 'active' && state.goalId === goalId;
 }
 
-function isStaleGoalToolCall(context: GoalOperationContext, ctx: LegacyDecisionContext): boolean {
+function isStaleGoalToolCall(context: GoalOperationContext, ctx: AgentToolDecisionContext): boolean {
   const toolName = ctx.call.name;
   if (!isGoalMutationTool(toolName)) return false;
   const goalId = goalTurnTarget(context, ctx.context.turnId);
@@ -1119,7 +1116,7 @@ function hasStepBudgetRemaining(maxSteps: number | undefined, currentStep: numbe
 function isTerminalUpdateGoalResult(
   toolName: string,
   args: unknown,
-  result: ExecutableToolResult,
+  result: AgentToolResultData,
 ): boolean {
   if (toolName !== 'UpdateGoal' || result.isError === true) return false;
   if (!isPlainRecord(args)) return false;
@@ -1180,7 +1177,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       const output = typeof tool.result?.output === 'string'
         ? tool.result.output
         : [...(tool.result?.output ?? tool.outcome.message.content)];
-      const result: ExecutableToolResult = {
+      const result: AgentToolResultData = {
         output,
         isError: tool.result?.isError ?? (tool.outcome.type === 'succeeded' ? undefined : true),
       };
@@ -1217,7 +1214,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (!stopByTool && !stopByBudget) return undefined;
       return { type: 'done', cause: { by: 'goal', reason: 'stop_turn' } };
     },
-    approval: async (decisionContext: LegacyDecisionContext): Promise<ToolAuthorizationDecision | void> => {
+    approval: async (decisionContext: AgentToolDecisionContext): Promise<ToolAuthorizationDecision | void> => {
       const permissionMode = runtime.get(IAgentPermissionModeService);
       if (
         decisionContext.call.name !== 'CreateGoal' ||
@@ -1240,12 +1237,12 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (decision?.kind === 'deny') return decision;
       return { kind: 'approve' };
     },
-    veto: (decisionContext: LegacyDecisionContext): ToolCallRejection | void => {
+    veto: (decisionContext: AgentToolDecisionContext): ToolCallRejection | void => {
       if (isStaleGoalToolCall(context, decisionContext)) {
-        return rejectToolExecution(decisionContext, { output: GOAL_STALE_TOOL_RESULT });
+        return rejectToolCall(decisionContext, { output: GOAL_STALE_TOOL_RESULT });
       }
       if (context.effects.budgetGraceTurns.has(decisionContext.context.turnId)) {
-        return rejectToolExecution(decisionContext, { output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
+        return rejectToolCall(decisionContext, { output: GOAL_BUDGET_TOOLS_REJECTED_MESSAGE });
       }
       return undefined;
     },

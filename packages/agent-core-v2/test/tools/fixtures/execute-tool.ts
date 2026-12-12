@@ -2,30 +2,30 @@ import type { ContentPart, ToolCall } from '@moonshot-ai/core/llm/message';
 import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ExecutableTool as CoreExecutableTool,
+  ToolExecuteContext,
   ToolExecutionHandler,
   ToolPreparation,
+  ToolPrepareContext,
   ToolResult,
+  ToolReturn,
+  ToolStoppingContext,
 } from '@moonshot-ai/core/tool/types';
 import type {
+  AgentCoreTool,
   AgentToolContext,
   AgentToolFields,
-  NativeAgentTool,
 } from '#/agent/toolExecutor/toolExecutor';
-import type { AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
-import { PathSecurityError } from '#/tool/path-access';
 import {
-  isLegacyExecutableTool,
-  type ExecutableTool,
-  type ExecutableToolContext,
-  type ExecutableToolResult,
-  type RegisteredTool,
-  type ToolExecution,
-  type ToolResultSpill,
-} from '#/tool/toolContract';
-
-export type TestExecutableToolContext<Input> = ExecutableToolContext & {
-  readonly args: Input;
-};
+  stopPreparedTool,
+  type AgentToolPrepared,
+  type PreparedToolStop,
+} from '#/agent/toolExecutor/toolPrepared';
+import {
+  openFieldsFromResultData,
+  toolResultDataToReturn,
+  type AgentToolResultData,
+} from '#/agent/toolExecutor/toolResult';
+import type { ToolResultSpill } from '#/tool/toolContract';
 
 export type TestNativeToolContext<Input> = Partial<AgentToolContext> & {
   readonly args: Input;
@@ -34,37 +34,11 @@ export type TestNativeToolContext<Input> = Partial<AgentToolContext> & {
   readonly signal?: AbortSignal;
 };
 
-export function executeTool<Input>(
-  tool: ExecutableTool<Input>,
-  context: TestExecutableToolContext<Input>,
-): Promise<ExecutableToolResult>;
 export function executeTool<Input, TPrepared = AgentToolPrepared>(
-  tool: NativeAgentTool<Input, TPrepared>,
+  tool: CoreExecutableTool<Input, AgentToolContext, AgentToolFields, TPrepared>,
   context: TestNativeToolContext<Input>,
-): Promise<ToolResult>;
-export async function executeTool<Input>(
-  tool: RegisteredTool,
-  context: TestExecutableToolContext<Input> | TestNativeToolContext<Input>,
-): Promise<ExecutableToolResult | ToolResult> {
-  if (!isLegacyExecutableTool(tool)) {
-    return startNativeTool(tool, context as TestNativeToolContext<Input>).wait();
-  }
-  const { args, ...executionContext } = context as TestExecutableToolContext<Input>;
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  return execution.execute(executionContext);
+): Promise<ToolResult> {
+  return startNativeTool(tool, context).wait();
 }
 
 export function startNativeTool<Input, TPrepared = AgentToolPrepared>(
@@ -169,6 +143,51 @@ export function runPreparedNativeTool<Input, TPrepared = AgentToolPrepared>(
   return runNativeTool(pinToolPreparation(tool, preparation), context);
 }
 
+export interface StubNativeToolPrepared extends AgentToolPrepared {
+  readonly stop?: ((stop: PreparedToolStop) => void) | undefined;
+}
+
+export interface StubNativeToolDefinition<Input> {
+  readonly name: string;
+  readonly description?: string;
+  readonly parameters?: Record<string, unknown>;
+  readonly deferred?: true;
+  readonly approvalRule?: string;
+  readonly prepared?: StubNativeToolPrepared | ((args: Input) => StubNativeToolPrepared);
+  readonly prepare?: (
+    context: ToolPrepareContext<Input, AgentToolContext>,
+  ) => ToolPreparation<StubNativeToolPrepared> | Promise<ToolPreparation<StubNativeToolPrepared>>;
+  readonly stopping?: (context: ToolStoppingContext<AgentToolFields, StubNativeToolPrepared>) => void;
+  execute(
+    ctx: ToolExecuteContext<Input, AgentToolContext, AgentToolFields, StubNativeToolPrepared>,
+  ): AgentToolResultData | ToolReturn | Promise<AgentToolResultData | ToolReturn>;
+}
+
+export function stubNativeTool<Input = unknown>(
+  definition: StubNativeToolDefinition<Input>,
+): AgentCoreTool<Input, StubNativeToolPrepared> {
+  return {
+    name: definition.name,
+    description: definition.description ?? definition.name,
+    parameters: definition.parameters ?? { type: 'object', properties: {}, additionalProperties: true },
+    ...(definition.deferred === true ? { deferred: true } : {}),
+    prepare: (context) => {
+      if (definition.prepare !== undefined) return definition.prepare(context);
+      const prepared = typeof definition.prepared === 'function'
+        ? definition.prepared(context.args)
+        : definition.prepared ?? { approvalRule: definition.approvalRule ?? definition.name };
+      return { type: 'execute', prepared };
+    },
+    execute: async (ctx) => {
+      const returned = await definition.execute(ctx);
+      if ('content' in returned) return returned;
+      ctx.set({ ...openFieldsFromResultData(returned) });
+      return toolResultDataToReturn({ ...returned, note: undefined }, definition.name);
+    },
+    stopping: definition.stopping ?? stopPreparedTool,
+  };
+}
+
 function pinToolPreparation<Input, TPrepared>(
   tool: CoreExecutableTool<Input, AgentToolContext, AgentToolFields, TPrepared>,
   preparation: ToolPreparation<TPrepared>,
@@ -184,8 +203,4 @@ export function toolResultText(result: { readonly content: readonly ContentPart[
 
 function nativeToolCall(name: string, id: string, args: unknown): ToolCall {
   return { type: 'function', id, name, arguments: JSON.stringify(args ?? {}) };
-}
-
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
 }

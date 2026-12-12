@@ -1,6 +1,5 @@
 import { createDecorator } from '#/_base/di/instantiation';
-import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData, ToolDidExecuteContext } from '#/agent/toolExecutor/toolResult';
 
 export interface IAgentExternalHooksService {
   readonly _serviceBrand: undefined;
@@ -8,7 +7,7 @@ export interface IAgentExternalHooksService {
   rewriteToolOutput(
     context: ToolDidExecuteContext,
     steerSignal?: AbortSignal,
-  ): Promise<ExecutableToolResult['output'] | undefined>;
+  ): Promise<AgentToolResultData['output'] | undefined>;
 }
 
 export const IAgentExternalHooksService =

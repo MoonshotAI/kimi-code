@@ -27,11 +27,9 @@ import {
   runNativeToolUnchecked,
 } from '../../tools/fixtures/execute-tool';
 import type { AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
-import {
-  memoryOutputStore,
-  ToolExecutor as HandlerToolExecutor,
-  type ToolExecutionResponse,
-} from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
+import { ToolExecutor as HandlerToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
+import type { ToolExecutionResponse } from '@moonshot-ai/core/tool/types';
 
 const signal = new AbortController().signal;
 const TASK_TOOLS = new Set(['TaskList', 'TaskOutput', 'TaskStop']);

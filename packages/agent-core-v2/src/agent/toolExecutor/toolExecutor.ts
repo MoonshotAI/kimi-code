@@ -1,29 +1,51 @@
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
-import type { AgentTaskFields } from '#/agent/task/handler';
+import type { SystemMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import type { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import type {
+  AfterExecuteHookContext,
   ExecutableTool as CoreExecutableTool,
-  LegacyToolAgentContext,
-  LegacyToolFields,
   ToolArgsRewriteHook,
   ToolCallRejection,
+  ToolDecisionContext,
   ToolExecutionHandler,
-  ToolExecutor,
   ToolExecutorHook,
   ToolPermitHook,
   ToolPrepareContext,
   ToolResultSettleHook,
-} from '#/tool/executor';
+} from '@moonshot-ai/core/tool/types';
+import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
+import type { AgentTaskFields } from '#/agent/task/handler';
+import type { ToolExecutionOrigin } from '#/tool/toolContract';
 
 import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
 
 export type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
 
-export type AgentToolContext = LegacyToolAgentContext;
+export interface AgentToolContext {
+  readonly origin: ToolExecutionOrigin;
+  readonly turnId: number;
+  readonly step?: number | undefined;
+  readonly trace?: LLMRequestTrace | undefined;
+  readonly metadata?: unknown;
+  readonly steerSignal?: AbortSignal | undefined;
+  readonly remind?: ((message: SystemMessage | UserMessage) => void) | undefined;
+}
 
-export interface AgentToolFields extends LegacyToolFields, AgentToolResultFields {
+export interface AgentToolFields extends AgentToolResultFields {
+  [key: string]: unknown;
+  readonly status?: string;
+  readonly statusReplace?: boolean;
+  readonly progress?: {
+    readonly text?: string;
+    readonly percent?: number;
+    readonly replace?: boolean;
+  };
   readonly task?: AgentTaskFields;
 }
+
+export type AgentToolDecisionContext = ToolDecisionContext<unknown, AgentToolContext, AgentToolPreparation>;
+export type AgentToolAfterContext = AfterExecuteHookContext<unknown, AgentToolContext, AgentToolPreparation>;
 
 export type AgentCoreTool<Input = unknown, TPrepared = AgentToolPrepared> = CoreExecutableTool<
   Input,

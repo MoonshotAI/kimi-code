@@ -50,7 +50,7 @@ import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
-import type { RunnableToolExecution } from '#/tool/toolContract';
+import type { AgentToolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
@@ -209,10 +209,9 @@ describe('AgentFileHistoryService', () => {
 
   async function fireEdit(service: AgentFileHistoryService, path: string, turnId: number): Promise<void> {
     const toolCall: ToolCall = { type: 'function', id: `call-${String(turnId)}`, name: 'Edit', arguments: null };
-    const execution: RunnableToolExecution = {
+    const execution: AgentToolExecutionMetadata = {
       approvalRule: 'Edit',
       display: { kind: 'file_io', operation: 'edit', path },
-      execute: async () => ({ output: '' }),
     };
     await executorEvents.fireWillExecute(
       { turnId, toolCall, execution, args: {} },

@@ -6,9 +6,9 @@ import type {
   PermissionPolicyResult,
   ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 
-export function denyToolExecution(reason: string): ExecutableToolResult {
+export function denyToolExecution(reason: string): AgentToolResultData {
   return { output: reason, isError: true };
 }
 

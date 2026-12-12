@@ -21,7 +21,7 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AGENT_WIRE_RECORD_KEY, type WireRecord } from '#/wire/record';
 
-import { startNativeTool } from '../../tools/fixtures/execute-tool';
+import { startNativeTool, stubNativeTool } from '../../tools/fixtures/execute-tool';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -260,26 +260,23 @@ describe('AgentUserToolService (wire-backed)', () => {
     const before = modelOf(agentState);
     svc.register(toolA);
     expect(modelOf(agentState)).toBe(before);
-    expect(() => registry.register({
+    expect(() => registry.register(stubNativeTool({
       name: toolA.name,
       description: toolA.description,
       parameters: toolA.parameters,
-      resolveExecution: () => ({
-        approvalRule: toolA.name,
-        execute: async () => ({ output: 'duplicate' }),
-      }),
-    })).toThrow('Tool "Lookup" is already registered; unregister it before registering again');
+      execute: () => ({ output: 'duplicate' }),
+    }))).toThrow('Tool "Lookup" is already registered; unregister it before registering again');
     expect(registry.unregister(toolA.name)).toBe(true);
     expect(registry.resolve(toolA.name)).toBeUndefined();
     expect(registry.unregister(toolA.name)).toBe(false);
   });
 
   it('overrides an unsupported builtin registration while rejecting a supported builtin', () => {
-    const makeBuiltin = (name: string) => ({
+    const makeBuiltin = (name: string) => stubNativeTool({
       name,
       description: name,
       parameters: { type: 'object', properties: {} },
-      resolveExecution: () => ({ approvalRule: name, execute: async () => ({ output: 'builtin' }) }),
+      execute: () => ({ output: 'builtin' }),
     });
     registry.register(makeBuiltin('UnavailableBuiltin'), { source: 'builtin' });
     registry.register(makeBuiltin('AvailableBuiltin'), { source: 'builtin' });

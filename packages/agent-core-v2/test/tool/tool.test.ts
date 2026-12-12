@@ -24,7 +24,8 @@ import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import { isLegacyExecutableTool, ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
+import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';
+import { textToolReturn } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -1543,12 +1544,13 @@ describe('tool parameter schemas', () => {
       { type: 'object', properties: { a: { type: 'string' } } },
       { type: 'object', properties: { b: { type: 'number' } } },
     ];
-    const register = (name: string, parameters: Record<string, unknown>): ExecutableTool => {
-      const tool: ExecutableTool = {
+    const register = (name: string, parameters: Record<string, unknown>): AnyNativeExecutableTool => {
+      const tool: AnyNativeExecutableTool = {
         name,
         description: name,
         parameters,
-        resolveExecution: () => ({ approvalRule: name, execute: async () => ({ output: 'ok' }) }),
+        prepare: () => ({ type: 'execute', prepared: { approvalRule: name } }),
+        execute: () => textToolReturn('ok'),
       };
       registry.register(tool, { source: 'user' });
       return tool;
@@ -1561,11 +1563,12 @@ describe('tool parameter schemas', () => {
     register('UnionWithoutType', { anyOf });
     register('NonObjectType', { type: 'string' });
     const validTool = register('AlreadyValid', validParameters);
-    const noParametersTool: ExecutableTool = {
+    const noParametersTool: AnyNativeExecutableTool = {
       name: 'NoParameters',
       description: 'NoParameters',
       parameters: undefined as unknown as Record<string, unknown>,
-      resolveExecution: () => ({ approvalRule: 'NoParameters', execute: async () => ({ output: 'ok' }) }),
+      prepare: () => ({ type: 'execute', prepared: { approvalRule: 'NoParameters' } }),
+      execute: () => textToolReturn('ok'),
     };
     registry.register(noParametersTool, { source: 'user' });
 
@@ -5000,7 +5003,7 @@ describe('Agent tools', () => {
       const bashTool = tools.resolve('Bash');
       expect(bashOnly).toBeDefined();
       expect(bashTool).toBeDefined();
-      if (bashTool === undefined || isLegacyExecutableTool(bashTool)) throw new Error('expected a native Bash tool');
+      if (bashTool === undefined) throw new Error('expected a registered Bash tool');
       await expect(
         runNativeTool(bashTool, {
           turnId: 0,

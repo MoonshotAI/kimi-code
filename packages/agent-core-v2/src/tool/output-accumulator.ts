@@ -5,18 +5,14 @@ import {
   textToolReturn,
   type AgentToolResultFields,
 } from '#/agent/toolExecutor/toolPrepared';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
-  type ExecutableToolErrorResult,
-  type ExecutableToolSuccessResult,
   type ToolResultSpill,
 } from './toolContract';
 
-export type ToolOutputAccumulatorResult = (
-  | ExecutableToolErrorResult
-  | ExecutableToolSuccessResult
-) & {
+export type ToolOutputAccumulatorResult = AgentToolResultData & {
   readonly output: string;
   readonly brief?: string;
 };

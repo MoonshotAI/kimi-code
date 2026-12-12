@@ -27,8 +27,8 @@ import {
 import {
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
   ToolAccesses,
-  type ExecutableToolResult,
 } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   isWithinDirectory,
   type PathClass,
@@ -163,7 +163,7 @@ export class GlobTool implements IGlobTool {
     args: GlobInput,
     signal: AbortSignal,
     searchRoots: readonly string[],
-  ): Promise<ExecutableToolResult> {
+  ): Promise<AgentToolResultData> {
     const searchRoot = searchRoots[0] ?? workspace.workspaceDir;
 
     try {

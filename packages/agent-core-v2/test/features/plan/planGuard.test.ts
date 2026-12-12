@@ -24,8 +24,7 @@ import { AgentStateService } from '#/agent/state/agentStateService';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { rejectToolExecution } from '#/agent/toolExecutor/legacyHooks';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
@@ -40,7 +39,7 @@ import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/st
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
-import { stubToolExecutorEvents, vetoOf, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
+import { stubToolExecutorEvents, vetoOf, type TestToolHookContext, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 
@@ -77,7 +76,7 @@ function hookContext(
     readonly accesses?: ToolAccesses;
     readonly display?: ToolInputDisplay;
   } = {},
-): ResolvedToolExecutionHookContext {
+): TestToolHookContext {
   const args = input.args ?? {};
   const call = toolCall(toolName, args);
   return {
@@ -255,7 +254,7 @@ describe('AgentPlanService plan-guard listener', () => {
   }
 
   async function run(
-    ctx: ResolvedToolExecutionHookContext,
+    ctx: TestToolHookContext,
   ): Promise<ToolAuthorizationDecision | undefined> {
     if (!permissionStandInRegistered) {
       permissionStandInRegistered = true;
@@ -264,7 +263,7 @@ describe('AgentPlanService plan-guard listener', () => {
           for (const rule of authorizationRules) {
             const decision = await rule(context);
             if (decision === undefined) continue;
-            if (decision.kind === 'deny') return rejectToolExecution(context, decision.result);
+            if (decision.kind === 'deny') return rejectToolCall(context, decision.result);
             if (decision.executionMetadata !== undefined) {
               (context.context as { metadata?: unknown }).metadata = decision.executionMetadata;
             }

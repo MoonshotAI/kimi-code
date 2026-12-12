@@ -48,7 +48,8 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { TurnStartedPayload } from '#/agent/loop/turnEvents';
 import type { TurnEndedPayload } from '#/agent/loop/turnOps';
 import { runAgentTurn } from '#/session/subagent/runAgentTurn';
-import type { ExecutableTool } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IEventBus } from '#/app/event/eventBus';
@@ -348,15 +349,13 @@ describe('Agent loop', () => {
         systemPrompt: 'turn-system',
         thinkingLevel: 'low',
       });
-      local.get(IAgentToolRegistryService).register({
-        name: 'Work',
-        description: 'Run one step.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Work',
-          execute: async () => ({ output: 'work-result' }),
-        }),
-      });
+      local.get(IAgentToolRegistryService).register(stubNativeTool({
+  name: 'Work',
+  description: 'Run one step.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'work-result' }),
+}));
       const internals = localLoop as unknown as {
         readonly loop?: Loop;
         readonly requesterExecution: { readonly recoveries: { clear(): void } };
@@ -1245,15 +1244,13 @@ describe('Agent loop', () => {
 
   it('lets a loop error handler recover a non-context loop error by retrying', async () => {
     profile.update({ activeToolNames: [] });
-    const workTool: ExecutableTool = {
-      name: 'Work',
-      description: 'Pretend to work.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'Work',
-        execute: async () => ({ output: 'should never run' }),
-      }),
-    };
+    const workTool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Pretend to work.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'should never run' }),
+});
     ctx.get(IAgentToolRegistryService).register(workTool);
     const seenErrors: Array<{ readonly step: number | undefined; readonly message: string }> = [];
 
@@ -1829,10 +1826,10 @@ describe('Agent loop', () => {
 
   it('runs an agent turn through registered tool approval and execution', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -1840,11 +1837,9 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
 
     const registryRequest = vi.spyOn(ctx.get(IProviderCatalogService), 'createRequester');
     profile.update({ activeToolNames: ['Lookup'] });
@@ -1958,29 +1953,25 @@ describe('Agent loop', () => {
     try {
       const slowStarted = deferred();
       let slowSawAbort: boolean | undefined;
-      const fastTool: ExecutableTool = {
-        name: 'Fast',
-        description: 'Return immediately.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Fast',
-          execute: async () => ({ output: 'fast result' }),
-        }),
-      };
-      const slowTool: ExecutableTool = {
-        name: 'Slow',
-        description: 'Wait on a gate before returning.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Slow',
-          execute: async ({ signal }) => {
+      const fastTool: AgentCoreTool = stubNativeTool({
+  name: 'Fast',
+  description: 'Return immediately.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Fast' },
+  execute: async () => ({ output: 'fast result' }),
+});
+      const slowTool: AgentCoreTool = stubNativeTool({
+  name: 'Slow',
+  description: 'Wait on a gate before returning.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Slow' },
+  execute: async ({ signal }) => {
             slowStarted.resolve();
             await slowGate.promise;
             slowSawAbort = signal.aborted;
             return { output: 'slow result' };
           },
-        }),
-      };
+});
       await local.restorePersisted();
       local.get(IAgentLoopService).update({ activeToolNames: ['Fast', 'Slow'] });
       local.get(IAgentToolRegistryService).register(fastTool);
@@ -2024,10 +2015,10 @@ describe('Agent loop', () => {
 
   itWithTestkit('preserves raw tool call argument bytes across resume', async ({ agent, model }) => {
     const rawArgs = '{ "query":  "moon", "limit": 1e3 }';
-    const lookupTool: ExecutableTool = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2035,11 +2026,9 @@ describe('Agent loop', () => {
         },
         additionalProperties: true,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     await agent.restorePersisted();
     agent.get(IAgentLoopService).update({ activeToolNames: ['Lookup'] });
     agent.get(IAgentToolRegistryService).register(lookupTool);
@@ -2070,21 +2059,19 @@ describe('Agent loop', () => {
     try {
       const started = deferred();
       const signals: AbortSignal[] = [];
-      const hangTool: ExecutableTool = {
-        name: 'Hang',
-        description: 'Wait until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Hang',
-          execute: ({ signal }) => {
+      const hangTool: AgentCoreTool = stubNativeTool({
+  name: 'Hang',
+  description: 'Wait until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Hang' },
+  execute: ({ signal }) => {
             signals.push(signal);
             started.resolve();
             return new Promise((_, reject) => {
               signal.addEventListener('abort', () => reject(signal.reason), { once: true });
             });
           },
-        }),
-      };
+});
       local.get(IAgentLoopService).update({ activeToolNames: ['Hang'] });
       local.get(IAgentToolRegistryService).register(hangTool);
       localModel.script(reply(say('working'), call('Hang', {}, { id: 'call-hang-1' })));
@@ -2109,13 +2096,12 @@ describe('Agent loop', () => {
     const local = await openTestAgent({ model: localModel }, permissionModeServices('yolo'));
     try {
       const started = deferred();
-      const streamTool: ExecutableTool = {
-        name: 'Stream',
-        description: 'Stream until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Stream',
-          execute: ({ signal }) => {
+      const streamTool: AgentCoreTool = stubNativeTool({
+  name: 'Stream',
+  description: 'Stream until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Stream' },
+  execute: ({ signal }) => {
             started.resolve();
             return new Promise((resolve) => {
               signal.addEventListener(
@@ -2125,20 +2111,17 @@ describe('Agent loop', () => {
               );
             });
           },
-        }),
-      };
-      const hangTool: ExecutableTool = {
-        name: 'Hang',
-        description: 'Wait until aborted.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Hang',
-          execute: ({ signal }) =>
+});
+      const hangTool: AgentCoreTool = stubNativeTool({
+  name: 'Hang',
+  description: 'Wait until aborted.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Hang' },
+  execute: ({ signal }) =>
             new Promise((_, reject) => {
               signal.addEventListener('abort', () => reject(signal.reason), { once: true });
             }),
-        }),
-      };
+});
       local.get(IAgentLoopService).update({ activeToolNames: ['Stream', 'Hang'] });
       local.get(IAgentToolRegistryService).register(streamTool);
       local.get(IAgentToolRegistryService).register(hangTool);
@@ -2166,10 +2149,10 @@ describe('Agent loop', () => {
 
   it('preserves tool call extras (Gemini thought_signature) through to context', async () => {
     const sigCall = call('Lookup', { query: 'moon' }, { id: 'call_sig', invalid: true, extras: { thought_signature_b64: 'c2lnbmF0dXJl' } });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2177,11 +2160,9 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
 
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
@@ -2353,10 +2334,10 @@ describe('Agent loop', () => {
 
   it('ends the turn when a step.stopping hook returns done even though the model requested tool calls', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: {
           query: { type: 'string' },
@@ -2364,11 +2345,9 @@ describe('Agent loop', () => {
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
 
@@ -2400,20 +2379,18 @@ describe('Agent loop', () => {
 
   it('tracks a subagent run through a tool-only notify handoff', async () => {
     const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
-    const lookupTool: ExecutableTool<{ query: string }> = {
-      name: 'Lookup',
-      description: 'Look up a short test value.',
-      parameters: {
+    const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
         type: 'object',
         properties: { query: { type: 'string' } },
         required: ['query'],
         additionalProperties: false,
       },
-      resolveExecution: () => ({
-        approvalRule: 'Lookup',
-        execute: async () => ({ output: 'lookup-result' }),
-      }),
-    };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
     profile.update({ activeToolNames: ['Lookup'] });
     ctx.get(IAgentToolRegistryService).register(lookupTool);
 
@@ -2481,15 +2458,13 @@ describe('Agent loop', () => {
 
   it('carries a tool stopTurnReason into the completed turn result and turn.ended', async () => {
     const stopCall = call('Stopper', {}, { id: 'call_stop', invalid: true });
-    const stopperTool: ExecutableTool<Record<string, never>> = {
-      name: 'Stopper',
-      description: 'Stops the turn with a reason.',
-      parameters: { type: 'object', properties: {}, additionalProperties: false },
-      resolveExecution: () => ({
-        approvalRule: 'Stopper',
-        execute: async () => ({ output: 'stopped', stopTurn: true, stopTurnReason: 'demo_reason' }),
-      }),
-    };
+    const stopperTool: AgentCoreTool<Record<string, never>> = stubNativeTool({
+  name: 'Stopper',
+  description: 'Stops the turn with a reason.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Stopper' },
+  execute: async () => ({ output: 'stopped', stopTurn: true, stopTurnReason: 'demo_reason' }),
+});
     profile.update({ activeToolNames: ['Stopper'] });
     ctx.get(IAgentToolRegistryService).register(stopperTool);
 
@@ -3367,15 +3342,13 @@ describe('turn telemetry', () => {
     const records: TelemetryRecord[] = [];
     const local = await openTestAgent({ model: model() }, { telemetry: recordingTelemetry(records) }, permissionModeServices('yolo'));
     try {
-      const workTool: ExecutableTool = {
-        name: 'Work',
-        description: 'Pretend to work.',
-        parameters: { type: 'object', properties: {}, additionalProperties: false },
-        resolveExecution: () => ({
-          approvalRule: 'Work',
-          execute: async () => ({ output: 'should never run' }),
-        }),
-      };
+      const workTool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Pretend to work.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work' },
+  execute: async () => ({ output: 'should never run' }),
+});
       local.get(IAgentToolRegistryService).register(workTool);
       local.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
       const subscription = local.get(IAgentToolExecutorService).registerHook({
@@ -4153,14 +4126,12 @@ function registerAbortableWorkTool(
 ): ReturnType<typeof deferred> {
   const slowToolStarted = deferred();
   let executions = 0;
-  const tool: ExecutableTool = {
-    name: 'Work',
-    description: 'Run one fast operation and one cancellable operation.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => ({
-      approvalRule: 'Work',
-      accesses: [],
-      execute: async ({ signal }) => {
+  const tool: AgentCoreTool = stubNativeTool({
+  name: 'Work',
+  description: 'Run one fast operation and one cancellable operation.',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  prepared: { approvalRule: 'Work', accesses: [] },
+  execute: async ({ signal }) => {
         executions += 1;
         if (executions === 1) return { output: 'first step complete' };
         slowToolStarted.resolve();
@@ -4181,8 +4152,7 @@ function registerAbortableWorkTool(
         }
         return { output: 'second step cancelled' };
       },
-    }),
-  };
+});
   ctx.get(IAgentLoopService).update({ activeToolNames: ['Work'] });
   ctx.get(IAgentToolRegistryService).register(tool);
   return slowToolStarted;

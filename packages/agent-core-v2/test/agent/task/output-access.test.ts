@@ -8,8 +8,7 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IReadTool } from '#/agent/tools/os/read/read';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
-import { LegacyExecutableToolAdapter } from '#/tool/executor/legacy-adapter';
-import { ExternalFileBody } from '#/tool/executor/output-store';
+import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { IAgentTaskService, type AgentTaskInfo } from '#/agent/task/task';
 import { TaskOutputTool } from '#/agent/tools/task/task-output/taskOutputTool';
@@ -30,8 +29,9 @@ import { hostPathClass } from '../../mcpCore/stubs';
 import {
   executeTool,
   runNativeTool,
+  stubNativeTool,
   toolResultText,
-  type TestExecutableToolContext,
+  type TestNativeToolContext,
 } from '../../tools/fixtures/execute-tool';
 
 interface TaskServiceFixture {
@@ -71,7 +71,7 @@ async function registerProcess(channel: TaskChannel, output: string, description
   return task.handler.taskId;
 }
 
-function toolContext<Input>(toolCallId: string, args: Input): TestExecutableToolContext<Input> {
+function toolContext<Input>(toolCallId: string, args: Input): TestNativeToolContext<Input> {
   return { turnId: 0, toolCallId, args, signal: new AbortController().signal };
 }
 
@@ -420,27 +420,27 @@ async function startExternalFileTask(
   let markReady!: (taskId: string) => void;
   const ready = new Promise<string>((resolve) => { markReady = resolve; });
   const toolCallId = `external-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const tool = new LegacyExecutableToolAdapter({
+  const tool = stubNativeTool({
     name: 'ExternalFileTask',
     description: 'External file task',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    resolveExecution: () => ({
+    prepared: {
       approvalRule: 'ExternalFileTask',
-      stopping: () => release(),
-      execute: async (ctx) => {
-        ctx.useOutputFile?.();
-        ctx.set?.({
-          task: { kind: 'question', description: 'external file', questionCount: 1, toolCallId: ctx.toolCallId },
-        });
-        const logPath = fixture.persistence.taskOutputPhysicalPath(ctx.taskId!);
-        mkdirSync(dirname(logPath), { recursive: true });
-        writeFileSync(logPath, payload);
-        ctx.detach?.('detached');
-        markReady(ctx.taskId!);
-        await gate;
-        return { output: '' };
-      },
-    }),
+      stop: () => release(),
+    },
+    execute: async (ctx) => {
+      ctx.useOutputFile();
+      ctx.set({
+        task: { kind: 'question', description: 'external file', questionCount: 1, toolCallId: ctx.call.id },
+      });
+      const logPath = fixture.persistence.taskOutputPhysicalPath(ctx.taskId);
+      mkdirSync(dirname(logPath), { recursive: true });
+      writeFileSync(logPath, payload);
+      ctx.detach('detached');
+      markReady(ctx.taskId);
+      await gate;
+      return { output: '' };
+    },
   });
   fixture.channel.raw.addExecute(tool);
   const handler = fixture.channel.raw.execute({

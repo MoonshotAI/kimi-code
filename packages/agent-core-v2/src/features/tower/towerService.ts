@@ -21,8 +21,8 @@ import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { AgentTaskInfo } from '#/agent/task/types';
 import { TaskTerminatedNotice } from '#/agent/task/taskOps';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { rejectToolExecution, type LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
+import { IAgentToolExecutorService, type AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
+import { rejectToolCall } from '#/agent/toolExecutor/toolResult';
 import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IConfigService } from '#/app/config/config';
@@ -294,7 +294,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           if (!this.isActive) return undefined;
           if (context.call.name === 'CreateGoal') {
-            return rejectToolExecution(
+            return rejectToolCall(
               context,
               denyToolExecution(
                 this.toolApproval.formatDenyMessage(
@@ -307,7 +307,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           const args: unknown = context.args;
           if (typeof args !== 'object' || args === null) return undefined;
           if ((args as { readonly status?: unknown }).status !== 'active') return undefined;
-          return rejectToolExecution(
+          return rejectToolCall(
             context,
             denyToolExecution(
               this.toolApproval.formatDenyMessage(
@@ -345,7 +345,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           );
           if (resolved === undefined) return undefined;
           if (resolved.branch !== undefined && this.isBranchLeased(resolved.branch)) {
-            return rejectToolExecution(
+            return rejectToolCall(
               context,
               denyToolExecution(
                 this.toolApproval.formatDenyMessage(
@@ -360,7 +360,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             this.toolPolicy.isToolActive('TaskOutput') &&
             this.toolPolicy.isToolActive('TaskStop');
           if (!backgroundAvailable) return undefined;
-          return rejectToolExecution(
+          return rejectToolCall(
             context,
             denyToolExecution(
               this.toolApproval.formatDenyMessage(
@@ -399,7 +399,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             )
             .filter((access) => !isWithinDirectory(access.path, worktree));
           if (escapes.length === 0) return undefined;
-          return rejectToolExecution(
+          return rejectToolCall(
             context,
             denyToolExecution(
               this.toolApproval.formatDenyMessage(
@@ -431,7 +431,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
             this.bashParser.parse(source, TOWER_BASH_GUARD_PARSE_OPTIONS),
           );
           if (reason === undefined) return undefined;
-          return rejectToolExecution(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
+          return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(reason)));
         },
       }),
     );
@@ -441,7 +441,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           const replacement = REMOVED_TOWER_TOOL_API[context.call.name];
           if (replacement === undefined) return undefined;
           if (context.context.metadata === TOWER_SANDBOX_OP_METADATA) return undefined;
-          return rejectToolExecution(context, {
+          return rejectToolCall(context, {
             output:
               `${context.call.name} is no longer a tool — tower orchestration now runs through TowerExec ` +
               `(${replacement} inside a script). Your existing .tower/ workspace is preserved; call TowerExec instead.`,
@@ -452,8 +452,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     );
   }
 
-  private denyStarting(context: LegacyDecisionContext, message: string): ToolCallRejection {
-    return rejectToolExecution(context, denyToolExecution(this.toolApproval.formatDenyMessage(message)));
+  private denyStarting(context: AgentToolDecisionContext, message: string): ToolCallRejection {
+    return rejectToolCall(context, denyToolExecution(this.toolApproval.formatDenyMessage(message)));
   }
 
   private resolveBashGuardCwd(cwdArg: string): string {

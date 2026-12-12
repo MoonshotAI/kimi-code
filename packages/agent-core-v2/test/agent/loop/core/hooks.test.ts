@@ -14,7 +14,7 @@ import { createTurnHookRegistry } from '@moonshot-ai/core/loop/index';
 import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop, loopHookRegistry } from './factory';
 import type { LoopToolContext } from '@moonshot-ai/core/loop/create-loop';
-import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '#/tool/executor';
+import type { ToolExecuteContext, ToolExecutorHook, ToolReturn } from '@moonshot-ai/core/tool/types';
 import { executorFrom, successfulExecutor } from './executor';
 
 const newModel = useTestkitModels({ checkCalls: false });
