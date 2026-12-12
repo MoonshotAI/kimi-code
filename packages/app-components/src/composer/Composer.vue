@@ -103,7 +103,7 @@ import {
   type AttachmentInventoryState,
 } from '@moonshot-ai/app-composer/features/attachment';
 import { startMentionSelectionSync } from '@moonshot-ai/app-composer/features/mention';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
+import { mayStartWithSlashCommand, parseAttachmentLinks, parseBrowserReferenceLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '@moonshot-ai/app-composer/model';
 import {
   applyEntryPatch,
   attachmentKind,
@@ -132,7 +132,7 @@ import {
   type SubmitDecision,
   type AttachmentInputSource,
 } from '@moonshot-ai/app-client/lib';
-import { getClientApi, sessionObservationOptions } from '@moonshot-ai/app-client/client';
+import { getClientApi, sessionObservationOptions, toast } from '@moonshot-ai/app-client/client';
 import { composerSessionScope } from '@moonshot-ai/app-core/lib';
 import {
   ContextRing,
@@ -345,12 +345,57 @@ function attachmentScope(sid = scopeId.value): string {
   return composerSessionScope(sid);
 }
 
-const activeMediaEntries = computed(() =>
+const activeBrowserScreenshots = computed(() => {
+  const captureById = new Map(browserCaptures.value.map((capture) => [capture.id, capture] as const));
+  const byAttId = new Map<string, { name: string; region: boolean; refIds: string[] }>();
+  for (const reference of browserReferences.value) {
+    const capture = captureById.get(reference.captureId);
+    const attId = capture?.screenshot?.attachmentId;
+    if (capture?.screenshot === undefined || attId === undefined) continue;
+    const region = capture.target.kind === 'region';
+    if (!region && reference.includeScreenshot === false) continue;
+    const existing = byAttId.get(attId);
+    if (existing === undefined) byAttId.set(attId, { name: capture.label, region, refIds: [reference.id] });
+    else {
+      existing.region ||= region;
+      existing.refIds.push(reference.id);
+    }
+  }
+  return byAttId;
+});
+const previewableMediaEntries = computed(() =>
   activeAttachmentEntries.value.filter(
     (entry): entry is AttachmentEntry & { kind: 'image' | 'video' } =>
       (entry.kind === 'image' || entry.kind === 'video') && entry.purpose !== 'browser-screenshot',
   ),
 );
+const activeMediaEntries = computed(() => {
+  void text.value;
+  const byAttId = new Map(attachmentEntries.value.map((entry) => [entry.attId, entry] as const));
+  const linkByAttId = new Map(parseAttachmentLinks(text.value).map((link) => [link.attrs.attId, link.attrs] as const));
+  return attachmentInventoryState.value.orderedIds.flatMap((attId): Array<AttachmentEntry & { kind: 'image' | 'video' }> => {
+    const entry = byAttId.get(attId);
+    if (entry !== undefined) {
+      const { kind } = entry;
+      if ((kind === 'image' || kind === 'video') && entry.purpose !== 'browser-screenshot') return [{ ...entry, kind }];
+      return [];
+    }
+    const browserShot = activeBrowserScreenshots.value.get(attId);
+    const attrs = linkByAttId.get(attId);
+    if (browserShot === undefined && attrs !== undefined && attrs.kind !== 'image' && attrs.kind !== 'video') return [];
+    const kind = browserShot === undefined && attrs?.kind === 'video' ? 'video' : 'image';
+    return [{
+      attId,
+      key: `missing:${attId}`,
+      kind,
+      name: browserShot?.name ?? attrs?.name ?? (kind === 'video' ? t('composer.attachmentVideo') : t('composer.attachmentImage')),
+      refCount: attachmentInventoryState.value.refCounts.get(attId) ?? 0,
+      uploading: false,
+      error: 'attachment-missing',
+      ...(browserShot === undefined ? {} : { purpose: 'browser-screenshot' as const }),
+    }];
+  });
+});
 function referenceNameForAttachment(entry: AttachmentEntry): string {
   return attachmentReferenceName(entry, {
     image: t('composer.attachmentImage'),
@@ -378,19 +423,20 @@ function entryPreviewMedia(entry: AttachmentEntry & { kind: 'image' | 'video' })
   };
 }
 const previewMedia = computed<ToolMedia | null>(() => {
-  const entry = activeMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
+  const entry = previewableMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
   return entry === undefined ? null : entryPreviewMedia(entry);
 });
 const previewImages = computed<ToolMedia[]>(() =>
-  activeMediaEntries.value.filter((entry) => entry.kind === 'image').map(entryPreviewMedia),
+  previewableMediaEntries.value.filter((entry) => entry.kind === 'image').map(entryPreviewMedia),
 );
 const previewIndex = computed(() => {
-  const entries = activeMediaEntries.value.filter((entry) => entry.kind === 'image');
+  const entries = previewableMediaEntries.value.filter((entry) => entry.kind === 'image');
   const index = entries.findIndex((entry) => entry.attId === previewAttachmentId.value);
   return index === -1 ? undefined : index;
 });
 
 function openMediaAttachment(entry: AttachmentEntry, img: HTMLImageElement | null): void {
+  if (!previewableMediaEntries.value.some((candidate) => candidate.attId === entry.attId)) return;
   previewAttachmentId.value = entry.attId;
   previewAttachmentImg.value = img;
 }
@@ -402,7 +448,23 @@ function closeMediaAttachment(): void {
 
 function removeMediaAttachment(attId: string): void {
   if (previewAttachmentId.value === attId) closeMediaAttachment();
-  editor?.deactivateAttachment(attId);
+  const ed = editor;
+  if (ed === null) return;
+  const browserShot = activeBrowserScreenshots.value.get(attId);
+  if (browserShot?.region === true) {
+    const refIds = new Set(browserShot.refIds);
+    const ranges = parseBrowserReferenceLinks(ed.getText())
+      .filter((link) => refIds.has(link.attrs.refId))
+      .map(({ start, end }) => ({ start, end }))
+      .toReversed();
+    for (const range of ranges) ed.replaceTextRange(range, '');
+  } else if (browserShot !== undefined) {
+    for (const refId of browserShot.refIds) {
+      const reference = browserReferences.value.find((candidate) => candidate.id === refId);
+      if (reference !== undefined) ed.updateBrowserReference(refId, reference.comment ?? '', false);
+    }
+  }
+  if (ed.getAttachmentInventory().activeIds.has(attId)) ed.deactivateAttachment(attId);
 }
 
 function reorderMediaAttachment(attId: string, to: number): void {
@@ -417,6 +479,7 @@ function reorderMediaAttachment(attId: string, to: number): void {
 }
 
 function mentionMediaAttachment(entry: AttachmentEntry): void {
+  if (!previewableMediaEntries.value.some((candidate) => candidate.attId === entry.attId)) return;
   const name = referenceNameForAttachment(entry);
   editor?.insertAttachment({
     attId: entry.attId,
@@ -1200,7 +1263,7 @@ function drivePillUpload(
   };
   void upload(file, name, onProgress, task.signal).then((result) => {
     if (!isCurrent()) return;
-    patchPillEntry(sid, attId, result ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
+    patchPillEntry(sid, attId, result?.fileId ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
     composerAttachmentStore.settleUpload(scope, attId, task.generation);
   }).catch(() => {
     if (!isCurrent()) return;
@@ -1716,12 +1779,42 @@ function restoreDraftEntries(entries: AttachmentEntry[]): void {
 
 const pillGate = computed(() => {
   void text.value;
+  const orderedIds = attachmentInventoryState.value.orderedIds;
+  const docOnlyIds = (editor?.getOrderedAttachmentIds() ?? []).filter((attId) => !orderedIds.includes(attId));
   return pillSubmitBlockers(
     activeAttachmentEntries.value,
-    editor?.getOrderedAttachmentIds() ?? [],
+    docOnlyIds.length === 0 ? orderedIds : [...orderedIds, ...docOnlyIds],
     { sessionId: sessionId.value },
   );
 });
+
+const attachmentGateBlocked = computed(() =>
+  pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
+);
+
+function notifyAttachmentSubmitBlocked(): void {
+  if (props.submitDisabled === true || props.sessionSubmitBlockedReason !== undefined) return;
+  if (text.value.trim() === '' && attachmentInventoryState.value.orderedIds.length === 0) return;
+  if (pillGate.value.uploading) {
+    toast({ mode: 'replace', variant: 'info', title: t('composer.submitWhileUploading'), duration: 3000 });
+    return;
+  }
+  if (!pillGate.value.errored && !pillGate.value.missing) return;
+  const failed = activeAttachmentEntries.value.find(
+    (entry) =>
+      entry.kind !== 'folder' &&
+      !entry.uploading &&
+      (entry.error !== undefined || !entry.fileId || (entry.sessionId !== undefined && entry.sessionId !== sessionId.value)),
+  );
+  toast({
+    mode: 'replace',
+    variant: 'warning',
+    title: failed === undefined
+      ? t('composer.submitAttachmentMissing')
+      : t('composer.submitAttachmentFailed', { name: referenceNameForAttachment(failed) }),
+    duration: 4000,
+  });
+}
 
 function submitAssembly(): { promptAttachments: PromptAttachment[]; fileAttIds: string[]; mediaAttIds: string[] } {
   const submit = buildSubmitPayload(
@@ -1809,7 +1902,7 @@ function currentSubmitDecision(): SubmitDecision {
   const assembly = submitAssembly();
   if (isSideChat.value) {
     if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
-    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
+    if (attachmentGateBlocked.value) return { kind: 'noop' };
     const rewritten = rewriteForSubmit(trimmed, assembly);
     const historyText = trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(rewritten);
     return { kind: 'submit', text: rewriteInlineLinksForSubmit(rewritten).trim(), restoreText: trimmed, editText: rewritten, attachments: assembly.promptAttachments, historyText };
@@ -1817,7 +1910,7 @@ function currentSubmitDecision(): SubmitDecision {
   return decideComposerSubmit({
     text: trimmed,
     rewritten: rewriteForSubmit(trimmed, assembly),
-    blocked: pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
+    blocked: attachmentGateBlocked.value,
     assembly,
     ...submitCommandContext(),
   });
@@ -1837,11 +1930,11 @@ const canSend = computed(() => {
   }
   const trimmed = text.value.trim();
   const assembly = submitAssembly();
-  const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+  if (attachmentGateBlocked.value && (trimmed !== '' || attachmentInventoryState.value.orderedIds.length > 0)) return true;
+  if (isSideChat.value) return trimmed !== '' || assembly.promptAttachments.length > 0;
   return decideSubmitKind({
     text: trimmed,
-    blocked,
+    blocked: false,
     assembly,
     ...submitCommandContext(),
   }).kind !== 'noop';
@@ -1904,6 +1997,7 @@ function handleRunningSend(delivery: 'steer' | 'queue'): void {
     decision.kind !== 'multi-skill-activation' &&
     !(decision.kind === 'prompt-command' && decision.target === 'main')
   ) {
+    if (decision.kind === 'noop') notifyAttachmentSubmitBlocked();
     return;
   }
   if (!passSubmitGate()) return;
@@ -1933,7 +2027,11 @@ function handleQueue(): void {
 
 function handleSubmit(): void {
   const decision = currentSubmitDecision();
-  if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
+  if (decision.kind === 'noop') {
+    notifyAttachmentSubmitBlocked();
+    return;
+  }
+  if (isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
     client.notify({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
     return;
