@@ -32,7 +32,7 @@ import {
   isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
-import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
+import { createToolMessage, createUserMessage, type Message, type ToolMessage } from '@moonshot-ai/core/llm/message';
 import { grandTotal, inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
@@ -655,18 +655,20 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.loopService.flushReminders();
     const originalRaw = [...this.loopService.rawHistory()];
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
-    const anchorIndex = findLatestAssistantUsageIndex(originalHistory);
+    const cut = planCompactionCut(originalHistory);
+    if (cut.summaryPrefix.length === 0) {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'No closed messages to compact in current history.');
+    }
+    const anchorIndex = cut.anchorIndex;
     const anchor = anchorIndex >= 0 ? originalHistory[anchorIndex]! : undefined;
-    const prefixToSummarize = compactionSummaryPrefix(originalHistory);
-    const compactedCount = prefixToSummarize.length;
-    const extendedToolResultTokens =
-      anchorIndex >= 0
-        ? this.tokenCounting.estimateMessages(prefixToSummarize.slice(anchorIndex + 1))
-        : 0;
+    const prefixToSummarize = cut.summaryPrefix;
+    const compactedCount = cut.compactedCount;
+    const toolStubs = cut.toolStubs;
+    const toolStubTokens = this.tokenCounting.estimateMessages(toolStubs);
     const tokensBefore =
       anchorIndex >= 0
         ? assistantUsageTotal(originalHistory[anchorIndex]!)!
-        : this.historyRequestTokens(originalHistory);
+        : this.historyRequestTokens(prefixToSummarize);
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
 
@@ -702,20 +704,26 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       );
       while (true) {
         const messagesToCompact = historyForModel;
-        const messages: Message[] = [...messagesToCompact, instructionMessage];
+        const activeToolStubs =
+          anchorIndex >= 0 && messagesToCompact.at(-1) === anchor ? toolStubs : [];
+        const messages: Message[] = [...messagesToCompact, ...activeToolStubs, instructionMessage];
         const profiledRequestTokens = tokenProfile.estimateRequest(messages);
         const instructionTokens = this.tokenCounting.estimateMessage(instructionMessage);
+        const activeToolStubTokens =
+          activeToolStubs.length === toolStubs.length
+            ? toolStubTokens
+            : this.tokenCounting.estimateMessages(activeToolStubs);
         const estimatedCompactionRequestTokens =
           messagesToCompact.length === prefixToSummarize.length
             ? Math.max(
-                tokensBefore + extendedToolResultTokens + instructionTokens,
+                tokensBefore + activeToolStubTokens + instructionTokens,
                 profiledRequestTokens,
               )
             : profiledRequestTokens;
         const effectiveMaxTokens = this.getEffectiveMaxContextTokens();
         const usedContextTokens = compactionRequestUsedTokens({
           anchorUsage: anchor?.usage,
-          extendedToolResultTokens,
+          toolStubTokens: activeToolStubTokens,
           instructionTokens,
           estimatedRequestTokens: estimatedCompactionRequestTokens,
           maxTokens: effectiveMaxTokens,
@@ -969,15 +977,52 @@ interface HistoryTokenProfile {
   readonly estimateRequest: (messages: readonly Message[]) => number;
 }
 
-export function compactionSummaryPrefix<T extends Message>(messages: readonly T[]): readonly T[] {
-  const anchorIndex = findLatestAssistantUsageIndex(messages);
-  if (anchorIndex < 0) return messages;
-  const anchor = messages[anchorIndex]!;
-  let end = anchorIndex + 1;
-  if (anchor.role === 'assistant' && anchor.toolCalls.length > 0) {
-    while (end < messages.length && messages[end]!.role === 'tool') end += 1;
+export const COMPACTION_TOOL_RESULT_STUB = '[Tool result omitted for compaction]';
+
+export interface CompactionCut {
+  readonly anchorIndex: number;
+  readonly summaryPrefix: readonly ContextMessage[];
+  readonly toolStubs: readonly ToolMessage[];
+  readonly compactedCount: number;
+}
+
+export function planCompactionCut(messages: readonly ContextMessage[]): CompactionCut {
+  let openBoundary = messages.length;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const candidate = messages[index]!;
+    if (candidate.role !== 'assistant') continue;
+    const end = closedExchangeEnd(messages, index);
+    if (end === undefined) {
+      openBoundary = Math.min(openBoundary, index);
+      continue;
+    }
+    if (assistantUsageTotal(candidate) === undefined) continue;
+    return {
+      anchorIndex: index,
+      summaryPrefix: messages.slice(0, index + 1),
+      toolStubs: candidate.toolCalls.map((call) => createToolMessage(call.id, COMPACTION_TOOL_RESULT_STUB)),
+      compactedCount: end,
+    };
   }
-  return messages.slice(0, end);
+  return {
+    anchorIndex: -1,
+    summaryPrefix: messages.slice(0, openBoundary),
+    toolStubs: [],
+    compactedCount: openBoundary,
+  };
+}
+
+function closedExchangeEnd(messages: readonly ContextMessage[], assistantIndex: number): number | undefined {
+  const assistant = messages[assistantIndex]!;
+  if (assistant.role !== 'assistant' || assistant.toolCalls.length === 0) return assistantIndex + 1;
+  const pending = new Set(assistant.toolCalls.map((call) => call.id));
+  for (let cursor = assistantIndex + 1; cursor < messages.length; cursor += 1) {
+    const message = messages[cursor]!;
+    if (message.role === 'assistant') return undefined;
+    if (message.role === 'tool') pending.delete(message.toolCallId);
+    if (pending.size === 0) return cursor + 1;
+  }
+  return undefined;
 }
 
 function assistantUsageTotal(message: Message): number | undefined {
