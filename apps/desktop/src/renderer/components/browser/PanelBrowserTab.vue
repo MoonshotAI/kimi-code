@@ -74,6 +74,9 @@ const findQuery = ref('');
 
 let resizeObserver: ResizeObserver | null = null;
 let offState: (() => void) | null = null;
+let receivedState = false;
+let stateRequested = false;
+let restoreRequested = false;
 let boundsFrame: number | null = null;
 let deviceUpdateChain = Promise.resolve();
 
@@ -181,6 +184,27 @@ function adoptState(next: BrowserState): void {
   emit('titleChange', next.title);
   emit('faviconChange', next.favicon);
   emit('loadingChange', next.loading);
+}
+
+function adoptRestoredState(next: BrowserState): void {
+  if (!receivedState && offState) adoptState(next);
+}
+
+function adoptPeekedState(next: BrowserState): void {
+  if (!receivedState && !restoreRequested && offState) adoptState(next);
+}
+
+function requestState(restore: boolean): void {
+  if (bridge === null || (!restore && receivedState)) return;
+  if (restore) {
+    if (restoreRequested) return;
+    restoreRequested = true;
+    void bridge.getBrowserState(props.browserId).then(adoptRestoredState);
+    return;
+  }
+  if (stateRequested) return;
+  stateRequested = true;
+  void bridge.peekBrowserState(props.browserId).then(adoptPeekedState);
 }
 
 function pageShown(): boolean {
@@ -422,19 +446,20 @@ watch(
 watch(
   () => props.active,
   (active) => {
-    if (!active) { addressFocusRequest.cancel(); browserMenu.close(); annotationHost?.cancelPick(props.browserId); }
+    if (active) requestState(true);
+    else { addressFocusRequest.cancel(); browserMenu.close(); annotationHost?.cancelPick(props.browserId); }
   },
+  { flush: 'sync' },
 );
 
 watch(() => state.value.device?.profileId === 'responsive', () => void nextTick(reportBounds));
 
 onMounted(() => {
   if (bridge === null) return;
-  let receivedState = false;
   offState = bridge.onBrowserState((browserId, next) => {
     if (browserId === props.browserId) { receivedState = true; adoptState(next); }
   });
-  void bridge.getBrowserState(props.browserId).then(next => { if (!receivedState && offState) adoptState(next); });
+  requestState(props.active);
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(reportBounds);
     if (viewportEl.value !== null) resizeObserver.observe(viewportEl.value);

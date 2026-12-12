@@ -64,6 +64,7 @@ function mountTab(initial: BrowserState = PAGE_STATE, active = true, browserId =
   let publish: (next: BrowserState) => void = () => {};
   const holeAtRaise: Array<Record<string, string>> = [];
   const bridge = {
+    peekBrowserState: vi.fn(async () => ({ ...initial })),
     getBrowserState: vi.fn(async () => ({ ...initial })),
     onBrowserState: vi.fn((listener: (browserId: string, next: BrowserState) => void) => { publish = next => listener(browserId, next); return () => {}; }),
     browserSetOccluded: vi.fn((_browserId: string, occluded: boolean) => {
@@ -293,6 +294,34 @@ it('punches no hole where the app renderer draws the tab itself', async () => {
     expect(root.classes.has('browser-see-through')).toBe(false);
     app.unmount();
   }
+});
+
+it('restores only the shown tab and restores a hidden tab when activated', async () => {
+  const shown = mountTab(PAGE_STATE, true, 'browser-1');
+  const hidden = mountTab(PAGE_STATE, false, 'browser-2');
+  await settle();
+  expect(shown.bridge.getBrowserState).toHaveBeenCalledExactlyOnceWith('browser-1');
+  expect(hidden.bridge.peekBrowserState).toHaveBeenCalledExactlyOnceWith('browser-2');
+  expect(hidden.bridge.getBrowserState).not.toHaveBeenCalled();
+  shown.props.active = false;
+  hidden.props.active = true;
+  await settle();
+  expect(shown.bridge.getBrowserState).toHaveBeenCalledTimes(1);
+  expect(hidden.bridge.getBrowserState).toHaveBeenCalledExactlyOnceWith('browser-2');
+  shown.app.unmount();
+  hidden.app.unmount();
+});
+
+it('restores an inactive tab after receiving a state push', async () => {
+  const hidden = mountTab(PAGE_STATE, false, 'browser-2');
+  await settle();
+  hidden.publish({ ...PAGE_STATE, title: 'Updated while hidden' });
+  await settle();
+  expect(hidden.bridge.getBrowserState).not.toHaveBeenCalled();
+  hidden.props.active = true;
+  await settle();
+  expect(hidden.bridge.getBrowserState).toHaveBeenCalledExactlyOnceWith('browser-2');
+  hidden.app.unmount();
 });
 
 it('never punches a hole for an inactive tab', async () => {
