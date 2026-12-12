@@ -708,6 +708,257 @@ describe("TuiAltScreen", () => {
 		}
 	});
 
+	it("keeps pre-start mouse tracking by default and defers it after terminal start when opted in", () => {
+		const environmentKeys = ["TMUX", "ZELLIJ", "STY", "TERM"] as const;
+		const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+		const mouseEnablePattern = /\x1b\[\?(?:1000|1002|1003|1006)h/;
+		const eventIndexes = (terminal: RecordingTerminal) => ({
+			start: terminal.events.findIndex((event) => event.type === "start"),
+			altScreen: terminal.events.findIndex(
+				(event) => event.type === "write" && event.data.includes("\x1b[?1049h"),
+			),
+			mouse: terminal.events.findIndex(
+				(event) => event.type === "write" && mouseEnablePattern.test(event.data),
+			),
+		});
+		const assertDeferredStartupOrder = (terminal: RecordingTerminal): void => {
+			const { start, altScreen, mouse } = eventIndexes(terminal);
+			assert.ok(start >= 0, "terminal should be started");
+			assert.ok(altScreen >= 0, "fullscreen mode should enter the alternate screen");
+			assert.ok(mouse >= 0, "fullscreen mode should enable mouse tracking");
+			assert.ok(altScreen < start, "alternate screen should be active before keyboard negotiation");
+			assert.ok(mouse > start, "mouse tracking must be enabled after raw mode and VT input start");
+		};
+		try {
+			for (const key of environmentKeys) delete process.env[key];
+			process.env.TERM = "xterm-256color";
+
+			const upstreamTerminal = new RecordingTerminal();
+			const upstreamTui = new TuiAltScreen(upstreamTerminal);
+			upstreamTui.start();
+			const upstream = eventIndexes(upstreamTerminal);
+			assert.strictEqual(upstream.altScreen, upstream.mouse, "default should keep upstream pre-start write");
+			assert.ok(upstream.mouse < upstream.start, "default should write mouse tracking before terminal start");
+			upstreamTui.stop();
+
+			const terminal = new RecordingTerminal();
+			const tui = new TuiAltScreen(terminal, undefined, undefined, { mouseTrackingAfterTerminalStart: true });
+			tui.start();
+			assertDeferredStartupOrder(terminal);
+			tui.stop();
+
+			terminal.events.length = 0;
+			tui.start();
+			assertDeferredStartupOrder(terminal);
+			tui.stop();
+
+			for (const environment of [{ TMUX: "/tmp/tmux/default,1,0" }, { ZELLIJ: "0" }, { STY: "1.session" }]) {
+				for (const key of environmentKeys) delete process.env[key];
+				Object.assign(process.env, environment);
+				const muxTerminal = new RecordingTerminal();
+				const muxTui = new TuiAltScreen(muxTerminal, undefined, undefined, {
+					mouseTrackingAfterTerminalStart: true,
+				});
+				muxTui.start();
+				assertDeferredStartupOrder(muxTerminal);
+				muxTui.stop();
+			}
+
+			for (const key of environmentKeys) delete process.env[key];
+			const mutedTerminal = new RecordingTerminal();
+			const mutedTui = new TuiAltScreen(mutedTerminal, undefined, undefined, {
+				mouse: false,
+				mouseTrackingAfterTerminalStart: true,
+			});
+			mutedTui.start();
+			assert.ok(
+				!mutedTerminal.events.some((event) => event.type === "write" && mouseEnablePattern.test(event.data)),
+				"disabled mouse should not enable tracking before or after terminal start",
+			);
+			mutedTui.stop();
+		} finally {
+			for (const key of environmentKeys) {
+				const value = previousEnvironment.get(key);
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
+
+	it("re-asserts deferred mouse tracking on Windows after startup and cleans up timers across lifecycle transitions", (t) => {
+		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
+		const environmentKeys = ["TMUX", "ZELLIJ", "STY", "TERM"] as const;
+		const previousEnvironment = new Map(environmentKeys.map((key) => [key, process.env[key]]));
+		const mouseEnablePattern = /\x1b\[\?(?:1000|1002|1003|1006)h/;
+		const mouseWrites = (terminal: RecordingTerminal): string[] =>
+			terminal.events
+				.filter((event): event is { type: "write"; data: string } => event.type === "write" && mouseEnablePattern.test(event.data))
+				.map((event) => event.data);
+		assert.ok(platformDescriptor);
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		try {
+			for (const key of environmentKeys) delete process.env[key];
+			process.env.TERM = "xterm-256color";
+
+			// Windows with opt-in: 1 synchronous post-start write + 2 idempotent re-assertions at 50ms and 200ms.
+			Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+			const winTerminal = new RecordingTerminal();
+			const winTui = new TuiAltScreen(winTerminal, undefined, undefined, {
+				mouseTrackingAfterTerminalStart: true,
+			});
+			winTui.start();
+			assert.strictEqual(mouseWrites(winTerminal).length, 1);
+			t.mock.timers.tick(49);
+			assert.strictEqual(mouseWrites(winTerminal).length, 1);
+			t.mock.timers.tick(1);
+			assert.strictEqual(mouseWrites(winTerminal).length, 2);
+			t.mock.timers.tick(149);
+			assert.strictEqual(mouseWrites(winTerminal).length, 2);
+			t.mock.timers.tick(1);
+			assert.strictEqual(mouseWrites(winTerminal).length, 3);
+			assert.ok(mouseWrites(winTerminal).every((seq) => seq.includes("\x1b[?1003h") && seq.includes("\x1b[?1006h")));
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(winTerminal).length, 3);
+			winTui.stop();
+
+			// Multiplexer environment on Windows re-asserts button-motion tracking without ?1003h.
+			process.env.TMUX = "/tmp/tmux/default,1,0";
+			const tmuxTerminal = new RecordingTerminal();
+			const tmuxTui = new TuiAltScreen(tmuxTerminal, undefined, undefined, {
+				mouseTrackingAfterTerminalStart: true,
+			});
+			tmuxTui.start();
+			t.mock.timers.tick(200);
+			const tmuxWrites = mouseWrites(tmuxTerminal);
+			assert.strictEqual(tmuxWrites.length, 3);
+			assert.ok(tmuxWrites.every((seq) => seq.includes("\x1b[?1002h") && !seq.includes("\x1b[?1003h")));
+			tmuxTui.stop();
+			delete process.env.TMUX;
+
+			// Non-Windows platforms do not schedule delayed re-assertions.
+			for (const nonWinPlatform of ["linux", "darwin"] as const) {
+				Object.defineProperty(process, "platform", { configurable: true, value: nonWinPlatform });
+				const nonWinTerminal = new RecordingTerminal();
+				const nonWinTui = new TuiAltScreen(nonWinTerminal, undefined, undefined, {
+					mouseTrackingAfterTerminalStart: true,
+				});
+				nonWinTui.start();
+				assert.strictEqual(mouseWrites(nonWinTerminal).length, 1);
+				t.mock.timers.tick(1000);
+				assert.strictEqual(mouseWrites(nonWinTerminal).length, 1);
+				nonWinTui.stop();
+			}
+
+			// Windows without opt-in keeps upstream pre-start write only with no delayed re-assertions.
+			Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+			const defaultTerminal = new RecordingTerminal();
+			const defaultTui = new TuiAltScreen(defaultTerminal);
+			defaultTui.start();
+			assert.strictEqual(mouseWrites(defaultTerminal).length, 1);
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(defaultTerminal).length, 1);
+			defaultTui.stop();
+
+			// Windows with mouse disabled schedules no mouse tracking writes.
+			const mutedTerminal = new RecordingTerminal();
+			const mutedTui = new TuiAltScreen(mutedTerminal, undefined, undefined, {
+				mouse: false,
+				mouseTrackingAfterTerminalStart: true,
+			});
+			mutedTui.start();
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(mutedTerminal).length, 0);
+			mutedTui.stop();
+
+			// Stopping before timers fire (including preserveScreen stop) cancels all pending re-assertions.
+			const cancelBeforeFirstTerminal = new RecordingTerminal();
+			const cancelBeforeFirstTui = new TuiAltScreen(cancelBeforeFirstTerminal, undefined, undefined, {
+				mouseTrackingAfterTerminalStart: true,
+			});
+			cancelBeforeFirstTui.start();
+			assert.strictEqual(mouseWrites(cancelBeforeFirstTerminal).length, 1);
+			t.mock.timers.tick(30);
+			cancelBeforeFirstTui.stop({ preserveScreen: true });
+			cancelBeforeFirstTerminal.events.length = 0;
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(cancelBeforeFirstTerminal).length, 0);
+
+			// Stopping between 50ms and 200ms cancels the remaining 200ms timer.
+			const cancelBetweenTerminal = new RecordingTerminal();
+			const cancelBetweenTui = new TuiAltScreen(cancelBetweenTerminal, undefined, undefined, {
+				mouseTrackingAfterTerminalStart: true,
+			});
+			cancelBetweenTui.start();
+			t.mock.timers.tick(50);
+			assert.strictEqual(mouseWrites(cancelBetweenTerminal).length, 2);
+			cancelBetweenTui.stop();
+			cancelBetweenTerminal.events.length = 0;
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(cancelBetweenTerminal).length, 0);
+
+			// Consecutive start() calls replace pending timers instead of stacking duplicates.
+			const restartTerminal = new RecordingTerminal();
+			const restartTui = new TuiAltScreen(restartTerminal, undefined, undefined, {
+				mouseTrackingAfterTerminalStart: true,
+			});
+			restartTui.start();
+			t.mock.timers.tick(25);
+			restartTerminal.events.length = 0;
+			restartTui.start();
+			assert.strictEqual(mouseWrites(restartTerminal).length, 1);
+			// 25ms later would have fired the first start's 50ms timer if it had not been cleared.
+			t.mock.timers.tick(25);
+			assert.strictEqual(mouseWrites(restartTerminal).length, 1);
+			t.mock.timers.tick(25);
+			assert.strictEqual(mouseWrites(restartTerminal).length, 2);
+			t.mock.timers.tick(150);
+			assert.strictEqual(mouseWrites(restartTerminal).length, 3);
+			t.mock.timers.tick(1000);
+			assert.strictEqual(mouseWrites(restartTerminal).length, 3);
+			restartTui.stop();
+
+			// Scheduled Windows re-assert timers must be unref'd so they never keep the event loop alive.
+			t.mock.timers.reset();
+			const scheduledTimers: Array<{ delay: number | undefined; timer: NodeJS.Timeout }> = [];
+			const originalSetTimeout = globalThis.setTimeout;
+			const setTimeoutSpy = t.mock.method(globalThis, "setTimeout", ((
+				callback: (...args: unknown[]) => void,
+				delay?: number,
+				...args: unknown[]
+			) => {
+				const timer = originalSetTimeout(callback, delay, ...args);
+				scheduledTimers.push({ delay, timer });
+				return timer;
+			}) as typeof setTimeout);
+			try {
+				const unrefTerminal = new RecordingTerminal();
+				const unrefTui = new TuiAltScreen(unrefTerminal, undefined, undefined, {
+					mouseTrackingAfterTerminalStart: true,
+				});
+				unrefTui.start();
+				const reassertTimers = scheduledTimers.filter((entry) => entry.delay === 50 || entry.delay === 200);
+				assert.deepStrictEqual(
+					reassertTimers.map((entry) => entry.delay),
+					[50, 200],
+				);
+				assert.ok(
+					reassertTimers.every((entry) => !entry.timer.hasRef()),
+					"re-assert timers should be unref'd",
+				);
+				unrefTui.stop();
+			} finally {
+				setTimeoutSpy.mock.restore();
+			}
+		} finally {
+			Object.defineProperty(process, "platform", platformDescriptor);
+			for (const key of environmentKeys) {
+				const value = previousEnvironment.get(key);
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+	});
+
 	it("invokes the right-click paste handler only on Windows outside terminals that paste on right-click", () => {
 		const platformDescriptor = Object.getOwnPropertyDescriptor(process, "platform");
 		const termProgram = process.env.TERM_PROGRAM;
