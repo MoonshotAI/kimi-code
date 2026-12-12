@@ -359,6 +359,7 @@ export class Editor implements Component, Focusable {
 	private autocompleteStartToken: number = 0;
 	private autocompleteRequestId: number = 0;
 	private autocompleteAuthoritative?: { context: AutocompleteContext; suggestions: AutocompleteSuggestions };
+	private autocompleteNavigated: boolean = false;
 
 	// Paste tracking for large pastes
 	private pastes: Map<number, string> = new Map();
@@ -892,6 +893,7 @@ export class Editor implements Component, Focusable {
 				kb.matches(data, "tui.select.pageUp") ||
 				kb.matches(data, "tui.select.pageDown")
 			) {
+				this.autocompleteNavigated = true;
 				this.autocompleteList.handleInput(data);
 				return;
 			}
@@ -2601,7 +2603,18 @@ export class Editor implements Component, Focusable {
 			this.state.lines,
 			this.state.cursorLine,
 			this.state.cursorCol,
-			{ signal: controller.signal, force: options.force },
+			{
+				signal: controller.signal,
+				force: options.force,
+				onUpdate: (partial) => {
+					if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
+						return;
+					}
+					if (!partial || !Array.isArray(partial.items) || partial.items.length === 0) return;
+					this.applyCurrentAutocompleteSuggestions(partial, this.autocompleteState ?? (options.force ? "force" : "regular"));
+					this.tui.requestRender();
+				},
+			},
 		);
 
 		if (!this.isAutocompleteRequestCurrent(requestId, controller, snapshotText, snapshotLine, snapshotCol)) {
@@ -2631,6 +2644,7 @@ export class Editor implements Component, Focusable {
 			this.state.cursorLine = result.cursorLine;
 			this.setCursorCol(result.cursorCol);
 			if (this.onChange) this.onChange(this.getText());
+			this.cancelAutocomplete();
 			this.tui.requestRender();
 			return;
 		}
@@ -2643,8 +2657,19 @@ export class Editor implements Component, Focusable {
 			},
 			suggestions,
 		};
-		this.applyAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
+		this.applyCurrentAutocompleteSuggestions(suggestions, options.force ? "force" : "regular");
 		this.tui.requestRender();
+	}
+
+	private applyCurrentAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		const wasNavigated = this.autocompleteNavigated;
+		const selectedValue = wasNavigated ? this.autocompleteList?.getSelectedItem()?.value : undefined;
+		this.applyAutocompleteSuggestions(suggestions, state);
+		if (selectedValue === undefined || !this.autocompleteList) return;
+		const index = suggestions.items.findIndex((item) => item.value === selectedValue);
+		if (index < 0) return;
+		this.autocompleteList.setSelectedIndex(index);
+		this.autocompleteNavigated = true;
 	}
 
 	private isAutocompleteRequestCurrent(
@@ -2664,6 +2689,7 @@ export class Editor implements Component, Focusable {
 	}
 
 	private applyAutocompleteSuggestions(suggestions: AutocompleteSuggestions, state: "regular" | "force"): void {
+		this.autocompleteNavigated = false;
 		this.autocompletePrefix = suggestions.prefix;
 		this.autocompleteList = this.createAutocompleteList(suggestions.prefix, suggestions.items);
 

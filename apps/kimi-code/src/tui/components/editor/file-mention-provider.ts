@@ -1,7 +1,6 @@
-import { spawnSync } from 'node:child_process';
-import { accessSync, constants as fsConstants, type Dirent, readdirSync, statSync } from 'node:fs';
+import { accessSync, constants as fsConstants } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 import {
   CombinedAutocompleteProvider,
@@ -17,11 +16,8 @@ import { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
 import { skillSourceLabel } from '../../commands/skills';
-import { resolveCommandPath } from '../../../utils/process/resolve-command';
 
 const PATH_DELIMITERS = new Set([' ', '\t', '"', "'", '=']);
-const MAX_FALLBACK_SCAN = 2000;
-const MAX_FALLBACK_SUGGESTIONS = 50;
 
 export interface SlashAutocompleteCommand extends SlashCommand {
   readonly aliases?: readonly string[];
@@ -31,38 +27,35 @@ export interface SlashAutocompleteCommand extends SlashCommand {
   readonly workspaceDir?: string;
 }
 
-interface FsMentionCandidate {
-  readonly path: string;
-  readonly absolutePath: string;
-  readonly isDirectory: boolean;
-  readonly root?: string;
-  readonly ignored?: boolean;
-}
-
-export interface RemoteMentionCandidate {
+export interface MentionFileCandidate {
   readonly path: string;
   readonly kind: 'file' | 'directory' | 'symlink';
 }
 
-export type RemoteMentionSuggest = (
+export interface MentionSuggestEvent {
+  readonly phase: 'preview' | 'final';
+  readonly items: readonly MentionFileCandidate[];
+}
+
+export type MentionFileSuggest = (
   query: string,
-) => Promise<readonly RemoteMentionCandidate[] | undefined>;
+  options: { signal: AbortSignal },
+) => AsyncIterable<MentionSuggestEvent>;
 
 export class FileMentionProvider implements AutocompleteProvider {
   readonly autocompleteDebounceMs = 80;
   private readonly inner: CombinedAutocompleteProvider;
-  private readonly additionalDirs: readonly string[];
   private readonly workspaceLabels: ReadonlyMap<string, string>;
   private readonly emptyQueryCommands: readonly SlashAutocompleteCommand[];
 
   constructor(
     private readonly slashCommands: SlashAutocompleteCommand[],
-    private readonly workDir: string,
+    workDir: string,
     private readonly fdPath: string | null,
     additionalDirs: readonly string[] = [],
     private readonly getInputMode: () => 'prompt' | 'bash' = () => 'prompt',
     private readonly skillCommandNames?: ReadonlySet<string>,
-    private readonly remoteSuggest?: RemoteMentionSuggest,
+    private readonly mentionSuggest?: MentionFileSuggest,
     private readonly onSkillVariantSelected?: (selection: { commandName: string; path: string; start: number }) => void,
   ) {
     this.workspaceLabels = workspaceLabelsForCommands(slashCommands);
@@ -78,7 +71,7 @@ export class FileMentionProvider implements AutocompleteProvider {
         workDir,
       ),
     ];
-    this.additionalDirs = additionalDirs.map((dir) => resolveMentionDirectory(workDir, dir));
+    const resolvedAdditionalDirs = additionalDirs.map((dir) => resolveMentionDirectory(workDir, dir));
     const expanded: SlashAutocompleteCommand[] = [];
     for (const cmd of slashCommands) {
       expanded.push(cmd);
@@ -86,7 +79,7 @@ export class FileMentionProvider implements AutocompleteProvider {
         expanded.push({ ...cmd, name: alias });
       }
     }
-    this.inner = new CombinedAutocompleteProvider(expanded, workDir, fdPath, this.additionalDirs, {
+    this.inner = new CombinedAutocompleteProvider(expanded, workDir, fdPath, resolvedAdditionalDirs, {
       includeGitignoredFiles: true,
     });
   }
@@ -95,33 +88,25 @@ export class FileMentionProvider implements AutocompleteProvider {
     lines: string[],
     cursorLine: number,
     cursorCol: number,
-    options: { signal: AbortSignal; force?: boolean },
+    options: {
+      signal: AbortSignal;
+      force?: boolean;
+      onUpdate?: (suggestions: AutocompleteSuggestions | null) => void;
+    },
   ): Promise<AutocompleteSuggestions | null> {
     const currentLine = lines[cursorLine] ?? '';
     const textBeforeCursor = currentLine.slice(0, cursorCol);
 
     const atPrefix = extractAtPrefix(textBeforeCursor);
     if (atPrefix !== null) {
-      if (this.remoteSuggest !== undefined) {
-        return getRemoteMentionSuggestions(this.remoteSuggest, atPrefix, options.signal);
+      if (this.mentionSuggest !== undefined) {
+        return getStreamedMentionSuggestions(this.mentionSuggest, atPrefix, options);
       }
-      if (this.fdPath === null || !isExecutableFd(this.fdPath)) {
-        return getFsMentionSuggestions(
-          this.workDir,
-          this.additionalDirs,
-          atPrefix,
-          options.signal,
-        );
-      }
+      if (this.fdPath === null || !isExecutableFd(this.fdPath)) return null;
       try {
         return await this.inner.getSuggestions(lines, cursorLine, cursorCol, options);
       } catch {
-        return getFsMentionSuggestions(
-          this.workDir,
-          this.additionalDirs,
-          atPrefix,
-          options.signal,
-        );
+        return null;
       }
     }
 
@@ -482,221 +467,44 @@ function applyPathCompletion(
   };
 }
 
-async function getRemoteMentionSuggestions(
-  suggest: RemoteMentionSuggest,
+async function getStreamedMentionSuggestions(
+  suggest: MentionFileSuggest,
   atPrefix: string,
-  signal: AbortSignal,
+  options: {
+    signal: AbortSignal;
+    onUpdate?: (suggestions: AutocompleteSuggestions | null) => void;
+  },
 ): Promise<AutocompleteSuggestions | null> {
-  if (signal.aborted) return null;
+  if (options.signal.aborted) return null;
   const isQuotedPrefix = atPrefix.startsWith('@"');
   const query = isQuotedPrefix ? atPrefix.slice(2) : atPrefix.slice(1);
+  let latest: AutocompleteSuggestions | null = null;
   try {
-    const candidates = await suggest(query);
-    if (candidates === undefined || candidates.length === 0 || signal.aborted) return null;
-    return {
-      prefix: atPrefix,
-      items: candidates.map((candidate) =>
-        toMentionItem(
-          {
-            path: candidate.path,
-            absolutePath: candidate.path,
-            isDirectory: candidate.kind === 'directory',
-          },
-          isQuotedPrefix,
+    for await (const event of suggest(query, { signal: options.signal })) {
+      if (options.signal.aborted) return null;
+      if (event.items.length === 0) {
+        if (event.phase === 'final') return null;
+        continue;
+      }
+      latest = {
+        prefix: atPrefix,
+        items: event.items.map((candidate) =>
+          toMentionItem({ path: candidate.path, isDirectory: candidate.kind === 'directory' }, isQuotedPrefix),
         ),
-      ),
-    };
+      };
+      if (event.phase === 'preview') options.onUpdate?.(latest);
+      if (event.phase === 'final') return latest;
+    }
+    return latest;
   } catch {
     return null;
   }
 }
 
-function getFsMentionSuggestions(
-  workDir: string,
-  additionalDirs: readonly string[],
-  atPrefix: string,
-  signal: AbortSignal,
-): AutocompleteSuggestions | null {
-  if (signal.aborted) return null;
-
-  const isQuotedPrefix = atPrefix.startsWith('@"');
-  const query = isQuotedPrefix ? atPrefix.slice(2) : atPrefix.slice(1);
-  const collected = collectFsMentionCandidates(workDir, additionalDirs, signal);
-  if (collected.length === 0 || signal.aborted) return null;
-  const candidates = markGitignoredCandidates(collected, signal);
-  if (signal.aborted) return null;
-
-  const ranked = rankFsMentionCandidates(candidates, query).slice(0, MAX_FALLBACK_SUGGESTIONS);
-  if (ranked.length === 0) return null;
-
-  return {
-    prefix: atPrefix,
-    items: ranked.map((candidate) => toMentionItem(candidate, isQuotedPrefix)),
-  };
-}
-
-function collectFsMentionCandidates(
-  workDir: string,
-  additionalDirs: readonly string[],
-  signal: AbortSignal,
-): FsMentionCandidate[] {
-  const candidatesByAbsolutePath = new Map<string, FsMentionCandidate>();
-  const workRoot = normalizePath(resolve(workDir));
-  const rootsByPath = new Map([[workRoot, { root: workRoot, isAdditionalDir: false }]]);
-  for (const dir of additionalDirs) {
-    const root = normalizePath(resolve(workDir, dir));
-    if (!rootsByPath.has(root)) {
-      rootsByPath.set(root, { root, isAdditionalDir: true });
-    }
-  }
-  const pending = [...rootsByPath.values()].map(({ root, isAdditionalDir }) => ({
-    root,
-    isAdditionalDir,
-    stack: [''],
-    relativeDir: '',
-    entries: [] as Dirent[],
-    entryIndex: 0,
-  }));
-  let scanned = 0;
-
-  while (
-    !signal.aborted &&
-    scanned < MAX_FALLBACK_SCAN &&
-    pending.some((state) => state.stack.length > 0 || state.entryIndex < state.entries.length)
-  ) {
-    for (const state of pending) {
-      if (signal.aborted || scanned >= MAX_FALLBACK_SCAN) break;
-      if (state.entryIndex >= state.entries.length) {
-        if (state.stack.length === 0) continue;
-        state.relativeDir = state.stack.pop() ?? '';
-        const absoluteDir =
-          state.relativeDir.length === 0 ? state.root : join(state.root, state.relativeDir);
-        try {
-          state.entries = readdirSync(absoluteDir, { withFileTypes: true });
-        } catch {
-          state.entries = [];
-        }
-        state.entryIndex = 0;
-      }
-
-      const entry = state.entries[state.entryIndex];
-      state.entryIndex += 1;
-      if (entry === undefined || entry.name === '.git') continue;
-
-      const relativePath = normalizePath(
-        state.relativeDir.length === 0 ? entry.name : join(state.relativeDir, entry.name),
-      );
-      const absoluteDir =
-        state.relativeDir.length === 0 ? state.root : join(state.root, state.relativeDir);
-      const absolutePath = normalizePath(join(absoluteDir, entry.name));
-      const isSymlink = entry.isSymbolicLink();
-      let isDirectory = entry.isDirectory();
-      if (!isDirectory && isSymlink) {
-        try {
-          isDirectory = statSync(absolutePath).isDirectory();
-        } catch {}
-      }
-
-      scanned += 1;
-      if (!candidatesByAbsolutePath.has(absolutePath) || !state.isAdditionalDir) {
-        candidatesByAbsolutePath.set(absolutePath, {
-          path: state.isAdditionalDir ? absolutePath : relativePath,
-          absolutePath,
-          isDirectory,
-          root: state.root,
-          ignored: false,
-        });
-      }
-      if (isDirectory && !isSymlink) {
-        state.stack.push(relativePath);
-      }
-    }
-  }
-
-  return [...candidatesByAbsolutePath.values()];
-}
-
-function markGitignoredCandidates(
-  candidates: readonly FsMentionCandidate[],
-  signal: AbortSignal,
-): FsMentionCandidate[] {
-  const pathsByRoot = new Map<string, string[]>();
-  for (const candidate of candidates) {
-    if (candidate.root === undefined) continue;
-    const path = normalizePath(relative(candidate.root, candidate.absolutePath));
-    if (path === '' || path === '..' || path.startsWith('../')) continue;
-    const paths = pathsByRoot.get(candidate.root) ?? [];
-    paths.push(path);
-    pathsByRoot.set(candidate.root, paths);
-  }
-
-  const ignoredPaths = new Set<string>();
-  for (const [root, paths] of pathsByRoot) {
-    if (signal.aborted) break;
-    const git = resolveCommandPath('git', root);
-    if (git === undefined) continue;
-    const result = spawnSync(git, ['check-ignore', '--no-index', '--stdin', '-z'], {
-      cwd: root,
-      input: `${paths.join('\0')}\0`,
-      encoding: 'utf8',
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: 1000,
-    });
-    if (result.status !== 0) continue;
-    for (const path of result.stdout.split('\0')) {
-      if (path !== '') ignoredPaths.add(normalizePath(join(root, path)));
-    }
-  }
-  if (ignoredPaths.size === 0) return [...candidates];
-  return candidates.map((candidate) =>
-    ignoredPaths.has(candidate.absolutePath) ? { ...candidate, ignored: true } : candidate,
-  );
-}
-
-function rankFsMentionCandidates(
-  candidates: readonly FsMentionCandidate[],
-  query: string,
-): FsMentionCandidate[] {
-  const lowerQuery = query.toLowerCase();
-  const scored: Array<{ candidate: FsMentionCandidate; score: number }> = [];
-
-  for (const candidate of candidates) {
-    const score = scoreCandidate(candidate, lowerQuery);
-    if (score > 0) scored.push({ candidate, score });
-  }
-
-  scored.sort((a, b) => {
-    if (a.score !== b.score) return b.score - a.score;
-    if (a.candidate.ignored !== b.candidate.ignored) {
-      return Number(a.candidate.ignored === true) - Number(b.candidate.ignored === true);
-    }
-    if (a.candidate.isDirectory !== b.candidate.isDirectory) {
-      return a.candidate.isDirectory ? -1 : 1;
-    }
-    return a.candidate.path.localeCompare(b.candidate.path);
-  });
-
-  return scored.map((entry) => entry.candidate);
-}
-
-function scoreCandidate(candidate: FsMentionCandidate, lowerQuery: string): number {
-  if (lowerQuery.length === 0) {
-    const depthPenalty = candidate.path.split('/').length - 1;
-    return (candidate.isDirectory ? 120 : 100) - depthPenalty;
-  }
-
-  const lowerPath = candidate.path.toLowerCase();
-  const lowerBase = basename(candidate.path).toLowerCase();
-  let score = 0;
-  if (lowerBase === lowerQuery) score = 100;
-  else if (lowerBase.startsWith(lowerQuery)) score = 80;
-  else if (lowerBase.includes(lowerQuery)) score = 50;
-  else if (lowerPath.includes(lowerQuery)) score = 30;
-  if (candidate.isDirectory && score > 0) score += 10;
-  return score;
-}
-
-function toMentionItem(candidate: FsMentionCandidate, isQuotedPrefix: boolean): AutocompleteItem {
+function toMentionItem(
+  candidate: { path: string; isDirectory: boolean },
+  isQuotedPrefix: boolean,
+): AutocompleteItem {
   const valuePath = candidate.isDirectory ? `${candidate.path}/` : candidate.path;
   const value =
     isQuotedPrefix || valuePath.includes(' ') ? `@"${valuePath}"` : `@${valuePath}`;

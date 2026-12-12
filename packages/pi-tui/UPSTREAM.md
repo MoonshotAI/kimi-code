@@ -282,3 +282,9 @@ Each card: **decision** and **why not in the app**. Status is `keep` or `absorbe
 **Decision:** Component-handled pointer gestures synthesize `click` (and preserve consecutive `clickCount`) when the pointer stays on the pressed row and within at most 1 horizontal column (`|dx| <= 1`, `dy === 0`) between `press` and `release`, dispatching `click` at the pressed coordinates.
 
 **Why not in the app:** `TuiAltScreen.handleMouseEvent` suppresses `click` synthesis before calling component mouse handlers whenever `mousePressMoved` flips.
+
+### autocomplete-streaming-updates — keep
+
+**Decision:** `AutocompleteProvider.getSuggestions` accepts an optional `onUpdate` callback in its options so a streaming provider can publish intermediate suggestion lists before its returned promise settles. The editor applies non-empty updates only while the originating request is still current (same request id, un-aborted signal, unchanged text and cursor), never clears a visible list on an empty intermediate update, keeps a user-navigated selection anchored to its item value across updates, and dismisses any preview list published during an explicit-Tab request when the final sole result is auto-applied. Providers that omit `onUpdate` behave identically to upstream.
+
+**Why not in the app:** Request currency (`autocompleteRequestId`, abort controller, text/cursor snapshot) and the autocomplete `SelectList` are private to `Editor`'s input state machine; an app-level provider cannot swap or re-render the open list without the editor accepting intermediate updates on that path.

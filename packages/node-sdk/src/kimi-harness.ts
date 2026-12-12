@@ -52,6 +52,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   TelemetryClient,
   TelemetryContextPatch,
   TelemetryProperties,
@@ -367,6 +369,10 @@ export class KimiHarness {
    */
   async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
     return this.rpc.suggestFiles(workDir, input);
+  }
+
+  suggestFilesStream(workDir: string, input: SuggestFilesStreamInput): AsyncIterable<SuggestFilesStreamEvent> {
+    return this.rpc.suggestFilesStream(workDir, input);
   }
 
   /**

@@ -305,7 +305,11 @@ export interface AutocompleteProvider {
 		lines: string[],
 		cursorLine: number,
 		cursorCol: number,
-		options: { signal: AbortSignal; force?: boolean },
+		options: {
+			signal: AbortSignal;
+			force?: boolean;
+			onUpdate?: (suggestions: AutocompleteSuggestions | null) => void;
+		},
 	): Promise<AutocompleteSuggestions | null>;
 
 	// Apply the selected item
