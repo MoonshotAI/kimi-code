@@ -2,9 +2,17 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { ClientCapabilities, SessionNotification } from '@agentclientprotocol/sdk';
-import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2';
-import { mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
-import { agent, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
+import {
+  getLiveSessionById,
+  IAgentLifecycleService,
+  IAgentLoopService,
+  MAIN_AGENT_ID,
+  MAX_IMAGE_EDGE_PX,
+  type PromptWaitMode,
+  type PromptWaitOptions,
+} from '@moonshot-ai/agent-core-v2';
+import { deferred, gate, mergeKimiConfig, writeKimiConfig, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { agent, call, fakeModelConfig, finishWith, held, httpError, read, say } from '@moonshot-ai/testkit/model';
 import {
   homeFixtures,
   modelFixtures,
@@ -220,6 +228,202 @@ test('streams the turn a blocking Stop hook continues between editor prompts', {
   });
 });
 
+test('keeps a blocking Stop hook continuation behind early chunks of a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'I touched no files.';
+  const reason = 'Also list the files you touched.';
+  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
+  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(say(answer), say(continued));
+
+  await inAcpSession({ model, testHome }, { hooks: [{ event: 'Stop', command: stopHook }] }, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId);
+    const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    expect(loop).toBeDefined();
+    if (loop === undefined) return;
+    const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => Promise<unknown>;
+    const launchReached = deferred();
+    const releaseLaunch = gate();
+    let held = false;
+    const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => {
+      if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
+      held = true;
+      return (async () => {
+        const turn = await originalWaitPrompt(id, mode, options);
+        launchReached.resolve();
+        await releaseLaunch.wait();
+        return turn;
+      })();
+    }) as typeof loop.waitPrompt);
+
+    try {
+      const pending = promptAnswer(client, sessionId, 'Describe the parser.');
+      await launchReached.promise;
+      await vi.waitFor(() => {
+        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished']);
+      });
+      releaseLaunch.open();
+      expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
+      expect(agentText(client, sessionId)).toBe(answer + continued);
+      expect(model.requests('main')[1]?.userTextsSinceReply.join('\n')).toContain(reason);
+    } finally {
+      releaseLaunch.open();
+      spy.mockRestore();
+    }
+  });
+});
+
+test('emits usage updates for every queued autonomous turn behind a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const firstContinuation = 'First goal step.';
+  const secondContinuation = 'Second goal step.';
+  model.script(say(answer), say(firstContinuation), say(secondContinuation));
+
+  await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+    const live = getLiveSessionById(client.server.core.accessor, sessionId);
+    const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    expect(loop).toBeDefined();
+    if (loop === undefined) return;
+    const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => Promise<unknown>;
+    const launchReached = deferred();
+    const releaseLaunch = gate();
+    let held = false;
+    const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
+      id: string,
+      mode: PromptWaitMode,
+      options?: PromptWaitOptions,
+    ) => {
+      if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
+      held = true;
+      return (async () => {
+        const turn = await originalWaitPrompt(id, mode, options);
+        launchReached.resolve();
+        await releaseLaunch.wait();
+        return turn;
+      })();
+    }) as typeof loop.waitPrompt);
+
+    try {
+      const pending = promptAnswer(client, sessionId, 'Describe the parser.');
+      await launchReached.promise;
+      for (const text of ['Run the first goal step.', 'Run the second goal step.']) {
+        loop.notify({
+          message: {
+            role: 'user',
+            content: [{ type: 'text', text }],
+            origin: { kind: 'system_trigger', name: 'goal_continuation' },
+          },
+        });
+      }
+      await vi.waitFor(() => {
+        expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
+        expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+      });
+      releaseLaunch.open();
+      expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
+      await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(3);
+      expect(agentText(client, sessionId)).toBe(answer + firstContinuation + secondContinuation);
+    } finally {
+      releaseLaunch.open();
+      spy.mockRestore();
+    }
+  });
+});
+
+test('attaches editor terminals created by a Stop hook continuation queued behind a slow prompt launch', { timeout: 30_000 }, async ({ model, testHome }) => {
+  const answer = 'The parser reads tokens.';
+  const continued = 'Ran the probe.';
+  const reason = 'Also run the probe command.';
+  const decision = JSON.stringify({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: reason } });
+  const stopHook = `node -e "console.log(JSON.stringify(${decision.replaceAll('"', "'")}))"`;
+  model.script(
+    say(answer),
+    call('Bash', { command: 'printf terminal_probe' }, { id: 'call_term' }),
+    say(continued),
+  );
+
+  await inAcpSession(
+    { model, testHome },
+    { defaultPermissionMode: 'yolo', hooks: [{ event: 'Stop', command: stopHook }] },
+    async (client, sessionId) => {
+      client.onRequest('terminal/create', () => ({ terminalId: 'term-1' }));
+      client.onRequest('terminal/output', () => ({
+        output: 'terminal_probe',
+        truncated: false,
+        exitStatus: { exitCode: 0, signal: null },
+      }));
+      client.onRequest('terminal/wait_for_exit', () => ({ exitCode: 0, signal: null }));
+      client.onRequest('terminal/kill', () => ({}));
+      client.onRequest('terminal/release', () => ({}));
+
+      const live = getLiveSessionById(client.server.core.accessor, sessionId);
+      const loop = live?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+      expect(loop).toBeDefined();
+      if (loop === undefined) return;
+      const originalWaitPrompt = loop.waitPrompt.bind(loop) as (
+        id: string,
+        mode: PromptWaitMode,
+        options?: PromptWaitOptions,
+      ) => Promise<unknown>;
+      const launchReached = deferred();
+      const releaseLaunch = gate();
+      let held = false;
+      const spy = vi.spyOn(loop, 'waitPrompt').mockImplementation(((
+        id: string,
+        mode: PromptWaitMode,
+        options?: PromptWaitOptions,
+      ) => {
+        if (held || mode !== 'launched') return originalWaitPrompt(id, mode, options);
+        held = true;
+        return (async () => {
+          const turn = await originalWaitPrompt(id, mode, options);
+          launchReached.resolve();
+          await releaseLaunch.wait();
+          return turn;
+        })();
+      }) as typeof loop.waitPrompt);
+
+      try {
+        const pending = promptAnswer(client, sessionId, 'Describe the parser.');
+        await launchReached.promise;
+        await vi.waitFor(() => {
+          expect(model.requests('main').map((request) => request.state)).toEqual(['finished', 'finished', 'finished']);
+          expect(loop.snapshot()).toMatchObject({ state: 'idle', hasPendingRequests: false });
+        });
+        releaseLaunch.open();
+        expect(await pending).toEqual({ result: { stopReason: 'end_turn' } });
+        await expect.poll(() => updatesOf(client, sessionId, 'usage_update')).toHaveLength(2);
+        expect(agentText(client, sessionId)).toBe(answer + continued);
+        const terminalUpdates = client
+          .sessionUpdates()
+          .map(({ params }) => (params as SessionNotification).update)
+          .filter((update) => update.sessionUpdate === 'tool_call_update' && update.toolCallId.endsWith(':call_term'));
+        expect(terminalUpdates.at(-1)).toMatchObject({
+          status: 'completed',
+          content: [{ type: 'terminal', terminalId: 'term-1' }],
+        });
+      } finally {
+        releaseLaunch.open();
+        spy.mockRestore();
+      }
+    },
+    { terminal: true },
+  );
+});
+
 describe('retry progress notifications', () => {
   test('sends live notices for each retry without adding assistant text', { timeout: 30_000 }, async ({ model, testHome }) => {
     const failure = httpError(429, {
@@ -319,13 +523,14 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     const session = Object.create(AcpSession.prototype) as AcpSession;
     const internals = session as unknown as {
       driver?: { turnId?: number };
-      agentStartedTurnId?: number;
+      agentStartedTurnIds: Set<number>;
       onTurnEnded(event: unknown): void;
     };
     Object.assign(session as unknown as Record<string, unknown>, {
       sessionId: 'session-test',
       skills: [],
       hostCommands: [],
+      agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
@@ -346,7 +551,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       cancels,
       promptSent: () => launch !== undefined,
       startTaskNotification: (turnId) => {
-        internals.agentStartedTurnId = turnId;
+        internals.agentStartedTurnIds.add(turnId);
       },
       launch: (launched) => {
         if (launch === undefined) throw new Error('the session has not launched a turn yet');

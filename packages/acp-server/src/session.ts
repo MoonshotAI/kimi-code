@@ -137,7 +137,7 @@ interface ResolvedCommands {
 }
 
 type EarlyDispatch =
-  | { readonly kind: 'turnEvent'; readonly turnId: number; readonly dispatch: () => void }
+  | { readonly kind: 'turnEvent'; readonly turnId: number | undefined; readonly dispatch: () => void }
   | { readonly kind: 'interaction'; readonly dispatch: () => void };
 
 interface TurnDriver {
@@ -161,7 +161,7 @@ export class AcpSession {
   private modeChangesInFlight = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
-  private agentStartedTurnId: number | undefined;
+  private readonly agentStartedTurnIds = new Set<number>();
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamToolIds = new Map<number, Map<number, Map<number | string | undefined, string>>>();
@@ -210,7 +210,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin }) => {
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnId = turnId;
+        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -289,7 +289,8 @@ export class AcpSession {
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
-      this.onTerminalCreated(event);
+      const dispatch = () => this.onTerminalCreated(event);
+      if (!this.enqueueBehindEarlyTurnEvents(dispatch)) dispatch();
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     try {
@@ -517,7 +518,7 @@ export class AcpSession {
   }
 
   private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnId !== undefined || (this.driver !== undefined && !this.driver.settled)) {
+    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -553,7 +554,7 @@ export class AcpSession {
             });
           }
           for (const early of driver.early.splice(0)) {
-            if (early.kind === 'interaction' || early.turnId === driver.turnId) early.dispatch();
+            if (early.kind === 'interaction' || early.turnId === undefined || early.turnId === driver.turnId) early.dispatch();
           }
         },
         (error) => {
@@ -565,9 +566,23 @@ export class AcpSession {
     });
   }
 
+  private enqueueBehindEarlyTurnEvents(dispatch: () => void): boolean {
+    const driver = this.driver;
+    if (
+      driver === undefined ||
+      driver.settled ||
+      driver.turnId !== undefined ||
+      !driver.early.some((early) => early.kind === 'turnEvent')
+    ) {
+      return false;
+    }
+    driver.early.push({ kind: 'turnEvent', turnId: undefined, dispatch });
+    return true;
+  }
+
   private dispatchTurnEvent(turnId: number, dispatch: () => void): void {
-    if (this.agentStartedTurnId === turnId) {
-      dispatch();
+    if (this.agentStartedTurnIds.has(turnId)) {
+      if (!this.enqueueBehindEarlyTurnEvents(dispatch)) dispatch();
       return;
     }
     const driver = this.driver;
@@ -797,8 +812,7 @@ export class AcpSession {
 
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
-    if (event.turnId === this.agentStartedTurnId) {
-      this.agentStartedTurnId = undefined;
+    if (this.agentStartedTurnIds.delete(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
@@ -878,7 +892,7 @@ export class AcpSession {
     driver.cancelRequested = true;
     const turnId = driver.turnId;
     if (turnId === undefined) {
-      if (this.agentStartedTurnId !== undefined) return;
+      if (this.agentStartedTurnIds.size > 0) return;
       void this.agent.cancel().catch((error) => {
         log.warn('acp: cancel (unaddressed) failed', {
           sessionId: this.sessionId,
