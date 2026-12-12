@@ -1,0 +1,185 @@
+@keyframes tool-text-sweep {
+  0% { background-position: 200% 0; }
+  100% { background-position: 0% 0; }
+}
+
+.tool-line.is-running > .tl-head .tl-lead,
+.tool-line.is-running .tl-body .op-empty {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-faint) 38%,
+    var(--color-text) 50%,
+    var(--color-text-faint) 62%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 250% 100%;
+  background-repeat: repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: tool-text-sweep 1.8s linear infinite;
+}
+.tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip, .tl-status-run),
+.tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint) > span {
+  color: transparent !important;
+}
+.tool-line.is-running > .tl-head .tl-lead :is(.tl-car, .tl-file) {
+  color: var(--color-text-faint) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-line.is-running > .tl-head .tl-lead,
+  .tool-line.is-running .tl-body .op-empty {
+    animation: none !important;
+    background: none !important;
+    color: var(--color-text-muted) !important;
+  }
+  .tool-line.is-running > .tl-head .tl-lead :is(.tl-name, .tl-dim, .tl-mono, .tl-faint, .tl-chip, .tl-status-run) {
+    color: inherit !important;
+  }
+}
+
+.tp,
+.mcp-auth-card {
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
+}
+.tp :is(p, li, dt, dd, .tp-title, .tp-meta, .tp-titles) {
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+.tp .md :is(h1, h2, h3, h4, .heading-node) {
+  font-size: var(--tool-panel-font-size) !important;
+  line-height: var(--tool-panel-line-height) !important;
+  font-weight: var(--weight-semibold) !important;
+  color: var(--color-text) !important;
+  margin: 8px 0 2px !important;
+  padding: 0 !important;
+}
+.tp .md :is(p, li) {
+  font-size: var(--tool-panel-font-size) !important;
+  line-height: var(--tool-panel-line-height) !important;
+  margin: 2px 0 !important;
+}
+.tp .md-file-link,
+.tp .md-file-link svg {
+  color: var(--color-text-faint) !important;
+}
+
+.tp dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+}
+.tp dl dt {
+  color: var(--color-text-faint);
+  user-select: none;
+}
+.tp dl dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tp dl dd .bv,
+.tp dl dd .bv-text {
+  font-family: inherit;
+  color: inherit;
+}
+.tp .btd-stack:has(> .bf-rows + .bf-chips):not(:has(> .btd-blocks, > .btd-error, > .btd-changes, > .bshot)) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
+}
+.tp .btd-stack:has(> .bf-rows + .bf-chips):not(:has(> .btd-blocks, > .btd-error, > .btd-changes, > .bshot)) > :is(.bf-rows, .bf-chips) {
+  display: contents;
+}
+
+.tp .tp-body > .op {
+  margin-top: var(--tool-panel-gap-block);
+}
+.tp .tp-body > .op:first-child {
+  margin-top: 0;
+}
+.tp .hl-gutter {
+  border-right: none !important;
+  padding-right: 12px !important;
+}
+.tp .hl-row.row-hunk {
+  background: transparent !important;
+  color: var(--color-text-faint) !important;
+}
+.tp .inline-code {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+.tp .ui-icon-button,
+.mcp-auth-card .ui-icon-button {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-faint);
+  box-shadow: none;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-out), background var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
+}
+.tp .ui-icon-button svg,
+.mcp-auth-card .ui-icon-button svg {
+  width: 14px !important;
+  height: 14px !important;
+}
+.tp:hover .ui-icon-button,
+.tp:focus-within .ui-icon-button,
+.bash-boxes:hover .ui-icon-button,
+.bash-boxes:focus-within .ui-icon-button,
+.mcp-auth-card:hover .ui-icon-button,
+.mcp-auth-card:focus-within .ui-icon-button,
+.tp .ui-icon-button:focus-visible {
+  opacity: 1;
+}
+.tp .ui-icon-button:hover,
+.mcp-auth-card .ui-icon-button:hover {
+  background: var(--color-fill-2);
+  color: var(--color-text-muted);
+}
+.tp .ui-icon-button.is-pressed {
+  background: var(--color-fill-2);
+  color: var(--color-text);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tp .ui-icon-button,
+  .mcp-auth-card .ui-icon-button {
+    transition: none;
+  }
+}
+
+.tl-status-err {
+  color: var(--color-danger);
+  flex: none;
+  white-space: nowrap;
+}
+.tl-status-soft,
+.tl-status-dim {
+  color: var(--color-text-quaternary);
+  font-size: inherit;
+  line-height: inherit;
+  flex: none;
+  white-space: nowrap;
+}
+.tool-line.soft .tl-status-err,
+.tool-line.soft .tl-body .op {
+  color: var(--color-text-faint);
+}

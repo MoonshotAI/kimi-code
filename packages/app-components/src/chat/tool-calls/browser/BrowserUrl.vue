@@ -64,7 +64,10 @@ function toggle(index: number): void {
 .burl,
 .burl-plain {
   min-width: 0;
-  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  color: var(--color-text-muted);
   text-autospace: no-autospace;
 }
 .burl-plain {
@@ -84,7 +87,8 @@ function toggle(index: number): void {
   color: var(--color-text-faint);
 }
 .burl-host {
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
 }
 .burl-path,
 .burl-hash {
@@ -96,16 +100,15 @@ function toggle(index: number): void {
   flex-wrap: wrap;
   align-items: baseline;
   max-width: 100%;
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-xs);
-  background: var(--color-fill-2);
-  color: var(--color-text-muted);
+  padding: 0;
+  background: transparent;
+  color: var(--color-text-faint);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .burl-key {
-  color: var(--color-text);
+  color: var(--color-text-faint);
 }
 .burl-value {
   min-width: 0;

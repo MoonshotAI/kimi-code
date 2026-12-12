@@ -72,9 +72,90 @@ async function copyLink() {
 </template>
 
 <style scoped>
-.mcp-auth-card { min-width: 0; margin-block: var(--space-2); }
-.mcp-auth-status { font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--color-text); }
-.mcp-auth-url { margin-top: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-fill-1); font: var(--text-sm)/var(--leading-normal) var(--font-mono); overflow-wrap: anywhere; user-select: text; }
-.mcp-auth-card :deep(.ui-card__foot) { justify-content: flex-start; flex-wrap: wrap; gap: var(--space-3); font-size: var(--text-xs); }
-.mcp-auth-notice { margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--color-text-muted); }
+.mcp-auth-card {
+  min-width: 0;
+  margin-block: 0;
+  border: none;
+  border-radius: var(--tool-panel-radius);
+  background: var(--color-fill-1);
+  box-shadow: none;
+}
+.mcp-auth-card :deep(.ui-card__body),
+.mcp-auth-card.ui-card--sm :deep(> .ui-card__body) {
+  padding: var(--tool-panel-padding-y) var(--tool-panel-padding-x);
+  color: var(--color-text-muted);
+}
+.mcp-auth-status {
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  font-weight: var(--weight-regular);
+  color: var(--color-text);
+}
+.mcp-auth-url {
+  margin-top: var(--space-1);
+  padding: 0;
+  background: transparent;
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
+  color: var(--color-text-faint);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.mcp-auth-card :deep(.ui-card__foot) {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--tool-panel-gap-block);
+  padding: 0 var(--tool-panel-padding-x) var(--tool-panel-padding-y);
+  border: none;
+  background: transparent;
+  font-size: var(--tool-panel-font-size);
+}
+.mcp-auth-card :deep(.ui-card__foot .ui-button--primary) {
+  height: 28px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  font-size: var(--tool-panel-font-size);
+  line-height: 18px;
+}
+.mcp-auth-notice {
+  margin: var(--tool-panel-gap-block) 0 0;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  color: var(--color-text-muted);
+}
+details.mcp-auth-notice > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+  user-select: none;
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-ui);
+  color: var(--color-text-faint);
+}
+details.mcp-auth-notice > summary::-webkit-details-marker {
+  display: none;
+}
+details.mcp-auth-notice > summary::before {
+  content: '';
+  flex: none;
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M8.06303 6.3044C8.23768 6.12848 8.23717 5.84444 8.06188 5.66916L4.57452 2.1818C4.39878 2.00606 4.11386 2.00606 3.93812 2.1818C3.76239 2.35753 3.76239 2.64246 3.93812 2.8182L7.10843 5.9885L3.93641 9.16052C3.76022 9.33671 3.76073 9.62142 3.93756 9.79697C4.11439 9.97252 4.39905 9.97162 4.57462 9.79507L8.06303 6.3044Z' fill='black'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M8.06303 6.3044C8.23768 6.12848 8.23717 5.84444 8.06188 5.66916L4.57452 2.1818C4.39878 2.00606 4.11386 2.00606 3.93812 2.1818C3.76239 2.35753 3.76239 2.64246 3.93812 2.8182L7.10843 5.9885L3.93641 9.16052C3.76022 9.33671 3.76073 9.62142 3.93756 9.79697C4.11439 9.97252 4.39905 9.97162 4.57462 9.79507L8.06303 6.3044Z' fill='black'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: transform var(--duration-base) var(--ease-out);
+}
+details.mcp-auth-notice[open] > summary::before {
+  transform: rotate(90deg);
+}
+details.mcp-auth-notice > summary:hover {
+  color: var(--color-text-muted);
+}
+details.mcp-auth-notice > .op {
+  margin-top: 6px;
+  padding: 0;
+  color: var(--color-text-muted);
+}
 </style>

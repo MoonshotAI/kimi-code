@@ -171,6 +171,6 @@ watch(canExpand, (now, before) => {
 }
 .rc-qtext {
   color: var(--color-text);
-  font: var(--text-base)/20px var(--font-ui);
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-ui);
 }
 </style>

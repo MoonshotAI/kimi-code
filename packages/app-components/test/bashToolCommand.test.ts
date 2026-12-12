@@ -240,12 +240,11 @@ describe('bash tool command', () => {
     expect(strip.textContent).toBe(LONG_COMMAND);
   });
 
-  it('hides the truncated strip command while expanded and restores it when collapsed', async () => {
+  it('keeps the truncated strip command visible while expanded and collapsed', async () => {
     const root = mount(tool(LONG_COMMAND));
     expect(root.querySelector('.tl-lead .tl-mono')).not.toBeNull();
     await expand(root);
-    expect(root.querySelector('.tl-lead .tl-mono')).toBeNull();
-    expect(root.querySelector('.tl-lead')!.textContent).not.toContain(LONG_COMMAND);
+    expect(root.querySelector<HTMLElement>('.tl-lead .tl-mono')!.textContent).toBe(LONG_COMMAND);
     await expand(root);
     expect(root.querySelector<HTMLElement>('.tl-lead .tl-mono')!.textContent).toBe(LONG_COMMAND);
   });

@@ -50,7 +50,9 @@ const { open } = useToolCardExpansion(props, canExpand);
     <span class="tl-name">{{ label }}</span>
     <span v-if="summary" class="tl-dim">{{ summary }}</span>
     <span v-if="chip" class="tl-faint">{{ chip }}</span>
-    <span v-else-if="tool.timing" class="tl-faint">{{ tool.timing }}</span>
+    <template #status>
+      <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
+    </template>
     <template #body>
       <ToolPanel scroll>
         <dl v-if="argFields.length > 0" class="gt-fields">
@@ -82,26 +84,27 @@ const { open } = useToolCardExpansion(props, canExpand);
   margin-bottom: var(--space-2);
 }
 .gt-args {
-  margin-bottom: var(--space-2);
+  margin: 0 0 var(--tool-panel-gap-block);
   color: var(--color-text-muted);
-  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .gt-fields {
   display: grid;
-  grid-template-columns: fit-content(40%) minmax(0, 1fr);
-  gap: var(--space-1) var(--space-4);
-  margin: 0 0 var(--space-2);
-  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--tool-panel-gap-item) var(--tool-panel-padding-x);
+  margin: 0 0 var(--tool-panel-gap-block);
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-mono);
 }
 .gt-fields dt {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
   user-select: none;
 }
 .gt-fields dd {
   min-width: 0;
   margin: 0;
+  color: var(--color-text-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

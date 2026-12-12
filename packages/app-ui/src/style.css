@@ -735,6 +735,16 @@ html[data-font-scale="xlarge"]  { --base-font: 18px; --tool-row-font-size: 16px;
   --tool-row-line-height: calc(20px + var(--ui-shift));
   --tool-row-icon-size: calc(14px + var(--ui-shift) * 0.5);
   --tool-row-item-gap: max(4px, calc(4px + var(--ui-shift) * 0.5));
+  --tool-panel-font-size: 12px;
+  --tool-panel-line-height: 18px;
+  --tool-panel-padding-y: 8px;
+  --tool-panel-padding-x: 12px;
+  --tool-panel-radius: 8px;
+  --tool-panel-gap-block: 8px;
+  --tool-panel-gap-item: 4px;
+  --tool-panel-top-gap: 6px;
+  --tool-panel-indent: calc(20px + var(--space-2));
+  --tool-panel-sub-indent: calc(14px + var(--space-2));
 }
 
 /* Type-scale utility classes: font-size from the token, line-height locked to

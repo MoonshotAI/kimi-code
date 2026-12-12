@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useHistoryState } from '../historyState';
-import { computed, inject } from 'vue';
+import { computed, inject, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '@moonshot-ai/app-client/contracts';
@@ -77,7 +77,13 @@ const headline = computed(() =>
 );
 const doneCount = computed(() => (displayStatus.value === 'ok' ? 1 : 0));
 
-const expanded = useHistoryState(`tool:${props.tool.id}:expanded`, true);
+const expanded = useHistoryState(
+  `tool:${props.tool.id}:expanded`,
+  props.tool.defaultExpanded === true || displayStatus.value === 'running',
+);
+watch(displayStatus, (now, prev) => {
+  if (prev === 'running' && now !== 'running') expanded.value = false;
+});
 
 const resolveDetachableTask = inject(ResolveDetachableTaskKey, undefined);
 const canDetach = computed(
@@ -103,6 +109,10 @@ function onOpenAgent(): void {
     <template #leading><Icon name="sparkles" size="sm" /></template>
     <span class="tl-name">{{ headline }}</span>
     <span class="tl-faint">{{ doneCount }} / 1</span>
+    <template #status>
+      <span v-if="displayStatus === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
+      <span v-else-if="displayStatus === 'cancelled'" class="tl-status-dim">· {{ t('tools.agent.status.cancelled') }}</span>
+    </template>
     <template #trailing>
       <IconButton
         v-if="canDetach"
@@ -126,12 +136,11 @@ function onOpenAgent(): void {
           :aria-label="canOpenAgent ? t('tasks.openDetail') : undefined"
           @click="onOpenAgent"
         >
-          <span class="ag-avatar" aria-hidden="true"><Icon name="robot" size="lg" /></span>
+          <span class="ag-avatar" aria-hidden="true"><Icon name="robot" size="sm" /></span>
           <span class="ag-text">
             <span class="ag-title">{{ task }}</span>
             <span v-if="modelLine" class="ag-model">{{ modelLine }}</span>
           </span>
-          <Spinner v-if="displayStatus === 'running'" size="xs" class="ag-spin" />
         </component>
       </ToolPanel>
     </template>
@@ -142,16 +151,17 @@ function onOpenAgent(): void {
 .ag-card {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   width: 100%;
   min-width: 0;
+  min-height: 20px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
-  font-family: inherit;
-  font-size: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .ag-card.clickable {
   cursor: pointer;
@@ -166,21 +176,22 @@ function onOpenAgent(): void {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-  color: var(--color-text);
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-faint);
 }
 
 .ag-text {
   display: flex;
-  flex-direction: column;
-  flex: 1;
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  flex: 1 1 auto;
   min-width: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-base);
-  line-height: var(--leading-normal);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
 }
 .ag-title {
   color: var(--color-text);
@@ -188,11 +199,9 @@ function onOpenAgent(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ag-card .ag-spin {
-  color: var(--color-text);
-}
 .ag-model {
-  color: var(--color-text-muted);
+  margin-left: auto;
+  color: var(--color-text-faint);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

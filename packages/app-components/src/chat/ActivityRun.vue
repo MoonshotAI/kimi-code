@@ -17,7 +17,6 @@ import BrowserRetryRun from './tool-calls/browser/BrowserRetryRun.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolFailed } from './tool-calls/browserToolPresentation';
 import { foldBrowserRetries, type ActivityRunItem } from './tool-calls/browserRetries';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRendering';
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
@@ -80,39 +79,15 @@ const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 
-const startedMs = ref<number | null>(null);
-const settledDurationMs = useHistoryState<number | undefined>(`${openKey}:duration`, undefined);
-const nowMs = ref(Date.now());
-
-const seededStartMs = computed<number | null>(() => {
-  let best: number | null = null;
-  for (const item of props.items) {
-    if (item.kind === 'thinking' && item.startedAt !== undefined) {
-      const ms = Date.parse(item.startedAt);
-      if (Number.isFinite(ms) && (best === null || ms < best)) best = ms;
-    }
-  }
-  return best;
-});
-
 watch(
   runStatus,
-  (status, prev, onCleanup) => {
+  (status, prev) => {
     if (status === 'running') {
       if (prev !== undefined && prev !== 'running') open.value = true;
-      if (startedMs.value === null) startedMs.value = seededStartMs.value ?? Date.now();
-      settledDurationMs.value = undefined;
-      nowMs.value = Date.now();
-      const timer = setInterval(() => {
-        nowMs.value = Date.now();
-      }, 1000);
-      onCleanup(() => clearInterval(timer));
       return;
     }
     if (prev === 'running') {
       open.value = false;
-      if (startedMs.value !== null) settledDurationMs.value = Date.now() - startedMs.value;
-      startedMs.value = null;
     }
   },
   { immediate: true },
@@ -134,26 +109,18 @@ const browserSummary = computed(() => ({ contextOf, recovered: folded.value.reco
 
 const { t } = useI18n();
 const live = computed(() => summarizeLive(t, props.items, currentItem.value, browserSummary.value));
-const settled = computed(() => summarizeActivity(t, props.items, { durationMs: settledDurationMs.value, browser: browserSummary.value }));
-
-const elapsedLabel = computed(() => {
-  if (runStatus.value !== 'running' || startedMs.value === null) return '';
-  return formatDuration(nowMs.value - startedMs.value);
-});
+const settled = computed(() => summarizeActivity(t, props.items, { browser: browserSummary.value }));
 
 const displayClauses = computed<SummaryClause[]>(() => {
   if (runStatus.value !== 'running') return settled.value.clauses;
   const clauses: SummaryClause[] = [];
   if (live.value.current) clauses.push(live.value.current);
   clauses.push(...live.value.done);
-  if (elapsedLabel.value) clauses.push({ fragments: [{ text: elapsedLabel.value, tone: 'faint' }] });
   return clauses;
 });
 
 const plainTitle = computed(() => {
-  const summary = runStatus.value === 'running'
-    ? [live.value.plain, elapsedLabel.value].filter(Boolean).join(' · ')
-    : settled.value.plain;
+  const summary = runStatus.value === 'running' ? live.value.plain : settled.value.plain;
   const detail = runStatus.value === 'running' ? live.value.detail : settled.value.detail;
   return [summary, detail].filter(Boolean).join(' · ');
 });

@@ -566,6 +566,7 @@ export default {
     unknown: '{count} unknown tool | {count} unknown tools',
     empty: 'No result',
     failure: 'Couldn’t load tools',
+    skipped: 'Skipped',
     field: {
       requested: 'Requested tools',
       loaded: 'Loaded',

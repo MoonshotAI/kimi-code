@@ -177,7 +177,8 @@ describe('background question answer receipts', () => {
     expect(statuses[1]?.querySelector('[data-icon="robot"]')).not.toBeNull();
     expect(statuses[1]?.querySelector('.tl-name')?.textContent).toBe('Background Agent');
     expect(statuses[1]?.querySelector('.tl-faint')?.textContent).toBe('Failed');
-    expect(statuses[1]?.querySelector('.tl-status.error')).not.toBeNull();
+    expect(statuses[1]?.querySelector('.tl-status.error')).toBeNull();
+    expect(statuses[1]?.querySelector('.tl-lead')?.textContent).not.toContain('· Failed');
     expect(statuses[1]?.textContent).toContain('stack line 1');
   });
 

@@ -22,21 +22,21 @@ const outputLines = computed(() => props.lines ?? []);
 <style scoped>
 .op {
   font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   font-feature-settings: "liga" 0, "calt" 0;
   font-variant-ligatures: none;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   white-space: pre-wrap;
   word-break: break-word;
   text-autospace: no-autospace;
-  max-height: calc(12 * 1lh);
+  max-height: calc(12 * var(--tool-panel-line-height));
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
 }
 .op-empty {
-  color: var(--color-text-faint);
-  font-style: italic;
+  color: var(--color-text-quaternary);
+  font-style: normal;
 }
 </style>

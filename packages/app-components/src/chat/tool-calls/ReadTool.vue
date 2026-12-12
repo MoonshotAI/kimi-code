@@ -68,12 +68,35 @@ function openFile(): void {
     <span v-if="range" class="tl-faint">{{ range }}</span>
     <span v-if="!fileName && (path || argText)" class="tl-dim">{{ path || argText }}</span>
     <span v-if="lineCount > 0" class="tl-faint">{{ t('tools.chip.lines', { count: lineCount }) }}</span>
+    <template #status>
+      <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
+    </template>
     <template #body>
-      <ToolPanel :title="panelTitle" :copy-text="copyText" scroll>
+      <ToolPanel class="read-panel" :title="panelTitle" :copy-text="copyText" scroll>
         <HighlightedCode v-if="parsed && everOpened" :code="contentRows" :path="path" :line-numbers="lineNumbers" :framed="false" />
         <OutputPanel v-else :lines="tool.output" :empty-text="t('tools.output.waiting')" />
       </ToolPanel>
     </template>
   </ToolDisclosure>
 </template>
+
+<style scoped>
+.read-panel {
+  position: relative;
+  gap: 0;
+}
+.read-panel :deep(.tp-head) {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 2;
+  padding: 0;
+}
+.read-panel :deep(.tp-titles) {
+  display: none;
+}
+.read-panel :deep(.hl-body) {
+  padding: 0;
+}
+</style>
 

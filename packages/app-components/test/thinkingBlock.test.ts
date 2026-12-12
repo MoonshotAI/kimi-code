@@ -70,7 +70,7 @@ function elapsedText(host: HTMLElement): string | null {
   return host.querySelector('.think-time')?.textContent ?? null;
 }
 
-describe('ThinkingBlock live elapsed clock', () => {
+describe('ThinkingBlock duration display', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(LOCAL_AT);
@@ -81,43 +81,17 @@ describe('ThinkingBlock live elapsed clock', () => {
     vi.useRealTimers();
   });
 
-  it('shows no 30s jump on the first frame and counts up from 1s when the daemon clock is 30s behind', async () => {
+  it('does not tick a live clock while streaming', async () => {
     const projector = createConversationProjector();
     const block = thinkingBlockOf([liveTurn([reasoning('r0', 'Checking the workspace', 'running')])], projector);
     const { host } = mountThinking(block);
 
     expect(elapsedText(host)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
-
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(host)).toBe('2s');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(elapsedText(host)).toBeNull();
   });
 
-  it('keeps counting across remounts and adjacent streaming merges without resetting', async () => {
-    const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('r0', 'Step one', 'running')])], projector);
-    const initial = mountThinking(first);
-
-    await vi.advanceTimersByTimeAsync(2500);
-    expect(elapsedText(initial.host)).toBe('2s');
-    initial.unmount();
-
-    const merged = thinkingBlockOf([
-      liveTurn([
-        reasoning('r0', 'Step one continued', 'running'),
-        reasoning('r1', 'Step two', 'running', { started_at: '2026-01-01T00:00:02.000Z' }),
-      ]),
-    ], projector);
-    const remounted = mountThinking(merged);
-
-    expect(elapsedText(remounted.host)).toBe('2s');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(elapsedText(remounted.host)).toBe('3s');
-  });
-
-  it('switches to the engine durationMs once streaming ends', async () => {
+  it('does not show duration after streaming ends', async () => {
     const projector = createConversationProjector();
     const live = thinkingBlockOf([liveTurn([reasoning('r0', 'Done thinking', 'running')])], projector);
     const state = shallowRef<Thinking>(live);
@@ -129,7 +103,7 @@ describe('ThinkingBlock live elapsed clock', () => {
     }), { locale: 'zh' });
 
     await vi.advanceTimersByTimeAsync(4200);
-    expect(elapsedText(host)).toBe('4s');
+    expect(elapsedText(host)).toBeNull();
 
     state.value = thinkingBlockOf([
       {
@@ -139,30 +113,6 @@ describe('ThinkingBlock live elapsed clock', () => {
       },
     ], projector);
     await vi.advanceTimersByTimeAsync(0);
-    expect(elapsedText(host)).toBe('· 3s');
-  });
-
-  it('restarts from zero when a retry replaces the live reasoning item with the same id', async () => {
-    const projector = createConversationProjector();
-    const first = thinkingBlockOf([liveTurn([reasoning('s1:0', 'First attempt', 'running')])], projector);
-    const state = shallowRef<Thinking>(first);
-    const { host } = render(ThinkingBlock, () => ({
-      text: state.value.thinking,
-      streaming: state.value.streaming,
-      startedAt: state.value.startedAt,
-      durationMs: state.value.durationMs,
-    }), { locale: 'zh' });
-
-    await vi.advanceTimersByTimeAsync(20_000);
-    expect(elapsedText(host)).toBe('20s');
-
-    state.value = thinkingBlockOf([
-      liveTurn([reasoning('s1:0', 'Retried attempt', 'running', { started_at: '2026-01-01T00:00:15.000Z' })]),
-    ], projector);
-    await vi.advanceTimersByTimeAsync(0);
     expect(elapsedText(host)).toBeNull();
-
-    await vi.advanceTimersByTimeAsync(1100);
-    expect(elapsedText(host)).toBe('1s');
   });
 });

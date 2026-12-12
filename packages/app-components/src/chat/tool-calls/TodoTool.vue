@@ -68,16 +68,18 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
     <span class="tl-name">{{ t('tools.label.todo') }}</span>
     <span v-if="current && !open" class="tl-dim">{{ current.title }}</span>
     <span v-if="total > 0 && !open" class="tl-faint">{{ doneCount }} / {{ total }}</span>
+    <template #status>
+      <span v-if="total > 0 && open" class="tl-status-dim">· {{ doneCount }} / {{ total }}</span>
+    </template>
     <template #body>
       <ToolPanel v-if="total > 0" scroll>
-        <template #head>
-          <span class="todo-head">
-            <span class="todo-current">{{ current?.title ?? '' }}</span>
-            <span class="todo-count">{{ doneCount }} / {{ total }}</span>
-          </span>
-        </template>
         <div class="todo-list">
-          <div v-for="(td, i) in todos" :key="i" class="todo-row" :class="`s-${td.status}`">
+          <div
+            v-for="(td, i) in todos"
+            :key="i"
+            class="todo-row"
+            :class="[`s-${td.status}`, { 'is-running': td.status === 'in_progress' }]"
+          >
             <StatusGlyph :status="glyphStatus(td)" />
             <span class="todo-title">{{ td.title }}</span>
           </div>
@@ -91,48 +93,50 @@ function glyphStatus(item: TodoItem): StatusGlyphStatus {
 </template>
 
 <style scoped>
-.todo-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.todo-current {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text);
-}
-.todo-count {
-  flex: none;
-  color: var(--color-text-faint);
-}
-
 .todo-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--tool-panel-gap-item);
 }
 .todo-row {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-base);
-  line-height: 20px;
-  color: var(--color-text);
+  min-height: var(--tool-panel-line-height);
+  font-family: var(--font-ui);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
 }
 .todo-title {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.todo-row.s-in_progress .todo-title {
-  color: var(--color-text);
-  font-weight: var(--weight-medium);
+.todo-row.is-running .todo-title {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-faint) 38%,
+    var(--color-text) 50%,
+    var(--color-text-faint) 62%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tool-text-sweep 1.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .todo-row.is-running .todo-title {
+    animation: none;
+    background: none;
+    color: var(--color-text-muted);
+  }
 }
 .todo-row.s-done .todo-title {
-  color: var(--color-text-quaternary);
+  color: var(--color-text-faint);
 }
 </style>

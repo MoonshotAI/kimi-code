@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed, inject, provide } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { HistoryStateKey } from '@moonshot-ai/app-core/contracts';
@@ -13,6 +13,7 @@ import ToolDisclosure from '../ToolDisclosure.vue';
 import type { BrowserRetryItem } from '../browserRetries';
 import { BrowserToolContextKey } from '../browserToolContext';
 import { browserToolGlyph, browserToolPresentation, browserToolReceipt } from '../browserToolPresentation';
+import { RecoveredToolKey } from '../toolStatusContext';
 import BrowserReceiptThumb from './BrowserReceiptThumb.vue';
 
 const props = withDefaults(defineProps<{ item: BrowserRetryItem; mobile?: boolean }>(), { mobile: false });
@@ -26,6 +27,7 @@ const glyph = computed(() => browserToolGlyph(props.item.tool));
 const receiptId = computed(() => browserToolReceipt(props.item.tool));
 const calls = computed(() => props.item.attempts.filter((attempt) => attempt.kind === 'tool').length);
 const open = useHistoryState(`tool:${props.item.tool.id}:retries-open`, false);
+provide(RecoveredToolKey, () => true);
 
 function attemptKey(attempt: ActivityItem): string {
   return attempt.kind === 'tool' ? `tool-${attempt.tool.id || attempt.sourceIndex}` : `thinking-${attempt.sourceIndex}`;

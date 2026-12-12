@@ -66,15 +66,16 @@ function openFile(): void {
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon :name="isWrite ? 'file-plus' : 'pencil'" size="sm" /></template>
     <span class="tl-name">{{ isWrite ? t('tools.label.write') : t('tools.label.edit') }}</span>
-    <template v-if="!open">
-      <Tooltip v-if="fileName" :text="path">
-        <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
-      </Tooltip>
-      <span v-if="!fileName && pathText" class="tl-dim">{{ pathText }}</span>
-      <template v-if="hasStats">
-        <span v-if="stats.added > 0" class="tl-add">+{{ stats.added }}</span>
-        <span v-if="stats.removed > 0" class="tl-del">−{{ stats.removed }}</span>
-      </template>
+    <Tooltip v-if="fileName" :text="path">
+      <button class="tl-file" type="button" :data-file-path="path" @click.stop="openFile">{{ fileName }}</button>
+    </Tooltip>
+    <span v-if="!fileName && pathText" class="tl-dim">{{ pathText }}</span>
+    <template v-if="hasStats">
+      <span v-if="stats.added > 0" class="tl-add">+{{ stats.added }}</span>
+      <span v-if="stats.removed > 0" class="tl-del">−{{ stats.removed }}</span>
+    </template>
+    <template #status>
+      <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
     </template>
     <template #trailing>
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>

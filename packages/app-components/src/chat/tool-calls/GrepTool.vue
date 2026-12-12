@@ -78,33 +78,44 @@ function openMatch(match: GrepMatch): void {
 </template>
 
 <style scoped>
+.tp:has(.match-list) {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
 .match-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .match-row {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   width: 100%;
+  margin: 0;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  padding: 0;
   font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   font-feature-settings: "liga" 0, "calt" 0;
   font-variant-ligatures: none;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   text-align: left;
   cursor: default;
 }
 .match-row.link {
   cursor: pointer;
 }
-.match-row.link:hover .mtext {
-  color: var(--color-accent);
+.match-row.link:hover {
+  background: var(--color-fill-2);
+}
+.match-row.link:hover .mtext,
+.match-row.link:hover .mref {
+  color: var(--color-text);
 }
 .match-row:focus-visible {
   outline: none;
@@ -117,9 +128,6 @@ function openMatch(match: GrepMatch): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-text-faint);
-}
-.match-row.link:hover .mref {
-  color: var(--color-accent);
 }
 .mtext {
   min-width: 0;

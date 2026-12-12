@@ -3,7 +3,6 @@ import { useHistoryState } from './historyState';
 import { computed, inject, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
-import { formatDuration } from '@moonshot-ai/app-core/lib';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
 
@@ -28,32 +27,6 @@ watch(
     if (prev && !now) open.value = false;
   },
 );
-
-const nowMs = ref(Date.now());
-watch(
-  () => [props.streaming, props.startedAt] as const,
-  ([streaming, startedAt], _prev, onCleanup) => {
-    if (!streaming || !startedAt) return;
-    nowMs.value = Date.now();
-    const timer = setInterval(() => {
-      nowMs.value = Date.now();
-    }, 1000);
-    onCleanup(() => clearInterval(timer));
-  },
-  { immediate: true },
-);
-
-const elapsedLabel = computed(() => {
-  if (props.streaming && props.startedAt) {
-    const startMs = Date.parse(props.startedAt);
-    return Number.isFinite(startMs) ? formatDuration(nowMs.value - startMs) : '';
-  }
-  if (props.durationMs !== undefined) {
-    const span = formatDuration(props.durationMs);
-    return span ? `· ${span}` : '';
-  }
-  return '';
-});
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -87,7 +60,6 @@ function onHeadClick(): void {
     >
       <span class="think-ic" aria-hidden="true"><Icon name="thinking" size="sm" /></span>
       <span class="think-title">{{ streaming ? t('thinking.streaming') : t('thinking.panelTitle') }}</span>
-      <span v-if="elapsedLabel" class="think-time">{{ elapsedLabel }}</span>
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
@@ -100,7 +72,7 @@ function onHeadClick(): void {
 
 <style scoped>
 .think {
-  --think-gutter: var(--tool-row-line-height);
+  --think-gutter: 20px;
   --think-gap: var(--space-2);
   margin: 0;
   transition: margin-top var(--duration-base) var(--ease-out);
@@ -111,7 +83,8 @@ function onHeadClick(): void {
   align-items: center;
   gap: var(--think-gap);
   width: 100%;
-  min-height: var(--think-gutter);
+  height: var(--tool-row-line-height);
+  min-height: var(--tool-row-line-height);
   padding: 0;
   border: none;
   background: transparent;
@@ -138,7 +111,7 @@ function onHeadClick(): void {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--tool-row-icon-size);
+  width: var(--think-gutter);
   height: var(--think-gutter);
   color: inherit;
 }
@@ -152,21 +125,39 @@ function onHeadClick(): void {
   flex: none;
 }
 
-.think-time {
-  color: var(--color-text-faint);
-  font-weight: var(--weight-regular);
-  flex: none;
+.think.streaming .think-head {
+  background-image: linear-gradient(
+    100deg,
+    var(--color-text-faint) 0%,
+    var(--color-text-faint) 38%,
+    var(--color-text) 50%,
+    var(--color-text-faint) 62%,
+    var(--color-text-faint) 100%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: tool-text-sweep 1.8s linear infinite;
 }
-
-.think.streaming .think-title {
-  animation: ui-breathe 1.6s var(--ease-in-out) infinite;
+.think.streaming .think-head .think-title {
+  color: transparent;
+}
+.think.streaming .think-head .think-car,
+.think.streaming .think-head .think-ic {
+  color: var(--color-text-faint);
 }
 @media (prefers-reduced-motion: reduce) {
   .think {
     transition: none;
   }
-  .think.streaming .think-title {
+  .think.streaming .think-head {
     animation: none;
+    background: none;
+    color: var(--color-text-muted);
+  }
+  .think.streaming .think-head .think-title {
+    color: inherit;
   }
 }
 
@@ -205,19 +196,15 @@ function onHeadClick(): void {
 .think-body-inner::before {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc((var(--think-gutter) - var(--p-hairline)) / 2);
-  width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
+  top: 6px;
+  bottom: 4px;
+  left: 9.75px;
+  width: 0.5px;
+  background: var(--color-line);
 }
 
 .think-text {
-  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-ui);
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
   white-space: pre-wrap;
@@ -227,6 +214,6 @@ function onHeadClick(): void {
 }
 
 .mob .think-text {
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
 }
 </style>

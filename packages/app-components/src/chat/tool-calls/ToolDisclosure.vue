@@ -4,14 +4,17 @@ import { useI18n } from 'vue-i18n';
 import { Icon, StatusDot, Tooltip } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import './toolPanel.css';
+import { RecoveredToolKey } from './toolStatusContext';
 
 const props = withDefaults(
   defineProps<{
     status: 'running' | 'ok' | 'error' | 'suspended' | 'cancelled';
     open?: boolean;
     expandable?: boolean;
+    soft?: boolean;
   }>(),
-  { open: false, expandable: false },
+  { open: false, expandable: false, soft: false },
 );
 
 const emit = defineEmits<{ toggle: [] }>();
@@ -20,6 +23,8 @@ const { t } = useI18n();
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
+const recoveredTool = inject(RecoveredToolKey, undefined);
+const effectiveSoft = computed(() => props.soft || (props.status === 'error' && recoveredTool?.() === true));
 
 function toggle(): void {
   if (!props.expandable) return;
@@ -35,12 +40,36 @@ const chevronLabel = computed(() =>
 </script>
 
 <template>
-  <div class="tool-line" :class="{ open, expandable, err: status === 'error' }">
+  <div
+    class="tool-line"
+    :class="{
+      open,
+      expandable,
+      soft: effectiveSoft,
+      err: status === 'error' && !effectiveSoft,
+      'is-running': status === 'running',
+      'is-cancelled': status === 'cancelled',
+    }"
+  >
     <div ref="headEl" class="tl-head" :class="{ clickable: expandable }" @click="toggle">
       <span class="tl-ic" aria-hidden="true"><slot name="leading" /></span>
       <span class="tl-main">
         <span class="tl-lead">
           <slot />
+          <slot name="status">
+            <span
+              v-if="status === 'error' && !effectiveSoft"
+              class="tl-status error tl-status-err"
+              role="status"
+              :aria-label="status"
+            >· {{ t('tools.agent.status.error') }}</span>
+            <span
+              v-else-if="status === 'cancelled'"
+              class="tl-status cancelled tl-status-dim"
+              role="status"
+              :aria-label="status"
+            >· {{ t('tools.agent.status.cancelled') }}</span>
+          </slot>
           <Tooltip v-if="expandable" :text="chevronLabel">
             <button
               class="tl-car"
@@ -55,10 +84,8 @@ const chevronLabel = computed(() =>
         </span>
         <span class="tl-tail">
           <slot name="trailing" />
-          <span v-if="status !== 'ok'" class="tl-status" :class="status" role="status" :aria-label="status">
-            <Icon v-if="status === 'error' || status === 'cancelled'" name="close" size="sm" />
-            <StatusDot v-else-if="status === 'suspended'" status="suspended" />
-            <StatusDot v-else status="running" />
+          <span v-if="status === 'suspended'" class="tl-status suspended" role="status" :aria-label="status">
+            <StatusDot status="suspended" />
           </span>
         </span>
       </span>
@@ -75,7 +102,7 @@ const chevronLabel = computed(() =>
 
 <style scoped>
 .tool-line {
-  --tl-gutter: var(--tool-row-line-height);
+  --tl-gutter: 20px;
   --tl-gap: var(--space-2);
   --tl-indent: calc(var(--tl-gutter) + var(--tl-gap));
   transition: margin-top var(--duration-base) var(--ease-out);
@@ -91,7 +118,9 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--tl-gap);
   width: 100%;
-  min-height: var(--tl-gutter);
+  height: var(--tool-row-line-height);
+  min-height: var(--tool-row-line-height);
+  overflow: hidden;
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--tool-row-font-size);
@@ -112,7 +141,7 @@ const chevronLabel = computed(() =>
   align-items: center;
   justify-content: center;
   flex: none;
-  width: var(--tool-row-icon-size);
+  width: var(--tl-gutter);
   height: var(--tl-gutter);
   color: inherit;
 }
@@ -137,6 +166,7 @@ const chevronLabel = computed(() =>
   align-items: center;
   gap: var(--space-1);
   min-width: 0;
+  overflow: hidden;
 }
 
 .tl-tail {
@@ -166,8 +196,9 @@ const chevronLabel = computed(() =>
   align-items: center;
   justify-content: center;
   align-self: center;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -183,6 +214,8 @@ const chevronLabel = computed(() =>
   box-shadow: var(--p-focus-ring);
 }
 .tl-car-ic {
+  width: 12px;
+  height: 12px;
   transition: transform var(--duration-base) var(--ease-out);
 }
 .tool-line.open .tl-car-ic {
@@ -210,19 +243,15 @@ const chevronLabel = computed(() =>
 .tl-body-inner::before {
   content: '';
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc((var(--tl-gutter) - var(--p-hairline)) / 2);
-  width: var(--p-hairline);
-  background-image: repeating-linear-gradient(
-    to bottom,
-    var(--color-line) 0 2px,
-    transparent 2px 4px
-  );
+  top: 6px;
+  bottom: 4px;
+  left: 9.75px;
+  width: 0.5px;
+  background: var(--color-line);
 }
 .tl-body-content {
-  padding-top: 6px;
-  padding-bottom: var(--space-1);
+  padding-top: var(--tool-panel-top-gap);
+  padding-bottom: 0;
 }
 
 .tl-lead :slotted(.tl-name) {
@@ -238,7 +267,9 @@ const chevronLabel = computed(() =>
   white-space: nowrap;
 }
 .tl-lead :slotted(.tl-faint) {
-  color: inherit;
+  color: var(--color-text-quaternary);
+  font-size: inherit;
+  line-height: inherit;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -262,17 +293,17 @@ const chevronLabel = computed(() =>
   white-space: nowrap;
   border: none;
   border-radius: var(--radius-xs);
-  background: transparent;
-  padding: 0;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
+  background: var(--color-fill-1);
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 16px;
   cursor: pointer;
 }
 .tl-lead :deep(.tl-file):hover {
   color: var(--color-text-muted);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  background: var(--color-fill-2);
+  text-decoration: none;
 }
 .tl-lead :deep(.tl-file):focus-visible {
   outline: none;
@@ -301,7 +332,7 @@ const chevronLabel = computed(() =>
 }
 .tl-tail :slotted(.tl-chip) {
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
+  font-size: inherit;
   flex: none;
   white-space: nowrap;
 }

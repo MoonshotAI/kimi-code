@@ -31,6 +31,9 @@ watch(() => props.tool.defaultExpanded, (expanded) => {
     <template #leading><Icon :name="glyph.icon" size="sm" /></template>
     <span :class="glyph.quiet ? 'tl-chip' : 'tl-name'">{{ presentation.label }}</span>
     <span v-if="presentation.detail" :class="glyph.quiet ? 'tl-faint' : 'tl-dim'">{{ presentation.detail }}</span>
+    <template #status>
+      <span v-if="presentation.status === 'error' && !/失败|failed|couldn['’]t|could not/i.test(`${presentation.label} ${presentation.detail ?? ''}`)" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
+    </template>
     <template #trailing>
       <BrowserReceiptThumb
         v-if="receiptId && context.sessionId"
@@ -40,7 +43,6 @@ watch(() => props.tool.defaultExpanded, (expanded) => {
         :label="t('tools.browser.detail.receiptOpen')"
         @open-media="emit('openMedia', $event)"
       />
-      <span v-if="tool.timing" class="tl-chip">{{ tool.timing }}</span>
     </template>
     <template #body>
       <BrowserToolDetails

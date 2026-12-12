@@ -35,7 +35,6 @@ import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import ThinkingBlock from './ThinkingBlock.vue';
 import SessionRatingRow from './SessionRatingRow.vue';
-import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
@@ -51,7 +50,7 @@ import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
 import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
+import { copyTextToClipboard, formatDuration, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '@moonshot-ai/app-client/lib';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '@moonshot-ai/app-composer/model';
@@ -580,6 +579,47 @@ const workingLabel = computed(() => {
       (last.tools?.length ?? 0) > 0);
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
 });
+
+const hasTransientWorkingNotice = computed(() => {
+  if (activeRetry.value !== null) return true;
+  const steer = latestSteer.value;
+  if (steer === undefined) return false;
+  return steer.phase === 'sending' || steer.phase === 'accepted' || !steerContinuationStarted(steer.index);
+});
+const workingStartedMs = ref<number | null>(null);
+const workingNowMs = ref(Date.now());
+
+watch(
+  [showWorking, () => props.turns.at(-1)?.createdAt],
+  ([working], _, onCleanup) => {
+    if (!working) {
+      workingStartedMs.value = null;
+      return;
+    }
+    if (workingStartedMs.value === null) {
+      const last = props.turns.at(-1);
+      const createdMs = last?.role === 'assistant' && last.createdAt ? Date.parse(last.createdAt) : Number.NaN;
+      const now = Date.now();
+      workingStartedMs.value = Number.isFinite(createdMs) && createdMs <= now ? createdMs : now;
+      workingNowMs.value = now;
+    }
+    const timer = setInterval(() => {
+      workingNowMs.value = Date.now();
+    }, 1000);
+    onCleanup(() => clearInterval(timer));
+  },
+  { immediate: true },
+);
+
+const workingElapsedLabel = computed(() => {
+  if (workingStartedMs.value === null) return '0s';
+  const elapsed = Math.max(0, workingNowMs.value - workingStartedMs.value);
+  return elapsed < 1000 ? '0s' : formatDuration(elapsed);
+});
+
+const workingDisplayLabel = computed(() =>
+  hasTransientWorkingNotice.value ? workingLabel.value : workingElapsedLabel.value,
+);
 
 const turnFailedTitle = computed(() =>
   props.turnError?.endReason === 'max_steps'
@@ -1921,9 +1961,17 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     >
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
+<<<<<<< HEAD
           :label="showWorking ? workingLabel : ''"
           :label-detail="showWorking ? workingLabelDetail : null"
           :idle="!showWorking"
+=======
+          :label="isCompacting ? t('conversation.compacting') : showWorking ? workingDisplayLabel : ''"
+          :aria-label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
+          :label-detail="isCompacting || !showWorking ? null : workingLabelDetail"
+          :idle="!showWorking && !isCompacting"
+          :static-label="isCompacting"
+>>>>>>> 9549335c8 (feat(desktop): refresh in-stream tool call panels and working timer)
         >
           <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>

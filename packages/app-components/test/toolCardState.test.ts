@@ -145,7 +145,8 @@ describe('tool card disclosure state', () => {
     await settle();
     const indicator = host.querySelector('.tl-status.cancelled');
     expect(indicator).not.toBeNull();
-    expect(indicator?.querySelector('[data-icon="close"]')).not.toBeNull();
+    expect(indicator?.textContent).toBe('· Cancelled');
+    expect(indicator?.querySelector('[data-icon="close"]')).toBeNull();
   });
 });
 

@@ -61,22 +61,29 @@ function openPath(path: string): void {
 </template>
 
 <style scoped>
+.tp:has(.file-list) {
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+}
 .file-list {
   display: flex;
   flex-direction: column;
+  gap: 2px;
 }
 .file-row {
   width: 100%;
+  margin: 0;
+  padding: 0 var(--space-1);
+  box-sizing: border-box;
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   background: transparent;
-  padding: 0;
   font-family: var(--font-mono);
-  font-size: var(--content-font-size);
-  line-height: 1.571;
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
   font-feature-settings: "liga" 0, "calt" 0;
   font-variant-ligatures: none;
-  color: var(--color-text);
+  color: var(--color-text-muted);
   text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -84,7 +91,8 @@ function openPath(path: string): void {
   cursor: pointer;
 }
 .file-row:hover {
-  color: var(--color-accent);
+  background: var(--color-fill-2);
+  color: var(--color-text);
 }
 .file-row:focus-visible {
   outline: none;
