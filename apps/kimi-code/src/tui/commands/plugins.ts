@@ -63,14 +63,8 @@ interface ShowPluginsPickerOptions {
   readonly marketplaceSource?: string;
 }
 
-interface PluginMcpServerHint {
-  readonly server: string;
-  readonly text: string;
-}
-
 interface ShowPluginMcpPickerOptions {
   readonly selectedServer?: string;
-  readonly serverHint?: PluginMcpServerHint;
 }
 
 type PluginApi = Pick<
@@ -160,7 +154,7 @@ export async function handlePluginsCommand(host: SlashCommandHost, rawArgs: stri
       }
       await session.setPluginMcpServerEnabled(id, server, action === 'enable');
       host.showStatus(
-        `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}. Run /reload or /new to apply.`,
+        `${action === 'enable' ? 'Enabled' : 'Disabled'} MCP server ${server} for ${id}.`,
       );
       return;
     }
@@ -357,7 +351,6 @@ async function showPluginMcpPicker(
     new PluginMcpSelectorComponent({
       info,
       selectedServer: options?.selectedServer,
-      serverHint: options?.serverHint,
       onSelect: (selection) => {
         void handlePluginMcpSelection(host, selection).catch((error: unknown) => {
           host.showError(`/plugins mcp failed: ${formatErrorMessage(error)}`);
@@ -539,7 +532,7 @@ async function installCapabilityFromPanel(
         `${label} installation did not complete. Check the logs and install again from /plugins.`,
       );
     }
-    host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
+    host.showStatus(CAPABILITY_RECONNECT_HINT, 'warning');
     return;
   }
   if (capabilityId === 'kimi-webbridge') {
@@ -555,7 +548,7 @@ async function installCapabilityFromPanel(
     return;
   }
   host.showStatus(`${label} is installed.`);
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
+  host.showStatus(CAPABILITY_RECONNECT_HINT, 'warning');
 }
 
 async function installFromPanel(
@@ -627,7 +620,7 @@ async function applyPluginEnabled(
   id: string,
   enabled: boolean,
   showStatus = true,
-): Promise<string> {
+): Promise<string | undefined> {
   const session = await resolvePluginApi(host);
   await session.setPluginEnabled(id, enabled);
   let info: PluginInfo | undefined;
@@ -636,15 +629,15 @@ async function applyPluginEnabled(
   } catch {
     info = undefined;
   }
-  const mcpHint =
-    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount
-      ? ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`
-      : '';
+  const hasDisabledMcp =
+    enabled && info !== undefined && info.mcpServerCount > info.enabledMcpServerCount;
+  const mcpHint = hasDisabledMcp
+    ? ` Some MCP servers are disabled; re-enable with /plugins mcp enable ${id} <server>.`
+    : '';
   if (showStatus) {
-    host.showStatus(`${enabled ? 'Enabled' : 'Disabled'} ${id}. Run /reload or /new to apply.${mcpHint}`);
+    host.showStatus(`${enabled ? 'Enabled' : 'Disabled'} ${id}.${mcpHint}`);
   }
-  const inlineMcpHint = mcpHint.length > 0 ? ' · MCP servers disabled' : '';
-  return `${pluginInlineChangeHint()}${inlineMcpHint}`;
+  return hasDisabledMcp ? 'MCP servers disabled' : undefined;
 }
 
 async function handlePluginsPanelSelection(
@@ -660,7 +653,7 @@ async function handlePluginsPanelSelection(
       await showPluginsPicker(host, {
         initialTab: 'installed',
         selectedId: selection.id,
-        pluginHint: { id: selection.id, text: hint },
+        ...(hint === undefined ? {} : { pluginHint: { id: selection.id, text: hint } }),
       });
       return;
     }
@@ -716,10 +709,6 @@ async function handlePluginMcpSelection(
       ).setPluginMcpServerEnabled(selection.pluginId, selection.server, selection.enabled);
       await showPluginMcpPicker(host, selection.pluginId, {
         selectedServer: selection.server,
-        serverHint: {
-          server: selection.server,
-          text: pluginInlineChangeHint(),
-        },
       });
       return;
     case 'back':
@@ -735,9 +724,7 @@ async function removePlugin(host: SlashCommandHost, id: string): Promise<void> {
     host.showStatus(
       'Note: the runtime binaries were left untouched, but Kimi Code plugin wiring is disabled for new sessions. Restart Kimi Code before reinstalling from the Official tab.',
     );
-    return;
   }
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
 }
 
 async function renderPluginsList(
@@ -801,7 +788,7 @@ async function installPluginFromMarketplace(
   showPluginInstallResult(host, beforeList, summary);
 }
 
-const PLUGIN_RELOAD_HINT = 'Run /new or /reload to apply plugin changes.';
+const CAPABILITY_RECONNECT_HINT = 'Run /reload or /new to connect the newly installed service.';
 
 const WEBBRIDGE_POST_INSTALL_MARKDOWN = [
   '*Two steps left to use Kimi Browser Extension:*',
@@ -829,7 +816,6 @@ function showPluginInstallResult(
       : '';
   const action = describeInstallAction(previous, summary);
   host.showStatus(`${action} (${summary.id}).${mcpHint}`);
-  host.showStatus(PLUGIN_RELOAD_HINT, 'warning');
   if (QUOTA_CONSUMING_PLUGIN_IDS.includes(summary.id) && isOfficialPluginInstall(summary)) {
     host.showStatus(PLUGIN_QUOTA_NOTE, 'warning');
   }
@@ -884,8 +870,4 @@ function resolvePluginInstallSource(source: string, workDir: string): string {
   if (trimmed === '~') return osHomedir();
   if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
-}
-
-function pluginInlineChangeHint(): string {
-  return 'run /reload or /new to apply';
 }

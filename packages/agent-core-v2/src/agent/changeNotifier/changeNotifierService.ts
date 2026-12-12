@@ -24,7 +24,11 @@ import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import {
+  DEFAULT_AGENT_PROFILE_NAME,
+  type AgentProfile,
+  type AgentProfileContext,
+} from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   extractAgentsMdPathsFromSystemPrompt,
@@ -87,7 +91,12 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
   private restoredChangesPending = false;
   private workspaceDirsNotificationTail: Promise<void> = Promise.resolve();
 
-  private legacySubagentBaseline: { readonly names: readonly string[] } | undefined;
+  private legacySubagentBaseline:
+    | {
+        readonly names: readonly string[];
+        readonly profiles: Readonly<Record<string, string>>;
+      }
+    | undefined;
 
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
@@ -151,13 +160,19 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         void this.notifyWorkspaceDirsChanges();
       }),
     );
-    void this.agentCatalog.ready.then(() => {
-      if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
-      if (this.snapshot.subagentNames !== undefined) return;
-      this.legacySubagentBaseline = {
-        names: this.agentCatalog.list().map((profile) => profile.name),
-      };
-    });
+    void this.agentCatalog.ready
+      .then(() => {
+        if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
+        if (this.snapshot.subagentNames !== undefined) return;
+        const profiles = this.agentCatalog.list();
+        this.legacySubagentBaseline = {
+          names: profiles.map((profile) => profile.name),
+          profiles: hashSubagentProfiles(profiles),
+        };
+      })
+      .catch((error: unknown) => {
+        this.log.warn('subagent baseline seeding failed', { error });
+      });
   }
 
   private armRestoredChangesCheck(): void {
@@ -295,10 +310,19 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       await this.agentCatalog.ready;
       const currentProfileList = this.agentCatalog.list();
       const currentProfiles = currentProfileList.map((profile) => profile.name);
+      const currentHashes = hashSubagentProfiles(currentProfileList);
       const snapshot = this.snapshot;
-      if (
+      const namesUnchanged =
         snapshot.subagentNames !== undefined &&
-        sameStringSet(currentProfiles, snapshot.subagentNames)
+        sameStringSet(currentProfiles, snapshot.subagentNames);
+      if (namesUnchanged && snapshot.subagentProfiles === undefined) {
+        await this.recordSnapshot({ subagentProfiles: currentHashes });
+        return;
+      }
+      if (
+        namesUnchanged &&
+        snapshot.subagentProfiles !== undefined &&
+        sameProfileHashes(currentHashes, snapshot.subagentProfiles)
       ) {
         return;
       }
@@ -308,22 +332,35 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         input?.previousSubagentNames ??
         this.legacySubagentBaseline?.names ??
         currentProfiles;
+      const baseHashes = snapshot.subagentProfiles ?? this.legacySubagentBaseline?.profiles;
       const profilesAdded = difference(currentProfiles, baseProfiles).map((name) => {
         const profile = currentProfileList.find((candidate) => candidate.name === name);
         return { name, description: profile?.description, whenToUse: profile?.whenToUse };
       });
       const profilesRemoved = difference(baseProfiles, currentProfiles);
+      const profilesUpdated = currentProfileList
+        .filter(
+          (profile) =>
+            baseProfiles.includes(profile.name) &&
+            baseHashes?.[profile.name] !== undefined &&
+            baseHashes[profile.name] !== currentHashes[profile.name],
+        )
+        .map((profile) => ({
+          name: profile.name,
+          description: profile.description,
+          whenToUse: profile.whenToUse,
+        }));
       const allowlist = this.boundExplicitAllowlist(profileData);
-      const visibleAdded =
-        allowlist === undefined
-          ? profilesAdded
-          : profilesAdded.filter((profile) => allowlist.includes(profile.name));
-      const visibleRemoved =
-        allowlist === undefined
-          ? profilesRemoved
-          : profilesRemoved.filter((name) => allowlist.includes(name));
-      await this.recordSnapshot({ subagentNames: currentProfiles });
-      if (visibleAdded.length + visibleRemoved.length === 0) {
+      const isVisible = (name: string): boolean =>
+        allowlist === undefined || allowlist.includes(name);
+      const visibleAdded = profilesAdded.filter((profile) => isVisible(profile.name));
+      const visibleRemoved = profilesRemoved.filter(isVisible);
+      const visibleUpdated = profilesUpdated.filter((profile) => isVisible(profile.name));
+      await this.recordSnapshot({
+        subagentNames: currentProfiles,
+        subagentProfiles: currentHashes,
+      });
+      if (visibleAdded.length + visibleRemoved.length + visibleUpdated.length === 0) {
         return;
       }
       if (
@@ -336,6 +373,7 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         subagentsChangeText({
           profilesAdded: visibleAdded,
           profilesRemoved: visibleRemoved,
+          profilesUpdated: visibleUpdated,
         }),
         { variant: SUBAGENTS_CHANGE_VARIANT },
       );
@@ -451,11 +489,13 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       await this.projectInfo.ready;
       const files = hashAgentsMdContents(splitAgentsMdFiles(seed.agentsMd, seed.agentsMdPaths));
       const snapshot = this.snapshot;
+      const subagentProfiles = this.agentCatalog.list();
       await this.recordSnapshot({
         agentsMdHash: undefined,
         agentsMdFiles: files,
         skillsHash: hashText(seed.skillsListing),
-        subagentNames: this.agentCatalog.list().map((profile) => profile.name),
+        subagentNames: subagentProfiles.map((profile) => profile.name),
+        subagentProfiles: hashSubagentProfiles(subagentProfiles),
         workspacePrimaryByWorkspace:
           snapshot.workspacePrimaryByWorkspace ?? { ...this.projectInfo.primaryByWorkspace },
         workspaceAdditionalDirs:
@@ -475,6 +515,8 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         agentsMdFiles: next.agentsMdFiles !== undefined ? { ...next.agentsMdFiles } : null,
         skillsHash: next.skillsHash ?? null,
         subagentNames: next.subagentNames !== undefined ? [...next.subagentNames] : null,
+        subagentProfiles:
+          next.subagentProfiles !== undefined ? { ...next.subagentProfiles } : null,
         modelPool:
           next.modelPool !== undefined
             ? { ...next.modelPool, models: { ...next.modelPool.models } }
@@ -501,6 +543,51 @@ function difference(left: readonly string[], right: readonly string[]): string[]
 
 function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((item) => right.includes(item));
+}
+
+const PROFILE_FINGERPRINT_CONTEXT: AgentProfileContext = new Proxy(
+  {},
+  {
+    get: (_target, key) => `$<${String(key)}>$`,
+  },
+);
+
+function profilePromptFingerprint(profile: AgentProfile): string {
+  if (typeof profile.systemPrompt !== 'function') return '';
+  try {
+    return profile.systemPrompt(PROFILE_FINGERPRINT_CONTEXT);
+  } catch (error) {
+    return `error:${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+function hashSubagentProfiles(profiles: readonly AgentProfile[]): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const profile of profiles) {
+    result[profile.name] = hashText(
+      JSON.stringify({
+        description: profile.description ?? null,
+        whenToUse: profile.whenToUse ?? null,
+        tools: profile.tools ?? null,
+        disallowedTools: profile.disallowedTools ?? null,
+        subagents: profile.subagents ?? null,
+        prompt: profilePromptFingerprint(profile),
+      }),
+    );
+  }
+  return result;
+}
+
+function sameProfileHashes(
+  current: Readonly<Record<string, string>>,
+  previous: Readonly<Record<string, string>>,
+): boolean {
+  const currentNames = Object.keys(current);
+  const previousNames = Object.keys(previous);
+  return (
+    currentNames.length === previousNames.length &&
+    currentNames.every((name) => current[name] === previous[name])
+  );
 }
 
 function hashAgentsMdContents(contents: ReadonlyMap<string, string>): Record<string, string> {
@@ -599,6 +686,11 @@ function subagentsChangeText(diff: {
     readonly whenToUse?: string;
   }[];
   readonly profilesRemoved: readonly string[];
+  readonly profilesUpdated?: readonly {
+    readonly name: string;
+    readonly description?: string;
+    readonly whenToUse?: string;
+  }[];
 }): string {
   const lines = ['The available subagent profiles changed:'];
   if (diff.profilesAdded.length > 0) {
@@ -607,7 +699,15 @@ function subagentsChangeText(diff: {
   if (diff.profilesRemoved.length > 0) {
     lines.push(`- Profiles removed: ${diff.profilesRemoved.join(', ')}`);
   }
+  if (diff.profilesUpdated !== undefined && diff.profilesUpdated.length > 0) {
+    lines.push(`- Profiles updated: ${diff.profilesUpdated.map(addedProfileLabel).join(', ')}`);
+  }
   lines.push('You can use them right away — the Agent tool validates subagent_type against the live catalog.');
+  if (diff.profilesUpdated !== undefined && diff.profilesUpdated.length > 0) {
+    lines.push(
+      'For updated profiles, follow the latest details above over any older descriptions in the frozen Agent tool schema; newly spawned subagents use the updated definitions.',
+    );
+  }
   return lines.join('\n');
 }
 
