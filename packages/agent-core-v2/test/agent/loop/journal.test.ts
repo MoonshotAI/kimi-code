@@ -245,6 +245,65 @@ describe('loop journal restore', () => {
     expect(parts).toMatchObject([{ stepUuid: 'logical-step-1' }]);
   });
 
+  it('records the model and request id of the attempt that produced each step on step.end', () => {
+    const records: WireRecord[] = [];
+    const journal = new LoopJournal(memoryWire(records), 'main');
+    const requested = (step: number, model: string, modelAlias: string, kind?: 'compaction'): LoopEmitted => ({
+      type: 'llm.requested',
+      turnId: 0,
+      step,
+      provider: `${model}-provider`,
+      model,
+      modelAlias,
+      ...(kind === undefined ? {} : { kind }),
+      systemPromptHash: 'h',
+      toolsHash: 't',
+      messageCount: 1,
+    });
+    journal.append({ type: 'turn.started', turnId: 0, trigger: 'normal', message: prompt('p1') });
+    journal.append({ type: 'step.started', turnId: 0, step: 1, stepId: 'step-1' });
+    journal.append({ type: 'llm.started', turnId: 0, step: 1, provider: 'first-provider', model: 'first', messageCount: 1 });
+    journal.append(requested(1, 'first', 'first-alias'));
+    journal.append({ type: 'llm.delta.request_id', turnId: 0, step: 1, requestId: 'req-failed' });
+    journal.append({
+      type: 'llm.retry',
+      turnId: 0,
+      step: 1,
+      reason: 'backoff',
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 3,
+      delayMs: 1,
+      error: { kind: 'provider', message: 'boom', retryable: true },
+    });
+    journal.append(requested(1, 'second', 'second-alias'));
+    journal.append({ type: 'message.appended', turnId: 0, step: 1, source: 'llm', message: assistant('first reply') });
+    journal.append({ type: 'step.ended', turnId: 0, step: 1, outcome: { type: 'done' } });
+
+    journal.append({ type: 'step.started', turnId: 0, step: 2, stepId: 'step-2' });
+    journal.append({ type: 'llm.started', turnId: 0, step: 2, provider: 'second-provider', model: 'second', messageCount: 2 });
+    journal.append(requested(2, 'second', 'second-alias'));
+    journal.append({ type: 'llm.delta.request_id', turnId: 0, step: 2, requestId: 'req-2' });
+    journal.append(requested(2, 'compactor', 'compactor-alias', 'compaction'));
+    journal.append({ type: 'message.appended', turnId: 0, step: 2, source: 'llm', message: assistant('second reply') });
+    journal.append({ type: 'step.ended', turnId: 0, step: 2, outcome: { type: 'done' } });
+
+    const ends = records
+      .filter((record) => record.type === 'context.append_loop_event')
+      .map((record) => record['event'] as LoopRecordedEvent)
+      .filter((event) => event.type === 'step.end');
+    expect(ends).toHaveLength(2);
+    expect(ends[0]).toMatchObject({ uuid: 'step-1', provider: 'second-provider', model: 'second', modelAlias: 'second-alias' });
+    expect(ends[0]).not.toHaveProperty('requestId', 'req-failed');
+    expect(ends[1]).toMatchObject({
+      uuid: 'step-2',
+      provider: 'second-provider',
+      model: 'second',
+      modelAlias: 'second-alias',
+      requestId: 'req-2',
+    });
+  });
+
   it('writes step-setup reminders before step.begin so wire 1.5 readers keep reminder order', () => {
     const records: WireRecord[] = [];
     const journal = new LoopJournal(memoryWire(records), 'main');
