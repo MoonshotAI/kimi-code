@@ -19,6 +19,12 @@ import type { IAgentStateService } from '#/agent/state/agentState';
 import type { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
+import {
+  hasSettledToolResult,
+  settledToolIsError,
+  settledToolNote,
+  toolExecutionMetadata,
+} from '#/agent/toolExecutor/toolPrepared';
 import type { AgentPromptProjection, ActivePrompt, PendingTurn } from './promptProjection';
 import {
   pairedRequestMessages,
@@ -269,28 +275,31 @@ export class AgentTurnProjection {
       case 'tool.started': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const prepared = handler?.snapshot().prepared;
-        return { ...event, display: prepared?.kind === 'execute' ? prepared.display : undefined };
+        const execution = prepared === undefined
+          ? undefined
+          : toolExecutionMetadata(prepared, event.toolCall.name);
+        return { ...event, display: execution?.display };
       }
       case 'tool.ended': {
         const handler = event.taskId === undefined ? undefined : toolExecutor.handler(event.taskId);
         const snapshot = handler?.snapshot();
         const settled = snapshot?.result;
-        const hasLegacyResult = snapshot?.prepared?.hasResult === true;
+        const hasResult = settled !== undefined && hasSettledToolResult(snapshot, settled);
         const toolMessage = event.outcome.message;
         const { output, note } = settled === undefined
           ? { output: toolMessage.content, note: undefined }
-          : splitSettledToolContent(settled, hasLegacyResult ? snapshot?.prepared?.note : undefined);
+          : splitSettledToolContent(settled, hasResult ? settledToolNote(snapshot) : undefined);
         return {
           ...event,
           result: {
             output,
             isError: event.outcome.type !== 'succeeded'
               ? true
-              : settled === undefined ? undefined : snapshot?.prepared?.isError,
+              : settled === undefined ? undefined : settledToolIsError(snapshot),
             note,
             durationMs: toolMessage.attributes?.durationMs,
-            stopTurn: hasLegacyResult ? settled?.stopTurn : undefined,
-            stopTurnReason: hasLegacyResult ? settled?.stopTurnReason : undefined,
+            stopTurn: hasResult ? settled?.stopTurn : undefined,
+            stopTurnReason: hasResult ? settled?.stopTurnReason : undefined,
           },
         };
       }

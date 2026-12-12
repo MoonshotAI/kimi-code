@@ -20,12 +20,12 @@ import { IAgentTowerService } from '#/features/tower/tower';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
 import {
-  LegacyExecutableToolAdapter,
   ToolExecutor as HandlerToolExecutor,
   isToolDetachAck,
   type LegacyToolAgentContext,
   type ToolExecutionResponse,
 } from '#/tool/executor';
+import { runNativeTool } from '../../../tools/fixtures/execute-tool';
 import type { TowerSpawnInput } from '#/features/tower/sandbox/schemas';
 import { TowerSpawnOp } from '#/features/tower/sandbox/ops/spawn';
 import { TOWER_MODE_USER_ENABLED_ONLY } from '#/features/tower/sandbox/ops/support';
@@ -243,7 +243,7 @@ describe('TowerSpawnOp', () => {
       get: (alias: string) => ({ id: alias, ...modelMeta[alias] }) as Model,
     } as unknown as IProviderCatalogService);
     executor = new HandlerToolExecutor<LegacyToolAgentContext>([]);
-    executor.addExecute(new LegacyExecutableToolAdapter(ix.createInstance(TowerSpawnOp)));
+    executor.addExecute(ix.createInstance(TowerSpawnOp));
   });
 
   afterEach(async () => {
@@ -393,9 +393,13 @@ describe('TowerSpawnOp', () => {
   it('rejects non-main callers with the main-agent-only error before any work', async () => {
     ix.stub(IAgentScopeContext, { agentId: 'agent-w1', scope: (subKey?: string) => subKey ?? '' });
 
-    const result = ix.createInstance(TowerSpawnOp).resolveExecution(WORKER_ARGS);
+    const result = await runNativeTool(ix.createInstance(TowerSpawnOp), {
+      turnId: 0,
+      toolCallId: 'call_spawn',
+      args: WORKER_ARGS,
+    });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       output: 'Tower orchestration tools are only supported by the main agent.',
       isError: true,
     });

@@ -3,7 +3,15 @@ import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ToolResult } from '#/tool/toolContract';
 import { splitSettledToolContent } from '#/agent/toolExecutor/legacyHooks';
-import { isToolDetachAck, legacyToolDurationMs } from '#/tool/executor';
+import {
+  hasSettledToolResult,
+  settledToolIsError,
+  settledToolNote,
+  settledToolOpenFields,
+  telemetryToolDurationMs,
+  toolExecutionMetadata,
+} from '#/agent/toolExecutor/toolPrepared';
+import { isToolDetachAck } from '#/tool/executor';
 
 export interface LegacyExecutionResult {
   readonly toolCallId: string;
@@ -44,14 +52,10 @@ export async function executeLegacyTool(
       const final = await handler.wait();
       const snapshot = handler.snapshot();
       const prepared = snapshot.prepared;
-      const { output, note } = splitSettledToolContent(final, prepared?.note);
-      const openFields = prepared?.hasResult === true
-        ? {
-            ...(prepared.spill === undefined ? {} : { spill: prepared.spill }),
-            ...(prepared.spillExempt === undefined ? {} : { spillExempt: prepared.spillExempt }),
-            ...(prepared.truncated === undefined ? {} : { truncated: prepared.truncated }),
-          }
-        : {};
+      const hasResult = hasSettledToolResult(snapshot, final);
+      const { output, note } = splitSettledToolContent(final, hasResult ? settledToolNote(snapshot) : undefined);
+      const { note: _openNote, brief: _openBrief, isError: _openIsError, ...openFields } = settledToolOpenFields(snapshot, final);
+      const execution = prepared === undefined ? undefined : toolExecutionMetadata(prepared, call.name);
       const content = (value: typeof final.content) => value.every((part) => part.type === 'text')
         ? value.map((part) => part.type === 'text' ? part.text : '').join('')
         : value;
@@ -59,16 +63,16 @@ export async function executeLegacyTool(
         ...openFields,
         ...(note === undefined ? {} : { note }),
         output: final.outcome.type !== 'success' ? content(final.content) : output,
-        isError: final.outcome.type === 'success' ? prepared?.isError : true,
-        description: prepared?.kind === 'execute' ? prepared.description : undefined,
-        display: prepared?.kind === 'execute' ? prepared.display : undefined,
-        approvalRule: prepared?.kind === 'execute' ? prepared.approvalRule : undefined,
+        isError: final.outcome.type === 'success' ? settledToolIsError(snapshot) : true,
+        description: execution?.description,
+        display: execution?.display,
+        approvalRule: execution?.approvalRule,
       };
       return {
         toolCallId: call.id,
         toolName: call.name,
         result,
-        durationMs: legacyToolDurationMs(snapshot),
+        durationMs: telemetryToolDurationMs(snapshot),
       };
     } finally {
       options.signal?.removeEventListener('abort', onAbort);

@@ -11,6 +11,7 @@ import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessi
 import { mcpResultToExecutableOutput } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
 import { renderToolResultForModel } from '@moonshot-ai/agent-core-v2/agent/contextMemory/toolResultRender';
 import { IReadTool, ReadInputSchema, type ReadInput } from '@moonshot-ai/agent-core-v2/agent/tools/os/read/read';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { bashPathOf, createGitWorktree, deferred, FAKE_MCP_SERVER, fakeMcpServer, removeDirectory, slashPathOf, until } from '@moonshot-ai/testkit/fixtures';
 import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
@@ -153,6 +154,25 @@ function goalContinuationStarts(events: readonly Event2<any>[]): readonly Event2
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+async function executeReadTool(
+  reader: IReadTool,
+  args: ReadInput,
+  toolCallId: string,
+): Promise<{ readonly output: string; readonly note?: string }> {
+  const executor = new ToolExecutor([reader]);
+  const handler = executor.execute(
+    { type: 'function', id: toolCallId, name: reader.name, arguments: JSON.stringify(args) },
+    { origin: 'loop', turnId: 1 },
+  );
+  const result = await handler.wait();
+  if (result.outcome.type !== 'success') {
+    throw new Error(`Read failed: ${JSON.stringify(result.outcome)}`);
+  }
+  const output = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+  const note = handler.fields()['note'];
+  return { output, ...(typeof note === 'string' ? { note } : {}) };
 }
 
 describe('server-v2 /api/v1/sessions', () => {
@@ -3389,11 +3409,8 @@ describe('server-v2 /api/v1/sessions', () => {
     await sourceAgents.create({ agentId: MAIN_AGENT_ID });
     let reader = sourceAgents.handleOf(MAIN_AGENT_ID)!.accessor.get(IReadTool);
     let args: ReadInput | undefined = { path: reference, max_chars: 1000 };
-    const firstExecution = await reader.resolveExecution(args);
-    if (firstExecution.isError === true) throw new Error(JSON.stringify(firstExecution.output));
-    const first = await firstExecution.execute({ turnId: 1, toolCallId: 'read-first', signal: new AbortController().signal });
-    expect(first.isError).not.toBe(true);
-    let recovered = (first.output as string).replaceAll(/^\d+\t/gm, '');
+    const first = await executeReadTool(reader, args, 'read-first');
+    let recovered = first.output.replaceAll(/^\d+\t/gm, '');
     const firstNext = /Next Read: (\{[^\n]*\})/.exec(first.note ?? '')?.[1];
     expect(firstNext).toBeDefined();
     args = ReadInputSchema.parse(JSON.parse(firstNext!));
@@ -3409,12 +3426,9 @@ describe('server-v2 /api/v1/sessions', () => {
     let pages = 0;
     while (args !== undefined && pages < 80) {
       expect(args.path).toBe(reference);
-      const execution = await reader.resolveExecution(args);
-      if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-      const read = await execution.execute({ turnId: 1, toolCallId: `read-${String(pages++)}`, signal: new AbortController().signal });
-      expect(read.isError).not.toBe(true);
+      const read = await executeReadTool(reader, args, `read-${String(pages++)}`);
       if ((args.column_offset ?? 0) === 0) recovered += '\n';
-      recovered += (read.output as string).replaceAll(/^\d+\t/gm, '');
+      recovered += read.output.replaceAll(/^\d+\t/gm, '');
       const next = /Next Read: (\{[^\n]*\})/.exec(read.note ?? '')?.[1];
       args = next === undefined ? undefined : ReadInputSchema.parse(JSON.parse(next));
     }
@@ -3648,15 +3662,11 @@ describe('server-v2 /api/v1/sessions', () => {
 
     const resumed = await resumeSessionById((server as RunningServer).core.accessor, sessionId);
     const resumedMain = resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
-    const execution = await resumedMain.accessor.get(IReadTool).resolveExecution({ path: filePath });
-    expect(execution.isError, JSON.stringify(execution)).not.toBe(true);
-    if (execution.isError) return;
-    const read = await execution.execute({
-      turnId: 1,
-      toolCallId: 'read-legacy-acp',
-      signal: new AbortController().signal,
-    });
-    expect(read.isError).not.toBe(true);
+    const read = await executeReadTool(
+      resumedMain.accessor.get(IReadTool),
+      { path: filePath },
+      'read-legacy-acp',
+    );
     expect(read.output).toContain('legacy ACP read');
     expect(resumedMain.accessor.get(IAgentEnvironmentBindingService).current).toEqual({
       environmentId: 'local',

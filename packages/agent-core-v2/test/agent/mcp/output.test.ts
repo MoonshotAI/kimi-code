@@ -17,7 +17,7 @@ import { StdioMcpClient } from '#/mcpCore/client-stdio';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import type { MCPClient, MCPContentBlock, MCPToolResult } from '#/mcpCore/types';
-import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
+import type { ExecutableToolResult } from '#/tool/toolContract';
 import { sniffImageDimensions } from '#/agent/media/file-type';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
@@ -26,6 +26,7 @@ import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDo
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { hostPathClass, structuredContentStdioServer } from '../../mcpCore/stubs';
+import { runNativeTool, startNativeTool } from '../../tools/fixtures/execute-tool';
 
 function testMediaStore(): ISessionMediaStore {
   const storage = new InMemoryStorageService();
@@ -55,10 +56,6 @@ function runMcpOutput(
 
 function modelText(result: Awaited<ReturnType<typeof mcpResultToExecutableOutput>>): string {
   return renderToolResultForModel(result).map((part) => part.type === 'text' ? part.text : '').join('\n');
-}
-
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
 }
 
 function parseResultExtras(output: string | ContentPart[]): Record<string, unknown> {
@@ -889,9 +886,13 @@ describe('createMcpTool', () => {
       async ping() {},
     };
     const tool = createMcpTool('mcp__example__audio', { name: 'audio', description: 'Example audio', parameters: {} }, client, { attachmentStore: testMediaStore() });
-    const execution = await tool.resolveExecution({});
-    if (execution.isError === true) throw new Error('expected tool execution');
-    await expect(execution.execute({ turnId: 1, toolCallId: 'audio', signal: controller.signal })).rejects.toBe(reason);
+    const settled = await startNativeTool(tool, {
+      turnId: 1,
+      toolCallId: 'audio',
+      args: {},
+      signal: controller.signal,
+    }).wait();
+    expect(settled.outcome).toMatchObject({ type: 'aborted', error: { data: reason } });
     expect(calls).toBe(1);
   });
 
@@ -911,17 +912,14 @@ describe('createMcpTool', () => {
       client,
       { attachmentStore: testMediaStore() },
     );
-    const resolved = tool.resolveExecution({});
-    const execution = isPromiseLike(resolved) ? await resolved : resolved;
-    if (execution.isError === true) throw new Error('expected executable tool call');
 
-    const result = await execution.execute({
+    const result = await runNativeTool(tool, {
       turnId: 1,
       toolCallId: 'call_mcp',
-      signal: new AbortController().signal,
+      args: {},
     });
 
-    expect(result).toEqual({ output: 'ok' });
+    expect(result).toMatchObject({ output: 'ok' });
     expect(result.truncated).toBeUndefined();
   });
 
@@ -946,16 +944,11 @@ describe('createMcpTool', () => {
       client,
       { attachmentStore: testMediaStore(), providerType: () => providerType },
     );
-    const run = async () => {
-      const resolved = tool.resolveExecution({});
-      const execution = isPromiseLike(resolved) ? await resolved : resolved;
-      if (execution.isError === true) throw new Error('expected executable tool call');
-      return execution.execute({
-        turnId: 1,
-        toolCallId: 'call_mcp',
-        signal: new AbortController().signal,
-      });
-    };
+    const run = () => runNativeTool(tool, {
+      turnId: 1,
+      toolCallId: 'call_mcp',
+      args: {},
+    });
 
     expect(JSON.stringify((await run()).output)).toContain('unsupported image format image/heic');
     providerType = 'kimi';

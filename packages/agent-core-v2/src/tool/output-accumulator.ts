@@ -1,4 +1,10 @@
 import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
+import {
+  failedToolReturn,
+  textToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
@@ -74,6 +80,33 @@ export class ToolOutputAccumulator {
       brief: options.brief,
       spill: this.retentionSpill(message),
     };
+  }
+
+  toToolReturn(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
+    message = '',
+    options: { readonly brief?: string } = {},
+  ): ToolReturn {
+    const result = this.ok(message, options);
+    ctx.set({
+      isError: false,
+      ...(result.brief === undefined ? {} : { brief: result.brief }),
+      ...(result.spill === undefined ? {} : { spill: result.spill }),
+    });
+    return textToolReturn(result.output);
+  }
+
+  toErrorToolReturn(
+    ctx: { set(fields: Partial<AgentToolResultFields>): void },
+    message: string,
+    options: { readonly brief?: string } = {},
+  ): ToolReturn {
+    const result = this.error(message, options);
+    ctx.set({
+      ...(result.brief === undefined ? {} : { brief: result.brief }),
+      ...(result.spill === undefined ? {} : { spill: result.spill }),
+    });
+    return failedToolReturn(result.output);
   }
 
   private retentionSpill(suffix?: string): ToolResultSpill | undefined {

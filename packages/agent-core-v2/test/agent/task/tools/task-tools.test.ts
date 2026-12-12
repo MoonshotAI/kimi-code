@@ -31,6 +31,7 @@ import { Event } from '#/_base/event';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { compileToolArgsValidator, validateToolArgs } from '#/tool/args-validator';
 import { LegacyExecutableToolAdapter, ToolExecutor as HandlerToolExecutor } from '#/tool/executor';
+import { isLegacyExecutableTool } from '#/tool/toolContract';
 import {
   createTaskChannel,
   installControlledTask,
@@ -45,7 +46,7 @@ import { onCoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
 import { IEventBus } from '#/app/event/eventBus';
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool, startNativeTool } from '../../../tools/fixtures/execute-tool';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubGoal } from '../../../features/goal/stubs';
@@ -1052,14 +1053,18 @@ describe('WaitForTool', () => {
       processTask({ taskId: 'bash-done0003', status: 'completed', endedAt: 1_700_000_001_000, exitCode: 0 }),
       outputSnapshot('DONE\n'),
     );
-    const onUpdate = vi.fn();
-
-    await executeTool(waitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()), {
-      ...context('wait_done_at_once', { timeout: 10, task_id: taskId }),
-      onUpdate,
+    const statusUpdates = vi.fn();
+    const handler = startNativeTool(
+      waitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
+      context('wait_done_at_once', { timeout: 10, task_id: taskId }),
+    );
+    handler.observe((event) => {
+      if (event.type === 'change' && event.snapshot.fields['status'] !== undefined) statusUpdates();
     });
 
-    expect(onUpdate).not.toHaveBeenCalled();
+    await handler.wait();
+
+    expect(statusUpdates).not.toHaveBeenCalled();
   });
 
   it('reports tasks that finished during the wait without marking them delivered', async () => {
@@ -1155,13 +1160,17 @@ describe('WaitForTool', () => {
 
     const { records, telemetry } = waitTelemetry();
     const controller = new AbortController();
-    const pending = executeTool(
+    const handler = startNativeTool(
       waitForTool(tasks, telemetry, stubFlag(true), stubGoal(), agentScope()),
       context('wait_abort', { timeout: 90, task_id: 'bash-abort01' }, controller.signal),
     );
+    await vi.waitFor(() => {
+      expect(tasks.waitCalls).toHaveLength(1);
+    });
     controller.abort();
 
-    await expect(pending).rejects.toThrow('Aborted');
+    const settled = await handler.wait();
+    expect(settled.outcome.type).toBe('aborted');
     expect(tasks.list(false).every((info) => info.terminalNotificationSuppressed !== true)).toBe(true);
     expect(lastEvent(records)?.properties).toMatchObject({ outcome: 'aborted' });
   });
@@ -1176,13 +1185,17 @@ describe('WaitForTool', () => {
       });
 
     const controller = new AbortController();
-    const pending = executeTool(
+    const handler = startNativeTool(
       waitForTool(tasks, recordingTelemetry([]), stubFlag(true), stubGoal(), agentScope()),
       context('wait_abort_any', { timeout: 90 }, controller.signal),
     );
+    await vi.waitFor(() => {
+      expect(tasks.waitCalls.length).toBeGreaterThan(0);
+    });
     controller.abort();
 
-    await expect(pending).rejects.toThrow('Aborted');
+    const settled = await handler.wait();
+    expect(settled.outcome.type).toBe('aborted');
     expect(tasks.getTask('bash-abort02')?.status).toBe('running');
     expect(tasks.getTask('bash-abort03')?.status).toBe('running');
     expect(tasks.list(false).every((info) => info.terminalNotificationSuppressed !== true)).toBe(true);
@@ -1578,7 +1591,8 @@ describe('WaitForTool (harness)', () => {
       cancelled.abort(new Error('Aborted'));
       steered.abort();
 
-      await expect(pending).rejects.toThrow('Aborted');
+      const settled = await pending;
+      expect(settled.result.outcome.type).toBe('aborted');
       expect(tasks.getTask(taskId)?.status).toBe('running');
     } finally {
       await Promise.all(
@@ -1599,10 +1613,11 @@ describe('WaitForTool (harness)', () => {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
+      if (tool === undefined || isLegacyExecutableTool(tool)) throw new Error('expected a native WaitFor tool');
 
       const controlled = await startControlledTaskInLoop(ctx, model(), { description: 'wait target' });
       const taskId = controlled.handler.taskId;
-      const pending = executeTool(tool!, context('wait_e2e', { timeout: 30, task_id: taskId }));
+      const pending = executeTool(tool, context('wait_e2e', { timeout: 30, task_id: taskId }));
       await new Promise((resolve) => setTimeout(resolve, 10));
 
       const requestsBeforeCompletion = model().requests().length;
@@ -1638,10 +1653,11 @@ describe('WaitForTool (harness)', () => {
       const tasks = ctx.get(IAgentTaskService);
       const tool = ctx.get(IAgentToolRegistryService).resolve('WaitFor');
       expect(tool).toBeDefined();
+      if (tool === undefined || isLegacyExecutableTool(tool)) throw new Error('expected a native WaitFor tool');
 
       const taskAControlled = await startControlledTaskInLoop(ctx, model(), { description: 'slow' });
       const taskA = taskAControlled.handler.taskId;
-      const pending = executeTool(tool!, context('wait_race', { timeout: 30 }));
+      const pending = executeTool(tool, context('wait_race', { timeout: 30 }));
 
       const taskBControlled = await startControlledTaskInLoop(ctx, model(), { description: 'late comer' });
       const taskB = taskBControlled.handler.taskId;

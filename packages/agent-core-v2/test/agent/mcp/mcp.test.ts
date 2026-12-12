@@ -63,6 +63,18 @@ import {
 } from '../../wire/stubs';
 
 import { discoverTools, executeTool, fakeMcpClient } from '../../mcpCore/stubs';
+import { startNativeTool, type NativeToolRunResult } from '../../tools/fixtures/execute-tool';
+
+async function toolErrorOf(call: Promise<NativeToolRunResult>): Promise<unknown> {
+  const { result } = await call;
+  if (result.outcome.type === 'success') throw new Error('expected tool execution to fail');
+  return result.outcome.error.data ?? new Error(result.outcome.error.reason);
+}
+
+async function toolErrorMessageOf(call: Promise<NativeToolRunResult>): Promise<string> {
+  const error = await toolErrorOf(call);
+  return error instanceof Error ? error.message : String(error);
+}
 
 interface ResolvedServer {
   readonly client: MCPClient;
@@ -858,13 +870,13 @@ describe('AgentMcpService', () => {
 
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
     await expect(
-      executeTool(echo!, {
+      toolErrorMessageOf(executeTool(echo!, {
         turnId: 1,
         toolCallId: 'tc-non-transport-error',
         args: { text: 'hi' },
         signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow('Invalid tool arguments');
+      })),
+    ).resolves.toContain('Invalid tool arguments');
     expect(reconnects).toBe(0);
   });
 
@@ -880,13 +892,13 @@ describe('AgentMcpService', () => {
 
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
     await expect(
-      executeTool(echo!, {
+      toolErrorMessageOf(executeTool(echo!, {
         turnId: 1,
         toolCallId: 'tc-still-dead',
         args: { text: 'hi' },
         signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow('Connection closed');
+      })),
+    ).resolves.toContain('Connection closed');
     expect(ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp')).toHaveLength(2);
   });
 
@@ -902,13 +914,13 @@ describe('AgentMcpService', () => {
 
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
     await expect(
-      executeTool(echo!, {
+      toolErrorMessageOf(executeTool(echo!, {
         turnId: 1,
         toolCallId: 'tc-reconnect-fails',
         args: { text: 'hi' },
         signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow(/Connection closed .*spawn failed/);
+      })),
+    ).resolves.toMatch(/Connection closed .*spawn failed/);
   });
 
   it('does not reconnect when the call was aborted', async () => {
@@ -931,13 +943,13 @@ describe('AgentMcpService', () => {
 
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
     await expect(
-      executeTool(echo!, {
+      toolErrorMessageOf(executeTool(echo!, {
         turnId: 1,
         toolCallId: 'tc-aborted',
         args: { text: 'hi' },
         signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow('This operation was aborted');
+      })),
+    ).resolves.toContain('This operation was aborted');
     expect(reconnects).toBe(0);
   });
 
@@ -1015,7 +1027,7 @@ describe('AgentMcpService', () => {
 
     await reconnectStarted.promise;
     firstController.abort(new Error('cancelled by test'));
-    await expect(firstCall).rejects.toThrow('cancelled by test');
+    await expect(toolErrorMessageOf(firstCall)).resolves.toBe('cancelled by test');
 
     reconnectReleased.resolve();
     await expect(secondCall).resolves.toMatchObject({ output: 'ok' });
@@ -1107,13 +1119,13 @@ describe('AgentMcpService', () => {
 
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
     await expect(
-      executeTool(echo!, {
+      toolErrorOf(executeTool(echo!, {
         turnId: 1,
         toolCallId: 'tc-malformed-result',
         args: { text: 'hi' },
         signal: new AbortController().signal,
-      }),
-    ).rejects.toBe(malformed.error);
+      })),
+    ).resolves.toBe(malformed.error);
     expect(calls).toBe(1);
     expect(reconnects).toBe(0);
   });
@@ -1224,7 +1236,7 @@ describe('AgentMcpService', () => {
     await probeStarted.promise;
     controller.abort(new Error('cancelled by test'));
     releaseProbe.resolve();
-    await expect(call).rejects.toThrow('cancelled by test');
+    await expect(toolErrorMessageOf(call)).resolves.toBe('cancelled by test');
     expect(reconnects).toBe(0);
   });
 
@@ -1392,6 +1404,8 @@ describe('AgentMcpService', () => {
   it('forwards the execution AbortSignal through the wrapped MCP tool', async () => {
     const manager = new FakeMcpManager();
     let receivedSignal: AbortSignal | undefined;
+    const callStarted = deferred<void>();
+    const releaseCall = deferred<void>();
     const client: MCPClient = {
       async listTools() {
         return [
@@ -1404,6 +1418,8 @@ describe('AgentMcpService', () => {
       },
       async callTool(_name, args, signal) {
         receivedSignal = signal;
+        callStarted.resolve();
+        await releaseCall.promise;
         return { content: [{ type: 'text', text: String(args['text']) }], isError: false };
       },
       async ping() {},
@@ -1414,14 +1430,18 @@ describe('AgentMcpService', () => {
 
     const controller = new AbortController();
     const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
-    await executeTool(echo!, {
+    const handler = startNativeTool(echo!, {
       turnId: 1,
       toolCallId: 'tc-signal',
       args: { text: 'hi' },
       signal: controller.signal,
     });
-
-    expect(receivedSignal).toBe(controller.signal);
+    await callStarted.promise;
+    expect(receivedSignal?.aborted).toBe(false);
+    controller.abort();
+    expect(receivedSignal?.aborted).toBe(true);
+    releaseCall.resolve();
+    await expect(handler.wait()).resolves.toMatchObject({ outcome: { type: 'aborted' } });
   });
 
   it('registers a synthetic authenticate tool deferred when the server declares deferred: true', () => {

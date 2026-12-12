@@ -1,11 +1,12 @@
 import { createToolExecutorHookRegistry } from '@moonshot-ai/core/hook';
-import type { AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
-import type { LegacyToolAgentContext, LegacyToolPreparation, ToolExecutorHook } from '#/tool/executor';
+import type { AgentToolContext, AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
+import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolExecutorHook } from '#/tool/executor';
 
 export function toolExecutorHook(
   hooks: readonly AgentToolHook[],
-): ToolExecutorHook<LegacyToolAgentContext, LegacyToolPreparation> {
-  const registry = createToolExecutorHookRegistry<LegacyToolAgentContext, LegacyToolPreparation>();
+): ToolExecutorHook<AgentToolContext, AgentToolPreparation> {
+  const registry = createToolExecutorHookRegistry<AgentToolContext, AgentToolPreparation>();
   for (const hook of hooks) {
     if (hook.validating !== undefined) registry.addToolHook({ point: 'validating', hook: hook.validating.bind(hook) });
     if (hook.starting !== undefined) registry.addToolHook({ point: 'starting', hook: hook.starting.bind(hook) });

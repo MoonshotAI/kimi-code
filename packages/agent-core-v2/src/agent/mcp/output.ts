@@ -3,7 +3,13 @@ import { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
+import type { ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
+import {
+  contentToolReturn,
+  failedContentToolReturn,
+  type AgentToolResultFields,
+} from '#/agent/toolExecutor/toolPrepared';
 import type { ExecutableToolResult } from '#/tool/toolContract';
 import { textExtensionForMime } from '#/_base/utils/fileMeta';
 
@@ -217,6 +223,21 @@ export async function mcpResultToExecutableOutput(
     spill: notices.suffix.length > 0 ? { suffix: notices.suffix } : undefined,
   };
   return result.isError ? { ...base, isError: true } : base;
+}
+
+export async function mcpResultToToolReturn(
+  ctx: { set(fields: Partial<AgentToolResultFields>): void },
+  result: MCPToolResult,
+  qualifiedToolName: string,
+  options: McpOutputOptions,
+): Promise<ToolReturn> {
+  const converted = await mcpResultToExecutableOutput(result, qualifiedToolName, options);
+  if (converted.truncated !== undefined) ctx.set({ truncated: converted.truncated });
+  if (converted.spill !== undefined) ctx.set({ spill: converted.spill });
+  if (converted.isError === true) {
+    return failedContentToolReturn(converted.output, `Tool "${qualifiedToolName}" returned an error.`);
+  }
+  return contentToolReturn(converted.output);
 }
 
 async function referenceInlineImage(

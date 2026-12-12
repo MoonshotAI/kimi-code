@@ -23,7 +23,6 @@ export interface LoopToolContext {
   readonly steerSignal?: AbortSignal;
   readonly metadata?: unknown;
   readonly remind?: (message: SystemMessage | UserMessage) => void;
-  readonly onForegroundTaskStart?: (taskId: string) => void;
 }
 
 export interface LoopToolExecutor {

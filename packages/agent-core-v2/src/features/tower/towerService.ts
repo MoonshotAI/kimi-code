@@ -23,6 +23,7 @@ import { TaskTerminatedNotice } from '#/agent/task/taskOps';
 import type { ToolCallRejection } from '@moonshot-ai/core/tool/types';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { rejectToolExecution, type LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IConfigService } from '#/app/config/config';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -376,7 +377,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           if (this.loop.data().profileName !== TOWER_WORKER_PROFILE) return undefined;
           const toolName = context.call.name;
           if (toolName !== 'Write' && toolName !== 'Edit') return undefined;
-          if (context.prepared.kind !== 'execute') return undefined;
+          const execution = toolExecutionMetadata(context.prepared, toolName);
+          if (execution === undefined) return undefined;
 
           const store = newTowerStore(this.sessionCtx);
           const entry = await store
@@ -389,7 +391,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
           if (slot === undefined) return undefined;
           const worktree = store.abs(join(WORKTREES_DIR, slot));
 
-          const escapes = (context.prepared.execution.accesses ?? [])
+          const escapes = (execution.accesses ?? [])
             .filter(
               (access): access is ToolFileAccess =>
                 access.kind === 'file' &&

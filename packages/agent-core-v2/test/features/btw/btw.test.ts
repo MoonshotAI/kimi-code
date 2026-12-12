@@ -60,7 +60,7 @@ describe('SessionBtwService', () => {
       toolCall,
       toolCalls: [toolCall],
       args: {},
-      execution: { approvalRule: name, execute: async () => ({ output: '' }) },
+      execution: { approvalRule: name },
     });
   }
 

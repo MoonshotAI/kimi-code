@@ -7,8 +7,6 @@ import type {
   ToolExecutionSnapshot,
   ToolResult,
   LegacyToolAgentContext,
-  LegacyToolFields,
-  LegacyToolPreparation,
 } from '#/tool/executor';
 import { textToolContent, toLegacyToolReturn } from '#/tool/executor';
 import type { ExecutableToolResult } from '#/tool/toolContract';
@@ -18,9 +16,17 @@ import type {
   ToolDidExecuteContext,
   WillExecuteToolEvent,
 } from './toolHooks';
+import type { AgentToolContext, AgentToolFields } from './toolExecutor';
+import {
+  hasSettledToolResult,
+  isLegacyToolPreparation,
+  isSyntheticToolResult,
+  toolExecutionMetadata,
+  type AgentToolPreparation,
+} from './toolPrepared';
 
-export type LegacyDecisionContext = ToolDecisionContext<unknown, LegacyToolAgentContext, LegacyToolPreparation>;
-export type LegacyAfterContext = AfterExecuteHookContext<unknown, LegacyToolAgentContext, LegacyToolPreparation>;
+export type LegacyDecisionContext = ToolDecisionContext<unknown, LegacyToolAgentContext, AgentToolPreparation>;
+export type LegacyAfterContext = AfterExecuteHookContext<unknown, LegacyToolAgentContext, AgentToolPreparation>;
 
 const TOOL_OUTPUT_EMPTY = 'Tool output is empty.';
 const TOOL_OUTPUT_NON_TEXT = 'Tool returned non-text content.';
@@ -28,7 +34,8 @@ const TOOL_OUTPUT_NON_TEXT = 'Tool returned non-text content.';
 function legacyExecutionContext(
   context: LegacyDecisionContext,
 ): ResolvedToolExecutionHookContext {
-  if (context.prepared.kind !== 'execute') throw new Error('Legacy tool is not executable');
+  const execution = toolExecutionMetadata(context.prepared, context.call.name);
+  if (execution === undefined) throw new Error('Tool is not executable');
   return {
     turnId: context.context.turnId,
     signal: context.signal,
@@ -36,7 +43,7 @@ function legacyExecutionContext(
     toolCall: { ...context.call, arguments: JSON.stringify(context.args) },
     toolCalls: [context.call],
     args: context.args,
-    execution: context.prepared.execution,
+    execution,
   };
 }
 
@@ -67,10 +74,13 @@ export function splitSettledToolContent(
   const last = content.at(-1);
   const hasNote = note !== undefined && last?.type === 'text' && last.text === note;
   const parts = hasNote ? content.slice(0, -1) : content;
-  const output = parts.every((part) => part.type === 'text')
+  return { output: joinedTextOrParts(parts), note: hasNote ? note : undefined };
+}
+
+function joinedTextOrParts(parts: readonly ContentPart[]): string | ContentPart[] {
+  return parts.every((part) => part.type === 'text')
     ? parts.map((part) => part.type === 'text' ? part.text : '').join('')
-    : parts;
-  return { output, note: hasNote ? note : undefined };
+    : [...parts];
 }
 
 export function normalizeLegacyResult(result: ExecutableToolResult): ExecutableToolResult {
@@ -103,10 +113,12 @@ export function normalizeLegacyResult(result: ExecutableToolResult): ExecutableT
 export function legacyDidExecuteContext(
   context: LegacyAfterContext,
   result: ExecutableToolResult = legacyResultOf(context),
+  synthetic?: boolean,
 ): ToolDidExecuteContext {
   const prepared = context.prepared;
   const failure = context.result.outcome.type === 'failed' ? context.result.outcome.error : undefined;
-  const outcome = prepared?.kind === 'synthetic'
+  const isSynthetic = synthetic ?? (isLegacyToolPreparation(prepared) && prepared.kind === 'synthetic');
+  const outcome = isSynthetic
     ? 'synthetic'
     : failure?.type === 'invalid'
       ? 'preflight-rejected'
@@ -123,15 +135,15 @@ export function legacyDidExecuteContext(
     toolCalls: [context.call],
     args: context.args,
     outcome,
-    accesses: prepared?.kind === 'execute' ? prepared.accesses : undefined,
+    accesses: toolExecutionMetadata(prepared, context.call.name)?.accesses,
     result,
   };
 }
 
 export function legacySettledDidExecuteContext(
   call: ToolCall,
-  agentContext: LegacyToolAgentContext,
-  snapshot: ToolExecutionSnapshot<LegacyToolFields, LegacyToolPreparation>,
+  agentContext: AgentToolContext,
+  snapshot: ToolExecutionSnapshot<AgentToolFields, AgentToolPreparation>,
   signal: AbortSignal,
 ): ToolDidExecuteContext | undefined {
   const result = snapshot.result;
@@ -142,13 +154,17 @@ export function legacySettledDidExecuteContext(
     args: snapshot.args,
     context: agentContext,
     signal,
-    prepared: snapshot.prepared as LegacyToolPreparation,
+    prepared: snapshot.prepared,
     fields: snapshot.fields,
     result,
     set: () => {},
     defer: () => {},
   };
-  return legacyDidExecuteContext(context);
+  return legacyDidExecuteContext(
+    context,
+    legacyResultOf(context, hasSettledToolResult(snapshot, result)),
+    isSyntheticToolResult(snapshot, result),
+  );
 }
 
 export function legacyResultToToolResult(
@@ -182,29 +198,57 @@ export function legacyResultToToolResult(
   return { ...context.result, content: converted.content, outcome: { type: 'success' }, ...stop };
 }
 
-export function legacyResultOf(context: LegacyAfterContext): ExecutableToolResult {
+export function legacyResultOf(
+  context: LegacyAfterContext,
+  hasResult?: boolean,
+): ExecutableToolResult {
   const prepared = context.prepared;
-  const note = typeof prepared?.note === 'string' ? prepared.note : undefined;
-  const { output } = splitSettledToolContent(context.result, note);
+  const legacy = isLegacyToolPreparation(prepared) ? prepared : undefined;
+  const note = legacy === undefined
+    ? typeof context.fields['note'] === 'string' ? context.fields['note'] : undefined
+    : legacy.note;
+  const output = legacy === undefined
+    ? joinedTextOrParts(context.result.content)
+    : splitSettledToolContent(context.result, note).output;
   const base = {
     output,
     ...(context.result.stopTurn === true ? { stopTurn: true as const } : {}),
     ...(context.result.stopTurnReason === undefined ? {} : { stopTurnReason: context.result.stopTurnReason }),
   };
-  if (prepared?.hasResult !== true) {
+  const produced = hasResult ?? (legacy?.hasResult === true);
+  if (!produced) {
     return context.result.outcome.type === 'success'
       ? base
       : { ...base, isError: true };
   }
+  if (legacy === undefined) {
+    const fields = context.fields;
+    const brief = fields['brief'];
+    const explicitIsError = fields['isError'];
+    const spill = fields['spill'];
+    const truncated = fields['truncated'];
+    const withMetadata = {
+      ...base,
+      ...(note === undefined ? {} : { note }),
+      ...(typeof brief === 'string' ? { brief } : {}),
+      ...(typeof spill === 'object' && spill !== null ? { spill: spill as ExecutableToolResult['spill'] } : {}),
+      ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
+      ...(typeof truncated === 'boolean' ? { truncated } : {}),
+    };
+    if (context.result.outcome.type !== 'success' || explicitIsError === true) {
+      return { ...withMetadata, isError: true };
+    }
+    return explicitIsError === false ? { ...withMetadata, isError: false } : withMetadata;
+  }
   const withMetadata = {
     ...base,
     ...(note === undefined ? {} : { note }),
-    ...(prepared.spill === undefined ? {} : { spill: prepared.spill }),
-    ...(prepared.spillExempt === true ? { spillExempt: true as const } : {}),
-    ...(prepared.truncated === undefined ? {} : { truncated: prepared.truncated }),
+    ...(legacy.spill === undefined ? {} : { spill: legacy.spill }),
+    ...(legacy.spillExempt === true ? { spillExempt: true as const } : {}),
+    ...(legacy.truncated === undefined ? {} : { truncated: legacy.truncated }),
   };
-  if (prepared.isError === true) return { ...withMetadata, isError: true };
-  return prepared.isError === false ? { ...withMetadata, isError: false } : withMetadata;
+  if (legacy.isError === true) return { ...withMetadata, isError: true };
+  return legacy.isError === false ? { ...withMetadata, isError: false } : withMetadata;
 }
 
 export function legacyRejectedResult(context: LegacyAfterContext, text: string): ToolResult {

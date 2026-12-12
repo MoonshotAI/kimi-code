@@ -1613,6 +1613,42 @@ describe('As a handler caller, I want subscriptions and settled executions to re
 });
 
 describe('task primitive stop grace and execution-scoped resources', () => {
+  it('skips change events when set writes only Object.is-equal field values', async () => {
+    const record = async (name: string, repeat: boolean) => {
+      const tool = defineTool(name, {
+        execute: async (context) => {
+          await Promise.resolve();
+          context.set({ note: 'same' });
+          if (repeat) {
+            context.set({ note: 'same' });
+            context.set({});
+          }
+          return { content: textToolContent('done') };
+        },
+      });
+      const handler = new ToolExecutor([tool], {
+        hook: {
+          afterExecute: (context) => {
+            if (repeat) context.set({ note: 'same' });
+            return undefined;
+          },
+        },
+      }).execute(toolCall(`${name}-1`, name), undefined);
+      const changes: Array<{ readonly status: string; readonly fields: object }> = [];
+      handler.observe((event) => {
+        if (event.type === 'change') {
+          changes.push({ status: event.snapshot.status, fields: { ...event.snapshot.fields } });
+        }
+      });
+      expect((await handler.wait()).outcome.type).toBe('success');
+      return changes;
+    };
+    const once = await record('single-set', false);
+    const repeated = await record('idempotent-set', true);
+    expect(once.length).toBeGreaterThan(0);
+    expect(repeated).toEqual(once);
+  });
+
   it('settles a tool without stopping within the grace period as stopped', async () => {
     vi.useFakeTimers();
     try {

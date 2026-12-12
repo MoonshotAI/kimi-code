@@ -171,14 +171,7 @@ function decisionContextOf(
       turnId: context.turnId,
       trace: context.trace,
     },
-    prepared: {
-      kind: 'execute',
-      execution: context.execution,
-      approvalRule: context.execution.approvalRule,
-      accesses: context.execution.accesses,
-      display: context.execution.display,
-      description: context.execution.description,
-    },
+    prepared: context.execution,
     defer: () => {},
   };
 }

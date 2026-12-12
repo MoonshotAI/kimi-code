@@ -34,16 +34,16 @@ import type {
 } from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { changeNotifierSnapshotKey } from '#/agent/changeNotifier/changeNotifierOps';
-import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import {
+  IAgentToolExecutorService,
+  type AgentToolContext,
+  type AgentToolFields,
+} from '#/agent/toolExecutor/toolExecutor';
 import { legacySettledDidExecuteContext } from '#/agent/toolExecutor/legacyHooks';
 import type { ToolDidExecuteContext } from '#/agent/toolExecutor/toolHooks';
+import type { AgentToolPreparation } from '#/agent/toolExecutor/toolPrepared';
 import { IEventDispatcher } from '#/state/eventDispatcher';
-import type {
-  LegacyToolAgentContext,
-  LegacyToolFields,
-  LegacyToolPreparation,
-  ToolExecutionEvent,
-} from '#/tool/executor';
+import type { ToolExecutionEvent } from '#/tool/executor';
 
 import { IAgentAgentsMdReminderService } from './agentsMdReminder';
 import { extractBashTargetDirs } from './bashTargets';
@@ -123,7 +123,7 @@ export class AgentAgentsMdReminderService
     );
     this._register(toolExecutor.registerHook({
       observe: (
-        event: Readonly<ToolExecutionEvent<LegacyToolFields, LegacyToolPreparation, LegacyToolAgentContext>>,
+        event: Readonly<ToolExecutionEvent<AgentToolFields, AgentToolPreparation, AgentToolContext>>,
       ) => {
         if (event.type !== 'change') return;
         const ctx = legacySettledDidExecuteContext(

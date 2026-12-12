@@ -24,7 +24,7 @@ import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import { ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
+import { isLegacyExecutableTool, ToolAccesses, type ExecutableTool } from '#/tool/toolContract';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -111,7 +111,15 @@ import {
   type TestAgentOptions,
   type TestAgentServiceOverride,
 } from '../harness';
-import { executeTool } from '../tools/fixtures/execute-tool';
+import {
+  executeTool,
+  prepareNativeTool,
+  runNativeTool,
+  toolResultText,
+} from '../tools/fixtures/execute-tool';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { SubagentPrepared } from '#/agent/tools/agent/agentTool';
+import { IWebSearchTool } from '#/features/web/tools/web-search/web-search';
 import { stubAgentContext } from '../agent/agentContext/stubs';
 import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -458,19 +466,19 @@ function wireRealSubagentService(ctx: TestAgentContext, lifecycle: AgentLifecycl
   );
 }
 
-function agentTool(ctx: TestAgentContext): ExecutableTool<SubagentToolInput> {
+function agentTool(ctx: TestAgentContext): NativeAgentTool<SubagentToolInput, SubagentPrepared> {
   const tool = ctx.get(IAgentToolRegistryService).resolve('Agent');
   expect(tool).toBeDefined();
-  return tool! as ExecutableTool<SubagentToolInput>;
+  return tool! as NativeAgentTool<SubagentToolInput, SubagentPrepared>;
 }
 
-function agentSwarmTool(ctx: TestAgentContext): ExecutableTool<AgentSwarmToolInput> {
+function agentSwarmTool(ctx: TestAgentContext): NativeAgentTool<AgentSwarmToolInput> {
   const tool = ctx.get(IAgentToolRegistryService).resolve('AgentSwarm');
   expect(tool).toBeDefined();
-  return tool! as ExecutableTool<AgentSwarmToolInput>;
+  return tool! as NativeAgentTool<AgentSwarmToolInput>;
 }
 
-function agentSwarmToolInSwarmMode(ctx: TestAgentContext): ExecutableTool<AgentSwarmToolInput> {
+function agentSwarmToolInSwarmMode(ctx: TestAgentContext): NativeAgentTool<AgentSwarmToolInput> {
   ctx.get(IAgentSwarmService).enter('manual');
   return agentSwarmTool(ctx);
 }
@@ -724,15 +732,16 @@ describe('Agent tool description', () => {
     expect(webSearch).toBeDefined();
     expect(agentDescription()).toContain('WebSearch');
 
-    const execution = await webSearch!.resolveExecution({ query: 'internal docs' });
-    if (!('execute' in execution)) throw new Error('expected runnable execution');
-    const result = await execution.execute({
+    const searchTool = ctx.get(IWebSearchTool);
+    expect(searchTool.name).toBe('WebSearch');
+    const result = await executeTool(searchTool, {
       turnId: 1,
       toolCallId: 'tc-1',
+      args: { query: 'internal docs' },
       signal: new AbortController().signal,
     });
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('https://example.test/doc');
+    expect(result.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(result)).toContain('https://example.test/doc');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
   });
 
@@ -2004,14 +2013,13 @@ describe('Agent tool execution contract', () => {
   it('declares no resource accesses so concurrent Agent calls can run in parallel', async () => {
     const context = await createAgentToolContext();
 
-    const execution = await agentTool(context).resolveExecution({
+    const preparation = await prepareNativeTool(agentTool(context), {
       prompt: 'Investigate',
       description: 'Find cause',
       subagent_type: 'explore',
     });
 
-    if (execution.isError === true) throw new Error('expected runnable execution');
-    expect(execution.accesses).toEqual(ToolAccesses.none());
+    expect(preparation?.prepared.accesses).toEqual(ToolAccesses.none());
   });
 
   it('uses the resumed agent profile in the activity description', async () => {
@@ -2019,14 +2027,13 @@ describe('Agent tool execution contract', () => {
     const context = await createAgentToolContext(lifecycle);
     lifecycle.addHandle('agent-existing', 'explore');
 
-    const execution = await agentTool(context).resolveExecution({
+    const preparation = await prepareNativeTool(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: ' agent-existing ',
     });
 
-    if (execution.isError === true) throw new Error('expected runnable execution');
-    expect(execution.description).toBe('Launching explore agent: Continue work');
+    expect(preparation?.prepared.description).toBe('Launching explore agent: Continue work');
     expect(lifecycle.list).toHaveBeenCalled();
   });
 
@@ -2042,16 +2049,15 @@ describe('Agent tool execution contract', () => {
       ),
     );
 
-    const execution = await agentTool(context).resolveExecution({
+    const preparation = await prepareNativeTool(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: 'agent-existing',
     });
 
-    if (execution.isError === true) throw new Error('expected runnable execution');
-    expect(execution.description).toBe('Launching explore agent: Continue work');
-    expect(execution.matchesRule?.('explore')).toBe(true);
-    expect(execution.matchesRule?.('coder')).toBe(false);
+    expect(preparation?.prepared.description).toBe('Launching explore agent: Continue work');
+    expect(preparation?.prepared.matchesRule?.('explore')).toBe(true);
+    expect(preparation?.prepared.matchesRule?.('coder')).toBe(false);
     expect(lifecycle.create).not.toHaveBeenCalled();
   });
 
@@ -2062,14 +2068,13 @@ describe('Agent tool execution contract', () => {
       sessionService(ISessionMetadata, sessionMetadataStub({ 'agent-existing': subagentMeta() })),
     );
 
-    const execution = await agentTool(context).resolveExecution({
+    const preparation = await prepareNativeTool(agentTool(context), {
       prompt: 'Continue',
       description: 'Continue work',
       resume: 'agent-existing',
     });
 
-    if (execution.isError === true) throw new Error('expected runnable execution');
-    expect(execution.description).toBe('Launching subagent agent: Continue work');
+    expect(preparation?.prepared.description).toBe('Launching subagent agent: Continue work');
   });
 
   it('returns an error when resuming with a subagent type', async () => {
@@ -3988,7 +3993,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4013,7 +4018,7 @@ describe('AgentSwarm tool execution contract', () => {
           swarmIndex: 1,
           swarmItem: 'src/a.ts',
           runInBackground: false,
-          signal,
+          signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
           plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
         },
@@ -4027,7 +4032,7 @@ describe('AgentSwarm tool execution contract', () => {
           swarmIndex: 2,
           swarmItem: 'src/b.ts',
           runInBackground: false,
-          signal,
+          signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
           plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
         },
@@ -4075,7 +4080,7 @@ describe('AgentSwarm tool execution contract', () => {
       },
     );
 
-    await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4135,7 +4140,7 @@ describe('AgentSwarm tool execution contract', () => {
       },
     );
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4163,7 +4168,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4176,7 +4181,7 @@ describe('AgentSwarm tool execution contract', () => {
       signal,
     });
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: SWARM_RESUME_ONLY_WITH_MODEL_UNAVAILABLE,
     });
@@ -4211,7 +4216,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4255,7 +4260,7 @@ describe('AgentSwarm tool execution contract', () => {
           swarmItem: 'src/old-a.ts',
           runInBackground: false,
           resumeAgentId: 'agent-old-1',
-          signal,
+          signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
         },
         {
@@ -4275,7 +4280,7 @@ describe('AgentSwarm tool execution contract', () => {
           swarmItem: 'src/old-b.ts',
           runInBackground: false,
           resumeAgentId: 'agent-old-2',
-          signal,
+          signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
         },
         {
@@ -4293,7 +4298,7 @@ describe('AgentSwarm tool execution contract', () => {
           swarmIndex: 3,
           swarmItem: 'src/new.ts',
           runInBackground: false,
-          signal,
+          signal: expect.any(AbortSignal),
           timeout: DEFAULT_SUBAGENT_TIMEOUT_MS,
           plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
         },
@@ -4337,7 +4342,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4384,7 +4389,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4434,7 +4439,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4490,7 +4495,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmToolInSwarmMode(ctx), {
+    const result = await runNativeTool(agentSwarmToolInSwarmMode(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4516,18 +4521,18 @@ describe('AgentSwarm tool execution contract', () => {
   it('declares broad accesses and does not expose permission rule argument matching', async () => {
     ctx = await openTestAgent();
 
-    const execution = await agentSwarmToolInSwarmMode(ctx).resolveExecution({
+    const preparation = await prepareNativeTool(agentSwarmToolInSwarmMode(ctx), {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
       items: ['src/a.ts', 'src/b.ts'],
     });
 
-    if (execution.isError === true) throw new Error('AgentSwarm resolveExecution returned an error');
-    expect(execution.accesses).toEqual(ToolAccesses.all());
-    expect(execution.approvalRule).toBe('AgentSwarm');
-    expect(execution.matchesRule).toBeUndefined();
-    expect(execution.description).toBe('Launching agent swarm: Review files');
-    expect(execution.display).toMatchObject({
+    const prepared = preparation?.prepared;
+    expect(prepared?.accesses).toEqual(ToolAccesses.all());
+    expect(prepared?.approvalRule).toBe('AgentSwarm');
+    expect(prepared?.matchesRule).toBeUndefined();
+    expect(prepared?.description).toBe('Launching agent swarm: Review files');
+    expect(prepared?.display).toMatchObject({
       kind: 'agent_call',
       agent_name: 'swarm (2 subagents)',
       prompt: 'Review files',
@@ -4537,7 +4542,7 @@ describe('AgentSwarm tool execution contract', () => {
   it('counts resumed and item-based subagents in the display name', async () => {
     ctx = await openTestAgent();
 
-    const execution = await agentSwarmToolInSwarmMode(ctx).resolveExecution({
+    const preparation = await prepareNativeTool(agentSwarmToolInSwarmMode(ctx), {
       description: 'Finish review',
       prompt_template: 'Review {{item}}',
       items: ['src/new.ts'],
@@ -4547,8 +4552,7 @@ describe('AgentSwarm tool execution contract', () => {
       },
     });
 
-    if (execution.isError === true) throw new Error('AgentSwarm resolveExecution returned an error');
-    expect(execution.display).toMatchObject({
+    expect(preparation?.prepared.display).toMatchObject({
       agent_name: 'swarm (3 subagents)',
       prompt: 'Finish review',
     });
@@ -4564,7 +4568,7 @@ describe('AgentSwarm tool execution contract', () => {
     };
     ctx = await openTestAgent(swarmServices(swarmService));
 
-    const result = await executeTool(agentSwarmTool(ctx), {
+    const result = await runNativeTool(agentSwarmTool(ctx), {
       turnId: 0,
       toolCallId: 'call_swarm',
       args: {
@@ -4996,8 +5000,9 @@ describe('Agent tools', () => {
       const bashTool = tools.resolve('Bash');
       expect(bashOnly).toBeDefined();
       expect(bashTool).toBeDefined();
+      if (bashTool === undefined || isLegacyExecutableTool(bashTool)) throw new Error('expected a native Bash tool');
       await expect(
-        executeTool(bashTool!, {
+        runNativeTool(bashTool, {
           turnId: 0,
           toolCallId: 'call_bash',
           args: { command: 'sleep 10', run_in_background: true, description: 'watch' },

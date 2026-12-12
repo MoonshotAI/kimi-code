@@ -30,6 +30,7 @@ import {
   rejectToolExecution,
   type LegacyDecisionContext,
 } from '#/agent/toolExecutor/legacyHooks';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -308,8 +309,9 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     context: LegacyDecisionContext,
     target: PlanFileTarget,
   ): Promise<boolean> {
-    if (context.prepared.kind !== 'execute') return false;
-    const writeAccesses = (context.prepared.execution.accesses ?? []).filter(
+    const execution = toolExecutionMetadata(context.prepared, context.call.name);
+    if (execution === undefined) return false;
+    const writeAccesses = (execution.accesses ?? []).filter(
       (access): access is ToolFileAccess =>
         access.kind === 'file' &&
         (access.operation === 'write' || access.operation === 'readwrite'),

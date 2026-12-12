@@ -3,11 +3,11 @@ import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
 
 import type {
-  ExecutableTool,
   ExecutableToolResult,
-  RunnableToolExecution,
+  RegisteredTool,
   ToolAccesses,
 } from '#/tool/toolContract';
+import type { AgentToolExecutionMetadata } from './toolPrepared';
 
 export interface ToolExecutionHookContext {
   readonly turnId: number;
@@ -15,18 +15,18 @@ export interface ToolExecutionHookContext {
   readonly trace?: LLMRequestTrace;
   readonly toolCall: ToolCall;
   readonly toolCalls: readonly ToolCall[];
-  readonly tool?: ExecutableTool | undefined;
+  readonly tool?: RegisteredTool | undefined;
   readonly args: unknown;
 }
 
 export interface ResolvedToolExecutionHookContext extends ToolExecutionHookContext {
-  readonly execution: RunnableToolExecution;
+  readonly execution: AgentToolExecutionMetadata;
 }
 
 export interface WillExecuteToolEvent extends IWaitUntil {
   readonly turnId: number;
   readonly toolCall: ToolCall;
-  readonly execution: RunnableToolExecution;
+  readonly execution: AgentToolExecutionMetadata;
   readonly args: unknown;
 }
 

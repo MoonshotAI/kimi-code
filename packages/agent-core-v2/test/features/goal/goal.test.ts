@@ -22,6 +22,7 @@ import { IAgentTaskService } from '#/agent/task/task';
 import { installControlledTask, startControlledTaskInLoop } from '../../agent/task/stubs';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { UpdateGoalToolInputSchema } from '#/features/goal/tools/update-goal/update-goal';
+import { prepareNativeTool, toolResultText } from '../../tools/fixtures/execute-tool';
 import {
   createMaxStepsExceededError,
   IAgentLoopService,
@@ -650,11 +651,12 @@ describe('AgentGoalService', () => {
         expect(UpdateGoalToolInputSchema.safeParse({ status }).success).toBe(false);
       }
 
-      const execution = tool.resolveExecution({ status: 'paused' } as never);
-      expect(execution).toMatchObject({
-        isError: true,
-        output: 'Invalid goal status. Use `active`, `complete`, or `blocked`.',
-      });
+      const preparation = await prepareNativeTool(tool, { status: 'paused' } as never);
+      if (preparation?.type !== 'synthetic') throw new Error('expected synthetic preparation');
+      expect(preparation.result.outcome).toBe('failed');
+      expect(toolResultText(preparation.result)).toBe(
+        'Invalid goal status. Use `active`, `complete`, or `blocked`.',
+      );
       expect(goals.getGoal().goal?.status).toBe('active');
     });
   });

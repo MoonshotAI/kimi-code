@@ -1,10 +1,10 @@
 import type { AfterExecuteHookContext, ToolResult } from '@moonshot-ai/core/tool/types';
 import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
-import type { LegacyToolAgentContext, LegacyToolPreparation } from '#/tool/executor';
+import type { AgentToolContext, AgentToolPreparation } from './toolExecutor';
 
 export type AgentToolResultReplacement = (
-  context: AfterExecuteHookContext<unknown, LegacyToolAgentContext, LegacyToolPreparation>,
+  context: AfterExecuteHookContext<unknown, AgentToolContext, AgentToolPreparation>,
   result: ToolResult,
 ) => ToolResult | undefined;
 

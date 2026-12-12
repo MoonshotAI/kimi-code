@@ -38,7 +38,7 @@ import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity'
 import { ISessionSubagentService, type AgentRunHandle } from '#/session/subagent/subagent';
 import { IWireService } from '#/wire/wire';
 import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
-import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
+import type { ExecutableToolContext } from '#/tool/toolContract';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -48,7 +48,7 @@ import {
   testkitAgentFixtures,
   type TestAgentContext,
 } from '../../../harness';
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool, type NativeToolRunResult } from '../../../tools/fixtures/execute-tool';
 
 const execFileAsync = promisify(execFile);
 
@@ -116,7 +116,7 @@ async function withTowerAgent(
   }
 }
 
-function outputText(result: ExecutableToolResult): string {
+function outputText(result: NativeToolRunResult): string {
   return typeof result.output === 'string'
     ? result.output
     : result.output.map((part) => (part.type === 'text' ? part.text : '')).join('');

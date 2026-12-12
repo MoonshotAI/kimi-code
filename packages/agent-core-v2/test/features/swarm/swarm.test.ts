@@ -59,7 +59,12 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
-import { executeTool } from '../../tools/fixtures/execute-tool';
+import {
+  prepareNativeTool,
+  runNativeTool as executeTool,
+  runNativeToolUnchecked,
+  runPreparedNativeTool,
+} from '../../tools/fixtures/execute-tool';
 import {
   registerTestAgentWire,
   registerTestEventDispatcher,
@@ -112,7 +117,7 @@ function hookContext(toolCalls: ToolCall[]): ResolvedToolExecutionHookContext {
     toolCall: toolCalls[0]!,
     toolCalls,
     args: {},
-    execution: { approvalRule: toolCalls[0]!.name, execute: async () => ({ output: '' }) },
+    execution: { approvalRule: toolCalls[0]!.name },
   };
 }
 
@@ -680,7 +685,7 @@ describe('AgentSwarmTool', () => {
         swarmIndex: 1,
         swarmItem: 'src/a.ts',
         runInBackground: false,
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
         plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
       },
@@ -699,7 +704,7 @@ describe('AgentSwarmTool', () => {
         swarmIndex: 2,
         swarmItem: 'src/b.ts',
         runInBackground: false,
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
         plan: { profileName: 'explore', model: 'provider/fast', modelSource: 'secondary_pool', thinking: undefined },
       },
@@ -716,19 +721,18 @@ describe('AgentSwarmTool', () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it('does not expose permission rule argument matching', () => {
+  it('does not expose permission rule argument matching', async () => {
     const host = mockSwarmHost();
     const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig(), realSubagents(stubSwarmCatalog(), stubConfig(), stubCallerProfile()));
-    const execution = tool.resolveExecution({
+    const preparation = await prepareNativeTool(tool, {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
       items: ['src/a.ts', 'src/b.ts'],
     });
 
-    expect(execution.isError).toBeUndefined();
-    if (execution.isError === true) throw new Error('expected a successful execution');
-    expect(execution.approvalRule).toBe('AgentSwarm');
-    expect(execution.matchesRule).toBeUndefined();
+    expect(preparation?.type).toBe('execute');
+    expect(preparation?.prepared.approvalRule).toBe('AgentSwarm');
+    expect(preparation?.prepared.matchesRule).toBeUndefined();
   });
 
   it('rejects the call without starting subagents while swarm mode is off', async () => {
@@ -747,7 +751,7 @@ describe('AgentSwarmTool', () => {
       }),
     );
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       isError: true,
       output: expect.stringContaining('Swarm mode is off, so AgentSwarm did not run'),
     });
@@ -765,15 +769,16 @@ describe('AgentSwarmTool', () => {
     const host = mockSwarmHost();
     const swarmMode = mockSwarmMode();
     const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), swarmMode, stubConfig(), realSubagents(stubSwarmCatalog(), stubConfig(), stubCallerProfile()));
-    const execution = tool.resolveExecution({
+    const args = {
       description: 'Review files',
       prompt_template: 'Review {{item}}',
       items: ['src/a.ts', 'src/b.ts'],
-    });
-    if (execution.isError === true) throw new Error('expected a runnable execution');
+    };
+    const preparation = await prepareNativeTool(tool, args);
+    if (preparation === undefined || preparation.type !== 'execute') throw new Error('expected a runnable preparation');
 
     swarmMode.isActive = false;
-    const result = await execution.execute(context({}));
+    const result = await runPreparedNativeTool(tool, preparation, context(args));
 
     expect(result.isError).toBe(true);
     expect(result.output).toContain('Swarm mode is off, so AgentSwarm did not run');
@@ -835,16 +840,27 @@ describe('AgentSwarmTool', () => {
     expect(host.swarmService.run).not.toHaveBeenCalled();
   });
 
+  it('rejects more than 128 items at schema validation and at the execution guard', async () => {
+    const host = mockSwarmHost();
+    const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig(), realSubagents(stubSwarmCatalog(), stubConfig(), stubCallerProfile()));
+    const input = {
+      description: 'Review files',
+      prompt_template: 'Review {{item}}',
+      items: Array.from({ length: 129 }, (_, index) => `src/${String(index + 1)}.ts`),
+    };
+
+    const rejected = await executeTool(tool, context(input));
+    expect(rejected.isError).toBe(true);
+    expect(rejected.output).toContain('must NOT have more than 128 items');
+
+    const result = await runNativeToolUnchecked(tool, context(input));
+    expect(result.output).toBe('AgentSwarm supports at most 128 subagents.');
+    expect(result.isError).toBe(true);
+    expect(host.swarmService.run).not.toHaveBeenCalled();
+  });
+
   it('rejects invalid launch shapes at execution time', async () => {
     const cases = [
-      {
-        input: {
-          description: 'Review files',
-          prompt_template: 'Review {{item}}',
-          items: Array.from({ length: 129 }, (_, index) => `src/${String(index + 1)}.ts`),
-        },
-        output: 'AgentSwarm supports at most 128 subagents.',
-      },
       {
         input: {
           description: 'Review one file',
@@ -883,7 +899,7 @@ describe('AgentSwarmTool', () => {
       const host = mockSwarmHost();
       const tool = new AgentSwarmTool(host.swarmService, makeAgentScopeContext({ agentId: host.callerAgentId, agentScope: '' }), mockSwarmMode(), stubConfig(), realSubagents(stubSwarmCatalog(), stubConfig(), stubCallerProfile()));
 
-      const result = await executeTool(tool, context(testCase.input));
+      const result = await runNativeToolUnchecked(tool, context(testCase.input));
 
       expect(result.output).toBe(testCase.output);
       expect(result.isError).toBe(true);
@@ -962,7 +978,7 @@ describe('AgentSwarmTool', () => {
         swarmItem: 'src/old-a.ts',
         runInBackground: false,
         resumeAgentId: 'agent-old-1',
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
       },
       {
@@ -982,7 +998,7 @@ describe('AgentSwarmTool', () => {
         swarmItem: 'src/old-b.ts',
         runInBackground: false,
         resumeAgentId: 'agent-old-2',
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
       },
       {
@@ -1000,7 +1016,7 @@ describe('AgentSwarmTool', () => {
         swarmIndex: 3,
         swarmItem: 'src/new.ts',
         runInBackground: false,
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
         plan: { profileName: 'explore', model: 'mock-model', modelSource: 'inherited', thinking: 'off' },
       },
@@ -1067,7 +1083,7 @@ describe('AgentSwarmTool', () => {
         swarmItem: 'src/old-a.ts',
         runInBackground: false,
         resumeAgentId: 'agent-old-1',
-        signal,
+        signal: expect.any(AbortSignal),
         timeout: DEFAULT_SWARM_TIMEOUT_MS,
       },
     ] }));

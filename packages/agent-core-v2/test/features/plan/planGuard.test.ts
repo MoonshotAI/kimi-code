@@ -90,7 +90,6 @@ function hookContext(
       accesses: input.accesses,
       display: input.display,
       approvalRule: toolName,
-      execute: async () => ({ output: '' }),
     },
   };
 }

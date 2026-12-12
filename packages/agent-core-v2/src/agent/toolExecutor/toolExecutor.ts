@@ -2,9 +2,9 @@ import { createDecorator } from '#/_base/di/instantiation';
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { AgentTaskFields } from '#/agent/task/handler';
 import type {
+  ExecutableTool as CoreExecutableTool,
   LegacyToolAgentContext,
   LegacyToolFields,
-  LegacyToolPreparation,
   ToolArgsRewriteHook,
   ToolCallRejection,
   ToolExecutionHandler,
@@ -15,25 +15,42 @@ import type {
   ToolResultSettleHook,
 } from '#/tool/executor';
 
-export interface AgentToolFields extends LegacyToolFields {
+import type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export type { AgentToolPrepared, AgentToolPreparation, AgentToolResultFields } from './toolPrepared';
+
+export type AgentToolContext = LegacyToolAgentContext;
+
+export interface AgentToolFields extends LegacyToolFields, AgentToolResultFields {
   readonly task?: AgentTaskFields;
 }
 
+export type AgentCoreTool<Input = unknown, TPrepared = AgentToolPrepared> = CoreExecutableTool<
+  Input,
+  AgentToolContext,
+  AgentToolFields,
+  TPrepared
+>;
+
+export type NativeAgentTool<Input = unknown, TPrepared = AgentToolPrepared> = AgentCoreTool<Input, TPrepared> & {
+  readonly _serviceBrand: undefined;
+};
+
 export interface AgentToolHook
   extends Omit<
-    ToolExecutorHook<LegacyToolAgentContext, LegacyToolPreparation>,
+    ToolExecutorHook<AgentToolContext, AgentToolPreparation>,
     'validating' | 'permitting' | 'afterExecute'
   > {
   validating?(
-    context: Readonly<ToolPrepareContext<unknown, LegacyToolAgentContext>>,
+    context: Readonly<ToolPrepareContext<unknown, AgentToolContext>>,
   ): ToolCallRejection | void | Promise<ToolCallRejection | void>;
 }
 
-export type AgentToolArgsRewriteHook = ToolArgsRewriteHook<LegacyToolAgentContext>;
-export type AgentToolPermitHook = ToolPermitHook<LegacyToolAgentContext, LegacyToolPreparation>;
-export type AgentToolResultSettleHook = ToolResultSettleHook<LegacyToolAgentContext, LegacyToolPreparation>;
-export type AgentToolExecutionHandler = ToolExecutionHandler<AgentToolFields, LegacyToolPreparation>;
-export type AgentToolExecutor = ToolExecutor<LegacyToolAgentContext>;
+export type AgentToolArgsRewriteHook = ToolArgsRewriteHook<AgentToolContext>;
+export type AgentToolPermitHook = ToolPermitHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolResultSettleHook = ToolResultSettleHook<AgentToolContext, AgentToolPreparation>;
+export type AgentToolExecutionHandler = ToolExecutionHandler<AgentToolFields, AgentToolPreparation>;
+export type AgentToolExecutor = ToolExecutor<AgentToolContext>;
 export type ToolCallDupType = 'cross_step';
 
 export interface IAgentToolExecutorService {

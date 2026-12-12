@@ -46,6 +46,7 @@ import {
   rejectToolExecution,
   type LegacyDecisionContext,
 } from '#/agent/toolExecutor/legacyHooks';
+import { toolExecutionMetadata } from '#/agent/toolExecutor/toolPrepared';
 import { parseToolCallArguments } from '#/tool/tool-args-parse';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -1221,8 +1222,7 @@ function createGoalEffectHandlers(runtime: AgentActorContext<GoalRuntimeState>) 
       if (
         decisionContext.call.name !== 'CreateGoal' ||
         permissionMode.mode === 'auto' ||
-        decisionContext.prepared.kind !== 'execute' ||
-        decisionContext.prepared.execution.display?.kind !== 'goal_start'
+        toolExecutionMetadata(decisionContext.prepared, decisionContext.call.name)?.display?.kind !== 'goal_start'
       ) return undefined;
       const decision = await runtime.get(IAgentToolApprovalService).requestToolApproval(
         toPermissionPolicyContext(decisionContext),
