@@ -787,20 +787,6 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 }
 .dock-work-panel.panel-todos .dock-work-head,
 .dock-work-panel.panel-goal .dock-work-head,
-.dock-work-panel.panel-subagent .dock-work-head,
-.dock-work-panel.panel-bash .dock-work-head {
-  padding: var(--space-4) var(--space-4) 0;
-  border-bottom: none;
-}
-.dock-work-panel.panel-todos .dock-work-body,
-.dock-work-panel.panel-goal .dock-work-body,
-.dock-work-panel.panel-subagent .dock-work-body,
-.dock-work-panel.panel-bash .dock-work-body {
-  margin-top: var(--space-2);
-  padding: 0 var(--space-4) var(--space-4);
-}
-.dock-work-panel.panel-todos .dock-work-head,
-.dock-work-panel.panel-goal .dock-work-head,
 .dock-work-panel.panel-plan .dock-work-head,
 .dock-work-panel.panel-subagent .dock-work-head,
 .dock-work-panel.panel-bash .dock-work-head {
@@ -825,6 +811,12 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
 .dock-work-panel.panel-bash .dock-work-body {
   margin-top: var(--space-2);
   padding: 0 var(--space-4) var(--space-4);
+}
+/* Task rows carry their own horizontal hover padding; fold it into the body
+   gutter so status glyphs line up with the panel head and todo rows. */
+.dock-work-panel.panel-bash .dock-work-body {
+  padding-right: calc(var(--space-4) - var(--space-2));
+  padding-left: calc(var(--space-4) - var(--space-2));
 }
 .dock-work-panel.panel-goal .dock-work-body {
   margin-top: 0;
