@@ -367,8 +367,19 @@ function projectTurns(
     const promptId = opener === undefined ? undefined : opener.prompt_ids[0] ?? turn.turn_id;
     const steps = new Map(turn.steps.map((step) => [step.index, step]));
     let lastAssistant: AssistantGroup | undefined;
+    let lastStepBlock: { readonly stepIndex: number | undefined; readonly block: TurnBlock } | undefined;
     let leadingCues: ContextCue[] = [];
     let lastUser: ChatTurn | undefined;
+
+    const pushStepBlock = (g: AssistantGroup, item: ConversationItem, block: TurnBlock): void => {
+      g.blocks.push(block);
+      lastStepBlock = { stepIndex: item.step_index, block };
+    };
+
+    const keepDebugOfHiddenItem = (item: ConversationItem): void => {
+      if (item.debug === undefined || item.step_index === undefined || lastStepBlock?.stepIndex !== item.step_index) return;
+      lastStepBlock.block.debug = [...(lastStepBlock.block.debug ?? []), item.debug];
+    };
 
     turn.items.forEach((item, position) => {
       const step = item.step_index === undefined ? undefined : steps.get(item.step_index);
@@ -403,11 +414,14 @@ function projectTurns(
           break;
         }
         case 'assistant_message': {
-          if (item.text.length === 0) break;
+          if (item.text.length === 0) {
+            keepDebugOfHiddenItem(item);
+            break;
+          }
           const g = assistantGroup(turn, promptId, item.item_id, item.created_at);
           const block: Extract<TurnBlock, { kind: 'text' }> = { kind: 'text', text: item.text, ...streaming(item.status), ...debugOf(item) };
           g.textParts.push(item.text);
-          g.blocks.push(block);
+          pushStepBlock(g, item, block);
           if (item.text.trim().length > 0) {
             g.candidate = block;
             g.chat.sourceTurnId = turn.turn_id;
@@ -418,10 +432,13 @@ function projectTurns(
           break;
         }
         case 'reasoning': {
-          if (item.text.length === 0) break;
+          if (item.text.length === 0) {
+            keepDebugOfHiddenItem(item);
+            break;
+          }
           const g = assistantGroup(turn, promptId, item.item_id, item.created_at);
           g.thinkingParts.push(item.text);
-          g.blocks.push({ kind: 'thinking', thinking: item.text, startedAt: liveThinkingStarts.get(item.item_id) ?? item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
+          pushStepBlock(g, item, { kind: 'thinking', thinking: item.text, startedAt: liveThinkingStarts.get(item.item_id) ?? item.started_at, durationMs: item.duration_ms, ...streaming(item.status), ...debugOf(item) });
           if (g.chat.id !== item.item_id) g.chat.endedAt = item.created_at;
           lastAssistant = g;
           break;
@@ -432,7 +449,7 @@ function projectTurns(
           const tool = toolCallOf(item, options);
           g.candidate = undefined;
           g.tools.push(tool);
-          g.blocks.push({ kind: 'tool', tool, ...streaming(item.status), ...debugOf(item) });
+          pushStepBlock(g, item, { kind: 'tool', tool, ...streaming(item.status), ...debugOf(item) });
           g.chat.endedAt = item.status === 'ended' ? item.ended_at ?? step?.ended_at ?? item.started_at : item.started_at;
           lastAssistant = g;
           break;
