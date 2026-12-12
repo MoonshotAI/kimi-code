@@ -161,6 +161,66 @@ describe('projectHistoryToSessionUpdates replays what the user saw', () => {
     expect(userTexts(messages)).toEqual(['Summarise the plan.', 'Read the notes first.']);
   });
 
+  it('joins the text parts of one user message into a single chunk', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Context file: notes.md' },
+          { type: 'text', text: 'Summarise it\nFocus on risks' },
+        ],
+        origin: { kind: 'user' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual(['Context file: notes.md\nSummarise it\nFocus on risks']);
+  });
+
+  it('does not add a line break between parts that already carry one', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'first part\n' },
+          { type: 'text', text: 'second part' },
+        ],
+        origin: { kind: 'user' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual(['first part\nsecond part']);
+  });
+
+  it('does not add a line break before a part that starts with one', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'first part' },
+          { type: 'text', text: '\nsecond part' },
+        ],
+        origin: { kind: 'user' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual(['first part\nsecond part']);
+  });
+
+  it('does not add a line break at a boundary that already carries a CRLF', () => {
+    const messages: ContextMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'first part' },
+          { type: 'text', text: '\r\nsecond part' },
+        ],
+        origin: { kind: 'user' },
+      },
+    ];
+
+    expect(userTexts(messages)).toEqual(['first part\r\nsecond part']);
+  });
+
   it('keeps only the typed text of a prompt that carried hook output and a bundled skill', () => {
     const messages: ContextMessage[] = [
       {
