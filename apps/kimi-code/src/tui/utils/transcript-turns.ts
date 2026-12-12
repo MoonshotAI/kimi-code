@@ -19,6 +19,7 @@ export function isTurnBoundaryComponent(child: Component): boolean {
   }
   const entry = getTranscriptComponentEntry(child);
   if (entry === undefined) return false;
+  if (entry.kind === 'skill_activation' && entry.bundledWithPrompt === true) return false;
   return startsNewTurn(entry.turnId);
 }
 
