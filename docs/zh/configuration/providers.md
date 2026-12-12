@@ -247,6 +247,9 @@ kimi
 
 Kimi Code 托管服务使用 OAuth。运行 `/login` 后，客户端会自动保存和刷新凭证，无需在 `config.toml` 中手动填写 API 密钥。
 
+## OAuth 与凭证注入
+Kimi Code 托管服务使用 OAuth，而不是固定的 API 密钥。运行 `/login` 后，内置认证工具链会自动写入并刷新凭证，因此无需在 `config.toml` 里手动配置。
+
 ## 下一步
 
 - [配置文件](./config-files.md) — `providers` 和 `models` 表的完整字段参考
