@@ -1402,6 +1402,73 @@ describe('DaemonKimiWebApi.suggestFiles abort signal', () => {
   });
 });
 
+describe('DaemonKimiWebApi.suggestFiles streaming', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  const wireItem = (path: string, positions: number[] = [0]) => ({
+    path,
+    name: path.slice(path.lastIndexOf('/') + 1),
+    kind: 'file' as const,
+    score: 0.8,
+    match_positions: positions,
+  });
+
+  const ndjson = (frames: unknown[]): Response => {
+    const body = frames.map((data) => `${JSON.stringify({ code: 0, msg: '', request_id: 'req_1', data })}\n`).join('');
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+    });
+  };
+
+  it('streams previews through onPreview and resolves the final frame', async () => {
+    vi.mocked(fetch).mockResolvedValue(ndjson([
+      { phase: 'preview', items: [], truncated: true },
+      { phase: 'preview', items: [wireItem('README.md')], truncated: true },
+      { phase: 'preview', items: [wireItem('README.md'), wireItem('docs/readme.md', [5, 6, 7, 8, 9, 10])], truncated: true },
+      { phase: 'final', items: [wireItem('README.md'), wireItem('docs/readme.md', [5, 6, 7, 8, 9, 10])], truncated: false },
+    ]));
+    const previews: string[][] = [];
+    const result = await createApi().suggestFiles('ws_1', { query: 'readme', limit: 20 }, {
+      onPreview: (preview) => previews.push(preview.items.map((item) => item.path)),
+    });
+
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    if (typeof init?.body !== 'string') throw new Error('expected JSON request body');
+    expect(JSON.parse(init.body)).toMatchObject({ workspace: 'ws_1', query: 'readme', limit: 20, stream: true });
+    expect(previews).toEqual([['README.md'], ['README.md', 'docs/readme.md']]);
+    expect(result.truncated).toBe(false);
+    expect(result.items[1]).toMatchObject({ path: 'docs/readme.md', matchPositions: [5, 6, 7, 8, 9, 10] });
+  });
+
+  it('keeps non-streaming requests free of the stream flag', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ items: [], truncated: false }));
+    await createApi().suggestFiles('ws_1', { query: 'a' });
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    if (typeof init?.body !== 'string') throw new Error('expected JSON request body');
+    expect(JSON.parse(init.body)).toEqual({ workspace: 'ws_1', query: 'a' });
+  });
+
+  it('falls back to a single JSON response from an older daemon without re-posting', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ items: [wireItem('a.ts')], truncated: false }));
+    const onPreview = vi.fn();
+    const result = await createApi().suggestFilesAtRoots(['/repo'], { query: 'a' }, { onPreview });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(result.items.map((item) => item.path)).toEqual(['a.ts']);
+  });
+
+  it('rejects with DaemonApiError when the stream reports an error frame', async () => {
+    vi.mocked(fetch).mockResolvedValue(ndjson([
+      { phase: 'error', error: { code: 40409, message: 'root not found' } },
+    ]));
+    await expect(createApi().suggestFilesAtRoots(['/missing'], { query: 'a' }, { onPreview: vi.fn() }))
+      .rejects.toMatchObject({ name: 'DaemonApiError', code: 40409 });
+  });
+});
+
 function deferredResponse(): { promise: Promise<Response>; resolve: (response: Response) => void } {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((onResolve) => { resolve = onResolve; });

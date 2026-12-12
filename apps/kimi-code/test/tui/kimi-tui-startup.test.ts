@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -1035,12 +1035,15 @@ describe('KimiTUI startup', () => {
   });
 
   it('completes remote @ mentions through the live session', async () => {
-    const suggestFiles = vi.fn(async () => ({
-      items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: [0] }],
-      truncated: false,
-    }));
+    const suggestFilesStream = vi.fn(async function* () {
+      yield {
+        phase: 'final' as const,
+        items: [{ path: 'src/app.ts', name: 'app.ts', kind: 'file' as const, matchPositions: [0] }],
+        truncated: false,
+      };
+    });
     const session = makeSession();
-    const harness = makeHarness(session, { suggestFiles });
+    const harness = makeHarness(session, { suggestFilesStream });
     const driver = makeDriver(harness, makeStartupInput({ model: 'k2' }));
     await driver.init();
     await driver.setSession(session);
@@ -1058,10 +1061,12 @@ describe('KimiTUI startup', () => {
       signal: new AbortController().signal,
     });
 
-    expect(suggestFiles).toHaveBeenCalledWith(driver.state.appState.workDir, {
+    expect(suggestFilesStream).toHaveBeenCalledWith(driver.state.appState.workDir, {
       query: 'app',
+      limit: 20,
       sessionId: session.id,
       followGitignore: false,
+      signal: expect.any(AbortSignal),
     });
     expect(result?.items[0]).toMatchObject({ value: '@src/app.ts' });
   });
@@ -5494,7 +5499,13 @@ describe('KimiTUI work location', () => {
     const worktree = tempDir('kimi-location-worktree-');
     writeFileSync(join(project, 'project-notes.txt'), '');
     writeFileSync(join(worktree, 'worktree-notes.txt'), '');
-    const driver = makeDriver(makeHarness(), {
+    const suggestFilesStream = vi.fn(async function* (workDir: string, input: { query: string }) {
+      const items = readdirSync(workDir)
+        .filter((name) => name.toLowerCase().includes(input.query.toLowerCase()))
+        .map((name) => ({ path: name, name, kind: 'file' as const, matchPositions: [0] }));
+      yield { phase: 'final' as const, items, truncated: false };
+    });
+    const driver = makeDriver(makeHarness(undefined, { suggestFilesStream }), {
       ...makeStartupInput({ model: 'k2' }),
       workDir: project,
     }) as LocationDriver;
@@ -5509,12 +5520,14 @@ describe('KimiTUI work location', () => {
       return result?.items.map((item) => item.value) ?? [];
     };
     expect(await mentionValues()).toContain('@project-notes.txt');
+    expect(suggestFilesStream.mock.calls.at(-1)?.[0]).toBe(project);
 
     await driver.applyWorkLocation({ cwd: worktree, projectRoot: project, isGitRepo: true });
 
     const values = await mentionValues();
     expect(values).toContain('@worktree-notes.txt');
     expect(values).not.toContain('@project-notes.txt');
+    expect(suggestFilesStream.mock.calls.at(-1)?.[0]).toBe(worktree);
   });
 
   it('reloads input history when switching working directories', async () => {

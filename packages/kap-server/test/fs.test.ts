@@ -1,10 +1,10 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { Error2, ErrorCodes, IEnvironmentService, ISessionContext, ISessionManager, IProjectInstanceManager, ProjectFsService, getLiveSessionById } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { IProjectPermissionRulesService } from '@moonshot-ai/agent-core-v2/agent/permissionRules/projectPermissionRules';
 import { IProjectPersistence } from '@moonshot-ai/agent-core-v2/app/project/projectPersistence';
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
@@ -88,22 +88,6 @@ describe('server-v2 /api/v1 fs routes', () => {
 
   function git(cwd: string, ...args: string[]): void {
     execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-  }
-
-  function hasFd(): boolean {
-    const override = process.env['KIMI_CODE_HOME'];
-    const shareHome = override !== undefined && override !== '' ? override : join(homedir(), '.kimi-code');
-    const cached = join(shareHome, 'bin', process.platform === 'win32' ? 'fd.exe' : 'fd');
-    const selected = ['fd', 'fdfind', cached].find(
-      (binary) => spawnSync(binary, ['--version'], { stdio: 'ignore' }).status === 0,
-    );
-    if (selected === undefined) return false;
-    const probe = spawnSync(
-      selected,
-      ['--base-directory', work!, '--max-results', '1', '--hidden', '--no-require-git'],
-      { stdio: 'ignore' },
-    );
-    return probe.status === 0;
   }
 
   async function createWorkspaceSession(root: string, additionalDirs: string[]): Promise<string> {
@@ -1439,6 +1423,7 @@ describe('server-v2 /api/v1 fs routes', () => {
     try {
       streamSpy.mockImplementation(async function* () {
         yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        yield { phase: 'preview' as const, response: { items: [finalItem, previewItem], truncated: true } };
         yield { phase: 'final' as const, response: { items: [finalItem], truncated: false } };
       });
       const origin = 'http://127.0.0.1:5174';
@@ -1450,11 +1435,26 @@ describe('server-v2 /api/v1 fs routes', () => {
       expect(streamed.headers.get('content-type')).toContain('application/x-ndjson');
       expect(streamed.headers.get('access-control-allow-origin')).toBe(origin);
       const events = (await streamed.text()).trim().split('\n').map((line) => JSON.parse(line) as Envelope<{ phase: string; items: { path: string }[]; truncated: boolean }>);
-      expect(events.map((event) => event.data.phase)).toEqual(['preview', 'final']);
+      expect(events.map((event) => event.data.phase)).toEqual(['preview', 'preview', 'final']);
       expect(events[0]?.data.items.map((item) => item.path)).toEqual(['preview.ts']);
       expect(events[0]?.data.truncated).toBe(true);
-      expect(events[1]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts']);
-      expect(events[1]?.data.truncated).toBe(false);
+      expect(events[1]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts', 'preview.ts']);
+      expect(events[1]?.data.truncated).toBe(true);
+      expect(events[2]?.data.items.map((item) => item.path)).toEqual(['epsilon.ts']);
+      expect(events[2]?.data.truncated).toBe(false);
+
+      streamSpy.mockImplementation(async function* () {
+        yield { phase: 'preview' as const, response: { items: [previewItem], truncated: true } };
+        throw new Error('engine blew up mid-stream');
+      });
+      const failed = await fetch(`${base}/api/v1/workspace/fs:suggest`, {
+        method: 'POST',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace: created.data.id, query: 'epsilon', stream: true }),
+      } as never);
+      const failedEvents = (await failed.text()).trim().split('\n').map((line) => JSON.parse(line) as Envelope<{ phase: string; error?: { code: number; message: string } }>);
+      expect(failedEvents.map((event) => event.data.phase)).toEqual(['preview', 'error']);
+      expect(failedEvents[1]?.data.error?.message).toBe('engine blew up mid-stream');
 
       let engineSignal: AbortSignal | undefined;
       streamSpy.mockImplementation(async function* (_request, signal) {
@@ -1597,14 +1597,14 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.data.truncated).toBe(false);
   });
 
-  it('workspace fs:suggest honors fd and fallback hidden semantics', async () => {
+  it('workspace fs:suggest applies uniform hidden semantics across fd and fallback', async () => {
     await writeFile(join(work!, '.theta.ts'), '');
     const hidden = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
       workspace: work,
       query: 'theta',
     });
     expect(hidden.code).toBe(0);
-    expect(hidden.data.items.map((i) => i.path)).toEqual(hasFd() ? ['.theta.ts'] : []);
+    expect(hidden.data.items).toEqual([]);
 
     const shown = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
       workspace: work,
@@ -1613,6 +1613,13 @@ describe('server-v2 /api/v1 fs routes', () => {
     });
     expect(shown.code).toBe(0);
     expect(shown.data.items.map((i) => i.path)).toContain('.theta.ts');
+
+    const dotQuery = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: '.theta',
+    });
+    expect(dotQuery.code).toBe(0);
+    expect(dotQuery.data.items.map((i) => i.path)).toEqual(['.theta.ts']);
   });
 
   it('workspace fs:suggest serves the local workspace', async () => {
@@ -1918,18 +1925,21 @@ describe('server-v2 /api/v1 fs routes', () => {
         query: 'ignored',
       });
       expect(included.code).toBe(0);
-      expect(included.data.items.map((i) => i.path)).toEqual(hasFd()
-      ? ['ignored-visible.ts', 'ignored-extra.ts', '.tmp/ignored.ts']
-      : ['ignored-visible.ts', 'ignored-extra.ts']);
+      expect(included.data.items.map((i) => i.path)).toEqual(['ignored-visible.ts', 'ignored-extra.ts']);
       const explicitlyIncluded = await postRootSuggest<{ items: SuggestItemWire[] }>({
         roots: [extra],
         query: 'ignored',
         follow_gitignore: false,
       });
       expect(explicitlyIncluded.code).toBe(0);
-      expect(explicitlyIncluded.data.items.map((i) => i.path)).toEqual(hasFd()
-        ? ['ignored-visible.ts', 'ignored-extra.ts', '.tmp/ignored.ts']
-        : ['ignored-visible.ts', 'ignored-extra.ts']);
+      expect(explicitlyIncluded.data.items.map((i) => i.path)).toEqual(['ignored-visible.ts', 'ignored-extra.ts']);
+      const shownHidden = await postRootSuggest<{ items: SuggestItemWire[] }>({
+        roots: [extra],
+        query: 'ignored',
+        show_hidden: true,
+      });
+      expect(shownHidden.code).toBe(0);
+      expect(shownHidden.data.items.map((i) => i.path)).toEqual(['ignored-visible.ts', 'ignored-extra.ts', '.tmp/ignored.ts']);
       const filtered = await postRootSuggest<{ items: SuggestItemWire[] }>({
         roots: [extra],
         query: 'ignored',

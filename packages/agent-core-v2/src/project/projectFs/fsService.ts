@@ -77,9 +77,14 @@ import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { isOpenHarmonyEnvironment } from '#/environment/shareBinRg';
 
-import { readStream, runCommand } from './internal/fsProcess';
+import { runCommand, streamCommandLines } from './internal/fsProcess';
 import { ensureRgPath, type RgProbe, type RgResolution } from './internal/rgLocator';
-import { ensureFdPath, FdArgumentsRejectedError, suggestWithFd, suggestWithFdEvents, type FdResolution } from './internal/fdSuggest';
+import {
+  ensureFdPath,
+  enumerateWithFd,
+  FdArgumentsRejectedError,
+  type FdResolution,
+} from './internal/fdSuggest';
 import {
   compileGrepPattern,
   computeFuzzyScore,
@@ -104,12 +109,44 @@ const PROBE_MAX_DEPTH = 6;
 const PROBE_MAX_ENTRIES = 500;
 const GREP_TIMEOUT_MS = 30_000;
 const SUGGEST_TIMEOUT_MS = 10_000;
+const SUGGEST_FIRST_PREVIEW_MS = 80;
+const SUGGEST_PREVIEW_INTERVAL_MS = 120;
 const WALK_DEFAULT_IGNORE = [...VCS_METADATA_DIRS];
 
 interface SuggestRoot {
   readonly dir: string;
   readonly real: string;
   readonly primary: boolean;
+}
+
+interface SuggestScope {
+  readonly root: SuggestRoot;
+  readonly baseDir: string;
+  readonly relPrefix: string;
+}
+
+type SuggestBackend =
+  | { readonly kind: 'fd'; readonly path: string }
+  | { readonly kind: 'rg'; readonly path: string }
+  | { readonly kind: 'node' };
+
+type SuggestFileVisitor = (root: SuggestRoot, rel: string, kind: 'file' | 'symlink', ignored: boolean) => void;
+type SuggestDirectoryVisitor = (root: SuggestRoot, rel: string, ignored: boolean) => void;
+
+interface SuggestStreamContext {
+  readonly roots: readonly SuggestRoot[];
+  readonly query: SuggestQuery;
+  readonly deadline: number;
+  readonly signal: AbortSignal;
+  readonly top: SuggestTopHeap;
+  readonly acceptFile: SuggestFileVisitor;
+  readonly acceptDirectory: SuggestDirectoryVisitor;
+  readonly snapshot: (truncated: boolean) => FsSuggestResponse;
+  readonly abort: () => void;
+  matched: number;
+  version: number;
+  previewVersion: number;
+  inventoryTruncated: boolean;
 }
 
 interface SuggestDirectTarget {
@@ -784,129 +821,368 @@ export class ProjectFsService implements IProjectFsService {
   }
 
   async suggest(req: FsSuggestRequest, externalSignal?: AbortSignal): Promise<FsSuggestResponse> {
-    const queryLower = req.query.toLowerCase();
-    const pathSegments = queryLower.includes('/')
-      ? queryLower.split('/').filter((seg) => seg.length > 0)
-      : [];
-    const query: SuggestQuery = {
-      nameQuery: queryLower,
-      pathSegments,
-      showHidden: req.show_hidden || queryLower.startsWith('.'),
-      followGitignore: req.follow_gitignore,
-      includeGlobs: req.include_globs,
-      excludeGlobs: req.exclude_globs,
-    };
-    const cap = req.limit;
-    const deadline = Date.now() + SUGGEST_TIMEOUT_MS;
-    const controller = new AbortController();
-    const signal = externalSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, externalSignal]);
-    const timer = setTimeout(() => controller.abort(), SUGGEST_TIMEOUT_MS);
-    timer.unref?.();
-    try {
-      const roots = await this.suggestRoots();
-      if (roots.length === 0) return { items: [], truncated: false };
-      const fd = await this.resolveFd(signal);
-      if (fd !== null) {
-        const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-        try {
-          return await suggestWithFd({
-            fdBinary: fd.path,
-            query: req.query,
-            cap: Math.min(cap, 20),
-            followGitignore: req.follow_gitignore,
-            includeGlobs: req.include_globs,
-            excludeGlobs: req.exclude_globs,
-            roots,
-            path: this.path,
-            hostFs: this.hostFs,
-            process: lease.environment.process!,
-            workDir: this.workDir,
-            homeDir: lease.environment.host?.homeDir,
-            signal,
-          });
-        } catch (error) {
-          if (signal.aborted) throw error;
-          if (error instanceof FdArgumentsRejectedError) this.fdResolution = null;
-        } finally {
-          lease.dispose();
-        }
-      }
-      if (req.query === '') {
-        return await this.suggestTopLevel(req, roots);
-      }
-      if (queryLower.includes('/') && pathSegments.length === 0) {
-        return { items: [], truncated: false };
-      }
-      const direct = await this.directSuggestTargets(roots, req.query, {
-        signal,
-        deadline,
-      });
-      let resolution: RgResolution | null = null;
-      try {
-        resolution = await this.resolveRg();
-      } catch {
-        resolution = null;
-      }
-      if (resolution !== null) {
-        try {
-          return await this.suggestWithRg(query, cap, signal, resolution.path, roots, direct);
-        } catch (error) {
-          if (signal.aborted) throw error;
-          this.telemetry.track2('fs_suggest_node_fallback', { reason: 'rg_error' });
-          return await this.suggestWithNode(query, cap, signal, roots, direct, deadline);
-        }
-      }
-      this.telemetry.track2('fs_suggest_node_fallback', { reason: 'rg_missing' });
-      return await this.suggestWithNode(query, cap, signal, roots, direct, deadline);
-    } finally {
-      clearTimeout(timer);
+    let result: FsSuggestResponse = { items: [], truncated: false };
+    for await (const event of this.suggestStream(req, externalSignal)) {
+      if (event.phase === 'final') result = event.response;
     }
+    return result;
   }
 
   async *suggestStream(req: FsSuggestRequest, externalSignal?: AbortSignal): AsyncGenerator<FsSuggestStreamEvent> {
+    const deadline = Date.now() + SUGGEST_TIMEOUT_MS;
+    let timedOut = false;
     const controller = new AbortController();
     const signal = externalSignal === undefined ? controller.signal : AbortSignal.any([controller.signal, externalSignal]);
-    const timer = setTimeout(() => controller.abort(), SUGGEST_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, SUGGEST_TIMEOUT_MS);
     timer.unref?.();
+    const cancelled = (): boolean => externalSignal?.aborted === true;
+
     try {
-      const roots = await this.suggestRoots();
-      if (roots.length === 0) {
+      const allRoots = await this.suggestRoots();
+      if (cancelled()) return;
+      if (allRoots.length === 0) {
         yield { phase: 'final', response: { items: [], truncated: false } };
         return;
       }
+      const scope = this.resolveSuggestQueryScope(allRoots, req.query);
+      if (scope === null) {
+        if (!cancelled()) yield { phase: 'final', response: { items: [], truncated: false } };
+        return;
+      }
+      const { roots, query: inputQuery, displayPrefix } = scope;
+      const withPrefix = (response: FsSuggestResponse): FsSuggestResponse => {
+        if (displayPrefix === '') return response;
+        return {
+          ...response,
+          items: response.items.map((item) => ({
+            ...item,
+            path: `${displayPrefix}${item.path}`,
+            match_positions: item.match_positions.map((position) => position + displayPrefix.length),
+          })),
+        };
+      };
+      if (inputQuery === '') {
+        const response = await this.suggestTopLevel(req, roots);
+        if (!cancelled()) yield { phase: 'final', response: withPrefix(response) };
+        return;
+      }
+
+      const queryLower = inputQuery.toLowerCase();
+      const pathSegments = queryLower.includes('/')
+        ? queryLower.split('/').filter((seg) => seg.length > 0)
+        : [];
+      if (queryLower.includes('/') && pathSegments.length === 0) {
+        yield { phase: 'final', response: { items: [], truncated: false } };
+        return;
+      }
+
+      const query: SuggestQuery = {
+        nameQuery: queryLower,
+        pathSegments,
+        showHidden: req.show_hidden || queryLower.startsWith('.'),
+        followGitignore: req.follow_gitignore,
+        includeGlobs: req.include_globs,
+        excludeGlobs: req.exclude_globs,
+      };
+      const cap = req.limit;
+      const multi = roots.length > 1;
+      const top = new SuggestTopHeap(cap);
+      const seenPaths = new Set<string>();
+      const seenDirs = new Set<string>();
+
+      const reset = (): void => {
+        top.clear();
+        seenPaths.clear();
+        seenDirs.clear();
+        ctx.matched = 0;
+        ctx.inventoryTruncated = false;
+        ctx.version += 1;
+      };
+      const preferredOwner = (root: SuggestRoot, rel: string): { root: SuggestRoot; rel: string } => {
+        if (!multi) return { root, rel };
+        const absReal = this.path.join(root.real, rel);
+        let best = root;
+        for (const candidate of roots) {
+          if (!isInsideOrEqual(this.path, absReal, candidate.real)) continue;
+          if (candidate.primary && !best.primary) best = candidate;
+          else if (candidate.primary === best.primary && candidate.real.length > best.real.length) best = candidate;
+        }
+        if (best === root) return { root, rel };
+        return { root: best, rel: this.path.relative(best.real, absReal).split(this.path.separator).join('/') };
+      };
+      const pushCandidate = (
+        root: SuggestRoot,
+        rel: string,
+        kind: SuggestCandidate['kind'],
+        ignored: boolean,
+        seen: Set<string>,
+      ): void => {
+        if (rel === '') return;
+        const key = suggestPathKey(root, rel, multi);
+        if (seen.has(key)) return;
+        seen.add(key);
+        const candidate = evaluateSuggestCandidate(rel, kind, query, ignored);
+        if (candidate === null) return;
+        ctx.matched += 1;
+        top.push(this.displayCandidate(root, candidate));
+        ctx.version += 1;
+      };
+      const acceptDirectory: SuggestDirectoryVisitor = (owner, rawRel, ignored) => {
+        const { root, rel } = preferredOwner(owner, rawRel);
+        let current = rel;
+        while (current.length > 0) {
+          pushCandidate(root, current, 'directory', ignored, seenDirs);
+          const slash = current.lastIndexOf('/');
+          if (slash <= 0) break;
+          current = current.slice(0, slash);
+        }
+      };
+      const acceptFile: SuggestFileVisitor = (owner, rawRel, kind, ignored) => {
+        const { root, rel } = preferredOwner(owner, rawRel);
+        if (rel === '') return;
+        pushCandidate(root, rel, kind, ignored, seenPaths);
+        const slash = rel.lastIndexOf('/');
+        if (slash > 0) acceptDirectory(root, rel.slice(0, slash), ignored);
+      };
+      const ctx: SuggestStreamContext = {
+        roots,
+        query,
+        deadline,
+        signal,
+        top,
+        acceptFile,
+        acceptDirectory,
+        abort: () => controller.abort(),
+        matched: 0,
+        version: 0,
+        previewVersion: -1,
+        inventoryTruncated: false,
+        snapshot: (truncated) => withPrefix({
+          items: top.drain().map((candidate) => ({
+            path: candidate.path,
+            name: candidate.name,
+            kind: candidate.kind,
+            score: candidate.score,
+            match_positions: [...candidate.positions],
+          })),
+          truncated,
+        }),
+      };
+
       const fd = await this.resolveFd(signal);
-      if (fd !== null) {
-        const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+      if (cancelled()) return;
+      let backend: SuggestBackend = fd !== null
+        ? { kind: 'fd', path: fd.path }
+        : await this.resolveRgOrNodeBackend();
+      const direct = await this.directSuggestTargets(roots, inputQuery, { signal, deadline });
+      const scopes = await this.suggestScopes(roots, inputQuery, signal);
+      if (cancelled()) return;
+
+      for (;;) {
         try {
-          for await (const event of suggestWithFdEvents({
-            fdBinary: fd.path,
-            query: req.query,
-            cap: Math.min(req.limit, 20),
-            followGitignore: req.follow_gitignore,
-            includeGlobs: req.include_globs,
-            excludeGlobs: req.exclude_globs,
-            roots,
-            path: this.path,
-            hostFs: this.hostFs,
-            process: lease.environment.process!,
-            workDir: this.workDir,
-            homeDir: lease.environment.host?.homeDir,
-            signal,
-          })) {
-            yield event;
+          yield* this.streamSuggestPass(backend, scopes, false, ctx);
+          if (cancelled()) return;
+          const needsIgnored = !query.followGitignore && (ctx.matched <= cap || top.worst?.tier !== 3);
+          const budgetExpired = signal.aborted || Date.now() >= deadline;
+          if (needsIgnored && budgetExpired) ctx.inventoryTruncated = true;
+          if (needsIgnored && !budgetExpired) {
+            if (top.size > 0 && ctx.version !== ctx.previewVersion) {
+              ctx.previewVersion = ctx.version;
+              yield { phase: 'preview', response: ctx.snapshot(true) };
+            }
+            yield* this.streamSuggestPass(backend, scopes, true, ctx);
+            if (cancelled()) return;
           }
-          return;
+          if (!query.followGitignore && !budgetExpired) {
+            for (const target of direct) {
+              const key = suggestPathKey(target.root, target.relPath, multi);
+              if (seenPaths.has(key) || seenDirs.has(key)) continue;
+              if (target.kind === 'directory') acceptDirectory(target.root, target.relPath, true);
+              else acceptFile(target.root, target.relPath, target.kind, true);
+            }
+          }
+          break;
         } catch (error) {
-          if (signal.aborted) throw error;
-          if (error instanceof FdArgumentsRejectedError) this.fdResolution = null;
-        } finally {
-          lease.dispose();
+          if (cancelled()) throw error;
+          if (signal.aborted) break;
+          if (backend.kind === 'fd') {
+            if (error instanceof FdArgumentsRejectedError) this.fdResolution = null;
+            reset();
+            backend = await this.resolveRgOrNodeBackend();
+            continue;
+          }
+          if (backend.kind === 'rg') {
+            this.telemetry.track2('fs_suggest_node_fallback', { reason: 'rg_error' });
+            reset();
+            backend = { kind: 'node' };
+            continue;
+          }
+          throw error;
         }
       }
-      yield { phase: 'final', response: await this.suggest(req, externalSignal) };
+
+      yield {
+        phase: 'final',
+        response: ctx.snapshot(ctx.matched > cap || timedOut || signal.aborted || ctx.inventoryTruncated),
+      };
     } finally {
       clearTimeout(timer);
+      controller.abort();
     }
+  }
+
+  private resolveSuggestQueryScope(
+    roots: readonly SuggestRoot[],
+    rawQuery: string,
+  ): { readonly roots: readonly SuggestRoot[]; readonly query: string; readonly displayPrefix: string } | null {
+    const normalized = rawQuery.replaceAll('\\', '/');
+    const isHome = normalized === '~' || normalized.startsWith('~/');
+    if (normalized.startsWith('./')) {
+      const primary = roots.find((root) => root.primary) ?? roots[0]!;
+      const rest = normalized.slice(2);
+      const query = rest !== '' && normalized.endsWith('/') && !rest.endsWith('/') ? `${rest}/` : rest;
+      return { roots: [{ ...primary, primary: true }], query, displayPrefix: './' };
+    }
+    if (!this.path.isAbsolute(rawQuery) && !isHome) {
+      return { roots, query: normalized, displayPrefix: '' };
+    }
+    const homeDir = this.resolver.inspect({ environmentId: this.environmentId }).host?.homeDir;
+    if (isHome && homeDir === undefined) return null;
+    const expanded = isHome
+      ? this.path.join(homeDir!, normalized === '~' ? '' : normalized.slice(2))
+      : this.path.resolve(rawQuery);
+    if (!this.path.isAbsolute(expanded)) return null;
+    const wantsTrailingSlash = normalized.endsWith('/');
+
+    for (const root of roots) {
+      for (const prefix of [root.real, root.dir]) {
+        if (!isInsideOrEqual(this.path, expanded, prefix)) continue;
+        const relative = this.path.relative(prefix, expanded).split(this.path.separator).join('/');
+        const query = relative !== '' && wantsTrailingSlash ? `${relative}/` : relative;
+        const rootSlashes = this.suggestRootDirSlashes(root);
+        let displayPrefix = rootSlashes.endsWith('/') ? rootSlashes : `${rootSlashes}/`;
+        if (isHome) {
+          const relHome = this.path.relative(homeDir!, root.dir).split(this.path.separator).join('/');
+          displayPrefix = relHome === '' ? '~/' : `~/${relHome}/`;
+        }
+        return {
+          roots: [{ ...root, primary: true }],
+          query,
+          displayPrefix,
+        };
+      }
+    }
+    return null;
+  }
+
+  private async *streamSuggestPass(
+    backend: SuggestBackend,
+    scopes: readonly SuggestScope[],
+    ignored: boolean,
+    ctx: SuggestStreamContext,
+  ): AsyncGenerator<FsSuggestStreamEvent, void> {
+    let settled = false;
+    let hasFailure = false;
+    let failure: unknown;
+    let notifyDone!: () => void;
+    const done = new Promise<void>((resolve) => { notifyDone = resolve; });
+    void this.enumerateSuggestPass(
+      backend,
+      ctx.roots,
+      scopes,
+      ctx.query,
+      ignored,
+      ctx.deadline,
+      ctx.signal,
+      ctx.acceptFile,
+      ctx.acceptDirectory,
+    ).then(
+      (truncated) => {
+        ctx.inventoryTruncated = ctx.inventoryTruncated || truncated;
+        settled = true;
+        notifyDone();
+      },
+      (error: unknown) => {
+        hasFailure = true;
+        failure = error;
+        settled = true;
+        notifyDone();
+      },
+    );
+
+    let closedEarly = false;
+    let waitMs = SUGGEST_FIRST_PREVIEW_MS;
+    try {
+      while (!settled && !ctx.signal.aborted) {
+        let waitTimer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          done,
+          new Promise<void>((resolve) => {
+            waitTimer = setTimeout(resolve, waitMs);
+            waitTimer.unref?.();
+          }),
+        ]);
+        if (waitTimer !== undefined) clearTimeout(waitTimer);
+        if (settled || ctx.signal.aborted) break;
+        if (ctx.version !== ctx.previewVersion && ctx.top.size > 0) {
+          ctx.previewVersion = ctx.version;
+          yield { phase: 'preview', response: ctx.snapshot(true) };
+        }
+        waitMs = SUGGEST_PREVIEW_INTERVAL_MS;
+      }
+    } finally {
+      if (!settled) {
+        closedEarly = true;
+        ctx.abort();
+      }
+    }
+    await done;
+    if (hasFailure && !closedEarly) throw failure;
+  }
+
+  private async resolveRgOrNodeBackend(): Promise<SuggestBackend> {
+    let resolution: RgResolution | null = null;
+    try {
+      resolution = await this.resolveRg();
+    } catch {
+      resolution = null;
+    }
+    if (resolution !== null) return { kind: 'rg', path: resolution.path };
+    this.telemetry.track2('fs_suggest_node_fallback', { reason: 'rg_missing' });
+    return { kind: 'node' };
+  }
+
+  private async suggestScopes(
+    roots: readonly SuggestRoot[],
+    rawQuery: string,
+    signal: AbortSignal,
+  ): Promise<readonly SuggestScope[]> {
+    const normalized = rawQuery.replaceAll('\\', '/');
+    const slashIndex = normalized.lastIndexOf('/');
+    if (slashIndex < 0) return [];
+    const scopeBase = normalized.slice(0, slashIndex + 1);
+    if (scopeBase.startsWith('/') || scopeBase.startsWith('~/')) return [];
+    const segments = scopeBase.split('/').filter(Boolean);
+    if (segments.some((segment) => segment === '.' || segment === '..')) return [];
+
+    const scopes: SuggestScope[] = [];
+    for (const root of roots) {
+      if (signal.aborted) break;
+      const baseDir = this.path.resolve(root.dir, scopeBase);
+      try {
+        const [stat, real] = await Promise.all([
+          this.hostFs.stat(baseDir),
+          this.hostFs.realpath(baseDir),
+        ]);
+        if (!stat.isDirectory || !isInsideOrEqual(this.path, real, root.real)) continue;
+        scopes.push({ root, baseDir, relPrefix: `${segments.join('/')}/` });
+      } catch {
+      }
+    }
+    return scopes;
   }
 
   private async suggestRoots(): Promise<readonly SuggestRoot[]> {
@@ -1057,26 +1333,66 @@ export class ProjectFsService implements IProjectFsService {
     return { items, truncated: capped || all.length > req.limit };
   }
 
-  private async suggestWithRg(
+  private async enumerateSuggestPass(
+    backend: SuggestBackend,
+    roots: readonly SuggestRoot[],
+    scopes: readonly SuggestScope[],
     query: SuggestQuery,
-    cap: number,
+    ignored: boolean,
+    deadline: number,
     signal: AbortSignal,
+    acceptFile: SuggestFileVisitor,
+    acceptDirectory: SuggestDirectoryVisitor,
+  ): Promise<boolean> {
+    if (backend.kind === 'fd') {
+      const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
+      try {
+        const process = lease.environment.process!;
+        const runTargets = async (targets: readonly SuggestScope[]): Promise<void> => {
+          if (targets.length === 0 || signal.aborted) return;
+          await enumerateWithFd({
+            fdBinary: backend.path,
+            targets,
+            showHidden: query.showHidden,
+            includeIgnored: ignored,
+            process,
+            workDir: this.workDir,
+            signal,
+            onEntry: (target, relPath, isDirectory) => {
+              if (signal.aborted) return;
+              if (isDirectory) acceptDirectory(target.root, relPath, ignored);
+              else acceptFile(target.root, relPath, 'file', ignored);
+            },
+          });
+        };
+        await runTargets(scopes);
+        await runTargets(roots.map((root) => ({ root, baseDir: root.dir, relPrefix: '' })));
+        return false;
+      } finally {
+        lease.dispose();
+      }
+    }
+    if (backend.kind === 'rg') {
+      await this.enumerateSuggestWithRg(backend.path, roots, query, ignored, signal, acceptFile);
+      return false;
+    }
+    return this.enumerateSuggestWithNode(roots, ignored, deadline, signal, acceptFile, acceptDirectory);
+  }
+
+  private async enumerateSuggestWithRg(
     rgBinary: string,
     roots: readonly SuggestRoot[],
-    direct: readonly SuggestDirectTarget[],
-  ): Promise<FsSuggestResponse> {
-    const multi = roots.length > 1;
-    const top = new SuggestTopHeap(cap);
-    const seenDirs = new Set<string>();
-    const seenPaths = new Set<string>();
-    let matched = 0;
-
+    query: SuggestQuery,
+    ignored: boolean,
+    signal: AbortSignal,
+    acceptFile: SuggestFileVisitor,
+  ): Promise<void> {
+    const needsRootPrefix = roots.length > 1 || this.path.resolve(roots[0]!.dir) !== this.workDir;
     const sep = this.path.separator;
     const rootMatchers = roots.map((root) => {
       const dir = this.suggestRootDirSlashes(root);
       return { root, prefix: dir.endsWith('/') ? dir : `${dir}/` };
     });
-
     const matchRoot = (line: string): { root: SuggestRoot; rel: string } | undefined => {
       let best: { root: SuggestRoot; prefix: string } | undefined;
       for (const matcher of rootMatchers) {
@@ -1088,141 +1404,58 @@ export class ProjectFsService implements IProjectFsService {
       return { root: best.root, rel: line.slice(best.prefix.length) };
     };
 
-    const handleLine = (raw: string, ignored: boolean): void => {
+    const args = ['--files', '--no-require-git'];
+    if (ignored) args.push('--no-ignore');
+    if (query.showHidden) args.push('--hidden');
+    if (ignored && query.pathSegments.length === 0) {
+      const glob = suggestSubsequenceGlob(query.nameQuery);
+      args.push('-i', '--iglob', glob, '--iglob', `${glob}/**`);
+    }
+    for (const dir of VCS_METADATA_DIRS) args.push('-g', `!${dir}`, '-g', `!${dir}/**`);
+    if (needsRootPrefix) {
+      for (const root of roots) args.push(root.dir);
+    }
+
+    const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (raw) => {
       let line = raw;
       if (line.endsWith('\r')) line = line.slice(0, -1);
       if (sep !== '/') line = line.split(sep).join('/');
       if (line.startsWith('./')) line = line.slice(2);
       if (line.length === 0) return;
-      let root = roots[0]!;
-      let rel = line;
-      if (multi) {
-        const located = matchRoot(line);
-        if (located === undefined) return;
-        root = located.root;
-        rel = located.rel;
+      if (!needsRootPrefix) {
+        acceptFile(roots[0]!, line, 'file', ignored);
+        return;
       }
-      const pathKey = suggestPathKey(root, rel, multi);
-      if (seenPaths.has(pathKey)) return;
-      seenPaths.add(pathKey);
-      const file = evaluateSuggestCandidate(rel, 'file', query, ignored);
-      if (file !== null) {
-        matched += 1;
-        top.push(this.displayCandidate(root, file));
-      }
-      let slash = rel.lastIndexOf('/');
-      while (slash > 0) {
-        const dir = rel.slice(0, slash);
-        const dirKey = suggestPathKey(root, dir, multi);
-        if (!seenDirs.has(dirKey)) {
-          seenDirs.add(dirKey);
-          const candidate = evaluateSuggestCandidate(dir, 'directory', query, ignored);
-          if (candidate !== null) {
-            matched += 1;
-            top.push(this.displayCandidate(root, candidate));
-          }
-        }
-        slash = rel.lastIndexOf('/', slash - 1);
-      }
-    };
-
-    const runPass = async (ignored: boolean): Promise<void> => {
-      const args = ['--files', '--no-require-git'];
-      if (ignored) args.push('--no-ignore');
-      if (query.showHidden) args.push('--hidden');
-      if (ignored && query.pathSegments.length === 0) {
-        const glob = suggestSubsequenceGlob(query.nameQuery);
-        args.push('--iglob', glob, '--iglob', `${glob}/**`);
-      }
-      for (const dir of VCS_METADATA_DIRS) args.push('-g', `!${dir}`, '-g', `!${dir}/**`);
-      if (multi) {
-        for (const root of roots) args.push(root.dir);
-      }
-
-      const { exitCode, killed } = await this.runRgLines(rgBinary, args, signal, (line) => {
-        handleLine(line, ignored);
-      });
-      if (!killed && exitCode !== 0 && exitCode !== 1) {
-        throw new Error(`rg --files exited with code ${exitCode}`);
-      }
-    };
-
-    await runPass(false);
-    if (!query.followGitignore && (matched <= cap || top.worst?.tier !== 3) && !signal.aborted) {
-      await runPass(true);
+      const located = matchRoot(line);
+      if (located === undefined) return;
+      acceptFile(located.root, located.rel, 'file', ignored);
+    });
+    if (!killed && exitCode !== 0 && exitCode !== 1) {
+      throw new Error(`rg --files exited with code ${exitCode}`);
     }
-    for (const target of direct) {
-      if (query.followGitignore) continue;
-      const pathKey = suggestPathKey(target.root, target.relPath, multi);
-      if (seenPaths.has(pathKey) || seenDirs.has(pathKey)) continue;
-      const candidate = evaluateSuggestCandidate(target.relPath, target.kind, query, true);
-      if (candidate === null) continue;
-      seenPaths.add(pathKey);
-      matched += 1;
-      top.push(this.displayCandidate(target.root, candidate));
-    }
-
-    const items = top.drain().map((candidate) => ({
-      path: candidate.path,
-      name: candidate.name,
-      kind: candidate.kind,
-      score: candidate.score,
-      match_positions: [...candidate.positions],
-    }));
-    return { items, truncated: matched > cap || signal.aborted };
   }
 
-  private async suggestWithNode(
-    query: SuggestQuery,
-    cap: number,
-    signal: AbortSignal,
+  private async enumerateSuggestWithNode(
     roots: readonly SuggestRoot[],
-    direct: readonly SuggestDirectTarget[],
+    ignored: boolean,
     deadline: number,
-  ): Promise<FsSuggestResponse> {
-    const multi = roots.length > 1;
-    const top = new SuggestTopHeap(cap);
-    const seenPaths = new Set<string>();
-    let matched = 0;
+    signal: AbortSignal,
+    acceptFile: SuggestFileVisitor,
+    acceptDirectory: SuggestDirectoryVisitor,
+  ): Promise<boolean> {
     let inventoryTruncated = false;
-    const runPass = async (ignored: boolean): Promise<void> => {
-      for (const root of roots) {
-        const ignoreRules = ignored ? WALK_DEFAULT_IGNORE : await this.walkIgnoreFor(root.dir);
-        inventoryTruncated = await this.walk(root.dir, ignoreRules, async (relPath, _name, kind) => {
-          if (signal.aborted || Date.now() >= deadline) return false;
-          const pathKey = suggestPathKey(root, relPath, multi);
-          if (seenPaths.has(pathKey)) return;
-          seenPaths.add(pathKey);
-          const candidate = evaluateSuggestCandidate(relPath, kind, query, ignored);
-          if (candidate === null) return;
-          matched += 1;
-          top.push(this.displayCandidate(root, candidate));
-        }, { deadlineMs: deadline }) || inventoryTruncated;
-        if (signal.aborted || Date.now() >= deadline) break;
-      }
-    };
-    await runPass(false);
-    if (!query.followGitignore && (matched <= cap || top.worst?.tier !== 3) && !signal.aborted && Date.now() < deadline) {
-      await runPass(true);
+    for (const root of roots) {
+      if (signal.aborted || Date.now() >= deadline) break;
+      const ignoreRules = ignored ? WALK_DEFAULT_IGNORE : await this.walkIgnoreFor(root.dir);
+      const truncated = await this.walk(root.dir, ignoreRules, async (relPath, _name, kind) => {
+        if (signal.aborted || Date.now() >= deadline) return false;
+        if (kind === 'directory') acceptDirectory(root, relPath, ignored);
+        else acceptFile(root, relPath, kind, ignored);
+      }, { deadlineMs: deadline });
+      inventoryTruncated = inventoryTruncated || truncated;
+      if (signal.aborted || Date.now() >= deadline) break;
     }
-    for (const target of direct) {
-      if (query.followGitignore) continue;
-      const pathKey = suggestPathKey(target.root, target.relPath, multi);
-      if (seenPaths.has(pathKey)) continue;
-      const candidate = evaluateSuggestCandidate(target.relPath, target.kind, query, true);
-      if (candidate === null) continue;
-      seenPaths.add(pathKey);
-      matched += 1;
-      top.push(this.displayCandidate(target.root, candidate));
-    }
-    const items = top.drain().map((candidate) => ({
-      path: candidate.path,
-      name: candidate.name,
-      kind: candidate.kind,
-      score: candidate.score,
-      match_positions: [...candidate.positions],
-    }));
-    return { items, truncated: matched > cap || signal.aborted || inventoryTruncated };
+    return inventoryTruncated;
   }
 
   async grep(req: FsGrepRequest): Promise<FsGrepResponse> {
@@ -1591,58 +1824,13 @@ export class ProjectFsService implements IProjectFsService {
     onLine: (line: string, stop: () => void) => void,
   ): Promise<{ readonly exitCode: number; readonly killed: boolean }> {
     const lease = this.resolver.acquire({ environmentId: this.environmentId }, ['process']);
-    const proc = await lease.environment.process!.spawn(binary, args, { cwd: this.workDir }).catch((error: unknown) => {
-      lease.dispose();
-      throw error;
-    });
-    let killed = false;
-    const kill = (): void => {
-      if (killed) return;
-      killed = true;
-      void proc.kill('SIGKILL');
-    };
-    let streaming = true;
-    const stop = (): void => {
-      if (streaming) kill();
-    };
-    const onAbort = (): void => kill();
-    if (signal.aborted) kill();
-    else signal.addEventListener('abort', onAbort, { once: true });
-
-    let stdoutBuf = '';
-    const drainStdout = async (): Promise<void> => {
-      proc.stdout.setEncoding('utf-8');
-      try {
-        for await (const chunk of proc.stdout) {
-          stdoutBuf += chunk as string;
-          let nl = stdoutBuf.indexOf('\n');
-          while (nl >= 0) {
-            const line = stdoutBuf.slice(0, nl);
-            stdoutBuf = stdoutBuf.slice(nl + 1);
-            if (line.length > 0) onLine(line, stop);
-            nl = stdoutBuf.indexOf('\n');
-          }
-        }
-        streaming = false;
-        if (stdoutBuf.length > 0) onLine(stdoutBuf, stop);
-      } catch (error) {
-        if (!(killed && isPrematureCloseError(error))) throw error;
-      }
-    };
-
     try {
-      const [, , exitCode] = await Promise.all([
-        drainStdout(),
-        readStream(proc.stderr),
-        proc.wait().catch(() => -1),
-      ]);
-      return { exitCode, killed };
+      return await streamCommandLines(lease.environment.process!, binary, args, {
+        cwd: this.workDir,
+        signal,
+        onLine,
+      });
     } finally {
-      signal.removeEventListener('abort', onAbort);
-      try {
-        void proc.dispose();
-      } catch {
-      }
       lease.dispose();
     }
   }
@@ -1881,13 +2069,6 @@ class RgJsonAccumulator {
 
 function isHidden(name: string): boolean {
   return HIDDEN_NAME_RE.test(name) || MACOS_NOISE.has(name);
-}
-
-function isPrematureCloseError(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    (error as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE'
-  );
 }
 
 async function mapWithConcurrency<T, R>(

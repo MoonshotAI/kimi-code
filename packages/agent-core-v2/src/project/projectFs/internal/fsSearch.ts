@@ -308,6 +308,10 @@ export class SuggestTopHeap {
     return this.heap[0];
   }
 
+  clear(): void {
+    this.heap.length = 0;
+  }
+
   push(candidate: SuggestCandidate): void {
     if (this.cap <= 0) return;
     if (this.heap.length < this.cap) {
