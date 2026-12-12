@@ -4,7 +4,7 @@ import { Icon } from '@moonshot-ai/app-ui';
 
 const props = withDefaults(defineProps<{
   src?: string;
-  size?: 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg';
 }>(), { size: 'md' });
 
 const failed = ref(false);
@@ -22,7 +22,7 @@ watch(() => props.src, () => {
       alt=""
       @error="failed = true"
     >
-    <Icon v-else name="plugin" :size="size === 'lg' ? 'lg' : 'md'" />
+    <Icon v-else name="plugin" :size="size === 'lg' ? 'lg' : size === 'sm' ? 'sm' : 'md'" />
   </span>
 </template>
 
@@ -37,6 +37,12 @@ watch(() => props.src, () => {
   border-radius: var(--radius-lg);
   background: var(--color-surface-sunken);
   color: var(--color-text-faint);
+}
+
+.plugin-icon--sm {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
 }
 
 .plugin-icon--md {

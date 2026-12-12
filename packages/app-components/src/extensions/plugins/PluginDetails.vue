@@ -5,6 +5,7 @@ import { Badge, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
+  isMembershipCreditPlugin,
   isWebBridgeExtensionDisconnected,
   pluginUsesInstalledCapabilities,
   readKimiCuPermissions,
@@ -16,6 +17,7 @@ import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginIcon from './PluginIcon.vue';
+import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 
 const props = withDefaults(defineProps<{
@@ -51,6 +53,7 @@ const breadcrumbParent = computed(() =>
     : t('settings.plugins.marketplaceGroup'),
 );
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
+const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
 const showCuWaitingBadge = computed(() =>
   props.cuPermissionWaiting &&
@@ -150,6 +153,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           <Badge size="sm" variant="neutral" :class="{ 'plugin-details__badge--official': officialBadge }">
             {{ originLabel }}
           </Badge>
+          <PluginMembershipBadge v-if="membershipPlugin" />
           <Badge
             v-if="row.installedPlugin?.managed"
             size="sm"

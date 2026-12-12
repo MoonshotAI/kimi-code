@@ -1307,7 +1307,7 @@ export interface AppPluginMarketplaceEntry {
     weight?: number;
     userLevel?: unknown;
   };
-  billing?: string;
+  billing?: unknown;
 }
 
 export interface AppSessionWarning {
