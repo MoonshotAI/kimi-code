@@ -9,9 +9,14 @@ export type ConfirmResult = {
   reason: ConfirmCloseReason;
 };
 
+export type ConfirmMessageBlock =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'list'; readonly items: readonly string[]; readonly more?: string };
+
 export type ConfirmOptions = {
   title: string;
   message?: string;
+  blocks?: readonly ConfirmMessageBlock[];
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: ConfirmVariant;

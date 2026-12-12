@@ -1,6 +1,17 @@
-import type { ConfirmCheckbox, ConfirmCheckboxResult, ConfirmOptions } from '@moonshot-ai/app-client/composables';
+import type {
+  ConfirmCheckbox,
+  ConfirmCheckboxResult,
+  ConfirmMessageBlock,
+  ConfirmOptions,
+} from '@moonshot-ai/app-client/composables';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { updateRestartMessage, type QuitBlockReason, type QuitConfirmDetails } from '../../shared/quit-confirm';
+import {
+  updateRestartContent,
+  updateRestartMessage,
+  type QuitBlockReason,
+  type QuitConfirmDetails,
+  type UpdateRestartMessageCopy,
+} from '../../shared/quit-confirm';
 
 type QuitConfirmChoice = 'quit' | 'cancel' | 'unavailable';
 
@@ -61,26 +72,40 @@ export function createQuitConfirmHandler(options: {
     reasons: QuitBlockReason[],
     sessionTitles: readonly string[],
   ): Promise<ConfirmCheckboxResult> {
-    const dialog: ConfirmOptions = {
+    const copy: UpdateRestartMessageCopy = {
+      busy: t('app.updateRestartMessage'),
+      sessions: t('app.updateRestartMessageSessions'),
+      moreSessions: (count) => t('app.updateRestartMoreSessions', { count }),
+      remoteControl: t('app.updateRestartMessageRemoteControl'),
+    };
+    const base: ConfirmOptions = {
       title: t('app.updateRestartTitle'),
-      message: updateRestartMessage(
-        {
-          busy: t('app.updateRestartMessage'),
-          sessions: t('app.updateRestartMessageSessions'),
-          moreSessions: (count) => t('app.updateRestartMoreSessions', { count }),
-          remoteControl: t('app.updateRestartMessageRemoteControl'),
-        },
-        reasons,
-        sessionTitles,
-      ),
       confirmLabel: t('app.updateRestartConfirm'),
       cancelLabel: t('app.quitConfirmCancel'),
       variant: 'primary',
       initialFocus: 'cancel',
     };
-    if (sessionTitles.length === 0) return { confirmed: await options.confirm(dialog), checked: false };
+    if (sessionTitles.length === 0) {
+      return {
+        confirmed: await options.confirm({
+          ...base,
+          message: updateRestartMessage(copy, reasons, sessionTitles),
+        }),
+        checked: false,
+      };
+    }
+    const content = updateRestartContent(copy, reasons, sessionTitles);
+    const blocks: ConfirmMessageBlock[] = [];
+    if (content.intro !== undefined) blocks.push({ type: 'text', text: content.intro });
+    blocks.push({
+      type: 'list',
+      items: content.sessionTitles,
+      ...(content.moreSessions !== undefined ? { more: content.moreSessions } : {}),
+    });
+    if (content.remoteControl !== undefined) blocks.push({ type: 'text', text: content.remoteControl });
     return options.confirmWithCheckbox({
-      ...dialog,
+      ...base,
+      blocks,
       checkbox: { label: t('app.updateRestartContinueSessions'), checked: true },
     });
   }
