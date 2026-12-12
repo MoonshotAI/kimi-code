@@ -45,6 +45,7 @@ import KimiKeyTab from '~icons/kimi/key-tab';
 import KimiCheckboxChecked from '~icons/kimi/checkbox-checked';
 import KimiClock from '~icons/kimi/clock';
 import KimiClose from '~icons/kimi/close';
+import KimiCloseFilled from '~icons/kimi/close-filled';
 import KimiCollapse from '~icons/kimi/collapse';
 import KimiComment from '~icons/kimi/comment';
 import KimiCopy from '~icons/kimi/copy';
@@ -294,6 +295,7 @@ import RawKimiKeyTab from '~icons/kimi/key-tab?raw';
 import RawKimiCheckboxChecked from '~icons/kimi/checkbox-checked?raw';
 import RawKimiClock from '~icons/kimi/clock?raw';
 import RawKimiClose from '~icons/kimi/close?raw';
+import RawKimiCloseFilled from '~icons/kimi/close-filled?raw';
 import RawKimiCollapse from '~icons/kimi/collapse?raw';
 import RawKimiComment from '~icons/kimi/comment?raw';
 import RawKimiCopy from '~icons/kimi/copy?raw';
@@ -512,6 +514,7 @@ export type IconName =
   | 'tab-close'
   | 'tabs-close-all'
   | 'close'
+  | 'close-filled'
   | 'check'
   | 'check-check'
   | 'circle-check'
@@ -769,6 +772,7 @@ export const ICONS: Record<IconName, IconEntry> = {
   'tab-close': entry(TablerSquareX, RawTablerSquareX),
   'tabs-close-all': entry(TablerCopyX, RawTablerCopyX),
   close: entry(KimiClose, RawKimiClose),
+  'close-filled': entry(KimiCloseFilled, RawKimiCloseFilled),
   check: entry(KimiCheck, RawKimiCheck),
   'check-check': entry(KimiCheckCheck, RawKimiCheckCheck),
   'circle-check': entry(KimiCircleCheck, RawKimiCircleCheck),
