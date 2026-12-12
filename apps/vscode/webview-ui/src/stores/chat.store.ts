@@ -7,8 +7,17 @@ import { useApprovalStore } from "./approval.store";
 import { toast } from "@/components/ui/sonner";
 
 import { getModelById, useSettingsStore } from "./settings.store";
-import { processEvent } from "./event-handlers";
-import type { StatusUpdate, ContentPart, QuestionRequest, ToolResult } from "shared/legacy-sdk";
+import {
+  clearTrackFilesBatch,
+  flushTrackFiles,
+  processEvent,
+} from "./event-handlers";
+import type {
+  StatusUpdate,
+  ContentPart,
+  QuestionRequest,
+  ToolResult,
+} from "shared/legacy-sdk";
 import type { UIStreamEvent } from "shared/types";
 
 const HANDSHAKE_TIMEOUT_MS = 30_000;
@@ -64,7 +73,12 @@ export interface TokenUsage {
 }
 
 function createEmptyTokenUsage(): TokenUsage {
-  return { input_other: 0, output: 0, input_cache_read: 0, input_cache_creation: 0 };
+  return {
+    input_other: 0,
+    output: 0,
+    input_cache_read: 0,
+    input_cache_creation: 0,
+  };
 }
 
 export interface MediaInConversation {
@@ -126,6 +140,7 @@ export interface ChatState {
 }
 
 let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+let isReplaying = false;
 
 function clearHandshakeTimer() {
   if (handshakeTimer) {
@@ -134,10 +149,16 @@ function clearHandshakeTimer() {
   }
 }
 
-function failedPromptInput(messages: readonly ChatMessage[]): PendingInput | null {
+function failedPromptInput(
+  messages: readonly ChatMessage[],
+): PendingInput | null {
   const failed = messages.at(-1);
   const prompt = messages.at(-2);
-  if (failed?.role !== "assistant" || failed.inlineError === undefined || prompt?.role !== "user") {
+  if (
+    failed?.role !== "assistant" ||
+    failed.inlineError === undefined ||
+    prompt?.role !== "user"
+  ) {
     return null;
   }
   return { content: prompt.content, model: "" };
@@ -160,7 +181,9 @@ async function dispatchAfterWorkspaceSwitch(
   await useSettingsStore.getState().waitForWorkspaceSwitch();
   const latest = useSettingsStore.getState();
   const resolvedModel =
-    initialModel && getModelById(latest.models, initialModel) ? initialModel : latest.currentModel;
+    initialModel && getModelById(latest.models, initialModel)
+      ? initialModel
+      : latest.currentModel;
   useChatStore.setState(
     produce((draft: ChatState) => {
       if (draft.pendingInput !== null) {
@@ -168,10 +191,20 @@ async function dispatchAfterWorkspaceSwitch(
       }
     }),
   );
-  return bridge.streamChat(content, resolvedModel, latest.thinkingEffort, planMode, sessionId);
+  return bridge.streamChat(
+    content,
+    resolvedModel,
+    latest.thinkingEffort,
+    planMode,
+    sessionId,
+  );
 }
 
-function doSend(state: ChatState, content: string | ContentPart[], model: string) {
+function doSend(
+  state: ChatState,
+  content: string | ContentPart[],
+  model: string,
+) {
   const { sessionId, planMode } = state;
   const settings = useSettingsStore.getState();
 
@@ -191,8 +224,19 @@ function doSend(state: ChatState, content: string | ContentPart[], model: string
 
   const callPromise =
     settings.switchingWorkspaceKey !== null
-      ? dispatchAfterWorkspaceSwitch(content, model, planMode, sessionId ?? undefined)
-      : bridge.streamChat(content, model, settings.thinkingEffort, planMode, sessionId ?? undefined);
+      ? dispatchAfterWorkspaceSwitch(
+          content,
+          model,
+          planMode,
+          sessionId ?? undefined,
+        )
+      : bridge.streamChat(
+          content,
+          model,
+          settings.thinkingEffort,
+          planMode,
+          sessionId ?? undefined,
+        );
 
   void callPromise.catch((error: unknown) => {
     const detail = error instanceof Error ? error.message : String(error);
@@ -225,8 +269,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const { draftMedia, isStreaming } = get();
     const { currentModel } = useSettingsStore.getState();
 
-    const readyMedia = draftMedia.filter((m) => m.dataUri).map((m) => m.dataUri!);
-    const content = readyMedia.length > 0 ? Content.build(text, readyMedia) : text;
+    const readyMedia = draftMedia
+      .filter((m) => m.dataUri)
+      .map((m) => m.dataUri!);
+    const content =
+      readyMedia.length > 0 ? Content.build(text, readyMedia) : text;
 
     if (Content.isEmpty(content)) {
       return;
@@ -279,12 +326,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   processEvent: (event) => {
-    if (event.type === "error" && "terminal" in event && event.terminal === false) {
+    if (
+      event.type === "error" &&
+      "terminal" in event &&
+      event.terminal === false
+    ) {
       clearHandshakeTimer();
       toast.warning(event.message);
       return;
     }
-    if (event.type === "TurnBegin" || event.type === "StepBegin" || event.type === "ContentPart") {
+    if (
+      event.type === "TurnBegin" ||
+      event.type === "StepBegin" ||
+      event.type === "ContentPart"
+    ) {
       clearHandshakeTimer();
       set({ handshakeReceived: true });
     } else if (event.type === "stream_complete" || event.type === "error") {
@@ -298,6 +353,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     );
 
     if (event.type === "stream_complete" || event.type === "error") {
+      if (!isReplaying) {
+        flushTrackFiles();
+      }
       const { queue, isStreaming: stillStreaming } = get();
       if (!stillStreaming && queue.length > 0) {
         setTimeout(() => get().sendNextQueued(), 50);
@@ -307,6 +365,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   loadSession: async (sessionId, events) => {
     clearHandshakeTimer();
+    clearTrackFilesBatch();
 
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
@@ -330,9 +389,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
     useApprovalStore.getState().clearRequests();
 
-    for (const event of events) {
-      get().processEvent(event);
+    isReplaying = true;
+    try {
+      for (const event of events) {
+        get().processEvent(event);
+      }
+    } finally {
+      isReplaying = false;
     }
+    flushTrackFiles();
 
     set(
       produce((draft: ChatState) => {
@@ -358,6 +423,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   startNewConversation: async () => {
     clearHandshakeTimer();
+    clearTrackFilesBatch();
 
     const { isStreaming: wasStreaming } = get();
     if (wasStreaming) {
@@ -397,7 +463,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   updateDraftMedia: (id, dataUri) => {
     set((s) => ({
-      draftMedia: s.draftMedia.map((m) => (m.id === id ? { ...m, dataUri } : m)),
+      draftMedia: s.draftMedia.map((m) =>
+        m.id === id ? { ...m, dataUri } : m,
+      ),
     }));
   },
 
@@ -453,7 +521,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   respondQuestion: async (answers) => {
     const { pendingQuestion } = get();
     if (!pendingQuestion) return;
-    await bridge.respondQuestion(pendingQuestion.id, pendingQuestion.id, answers);
+    await bridge.respondQuestion(
+      pendingQuestion.id,
+      pendingQuestion.id,
+      answers,
+    );
     set({ pendingQuestion: null });
   },
 
