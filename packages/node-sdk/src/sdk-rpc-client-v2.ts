@@ -147,7 +147,8 @@ import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/towe
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
-import type { FsSuggestRequest } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
@@ -370,6 +371,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   TelemetryClient,
   Unsubscribe,
   UploadFileOptions,
@@ -413,6 +416,7 @@ const suggestFilesInputSchema = z.object({
   query: z.string(),
   limit: z.number().int().min(1).max(200).optional(),
   followGitignore: z.boolean().optional(),
+  additionalDirs: z.array(z.string()).max(32).optional(),
 });
 
 export interface SDKRpcClientV2Options {
@@ -832,6 +836,19 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * workspace instance's local fs or a live session's own working directory.
    */
   override async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
+    let final: SuggestFilesResult | undefined;
+    for await (const event of this.suggestFilesStream(workDir, input)) {
+      if (event.phase === 'final') {
+        final = { items: event.items, truncated: event.truncated };
+      }
+    }
+    return final;
+  }
+
+  override async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
     const parsed = suggestFilesInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -847,9 +864,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       follow_gitignore: parsed.data.followGitignore ?? true,
       show_hidden: false,
     };
-    const suggest = async (fs: { suggest(input: FsSuggestRequest): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(request);
-      return {
+    const signal = input.signal;
+    const streamFs = async function* (
+      fs: {
+        suggest(req: FsSuggestRequest, signal?: AbortSignal): Promise<FsSuggestResponse>;
+        suggestStream?(req: FsSuggestRequest, signal?: AbortSignal): AsyncIterable<FsSuggestStreamEvent>;
+      },
+    ): AsyncGenerator<SuggestFilesStreamEvent> {
+      const toResult = (result: FsSuggestResponse): SuggestFilesResult => ({
         items: result.items.map((item) => ({
           path: item.path,
           name: item.name,
@@ -857,12 +879,53 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           matchPositions: item.match_positions,
         })),
         truncated: result.truncated,
-      };
+      });
+      if (fs.suggestStream === undefined) {
+        const result = await fs.suggest(request, signal);
+        if (!signal?.aborted) yield { phase: 'final', ...toResult(result) };
+        return;
+      }
+      for await (const event of fs.suggestStream(request, signal)) {
+        if (signal?.aborted) return;
+        yield { phase: event.phase, ...toResult(event.response) };
+      }
     };
+
     if (input.sessionId !== undefined) {
-      return suggest(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      yield* streamFs(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      return;
     }
-    return this.withWorkdir('suggestFiles', workDir, ({ workdir }) => suggest(workdir.fs));
+
+    const dir = normalizeRequiredWorkDir('suggestFilesStream', workDir);
+    await assertUsableWorkDir(this.engineAccessor.get(IHostFileSystem), dir);
+    const lease = await this.engineAccessor.get(IProjectInstanceManager).acquire({ cwd: dir });
+    try {
+      const { instance } = lease;
+      const pinned = workDirToPin(dir, instance.root);
+      const workdir = await instance.program.acquireWorkdir('local', pinned ?? instance.root, pinned === undefined);
+      try {
+        const extraDirs = parsed.data.additionalDirs ?? [];
+        if (extraDirs.length === 0) {
+          yield* streamFs(workdir.fs);
+          return;
+        }
+        await workdir.dirs.ready;
+        const resolvedExtraDirs = await workdir.localConfig.resolveAdditionalDirs(dir, extraDirs);
+        const scopedFs = new ProjectFsService(
+          { workspaceId: instance.id, cwd: dir },
+          { primary: dir, additionalDirs: [...new Set([...workdir.dirs.additionalDirs, ...resolvedExtraDirs])] },
+          workdir.hostFs,
+          this.engineAccessor.get(IEnvironmentService),
+          this.engineAccessor.get(ITelemetryService),
+          instance.program.git,
+        );
+        yield* streamFs(scopedFs);
+      } finally {
+        workdir.dispose();
+      }
+    } finally {
+      lease.dispose();
+    }
   }
 
   /**

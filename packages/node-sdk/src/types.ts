@@ -246,6 +246,8 @@ export interface SuggestFilesInput {
   readonly followGitignore?: boolean;
   /** Complete against this live session's working directory, on the environment the session runs on. */
   readonly sessionId?: string;
+  /** Extra roots searched alongside the workspace's configured additional dirs when no session is given. */
+  readonly additionalDirs?: readonly string[];
 }
 
 export interface SuggestFilesItem {
@@ -259,6 +261,14 @@ export interface SuggestFilesItem {
 export interface SuggestFilesResult {
   readonly items: readonly SuggestFilesItem[];
   readonly truncated: boolean;
+}
+
+export interface SuggestFilesStreamInput extends SuggestFilesInput {
+  readonly signal?: AbortSignal;
+}
+
+export interface SuggestFilesStreamEvent extends SuggestFilesResult {
+  readonly phase: 'preview' | 'final';
 }
 
 /** Git query against a workspace root, or a live session's working directory. */
