@@ -191,7 +191,7 @@ async function removePlugin(): Promise<void> {
       <Switch
         :model-value="row.installedPlugin.enabled"
         :disabled="rowBusy || managed"
-        :aria-label="t('settings.plugins.enabled')"
+        :label="t('settings.plugins.enabled')"
         @update:model-value="setEnabled(row.installedPlugin!.id, $event)"
       />
       <IconButton

@@ -474,3 +474,27 @@ it('disables subagent control while agent control is off without changing its st
   toggle.click();
   expect(mocks.update).not.toHaveBeenCalled();
 });
+
+it('toggles agent control exactly once when clicking the setting row title', async () => {
+  const data = snapshot();
+  mocks.update.mockImplementation(async (patch) => ({ ...data, preferences: { ...data.preferences, ...patch } }));
+  await mount('settings');
+  const row = host.querySelectorAll('.settings-group .row')[0]!;
+  const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const title = row.querySelector<HTMLElement>('.rlabel')!;
+  title.click();
+  await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledExactlyOnceWith({ agentControl: false }));
+  await vi.waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+});
+
+it('does not toggle a cascade-disabled sub-switch when clicking its row title', async () => {
+  const data = snapshot();
+  data.preferences.agentControl = false;
+  data.preferences.subagentControl = true;
+  await mount('settings', data);
+  const row = host.querySelectorAll('.settings-group .row')[1]!;
+  row.querySelector<HTMLElement>('.rlabel')!.click();
+  await nextTick();
+  expect(mocks.update).not.toHaveBeenCalled();
+  expect(row.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true');
+});

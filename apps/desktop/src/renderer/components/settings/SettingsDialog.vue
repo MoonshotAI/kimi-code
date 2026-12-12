@@ -899,7 +899,7 @@ defineExpose({ confirmDiscard });
               <LanguageSwitcher />
             </div>
             <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="settings" />
-            <div v-if="isMacosDesktop" class="row">
+            <label v-if="isMacosDesktop" class="row">
               <span class="rlabel">
                 {{ t('settings.vibrancy') }}
                 <span class="hint">{{ t('settings.vibrancyHint') }}</span>
@@ -909,8 +909,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.vibrancy')"
                 @update:model-value="onVibrancyChange"
               />
-            </div>
-            <div v-if="isLinuxDesktop" class="row">
+            </label>
+            <label v-if="isLinuxDesktop" class="row">
               <span class="rlabel">
                 {{ t('settings.nativeTitleBar') }}
                 <span class="hint">{{ t('settings.nativeTitleBarHint') }}</span>
@@ -920,7 +920,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.nativeTitleBar')"
                 @update:model-value="onNativeTitleBarChange"
               />
-            </div>
+            </label>
             <div v-if="showDockIconRow" class="row">
               <span class="rlabel">
                 {{ t('settings.appIcon') }}
@@ -981,7 +981,7 @@ defineExpose({ confirmDiscard });
                 />
               </div>
             </div>
-            <div v-if="lidSettingsVisible" class="row">
+            <label v-if="lidSettingsVisible" class="row">
               <span class="rlabel">
                 {{ t('settings.preventLidSleep') }}
                 <span class="hint">{{ preventLidSleepHint }}</span>
@@ -992,7 +992,7 @@ defineExpose({ confirmDiscard });
                 :disabled="!preventSleepState.lidSupported || preventSleepBusy"
                 @update:model-value="onPreventLidSleepChange"
               />
-            </div>
+            </label>
             <div v-if="lidSettingsVisible && preventSleepState.lidNeedsRepair" class="row">
               <span class="rlabel">
                 <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
@@ -1007,7 +1007,7 @@ defineExpose({ confirmDiscard });
           <section class="sec notification-settings">
             <h3 class="sec-title">{{ t('settings.notifications') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.notifyEnabled') }}
                 <span class="hint">{{ t('settings.notifyEnabledHint') }}</span>
@@ -1019,8 +1019,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.notifyEnabled')"
                 @update:model-value="onNotifyChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.notifySound') }}
                 <span class="hint">{{ t('settings.notifySoundHint') }}</span>
@@ -1030,7 +1030,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.notifySound')"
                 @update:model-value="emit('setNotifySound', $event)"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1057,7 +1057,7 @@ defineExpose({ confirmDiscard });
           <section v-if="config" class="sec">
             <h3 class="sec-title">{{ t('settings.privacy') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.telemetry') }}
                 <span class="hint">{{ t('settings.telemetryHint') }}</span>
@@ -1068,8 +1068,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.telemetry')"
                 @update:model-value="toggleTelemetry()"
               />
-            </div>
-            <div v-if="desktopBridge" class="row">
+            </label>
+            <label v-if="desktopBridge" class="row">
               <span class="rlabel">
                 {{ t('settings.sessionRatingPrompts') }}
                 <span class="hint">{{ t('settings.sessionRatingPromptsHint') }}</span>
@@ -1080,7 +1080,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.sessionRatingPrompts')"
                 @update:model-value="setSessionRatingPrompts"
               />
-            </div>
+            </label>
             </div>
           </section>
           </div>
@@ -1186,7 +1186,7 @@ defineExpose({ confirmDiscard });
                 @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
               />
             </div>
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.pasteImageAutoMention') }}
                 <span class="hint">{{ t('settings.pasteImageAutoMentionHint') }}</span>
@@ -1196,8 +1196,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.pasteImageAutoMention')"
                 @update:model-value="setPasteImageAutoMention"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.inlineSlashTrigger') }}
                 <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
@@ -1207,7 +1207,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.inlineSlashTrigger')"
                 @update:model-value="setInlineSlashTrigger"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1217,7 +1217,7 @@ defineExpose({ confirmDiscard });
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.messageFolding') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.turnFolding') }}
                 <span class="hint">{{ t('settings.turnFoldingHint') }}</span>
@@ -1227,8 +1227,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.turnFolding')"
                 @update:model-value="setTurnFolding"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.activityRunFolding') }}
                 <span class="hint">{{ t('settings.activityRunFoldingHint') }}</span>
@@ -1238,14 +1238,14 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.activityRunFolding')"
                 @update:model-value="setActivityRunFolding"
               />
-            </div>
+            </label>
             </div>
           </section>
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.sessionTitleSection') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.autoSessionTitle') }}
                 <span class="hint">{{ t('settings.autoSessionTitleHint') }}</span>
@@ -1255,7 +1255,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.autoSessionTitle')"
                 @update:model-value="toggleAutoSessionTitle"
               />
-            </div>
+            </label>
             </div>
           </section>
           </div>
@@ -1319,7 +1319,7 @@ defineExpose({ confirmDiscard });
                 {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
               </Button>
             </div>
-            <div v-if="updateTracker.canToggleAutoDownload" class="row">
+            <label v-if="updateTracker.canToggleAutoDownload" class="row">
               <span class="rlabel">
                 {{ t('settings.autoDownloadUpdate') }}
                 <span class="hint">{{ t('settings.autoDownloadUpdateHint') }}</span>
@@ -1329,14 +1329,14 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.autoDownloadUpdate')"
                 @update:model-value="onAutoDownloadChange"
               />
-            </div>
+            </label>
             </div>
           </section>
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.diagnostics') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.debugMode') }}
                 <span class="hint">{{ t('settings.debugModeHint') }}</span>
@@ -1353,8 +1353,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.debugMode')"
                 @update:model-value="setDebugModeEnabled"
               />
-            </div>
-            <div v-if="isDebugModeEnabled()" class="row debug-context-row">
+            </label>
+            <label v-if="isDebugModeEnabled()" class="row debug-context-row">
               <span class="rlabel">
                 {{ t('settings.debugContext') }}
                 <span class="hint">{{ t('settings.debugContextHint') }}</span>
@@ -1364,7 +1364,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.debugContext')"
                 @update:model-value="setDebugContextVisible"
               />
-            </div>
+            </label>
             <div class="row">
               <span class="rlabel">
                 {{ t('settings.exportLog') }}
@@ -1378,7 +1378,7 @@ defineExpose({ confirmDiscard });
           <section v-if="desktopBridge" class="sec">
             <h3 class="sec-title">{{ t('settings.accessibility') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.terminalScreenReader') }}
                 <span class="hint">{{ t('settings.terminalScreenReaderHint') }}</span>
@@ -1388,7 +1388,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.terminalScreenReader')"
                 @update:model-value="setTerminalScreenReader"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1444,7 +1444,7 @@ defineExpose({ confirmDiscard });
               </Tooltip>
             </div>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.contextInspector') }}
                 <span class="hint">{{ t('settings.lab.contextInspectorHint') }}</span>
@@ -1458,8 +1458,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.contextInspector')"
                 @update:model-value="onContextInspectorChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.promptPrediction') }}
                 <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
@@ -1473,7 +1473,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.promptPrediction')"
                 @update:model-value="onPromptPredictionChange"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1485,7 +1485,7 @@ defineExpose({ confirmDiscard });
               </div>
             </div>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.notifyUser') }}
                 <span class="hint">{{ t('settings.lab.notifyUserHint') }}</span>
@@ -1499,8 +1499,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.notifyUser')"
                 @update:model-value="onNotifyUserChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.waitFor') }}
                 <span class="hint">{{ t('settings.lab.waitForHint') }}</span>
@@ -1514,8 +1514,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.waitFor')"
                 @update:model-value="onWaitForChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.readMediaMerged') }}
                 <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
@@ -1529,8 +1529,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.readMediaMerged')"
                 @update:model-value="onReadMediaMergedChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
@@ -1544,8 +1544,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.sessionMentions')"
                 @update:model-value="onSessionMentionsChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.sidebarTabs') }}
                 <span class="hint">{{ t('settings.sidebarTabsHint') }}</span>
@@ -1559,8 +1559,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.sidebarTabs')"
                 @update:model-value="onSidebarTabsChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.tower') }}
                 <span class="hint">{{ t('settings.lab.towerHint') }}</span>
@@ -1577,7 +1577,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
               />
-            </div>
+            </label>
             </div>
           </section>
         </section>
