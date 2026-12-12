@@ -12,6 +12,7 @@ export default {
   collapseAll: '折叠全部项目',
   expandAll: '展开全部项目',
   newChat: '新建会话',
+  extensions: '扩展',
   newWorkspace: '新建项目',
   newWorkspaceNeedsConnection: '连接后可新建项目',
   dropToAddWorkspace: '松开鼠标添加项目',

@@ -11,8 +11,7 @@ import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgents
 import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -436,18 +435,8 @@ function onBodyScroll(): void {
   }, 900);
 }
 
-const { state: pluginsState, probeSupport: probePluginSupport } = usePlugins();
 const remoteControl = useRemoteControl();
-onMounted(() => {
-  void probePluginSupport();
-});
-const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge, pluginsState.unsupported));
-watch(
-  () => pluginsState.unsupported,
-  (unsupported) => {
-    if (unsupported && activeTab.value === 'plugins') activeTab.value = 'general';
-  },
-);
+const visibleTabs = computed(() => visibleSettingsTabs(desktopBridge));
 
 const USER_AGREEMENT_URL = 'https://www.kimi.com/user/agreement/modelUse?version=v2';
 const PRIVACY_POLICY_URL = 'https://www.kimi.com/user/agreement/userPrivacy?version=v2';
@@ -1655,10 +1644,6 @@ defineExpose({ confirmDiscard });
              shows fresh data. -->
         <section v-if="activeTab === 'providers'" class="panel">
           <ProvidersPanel @login="emit('login')" />
-        </section>
-
-        <section v-if="activeTab === 'plugins'" class="panel">
-          <PluginsPanel />
         </section>
 
         <section v-if="activeTab === 'worktrees'" class="panel">

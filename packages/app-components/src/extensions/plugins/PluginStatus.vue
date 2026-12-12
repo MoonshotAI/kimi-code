@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { usePlugins, type PluginViewModel } from '@moonshot-ai/app-client/composables';
 import { pluginErrorMessage } from './pluginErrorMessage';
 
-const props = defineProps<{ row: PluginViewModel }>();
+const props = withDefaults(defineProps<{ row: PluginViewModel; hideUnsupported?: boolean }>(), { hideUnsupported: false });
 const { t } = useI18n();
 const { state } = usePlugins();
 
@@ -23,7 +23,7 @@ const error = computed(() => pluginErrorMessage(
     v-if="
       row.capabilityUnavailable ||
       row.cloudOnly ||
-      row.capability?.supported === false ||
+      (!hideUnsupported && row.capability?.supported === false) ||
       error
     "
     class="plugin-status"
@@ -31,7 +31,7 @@ const error = computed(() => pluginErrorMessage(
     <p v-if="row.capabilityUnavailable" class="plugin-status__notice">
       {{ t('settings.plugins.capabilityUnavailable') }}
     </p>
-    <p v-else-if="row.capability?.supported === false" class="plugin-status__notice">
+    <p v-else-if="!hideUnsupported && row.capability?.supported === false" class="plugin-status__notice">
       {{ t('settings.plugins.unsupported') }}
     </p>
     <p v-if="row.cloudOnly" class="plugin-status__notice">

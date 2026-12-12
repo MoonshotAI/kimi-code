@@ -43,6 +43,7 @@ export interface PluginsShelfState {
   installed: AppPluginSummary[];
   capabilities: AppCapabilityStatus[];
   loaded: boolean;
+  catalogLoaded: boolean;
   loading: boolean;
   error: string | null;
   catalogError: string | null;
@@ -58,6 +59,7 @@ const state = reactive<PluginsShelfState>({
   installed: [],
   capabilities: [],
   loaded: false,
+  catalogLoaded: false,
   loading: false,
   error: null,
   catalogError: null,
@@ -241,12 +243,17 @@ async function refresh(force = false): Promise<void> {
       state.catalogError = errorMessage(marketplaceResult.reason);
     }
 
+    if (marketplaceResult.status === 'fulfilled') {
+      state.catalogLoaded = true;
+    }
+
     if (installedResult.status === 'rejected') {
       state.entries = [];
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
       if (state.unsupported) state.installed = [];
     } else {
+      state.loaded = true;
       state.installed = installedResult.value;
       state.unsupported = false;
       if (marketplaceResult.status === 'fulfilled') {
@@ -283,7 +290,6 @@ async function refresh(force = false): Promise<void> {
     }
   } finally {
     state.loading = false;
-    state.loaded = true;
     if (pendingForceRefresh) {
       pendingForceRefresh = false;
       void refresh(true);

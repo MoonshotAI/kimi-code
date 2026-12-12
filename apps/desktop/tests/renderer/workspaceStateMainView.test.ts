@@ -683,3 +683,48 @@ describe('load() deep links', () => {
     expect(url.added()).toBe(0);
   });
 });
+
+describe('extensions main view', () => {
+  it('openMainView(extensions) pushes /extensions and closeMainView restores the chat URL', () => {
+    const { rawState, url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openMainView('extensions');
+    expect(rawState.mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+
+    ws.closeMainView();
+    expect(rawState.mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('selecting a session leaves the extensions view and pushes the session URL', async () => {
+    const { rawState, url, ws } = await createBoundState({
+      initialPath: '/',
+      sessions: [pooledSession('s1')],
+    });
+    ws.openMainView('extensions');
+
+    await ws.selectSession('s1');
+
+    expect(rawState.mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('load() deep link /extensions opens the extensions view and keeps the URL', async () => {
+    const { rawState, url, ws } = createState({
+      initialPath: '/extensions',
+      sessions: [pooledSession('s1')],
+    });
+
+    await ws.load();
+
+    expect(rawState.mainView).toBe('extensions');
+    expect(rawState.activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/extensions');
+    expect(url.added()).toBe(0);
+  });
+});

@@ -17,16 +17,19 @@ import {
   type PluginRowAction,
   type PluginViewModel,
 } from '@moonshot-ai/app-client/composables';
+import { toast } from '@moonshot-ai/app-client/client';
 import { useAnchoredMenu } from '../../composables/useAnchoredMenu';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import { trackMarketplaceInstallResult, trackPluginManageAction } from '../extensionsTelemetry';
+import '../extensionsMenu.css';
 
 const props = defineProps<{
   row: PluginViewModel;
   installVariant?: 'primary' | 'secondary';
 }>();
-const emit = defineEmits<{ installed: [row: PluginViewModel] }>();
+const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
 const { t } = useI18n();
-const { state, installRow, remove, setEnabled, busyKey } = usePlugins();
+const { state, rows, installRow, remove, setEnabled, refresh, busyKey } = usePlugins();
 const { authorizePlugin } = useMcpAuthorization();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
@@ -71,6 +74,13 @@ watch(installing, (isInstalling) => {
 async function install(): Promise<void> {
   const firstInstall = props.row.installedPlugin === undefined;
   const result = await installRow(props.row, { confirmStopProcesses });
+  if (firstInstall && props.row.catalogEntry !== undefined) {
+    trackMarketplaceInstallResult(
+      props.row,
+      result === 'installed' ? 'success' : 'failed',
+      state.rowErrors[props.row.catalogEntry.id],
+    );
+  }
   if (firstInstall && result === 'installed') emit('installed', props.row);
   if (!firstInstall || result !== 'installed') return;
   const entry = props.row.catalogEntry;
@@ -147,6 +157,43 @@ function onMenuKeydown(event: KeyboardEvent): void {
 
 const removeConfirmOpen = ref(false);
 
+function viewDetails(): void {
+  close();
+  emit('details');
+}
+
+const checkingUpdates = ref(false);
+
+async function checkUpdates(): Promise<void> {
+  close();
+  if (returnFocus?.isConnected) returnFocus.focus();
+  if (checkingUpdates.value) return;
+  checkingUpdates.value = true;
+  try {
+    await refresh(true);
+    const current = rows.value.find((item) => item.id === props.row.id);
+    const version = current?.updateAvailable ? current.catalogEntry?.version : undefined;
+    toast({
+      mode: 'replace',
+      title: version !== undefined
+        ? t('extensions.updateAvailableToast', { version })
+        : t('extensions.noUpdateAvailableToast'),
+      duration: 3_000,
+    });
+  } finally {
+    checkingUpdates.value = false;
+  }
+}
+
+async function onToggle(enabled: boolean): Promise<void> {
+  const plugin = props.row.installedPlugin;
+  if (plugin === undefined) return;
+  await setEnabled(plugin.id, enabled);
+  if (state.rowErrors[plugin.id] === undefined) {
+    trackPluginManageAction(props.row, enabled ? 'enable' : 'disable');
+  }
+}
+
 function requestRemove(): void {
   if (props.row.installedPlugin === undefined) return;
   close();
@@ -166,6 +213,7 @@ async function removePlugin(): Promise<void> {
   if (id === undefined || removeBusy.value) return;
   try {
     await remove(id);
+    if (state.rowErrors[id] === undefined) trackPluginManageAction(props.row, 'remove');
   } finally {
     removeConfirmOpen.value = false;
     void nextTick(() => {
@@ -192,7 +240,7 @@ async function removePlugin(): Promise<void> {
         :model-value="row.installedPlugin.enabled"
         :disabled="rowBusy || managed"
         :aria-label="t('settings.plugins.enabled')"
-        @update:model-value="setEnabled(row.installedPlugin!.id, $event)"
+        @update:model-value="onToggle"
       />
       <IconButton
         v-if="!managed"
@@ -210,11 +258,20 @@ async function removePlugin(): Promise<void> {
         <Menu
           v-if="open"
           ref="menuRef"
-          class="ui-menu-floating plugin-actions__menu"
+          class="ui-menu-floating ext-menu plugin-actions__menu"
           :style="menuStyle"
           @click.stop
           @keydown="onMenuKeydown"
         >
+          <MenuItem :disabled="rowBusy" @click="viewDetails">
+            <Icon name="eye" size="sm" />
+            {{ t('extensions.viewDetails') }}
+          </MenuItem>
+          <MenuItem :disabled="rowBusy || checkingUpdates" @click="checkUpdates">
+            <Icon name="refresh" size="sm" />
+            {{ t('extensions.checkUpdates') }}
+          </MenuItem>
+          <MenuItem separator />
           <MenuItem danger :disabled="rowBusy || managed" @click="requestRemove">
             <Icon name="trash" size="sm" />
             {{ t('settings.plugins.remove') }}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Link, Spinner } from '@moonshot-ai/app-ui';
+import { Badge, Icon, Link, Spinner } from '@moonshot-ai/app-ui';
 import {
   isKimiCuMacCapability,
   isKimiCuPermissionMissing,
@@ -22,8 +22,10 @@ const props = withDefaults(defineProps<{
   row: PluginViewModel;
   sourceView: 'marketplace' | 'installed';
   cuPermissionWaiting?: boolean;
+  breadcrumbRoot?: string;
 }>(), {
   cuPermissionWaiting: false,
+  breadcrumbRoot: undefined,
 });
 const emit = defineEmits<{
   back: [];
@@ -45,10 +47,8 @@ const originLabel = computed(() => {
   }
   return t('settings.plugins.custom');
 });
-const breadcrumbParent = computed(() =>
-  props.sourceView === 'installed'
-    ? t('settings.plugins.myPlugins')
-    : t('settings.plugins.marketplaceGroup'),
+const breadcrumbSection = computed(() =>
+  props.sourceView === 'installed' ? t('extensions.installed') : t('extensions.marketplace'),
 );
 const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
 const showWebBridgeBadge = computed(() => isWebBridgeExtensionDisconnected(props.row));
@@ -131,15 +131,21 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 <template>
   <section class="plugin-details">
     <header class="plugin-details__header">
-      <IconButton
-        size="sm"
-        :label="t('settings.plugins.back')"
-        :tooltip="t('settings.plugins.back')"
+      <button
+        type="button"
+        class="plugin-details__back"
+        :aria-label="t('settings.plugins.back')"
         @click="emit('back')"
       >
-        <Icon name="arrow-left" size="md" />
-      </IconButton>
-      <h3 class="plugin-details__title">{{ breadcrumbParent }} / {{ row.displayName }}</h3>
+        <Icon name="chevron-left" size="sm" />
+        <span>{{ props.breadcrumbRoot ?? t('extensions.title') }}</span>
+      </button>
+      <h3 class="plugin-details__title">
+        <span class="plugin-details__sep">{{ ' / ' }}</span>
+        <button type="button" class="plugin-details__crumb" @click="emit('back')">{{ breadcrumbSection }}</button>
+        <span class="plugin-details__sep">{{ ' / ' }}</span>
+        <span class="plugin-details__current">{{ row.displayName }}</span>
+      </h3>
     </header>
 
     <div class="plugin-details__hero">
@@ -189,11 +195,14 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
           </button>
         </div>
         <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
+        <p v-if="row.capability?.supported === false" class="plugin-details__unsupported">
+          {{ t('settings.plugins.unsupported') }}
+        </p>
       </div>
       <PluginActions :row="row" @installed="emit('installed', $event)" />
     </div>
 
-    <PluginStatus :row="row" />
+    <PluginStatus :row="row" hide-unsupported />
 
     <div class="plugin-details__content">
       <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
@@ -231,7 +240,6 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 .plugin-details {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
   -webkit-user-select: text;
   user-select: text;
 }
@@ -239,7 +247,29 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 .plugin-details__header {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
+  min-height: 26px;
+  margin-bottom: 16px;
+}
+
+.plugin-details__back,
+.plugin-details__crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.plugin-details__back:hover,
+.plugin-details__crumb:hover {
+  color: var(--color-text);
 }
 
 .plugin-details__title,
@@ -250,16 +280,33 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   color: var(--color-text-muted);
   font-size: var(--text-base);
   font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+
+.plugin-details__sep {
+  color: var(--color-text-faint);
+}
+
+.plugin-details__current {
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .plugin-details__hero {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
+  margin-bottom: 32px;
 }
 
 .plugin-details__hero > :deep(.plugin-actions) {
@@ -271,7 +318,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 4px;
   min-width: 0;
 }
 
@@ -286,6 +333,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
   color: var(--color-text);
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);
+  line-height: 24px;
 }
 
 .plugin-details__badge--official {
@@ -316,31 +364,45 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 }
 
 .plugin-details__tagline {
-  max-width: 760px;
   margin: 0;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
+  font-size: var(--text-xs);
+  line-height: 18px;
   overflow-wrap: anywhere;
+}
+
+.plugin-details__unsupported {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
 }
 
 .plugin-details__content,
 .plugin-details__section {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+}
+
+.plugin-details__content {
+  gap: 32px;
+}
+
+.plugin-details__section {
+  gap: 12px;
 }
 
 .plugin-details__section-title {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
+  line-height: 20px;
 }
 
 .plugin-details__description {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
+  color: var(--color-text-muted);
+  font-size: var(--text-base);
+  line-height: 20px;
   white-space: pre-wrap;
 }
 

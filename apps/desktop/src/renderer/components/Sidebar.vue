@@ -135,6 +135,15 @@ function onSearchButtonClick(): void {
   openSearch();
 }
 
+function onExtensionsClick(): void {
+  if (client.mainView.value === 'extensions') {
+    client.closeMainView();
+    return;
+  }
+  track('extensions_enter', { source: 'sidebar' });
+  client.openMainView('extensions');
+}
+
 const searchWorkspaces = computed(() => sessionViews.workspaceGroups.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
@@ -414,6 +423,16 @@ function onLogoClick(): void {
           <Icon name="chat-new" />
           <span>{{ t('sidebar.newChat') }}</span>
           <Kbd :keys="newChatKeys" />
+        </button>
+        <button
+          class="search extensions-entry"
+          :class="{ 'is-active': client.mainView.value === 'extensions' }"
+          type="button"
+          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
+          @click.stop="onExtensionsClick"
+        >
+          <Icon class="search-icon" name="plugin" />
+          <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
@@ -720,6 +739,7 @@ function onLogoClick(): void {
   cursor: pointer;
 }
 .search:hover { background: var(--sb-hover); }
+.extensions-entry.is-active { background: var(--sb-active, var(--color-selected)); }
 .search:focus-visible {
   background: var(--sb-hover);
   color: var(--color-text);

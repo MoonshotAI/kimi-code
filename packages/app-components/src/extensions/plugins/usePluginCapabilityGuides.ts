@@ -17,7 +17,7 @@ const WEBBRIDGE_FOCUS_THROTTLE_MS = 3_000;
 const CU_FOCUS_THROTTLE_MS = 500;
 const CU_PERMISSION_TIMEOUT_MS = 240_000;
 
-export type PluginGuideEntry = 'install' | 'detail';
+export type PluginGuideEntry = 'install' | 'detail' | 'list';
 
 export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewModel[]>) {
   const { t } = useI18n();
@@ -151,10 +151,10 @@ export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewM
     syncFocusListeners();
   }
 
-  async function requestCuPermissionsFromDetail(): Promise<void> {
+  async function requestCuPermissions(entry: 'detail' | 'list'): Promise<void> {
     const row = cuRow.value;
     if (row === undefined || !isKimiCuMacCapability(row) || cuWatchActive) return;
-    startCuPermissionWatch('detail');
+    startCuPermissionWatch(entry);
     const result = await requestCapabilityPermissions('kimi-cu');
     if (!cuWatchActive) return;
     if (result.failed) {
@@ -283,6 +283,7 @@ export function usePluginCapabilityGuides(rows: ComputedRef<readonly PluginViewM
     closeWebBridgeGuideLater,
     confirmWebBridgeGuideDone,
     selectWebBridgeBrowser,
-    requestCuPermissionsFromDetail,
+    requestCuPermissionsFromDetail: () => requestCuPermissions('detail'),
+    requestCuPermissionsFromList: () => requestCuPermissions('list'),
   };
 }
