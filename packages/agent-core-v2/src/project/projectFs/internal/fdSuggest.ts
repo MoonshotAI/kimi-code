@@ -179,6 +179,7 @@ export async function* suggestWithFdEvents(options: FdSuggestOptions): AsyncGene
       '--type', 'd',
       '--hidden',
       '--no-require-git',
+      '--ignore-case',
     ];
     for (const dir of VCS_METADATA_DIRS) {
       args.push('--exclude', dir, '--exclude', `${dir}/*`, '--exclude', `${dir}/**`);
@@ -235,16 +236,21 @@ export async function* suggestWithFdEvents(options: FdSuggestOptions): AsyncGene
   const collect = (groups: readonly FdGroup[], ignored: boolean): void => {
     for (const group of groups) {
       for (const entry of group.entries) {
-        const lowerName = entry.path.slice(entry.path.lastIndexOf('/') + 1).toLowerCase();
-        const lowerQuery = group.target.fdQuery.toLowerCase();
+        const name = entry.path.slice(entry.path.lastIndexOf('/') + 1);
+        const lowerName = name.toLowerCase();
+        const fdQuery = group.target.fdQuery;
+        const lowerQuery = fdQuery.toLowerCase();
         const lowerPath = entry.path.toLowerCase();
         let score = 0;
-        if (group.target.fdQuery === '') score = 1;
+        if (fdQuery === '') score = 1;
         else if (lowerName === lowerQuery) score = 100;
         else if (lowerName.startsWith(lowerQuery)) score = 80;
         else if (lowerName.includes(lowerQuery)) score = 50;
         else if (lowerPath.includes(lowerQuery)) score = 30;
-        if (entry.isDirectory && group.target.fdQuery !== '' && score > 0) score += 10;
+        if (entry.isDirectory && fdQuery !== '' && score > 0) score += 10;
+        if (fdQuery !== '' && (score >= 50 ? name.includes(fdQuery) : score > 0 && entry.path.includes(fdQuery))) {
+          score += 5;
+        }
         if (score <= 0) continue;
         const absolutePath = path.join(group.target.baseDir, entry.path);
         const relForGlobs = group.target.absolute

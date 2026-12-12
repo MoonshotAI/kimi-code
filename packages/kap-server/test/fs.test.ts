@@ -1587,6 +1587,44 @@ describe('server-v2 /api/v1 fs routes', () => {
     }
   });
 
+  it('workspace fs:suggest matches mixed-case queries and ranks exact-case matches first within the same tier', async () => {
+    for (const name of [
+      'addUser.ts',
+      'AddUserService.java',
+      'UserController.java',
+      'UserAccount.ts',
+      'userAccountHelper.ts',
+    ]) {
+      await writeFile(join(work!, name), '');
+    }
+
+    const add = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'Add',
+    });
+    expect(add.code).toBe(0);
+    const addPaths = add.data.items.map((item) => item.path);
+    expect(addPaths).toContain('addUser.ts');
+    expect(addPaths).toContain('AddUserService.java');
+    expect(addPaths.indexOf('AddUserService.java')).toBeLessThan(addPaths.indexOf('addUser.ts'));
+
+    const upper = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'User',
+    });
+    const upperPaths = upper.data.items.map((item) => item.path);
+    expect(upperPaths).toContain('UserAccount.ts');
+    expect(upperPaths).toContain('userAccountHelper.ts');
+    expect(upperPaths.indexOf('UserAccount.ts')).toBeLessThan(upperPaths.indexOf('userAccountHelper.ts'));
+
+    const lower = await postWorkspaceSuggest<{ items: SuggestItemWire[] }>({
+      workspace: work,
+      query: 'user',
+    });
+    const lowerPaths = lower.data.items.map((item) => item.path);
+    expect(lowerPaths.indexOf('userAccountHelper.ts')).toBeLessThan(lowerPaths.indexOf('UserAccount.ts'));
+  });
+
   it('workspace fs:suggest returns an empty list when a path-form query has no match', async () => {
     const body = await postWorkspaceSuggest<{ items: SuggestItemWire[]; truncated: boolean }>({
       workspace: work,

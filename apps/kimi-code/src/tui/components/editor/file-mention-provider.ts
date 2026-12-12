@@ -88,6 +88,7 @@ export class FileMentionProvider implements AutocompleteProvider {
     }
     this.inner = new CombinedAutocompleteProvider(expanded, workDir, fdPath, this.additionalDirs, {
       includeGitignoredFiles: true,
+      ignoreCase: true,
     });
   }
 
@@ -657,11 +658,10 @@ function rankFsMentionCandidates(
   candidates: readonly FsMentionCandidate[],
   query: string,
 ): FsMentionCandidate[] {
-  const lowerQuery = query.toLowerCase();
   const scored: Array<{ candidate: FsMentionCandidate; score: number }> = [];
 
   for (const candidate of candidates) {
-    const score = scoreCandidate(candidate, lowerQuery);
+    const score = scoreCandidate(candidate, query);
     if (score > 0) scored.push({ candidate, score });
   }
 
@@ -679,20 +679,24 @@ function rankFsMentionCandidates(
   return scored.map((entry) => entry.candidate);
 }
 
-function scoreCandidate(candidate: FsMentionCandidate, lowerQuery: string): number {
-  if (lowerQuery.length === 0) {
+function scoreCandidate(candidate: FsMentionCandidate, query: string): number {
+  if (query.length === 0) {
     const depthPenalty = candidate.path.split('/').length - 1;
     return (candidate.isDirectory ? 120 : 100) - depthPenalty;
   }
 
+  const lowerQuery = query.toLowerCase();
   const lowerPath = candidate.path.toLowerCase();
-  const lowerBase = basename(candidate.path).toLowerCase();
+  const base = basename(candidate.path);
+  const lowerBase = base.toLowerCase();
   let score = 0;
   if (lowerBase === lowerQuery) score = 100;
   else if (lowerBase.startsWith(lowerQuery)) score = 80;
   else if (lowerBase.includes(lowerQuery)) score = 50;
   else if (lowerPath.includes(lowerQuery)) score = 30;
   if (candidate.isDirectory && score > 0) score += 10;
+  const exactCaseMatch = score >= 50 ? base.includes(query) : score > 0 && candidate.path.includes(query);
+  if (exactCaseMatch) score += 5;
   return score;
 }
 
