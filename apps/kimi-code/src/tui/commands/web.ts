@@ -1,6 +1,6 @@
 import chalk from 'chalk';
 
-import { splitTokenFragment } from '#/cli/sub/web/access-urls';
+import { allowedHostUrls, splitTokenFragment } from '#/cli/sub/web/access-urls';
 import { getVersion } from '#/cli/version';
 import { CLI_MSH_PLATFORM, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
 import {
@@ -46,9 +46,9 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
   }
 
   host.setExitForegroundTask(async () => {
-    const options = parseServerOptions({});
     let remoteControl: Awaited<ReturnType<typeof startRemoteControl>> | undefined;
     try {
+      const options = parseServerOptions({});
       await startServerForeground(options, {
         onReady: async (origin, controls) => {
           const dataDir = getDataDir();
@@ -100,6 +100,13 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
               deviceName: remoteControl.deviceName,
               qrCode: qrCode.terminal,
               pngPath: qrCode.pngPath,
+              allowedUrls: allowedHostUrls(
+                options.host,
+                Number(origin.slice(origin.lastIndexOf(':') + 1)),
+                options.allowedHosts,
+                [],
+                token,
+              ),
             }),
           );
           outputReady = true;
@@ -120,13 +127,15 @@ export async function handleRemoteControlCommand(host: SlashCommandHost): Promis
 
 function startNewServerAfterExit(host: SlashCommandHost, sessionId: string): void {
   host.setExitForegroundTask(async () => {
-    const options = parseServerOptions({});
     try {
+      const options = parseServerOptions({});
       await startServerForeground(options, {
         onReady: (origin) => {
           const token = tryResolveServerToken(getDataDir());
           const url = webSessionUrl(origin, sessionId, token);
-          process.stdout.write(formatReadyBanner(origin, options.host, { token }));
+          process.stdout.write(
+            formatReadyBanner(origin, options.host, { token, allowedHosts: options.allowedHosts }),
+          );
           process.stdout.write(`\n  ${sessionLine(url)}\n`);
           openUrl(url);
         },
