@@ -235,6 +235,7 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     copyOnSelect: (initialAppState.copyOnSelect ?? DEFAULT_TUI_CONFIG.copyOnSelect) !== false,
     wheelScrollLines: resolveWheelScrollLines(initialAppState.wheelScrollLines),
     animationFrameRate: options.animationFrameRate,
+    tuiDom: options.tuiDom,
   });
   const ui = rendererSession.ui;
 

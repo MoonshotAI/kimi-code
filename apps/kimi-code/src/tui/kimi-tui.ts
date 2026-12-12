@@ -304,6 +304,7 @@ export interface KimiTUIStartupInput {
   readonly tuiConfig: TuiConfig;
   readonly resolvedTuiMode?: TuiMode;
   readonly animationFrameRate?: number;
+  readonly tuiDom?: boolean;
   readonly version: string;
   readonly workDir: string;
   readonly projectRoot?: string;
@@ -563,6 +564,7 @@ export class KimiTUI {
       initialAppState: createInitialAppState(startupInput),
       resolvedTuiMode: startupInput.resolvedTuiMode,
       animationFrameRate: startupInput.animationFrameRate,
+      tuiDom: startupInput.tuiDom,
       startup: {
         sessionFlag: startupInput.cliOptions.session,
         continueLast: startupInput.cliOptions.continue,
