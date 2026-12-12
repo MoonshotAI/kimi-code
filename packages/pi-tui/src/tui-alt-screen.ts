@@ -43,6 +43,7 @@ import {
 	type LayoutEffect,
 	type OverlayHandle,
 	retargetMouseEvent,
+	SEGMENT_RESET,
 	TuiBase,
 	type TuiMouseButton,
 	type TuiMouseDispatchResult,
@@ -1890,7 +1891,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const cursorPos = this.extractCursorPosition(screen, height);
 		screen = this.applyLineResets(screen).map((line) => {
 			if (isImageLine(line) || visibleWidth(line) <= width) return line;
-			return sliceByColumn(line, 0, width, true);
+			return sliceByColumn(line, 0, width, true) + SEGMENT_RESET;
 		});
 
 		this.writeFrame(screen, width, height, cursorPos);

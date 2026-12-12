@@ -7,7 +7,6 @@ import { Text } from "../src/components/text.ts";
 import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { CellPools } from "../src/dom/cell-buffer.ts";
 import { TuiDocument } from "../src/dom/document.ts";
 import { CellCanvas, type PaintContext } from "../src/dom/element.ts";
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
@@ -199,14 +198,13 @@ class TreeBuilder {
 	}
 
 	private decoration(): (line: string) => string {
-		const { random, columns } = this;
+		const { random } = this;
 		const style = random.chance(0.3) ? random.pick(STYLES) : undefined;
 		const link = random.chance(0.15) ? `\x1b]8;;https://example.com/${random.int(0, 9)}\x07` : undefined;
 		const prompt = random.chance(0.1);
 		const fakeCursor = random.chance(0.15);
 		const focused = random.chance(0.5);
 		return (text) => {
-			if (visibleWidth(text) > columns) return text;
 			let line = style === undefined ? text : `${style}${text}\x1b[0m`;
 			if (link !== undefined) line = `${link}${line}\x1b]8;;\x07`;
 			if (prompt) line = `${OSC133}${line}`;
@@ -319,15 +317,6 @@ function cellDiffers(a: VirtualTerminalCell, b: VirtualTerminalCell): boolean {
 	);
 }
 
-const pools = new CellPools();
-let skippedFrames = 0;
-
-function leaksStyle(row: string): boolean {
-	const probe = parseAnsiLine(`${row}Z`, pools);
-	const last = probe.width - 1;
-	return probe.fg[last] !== 0 || probe.bg[last] !== 0 || probe.attrs[last] !== 0 || probe.links[last] !== 0;
-}
-
 async function compare(alt: Run, dom: Run, where: string): Promise<void> {
 	await alt.terminal.flush();
 	await dom.terminal.flush();
@@ -338,10 +327,6 @@ async function compare(alt: Run, dom: Run, where: string): Promise<void> {
 		`${where}: screen text`,
 	);
 	const { columns, rows } = alt.terminal;
-	if ((alt.tui as TuiAltScreen).getScreenLines().some(leaksStyle)) {
-		skippedFrames += 1;
-		return;
-	}
 	for (let y = 0; y < rows; y++) {
 		for (let x = 0; x < columns; x++) {
 			const expected = alt.terminal.getCell(x, y);
@@ -928,7 +913,6 @@ describe("TuiDomScreen component bridge", () => {
 	it("draws random legacy component trees exactly as TuiAltScreen draws them", async () => {
 		const random = createRandom(0x7b16);
 		for (let tree = 0; tree < 400; tree++) await compareTree(random.int(0, 0xffffff), tree);
-		assert.ok(skippedFrames < 20, `skipped ${skippedFrames} frames`);
 	});
 });
 
