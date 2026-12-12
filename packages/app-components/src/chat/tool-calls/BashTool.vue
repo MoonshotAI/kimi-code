@@ -5,6 +5,7 @@ import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import type { ToolCall } from '@moonshot-ai/app-core/client/types';
+import { parseShellCommandLabel } from '@moonshot-ai/app-core/lib';
 import { ResolveDetachableTaskKey } from '@moonshot-ai/app-client/contracts';
 import { argFallbackText, parseArgRecord, str } from './toolArgs';
 import { createCodeScrollbars } from '@moonshot-ai/app-markdown/lib/codeScrollbars';
@@ -36,6 +37,14 @@ const cwd = computed(() => {
 const panelTitle = computed(() => props.tool.name?.trim() || 'Bash');
 
 const isRunning = computed(() => props.tool.status === 'running');
+const parsedCommand = computed(() => parseShellCommandLabel(command.value));
+const runningLabel = computed(() =>
+  command.value && parsedCommand.value.program
+    ? t('tools.agent.status.runningProgram', { program: parsedCommand.value.program })
+    : t('tools.agent.status.running'),
+);
+const stripCommand = computed(() => (isRunning.value ? parsedCommand.value.argsPreview : parsedCommand.value.display));
+const displayCwd = computed(() => parsedCommand.value.cwd || cwd.value);
 const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 const outputText = computed(() => (props.tool.output ?? []).join('\n'));
 const canExpand = computed(() => hasOutput.value || isRunning.value || command.value.length > 0);
@@ -87,8 +96,8 @@ watch(
 <template>
   <ToolDisclosure :status="status" :open="open" :expandable="canExpand" @toggle="open = !open">
     <template #leading><Icon name="terminal" size="sm" /></template>
-    <span class="tl-name" :class="{ 'tl-status-run': isRunning }">{{ isRunning ? t('tools.agent.status.running') : t('tools.label.bash') }}</span>
-    <span v-if="command" class="tl-mono">{{ command }}</span>
+    <span class="tl-name" :class="{ 'tl-status-run': isRunning }">{{ isRunning ? runningLabel : t('tools.label.bash') }}</span>
+    <span v-if="stripCommand" class="tl-mono" :title="command">{{ stripCommand }}</span>
     <template #status>
       <span v-if="status === 'error'" class="tl-status-err">· {{ t('tools.agent.status.error') }}</span>
     </template>
@@ -138,6 +147,7 @@ watch(
             :empty-text="isRunning ? t('tools.output.waiting') : t('tools.output.empty')"
           />
         </ToolPanel>
+        <div v-if="displayCwd" class="bash-cwd"><span>cwd</span>{{ displayCwd }}</div>
       </div>
     </template>
   </ToolDisclosure>
@@ -246,6 +256,21 @@ watch(
 }
 .tool-line.err .bash-boxes :deep(.op) {
   color: var(--color-danger);
+}
+.bash-cwd {
+  margin-top: calc(-1 * var(--space-1));
+  padding-top: var(--space-1-5);
+  border-top: var(--p-hairline) solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: var(--tool-panel-font-size);
+  line-height: var(--tool-panel-line-height);
+  color: var(--color-text-quaternary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.bash-cwd > span {
+  margin-right: var(--space-2);
+  color: var(--color-text-faint);
 }
 .bash-boxes.bash-out-nowrap :deep(.op) {
   padding-right: 0;

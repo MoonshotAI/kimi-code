@@ -185,6 +185,21 @@ describe('refactored tool cards render and interact', () => {
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/app.ts' });
   });
 
+  it('EditTool hides the repeated file header inside the expanded panel when the row names the file', async () => {
+    mountTool(EditTool, tool('ed2', 'Edit', JSON.stringify({
+      path: '/repo/src/app.ts',
+      old_string: 'const a = 1;',
+      new_string: 'const a = 2;',
+    }), 'ok'));
+    await settle();
+    head().click();
+    await settle();
+    const panel = host.querySelector('.tl-body .tp')!;
+    expect(panel.classList.contains('ed-deduped')).toBe(true);
+    expect(host.querySelector('.tl-lead .tl-file')?.textContent).toBe('app.ts');
+    expect(host.querySelector('.tl-lead .tl-add')?.textContent).toBe('+1');
+  });
+
   it('GenericTool translates computer-use fields when expanded', async () => {
     mountTool(GenericTool, tool('gn1', 'mcp__kimi-cu__get_window_state', '{"include_text":true}', 'ok'), 'zh');
     await settle();

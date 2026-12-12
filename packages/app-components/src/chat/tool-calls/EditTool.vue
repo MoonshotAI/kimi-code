@@ -23,6 +23,7 @@ const path = computed(() => argFilePath(parseArgRecord(props.tool.arg)) ?? '');
 const fileName = computed(() => (path.value ? basename(path.value) : ''));
 const pathText = computed(() => path.value || argFallbackText(props.tool.arg));
 const dirName = computed(() => (path.value ? pathDirname(path.value) : ''));
+const rowNamesFile = computed(() => Boolean(fileName.value));
 
 const editDiff = computed<DiffViewLine[] | null>(() => buildEditDiffLines(props.tool));
 const writeContent = computed(() => buildWriteContent(props.tool));
@@ -81,7 +82,7 @@ function openFile(): void {
       <span v-if="!hasStats && isWrite && status === 'ok'" class="tl-chip">{{ t('tools.chip.created') }}</span>
     </template>
     <template #body>
-      <ToolPanel flush scroll :copy-text="copyText">
+      <ToolPanel flush scroll :copy-text="copyText" :class="{ 'ed-deduped': rowNamesFile }">
         <template #head>
           <span class="ed-path">
             <span v-if="dirName" class="ed-dir"><span class="ed-dir-text">{{ dirName }}</span><span class="ed-dir-sep">/</span></span>
@@ -107,6 +108,20 @@ function openFile(): void {
 </template>
 
 <style scoped>
+.ed-deduped {
+  position: relative;
+}
+.ed-deduped > :deep(.tp-head) {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 2;
+  min-height: 0;
+  padding: 0;
+}
+.ed-deduped > :deep(.tp-head > .tp-titles) {
+  display: none;
+}
 .ed-path {
   min-width: 0;
   overflow: hidden;

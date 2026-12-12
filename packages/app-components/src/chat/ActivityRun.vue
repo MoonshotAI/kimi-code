@@ -21,6 +21,8 @@ import { toolNoteCue, toolStackKey, type ActivityItem } from '../chatTurnRenderi
 import type { OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
 import { summarizeActivity, summarizeLive, type SummaryClause, type SummaryTone } from '../lib/activitySummary';
 import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 
 const props = withDefaults(
   defineProps<{
@@ -75,6 +77,39 @@ const { activityRunFolding } = useActivityRunFolding();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 const effectiveOpen = computed(() => props.forceOpen || !activityRunFolding.value || open.value);
 const { bodyMounted, bodyOpen } = useAnimatedFoldBody(effectiveOpen);
+const bodyInnerEl = ref<HTMLElement | null>(null);
+
+function syncChildAllowance(el: HTMLElement): void {
+  let extra = 0;
+  el.querySelectorAll('.tool-line.open > .tl-body, .think.open > .think-body').forEach((panel) => {
+    const h = panel.getBoundingClientRect().height;
+    if (h > 0) extra += Math.min(h, 260) + 6;
+  });
+  const next = `${Math.min(Math.round(extra), 320)}px`;
+  if (el.style.getPropertyValue('--ar-extra') !== next) el.style.setProperty('--ar-extra', next);
+}
+
+const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, bodyOpen, syncChildAllowance);
+
+watch(
+  effectiveOpen,
+  (now) => {
+    if (!now) return;
+    nextTick(() => {
+      if (runStatus.value === 'running') followToEnd(true);
+      else resetToStart();
+    });
+  },
+  { flush: 'post' },
+);
+
+watch(
+  () => folded.value.items.length,
+  (len, prev) => {
+    if (!bodyOpen.value || prev === undefined || len <= prev) return;
+    nextTick(() => followToEnd());
+  },
+);
 
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
@@ -177,7 +212,15 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
       <BrowserLiveEntry v-if="showLive" :items="items" />
     </div>
     <div v-if="!historyState || bodyMounted" class="ar-body" :class="{ open: bodyOpen }" :inert="!effectiveOpen">
-      <div class="ar-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="ar-body-inner"
+        :class="{ 'scroll-fade-region': bodyOpen }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? plainTitle : undefined"
+      >
         <BrowserReceiptStrip :items="items" @open-media="emit('openMedia', $event)" />
         <BlockList :items="folded.items" :item-key="itemKey" :enabled="!!historyState" :scope="openKey" :gap="(_, index) => index ? 'var(--tool-row-item-gap)' : '0px'"><template #default="{ item }">
           <ThinkingBlock
@@ -317,6 +360,10 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 }
 .ar-body.open > .ar-body-inner {
   opacity: 1;
+  max-height: calc(min(18rem, 50dvh) + var(--ar-extra, 0px));
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: opacity var(--duration-base) var(--ease-out), max-height var(--duration-base) var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .ar-body,

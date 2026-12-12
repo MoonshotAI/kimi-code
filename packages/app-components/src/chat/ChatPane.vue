@@ -1961,17 +1961,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     >
       <Tooltip :text="retryTooltip" :max-lines="8">
         <WorkingIndicator
-<<<<<<< HEAD
-          :label="showWorking ? workingLabel : ''"
+          :label="showWorking ? workingDisplayLabel : ''"
+          :aria-label="showWorking ? workingLabel : ''"
           :label-detail="showWorking ? workingLabelDetail : null"
           :idle="!showWorking"
-=======
-          :label="isCompacting ? t('conversation.compacting') : showWorking ? workingDisplayLabel : ''"
-          :aria-label="isCompacting ? t('conversation.compacting') : showWorking ? workingLabel : ''"
-          :label-detail="isCompacting || !showWorking ? null : workingLabelDetail"
-          :idle="!showWorking && !isCompacting"
-          :static-label="isCompacting"
->>>>>>> 9549335c8 (feat(desktop): refresh in-stream tool call panels and working timer)
         >
           <span v-if="showWorking && isRetrying" class="sending-retry-reason">{{ retryReason }}</span>
         </WorkingIndicator>

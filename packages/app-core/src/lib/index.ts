@@ -1,4 +1,5 @@
 export * from './activitySummary';
+export * from './shellCommandLabel';
 export * from './bootStage';
 export * from './browserToolName';
 export * from './computerUseToolName';

@@ -5,6 +5,8 @@ import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { PinScrollKey } from '@moonshot-ai/app-core/contracts';
+import { useScrollFade } from './useScrollFade';
+import './scrollFade.css';
 
 const props = withDefaults(
   defineProps<{
@@ -31,6 +33,18 @@ watch(
 const pinScroll = inject(PinScrollKey, () => {});
 const headEl = ref<HTMLElement | null>(null);
 const bodyInnerEl = ref<HTMLElement | null>(null);
+const { fade, scrollable, followToEnd, resetToStart, measure } = useScrollFade(bodyInnerEl, open);
+
+watch(
+  () => props.text,
+  () => {
+    if (!open.value) return;
+    nextTick(() => {
+      if (props.streaming) followToEnd();
+      else measure();
+    });
+  },
+);
 
 const instant = ref(false);
 
@@ -42,6 +56,12 @@ function onHeadClick(): void {
     instant.value = props.instantReveal || (props.streaming && tall);
   }
   open.value = !open.value;
+  if (open.value) {
+    nextTick(() => {
+      if (props.streaming) followToEnd(true);
+      else resetToStart();
+    });
+  }
   track('ui_element_toggled', { element: 'thinking_block', expanded: open.value, sample_rate: 1 });
   if (props.streaming) return;
   const el = headEl.value;
@@ -63,7 +83,15 @@ function onHeadClick(): void {
       <Icon class="think-car" name="chevron-right" size="sm" />
     </button>
     <div class="think-body" :class="{ open, instant }" :inert="!open">
-      <div ref="bodyInnerEl" class="think-body-inner">
+      <div
+        ref="bodyInnerEl"
+        class="think-body-inner"
+        :class="{ 'scroll-fade-region': open }"
+        :data-fade="fade || undefined"
+        :tabindex="scrollable ? 0 : undefined"
+        :role="scrollable ? 'region' : undefined"
+        :aria-label="scrollable ? t('thinking.panelTitle') : undefined"
+      >
         <pre class="think-text">{{ text }}</pre>
       </div>
     </div>
@@ -193,17 +221,13 @@ function onHeadClick(): void {
   overflow: hidden;
   padding-left: calc(var(--think-gutter) + var(--think-gap));
 }
-.think-body-inner::before {
-  content: '';
-  position: absolute;
-  top: 6px;
-  bottom: 4px;
-  left: 9.75px;
-  width: 0.5px;
-  background: var(--color-line);
+.think-body.open > .think-body-inner {
+  max-height: min(18rem, 50dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
-
 .think-text {
+  position: relative;
   font: var(--weight-regular) var(--tool-panel-font-size)/var(--tool-panel-line-height) var(--font-ui);
   font-weight: var(--weight-regular);
   color: var(--color-text-muted);
@@ -211,6 +235,16 @@ function onHeadClick(): void {
   word-break: break-word;
   margin: 0;
   padding: 6px 0 0;
+}
+.think-text::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 4px;
+  left: calc(9.75px - var(--think-gutter) - var(--think-gap));
+  width: 0.5px;
+  background: var(--color-line);
+  pointer-events: none;
 }
 
 .mob .think-text {

@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { shallowRef } from 'vue';
 import { createConversationProjector, type ConversationProjector, type TurnBlock } from '@moonshot-ai/app-core/client';
@@ -114,5 +117,50 @@ describe('ThinkingBlock duration display', () => {
     ], projector);
     await vi.advanceTimersByTimeAsync(0);
     expect(elapsedText(host)).toBeNull();
+  });
+});
+
+describe('ThinkingBlock scroll fade', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it('caps long expanded traces with keyboard-scrollable fade edges and no floating buttons', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const projector = createConversationProjector();
+    const block = thinkingBlockOf([
+      {
+        ...liveTurn([reasoning('r0', Array.from({ length: 40 }, (_, i) => `step ${i}`).join('\n'), 'ended')]),
+        status: 'ended' as const,
+        outcome: 'completed' as const,
+      },
+    ], projector);
+    const { host } = mountThinking(block);
+    const inner = host.querySelector<HTMLElement>('.think-body-inner')!;
+    Object.defineProperty(inner, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(inner, 'clientHeight', { value: 288, configurable: true });
+    host.querySelector<HTMLButtonElement>('.think-head')!.click();
+    await vi.waitFor(() => {
+      expect(inner.classList.contains('scroll-fade-region')).toBe(true);
+      expect(inner.dataset.fade).toBe('bottom');
+      expect(inner.getAttribute('tabindex')).toBe('0');
+    });
+    inner.scrollTop = 300;
+    inner.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(inner.dataset.fade).toBe('both'));
+    inner.scrollTop = 612;
+    inner.dispatchEvent(new Event('scroll'));
+    await vi.waitFor(() => expect(inner.dataset.fade).toBe('top'));
+    expect(host.querySelector('.t3-jump-latest, .jump-latest')).toBeNull();
+  });
+
+  it('overrides the collapsed overflow hidden in the open scoped selector', () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const read = (rel: string) => readFileSync(resolve(here, rel), 'utf8');
+    const sfc = read('../src/chat/ThinkingBlock.vue');
+    const openBlock = /\.think-body\.open > \.think-body-inner \{([^}]*)\}/.exec(sfc)?.[1] ?? '';
+    expect(openBlock).toContain('overflow-y: auto;');
+    expect(read('../src/chat/scrollFade.css')).not.toContain('overflow-y:');
   });
 });

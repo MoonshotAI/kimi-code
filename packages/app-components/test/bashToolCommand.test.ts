@@ -391,6 +391,34 @@ describe('bash tool command', () => {
     expect(head).toContain('gap: calc(var(--space-1-5) - var(--tp-glyph-inset));');
     expect(/\.tp-head \{([^}]*)\}/.exec(css)![1]).toContain('align-items: center');
   });
+
+  it('strips shell wrappers and leading cd from the strip while keeping raw command and cwd in the panel', async () => {
+    const wrapped = 'bash -lc "cd /Users/me/project && pnpm exec vitest run --reporter=agent packages/core"';
+    const root = mount(tool(wrapped, { arg: JSON.stringify({ command: wrapped }) }));
+    const strip = root.querySelector<HTMLElement>('.tl-lead .tl-mono')!;
+    expect(strip.textContent).toBe('pnpm exec vitest run --reporter=agent packages/core');
+    expect(strip.getAttribute('title')).toBe(wrapped);
+    await expand(root);
+    expect(root.querySelector<HTMLElement>('.bash-cmd')!.textContent).toBe(wrapped);
+    expect(root.querySelector<HTMLElement>('.bash-cwd')!.textContent).toBe('cwd/Users/me/project');
+  });
+
+  it('names the running program with a short args preview instead of the raw wrapper', () => {
+    const wrapped = 'bash -lc "cd /repo && pnpm exec vitest run"';
+    const root = mount(tool(wrapped, { arg: JSON.stringify({ command: wrapped }), status: 'running' }), 'zh');
+    expect(root.querySelector('.tl-name')!.textContent).toBe('正在运行 vitest');
+    expect(root.querySelector('.tl-lead .tl-mono')!.textContent).toBe('run');
+  });
+
+  it('parses partial streaming args and falls back to the generic label when empty', () => {
+    const root = mount(tool('', { arg: '{"command":"pnpm exec vitest","cwd":"/re', status: 'running' }), 'zh');
+    expect(root.querySelector('.tl-name')!.textContent).toBe('正在运行 vitest');
+    app!.unmount();
+    app = null;
+    host.replaceChildren();
+    const empty = mount(tool('', { arg: '{"command":"pnpm ex', status: 'running' }), 'zh');
+    expect(empty.querySelector('.tl-name')!.textContent).toBe('运行中');
+  });
 });
 
 describe('mobile default wrap for bash commands and output', () => {
