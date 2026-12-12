@@ -64,7 +64,6 @@ const props = defineProps<{
   displayPath?: string;
   closable?: boolean;
   externalActions?: boolean;
-  assumed?: boolean;
   stale?: boolean;
   refreshing?: boolean;
   treeAvailable?: boolean;
@@ -522,7 +521,6 @@ function menuDownload(): void {
         </div>
       </PanelHeader>
       <a ref="downloadRef" :href="downloadUrl ?? undefined" target="_blank" rel="noreferrer" download hidden />
-      <div v-if="assumed && file" class="fp-assumed" :title="openTargetPath">{{ t('filePreview.assumedResolution', { path: openTargetPath }) }}</div>
       <div v-if="file?.truncated" class="fp-truncated">
         {{ t('filePreview.truncatedNotice', { shown: formatSize(FILE_PREVIEW_MAX_BYTES), total: formatSize(file.size) }) }}
       </div>

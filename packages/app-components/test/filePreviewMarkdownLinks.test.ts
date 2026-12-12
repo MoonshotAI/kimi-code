@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { OpenInServiceKey } from '@moonshot-ai/app-client/contracts';
@@ -64,4 +64,31 @@ it('opens a relative image from the folder of the previewed file', () => {
   el.querySelector<HTMLButtonElement>('.nested-image')!.click();
 
   expect(openImage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ path: '/Users/test/docs/images/chart.png' }));
+});
+
+it('previews a cwd-resolved relative file without a resolution banner and keeps missing-file errors', async () => {
+  const state = ref<{ file: FileData | null; error?: string }>({
+    file: { path: '.tmp/notes.md', content: '# Notes', encoding: 'utf-8', mime: 'text/markdown', isBinary: false, size: 7 },
+  });
+  const legacyProps: Record<string, unknown> = { assumed: true };
+  app = createApp({
+    render: () =>
+      h(FilePreview, {
+        file: state.value.file,
+        loading: false,
+        error: state.value.error,
+        displayPath: `/work/${state.value.file?.path ?? '.tmp/missing.md'}`,
+        ...legacyProps,
+      }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenInServiceKey, undefined);
+  app.mount(host);
+
+  expect(host.textContent).not.toContain('Resolved against the current project');
+  expect(host.querySelector('.fp-assumed')).toBeNull();
+
+  state.value = { file: null, error: "Can't find /work/.tmp/missing.md in the current project. It may belong to another directory" };
+  await nextTick();
+  expect(host.querySelector('.fp-error')?.textContent).toContain("Can't find /work/.tmp/missing.md in the current project");
 });
