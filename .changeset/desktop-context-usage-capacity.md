@@ -1,0 +1,5 @@
+---
+'kimi-code-app': patch
+---
+
+The Beta context usage popover now opens on hover, shows used tokens and the space left before auto-compaction in its header, and adds free space and the auto-compaction buffer to the composition bar. Turn it on with Context usage under Settings > Lab.

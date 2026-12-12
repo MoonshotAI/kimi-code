@@ -1135,6 +1135,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
+        :loop-control="client.config?.value?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"

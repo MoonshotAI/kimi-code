@@ -116,3 +116,19 @@ it('caps the number of small snapshots', () => {
   expect(storage.values.size).toBe(100);
   expect(readPanelSnapshot(storage, 'small-149')).toEqual(snapshot);
 });
+
+it('drops a context tab saved by an earlier version and keeps the rest of the layout', () => {
+  const storage = memoryStorage();
+  storage.values.set('kimi-web.panel-tabs.v1:session', JSON.stringify({
+    tabs: [{ type: 'diff', payload: {} }, { type: 'context', payload: {} }, { type: 'files', payload: {} }],
+    activeIndex: 1,
+    visible: true,
+    expanded: true,
+  }));
+  expect(readPanelSnapshot(storage, 'session')).toEqual({
+    tabs: [{ type: 'diff', payload: {} }, { type: 'files', payload: {} }],
+    activeIndex: null,
+    visible: true,
+    expanded: true,
+  });
+});

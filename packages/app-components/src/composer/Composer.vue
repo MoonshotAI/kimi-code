@@ -55,6 +55,7 @@ let composerMenuSequence = 0;
 import { useComposerNativeMenuHost } from './nativeMenus';
 import { applyModelMenuDraft } from './modelMenuDraft';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
+import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { BrowserScreenshotRecovery } from '@moonshot-ai/app-client/lib';
@@ -65,7 +66,7 @@ import { composerSnapshotDocument, docToText } from '@moonshot-ai/app-composer/m
 import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
@@ -147,7 +148,6 @@ import {
   trackMenuSurface,
 } from '@moonshot-ai/app-ui';
 import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
@@ -184,7 +184,6 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
-const panelApi = inject(panelApiKey, undefined);
 const client = useKimiWebClient();
 
 const sessionId = client.activeSessionId;
@@ -2286,6 +2285,8 @@ const hasUpload = computed(() => !!uploadImage);
 const dropdownOpen = ref(false);
 const permDropdownOpen = ref(false);
 const ctxCardOpen = ref(false);
+const ctxCardPinned = ref(false);
+let ctxHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 const addMenuOpen = ref(false);
 type MenuHandle = InstanceType<typeof Menu>;
 const toolbarRef = ref<HTMLElement | null>(null);
@@ -2421,7 +2422,7 @@ function toggleDropdown(targetSid?: string): void {
       document.addEventListener('click', onDocClick, true);
     }
     permDropdownOpen.value = false;
-    ctxCardOpen.value = false;
+    closeCtxCard();
     addMenuOpen.value = false;
   } else if (!hasAnyToolbarMenuOpen()) {
     document.removeEventListener('click', onDocClick, true);
@@ -2448,7 +2449,7 @@ function togglePermDropdown(): void {
   if (permDropdownOpen.value) {
     updatePermissionMenuPosition();
     dropdownOpen.value = false;
-    ctxCardOpen.value = false;
+    closeCtxCard();
     addMenuOpen.value = false;
     document.addEventListener('click', onDocClick, true);
   } else if (!hasAnyToolbarMenuOpen()) {
@@ -2464,25 +2465,63 @@ function closePermDropdown(): void {
   }
 }
 
-function toggleCtxCard(): void {
-  ctxCardOpen.value = !ctxCardOpen.value;
-  if (ctxCardOpen.value) {
+function clearCtxHoverCloseTimer(): void {
+  if (ctxHoverCloseTimer !== null) {
+    clearTimeout(ctxHoverCloseTimer);
+    ctxHoverCloseTimer = null;
+  }
+}
+
+function openCtxCard(pinned: boolean): void {
+  clearCtxHoverCloseTimer();
+  ctxCardPinned.value = pinned;
+  if (!ctxCardOpen.value) {
+    ctxCardOpen.value = true;
     closeDropdown();
     closePermDropdown();
     addMenuOpen.value = false;
     slashOpen.value = false;
     closeMentionMenu();
     document.addEventListener('click', onDocClick, true);
-  } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
   }
 }
 
+function toggleCtxCard(): void {
+  if (ctxCardOpen.value && ctxCardPinned.value) {
+    closeCtxCard();
+    return;
+  }
+  openCtxCard(true);
+}
+
 function closeCtxCard(): void {
+  clearCtxHoverCloseTimer();
+  ctxCardPinned.value = false;
   ctxCardOpen.value = false;
   if (!hasAnyToolbarMenuOpen()) {
     document.removeEventListener('click', onDocClick, true);
   }
+}
+
+function onCtxTriggerPointerEnter(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse') return;
+  clearCtxHoverCloseTimer();
+  if (dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value) return;
+  if (!ctxCardOpen.value) openCtxCard(false);
+}
+
+function onCtxCardPointerEnter(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse') return;
+  clearCtxHoverCloseTimer();
+}
+
+function onCtxSurfacePointerLeave(event: PointerEvent): void {
+  if (event.pointerType !== 'mouse' || !ctxCardOpen.value || ctxCardPinned.value) return;
+  clearCtxHoverCloseTimer();
+  ctxHoverCloseTimer = setTimeout(() => {
+    ctxHoverCloseTimer = null;
+    if (!ctxCardPinned.value) closeCtxCard();
+  }, 150);
 }
 
 function toggleAddMenu(): void {
@@ -2490,7 +2529,7 @@ function toggleAddMenu(): void {
   if (addMenuOpen.value) {
     closeDropdown();
     closePermDropdown();
-    ctxCardOpen.value = false;
+    closeCtxCard();
     closeSlashMenu();
     closeMentionMenu();
     document.addEventListener('click', onDocClick, true);
@@ -2644,6 +2683,7 @@ function onDocClick(e: MouseEvent): void {
 }
 
 onUnmounted(() => {
+  clearCtxHoverCloseTimer();
   document.removeEventListener('click', onDocClick, true);
 });
 
@@ -2652,6 +2692,19 @@ const pct = computed(() => {
   if (max <= 0) return 0;
   return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
 });
+
+const ctxCardUsage = computed(() =>
+  resolveContextUsageParts(
+    ctxSnapshot.value,
+    status.value?.ctxUsed,
+    status.value?.ctxMax,
+    client.config?.value?.loopControl,
+    {
+      used: (n) => t('inspector.usedAmount', { n }),
+      free: (n) => t('inspector.freeAmount', { n }),
+    },
+  ),
+);
 
 const ctxTooltip = computed(() => {
   const usedRaw = status.value?.ctxUsed ?? 0;
@@ -2664,8 +2717,6 @@ const ctxTooltip = computed(() => {
   }
   return t('status.ctxTooltip', { used, max, pct: pct.value });
 });
-
-const canOpenContextDetail = computed(() => Boolean(panelApi?.openContext));
 
 async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
   const sid = sessionId.value;
@@ -2731,11 +2782,6 @@ watch(
 function handleCompactFromCard(): void {
   closeCtxCard();
   emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
-}
-
-function handleOpenContextDetail(): void {
-  closeCtxCard();
-  panelApi?.openContext?.();
 }
 
 function onCtxCardKeydown(event: KeyboardEvent): void {
@@ -3678,24 +3724,25 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
         </div>
 
         <div ref="toolbarRightRef" class="toolbar-right">
-          <Tooltip :text="ctxCardOpen ? null : ctxTooltip">
-            <template v-if="status && !hideContext && !isSideChat">
-              <button
-                v-if="contextInspectorEnabled"
-                ref="ctxBtnRef"
-                type="button"
-                class="ctx-group ctx-trigger"
-                :class="{ open: ctxCardOpen }"
-                aria-haspopup="dialog"
-                :aria-expanded="ctxCardOpen"
-                :aria-label="ctxTooltip"
-                @click.stop="toggleCtxCard"
-                @keydown="onCtxCardKeydown"
-              >
-                <ContextRing :pct="pct" :indeterminate="compacting" />
-              </button>
+          <template v-if="status && !hideContext && !isSideChat">
+            <button
+              v-if="contextInspectorEnabled"
+              ref="ctxBtnRef"
+              type="button"
+              class="ctx-group ctx-trigger"
+              :class="{ open: ctxCardOpen }"
+              aria-haspopup="dialog"
+              :aria-expanded="ctxCardOpen"
+              :aria-label="ctxTooltip"
+              @pointerenter="onCtxTriggerPointerEnter"
+              @pointerleave="onCtxSurfacePointerLeave"
+              @click.stop="toggleCtxCard"
+              @keydown="onCtxCardKeydown"
+            >
+              <ContextRing :pct="pct" :indeterminate="compacting" />
+            </button>
+            <Tooltip v-else :text="ctxTooltip">
               <span
-                v-else
                 class="ctx-group"
                 role="img"
                 tabindex="0"
@@ -3703,8 +3750,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
               >
                 <ContextRing :pct="pct" :indeterminate="compacting" />
               </span>
-            </template>
-          </Tooltip>
+            </Tooltip>
+          </template>
 
           <Tooltip v-if="status && !isSideChat && hostSetupId" :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null">
           <button
@@ -3841,25 +3888,30 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             :class="{ 'flip-down': ctxCardDropDown }"
             :style="ctxCardStyle"
             :aria-label="t('inspector.title')"
+            @pointerenter="onCtxCardPointerEnter"
+            @pointerleave="onCtxSurfacePointerLeave"
             @click.stop
             @keydown="onCtxCardKeydown"
           >
             <div class="ctx-card-head">
               <span class="ctx-card-title">{{ t('inspector.title') }}</span>
+              <span v-if="ctxCardUsage" class="ctx-card-usage">
+                <span>{{ ctxCardUsage.used }}</span>
+                <span v-if="ctxCardUsage.free" class="ctx-card-usage-faint"> / {{ ctxCardUsage.free }}</span>
+              </span>
             </div>
 
             <ContextSummaryBody
               :snapshot="ctxSnapshot"
               :ctx-used="status.ctxUsed"
               :ctx-max="status.ctxMax"
+              :loop-control="client.config?.value?.loopControl"
               :loading="ctxLoading"
               :error="ctxError"
               :can-compact="canCompactContext"
               :compact-phase="compactPhase"
-              :can-open-detail="canOpenContextDetail"
               show-divider
               @compact="handleCompactFromCard"
-              @open-detail="handleOpenContextDetail"
             />
           </Menu>
         </Transition>
@@ -4942,6 +4994,15 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   font-size: var(--text-base);
   font-weight: var(--weight-medium);
   color: var(--color-text);
+}
+.ctx-card-usage {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ctx-card-usage-faint {
+  color: var(--color-text-faint);
 }
 
 .model-pill {
