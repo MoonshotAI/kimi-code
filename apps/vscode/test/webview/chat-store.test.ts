@@ -62,6 +62,26 @@ describe("chat store (restores a resumed session into the Webview)", () => {
     });
   });
 
+  it("does not drain queued follow-ups on a reclaimed turn's terminal event", async () => {
+    vi.useFakeTimers();
+    try {
+      useChatStore.setState({ queue: [{ id: "q1", content: "follow up", model: "" }] });
+
+      useChatStore.getState().processEvent({
+        type: "stream_complete",
+        result: { status: "cancelled" },
+        _reclaimed: true,
+      } as UIStreamEvent);
+      vi.advanceTimersByTime(100);
+
+      expect(bridge.streamChat).not.toHaveBeenCalled();
+      expect(useChatStore.getState().queue).toHaveLength(1);
+    } finally {
+      useChatStore.setState({ queue: [] });
+      vi.useRealTimers();
+    }
+  });
+
   it("leaves nothing to retry when the restored last turn completed", async () => {
     await useChatStore.getState().loadSession("session-1", turn({
       type: "stream_complete",

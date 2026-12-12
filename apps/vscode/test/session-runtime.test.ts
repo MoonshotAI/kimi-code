@@ -191,7 +191,7 @@ function streamData(records: readonly BroadcastRecord[]): unknown[] {
   return records.filter((record) => record.event === Events.StreamEvent).map((record) => record.data);
 }
 
-function turnStarted(): Event {
+function turnStarted(): Extract<Event, { type: "turn.started" }> {
   return {
     type: "turn.started",
     sessionId: "session-1",
@@ -204,7 +204,7 @@ function turnStarted(): Event {
 function turnEnded(
   reason: "completed" | "cancelled" | "failed",
   error?: Extract<Event, { type: "turn.ended" }>["error"],
-): Event {
+): Extract<Event, { type: "turn.ended" }> {
   return {
     type: "turn.ended",
     sessionId: "session-1",
@@ -511,6 +511,372 @@ describe("session runtime (adapts one SDK session for subscribed Webviews)", () 
       phase: "preflight",
       _sessionId: "session-1",
     });
+  });
+
+  it("reclaims a stalled turn with no SDK events when the next prompt arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+
+      vi.advanceTimersByTime(300_001);
+
+      const completion = runtime.prompt("retry");
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      sdk.emit(turnEnded("cancelled"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+
+      await expect(completion).resolves.toEqual({ status: "finished" });
+      expect(sdk.promptInputs).toHaveLength(2);
+      expect(sdk.cancelCount()).toBe(1);
+      expect(runtime.isBusy).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not reclaim a submission that never started its turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+
+      vi.advanceTimersByTime(300_001);
+
+      await expect(runtime.prompt("retry")).resolves.toEqual({ status: "failed" });
+      expect(sdk.promptInputs).toHaveLength(1);
+      expect(sdk.cancelCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not reclaim a turn that is waiting for an approval response", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      void sdk.requestApproval({
+        toolCallId: "tool-1",
+        toolName: "Bash",
+        action: "Run command",
+        display: { kind: "command", command: "pnpm test" },
+      });
+
+      vi.advanceTimersByTime(300_001);
+
+      await expect(runtime.prompt("retry")).resolves.toEqual({ status: "failed" });
+      expect(sdk.promptInputs).toHaveLength(1);
+      expect(sdk.cancelCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit a replacement when the stalled turn cannot be cancelled", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.spyOn(sdk.session, "cancel").mockImplementation(() => new Promise<void>(() => undefined));
+      vi.advanceTimersByTime(300_001);
+
+      const retry = runtime.prompt("retry");
+      vi.advanceTimersByTime(5_001);
+
+      await expect(retry).resolves.toEqual({ status: "failed" });
+      expect(sdk.promptInputs).toHaveLength(1);
+      expect(runtime.isBusy).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit the replacement after the user stops during reclamation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      const pendingCancels: Array<() => void> = [];
+      vi.spyOn(sdk.session, "cancel").mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            pendingCancels.push(resolve);
+          }),
+      );
+      vi.advanceTimersByTime(300_001);
+
+      const retry = runtime.prompt("retry");
+      await Promise.resolve();
+      void runtime.cancel();
+      for (const resolve of pendingCancels) resolve();
+      sdk.emit(turnEnded("cancelled"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await expect(retry).resolves.toEqual({ status: "cancelled" });
+      expect(sdk.promptInputs).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns the prompt completion without waiting for the SDK submission itself", async () => {
+    const { runtime, sdk } = createRuntime();
+    vi.spyOn(sdk.session, "prompt").mockImplementation(() => new Promise<void>(() => undefined));
+
+    const completion = runtime.prompt("hello");
+    sdk.emit(turnStarted());
+    sdk.emit(turnEnded("completed"));
+
+    await expect(completion).resolves.toEqual({ status: "finished" });
+  });
+
+  it("keeps rejecting a second prompt while SDK events are still flowing", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(240_000);
+      sdk.emit({
+        type: "assistant.delta",
+        sessionId: "session-1",
+        agentId: "main",
+        turnId: 7,
+        delta: "partial",
+      });
+      vi.advanceTimersByTime(60_000);
+
+      await expect(runtime.prompt("retry")).resolves.toEqual({ status: "failed" });
+      expect(sdk.promptInputs).toHaveLength(1);
+      expect(sdk.cancelCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for the stalled turn's terminal event before submitting the replacement", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk, broadcasts } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(300_001);
+
+      const completion = runtime.prompt("retry");
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(sdk.promptInputs).toHaveLength(1);
+
+      sdk.emit(turnEnded("cancelled"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(sdk.promptInputs).toHaveLength(2);
+
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+      await expect(completion).resolves.toEqual({ status: "finished" });
+
+      const completions = streamData(broadcasts).filter(
+        (event) => typeof event === "object" && event !== null && "type" in event && event.type === "stream_complete",
+      );
+      expect(completions[0]).toMatchObject({ result: { status: "cancelled" }, _reclaimed: true });
+      expect(completions.at(-1)).not.toHaveProperty("_reclaimed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit the replacement when the stalled turn never terminates", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(300_001);
+
+      const retry = runtime.prompt("retry");
+      vi.advanceTimersByTime(10_001);
+
+      await expect(retry).resolves.toEqual({ status: "failed" });
+      expect(sdk.promptInputs).toHaveLength(1);
+      expect(runtime.isBusy).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects concurrent prompts while a stalled turn is being reclaimed", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      let releaseCancel!: () => void;
+      const cancelSpy = vi.spyOn(sdk.session, "cancel").mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseCancel = resolve;
+          }),
+      );
+      vi.advanceTimersByTime(300_001);
+
+      const first = runtime.prompt("retry");
+      await Promise.resolve();
+      await expect(runtime.prompt("concurrent")).resolves.toEqual({ status: "failed" });
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+
+      releaseCancel();
+      sdk.emit(turnEnded("cancelled"));
+      for (let i = 0; i < 20 && sdk.promptInputs.length < 2; i++) await Promise.resolve();
+      expect(sdk.promptInputs).toHaveLength(2);
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+
+      await expect(first).resolves.toEqual({ status: "finished" });
+      expect(sdk.promptInputs).toHaveLength(2);
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays busy for concurrent prompts if the stalled turn ends while cancellation is pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      let releaseCancel!: () => void;
+      vi.spyOn(sdk.session, "cancel").mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseCancel = resolve;
+          }),
+      );
+      vi.advanceTimersByTime(300_001);
+
+      const first = runtime.prompt("retry");
+      await Promise.resolve();
+      sdk.emit(turnEnded("cancelled"));
+
+      await expect(runtime.prompt("concurrent")).resolves.toEqual({ status: "failed" });
+
+      releaseCancel();
+      sdk.emit(turnEnded("cancelled"));
+      for (let i = 0; i < 20 && sdk.promptInputs.length < 2; i++) await Promise.resolve();
+      expect(sdk.promptInputs).toHaveLength(2);
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+
+      await expect(first).resolves.toEqual({ status: "finished" });
+      expect(sdk.promptInputs).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not submit a replacement when the orphaned prompt fails without a terminal event", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      let rejectSubmission!: (error: Error) => void;
+      const promptSpy = vi.spyOn(sdk.session, "prompt").mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSubmission = reject;
+          }),
+      );
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(300_001);
+
+      const retry = runtime.prompt("retry");
+      await Promise.resolve();
+      rejectSubmission(new Error("submission failed after the turn started"));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+
+      await expect(retry).resolves.toEqual({ status: "failed" });
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the session occupied after an orphaned prompt fails until its terminal event arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      let rejectSubmission!: (error: Error) => void;
+      const promptSpy = vi.spyOn(sdk.session, "prompt").mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSubmission = reject;
+          }),
+      );
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(300_001);
+
+      const retry = runtime.prompt("retry");
+      await Promise.resolve();
+      rejectSubmission(new Error("submission failed after the turn started"));
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      await expect(retry).resolves.toEqual({ status: "failed" });
+
+      await expect(runtime.prompt("third")).resolves.toEqual({ status: "failed" });
+      expect(promptSpy).toHaveBeenCalledTimes(1);
+
+      sdk.emit(turnEnded("cancelled"));
+      const fourth = runtime.prompt("fourth");
+      for (let i = 0; i < 20 && promptSpy.mock.calls.length < 2; i++) await Promise.resolve();
+      expect(promptSpy).toHaveBeenCalledTimes(2);
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+      await expect(fourth).resolves.toEqual({ status: "finished" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not treat agent status updates as turn liveness", async () => {
+    vi.useFakeTimers();
+    try {
+      const { runtime, sdk } = createRuntime();
+      void runtime.prompt("hello");
+      sdk.emit(turnStarted());
+      vi.advanceTimersByTime(240_000);
+      sdk.emit({ type: "agent.status.updated", sessionId: "session-1", agentId: "main" } as unknown as Event);
+      vi.advanceTimersByTime(60_001);
+
+      const completion = runtime.prompt("retry");
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      sdk.emit(turnEnded("cancelled"));
+      for (let i = 0; i < 20 && sdk.promptInputs.length < 2; i++) await Promise.resolve();
+      expect(sdk.promptInputs).toHaveLength(2);
+      sdk.emit({ ...turnStarted(), turnId: 8 });
+      sdk.emit({ ...turnEnded("completed"), turnId: 8 });
+
+      await expect(completion).resolves.toEqual({ status: "finished" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("requests SDK cancellation when the active response is stopped", async () => {
