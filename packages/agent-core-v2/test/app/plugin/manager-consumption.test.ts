@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
 import { isError2 } from '#/errors';
@@ -20,6 +20,8 @@ import { stubSkill } from '../../features/skill/catalog/stubs';
 async function isolatedTmpdir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'kimi-isolated-tmp-'));
   vi.stubEnv('TMPDIR', dir);
+  vi.stubEnv('TMP', dir);
+  vi.stubEnv('TEMP', dir);
   return dir;
 }
 
@@ -104,14 +106,7 @@ async function makePlugin(
 }
 
 async function zipDir(sourceRoot: string): Promise<Buffer> {
-  const zipPath = path.join(
-    tmpdir(),
-    `plugin-${Date.now()}-${Math.random().toString(36).slice(2)}.zip`,
-  );
-  execFileSync('zip', ['-qr', zipPath, '.'], { cwd: sourceRoot });
-  const buffer = await readFile(zipPath);
-  await rm(zipPath, { force: true });
-  return buffer;
+  return Buffer.from(await zipDirectory(sourceRoot));
 }
 
 async function serveOnce(buffer: Buffer): Promise<string> {

@@ -11,12 +11,13 @@ import type {
   ConversationMedia,
   ConversationRequestDebug,
   ConversationTurn,
+  ModelContextItem,
   NotificationItem,
   PlanReviewDisplay,
   ToolCallItem,
   UserMessageItem,
 } from '../conversation/types';
-import { turnResult, undoableOpener } from '../conversation/reducer';
+import { openingItem, turnResult, undoableOpener } from '../conversation/reducer';
 import {
   agentIdFromOutput,
   normalizeToolMedia,
@@ -27,6 +28,7 @@ import {
 } from './toolCalls';
 import type {
   ChatTurn,
+  ContextCue,
   TaskNotification,
   ToolCall,
   ToolMedia,
@@ -42,6 +44,7 @@ export interface ConversationProjectionOptions {
   readonly getFileUrl?: (fileId: string) => string;
   readonly getSessionMediaUrl?: (sessionId: string, fileId: string) => string;
   readonly swarmMode?: boolean;
+  readonly debugContext?: boolean;
 }
 
 export interface ConversationProjector {
@@ -220,7 +223,7 @@ function splitSegments(turns: readonly ConversationTurn[]): ConversationTurn[][]
   const segments: ConversationTurn[][] = [];
   for (const turn of turns) {
     const current = segments.at(-1);
-    const first = turn.items[0];
+    const first = openingItem(turn);
     if (current === undefined || (first?.type === 'user_message' && first.placement === 'opener')) segments.push([turn]);
     else current.push(turn);
   }
@@ -232,7 +235,8 @@ function sameOptions(a: ConversationProjectionOptions, b: ConversationProjection
     a.sessionId === b.sessionId &&
     a.getFileUrl === b.getFileUrl &&
     a.getSessionMediaUrl === b.getSessionMediaUrl &&
-    a.swarmMode === b.swarmMode
+    a.swarmMode === b.swarmMode &&
+    a.debugContext === b.debugContext
   );
 }
 
@@ -261,6 +265,7 @@ function projectTurns(
       daemonTurnId: numbered[0]?.turn_number,
       forkTurnIndex: last?.turn_number,
       daemonTurnState: last === undefined ? undefined : turnResult(last),
+      daemonTurnContinuation: last?.continuation,
     });
     out.push(g.chat);
   };
@@ -299,30 +304,34 @@ function projectTurns(
     return absorb(group, turn);
   };
 
-  const userMessage = (item: UserMessageItem, turn: ConversationTurn, promptId: string | undefined): void => {
+  const userMessage = (item: UserMessageItem, turn: ConversationTurn, promptId: string | undefined): ChatTurn | undefined => {
     const origin = item.origin;
     switch (origin.kind) {
-      case 'cron':
-        if (item.text.length === 0) return;
+      case 'cron': {
+        if (item.text.length === 0) return undefined;
         markFinal();
         close(false);
-        out.push({
+        const chat: ChatTurn = {
           id: item.item_id,
           role: 'cron',
           no: no++,
           text: item.text,
           createdAt: item.created_at,
           cron: { jobId: origin.job_id, cron: origin.schedule, recurring: origin.recurring, coalescedCount: origin.coalesced_count, stale: origin.stale },
-        });
-        return;
-      case 'goal':
+        };
+        out.push(chat);
+        return chat;
+      }
+      case 'goal': {
         markFinal();
         close(false);
-        out.push({ id: `${item.item_id}-goal`, role: 'goal', no: no++, text: item.text, createdAt: item.created_at });
+        const chat: ChatTurn = { id: `${item.item_id}-goal`, role: 'goal', no: no++, text: item.text, createdAt: item.created_at };
+        out.push(chat);
         open(item.item_id, undefined, turn, item.created_at, true);
-        return;
+        return chat;
+      }
       case 'user':
-        if (item.text.length === 0 && item.attachments.length === 0 && item.skills.length === 0) return;
+        if (item.text.length === 0 && item.attachments.length === 0 && item.skills.length === 0) return undefined;
         break;
       case 'skill':
       case 'plugin_command':
@@ -333,33 +342,59 @@ function projectTurns(
           markFinal();
           close(false);
         }
-        return;
+        return undefined;
       default:
         if (item.placement === 'opener') {
           markFinal();
           close(false);
         }
-        return;
+        return undefined;
     }
     markFinal();
     close(false);
-    out.push(userTurn(item, promptId, no++, options, undoableOpener(turn) === item ? turn.turn_id : undefined));
+    const chat = userTurn(item, promptId, no++, options, undoableOpener(turn) === item ? turn.turn_id : undefined);
+    out.push(chat);
+    return chat;
+  };
+
+  const contextBlock = (turn: ConversationTurn, promptId: string | undefined, cue: ContextCue, createdAt: string): void => {
+    assistantGroup(turn, promptId, cue.id, createdAt).blocks.push({ kind: 'context', cue });
   };
 
   for (const turn of turns) {
-    const opener = turn.items.find(
-      (item): item is UserMessageItem => item.type === 'user_message' && item.placement === 'opener',
-    );
+    const openerIndex = turn.items.findIndex((item) => item.type === 'user_message' && item.placement === 'opener');
+    const opener = turn.items[openerIndex] as UserMessageItem | undefined;
     const promptId = opener === undefined ? undefined : opener.prompt_ids[0] ?? turn.turn_id;
     const steps = new Map(turn.steps.map((step) => [step.index, step]));
     let lastAssistant: AssistantGroup | undefined;
+    let leadingCues: ContextCue[] = [];
+    let lastUser: ChatTurn | undefined;
 
     turn.items.forEach((item, position) => {
       const step = item.step_index === undefined ? undefined : steps.get(item.step_index);
       switch (item.type) {
-        case 'user_message':
-          userMessage(item, turn, promptId);
+        case 'user_message': {
+          const chat = userMessage(item, turn, promptId);
+          lastUser = chat?.role === 'user' ? chat : undefined;
+          if (options.debugContext !== true) break;
+          const own = userMessageCueOf(item);
+          if (chat === undefined) {
+            for (const cue of own === undefined ? leadingCues : [...leadingCues, own]) contextBlock(turn, promptId, cue, item.created_at);
+          } else {
+            if (leadingCues.length > 0) chat.contextBefore = leadingCues;
+            if (own !== undefined) chat.contextAfter = [own];
+          }
+          leadingCues = [];
           break;
+        }
+        case 'model_context': {
+          if (options.debugContext !== true) break;
+          const cue = modelContextCueOf(item);
+          if (position < openerIndex) leadingCues.push(cue);
+          else if (lastUser !== undefined && group === undefined) lastUser.contextAfter = [...(lastUser.contextAfter ?? []), cue];
+          else contextBlock(turn, promptId, cue, item.created_at);
+          break;
+        }
         case 'notification': {
           const opened = group === undefined;
           const g = absorb(group ?? open(item.item_id, undefined, turn, item.created_at), turn);
@@ -405,6 +440,7 @@ function projectTurns(
         case 'system':
           if (item.kind === 'compaction') {
             close(false);
+            lastUser = undefined;
             out.push(compactionTurn(item, no));
           }
           break;
@@ -418,6 +454,30 @@ function projectTurns(
   }
   close(true);
   return out;
+}
+
+function modelContextCueOf(item: ModelContextItem): ContextCue {
+  return { id: item.item_id, kind: item.source, name: item.name, path: item.path, text: item.text, tools: item.tools };
+}
+
+function userMessageCueOf(item: UserMessageItem): ContextCue | undefined {
+  if (item.text.length === 0) return undefined;
+  const id = `${item.item_id}:context`;
+  const origin = item.origin;
+  switch (origin.kind) {
+    case 'skill':
+      return { id, kind: 'skill', name: origin.name, path: origin.path, text: item.text };
+    case 'plugin_command':
+      return { id, kind: 'command', name: `${origin.plugin_id}:${origin.command}`, text: item.text };
+    case 'hook':
+      return { id, kind: 'hook', name: origin.hook_event, text: item.text };
+    case 'user':
+    case 'cron':
+    case 'goal':
+    case 'retry':
+    case 'system':
+      return undefined;
+  }
 }
 
 function streaming(status: ConversationItem['status']): { streaming?: true } {
@@ -617,6 +677,7 @@ function toolCallOf(item: ToolCallItem, options: ConversationProjectionOptions):
     startedAt: isNotifyUserTool(item.name) ? item.started_at : undefined,
     output,
     resultText: ended ? toolResultText(result) : undefined,
+    note: item.note,
     media: ended && completed
       ? normalizeToolMedia(item.name, result, options.sessionId, options.getSessionMediaUrl) ??
         withReadMediaDetails(item.name, toolMediaOf(item.media?.[0], options), item.output ?? '', item.note)

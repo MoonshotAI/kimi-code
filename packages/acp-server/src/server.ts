@@ -47,6 +47,7 @@ import {
   ErrorCodes,
   isError2,
   type IEventBus,
+  type IImageLimitsService,
   type VisibilityClientKind,
 } from "@moonshot-ai/agent-core-v2";
 import { sameDir } from "@moonshot-ai/agent-core-v2/_base/utils/workdir-slug";
@@ -92,6 +93,7 @@ export interface AcpServerOptions {
   readonly terminalAuthEnv?: Readonly<Record<string, string>>;
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveOriginalsDir?: (sessionId: string) => string | undefined;
+  readonly imageLimits: IImageLimitsService;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
@@ -106,16 +108,19 @@ export class AcpServer {
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveOriginalsDir:
     ((sessionId: string) => string | undefined) | undefined;
+  private readonly imageLimits: IImageLimitsService;
   private readonly resolveSessionMode: AcpServerOptions["resolveSessionMode"];
   private readonly resolveMainAgentBus: AcpServerOptions["resolveMainAgentBus"];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
   private readonly sessions = new Map<string, AcpSession>();
+  private readonly inFlightActivations = new Set<Promise<void>>();
   private readonly inFlightTeardowns = new Map<
     string,
     { kind: "close" | "delete"; promise: Promise<void> }
   >();
+  private closing = false;
 
   constructor(
     private readonly conn: AcpClient,
@@ -128,6 +133,7 @@ export class AcpServer {
     this.terminalAuthEnv = opts.terminalAuthEnv;
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveOriginalsDir = opts.resolveOriginalsDir;
+    this.imageLimits = opts.imageLimits;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     const slashCommands = opts.slashCommands;
@@ -190,13 +196,15 @@ export class AcpServer {
 
   async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
     await this.ensureAuthed();
-    const meta = await this.klient.global.sessions.create({
-      workDir: params.cwd,
-      additionalDirs: params.additionalDirectories,
-      mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
-      environmentId: "local",
+    return this.trackActivation(async () => {
+      const meta = await this.klient.global.sessions.create({
+        workDir: params.cwd,
+        additionalDirs: params.additionalDirectories,
+        mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
+        environmentId: "local",
+      });
+      return { sessionId: meta.id, ...(await this.activateSession(meta.id)) };
     });
-    return { sessionId: meta.id, ...(await this.activateSession(meta.id)) };
   }
 
   async unstable_forkSession(
@@ -215,26 +223,28 @@ export class AcpServer {
         },
       );
     }
-    let forkedId: string;
-    try {
-      forkedId = (await this.klient.session(params.sessionId).fork()).id;
-    } catch (error) {
-      if (isSessionNotFound(error)) {
+    return this.trackActivation(async () => {
+      let forkedId: string;
+      try {
+        forkedId = (await this.klient.session(params.sessionId).fork()).id;
+      } catch (error) {
+        if (isSessionNotFound(error)) {
+          throw RequestError.invalidParams(
+            { sessionId: params.sessionId },
+            `Unknown sessionId: ${params.sessionId}`,
+          );
+        }
+        throw error;
+      }
+      const restored = await this.klient.session(forkedId).restore();
+      if (!restored) {
         throw RequestError.invalidParams(
-          { sessionId: params.sessionId },
-          `Unknown sessionId: ${params.sessionId}`,
+          { sessionId: forkedId },
+          `Unknown sessionId: ${forkedId}`,
         );
       }
-      throw error;
-    }
-    const restored = await this.klient.session(forkedId).restore();
-    if (!restored) {
-      throw RequestError.invalidParams(
-        { sessionId: forkedId },
-        `Unknown sessionId: ${forkedId}`,
-      );
-    }
-    return { sessionId: forkedId, ...(await this.activateSession(forkedId)) };
+      return { sessionId: forkedId, ...(await this.activateSession(forkedId)) };
+    });
   }
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
@@ -243,17 +253,19 @@ export class AcpServer {
       "session/load",
       params.additionalDirectories,
     );
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-    );
-    const summary = await this.klient.global.sessions.get(params.sessionId);
-    await acpSession.replayHistory(summary?.cwd ?? params.cwd);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return {
-      configOptions: await acpSession.configOptions(),
-      modes: acpSession.modeState(),
-    };
+    return this.trackActivation(async () => {
+      const acpSession = await this.resumeAcpSession(
+        params.sessionId,
+        acpMcpServersToConfigRecord(params.mcpServers),
+      );
+      const summary = await this.klient.global.sessions.get(params.sessionId);
+      await acpSession.replayHistory(summary?.cwd ?? params.cwd);
+      this.scheduleAvailableCommandsUpdate(acpSession);
+      return {
+        configOptions: await acpSession.configOptions(),
+        modes: acpSession.modeState(),
+      };
+    });
   }
 
   async resumeSession(
@@ -264,15 +276,17 @@ export class AcpServer {
       "session/resume",
       params.additionalDirectories,
     );
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-    );
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return {
-      configOptions: await acpSession.configOptions(),
-      modes: acpSession.modeState(),
-    };
+    return this.trackActivation(async () => {
+      const acpSession = await this.resumeAcpSession(
+        params.sessionId,
+        acpMcpServersToConfigRecord(params.mcpServers),
+      );
+      this.scheduleAvailableCommandsUpdate(acpSession);
+      return {
+        configOptions: await acpSession.configOptions(),
+        modes: acpSession.modeState(),
+      };
+    });
   }
 
   async listSessions(
@@ -290,12 +304,21 @@ export class AcpServer {
   }
 
   async close(): Promise<void> {
+    this.closing = true;
     const errors: unknown[] = [];
-    while (this.sessions.size > 0 || this.inFlightTeardowns.size > 0) {
+    while (
+      this.inFlightActivations.size > 0 ||
+      this.sessions.size > 0 ||
+      this.inFlightTeardowns.size > 0
+    ) {
+      if (this.inFlightActivations.size > 0) {
+        await Promise.allSettled([...this.inFlightActivations]);
+      }
       const targets = new Set<string>([
         ...this.sessions.keys(),
         ...this.inFlightTeardowns.keys(),
       ]);
+      if (targets.size === 0) continue;
       await Promise.all(
         [...targets].map(async (sessionId) => {
           try {
@@ -371,6 +394,23 @@ export class AcpServer {
       },
     );
     return {};
+  }
+
+  private async trackActivation<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.closing) {
+      throw RequestError.invalidRequest(undefined, "ACP server is closing");
+    }
+    const promise = fn();
+    const settled = promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.inFlightActivations.add(settled);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightActivations.delete(settled);
+    }
   }
 
   private async runSessionTeardown(
@@ -567,6 +607,14 @@ export class AcpServer {
       );
     }
     const acpSession = await this.wireSession(sessionId);
+    if (this.closing) {
+      acpSession.dispose();
+      await this.klient
+        .session(sessionId)
+        .close()
+        .catch(() => undefined);
+      throw RequestError.invalidRequest(undefined, "ACP server is closing");
+    }
     this.sessions.get(sessionId)?.dispose();
     this.sessions.set(sessionId, acpSession);
     return acpSession;
@@ -583,6 +631,7 @@ export class AcpServer {
       this.acpConnection,
       Boolean(this.clientCapabilities?.elicitation?.form),
       this.resolveOriginalsDir,
+      this.imageLimits,
       this.resolveMainAgentBus,
       hostCommands,
       Boolean(this.clientCapabilities?.session?.notices),
@@ -596,6 +645,14 @@ export class AcpServer {
     modes: ReturnType<AcpSession["modeState"]>;
   }> {
     const acpSession = await this.wireSession(sessionId);
+    if (this.closing) {
+      acpSession.dispose();
+      await this.klient
+        .session(sessionId)
+        .close()
+        .catch(() => undefined);
+      throw RequestError.invalidRequest(undefined, "ACP server is closing");
+    }
     this.sessions.set(sessionId, acpSession);
     this.scheduleAvailableCommandsUpdate(acpSession);
     return {

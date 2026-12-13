@@ -5,6 +5,68 @@ import { itReplays } from './suite';
 
 const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
   {
+    finding: 'automatic compaction keeps the cached prefix through a settled tool exchange while the steered tail waits',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['todo', 'select']], thinking: false, answers: [] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large', 'text+noNote'], ['background']], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 2, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after undo keeps the request prefix through the last settled tool exchange',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'exit plan mode']], thinking: false, answers: ['stop'] }, hold: { interruption: 'queue behind a notice', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after undo keeps the request prefix before a hook result in the unanswered tail',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'a rejected compaction without a shrinkable prefix leaves the next request on the existing cache',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: true, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 2, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'a reminder left behind by undo remains tracked when compaction keeps it in the unanswered tail',
+    sequence: {
+      config: { provider: 'openai_responses', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
     finding: 'undoing and resending a turn retried after a stream error keeps the prompt cache, since the retry sends the same request',
     sequence: {
       config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
@@ -149,6 +211,129 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
         { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:textAndImage+note+error', 'timed:imageOnly+emptyNote+error']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'queue', step: 0, partial: false } } },
         { type: 'ModelCommand', fields: {} },
         { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'resending an undone skill turn compacts the history first, and the redo request carries the kept prompts, the steer and the skill arguments in one user message whose last turn marker is the redo',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'resending an undone third turn compacts the history first, and the redo request carries the prompts of all three turns in one user message whose last turn marker is the redo',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['timed:text+noNote', 'text+noNote'], ['text+noNote', 'text+noNote']], thinking: false, answers: ['reject with feedback', 'reject', 'reject', 'reject with feedback'] }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'UndoResubmitCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'two stops while a batch waits for approval end the turn before its denied call settles, and the resumed agent sends the interrupted result the live agent sent',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: false, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['denied', 'text+noNote', 'text+noNote']], thinking: false, answers: ['stop', 'stop'], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'two stops while a batch with a background call waits for approval end the turn before its denied call settles, and the resumed agent sends the interrupted result the live agent sent',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: false, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['denied', 'background', 'text+noNote']], thinking: false, answers: ['stop', 'stop'] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'SwarmCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'undoing a stopped turn lets the engine answer the task notice it kept for the next prompt, and that request keeps the history before the undone prompt',
+    sequence: {
+      config: { provider: 'openai', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: ['stop'], retry: { step: 0, cause: 'stream error' } }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'ShellCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'undoing a stopped turn after an activated skill lets the engine answer the task notice it kept, and that request keeps the history before the undone prompt',
+    sequence: {
+      config: { provider: 'google-genai', images: false, thinking: true, smallWindow: true, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background', 'todo']], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: ['stop'] }, hold: { interruption: 'background task', step: 0, partial: false } } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'ShellCommand', fields: {} },
+      ],
+    },
+  },
+  {
+    finding: 'the retry of a compaction the provider rejects as too long still carries the reminders an undo left behind, the known bug, so they stay excused until a compaction goes through',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: false, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['text+noNote'], ['guarded:blocked']], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'skill' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [], retry: { step: 0, cause: 'stream error' } }, kind: 'prompt' } },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'CompactCommand', fields: { rejected: true } },
+      ],
+    },
+  },
+  {
+    finding: 'a compaction compares with the last main request of its model, so after it the thinking level that request had keeps the prompt cache',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+      ],
+    },
+  },
+  {
+    finding: 'a prompt after that compaction, at the thinking level the compaction got, breaks the header against the same request the same way, so the break is declared once',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'ThinkingCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] } } },
+        { type: 'ModelCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'prompt' } },
+      ],
+    },
+  },
+  {
+    finding: 'a fork taken while the first turn runs keeps the records written before that turn, so the fork still has the model and answers its next prompt',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
+      commands: [
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'fork', step: 1, partial: false } } },
       ],
     },
   },

@@ -83,6 +83,7 @@ export interface TowerAutoWakeState {
   readonly consecutive: number;
   readonly limit: number;
   readonly paused: boolean;
+  readonly resumeAt?: string;
 }
 
 export interface IAgentTowerService {
@@ -94,6 +95,7 @@ export interface IAgentTowerService {
   isBranchLeased(branch: string): boolean;
   withBranchLease<T>(branch: string, execute: () => Promise<T>): Promise<T>;
   autoWakeState(): TowerAutoWakeState;
+  noteProgress(): void;
 }
 
 export const IAgentTowerService = createDecorator<IAgentTowerService>('agentTowerService');

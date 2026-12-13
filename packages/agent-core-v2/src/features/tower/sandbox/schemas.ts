@@ -72,6 +72,7 @@ export type TowerRebaseInput = z.infer<typeof TowerRebaseInputSchema>;
 export const TowerReviewInputSchema = z
   .object({
     target: z.string(),
+    reviewed_tip: z.string().optional(),
     status: z.string().regex(/^(clean|p[12]-\d+items)$/),
     merge: z.enum(['merge', 'fix-then-merge', 'hold']),
     findings: z.string(),

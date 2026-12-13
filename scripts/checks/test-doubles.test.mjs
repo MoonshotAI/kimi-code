@@ -12,47 +12,27 @@ import {
   PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS,
   PROXY_CLIENT_PROTOCOL_TESTS,
   REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS,
-  stubTestNames,
 } from './test-doubles.mjs';
 
-await test('isCheckedFile looks at test sources only and skips the shared kit and the legacy doubles themselves', () => {
+await test('isCheckedFile looks at test sources only and skips the shared kit and the engine harness', () => {
   assert.equal(isCheckedFile('packages/kap-server/test/sessions.test.ts'), true);
-  assert.equal(isCheckedFile('apps/desktop/e2e/core-turn.spec.ts'), true);
+  assert.equal(isCheckedFile('tests/e2e/scenarios/conversation/chinese-prompt-and-reply.spec.ts'), true);
   assert.equal(isCheckedFile('tests/scenarios/support/scenario.ts'), true);
   assert.equal(isCheckedFile('packages/kap-server/src/server.ts'), false);
   assert.equal(isCheckedFile('packages/testkit/test/model.test.ts'), false);
-  assert.equal(isCheckedFile('apps/desktop/e2e/fixtures/model.ts'), false);
   assert.equal(isCheckedFile('packages/agent-core-v2/test/harness/agent.ts'), false);
-  assert.equal(isCheckedFile('apps/desktop/e2e/README.md'), false);
+  assert.equal(isCheckedFile('tests/e2e/README.md'), false);
   assert.equal(isCheckedFile('scripts/checks/test-doubles.test.mjs'), false);
-});
-
-await test('stubTestNames finds the stub test export, following aliases, and ignores the testkit export', () => {
-  assert.deepEqual(stubTestNames("import { expect, test, testWithProvider } from './fixtures/app';"), ['test']);
-  assert.deepEqual(stubTestNames("import { test as base } from '../../e2e/fixtures/app';"), ['base']);
-  assert.deepEqual(stubTestNames("import { expect, testWithProvider as test } from './fixtures/app';"), []);
 });
 
 await test('countLegacyDoubles counts each legacy double per file', () => {
   const counts = countLegacyDoubles([
-    {
-      file: 'apps/desktop/e2e/core-turn.spec.ts',
-      text: [
-        "import { expect, test, testWithProvider } from './fixtures/app';",
-        "import { say } from './fixtures/model';",
-        "test('old journey', async () => {});",
-        "test.skip('skipped old journey', async () => {});",
-        "testWithProvider('new journey', async () => {});",
-      ].join('\n'),
-    },
-    { file: 'apps/desktop/test/e2e/new.spec.ts', text: "import { expect, testWithProvider as test } from '../../e2e/fixtures/app';\ntest('x', async () => {});" },
     { file: 'packages/klient/test/e2e/matrix.test.ts', text: "object: 'chat.completion.chunk'" },
     { file: 'packages/core/test/llm/openai.test.ts', text: "object: 'chat.completion.chunk'" },
     { file: 'packages/acp-server/test/helper.ts', text: "import { x } from '../../agent-core-v2/test/harness/agent';" },
     { file: 'packages/agent-core-v2/test/other.test.ts', text: "import { x } from '../harness/agent-core-v2/test/harness';" },
   ]);
   assert.deepEqual(counts, {
-    'desktop-stub-model': { 'apps/desktop/e2e/core-turn.spec.ts': 3 },
     'inline-openai-stream': { 'packages/klient/test/e2e/matrix.test.ts': 1 },
     'engine-harness-import': { 'packages/acp-server/test/helper.ts': 1 },
   });
@@ -66,12 +46,6 @@ await test('a listed engine harness importer is exempt and names its reason', ()
     { file: 'packages/product/test/other.test.ts', text: "import { testAgent } from '../../agent-core-v2/test/harness';" },
   ]);
   assert.deepEqual(counts, { 'engine-harness-import': { 'packages/product/test/other.test.ts': 1 } });
-});
-
-await test('a new legacy Desktop journey is pointed at tests/e2e, not at the paused Desktop fixtures', () => {
-  const added = formatReport(compareCounts({}, { 'desktop-stub-model': { 'apps/desktop/e2e/new.spec.ts': 1 } })).join('\n');
-  assert.match(added, /instead: write the journey in tests\/e2e/);
-  assert.doesNotMatch(added, /fixtures\/app\.ts/);
 });
 
 await test('a hand-written Kimi service stub counts everywhere except the managed clients\' own protocol tests', () => {

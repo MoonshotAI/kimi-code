@@ -10,7 +10,7 @@
     "packages/app-client/src/stores/sessionList.ts": 8,
     "packages/app-client/src/stores/sessionRating.ts": 4,
     "packages/app-client/src/stores/sessionViews.ts": 6,
-    "packages/app-client/src/stores/workspaces.ts": 4
+    "packages/app-client/src/stores/workspaces.ts": 2
   },
   "view-direct-api": {
     "apps/desktop/src/renderer/App.vue": 4,

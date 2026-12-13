@@ -1,8 +1,6 @@
 import { Service } from '#/_base/di/service';
 import { toErrorMessage } from '#/_base/errors/errorMessage';
 import { toDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { defineState } from '#/state/state';
 export { abortedToolOutput } from '#/_base/utils/abort';
@@ -409,11 +407,3 @@ export class AgentToolExecutorService extends Service implements IAgentToolExecu
     this.telemetry.track2('tool_call', properties);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolExecutorService,
-  AgentToolExecutorService,
-  ScopeActivation.OnScopeCreated,
-  'toolExecutor',
-);

@@ -53,6 +53,7 @@ describe('GoalInjection content', () => {
 
   beforeEach(async () => {
     ctx = createTestAgent(agentService(IAgentSwarmService, stubAgentSwarm()));
+    await ctx.open();
     goals = ctx.get(IAgentGoalService);
     context = ctx.get(IAgentLoopService);
     await ctx.restorePersisted();
@@ -349,6 +350,7 @@ describe('GoalInjection integration', () => {
         agentService(IAgentSwarmService, stubAgentSwarm()),
         { model: model() },
       );
+      await ctx.open();
       goals = ctx.get(IAgentGoalService);
       profile = ctx.get(IAgentLoopService);
       await ctx.restorePersisted();

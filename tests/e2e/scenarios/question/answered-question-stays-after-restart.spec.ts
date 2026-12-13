@@ -18,10 +18,10 @@ scenario('still shows a question the user answered after the user restarts the p
   await product.restart();
   await product.expectTool({ name: 'AskUserQuestion', target: question, status: 'done' });
   await product.expectReply('Setting up the file database.');
-  expect(model.requests('main')).toHaveLength(2);
+  expect(model.requests('main'), '重启后保留已回答的问题，不重发模型请求').toHaveLength(2);
 
   await product.send('Which database did I choose?');
   await product.waitIdle();
   await product.expectReply('You chose SQLite.');
-  expect(model.requests('main')).toHaveLength(3);
+  expect(model.requests('main'), '重启后的追问只增加一次模型请求').toHaveLength(3);
 });

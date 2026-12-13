@@ -10,6 +10,17 @@ function deferred<T>() {
 
 const cleanups: (() => void)[] = [];
 
+vi.mock('../src/composables/useWorkspaceLoader', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/composables/useWorkspaceLoader')>();
+  return {
+    ...actual,
+    useWorkspaceLoader: () => {
+      const { listUnseenWorkspaces, observeUnseenWorkspaces } = actual.useWorkspaceLoader();
+      return { loadWorkspaces: async () => {}, listUnseenWorkspaces, observeUnseenWorkspaces };
+    },
+  };
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.restoreAllMocks();
@@ -70,7 +81,6 @@ it('restarts same-session and same-workspace observations after boot', async () 
   vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('proceed');
   vi.spyOn(configStore(), 'refreshServerMeta').mockResolvedValue(undefined);
   vi.spyOn(configStore(), 'loadConfig').mockResolvedValue('committed');
-  vi.spyOn(workspacesStore(), 'loadWorkspaces').mockResolvedValue(undefined);
   vi.spyOn(warningsStore(), 'pushOperationFailure').mockImplementation(() => {});
   const git = api.getGitStatus;
   const warnings = api.getSessionWarnings;

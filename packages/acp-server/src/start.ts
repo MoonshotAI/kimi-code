@@ -12,14 +12,18 @@ import {
   drainSessionIndexMirror,
   drainSessionMetadataWrites,
   getLiveSessionById,
+  IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IHostFileSystem,
   ISessionContext,
+  ISessionManager,
   IAppendLogStore,
   IEventBus,
   IFlagService,
   ISessionIndexMirror,
+  SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
   planKey,
@@ -29,23 +33,24 @@ import {
   type ClientKind,
   type Scope,
   type ScopeSeed,
+  IImageLimitsService,
   sessionMediaOriginalsDir,
 } from "@moonshot-ai/agent-core-v2";
 import type { Klient } from "@moonshot-ai/klient";
 import { createKlient } from "@moonshot-ai/klient/memory";
 
 import { acpClientFromContext } from "./acp-client";
-import { IAcpConnection } from "./acp-fs";
-import "./acp-terminal";
+import { AcpConnection, AcpHostFileSystem, IAcpConnection } from "./acp-fs";
+import { AcpEnvironmentOverlay } from "./acp-terminal";
+import { log } from "./log";
 import { DEFAULT_MODE_ID } from "./modes";
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from "./server";
-import { log } from "./log";
 
 const ACP_CLIENT_KIND = "acp" satisfies ClientKind;
 
 export interface RunAcpServerOptions extends Omit<
   AcpServerOptions,
-  "resolveSessionMode" | "resolveMainAgentBus"
+  "resolveSessionMode" | "resolveMainAgentBus" | "imageLimits"
 > {
   readonly homeDir?: string;
   readonly configPath?: string;
@@ -96,8 +101,24 @@ export async function runAcpServerWithStream(
         clientKind: ACP_CLIENT_KIND,
       },
     },
-    [...logSeed(logging), ...(opts.extraSeeds ?? [])],
+    [
+      ...logSeed(logging),
+      [IAcpConnection, new SyncDescriptor(AcpConnection)],
+      ...(opts.extraSeeds ?? []),
+    ],
   );
+  const sessionOverrides = core.accessor
+    .get(ISessionManager)
+    .onWillCreateSession?.((event) => {
+      event.contributeSeed(
+        IHostFileSystem,
+        new SyncDescriptor(AcpHostFileSystem),
+      );
+      event.contributeSeed(
+        IAgentEnvironmentOverlay,
+        new SyncDescriptor(AcpEnvironmentOverlay),
+      );
+    });
   await core.accessor.get(IFlagService).ready;
 
   const klient = createKlient({ scope: core });
@@ -138,6 +159,7 @@ export async function runAcpServerWithStream(
             handle.accessor.get(ISessionContext).sessionDir,
           );
     },
+    imageLimits: core.accessor.get(IImageLimitsService),
     resolveMainAgentBus: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       return session?.accessor
@@ -154,13 +176,14 @@ export async function runAcpServerWithStream(
     closePromise = (async () => {
       let serverCloseError: unknown;
       try {
-        const server = await serverReady;
-        await server.close();
+        const srv = await serverReady;
+        await srv.close();
       } catch (err) {
         serverCloseError = err;
       }
       let cleanupError: unknown;
       try {
+        sessionOverrides?.dispose();
         await klient.close();
         const appendLogStore = core.accessor.get(IAppendLogStore);
         try {
@@ -191,7 +214,7 @@ export async function runAcpServerWithStream(
   void conn.closed.then(() => {
     void close().catch((err: unknown) => {
       log.error("acp: automatic session teardown failed on connection close", {
-        error: String(err),
+        error: err instanceof Error ? err.message : String(err),
       });
     });
   });

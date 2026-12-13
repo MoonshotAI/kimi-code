@@ -1,6 +1,4 @@
 import { toDisposable, type IDisposable } from '#/_base/di/lifecycle';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import {
   type ExecutableTool,
   type ToolDisclosure,
@@ -15,13 +13,20 @@ import {
   type ToolRegistryChange,
 } from './toolRegistry';
 
-import './builtinToolAssemblyService';
-
 interface ToolEntry {
   readonly tool: ExecutableTool;
   readonly source: ToolSource;
   readonly disclosure?: ToolDisclosure;
   readonly info: ToolInfo;
+}
+
+function normalizeToolParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  if (parameters['type'] !== undefined) return parameters;
+  return {
+    ...parameters,
+    type: 'object',
+    properties: parameters['properties'] ?? {},
+  };
 }
 
 function createEntry(tool: ExecutableTool, source: ToolSource, disclosure?: ToolDisclosure): ToolEntry {
@@ -32,7 +37,7 @@ function createEntry(tool: ExecutableTool, source: ToolSource, disclosure?: Tool
     info: {
       name: tool.name,
       description: tool.description,
-      parameters: tool.parameters === undefined ? undefined : structuredClone(tool.parameters),
+      parameters: tool.parameters === undefined ? undefined : structuredClone(normalizeToolParameters(tool.parameters)),
       source,
       disclosure,
     },
@@ -40,10 +45,11 @@ function createEntry(tool: ExecutableTool, source: ToolSource, disclosure?: Tool
 }
 
 function liveInfo(entry: ToolEntry): ToolInfo {
+  const parameters = entry.tool.parameters;
   return {
     name: entry.tool.name,
     description: entry.tool.description,
-    parameters: entry.tool.parameters,
+    parameters: parameters === undefined ? undefined : normalizeToolParameters(parameters),
     source: entry.source,
     disclosure: entry.disclosure,
   };
@@ -127,11 +133,3 @@ export class AgentToolRegistryService implements IAgentToolRegistryService {
     };
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentToolRegistryService,
-  AgentToolRegistryService,
-  ScopeActivation.OnScopeCreated,
-  'toolRegistry',
-);

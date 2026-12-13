@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,16 +10,57 @@ import {
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentLifecycleService,
+  IAgentToolExecutorService,
   IAgentToolRegistryService,
   IEnvironmentService,
   ISessionManager,
 } from "@moonshot-ai/agent-core-v2";
+import {
+  removeDirectory,
+  writeKimiConfig,
+} from "@moonshot-ai/testkit/fixtures";
+import {
+  call,
+  createFakeModel,
+  fakeModelConfig,
+  say,
+  type FakeModel,
+} from "@moonshot-ai/testkit/model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { fakeEnvironment } from "../../agent-core-v2/test/environment/stubs";
 import { log } from "../src/log";
 
 import { createTestClient, type TestClient } from "./_helpers/acpClient";
+
+const HISTORY_UPDATES = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
+
+interface SessionUpdateWire {
+  readonly sessionId?: string;
+  readonly update?: {
+    readonly sessionUpdate?: string;
+    readonly content?: { readonly text?: string };
+  };
+}
+
+function historyUpdatesOf(
+  messages: readonly { readonly params?: unknown }[],
+  sessionId: string,
+): SessionUpdateWire[] {
+  return messages
+    .map((message) => message.params as SessionUpdateWire)
+    .filter(
+      (params) =>
+        params.sessionId === sessionId &&
+        HISTORY_UPDATES.has(params.update?.sessionUpdate ?? ""),
+    );
+}
 
 describe("acp-server session/close", () => {
   let homeDir: string | undefined;
@@ -31,12 +72,7 @@ describe("acp-server session/close", () => {
       client = undefined;
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, {
-        recursive: true,
-        force: true,
-        maxRetries: 5,
-        retryDelay: 100,
-      });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -249,20 +285,17 @@ describe("acp-server session/close", () => {
       cwd: homeDir,
     });
   }, 30_000);
+
   it("client close / server shutdown closes all active sessions cleanly", async () => {
     const c = await boot();
     const s1 = (await c.send("session/new", {
       cwd: homeDir,
       mcpServers: [],
-    })) as {
-      sessionId: string;
-    };
+    })) as { sessionId: string };
     const s2 = (await c.send("session/new", {
       cwd: homeDir,
       mcpServers: [],
-    })) as {
-      sessionId: string;
-    };
+    })) as { sessionId: string };
     expect(s1.sessionId).toBeDefined();
     expect(s2.sessionId).toBeDefined();
     await expect(c.close()).resolves.toBeUndefined();
@@ -273,9 +306,7 @@ describe("acp-server session/close", () => {
     const s = (await c.send("session/new", {
       cwd: homeDir,
       mcpServers: [],
-    })) as {
-      sessionId: string;
-    };
+    })) as { sessionId: string };
     const closeReq = c.send("session/close", { sessionId: s.sessionId });
     const shutdown = c.close();
     await expect(Promise.all([closeReq, shutdown])).resolves.toBeDefined();
@@ -286,13 +317,10 @@ describe("acp-server session/close", () => {
     const s = (await c.send("session/new", {
       cwd: homeDir,
       mcpServers: [],
-    })) as {
-      sessionId: string;
-    };
+    })) as { sessionId: string };
     const closeReq = c.send("session/close", { sessionId: s.sessionId });
     const deleteReq = c.send("session/delete", { sessionId: s.sessionId });
     await Promise.all([closeReq, deleteReq]);
-
     await expect(
       c.send("session/delete", { sessionId: s.sessionId }),
     ).rejects.toThrow();
@@ -303,15 +331,57 @@ describe("acp-server session/close", () => {
     const s = (await c.send("session/new", {
       cwd: homeDir,
       mcpServers: [],
-    })) as {
-      sessionId: string;
-    };
+    })) as { sessionId: string };
     const closeReq = c.send("session/close", { sessionId: s.sessionId });
     const deleteReq = c.send("session/delete", { sessionId: s.sessionId });
     const shutdown = c.close();
     await expect(
       Promise.all([closeReq, deleteReq, shutdown]),
     ).resolves.toBeDefined();
+  }, 30_000);
+
+  it("server shutdown drains in-flight session activations before closing", async () => {
+    const c = await boot();
+    let markCreateStarted!: () => void;
+    const createStarted = new Promise<void>((resolve) => {
+      markCreateStarted = resolve;
+    });
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => {
+      releaseCreate = resolve;
+    });
+    const originalCreate = c.server.klient.global.sessions.create.bind(
+      c.server.klient.global.sessions,
+    );
+    let createdId: string | undefined;
+    vi.spyOn(c.server.klient.global.sessions, "create").mockImplementation(
+      async (args) => {
+        markCreateStarted();
+        await createGate;
+        const meta = await originalCreate(args);
+        createdId = meta.id;
+        return meta;
+      },
+    );
+
+    const newReq = c.send("session/new", { cwd: homeDir, mcpServers: [] });
+    await createStarted;
+
+    let shutdownSettled = false;
+    const shutdown = c.close().then(() => {
+      shutdownSettled = true;
+    });
+    await Promise.resolve();
+    expect(shutdownSettled).toBe(false);
+
+    releaseCreate();
+    await expect(newReq).rejects.toThrow();
+    await shutdown;
+    expect(shutdownSettled).toBe(true);
+    expect(createdId).toBeDefined();
+    expect(
+      getLiveSessionById(c.server.core.accessor, createdId!),
+    ).toBeUndefined();
   }, 30_000);
 
   it("closeSession succeeds even when concurrent deleteSession for an unknown id fails", async () => {
@@ -333,15 +403,12 @@ describe("acp-server session/close", () => {
     const logSpy = vi.spyOn(log, "error").mockImplementation(() => {});
     try {
       const c = await boot();
-      await c.send("session/new", {
-        cwd: homeDir,
-        mcpServers: [],
-      });
+      await c.send("session/new", { cwd: homeDir, mcpServers: [] });
       vi.spyOn(c.server.klient, "session").mockImplementation((() => ({
         close: vi
           .fn()
           .mockRejectedValueOnce(new Error("forced teardown failure")),
-      })) as any);
+      })) as unknown as typeof c.server.klient.session);
       await c.disconnect();
       await c.server.conn.closed;
       await vi.waitFor(() => {
@@ -360,4 +427,234 @@ describe("acp-server session/close", () => {
       process.off("unhandledRejection", onUnhandled);
     }
   }, 30_000);
+});
+
+describe("acp-server session/resume after session/close", () => {
+  let homeDir: string | undefined;
+  let client: TestClient | undefined;
+  let model: FakeModel | undefined;
+
+  afterEach(async () => {
+    if (client !== undefined) {
+      await client.close();
+      client = undefined;
+    }
+    if (model !== undefined) {
+      const current = model;
+      model = undefined;
+      try {
+        current.verify();
+      } finally {
+        await current.close();
+      }
+    }
+    if (homeDir !== undefined) {
+      await removeDirectory(homeDir);
+      homeDir = undefined;
+    }
+  });
+
+  async function boot(): Promise<{
+    client: TestClient;
+    model: FakeModel;
+    project: string;
+  }> {
+    homeDir = await mkdtemp(join(tmpdir(), "acp-resume-"));
+    const project = join(homeDir, "project");
+    await mkdir(project);
+    await writeFile(join(project, "notes.txt"), "the launch is on Tuesday\n");
+    model = createFakeModel();
+    await model.listen();
+    await writeKimiConfig(homeDir, fakeModelConfig(model, { type: "openai" }));
+    client = await createTestClient({ homeDir });
+    await client.send("initialize", {
+      protocolVersion: 1,
+      clientCapabilities: {},
+    });
+    return { client, model, project };
+  }
+
+  async function sessionWithOneExchange(
+    c: TestClient,
+    project: string,
+  ): Promise<string> {
+    const created = (await c.send("session/new", {
+      cwd: project,
+      mcpServers: [],
+    })) as { sessionId: string };
+    await c.waitForSessionUpdate("available_commands_update", 10_000);
+    const first = (await c.send("session/prompt", {
+      sessionId: created.sessionId,
+      prompt: [{ type: "text", text: "When is the launch?" }],
+    })) as { stopReason: string };
+    expect(first.stopReason).toBe("end_turn");
+    return created.sessionId;
+  }
+
+  it("reopens a closed session without replaying its history, and the next prompt still carries the earlier exchange", async () => {
+    const { client: c, model: m, project } = await boot();
+    m.script(
+      call("Read", { path: "notes.txt" }, { id: "call_read" }),
+      say("The launch is on Tuesday."),
+      say("It moved to Wednesday."),
+    );
+    const sessionId = await sessionWithOneExchange(c, project);
+    expect(
+      historyUpdatesOf(c.sessionUpdates(), sessionId).map(
+        (params) => params.update?.sessionUpdate,
+      ),
+    ).toContain("tool_call");
+
+    await c.send("session/close", { sessionId });
+    const beforeResume = c.sessionUpdates().length;
+    const resumed = (await c.send("session/resume", {
+      sessionId,
+      cwd: project,
+      mcpServers: [],
+    })) as { configOptions?: unknown; modes?: unknown };
+    expect(resumed.configOptions).toBeDefined();
+    expect(resumed.modes).toBeDefined();
+    expect(
+      historyUpdatesOf(c.sessionUpdates().slice(beforeResume), sessionId),
+    ).toEqual([]);
+
+    const second = (await c.send("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: "Did it move?" }],
+    })) as { stopReason: string };
+
+    expect(second.stopReason).toBe("end_turn");
+    const afterResume = historyUpdatesOf(
+      c.sessionUpdates().slice(beforeResume),
+      sessionId,
+    );
+    expect(afterResume.map((params) => params.update?.sessionUpdate)).toEqual([
+      "agent_message_chunk",
+    ]);
+    expect(afterResume[0]?.update?.content?.text).toBe(
+      "It moved to Wednesday.",
+    );
+    const last = m.requests().at(-1)?.rawBody ?? "";
+    expect(m.requests()).toHaveLength(3);
+    expect(last).toContain("When is the launch?");
+    expect(last).toContain("the launch is on Tuesday");
+    expect(last).toContain("The launch is on Tuesday.");
+    expect(last).toContain("Did it move?");
+  }, 30_000);
+
+  it("refuses a prompt to a closed session, and the editor can still list it and resume it to keep chatting", async () => {
+    const { client: c, model: m, project } = await boot();
+    m.script(say("First answer."), say("Second answer."));
+    const sessionId = await sessionWithOneExchange(c, project);
+
+    await c.send("session/close", { sessionId });
+
+    await expect(
+      c.send("session/prompt", {
+        sessionId,
+        prompt: [{ type: "text", text: "Still there?" }],
+      }),
+    ).rejects.toThrow();
+    expect(m.requests()).toHaveLength(1);
+    const listed = (await c.send("session/list", {})) as {
+      sessions: { sessionId: string }[];
+    };
+    expect(listed.sessions.map((session) => session.sessionId)).toContain(
+      sessionId,
+    );
+
+    await c.send("session/resume", { sessionId, cwd: project, mcpServers: [] });
+    const again = (await c.send("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: "Back again." }],
+    })) as { stopReason: string };
+
+    expect(again.stopReason).toBe("end_turn");
+    expect(m.requests()).toHaveLength(2);
+    expect(m.requests()[1]?.rawBody).toContain("First answer.");
+    expect(m.requests()[1]?.rawBody).not.toContain("Still there?");
+  }, 30_000);
+
+  it.each(["session/close", "session/delete", "disconnect"] as const)(
+    "waits for pending tool resolution during %s and classifies cancellation as aborted",
+    async (mode) => {
+      const { client: c, model: m, project } = await boot();
+      m.script(
+        call("PendingResolve", {}, { id: "call_pending_resolve" }),
+        say("done"),
+      );
+      const created = (await c.send("session/new", {
+        cwd: project,
+        mcpServers: [],
+      })) as { sessionId: string };
+      await c.waitForSessionUpdate("available_commands_update", 10_000);
+
+      let markPrepareEntered!: () => void;
+      const prepareEntered = new Promise<void>((resolve) => {
+        markPrepareEntered = resolve;
+      });
+      let releasePrepare!: () => void;
+      const prepareGate = new Promise<void>((resolve) => {
+        releasePrepare = resolve;
+      });
+
+      const session = getLiveSessionById(
+        c.server.core.accessor,
+        created.sessionId,
+      )!;
+      const main = await ensureMainAgent(session);
+      const agent = session.accessor
+        .get(IAgentLifecycleService)
+        .handleOf(main.agentId)!;
+      const toolExecutor = agent.accessor.get(IAgentToolExecutorService);
+      agent.accessor.get(IAgentToolRegistryService).register({
+        name: "PendingResolve",
+        description: "Parks resolution until released",
+        parameters: { type: "object", additionalProperties: true },
+        resolveExecution: async () => {
+          markPrepareEntered();
+          await prepareGate;
+          throw new Error("late prepare failure after teardown");
+        },
+      });
+
+      const promptPromise = c.send("session/prompt", {
+        sessionId: created.sessionId,
+        prompt: [{ type: "text", text: "Run pending tool" }],
+      });
+      await prepareEntered;
+      const handler = toolExecutor.handlerForCall("call_pending_resolve");
+      expect(handler).toBeDefined();
+
+      let teardownSettled = false;
+      const teardownPromise = (async () => {
+        if (mode === "session/close") {
+          await c.send("session/close", { sessionId: created.sessionId });
+        } else if (mode === "session/delete") {
+          await c.send("session/delete", { sessionId: created.sessionId });
+        } else {
+          await c.close();
+          client = undefined;
+        }
+        teardownSettled = true;
+      })();
+
+      await vi.waitFor(() => {
+        expect(handler!.snapshot().error).toBeUndefined();
+        return Promise.resolve();
+      });
+      // Allow any microtasks on the teardown path to run before verifying it stays pending.
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(teardownSettled).toBe(false);
+
+      releasePrepare();
+      await teardownPromise;
+      expect(teardownSettled).toBe(true);
+      const settled = await handler!.wait();
+      expect(settled.outcome.type).toBe("aborted");
+      await promptPromise.catch(() => undefined);
+    },
+    30_000,
+  );
 });

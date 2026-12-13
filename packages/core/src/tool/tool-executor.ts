@@ -17,6 +17,7 @@ import { ToolTimeoutError } from "./types";
 import type {
   AfterExecuteHookContext,
   ExecutableTool,
+  ExternalToolOutput,
   ToolAbortType,
   ToolAcknowledgement,
   ToolCall,
@@ -214,6 +215,7 @@ class CallControl<TContext> {
   private stopped: { readonly reason: unknown } | undefined;
   private abandoned = false;
   private detachedAck: ToolDetachAck | undefined;
+  private externalOutput: ExternalToolOutput | undefined;
   private detachAck: ((reason: unknown) => ToolAcknowledgement) | undefined;
   private readonly detachment = deferred<ToolDetachAck>();
   private release: (result: ToolResult) => void = () => {};
@@ -452,6 +454,7 @@ class CallControl<TContext> {
           this.detach(reason, acknowledgement),
         onDetach: (acknowledge) => this.onDetach(acknowledge),
         write: (text) => this.write(text),
+        useOutputFile: () => this.useOutputFile(),
         flush: () => this.flush(),
         set: (fields) => this.set(fields),
       };
@@ -666,6 +669,24 @@ class CallControl<TContext> {
       });
     }
     return this.log;
+  }
+
+  useOutputFile(): ExternalToolOutput | undefined {
+    if (this.externalOutput !== undefined) return this.externalOutput;
+    if (this.log !== undefined || this.store.openExternalFile === undefined)
+      return undefined;
+    const log = this.store.openExternalFile(this.taskId);
+    this.log = log;
+    this.externalOutput = {
+      emit: (text, offset) => {
+        if (text.length === 0 || this.frozen || this.detachedAck !== undefined)
+          return;
+        this.emit({ type: "output", offset, text });
+      },
+      follow: log.follow?.bind(log),
+      drain: () => log.drain?.() ?? Promise.resolve(),
+    };
+    return this.externalOutput;
   }
 
   set(fields: object): void {

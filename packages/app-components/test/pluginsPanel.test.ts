@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, reactive, type App } from 'vue';
+import { computed, createApp, h, nextTick, reactive, toValue, type App, type MaybeRefOrGetter } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
@@ -29,7 +29,36 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
   return {
     ...actual,
-    usePlugins: () => fakes.current,
+    usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
+      const locale = toValue(options?.locale) || 'en';
+      if (!locale.startsWith('zh')) return fakes.current;
+      const localize = (item: PluginViewModel): PluginViewModel => {
+        const zh = item.catalogEntry?.locale?.['zh'] as { displayName?: string; shortDescription?: string } | undefined;
+        if (!zh) return item;
+        return {
+          ...item,
+          displayName: zh.displayName ?? item.displayName,
+          shortDescription: zh.shortDescription ?? item.shortDescription,
+        };
+      };
+      const rows = computed(() => fakes.current.rows.value.map(localize));
+      const marketplaceRows = computed(() =>
+        rows.value.filter((item) => item.catalogEntry !== undefined || item.capability !== undefined),
+      );
+      const installedRows = computed(() => rows.value.filter((item) => item.installedPlugin !== undefined));
+      return {
+        ...fakes.current,
+        rows,
+        marketplaceRows,
+        officialRows: computed(() => marketplaceRows.value.filter((item) => item.official)),
+        curatedRows: computed(() => marketplaceRows.value.filter((item) => !item.official)),
+        installedRows,
+        installedGroups: computed(() => ({
+          marketplace: installedRows.value.filter((item) => item.installedPlugin?.origin === 'marketplace'),
+          custom: installedRows.value.filter((item) => item.installedPlugin?.origin !== 'marketplace'),
+        })),
+      };
+    },
     useMcpAuthorization: () => fakes.authorization,
   };
 });
@@ -335,6 +364,35 @@ describe('PluginsPanel', () => {
     await setInput(search, 'missing');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
     expect(host.textContent).toContain('No matching plugins');
+  });
+
+  it('uses the active UI locale for marketplace, installed, and detail rows', async () => {
+    rowData.push(row('vercel', {
+      catalogEntry: entry('vercel', 'Vercel', {
+        locale: { zh: { shortDescription: '部署前端应用' } },
+      }),
+      installedPlugin: installed('vercel', 'marketplace', { displayName: 'Vercel' }),
+      displayName: 'Vercel',
+      shortDescription: 'Deploy applications',
+    }));
+    await mountPanel('zh');
+
+    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
+
+    const search = host.querySelector<HTMLInputElement>('.pp-search input')!;
+    await setInput(search, '部署');
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(1);
+    await setInput(search, '');
+
+    clickButton('Vercel');
+    await settle();
+    expect(host.querySelector('.plugin-details__tagline')?.textContent).toBe('部署前端应用');
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="返回"]')!.click();
+    await settle();
+
+    clickButton('我的插件');
+    await settle();
+    expect(host.querySelector('.plugin-row__main')?.textContent).toContain('部署前端应用');
   });
 
   it('keeps the search slot stable across views and shortens the English marketplace tab', async () => {

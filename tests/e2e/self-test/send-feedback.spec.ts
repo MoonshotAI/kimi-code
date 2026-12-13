@@ -2,6 +2,8 @@ import { say } from '@moonshot-ai/testkit/model';
 
 import { expect, selfTest } from '../support/scenario';
 
+const PICTURE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64');
+
 selfTest('sendFeedback', {
   positive: {
     'submits feedback with /feedback, and the conversation only when the user ticks it': {
@@ -19,6 +21,35 @@ selfTest('sendFeedback', {
         expect(plain?.body).toMatchObject({ content: 'The answer was fine.' });
         expect(plain?.uploads).toEqual([]);
         expect(withConversation?.body).toMatchObject({ content: 'Please look at this conversation.' });
+      },
+    },
+    'picks an image in the dialog and submits it with the feedback': {
+      kimiAccount: true,
+      workspace: { 'shots/screen.png': PICTURE },
+      run: async ({ product, model, kimi }) => {
+        model.script(say('Here is the answer.'));
+        await product.send('Answer something.');
+        await product.waitIdle();
+        await product.expectReply('Here is the answer.');
+        await product.signIn();
+        await product.sendFeedback('The screen looks off.', { media: ['shots/screen.png'] });
+        await expect.poll(() => kimi.feedback()[0]?.uploads[0]?.completion, { timeout: 30_000 }).toBeDefined();
+        expect(kimi.feedback()[0]?.uploads[0]?.request).toMatchObject({ file_name: 'screen.png' });
+      },
+    },
+    'ticks the diagnostic logs on Desktop': {
+      kimiAccount: true,
+      onlyOn: ['desktop'],
+      reason: 'Only Desktop offers diagnostic logs.',
+      run: async ({ product, model, kimi }) => {
+        model.script(say('Here is the answer.'));
+        await product.send('Answer something.');
+        await product.waitIdle();
+        await product.expectReply('Here is the answer.');
+        await product.signIn();
+        await product.sendFeedback('The app froze.', { diagnostics: true });
+        await expect.poll(() => kimi.feedback()[0]?.uploads.length, { timeout: 30_000 }).toBe(1);
+        expect(kimi.feedback()[0]?.body).toMatchObject({ info: { upload_logs: true } });
       },
     },
   },
@@ -40,6 +71,27 @@ selfTest('sendFeedback', {
         await product.expectComposer('');
         await product.signIn();
         await expect(product.sendFeedback('Nothing to attach yet.', { conversation: true })).rejects.toThrow('offers no');
+        expect(kimi.feedback()).toEqual([]);
+      },
+    },
+    'fails when the dialog refuses the picked file': {
+      kimiAccount: true,
+      workspace: { 'shots/empty.png': '' },
+      run: async ({ product, kimi }) => {
+        await product.expectComposer('');
+        await product.signIn();
+        await expect(product.sendFeedback('An empty picture.', { media: ['shots/empty.png'] })).rejects.toThrow('the dialog says');
+        expect(kimi.feedback()).toEqual([]);
+      },
+    },
+    'fails when asked for diagnostic logs on the web, which cannot collect them': {
+      kimiAccount: true,
+      onlyOn: ['web'],
+      reason: 'Only the web UI lacks the diagnostic logs option among the surfaces that send feedback.',
+      run: async ({ product, kimi }) => {
+        await product.expectComposer('');
+        await product.signIn();
+        await expect(product.sendFeedback('Logs, please.', { diagnostics: true })).rejects.toThrow('offers no "Submit diagnostic logs"');
         expect(kimi.feedback()).toEqual([]);
       },
     },

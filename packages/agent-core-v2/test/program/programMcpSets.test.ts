@@ -705,7 +705,7 @@ describe('ProgramMcpSets', () => {
     const openSession = async (cwd: string, pinned?: string) => {
       const lease = await sets.acquire(pinned);
       const environment = Object.assign(
-        new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+        new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: hostPathClass }),
         { process: new HostProcessService() },
       );
       const envLease = { environment, track: <T,>(resource: T): T => resource, dispose: () => {} };

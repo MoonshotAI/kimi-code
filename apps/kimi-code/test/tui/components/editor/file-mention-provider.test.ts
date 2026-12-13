@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -198,7 +198,12 @@ describe('FileMentionProvider', () => {
     const all = await provider.getSuggestions(['/'], 0, 1, { signal: ctrl() });
     const suggestions = await provider.getSuggestions(['/la'], 0, 3, { signal: ctrl() });
 
-    expect(all?.items.map((item) => item.value)).toEqual(expected);
+    expect(all?.items.map((item) => item.value)).toEqual([
+      'plan',
+      'skill:lark-approval',
+      'skill:lark-calendar',
+      'skill:lark-vc',
+    ]);
     expect(suggestions?.items.map((item) => item.value)).toEqual(expected);
     expect(suggestions?.items[0]?.data?.['group']).toBeUndefined();
     expect(suggestions?.items.slice(1).every((item) => item.data?.['group'] === 'skill')).toBe(true);
@@ -978,6 +983,33 @@ describe('FileMentionProvider', () => {
     });
   });
 
+  describe('native absolute path completion', () => {
+    it.each(['bash', 'prompt'] as const)(
+      'completes absolute paths written with native separators or forward slashes in %s mode',
+      async (mode) => {
+        mkdirSync(join(workDir, 'visible'));
+        writeFileSync(join(workDir, 'visible', 'notes.md'), '');
+        const slashWorkDir = workDir.replaceAll('\\', '/');
+        const provider = new FileMentionProvider([], workDir, NO_FD, [], () => mode);
+        const cases = [
+          { prefix: `${workDir}${sep}`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${slashWorkDir}/`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}vis`, value: `"${slashWorkDir}/visible/"` },
+          { prefix: `${workDir}${sep}visible${sep}no`, value: `"${slashWorkDir}/visible/notes.md"` },
+        ];
+
+        for (const { prefix, value } of cases) {
+          const text = `cd "${prefix}`;
+          const result = await provider.getSuggestions([text], 0, text.length, {
+            signal: ctrl(),
+            force: true,
+          });
+          expect(result?.items.map((item) => item.value), text).toEqual([value]);
+        }
+      },
+    );
+  });
+
   describe('bash-mode path applyCompletion', () => {
     it('does not double the leading slash for a bare / path', () => {
       const provider = new FileMentionProvider([], workDir, NO_FD, [], () => 'bash');
@@ -1092,6 +1124,62 @@ describe('FileMentionProvider', () => {
 
       expect(getArgumentCompletions).toHaveBeenCalled();
       expect(result?.items.map((item) => item.label)).toContain('shared/');
+    });
+  });
+
+  describe('skill order', () => {
+    function orderedProvider(): FileMentionProvider {
+      const commands = [
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/zeta', skillPath: '/work/zeta/review/SKILL.md' },
+        { name: 'skill:review', description: 'Review', isSkill: true, skillSource: 'project' as const, workspaceDir: '/work/alpha', skillPath: '/work/alpha/review/SKILL.md' },
+        { name: 'check-docs', description: 'Docs', isSkill: true, skillSource: 'builtin' as const, skillPath: 'builtin://check-docs' },
+        { name: 'skill:lint', description: 'Lint', isSkill: true, skillSource: 'project' as const, workspaceDir: workDir, skillPath: `${workDir}/lint/SKILL.md` },
+        { name: 'plan', description: 'Toggle plan mode' },
+        { name: 'skill:brainstorm', description: 'Brainstorm', isSkill: true, skillSource: 'user' as const, skillPath: '/home/skills/brainstorm/SKILL.md' },
+        { name: 'skill:agent-browser', description: 'Browse', isSkill: true, skillSource: 'extra' as const, skillPath: '/extra/agent-browser/SKILL.md' },
+      ];
+      return new FileMentionProvider(
+        commands,
+        workDir,
+        NO_FD,
+        [],
+        () => 'prompt',
+        new Set(commands.filter((command) => command.isSkill === true).map((command) => command.name)),
+      );
+    }
+
+    function emptyQueryOrder(): string[] {
+      return [
+        `${workDir}/lint/SKILL.md`,
+        '/work/alpha/review/SKILL.md',
+        '/work/zeta/review/SKILL.md',
+        '/extra/agent-browser/SKILL.md',
+        '/home/skills/brainstorm/SKILL.md',
+        'builtin://check-docs',
+      ];
+    }
+
+    it('lists commands first, then skills by source group with the current folder first', async () => {
+      const result = await orderedProvider().getSuggestions(['/'], 0, 1, { signal: ctrl() });
+
+      expect(result?.items[0]?.value).toBe('plan');
+      expect(result?.items.slice(1).map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('orders inline skill suggestions the same way', async () => {
+      const line = 'hello /';
+      const result = await orderedProvider().getSuggestions([line], 0, line.length, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual(emptyQueryOrder());
+    });
+
+    it('keeps the server default variant first once a query is typed', async () => {
+      const result = await orderedProvider().getSuggestions(['/skill:review'], 0, 13, { signal: ctrl() });
+
+      expect(result?.items.map((item) => item.data?.['skillPath'])).toEqual([
+        '/work/zeta/review/SKILL.md',
+        '/work/alpha/review/SKILL.md',
+      ]);
     });
   });
 

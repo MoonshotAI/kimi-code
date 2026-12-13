@@ -1,5 +1,5 @@
 import type { KimiErrorPayload } from '#/_base/errors/serialize';
-import { placeToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
+import { placeToolCall, recordedToolCall, type LoopRecordedEvent } from '#/agent/contextMemory/loopEventFold';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import type { CompactionResult } from '#/agent/fullCompaction/types';
 import type { PermissionApprovalResultRecord } from '#/agent/permissionRules/permissionRules';
@@ -15,7 +15,10 @@ import type {
   GoalStatus,
 } from '#/features/goal/types';
 import { createToolMessage } from '@moonshot-ai/core/llm/message';
-import { estimateTokens, estimateTokensForMessages } from '#/features/tokenCounting/session/tokens';
+import {
+  estimateMessagesTokens as estimateTokensForMessages,
+  estimateTextTokens as estimateTokens,
+} from '@moonshot-ai/core/llm/context-usage';
 import {
   isNewerWireVersion,
   migrateV1_4ToV1_5,
@@ -357,16 +360,7 @@ class WireReplayFoldState {
             `Received tool_call for unknown step_uuid '${event.stepUuid}' (no open step_begin)`,
           );
         }
-        const call = {
-          type: 'function' as const,
-          id: event.toolCallId,
-          rawId: event.rawId,
-          name: event.name,
-          arguments:
-            event.argsRaw ?? (event.args === undefined ? null : JSON.stringify(event.args)),
-          ...(event.argumentsError === undefined ? {} : { argumentsError: event.argumentsError }),
-          extras: event.extras,
-        };
+        const call = recordedToolCall(event);
         const placed = this.openCallIndexes.get(event.stepUuid);
         if (placed === undefined || event.callIndex === undefined) {
           this.openCallIndexes.set(event.stepUuid, undefined);

@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createServerLogger } from '@moonshot-ai/kap-server';
-import { until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, until, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { KapClient } from '@moonshot-ai/testkit/kap';
 import { bash, fakeModelConfig, say, startFakeModel } from '@moonshot-ai/testkit/model';
 
@@ -16,6 +16,11 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 }));
 vi.mock('../../../src/main/diagnostics/telemetry', () => ({
   wireDesktopTelemetry: async () => null,
+}));
+vi.mock('../../../src/main/server/windows-bash-runtime', () => ({
+  resolveWindowsBashEnv: async () => undefined,
+  logWindowsBashSelection: async () => {},
+  pruneUnusedWindowsBashRuntimes: async () => {},
 }));
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => false, onDidChange: () => () => undefined },
@@ -73,6 +78,6 @@ it('stops the engine before it kills child processes, so a command it kills is n
   } finally {
     await handle?.close();
     await model.close();
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    await removeDirectory(root);
   }
 }, 30_000);

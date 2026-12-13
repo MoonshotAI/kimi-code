@@ -1,40 +1,41 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve } from 'node:path/posix';
-import { dirname } from 'node:path';
+import { dirname, win32 } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path/posix';
 import { Readable, Writable } from 'node:stream';
 
-import { create as createTar } from 'tar';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
+import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { IGitService } from '#/app/git/git';
-import { ErrorCodes, Error2 } from '#/errors';
+import { ITelemetryService, type TelemetryProperties } from '#/app/telemetry/telemetry';
+import { POSIX_ENVIRONMENT_PATH } from '#/environment/environmentDefaults';
 import { EnvironmentError } from '#/environment/environmentRegistry';
-import { HandshakeError } from '#/remote/client/connection';
-import { type HostDirEntry, IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { HostFsError } from '#/os/interface/hostFsErrors';
+import { FakeEnvironment } from '#/environment/fakeEnvironment';
+import { Error2, ErrorCodes } from '#/errors';
 import { walkDirectoryTree } from '#/os/backends/node-local/hostFsService';
+import * as binaryArchive from '#/os/backends/node-local/tools/binaryArchive';
+import { hasOhosElfCodeSign } from '#/os/backends/node-local/tools/ohosElfCodeSign';
+import { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { IHostFileSystem, type HostDirEntry } from '#/os/interface/hostFileSystem';
+import { HostFsError } from '#/os/interface/hostFsErrors';
 import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
+import { IProjectContext } from '#/project/projectContext/projectContext';
+import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectFsService } from '#/project/projectFs/fs';
 import { ProjectFsService } from '#/project/projectFs/fsService';
 import { suggestWithFd } from '#/project/projectFs/internal/fdSuggest';
-import * as binaryArchive from '#/os/backends/node-local/tools/binaryArchive';
-import { hasOhosElfCodeSign } from '#/os/backends/node-local/tools/ohosElfCodeSign';
-import { POSIX_ENVIRONMENT_PATH } from '#/environment/environmentDefaults';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
-import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
-import { FakeEnvironment } from '#/environment/fakeEnvironment';
-import { ITelemetryService, type TelemetryProperties } from '#/app/telemetry/telemetry';
-import { IProjectContext } from '#/project/projectContext/projectContext';
-import { IProjectDirs } from '#/project/projectDirs/projectDirs';
 import { IProjectGitService } from '#/project/projectGit/projectGit';
 import { ProjectGitService } from '#/project/projectGit/projectGitService';
+import { HandshakeError } from '#/remote/client/connection';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { create as createTar } from 'tar';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+const scopedTestServices: ScopedTestServices = {
+  program: (add) => add(IProjectFsService, ProjectFsService, ScopeActivation.OnDemand, 'workspaceFs'),
+};
 
 const WORK_DIR = '/repo';
 const WALK_GREP_REQUEST = {
@@ -391,17 +392,6 @@ function telemetryStub(events: Array<{ event: string; properties: Record<string,
   };
 }
 
-beforeEach(() => {
-  _clearScopedRegistryForTests();
-  registerScopedService(
-    'program',
-    IProjectFsService,
-    ProjectFsService,
-    ScopeActivation.OnDemand,
-    'workspaceFs',
-  );
-});
-
 let host: ReturnType<typeof createScopedTestHost> | undefined;
 
 afterEach(() => {
@@ -453,7 +443,7 @@ function makeSession(
       homeDir: '/home/test',
       ready: Promise.resolve(),
     }),
-  ]);
+  ], scopedTestServices);
   const environment = new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass });
   Object.defineProperty(environment, 'process', { value: runner ?? fakeRunner(handler) });
   host.app.instantiation.provide(IEnvironmentService, resolverFor(environment));
@@ -1734,7 +1724,7 @@ describe('WorkspaceFsService.suggest', () => {
 
   it('bootstraps a self-signed fd for a local OpenHarmony environment', async () => {
     const fixtureDir = mkdtempSync(join(tmpdir(), 'kimi-fs-local-ohos-fd-'));
-    const shareDir = join(fixtureDir, 'home');
+    const shareDir = slashPathOf(join(fixtureDir, 'home'));
     const installedFd = join(shareDir, 'bin', 'fd');
     const savedPlatform = process.platform;
     const savedArch = process.arch;
@@ -1768,7 +1758,7 @@ describe('WorkspaceFsService.suggest', () => {
         return { stdout: '', exitCode: 1 };
       });
       Object.defineProperty(environment, 'process', { value: runner });
-      host = createScopedTestHost([]);
+      host = createScopedTestHost([], scopedTestServices);
       host.app.instantiation.provide(IEnvironmentService, resolverFor(environment));
       const workspace = host.child('program', 'w1', [
         stubPair(IProjectContext, stubWorkspaceContext()),
@@ -2308,12 +2298,14 @@ describe('WorkspaceFsService.suggest', () => {
   });
 
   it('parses multi-root rg output joined with the windows path separator', async () => {
+    let searches = 0;
     const fs = makeSession(
       { 'src/a.ts': '', '/extra/lib/util.ts': '' },
       (args) => {
         if (args[0] === 'rg' && args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
         if (args[0] === 'rg' && args.includes('--files')) {
-          return { stdout: '/repo\\src\\a.ts\n/extra\\lib\\util.ts\n', exitCode: 0 };
+          searches += 1;
+          return { stdout: `${win32.resolve('/repo', 'src/a.ts')}\n${win32.resolve('/extra', 'lib/util.ts')}\n`, exitCode: 0 };
         }
         return { stdout: '', exitCode: 0 };
       },
@@ -2325,10 +2317,12 @@ describe('WorkspaceFsService.suggest', () => {
       ['/extra'],
       'win32',
     );
+    Object.defineProperty(fs, 'rgResolution', { value: { path: 'rg', source: 'system-path' } });
     const primary = await fs.suggest({ query: 'a.ts', limit: 50, follow_gitignore: true, show_hidden: false });
     expect(primary.items.map((i) => i.path)).toContain('src/a.ts');
     const extra = await fs.suggest({ query: 'util', limit: 50, follow_gitignore: true, show_hidden: false });
-    expect(extra.items.map((i) => i.path)).toContain('/extra/lib/util.ts');
+    expect(extra.items.map((i) => i.path)).toContain(slashPathOf(win32.resolve('/extra', 'lib/util.ts')));
+    expect(searches).toBeGreaterThan(0);
   });
 
   it('parses single-root rg output joined with the windows path separator', async () => {

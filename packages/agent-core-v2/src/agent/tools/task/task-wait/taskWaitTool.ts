@@ -6,7 +6,6 @@ import {
   type ToolExecution,
   type ToolUpdate,
 } from '#/tool/toolContract';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
 
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService, type AgentToolExecutionHandler } from '#/agent/toolExecutor/toolExecutor';
@@ -402,10 +401,3 @@ export class WaitForTool implements IWaitForTool {
     });
   }
 }
-
-registerAgentToolService(IWaitForTool, WaitForTool, {
-  name: 'WaitFor',
-  domain: 'agentTask',
-  when: (accessor) => accessor.get(IFlagService).enabled(WAIT_FOR_FLAG_ID),
-  reconcileOnFlagChange: true,
-});

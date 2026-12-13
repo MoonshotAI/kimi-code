@@ -112,12 +112,228 @@ function buttonByText(text: string): HTMLButtonElement {
   return found!;
 }
 
+function feedbackDialog(): HTMLElement {
+  const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Send feedback"]');
+  expect(dialog).not.toBeNull();
+  return dialog!;
+}
+
+function checkbox(label: string): HTMLInputElement | undefined {
+  return [...feedbackDialog().querySelectorAll('label')]
+    .find(item => item.textContent?.trim() === label)?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? undefined;
+}
+
+async function selectMedia(...files: File[]): Promise<void> {
+  const picker = feedbackDialog().querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(picker, 'files', { configurable: true, value: files });
+  picker.dispatchEvent(new Event('change', { bubbles: true }));
+  await nextTick();
+}
+
 async function typeDescription(text: string): Promise<void> {
   const textarea = document.body.querySelector<HTMLTextAreaElement>('.global-feedback-description textarea')!;
   textarea.value = text;
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
   await nextTick();
 }
+
+describe('global feedback form', () => {
+  it('keeps the description when the dialog is cancelled and opened again from another entry', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'session-a' };
+    await nextTick();
+    const description = '  A reproducible issue\nKeep this exact draft.  ';
+    await typeDescription(description);
+    buttonByText('Cancel').click();
+    await nextTick();
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.createFeedback).not.toHaveBeenCalled();
+
+    target.value = { source: 'command', sessionId: 'session-a' };
+    await nextTick();
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe(description);
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'command', category: 'bug', content: description.trim(),
+      session_id: 'session-a', client: 'web', upload_session: false, upload_logs: false,
+    });
+  });
+
+  it('keeps the category, text and original conversation when reopening a draft in another conversation', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'session-a' };
+    await nextTick();
+    buttonByText('Feature request').click();
+    await typeDescription('Keep the original conversation');
+    buttonByText('Cancel').click();
+    await nextTick();
+    target.value = { source: 'menu', sessionId: 'session-b' };
+    await nextTick();
+    expect(buttonByText('Feature request').getAttribute('aria-pressed')).toBe('true');
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe('Keep the original conversation');
+    expect(checkbox('Submit this conversation')?.checked).toBe(false);
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'menu', category: 'suggestion', content: 'Keep the original conversation',
+      session_id: 'session-a', client: 'web', upload_session: false, upload_logs: false,
+    });
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+  });
+
+  it('uploads the explicitly chosen conversation once and keeps its consent when reopened in that conversation', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'command', sessionId: 'session-a' };
+    await nextTick();
+    await typeDescription('Attach the conversation I choose');
+    buttonByText('Cancel').click();
+    await nextTick();
+    target.value = { source: 'user_menu', sessionId: 'session-b' };
+    await nextTick();
+    checkbox('Submit this conversation')!.click();
+    await nextTick();
+    expect(checkbox('Submit this conversation')?.checked).toBe(true);
+    buttonByText('Cancel').click();
+    await nextTick();
+    target.value = { source: 'user_menu', sessionId: 'session-b' };
+    await nextTick();
+    expect(checkbox('Submit this conversation')?.checked).toBe(true);
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe('Attach the conversation I choose');
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'user_menu', category: 'bug', content: 'Attach the conversation I choose',
+      session_id: 'session-b', client: 'web', upload_session: true, upload_logs: false,
+    });
+    expect(api.uploadFeedbackSession).toHaveBeenCalledExactlyOnceWith(7, 'session-b', expect.any(AbortSignal), { hostId: undefined });
+  });
+
+  it.each([
+    { destination: 'an empty conversation', sessionId: undefined },
+    { destination: 'another conversation', sessionId: 'session-c' },
+  ])('clears upload consent after visiting $destination while keeping the text and draft conversation', async ({ sessionId }) => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu', sessionId: 'session-a' };
+    await nextTick();
+    await typeDescription('Keep the text across conversations');
+    checkbox('Submit this conversation')!.click();
+    await nextTick();
+    expect(checkbox('Submit this conversation')?.checked).toBe(true);
+    buttonByText('Cancel').click();
+    await nextTick();
+    target.value = { source: 'command', sessionId };
+    await nextTick();
+    expect(checkbox('Submit this conversation')?.checked).toBe(sessionId === undefined ? undefined : false);
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe('Keep the text across conversations');
+    buttonByText('Cancel').click();
+    await nextTick();
+    target.value = { source: 'menu', sessionId: 'session-a' };
+    await nextTick();
+    expect(checkbox('Submit this conversation')?.checked).toBe(false);
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe('Keep the text across conversations');
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'menu', category: 'bug', content: 'Keep the text across conversations',
+      session_id: 'session-a', client: 'web', upload_session: false, upload_logs: false,
+    });
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [50001, 'Couldn’t submit feedback, please try again'],
+    [40112, 'The feedback service denied access'],
+  ])('keeps the form and original draft after service error %s without opening login', async (code, message) => {
+    const { target, openLogin } = mountDialog();
+    api.createFeedback.mockRejectedValueOnce(new DaemonApiError({ code, msg: 'Service rejected feedback', requestId: 'req' }));
+    target.value = { source: 'command', sessionId: 'session-a' };
+    await nextTick();
+    const description = '  Keep this draft\nwhen submission fails.  ';
+    await typeDescription(description);
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(feedbackDialog().querySelector('[role="alert"]')?.textContent?.trim()).toBe(message));
+    expect(feedbackDialog().querySelector('textarea')?.value).toBe(description);
+    expect(buttonByText('Resubmit').disabled).toBe(false);
+    expect(openLogin).not.toHaveBeenCalled();
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'command', category: 'bug', content: description.trim(),
+      session_id: 'session-a', client: 'web', upload_session: false, upload_logs: false,
+    });
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+    expect(api.uploadFeedbackAttachment).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { kind: 'image', type: 'image/png', name: 'empty.png' },
+    { kind: 'video', type: 'video/mp4', name: 'empty.mp4' },
+  ])('rejects an empty $kind and clears the error when a valid image is added and removed', async ({ type, name }) => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu' };
+    await nextTick();
+    await typeDescription('Issue with an attachment');
+    await selectMedia(new File([], name, { type }));
+    expect(feedbackDialog().querySelector('[role="alert"]')?.textContent).toBe('Empty files can’t be attached');
+    expect(feedbackDialog().querySelector('img, video')).toBeNull();
+    expect(api.createFeedback).not.toHaveBeenCalled();
+    await selectMedia(new File(['image-bytes'], 'screen.png', { type: 'image/png' }));
+    expect(feedbackDialog().querySelector('[role="alert"]')).toBeNull();
+    expect(feedbackDialog().querySelector('img[alt="screen.png"]')).not.toBeNull();
+    feedbackDialog().querySelector<HTMLButtonElement>('button[aria-label="Remove screen.png"]')!.click();
+    await nextTick();
+    expect(feedbackDialog().querySelector('img[alt="screen.png"]')).toBeNull();
+    expect(feedbackDialog().querySelector('[role="alert"]')).toBeNull();
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'user_menu', category: 'bug', content: 'Issue with an attachment',
+      session_id: undefined, client: 'web', upload_session: false, upload_logs: false,
+    });
+    expect(api.uploadFeedbackAttachment).not.toHaveBeenCalled();
+  });
+
+  it('attaches only the valid file when empty ones are picked with it and clears the error once that file is removed', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'user_menu' };
+    await nextTick();
+    await typeDescription('Issue with attachments');
+    await selectMedia(
+      new File([], 'empty.png', { type: 'image/png' }),
+      new File([], 'empty.mp4', { type: 'video/mp4' }),
+      new File(['image-bytes'], 'screen.png', { type: 'image/png' }),
+    );
+    await vi.waitFor(() => expect(feedbackDialog().querySelector('img[alt="screen.png"]')).not.toBeNull());
+    expect(feedbackDialog().querySelector('[role="alert"]')?.textContent).toBe('Empty files can’t be attached');
+    expect([...feedbackDialog().querySelectorAll('button[aria-label^="Remove "]')].map((button) => button.getAttribute('aria-label'))).toEqual(['Remove screen.png']);
+    feedbackDialog().querySelector<HTMLButtonElement>('button[aria-label="Remove screen.png"]')!.click();
+    await nextTick();
+    expect(feedbackDialog().querySelector('img, video')).toBeNull();
+    expect(feedbackDialog().querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('defaults to Bug without diagnostic logs or a conversation upload and links to the feedback guide', async () => {
+    const { target } = mountDialog();
+    target.value = { source: 'menu' };
+    await nextTick();
+    expect(buttonByText('Bug').getAttribute('aria-pressed')).toBe('true');
+    expect(buttonByText('Feature request').getAttribute('aria-pressed')).toBe('false');
+    expect(checkbox('Submit diagnostic logs')?.checked).toBe(false);
+    expect(checkbox('Submit this conversation')).toBeUndefined();
+    const guide = [...feedbackDialog().querySelectorAll('a')].find(link => link.textContent === 'Learn more');
+    expect(guide?.getAttribute('href')).toBe('https://www.kimi.com/code/docs/en/kimi-code/feedback.html');
+    expect(guide?.parentElement?.textContent).toBe('The feedback content you select and submit will be used to identify issues and improve Kimi Code. Learn more');
+    await typeDescription('Default options');
+    buttonByText('Submit').click();
+    await vi.waitFor(() => expect(target.value).toBeNull());
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'global', source: 'menu', category: 'bug', content: 'Default options',
+      session_id: undefined, client: 'web', upload_session: false, upload_logs: false,
+    });
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+    expect(api.uploadFeedbackAttachment).not.toHaveBeenCalled();
+  });
+});
 
 describe('global_feedback_dialog telemetry', () => {
   it('distinguishes user_menu, command, menu, and legacy sidebar sources across opened and closed', async () => {

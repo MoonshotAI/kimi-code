@@ -22,6 +22,8 @@ import { AgentMcpService } from '#/agent/mcp/mcpService';
 import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
 import { ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
+import { IImageLimitsService } from '#/agent/media/imageLimits';
+import { stubImageLimits } from '../media/stubs';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { JsonAtomicDocumentStore } from '#/persistence/backends/node-fs/atomicDocumentStore';
@@ -41,8 +43,10 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { IConfigService } from '#/app/config/config';
+import { stubConfigService } from '../../app/config/stubs';
 
-import { createTestAgent, mcpServices, type TestAgentContext } from '../../harness';
+import { mcpServices, openTestAgent, type TestAgentContext } from '../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubLoopWithHooks } from '../loop/stubs';
 import { stubToolResultTruncationService } from '../toolResultTruncation/stubs';
@@ -256,6 +260,8 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
     ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
+    ix.stub(IConfigService, stubConfigService());
+    ix.stub(IImageLimitsService, stubImageLimits());
     ix.set(IAgentStateService, new AgentStateService());
     wire = registerTestAgentWire(ix, 'mcp-test', {
       eventBus: ix.get(IEventBus),
@@ -275,18 +281,74 @@ describe('AgentMcpService', () => {
   function createService(
     manager: FakeMcpManager,
     ready: Promise<void> = Promise.resolve(),
-    isBaselineServer: (name: string) => boolean = () => true,
   ): IAgentMcpService {
     ix.stub(ISessionMcpHandle, {
       _serviceBrand: undefined,
       ready,
       connectionManager: manager as unknown as McpConnectionManager,
-      isBaselineServer,
     } satisfies ISessionMcpHandle);
     ix.stub(ISessionContext, { sessionDir: '/tmp/kimi-code-mcp-test' });
     ix.set(IAgentMcpService, new SyncDescriptor(AgentMcpService));
     return ix.get(IAgentMcpService);
   }
+
+  it('waits for initial MCP discovery in beforeStart up to startupWaitMs', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
+    let releaseReady!: () => void;
+    const ready = new Promise<void>((resolve) => { releaseReady = resolve; });
+    createService(new FakeMcpManager(), ready);
+    expect([...tasks.keys()]).toEqual(['mcp']);
+
+    let settled = false;
+    const waiting = Promise.resolve(tasks.get('mcp')!()).then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    releaseReady();
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
+  it('releases the beforeStart MCP wait at the startupWaitMs deadline when discovery is still pending', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 20 } }));
+    createService(new FakeMcpManager(), new Promise<void>(() => {}));
+    expect([...tasks.keys()]).toEqual(['mcp']);
+    let completed = false;
+    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    expect(completed).toBe(true);
+  });
+
+  it('skips the beforeStart MCP wait when startupWaitMs is zero', async () => {
+    const tasks = new Map<string, () => Promise<void> | void>();
+    ix.stub(IAgentLoopService, {
+      ...stubLoopWithHooks(),
+      beforeStart: (id: string, task: () => Promise<void> | void) => {
+        tasks.set(id, task);
+        return toDisposable(() => { tasks.delete(id); });
+      },
+    });
+    ix.stub(IConfigService, stubConfigService({ mcp: { startupWaitMs: 0 } }));
+    createService(new FakeMcpManager(), new Promise<void>(() => {}));
+    expect([...tasks.keys()]).toEqual(['mcp']);
+    let completed = false;
+    await Promise.resolve(tasks.get('mcp')!()).then(() => { completed = true; });
+    expect(completed).toBe(true);
+  });
 
   it('delegates list / status events to the connection manager', async () => {
     const manager = new FakeMcpManager();
@@ -336,6 +398,28 @@ describe('AgentMcpService', () => {
     );
   });
 
+  it('normalizes MCP tool input schemas that omit type or properties when registering', async () => {
+    const manager = new FakeMcpManager();
+    const client = fakeMcpClient([
+      { name: 'empty', description: 'Empty schema', inputSchema: {} },
+      {
+        name: 'untyped',
+        description: 'Untyped properties',
+        inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] },
+      },
+    ]);
+    manager.setResolved('local', client, await discoverTools(client));
+    createService(manager);
+
+    manager.connect('local');
+
+    const infos = ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp');
+    expect(infos.map((info) => [info.name, info.parameters])).toEqual([
+      ['mcp__local__empty', { type: 'object', properties: {} }],
+      ['mcp__local__untyped', { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] }],
+    ]);
+  });
+
   it('connects registered MCP tools to the session attachment store', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mcp-session-attachments-'));
     try {
@@ -383,13 +467,11 @@ describe('AgentMcpService', () => {
     expect(infos.every((info) => info.disclosure === 'deferred')).toBe(true);
   });
 
-  it('ignores status changes from servers outside the session baseline', async () => {
+  it('registers servers that connect after the agent attached and emits status and tool list updates', async () => {
     const manager = new FakeMcpManager();
     const lateClient = fakeMcpClient();
     manager.setResolved('late server', lateClient, await discoverTools(lateClient));
-    const baseClient = fakeMcpClient();
-    manager.setResolved('base server', baseClient, await discoverTools(baseClient));
-    createService(manager, Promise.resolve(), (name) => name === 'base server');
+    createService(manager);
 
     const mcpToolNames = () =>
       ix
@@ -398,32 +480,36 @@ describe('AgentMcpService', () => {
         .filter((tool) => tool.source === 'mcp')
         .map((tool) => tool.name);
 
+    expect(mcpToolNames()).toEqual([]);
+
     manager.connect('late server');
 
-    expect(mcpToolNames()).toEqual([]);
-    expect(
-      events.filter(
-        (event) => event.type === 'mcp.server.status' || event.type === 'tool.list.updated',
-      ),
-    ).toEqual([]);
-
-    manager.connect('base server');
-
     expect(mcpToolNames().toSorted()).toEqual([
-      'mcp__base_server__echo',
-      'mcp__base_server__noop',
+      'mcp__late_server__echo',
+      'mcp__late_server__noop',
     ]);
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'mcp.server.status',
-        server: expect.objectContaining({ name: 'base server', status: 'connected' }),
+        server: expect.objectContaining({ name: 'late server', status: 'connected' }),
       }),
     );
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.list.updated',
         reason: 'mcp.connected',
-        serverName: 'base server',
+        serverName: 'late server',
+      }),
+    );
+
+    manager.markRemoved('late server');
+
+    expect(mcpToolNames()).toEqual([]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.list.updated',
+        reason: 'mcp.disconnected',
+        serverName: 'late server',
       }),
     );
   });
@@ -461,7 +547,7 @@ describe('AgentMcpService', () => {
     );
   });
 
-  it('keeps tools registered when the server is tombstoned as removed, and calls fail with a removal notice', async () => {
+  it('unregisters tools when the server is tombstoned as removed, and stale tool references fail with a removal notice', async () => {
     const manager = new FakeMcpManager();
     const counter = { calls: 0 };
     const client = countingClient(fakeMcpClient(), counter);
@@ -469,17 +555,21 @@ describe('AgentMcpService', () => {
     createService(manager);
     manager.connect('s');
     expect(ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp')).toHaveLength(2);
+    const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
+    expect(echo).toBeDefined();
 
     manager.markRemoved('s');
 
-    const registered = ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp');
-    expect(registered).toHaveLength(2);
-    expect(events).not.toContainEqual(
-      expect.objectContaining({ type: 'tool.list.updated', reason: 'mcp.disconnected' }),
+    expect(ix.get(IAgentToolRegistryService).list().filter((tool) => tool.source === 'mcp')).toEqual([]);
+    expect(ix.get(IAgentToolRegistryService).resolve('mcp__s__echo')).toBeUndefined();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.list.updated',
+        reason: 'mcp.disconnected',
+        serverName: 's',
+      }),
     );
 
-    const echo = ix.get(IAgentToolRegistryService).resolve('mcp__s__echo');
-    expect(echo).toBeDefined();
     const result = await executeTool(echo!, {
       turnId: 1,
       toolCallId: 'tc-removed',
@@ -1248,6 +1338,37 @@ describe('AgentMcpService', () => {
     expect(properties?.['final_height']).toBeLessThanOrEqual(3000);
   });
 
+  it('compresses MCP image output to the configured longest edge', async () => {
+    const manager = new FakeMcpManager();
+    const image = Buffer.from(
+      await new Jimp({ width: 3600, height: 1800, color: 0x3366ccff }).getBuffer('image/png'),
+    ).toString('base64');
+    const client: MCPClient = {
+      async listTools() {
+        return [{ name: 'shot', description: 'Returns a large image', inputSchema: { type: 'object', properties: {} } }];
+      },
+      async callTool() {
+        return { content: [{ type: 'image', data: image, mimeType: 'image/png' }], isError: false };
+      },
+      async ping() {},
+    };
+    manager.setResolved('s', client, await discoverTools(client));
+    ix.stub(IImageLimitsService, stubImageLimits({ maxEdgePx: 1200 }));
+    createService(manager);
+    manager.connect('s');
+
+    const shot = ix.get(IAgentToolRegistryService).resolve('mcp__s__shot');
+    await executeTool(shot!, {
+      turnId: 1,
+      toolCallId: 'tc-configured-edge',
+      args: {},
+      signal: new AbortController().signal,
+    });
+
+    const compressed = telemetryEvents.find((record) => record.event === 'image_compress')?.properties;
+    expect(compressed).toEqual(expect.objectContaining({ outcome: 'compressed', final_width: 1200, final_height: 600 }));
+  });
+
   it('forwards the execution AbortSignal through the wrapped MCP tool', async () => {
     const manager = new FakeMcpManager();
     let receivedSignal: AbortSignal | undefined;
@@ -1589,9 +1710,9 @@ describe('AgentMcpService + AgentProfileService', () => {
   let manager: FakeMcpManager;
   let profile: IAgentLoopService;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     manager = new FakeMcpManager();
-    ctx = createTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
+    ctx = await openTestAgent(mcpServices({ manager: manager as unknown as McpConnectionManager }));
     const mcp = ctx.get(IAgentMcpService);
     mcp.list();
     profile = ctx.get(IAgentLoopService);

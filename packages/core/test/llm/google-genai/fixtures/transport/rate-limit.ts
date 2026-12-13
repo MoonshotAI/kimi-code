@@ -8,6 +8,7 @@ export default {
   stream: false,
   response: {
     status: 429,
+    headers: { 'x-request-id': 'req-google-rate-limit-header' },
     json: {
       error: {
         code: 429,
@@ -26,7 +27,8 @@ export default {
         kind: 'rate_limit',
         message: 'slow down',
         statusCode: 429,
-        requestId: 'req-google-rate-limit',
+        requestId: 'req-google-rate-limit-header',
+        headers: { 'x-request-id': 'req-google-rate-limit-header' },
         retryAfterMs: 1500,
         retryable: true,
       },

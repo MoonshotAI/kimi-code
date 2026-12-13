@@ -37,7 +37,6 @@ describe('local/local on-disk layout (byte compatibility)', () => {
       port: 0,
       homeDir: home,
       logLevel: 'silent',
-      debugEndpoints: true,
       hostIdentity: TEST_HOST_IDENTITY,
     });
     base = `http://127.0.0.1:${server.port}`;
