@@ -764,12 +764,16 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           attempt = collectSummary(outcome, thinkingEffort);
           break;
         } catch (error) {
+          const unwrappedError = unwrapErrorCause(error);
           const isContextOverflow = this.shouldRecoverFromContextOverflow(
             error,
             estimatedCompactionRequestTokens,
           );
           const truncatedForLackOfRoom =
-            error instanceof CompactionTruncatedError && outputSqueezedByWindow;
+            outputSqueezedByWindow &&
+            (error instanceof CompactionTruncatedError ||
+              (unwrappedError instanceof APIEmptyResponseError &&
+                (unwrappedError.finishReason === 'truncated' || unwrappedError.rawFinishReason === 'length')));
           if (isContextOverflow || truncatedForLackOfRoom) {
             if (isContextOverflow) this.observeContextOverflow(estimatedCompactionRequestTokens);
             overflowShrinkCount += 1;
@@ -791,7 +795,6 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             retryCount = 0;
             continue;
           }
-          const unwrappedError = unwrapErrorCause(error);
           if (!isRetryableGenerateError(unwrappedError)) {
             throw error;
           }

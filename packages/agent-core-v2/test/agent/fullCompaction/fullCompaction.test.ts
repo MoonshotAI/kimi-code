@@ -4867,6 +4867,41 @@ describe('FullCompaction request window', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('shrinks and retries when a window-squeezed summary stops after thinking without text', async () => {
+    model().lane('compaction').script(
+      finishWith('truncated', think('Reasoning until the squeezed output budget runs out.')),
+      say('Shrunk summary after thinking-only truncation.'),
+    );
+    model().script(say('Answer after the shrunk compaction.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: NEAR_WINDOW_CAPABILITIES,
+    });
+    appendNearWindowHistory(ctx);
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue the task' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    expect(sentTexts(compactions[0]!).some((entry) => entry.includes('old user one'))).toBe(true);
+    expect(sentTexts(compactions[1]!).some((entry) => entry.includes('old user one'))).toBe(false);
+    expect(sentTexts(compactions[1]!).some((entry) => entry.includes('recent user three'))).toBe(true);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({
+            summary: expect.stringContaining('Shrunk summary after thinking-only truncation.'),
+            droppedCount: expect.any(Number),
+          }),
+        }),
+      }),
+    );
+    await ctx.expectResumeMatches();
+  });
+
   it('sends the full history through the latest assistant when an auto compaction request fits the window', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
