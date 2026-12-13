@@ -583,7 +583,7 @@ class TextCanvas extends CellCanvas {
 	}
 
 	protected paint(context: PaintContext): void {
-		context.writeLine(parseAnsiLine(this.text, context.pools), 0, 0);
+		context.writeLine(parseAnsiLine(this.text), 0, 0);
 	}
 }
 

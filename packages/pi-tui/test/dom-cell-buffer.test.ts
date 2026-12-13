@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { CellBuffer, CellPools } from "../src/dom/cell-buffer.ts";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
@@ -10,10 +10,9 @@ const BLUE_BG = "\x1b[44m";
 const GREEN_BG = "\x1b[42m";
 
 function createBuffer() {
-	const pools = new CellPools();
-	const buffer = new CellBuffer(WIDTH, 1, pools);
+	const buffer = new CellBuffer(WIDTH, 1);
 	const write = (line: string, x: number, clipStart = 0, clipEnd = WIDTH) =>
-		buffer.writeLine(parseAnsiLine(line, pools), x, 0, clipStart, clipEnd);
+		buffer.writeLine(parseAnsiLine(line), x, 0, clipStart, clipEnd);
 	return { buffer, write };
 }
 

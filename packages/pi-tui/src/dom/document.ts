@@ -59,7 +59,6 @@ function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {
 		width: rect.width,
 		height: rect.height,
 		visible: { x: clip.x - rect.x, y: clip.y - rect.y, width: clip.width, height: clip.height },
-		pools: buffer.pools,
 		writeLine(line, x, y) {
 			const row = rect.y + y;
 			if (row < clip.y || row >= clip.y + clip.height) return;

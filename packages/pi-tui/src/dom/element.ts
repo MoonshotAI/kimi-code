@@ -1,5 +1,4 @@
 import type { ParsedLine } from "./ansi-line.ts";
-import type { CellPools } from "./cell-buffer.ts";
 import type { DocumentHost } from "./document.ts";
 
 export interface Rect {
@@ -38,7 +37,6 @@ export interface PaintContext {
 	readonly width: number;
 	readonly height: number;
 	readonly visible: Rect;
-	readonly pools: CellPools;
 	writeLine(line: ParsedLine, x: number, y: number): void;
 	setHardwareCursor(x: number, y: number): void;
 }

@@ -1,6 +1,6 @@
 import type { ParsedLine } from "./dom/ansi-line.ts";
 import { parseAnsiLine } from "./dom/ansi-line.ts";
-import { CellBuffer, CellPools } from "./dom/cell-buffer.ts";
+import { CellBuffer } from "./dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "./dom/document.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
@@ -32,7 +32,6 @@ export type TuiDomScreenOptions = Pick<
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
 	private readonly presenter = new FramePresenter();
-	private readonly pools = new CellPools();
 	private readonly bridge = new LegacyComponentBridge({ requestViewRender: () => this.requestViewRender() });
 	private buffer: CellBuffer | undefined;
 	private presentedWidth = 0;
@@ -101,7 +100,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			if (line.length === 0 || isImageLine(line)) continue;
 			let cells = parsed.get(line);
 			if (!cells) {
-				cells = this.parsedRows.get(line) ?? this.previousParsedRows.get(line) ?? parseAnsiLine(line, this.pools);
+				cells = this.parsedRows.get(line) ?? this.previousParsedRows.get(line) ?? parseAnsiLine(line);
 				parsed.set(line, cells);
 			}
 			buffer.writeLine(cells, 0, row, 0, buffer.width);
@@ -112,7 +111,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	private bufferFor(width: number, height: number): CellBuffer {
 		if (this.buffer?.width !== width || this.buffer.height !== height) {
-			this.buffer = new CellBuffer(width, height, this.pools);
+			this.buffer = new CellBuffer(width, height);
 		}
 		return this.buffer;
 	}

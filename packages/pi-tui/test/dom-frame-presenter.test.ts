@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { CellBuffer, CellPools } from "../src/dom/cell-buffer.ts";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
 import { VirtualTerminal, type VirtualTerminalCell } from "./virtual-terminal.ts";
 
@@ -59,9 +59,8 @@ function screenCells(terminal: VirtualTerminal, width: number, height: number): 
 }
 
 function bufferWithLines(width: number, lines: readonly string[]): CellBuffer {
-	const pools = new CellPools();
-	const buffer = new CellBuffer(width, lines.length, pools);
-	lines.forEach((line, y) => buffer.writeLine(parseAnsiLine(line, pools), 0, y, 0, width));
+	const buffer = new CellBuffer(width, lines.length);
+	lines.forEach((line, y) => buffer.writeLine(parseAnsiLine(line), 0, y, 0, width));
 	return buffer;
 }
 
@@ -70,8 +69,7 @@ describe("FramePresenter", () => {
 		const width = 20;
 		const height = 5;
 		const random = createRandom(0x5eed);
-		const pools = new CellPools();
-		const frame = new CellBuffer(width, height, pools);
+		const frame = new CellBuffer(width, height);
 		const incremental = new FramePresenter();
 		const reference = new FramePresenter();
 		const incrementalTerminal = createTerminal(width, height);
@@ -86,13 +84,13 @@ describe("FramePresenter", () => {
 				}
 				const clipStart = random(2) === 0 ? 0 : random(width);
 				const clipEnd = random(2) === 0 ? width : clipStart + random(width - clipStart + 1);
-				frame.writeLine(parseAnsiLine(line, pools), random(width + 4) - 4, random(height), clipStart, clipEnd);
+				frame.writeLine(parseAnsiLine(line), random(width + 4) - 4, random(height), clipStart, clipEnd);
 			}
 			const cursor = random(3) === 0 ? null : { row: random(height), col: random(width + 1) };
 			const showHardwareCursor = random(2) === 0;
 			let next = frame;
 			if (frameIndex % 3 === 2) {
-				next = new CellBuffer(width, height, pools);
+				next = new CellBuffer(width, height);
 				next.copyFrom(frame);
 			}
 

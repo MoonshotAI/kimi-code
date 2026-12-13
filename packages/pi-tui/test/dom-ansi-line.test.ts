@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { CellBuffer, CellPools } from "../src/dom/cell-buffer.ts";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { FramePresenter } from "../src/dom/frame-presenter.ts";
 import { CURSOR_MARKER, SEGMENT_RESET } from "../src/tui.ts";
 import { normalizeTerminalOutput, sliceByColumn, visibleWidth } from "../src/utils.ts";
@@ -51,11 +51,10 @@ function renderLikeTuiAltScreen(lines: readonly string[]): string {
 }
 
 function renderWithCellBuffer(lines: readonly string[]): string {
-	const pools = new CellPools();
-	const buffer = new CellBuffer(WIDTH, lines.length, pools);
+	const buffer = new CellBuffer(WIDTH, lines.length);
 	let cursor: { row: number; col: number } | null = null;
 	for (const [row, line] of lines.entries()) {
-		const parsed = parseAnsiLine(line, pools);
+		const parsed = parseAnsiLine(line);
 		buffer.writeLine(parsed, 0, row, 0, WIDTH);
 		if (parsed.cursorColumn !== null) cursor = { row, col: parsed.cursorColumn };
 	}
@@ -98,15 +97,15 @@ describe("parseAnsiLine through CellBuffer and FramePresenter", () => {
 	it("measures every line as visibleWidth does", () => {
 		const unusual = ["a\x07b", "x\x1b(By", "zero\u200bwidth\u00ad", "e\x1b[31m\u0301x", "\x1b]133;A\x07prompt\x1b[2K"];
 		for (const line of [...LINES, ...unusual]) {
-			assert.strictEqual(parseAnsiLine(line, new CellPools()).width, visibleWidth(line), JSON.stringify(line));
+			assert.strictEqual(parseAnsiLine(line).width, visibleWidth(line), JSON.stringify(line));
 		}
 	});
 
 	it("records the column of the first cursor marker without giving it a cell", () => {
-		const parsed = parseAnsiLine(`\x1b[1m中${CURSOR_MARKER}x\x1b[0m${CURSOR_MARKER}y`, new CellPools());
+		const parsed = parseAnsiLine(`\x1b[1m中${CURSOR_MARKER}x\x1b[0m${CURSOR_MARKER}y`);
 
 		assert.strictEqual(parsed.width, 4);
 		assert.strictEqual(parsed.cursorColumn, 2);
-		assert.strictEqual(parseAnsiLine("no marker", new CellPools()).cursorColumn, null);
+		assert.strictEqual(parseAnsiLine("no marker").cursorColumn, null);
 	});
 });

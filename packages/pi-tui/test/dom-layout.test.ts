@@ -6,7 +6,7 @@ import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts
 import type { StackEntry, StackEntryOptions } from "../src/components/stack.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
-import { CellBuffer, CellPools } from "../src/dom/cell-buffer.ts";
+import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
 import {
 	Box,
@@ -57,7 +57,7 @@ class ComponentCanvas extends CellCanvas {
 		for (let y = visible.y; y < visible.y + visible.height; y++) {
 			const source = lines[offset + y];
 			if (source === undefined) continue;
-			const line = parseAnsiLine(source, context.pools);
+			const line = parseAnsiLine(source);
 			context.writeLine(line, 0, y);
 			if (line.cursorColumn !== null) context.setHardwareCursor(line.cursorColumn, y);
 		}
@@ -285,7 +285,7 @@ function createDocument(columns: number, rows: number) {
 	const document = new TuiDocument({ requestRender: () => {} });
 	const render = () => {
 		layoutDocument(document, columns, rows);
-		const buffer = new CellBuffer(columns, rows, new CellPools());
+		const buffer = new CellBuffer(columns, rows);
 		const cursor = paintDocument(document, buffer);
 		return { rows: Array.from({ length: rows }, (_, y) => buffer.rowText(y)), cursor };
 	};
@@ -372,7 +372,7 @@ class UnclippedCanvas extends CellCanvas {
 
 	protected paint(context: PaintContext): void {
 		this.painted.push({ width: context.width, height: context.height, visible: context.visible });
-		this.lines.forEach((line, y) => context.writeLine(parseAnsiLine(line, context.pools), -1, y));
+		this.lines.forEach((line, y) => context.writeLine(parseAnsiLine(line), -1, y));
 		for (const [x, y] of this.cursors) context.setHardwareCursor(x, y);
 	}
 }

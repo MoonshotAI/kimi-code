@@ -1,5 +1,5 @@
 import { type Pen, SGR_ATTRIBUTES } from "./ansi-line.ts";
-import { CellBuffer, type CellPools, ColorMode, CONTINUATION, colorMode, colorValue, SPACE } from "./cell-buffer.ts";
+import { CellBuffer, ColorMode, CONTINUATION, colorMode, colorValue, SPACE } from "./cell-buffer.ts";
 
 const BEGIN_SYNCHRONIZED_OUTPUT = "\x1b[?2026h";
 const END_SYNCHRONIZED_OUTPUT = "\x1b[?2026l";
@@ -60,7 +60,7 @@ export class FramePresenter {
 			previous.clear();
 			return previous;
 		}
-		this.previous = new CellBuffer(next.width, next.height, next.pools);
+		this.previous = new CellBuffer(next.width, next.height);
 		return this.previous;
 	}
 }
@@ -85,15 +85,15 @@ function writeRow(buffer: CellBuffer, y: number): string {
 	const row = y * buffer.width;
 	let end = row + buffer.width;
 	while (end > row && isErased(buffer, end - 1)) end--;
-	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: 0 };
+	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
 	// Rows are written from column 1: moving the cursor to a column inside the row would rely on the terminal
 	// measuring every grapheme before it the way visibleWidth() does.
 	let output = `\x1b[${y + 1};1H${CLEAR_LINE}`;
 	for (let index = row; index < end; index++) {
 		if (buffer.chars[index] === CONTINUATION) continue;
-		output += penTransition(pen, buffer, index) + buffer.graphemeAt(index);
+		output += penTransition(pen, buffer, index) + buffer.chars[index];
 	}
-	return output + resetPen(pen, buffer.pools);
+	return output + resetPen(pen);
 }
 
 function isErased(buffer: CellBuffer, index: number): boolean {
@@ -102,7 +102,7 @@ function isErased(buffer: CellBuffer, index: number): boolean {
 		buffer.fg[index] === 0 &&
 		buffer.bg[index] === 0 &&
 		buffer.attrs[index] === 0 &&
-		buffer.links[index] === 0
+		buffer.links[index] === ""
 	);
 }
 
@@ -110,8 +110,8 @@ function penTransition(pen: Pen, buffer: CellBuffer, index: number): string {
 	let output = "";
 	const link = buffer.links[index]!;
 	if (link !== pen.link) {
-		if (pen.link !== 0) output += closeLink(buffer.pools.links.get(pen.link));
-		output += buffer.pools.links.get(link);
+		if (pen.link !== "") output += closeLink(pen.link);
+		output += link;
 		pen.link = link;
 	}
 
@@ -151,10 +151,10 @@ function colorParams(color: number, base: 30 | 40): string {
 	}
 }
 
-function resetPen(pen: Pen, pools: CellPools): string {
+function resetPen(pen: Pen): string {
 	let output = "";
 	if (pen.fg !== 0 || pen.bg !== 0 || pen.attrs !== 0) output += "\x1b[0m";
-	if (pen.link !== 0) output += closeLink(pools.links.get(pen.link));
+	if (pen.link !== "") output += closeLink(pen.link);
 	return output;
 }
 

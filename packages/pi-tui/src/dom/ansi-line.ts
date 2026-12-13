@@ -1,14 +1,14 @@
 import { CURSOR_MARKER } from "../tui.ts";
 import { ansiCodeLength, graphemesOf, graphemeWidth, normalizeTerminalOutput, parseOsc8Hyperlink } from "../utils.ts";
-import { CellAttr, type CellPools, ColorMode, CONTINUATION, GRAPHEME_BASE, packColor } from "./cell-buffer.ts";
+import { CellAttr, ColorMode, CONTINUATION, packColor } from "./cell-buffer.ts";
 
 export interface ParsedLine {
 	readonly width: number;
-	readonly chars: Uint32Array;
+	readonly chars: readonly string[];
 	readonly fg: Uint32Array;
 	readonly bg: Uint32Array;
 	readonly attrs: Uint8Array;
-	readonly links: Uint32Array;
+	readonly links: readonly string[];
 	readonly cursorColumn: number | null;
 }
 
@@ -38,7 +38,7 @@ export interface Pen {
 	fg: number;
 	bg: number;
 	attrs: number;
-	link: number;
+	link: string;
 }
 
 interface EscapeCode {
@@ -46,21 +46,21 @@ interface EscapeCode {
 	readonly code: string;
 }
 
-export function parseAnsiLine(line: string, pools: CellPools): ParsedLine {
+export function parseAnsiLine(line: string): ParsedLine {
 	const { text, codes } = separateEscapeCodes(normalizeTerminalOutput(line));
-	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: 0 };
-	const chars: number[] = [];
+	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
+	const chars: string[] = [];
 	const fg: number[] = [];
 	const bg: number[] = [];
 	const attrs: number[] = [];
-	const links: number[] = [];
+	const links: string[] = [];
 	let cursorColumn: number | null = null;
 	let nextCode = 0;
 	const applyCodesUpTo = (offset: number): void => {
 		for (; nextCode < codes.length && codes[nextCode]!.offset <= offset; nextCode++) {
 			const { code } = codes[nextCode]!;
 			if (code === CURSOR_MARKER) cursorColumn ??= chars.length;
-			else applyEscapeCode(pen, code, pools);
+			else applyEscapeCode(pen, code);
 		}
 	};
 
@@ -70,9 +70,7 @@ export function parseAnsiLine(line: string, pools: CellPools): ParsedLine {
 		offset += grapheme.length;
 		const width = graphemeWidth(grapheme);
 		if (width === 0) continue;
-		const codePoint = grapheme.codePointAt(0)!;
-		const isSingleCodePoint = grapheme.length === (codePoint > 0xffff ? 2 : 1);
-		chars.push(isSingleCodePoint ? codePoint : GRAPHEME_BASE + pools.graphemes.intern(grapheme));
+		chars.push(grapheme);
 		for (let cell = 1; cell < width; cell++) chars.push(CONTINUATION);
 		for (let cell = 0; cell < width; cell++) {
 			fg.push(pen.fg);
@@ -85,11 +83,11 @@ export function parseAnsiLine(line: string, pools: CellPools): ParsedLine {
 
 	return {
 		width: chars.length,
-		chars: Uint32Array.from(chars),
+		chars,
 		fg: Uint32Array.from(fg),
 		bg: Uint32Array.from(bg),
 		attrs: Uint8Array.from(attrs),
-		links: Uint32Array.from(links),
+		links,
 		cursorColumn,
 	};
 }
@@ -113,10 +111,10 @@ function separateEscapeCodes(line: string): { text: string; codes: EscapeCode[] 
 	return { text: text + line.slice(copyFrom), codes };
 }
 
-function applyEscapeCode(pen: Pen, code: string, pools: CellPools): void {
+function applyEscapeCode(pen: Pen, code: string): void {
 	const hyperlink = parseOsc8Hyperlink(code);
 	if (hyperlink !== undefined) {
-		pen.link = hyperlink === null ? 0 : pools.links.intern(code);
+		pen.link = hyperlink === null ? "" : code;
 	} else if (code.endsWith("m")) {
 		applySgr(pen, code);
 	}

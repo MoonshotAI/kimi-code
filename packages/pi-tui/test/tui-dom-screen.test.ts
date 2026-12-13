@@ -36,7 +36,7 @@ class LinesCanvas extends CellCanvas {
 
 	protected override paint(context: PaintContext): void {
 		this.lines(context.width, context.height).forEach((line, y) => {
-			context.writeLine(parseAnsiLine(line, context.pools), 0, y);
+			context.writeLine(parseAnsiLine(line), 0, y);
 		});
 	}
 }
