@@ -20,12 +20,6 @@ export const PLAN_APPROVE_OPTION_ID = 'plan_approve';
 export const PLAN_REVISE_OPTION_ID = 'plan_revise';
 export const PLAN_REJECT_AND_EXIT_OPTION_ID = 'plan_reject_and_exit';
 
-/**
- * Shape of a client's response to `session/request_permission`.
- *
- * Extends the canonical {@link RequestPermissionResponse} so clients (such as
- * mobile ACP apps) can supply revision text in `outcome.text` on `plan_revise`.
- */
 export type AcpPermissionOutcome =
   | { outcome: 'cancelled' }
   | {
