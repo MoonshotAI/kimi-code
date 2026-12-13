@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   readRetryAfterMs,
@@ -6,10 +6,10 @@ import {
   retryBackoffDelays,
   retryErrorFields,
   sleepForRetry,
-} from '#/_base/utils/retry';
-import { userCancellationReason } from '#/_base/utils/abort';
+} from "#/_base/utils/retry";
+import { userCancellationReason } from "#/_base/utils/abort";
 
-describe('sleepForRetry', () => {
+describe("sleepForRetry", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -18,7 +18,7 @@ describe('sleepForRetry', () => {
     vi.useRealTimers();
   });
 
-  it('resolves after delayMs', async () => {
+  it("resolves after delayMs", async () => {
     let settled = false;
     const promise = sleepForRetry(1000).then(() => {
       settled = true;
@@ -30,12 +30,12 @@ describe('sleepForRetry', () => {
     expect(settled).toBe(true);
   });
 
-  it('resolves immediately when delayMs is zero or negative', async () => {
+  it("resolves immediately when delayMs is zero or negative", async () => {
     await expect(sleepForRetry(0)).resolves.toBeUndefined();
     await expect(sleepForRetry(-50)).resolves.toBeUndefined();
   });
 
-  it('rejects immediately when signal is already aborted', async () => {
+  it("rejects immediately when signal is already aborted", async () => {
     const controller = new AbortController();
     const reason = userCancellationReason();
     controller.abort(reason);
@@ -44,7 +44,7 @@ describe('sleepForRetry', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('clears the pending timer and rejects when signal aborts mid-sleep', async () => {
+  it("clears the pending timer and rejects when signal aborts mid-sleep", async () => {
     const controller = new AbortController();
     const reason = userCancellationReason();
     const promise = sleepForRetry(10_000, controller.signal);
@@ -57,7 +57,7 @@ describe('sleepForRetry', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('cleans up the abort listener upon timer completion', async () => {
+  it("cleans up the abort listener upon timer completion", async () => {
     const controller = new AbortController();
     const promise = sleepForRetry(100, controller.signal);
 
@@ -68,22 +68,22 @@ describe('sleepForRetry', () => {
   });
 });
 
-describe('readRetryAfterMs', () => {
-  it('reads positive numbers', () => {
+describe("readRetryAfterMs", () => {
+  it("reads positive numbers", () => {
     expect(readRetryAfterMs({ retryAfterMs: 5000 })).toBe(5000);
   });
 
-  it('returns null for missing, non-number, or non-positive values', () => {
+  it("returns null for missing, non-number, or non-positive values", () => {
     expect(readRetryAfterMs(null)).toBeNull();
     expect(readRetryAfterMs({})).toBeNull();
-    expect(readRetryAfterMs({ retryAfterMs: '5000' })).toBeNull();
+    expect(readRetryAfterMs({ retryAfterMs: "5000" })).toBeNull();
     expect(readRetryAfterMs({ retryAfterMs: 0 })).toBeNull();
     expect(readRetryAfterMs({ retryAfterMs: -100 })).toBeNull();
   });
 });
 
-describe('retryBackoffDelay', () => {
-  it('calculates bounded delays', () => {
+describe("retryBackoffDelay", () => {
+  it("calculates bounded delays", () => {
     for (let attempt = 0; attempt < 10; attempt += 1) {
       const delay = retryBackoffDelay(attempt);
       expect(delay).toBeGreaterThanOrEqual(500);
@@ -91,28 +91,30 @@ describe('retryBackoffDelay', () => {
     }
   });
 
-  it('produces the requested count of delays', () => {
+  it("produces the requested count of delays", () => {
     expect(retryBackoffDelays(0)).toEqual([]);
     expect(retryBackoffDelays(1)).toEqual([]);
     expect(retryBackoffDelays(4)).toHaveLength(3);
   });
 });
 
-describe('retryErrorFields', () => {
-  it('extracts status code from error or details', () => {
-    expect(retryErrorFields(new Error('err'))).toEqual({
-      errorName: 'Error',
-      errorMessage: 'err',
+describe("retryErrorFields", () => {
+  it("extracts status code from error or details", () => {
+    expect(retryErrorFields(new Error("err"))).toEqual({
+      errorName: "Error",
+      errorMessage: "err",
       statusCode: undefined,
     });
-    expect(retryErrorFields({ name: 'Cust', message: 'msg', statusCode: 429 })).toEqual({
-      errorName: 'object',
-      errorMessage: '[object Object]',
+    expect(
+      retryErrorFields({ name: "Cust", message: "msg", statusCode: 429 }),
+    ).toEqual({
+      errorName: "Cust",
+      errorMessage: "msg",
       statusCode: 429,
     });
     expect(retryErrorFields({ details: { statusCode: 503 } })).toEqual({
-      errorName: 'object',
-      errorMessage: '[object Object]',
+      errorName: "object",
+      errorMessage: "[object Object]",
       statusCode: 503,
     });
   });

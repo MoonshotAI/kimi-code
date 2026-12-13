@@ -3,6 +3,7 @@ import type { PluginInfo, PluginSummary } from '@moonshot-ai/kimi-code-sdk';
 import { currentTheme } from '#/tui/theme';
 import {
   CURATED_BADGE,
+  MANAGED_BADGE,
   OFFICIAL_BADGE,
   THIRD_PARTY_BADGE,
   type PluginTrustLabel,
@@ -28,13 +29,19 @@ export function buildPluginsListLines(input: PluginsListPanelInput): readonly st
     ];
   }
   const renderTrustBadge = (label: PluginTrustLabel): string => {
+    if (label === 'managed') return primary(`[${MANAGED_BADGE}]`);
     if (label === 'official') return success(`[${OFFICIAL_BADGE}]`);
     if (label === 'curated') return primary(`[${CURATED_BADGE}]`);
     return muted(`[${THIRD_PARTY_BADGE}]`);
   };
   const lines: string[] = [];
   for (const plugin of input.plugins) {
-    const enabled = plugin.enabled ? success('enabled') : muted('disabled');
+    const enabled =
+      plugin.managed === true
+        ? primary('managed')
+        : plugin.enabled
+          ? success('enabled')
+          : muted('disabled');
     const state = plugin.state === 'ok' ? '' : ` [${plugin.state}]`;
     const version = plugin.version ?? '-';
     const diagnostics = plugin.hasErrors ? warning(' | diagnostics: see /plugins info') : '';
@@ -68,6 +75,9 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
   const status = info.enabled ? success('enabled') : muted('disabled');
   const trustLine = (() => {
     const label = pluginTrustLabel(info);
+    if (label === 'managed') {
+      return `${muted('Trust:')}  ${primary(MANAGED_BADGE)} ${muted('(organization-managed, read-only)')}`;
+    }
     if (label === 'official') {
       return `${muted('Trust:')}  ${success(OFFICIAL_BADGE)} ${muted('(Kimi-built and -maintained)')}`;
     }
@@ -116,7 +126,13 @@ export function buildPluginsInfoLines(input: PluginsInfoPanelInput): readonly st
   if (info.mcpServers.length > 0) {
     lines.push('');
     lines.push(value(`MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled):`));
-    lines.push(muted(`  Enabled by default; disable with /plugins mcp disable ${info.id} <server>.`));
+    lines.push(
+      muted(
+        info.managed === true
+          ? '  Managed by your organization; MCP servers cannot be toggled.'
+          : `  Enabled by default; disable with /plugins mcp disable ${info.id} <server>.`,
+      ),
+    );
     for (const server of info.mcpServers) {
       const enabled = server.enabled ? success('enabled') : muted('disabled');
       lines.push(`  ${muted('-')} ${value(server.name)} ${enabled} ${muted(`(${server.runtimeName})`)}`);

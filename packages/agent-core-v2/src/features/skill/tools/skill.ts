@@ -1,29 +1,11 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { Error2, ErrorCodes } from '#/errors';
 import { type AgentTool } from '#/tool/toolContract';
-
-export const MAX_SKILL_QUERY_DEPTH = 3;
-
-export class NestedSkillTooDeepError extends Error2 {
-  readonly skillName?: string;
-  readonly depth: number;
-
-  constructor(depth: number, skillName?: string) {
-    const label = skillName !== undefined ? ` "${skillName}"` : '';
-    super(
-      ErrorCodes.SKILL_NESTED_TOO_DEEP,
-      `Nested skill invocation${label} exceeded the maximum depth of ${String(depth)} — refusing to recurse further.`,
-      { name: 'NestedSkillTooDeepError', details: { depth, skillName } },
-    );
-    this.depth = depth;
-    if (skillName !== undefined) this.skillName = skillName;
-  }
-}
 
 export interface SkillToolInput {
   skill: string;
+  path?: string;
   args?: string;
 }
 
@@ -33,6 +15,10 @@ export const SkillToolInputSchema: z.ZodType<SkillToolInput> = z.object({
     .describe(
       'The exact name of the skill to invoke, copied verbatim from the current skill listing.',
     ),
+  path: z
+    .string()
+    .optional()
+    .describe('Optional exact Path from the current skill listing, used to select a same-name variant.'),
   args: z
     .string()
     .optional()

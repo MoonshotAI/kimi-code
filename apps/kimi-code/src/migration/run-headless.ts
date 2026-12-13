@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
+import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   runMigration,
   type MigrationPlan,

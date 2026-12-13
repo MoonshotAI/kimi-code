@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { runPrompt } from '#/cli/run-prompt';
+import { installPromptTerminationCleanup, runPrompt } from '#/cli/run-prompt';
 
 const mocks = vi.hoisted(() => ({
   runV2Print: vi.fn(
@@ -105,5 +105,72 @@ describe('runPrompt', () => {
       '{"role":"meta","type":"system.version","version":"1.2.3-test"}',
     );
     expect(stderr.text()).toBe('');
+  });
+});
+
+describe('installPromptTerminationCleanup', () => {
+  function fakePromptProcess() {
+    const handlers = new Map<NodeJS.Signals, () => Promise<void>>();
+    return {
+      handlers,
+      on: vi.fn((signal: NodeJS.Signals, handler: () => Promise<void>) => {
+        handlers.set(signal, handler);
+      }),
+      off: vi.fn((signal: NodeJS.Signals, handler: () => Promise<void>) => {
+        if (handlers.get(signal) === handler) handlers.delete(signal);
+      }),
+      exit: vi.fn(),
+    };
+  }
+
+  it.each([
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+    ['SIGHUP', 129],
+  ] as const)('runs cleanup on %s and then exits %i', async (signal, exitCode) => {
+    const promptProcess = fakePromptProcess();
+    const cleanup = vi.fn(async () => {});
+    installPromptTerminationCleanup(promptProcess, cleanup);
+
+    await promptProcess.handlers.get(signal)?.();
+
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(promptProcess.exit).toHaveBeenCalledWith(exitCode);
+  });
+
+  it('exits at once with the later signal code when a signal arrives during cleanup', async () => {
+    const promptProcess = fakePromptProcess();
+    let finishCleanup!: () => void;
+    const cleanup = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCleanup = resolve;
+        }),
+    );
+    installPromptTerminationCleanup(promptProcess, cleanup);
+
+    const first = promptProcess.handlers.get('SIGTERM')?.();
+    expect(promptProcess.exit).not.toHaveBeenCalled();
+
+    await promptProcess.handlers.get('SIGINT')?.();
+    expect(promptProcess.exit).toHaveBeenCalledExactlyOnceWith(130);
+    expect(cleanup).toHaveBeenCalledOnce();
+
+    await promptProcess.handlers.get('SIGTERM')?.();
+    expect(promptProcess.exit).toHaveBeenLastCalledWith(143);
+
+    finishCleanup();
+    await first;
+    expect(cleanup).toHaveBeenCalledOnce();
+  });
+
+  it('removes every handler it installed', () => {
+    const promptProcess = fakePromptProcess();
+    const remove = installPromptTerminationCleanup(promptProcess, async () => {});
+    expect([...promptProcess.handlers.keys()]).toEqual(['SIGINT', 'SIGTERM', 'SIGHUP']);
+
+    remove();
+
+    expect(promptProcess.handlers.size).toBe(0);
   });
 });

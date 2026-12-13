@@ -1,26 +1,12 @@
-import { createUserMessage } from '#/llm/message';
-import type { LlmEndpoint } from '#/llm/request';
-import type { LlmRequester as CoreLlmRequester } from '#/llm/requester';
-import { isUnknownCapability, UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-requester/capability';
+import type { ProtocolName } from '@moonshot-ai/core/llm/protocol/protocol';
+import type { LlmEndpoint, LlmModelSpec, ModelCapability } from '@moonshot-ai/core/llm/request';
 import type { ProviderMediaContribution } from '#/media/upload';
-import type { LlmModel } from '#/llm-requester/model';
-import type { ProtocolName } from '#/llm-requester/requester';
-import { thinkingMetadataOf } from '#/llm-requester/thinking';
 import { assign, createActor, emit, enqueueActions, fromPromise, setup, type Actor } from '#/xstate2';
 
-export type ProviderRequesterSource =
-  | CoreLlmRequester<'protocol'>
-  | Readonly<Record<string, CoreLlmRequester<'protocol'>>>
-  | ((protocol?: ProtocolName, model?: CatalogModelDefinition) => CoreLlmRequester<'protocol'> | undefined);
-
-export type CatalogModelSeed = Omit<CatalogModelDefinition, 'capability'> & {
-  readonly capability?: ModelCapability;
-};
+export type CatalogModelSeed = CatalogModelDefinition;
 
 export interface CatalogProviderHandle {
   readonly id: string;
-  readonly requester?: ProviderRequesterSource;
-  readonly endpoint?: LlmEndpoint;
   readonly listModels?: (signal: AbortSignal) => Promise<readonly CatalogModelSeed[]>;
   readonly media?: ProviderMediaContribution;
 }
@@ -47,17 +33,17 @@ export interface CatalogModelOverrides {
   readonly alwaysThinking?: boolean;
 }
 
-export interface CatalogModelDefinition extends LlmModel {
+export interface CatalogModelDefinition {
+  readonly id: string;
+  readonly spec: LlmModelSpec;
+  readonly endpoint?: LlmEndpoint;
+  readonly apiKey?: string;
   readonly displayName?: string;
   readonly maxOutputSize?: number;
   readonly reasoningKey?: string;
-  readonly supportEfforts?: readonly string[];
-  readonly offEffort?: string;
-  readonly alwaysThinking?: boolean;
   readonly protocol?: ProtocolName;
-  readonly defaultEffort?: string;
-  readonly adaptiveThinking?: boolean;
-  readonly name?: string;
+  readonly betaApi?: boolean;
+  readonly vertexai?: boolean;
   readonly aliases?: readonly string[];
   readonly oauth?: CatalogOAuthRef;
   readonly overrides?: CatalogModelOverrides;
@@ -81,12 +67,9 @@ export interface CatalogProviderEntry {
   readonly info?: CatalogProviderInfo;
   readonly discovered: Readonly<Record<string, CatalogModelSeed>>;
   readonly override: Readonly<Record<string, CatalogModelDefinition>>;
-  readonly pingErrors?: Readonly<Record<string, string>>;
 }
 
-export interface CatalogModel extends CatalogModelDefinition {
-  readonly pingError?: string;
-}
+export type CatalogModel = CatalogModelDefinition;
 
 export interface CatalogSnapshot {
   readonly providers: Readonly<Record<string, CatalogProviderEntry>>;
@@ -105,8 +88,7 @@ export type ProviderCatalogEvent =
       models?: readonly CatalogModelDefinition[];
     }
   | { type: 'remove'; providerId: string }
-  | { type: 'refresh'; providers: readonly Provider[] }
-  | { type: 'ping'; provider: Provider; model: string };
+  | { type: 'refresh'; providers: readonly Provider[] };
 
 export type ProviderCatalogEmitted =
   | { readonly type: 'changed'; readonly providers: readonly string[] }
@@ -124,25 +106,12 @@ interface RefreshFailure {
   readonly error: unknown;
 }
 
-interface PingRequest {
-  readonly provider: Provider;
-  readonly model: CatalogModelDefinition;
-}
-
-interface PingOutcome {
-  readonly providerId: string;
-  readonly model: string;
-  readonly error?: string;
-}
-
 interface ProviderCatalogContext {
   readonly snapshot: CatalogSnapshot;
   readonly batch: readonly Provider[];
   readonly queue: readonly Provider[];
   readonly dirty: readonly string[];
   readonly failures: readonly RefreshFailure[];
-  readonly ping?: PingRequest;
-  readonly pingQueue: readonly PingRequest[];
 }
 
 interface PullResult {
@@ -164,8 +133,7 @@ function applyPullResults(
       [result.providerId]: {
         info: entry?.info,
         override: entry?.override ?? {},
-        discovered: Object.fromEntries(result.models.map((model) => [model.model, model])),
-        pingErrors: entry?.pingErrors,
+        discovered: Object.fromEntries(result.models.map((model) => [model.id, model])),
       },
     };
   }
@@ -194,144 +162,14 @@ function enqueueProviders(
   return [...queue, ...incoming.filter((provider) => !active.has(provider.id))];
 }
 
-function applyPingOutcome(
-  snapshot: CatalogSnapshot,
-  outcome: PingOutcome,
-): { snapshot: CatalogSnapshot; changed: boolean } {
-  const entry = snapshot.providers[outcome.providerId];
-  if (entry === undefined) return { snapshot, changed: false };
-  if (entry.pingErrors?.[outcome.model] === outcome.error) return { snapshot, changed: false };
-  const pingErrors = { ...entry.pingErrors };
-  if (outcome.error === undefined) delete pingErrors[outcome.model];
-  else pingErrors[outcome.model] = outcome.error;
-  return {
-    snapshot: {
-      providers: {
-        ...snapshot.providers,
-        [outcome.providerId]: { ...entry, pingErrors },
-      },
-    },
-    changed: true,
-  };
-}
-
-function resolveCatalogModel(
-  entry: CatalogProviderEntry | undefined,
-  modelId: string,
-): CatalogModelDefinition | undefined {
-  if (entry === undefined) return undefined;
-  const override = entry.override[modelId];
-  if (override !== undefined) return mergeModel(override, entry.discovered[modelId]);
-  const discovered = entry.discovered[modelId];
-  if (discovered === undefined) return undefined;
-  return mergeModel({ ...discovered }, undefined);
-}
-
 function mergeEntryModels(entry: CatalogProviderEntry): CatalogModel[] {
-  const attach = (model: CatalogModelDefinition): CatalogModel => {
-    const pingError = entry.pingErrors?.[model.model];
-    return pingError === undefined ? model : { ...model, pingError };
-  };
   const merged = Object.values(entry.override).map((record) =>
-    attach(mergeModel(record, entry.discovered[record.model])),
+    mergeModel(record, entry.discovered[record.id]),
   );
   const discoveredOnly = Object.values(entry.discovered)
-    .filter((model) => entry.override[model.model] === undefined)
-    .map((model) => attach(mergeModel({ ...model }, undefined)));
-  return [...merged, ...discoveredOnly].toSorted((a, b) => a.model.localeCompare(b.model));
-}
-
-function enqueuePing(
-  active: PingRequest | undefined,
-  queue: readonly PingRequest[],
-  request: PingRequest,
-): readonly PingRequest[] {
-  const keyOf = (ping: PingRequest): string => `${ping.provider.id}#${ping.model.model}`;
-  if (active !== undefined && keyOf(active) === keyOf(request)) return queue;
-  if (queue.some((ping) => keyOf(ping) === keyOf(request))) return queue;
-  return [...queue, request];
-}
-
-function isCoreRequester(
-  value: ProviderRequesterSource,
-): value is CoreLlmRequester<'protocol'> {
-  return typeof value === 'object' && value !== null && 'with' in value && typeof value.with === 'function';
-}
-
-function baseRequesterOf(
-  provider: Provider,
-  model: CatalogModelDefinition,
-): CoreLlmRequester<'protocol'> | undefined {
-  const source = provider.requester;
-  if (source === undefined) return undefined;
-  if (typeof source === 'function') return source(model.protocol, model);
-  if (isCoreRequester(source)) return source;
-  if (model.protocol !== undefined) return source[model.protocol];
-  return Object.values(source)[0];
-}
-
-function protocolOptionsOf(model: CatalogModelDefinition): Record<string, unknown> | undefined {
-  switch (model.protocol) {
-    case 'openai':
-      return { reasoningKey: model.reasoningKey };
-    case 'anthropic':
-      return { betaApi: model.betaApi };
-    case 'google-genai':
-      return { vertexai: model.vertexai };
-    default:
-      return undefined;
-  }
-}
-
-async function runPingProbe(
-  provider: Provider,
-  model: CatalogModelDefinition,
-): Promise<string | undefined> {
-  try {
-    const base = baseRequesterOf(provider, model);
-    if (base === undefined) return `No requester configured for ${provider.id}/${model.model}`;
-    const requester = base.with({
-      protocol: { options: protocolOptionsOf(model) },
-      endpoint: provider.endpoint,
-    });
-    const outcome = await requester.generate(
-      {
-        endpoint: {
-          baseUrl: model.baseUrl,
-          headers: model.defaultHeaders,
-          credentials:
-            model.apiKey === undefined
-              ? undefined
-              : { resolve: () => ({ apiKey: model.apiKey }) },
-        },
-        model: {
-          spec: {
-            provider: model.provider,
-            name: model.model,
-            capability: isUnknownCapability(model.capability) ? undefined : model.capability,
-            thinking: thinkingMetadataOf(model),
-            maxContextSize: model.maxContextSize,
-            maxInputSize: model.maxInputSize,
-          },
-          maxOutputTokens: 512,
-        },
-        profile: {
-          systemPrompt: 'You are a connectivity probe. Answer with the single word "pong".',
-          tools: [],
-        },
-        content: { messages: [createUserMessage('ping')] },
-        policy: { recoveries: [], retry: { maxAttemptsPerStep: 1 } },
-      },
-      { signal: new AbortController().signal },
-    );
-    if (outcome.type === 'failed') return outcome.error.message;
-    if (outcome.type === 'aborted') {
-      return outcome.reason instanceof Error ? outcome.reason.message : 'The operation was aborted.';
-    }
-    return undefined;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+    .filter((model) => entry.override[model.id] === undefined)
+    .map((model) => mergeModel({ ...model }, undefined));
+  return [...merged, ...discoveredOnly].toSorted((a, b) => a.id.localeCompare(b.id));
 }
 
 export function createProviderCatalogMachine() {
@@ -357,11 +195,6 @@ export function createProviderCatalogMachine() {
           }),
         ),
       ),
-      pingModel: fromPromise<PingOutcome, PingRequest>(async ({ input }) => ({
-        providerId: input.provider.id,
-        model: input.model.model,
-        error: await runPingProbe(input.provider, input.model),
-      })),
     },
   }).createMachine({
     id: 'providerCatalog',
@@ -371,7 +204,6 @@ export function createProviderCatalogMachine() {
       queue: [],
       dirty: [],
       failures: [],
-      pingQueue: [],
     }),
     initial: 'idle',
     on: {
@@ -385,7 +217,7 @@ export function createProviderCatalogMachine() {
                   info: event.info,
                   discovered: {},
                   override: Object.fromEntries(
-                    (event.models ?? []).map((model) => [model.model, model]),
+                    (event.models ?? []).map((model) => [model.id, model]),
                   ),
                 },
               },
@@ -408,22 +240,6 @@ export function createProviderCatalogMachine() {
     states: {
       idle: {
         on: {
-          ping: [
-            {
-              guard: ({ context, event }) =>
-                resolveCatalogModel(context.snapshot.providers[event.provider.id], event.model) !==
-                undefined,
-              target: 'pinging',
-              actions: assign(({ context, event }) => {
-                const model = resolveCatalogModel(
-                  context.snapshot.providers[event.provider.id],
-                  event.model,
-                );
-                return model === undefined ? {} : { ping: { provider: event.provider, model } };
-              }),
-            },
-            {},
-          ],
           refresh: {
             target: 'refreshing',
             actions: assign(({ event }) => ({
@@ -453,30 +269,6 @@ export function createProviderCatalogMachine() {
               })),
             },
             {
-              guard: ({ context }) => context.pingQueue.length > 0,
-              target: 'pinging',
-              actions: [
-                assign(({ context, event }) => ({
-                  snapshot: applyPullResults(context.snapshot, event.output),
-                  ping: context.pingQueue.at(0) as PingRequest,
-                  pingQueue: context.pingQueue.slice(1),
-                })),
-                enqueueActions(({ context, event, enqueue }) => {
-                  const providers = mergeDirty(context.dirty, event.output);
-                  if (providers.length > 0) {
-                    enqueue.emit({ type: 'changed', providers });
-                  }
-                  for (const failure of [...context.failures, ...pullFailures(event.output)]) {
-                    enqueue.emit({
-                      type: 'refresh-failed',
-                      providerId: failure.providerId,
-                      error: failure.error,
-                    });
-                  }
-                }),
-              ],
-            },
-            {
               target: 'idle',
               actions: [
                 assign(({ context, event }) => ({
@@ -500,107 +292,9 @@ export function createProviderCatalogMachine() {
           ],
         },
         on: {
-          ping: {
-            actions: assign(({ context, event }) => {
-              const model = resolveCatalogModel(
-                context.snapshot.providers[event.provider.id],
-                event.model,
-              );
-              if (model === undefined) return {};
-              return {
-                pingQueue: enqueuePing(context.ping, context.pingQueue, {
-                  provider: event.provider,
-                  model,
-                }),
-              };
-            }),
-          },
           refresh: {
             actions: assign(({ context, event }) => ({
               queue: enqueueProviders(context.batch, context.queue, event.providers),
-            })),
-          },
-        },
-      },
-      pinging: {
-        invoke: {
-          src: 'pingModel',
-          input: ({ context }) => context.ping as PingRequest,
-          onDone: [
-            {
-              guard: ({ context }) => context.pingQueue.length > 0,
-              target: 'pinging',
-              reenter: true,
-              actions: enqueueActions(({ context, event, enqueue }) => {
-                const outcome = applyPingOutcome(context.snapshot, event.output);
-                enqueue.assign({
-                  snapshot: outcome.snapshot,
-                  ping: context.pingQueue.at(0) as PingRequest,
-                  pingQueue: context.pingQueue.slice(1),
-                });
-                if (outcome.changed) {
-                  enqueue.emit({
-                    type: 'changed',
-                    providers: [event.output.providerId],
-                  });
-                }
-              }),
-            },
-            {
-              guard: ({ context }) => context.queue.length > 0,
-              target: 'refreshing',
-              actions: enqueueActions(({ context, event, enqueue }) => {
-                const outcome = applyPingOutcome(context.snapshot, event.output);
-                enqueue.assign({
-                  snapshot: outcome.snapshot,
-                  ping: undefined,
-                  batch: context.queue,
-                  queue: [],
-                  dirty: [],
-                  failures: [],
-                });
-                if (outcome.changed) {
-                  enqueue.emit({
-                    type: 'changed',
-                    providers: [event.output.providerId],
-                  });
-                }
-              }),
-            },
-            {
-              target: 'idle',
-              actions: enqueueActions(({ context, event, enqueue }) => {
-                const outcome = applyPingOutcome(context.snapshot, event.output);
-                enqueue.assign({ snapshot: outcome.snapshot, ping: undefined });
-                if (outcome.changed) {
-                  enqueue.emit({
-                    type: 'changed',
-                    providers: [event.output.providerId],
-                  });
-                }
-              }),
-            },
-          ],
-        },
-        on: {
-          ping: {
-            actions: assign(({ context, event }) => {
-              const model = resolveCatalogModel(
-                context.snapshot.providers[event.provider.id],
-                event.model,
-              );
-              if (model === undefined) return {};
-              return {
-                pingQueue: enqueuePing(context.ping, context.pingQueue, {
-                  provider: event.provider,
-                  model,
-                }),
-              };
-            }),
-          },
-          refresh: {
-            actions: assign(({ context, event }) => ({
-              queue: enqueueProviders([], context.queue, event.providers),
             })),
           },
         },
@@ -625,7 +319,6 @@ export interface ProviderCatalog {
   }): void;
   remove(providerId: string): void;
   refresh(provider: Provider): void;
-  ping(providerId: string, model: string): void;
   onChanged(listener: (event: ProviderCatalogChanged) => void): () => void;
   onRefreshFailed(listener: (event: ProviderCatalogRefreshFailed) => void): () => void;
   stop(): void;
@@ -645,31 +338,32 @@ export function createMemoryProviderCatalogStore(): ProviderCatalogStore {
 function mergeCapability(
   discovered: ModelCapability | undefined,
   override: ModelCapability | undefined,
-): ModelCapability {
-  if (discovered === undefined) {
-    return override ?? UNKNOWN_CAPABILITY;
-  }
-  if (override === undefined) {
-    return discovered;
-  }
+): ModelCapability | undefined {
+  if (discovered === undefined) return override;
+  if (override === undefined) return discovered;
+  const either = (left: boolean | undefined, right: boolean | undefined): boolean | undefined =>
+    left === undefined && right === undefined ? undefined : left === true || right === true;
   return {
-    image_in: discovered.image_in || override.image_in,
-    video_in: discovered.video_in || override.video_in,
-    audio_in: discovered.audio_in || override.audio_in,
-    thinking: discovered.thinking || override.thinking,
-    tool_use: discovered.tool_use || override.tool_use,
-    dynamically_loaded_tools:
-      discovered.dynamically_loaded_tools === true || override.dynamically_loaded_tools === true,
+    image_in: either(discovered.image_in, override.image_in),
+    video_in: either(discovered.video_in, override.video_in),
+    audio_in: either(discovered.audio_in, override.audio_in),
+    thinking: either(discovered.thinking, override.thinking),
+    tool_use: either(discovered.tool_use, override.tool_use),
+    dynamically_loaded_tools: either(
+      discovered.dynamically_loaded_tools,
+      override.dynamically_loaded_tools,
+    ),
   };
 }
 
 function clampMaxInputSize(model: CatalogModelDefinition): CatalogModelDefinition {
+  const { maxInputSize, maxContextSize } = model.spec;
   if (
-    model.maxInputSize !== undefined &&
-    model.maxContextSize !== undefined &&
-    model.maxInputSize > model.maxContextSize
+    maxInputSize !== undefined &&
+    maxContextSize !== undefined &&
+    maxInputSize > maxContextSize
   ) {
-    return { ...model, maxInputSize: model.maxContextSize };
+    return { ...model, spec: { ...model.spec, maxInputSize: maxContextSize } };
   }
   return model;
 }
@@ -679,15 +373,55 @@ function applyModelOverrides(
   overrides: CatalogModelOverrides | undefined,
 ): CatalogModelDefinition {
   if (overrides === undefined) return model;
-  const effective: CatalogModelDefinition = { ...model, ...overrides };
+  const {
+    capability,
+    maxContextSize,
+    maxInputSize,
+    supportEfforts,
+    defaultEffort,
+    offEffort,
+    alwaysThinking,
+    adaptiveThinking,
+    ...modelOverrides
+  } = overrides;
+  const hasThinkingOverride =
+    supportEfforts !== undefined ||
+    defaultEffort !== undefined ||
+    offEffort !== undefined ||
+    alwaysThinking !== undefined ||
+    adaptiveThinking !== undefined;
+  const effective: CatalogModelDefinition = {
+    ...model,
+    ...modelOverrides,
+    spec: {
+      ...model.spec,
+      capability: capability ?? model.spec.capability,
+      maxContextSize: maxContextSize ?? model.spec.maxContextSize,
+      maxInputSize: maxInputSize ?? model.spec.maxInputSize,
+      thinking:
+        model.spec.thinking === undefined && !hasThinkingOverride
+          ? undefined
+          : {
+              supportEfforts: supportEfforts ?? model.spec.thinking?.supportEfforts,
+              defaultEffort: defaultEffort ?? model.spec.thinking?.defaultEffort,
+              offEffort: offEffort ?? model.spec.thinking?.offEffort,
+              alwaysThinking: alwaysThinking ?? model.spec.thinking?.alwaysThinking,
+              adaptiveThinking: adaptiveThinking ?? model.spec.thinking?.adaptiveThinking,
+            },
+    },
+  };
+  const effectiveDefault = effective.spec.thinking?.defaultEffort;
   if (
-    overrides.supportEfforts !== undefined &&
-    overrides.defaultEffort === undefined &&
-    effective.defaultEffort !== undefined &&
-    !overrides.supportEfforts.includes(effective.defaultEffort)
+    supportEfforts !== undefined &&
+    defaultEffort === undefined &&
+    effectiveDefault !== undefined &&
+    !supportEfforts.includes(effectiveDefault)
   ) {
-    const { defaultEffort: _dropped, ...rest } = effective;
-    return clampMaxInputSize(rest);
+    const { defaultEffort: _dropped, ...thinking } = effective.spec.thinking!;
+    return clampMaxInputSize({
+      ...effective,
+      spec: { ...effective.spec, thinking },
+    });
   }
   return clampMaxInputSize(effective);
 }
@@ -696,27 +430,33 @@ function mergeModel(
   record: CatalogModelSeed,
   discovered: CatalogModelSeed | undefined,
 ): CatalogModelDefinition {
+  const endpoint =
+    record.endpoint === undefined && discovered?.endpoint === undefined
+      ? undefined
+      : {
+          ...discovered?.endpoint,
+          ...record.endpoint,
+          baseUrl: record.endpoint?.baseUrl ?? discovered?.endpoint?.baseUrl,
+          headers: record.endpoint?.headers ?? discovered?.endpoint?.headers,
+        };
   const merged: CatalogModelDefinition = {
-    provider: record.provider,
-    model: record.model,
-    capability: mergeCapability(discovered?.capability, record.capability),
-    maxContextSize: record.maxContextSize ?? discovered?.maxContextSize,
-    maxInputSize: record.maxInputSize ?? discovered?.maxInputSize,
-    baseUrl: record.baseUrl ?? discovered?.baseUrl,
+    id: record.id,
+    spec: {
+      provider: record.spec.provider,
+      name: record.spec.name,
+      capability: mergeCapability(discovered?.spec.capability, record.spec.capability),
+      thinking: record.spec.thinking,
+      maxContextSize: record.spec.maxContextSize ?? discovered?.spec.maxContextSize,
+      maxInputSize: record.spec.maxInputSize ?? discovered?.spec.maxInputSize,
+    },
+    endpoint,
     apiKey: record.apiKey ?? discovered?.apiKey,
-    defaultHeaders: record.defaultHeaders ?? discovered?.defaultHeaders,
     displayName: record.displayName,
     maxOutputSize: record.maxOutputSize,
     reasoningKey: record.reasoningKey,
-    supportEfforts: record.supportEfforts,
-    offEffort: record.offEffort,
-    alwaysThinking: record.alwaysThinking,
     protocol: record.protocol,
-    defaultEffort: record.defaultEffort,
-    adaptiveThinking: record.adaptiveThinking,
     betaApi: record.betaApi,
     vertexai: record.vertexai,
-    name: record.name,
     aliases: record.aliases,
     oauth: record.oauth,
     extras: record.extras,
@@ -757,7 +497,6 @@ function buildProviderCatalog(
   }
 
   const read = (): CatalogSnapshot => actor.getSnapshot().context.snapshot;
-  const live = new Map<string, Provider>();
 
   return {
     providers: () => Object.keys(read().providers).toSorted(),
@@ -767,7 +506,6 @@ function buildProviderCatalog(
       return entry === undefined ? [] : mergeEntryModels(entry);
     },
     upsert: (input) => {
-      live.set(input.provider.id, input.provider);
       actor.send({
         type: 'upsert',
         providerId: input.provider.id,
@@ -785,17 +523,10 @@ function buildProviderCatalog(
       });
     },
     remove: (providerId) => {
-      live.delete(providerId);
       actor.send({ type: 'remove', providerId });
     },
     refresh: (provider) => {
-      live.set(provider.id, provider);
       actor.send({ type: 'refresh', providers: [provider] });
-    },
-    ping: (providerId, model) => {
-      const provider = live.get(providerId);
-      if (provider === undefined) return;
-      actor.send({ type: 'ping', provider, model });
     },
     onChanged: (listener) => {
       const subscription = actor.on('changed', listener);
@@ -810,7 +541,6 @@ function buildProviderCatalog(
       };
     },
     stop: () => {
-      live.clear();
       actor.stop();
     },
   };

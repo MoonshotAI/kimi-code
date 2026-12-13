@@ -1,5 +1,4 @@
-import { readApiErrorMessage } from './api-error';
-import { kimiCodeBaseUrl } from './managed-usage';
+import { feedbackActionUrl, kimiCodeFeedbackUrl, postFeedbackJson, type FeedbackRequestOptions } from './managed-feedback';
 
 export interface CreateFeedbackUploadUrlBody {
   readonly file_hash: string;
@@ -34,6 +33,7 @@ export interface FetchFeedbackUploadError {
   readonly kind: 'error';
   readonly status?: number;
   readonly message: string;
+  readonly cause?: unknown;
 }
 
 export interface FetchCompleteFeedbackUploadOk {
@@ -49,19 +49,25 @@ export type FetchCompleteFeedbackUploadResult =
   | FetchFeedbackUploadError;
 
 export function kimiCodeFeedbackUploadUrl(baseUrl?: string): string {
-  return `${feedbackBaseUrl(baseUrl)}/feedback/upload_url`;
+  return feedbackActionUrl(kimiCodeFeedbackUrl(baseUrl), 'upload_url');
 }
 
 export function kimiCodeFeedbackUploadCompleteUrl(baseUrl?: string): string {
-  return `${feedbackBaseUrl(baseUrl)}/feedback/upload_complete`;
+  return feedbackActionUrl(kimiCodeFeedbackUrl(baseUrl), 'upload_complete');
 }
+
+export const FEEDBACK_COMPLETE_TIMEOUT_MS = 60_000;
 
 export async function fetchCreateFeedbackUploadUrl(
   accessToken: string,
   body: CreateFeedbackUploadUrlBody,
-  opts: { timeoutMs?: number; baseUrl?: string } = {},
+  opts: FeedbackRequestOptions & { baseUrl?: string; feedbackUrl?: string } = {},
 ): Promise<FetchCreateFeedbackUploadUrlResult> {
-  const result = await postJson(kimiCodeFeedbackUploadUrl(opts.baseUrl), accessToken, body, opts);
+  const url =
+    opts.feedbackUrl === undefined
+      ? kimiCodeFeedbackUploadUrl(opts.baseUrl)
+      : feedbackActionUrl(opts.feedbackUrl, 'upload_url');
+  const result = await postFeedbackJson(url, accessToken, body, opts, 'upload');
   if (result.kind === 'error') return result;
   const parsed = readUpload(result.payload);
   if (parsed === undefined) {
@@ -73,56 +79,15 @@ export async function fetchCreateFeedbackUploadUrl(
 export async function fetchCompleteFeedbackUpload(
   accessToken: string,
   body: CompleteFeedbackUploadBody,
-  opts: { timeoutMs?: number; baseUrl?: string } = {},
+  opts: FeedbackRequestOptions & { baseUrl?: string; feedbackUrl?: string } = {},
 ): Promise<FetchCompleteFeedbackUploadResult> {
-  const result = await postJson(kimiCodeFeedbackUploadCompleteUrl(opts.baseUrl), accessToken, body, opts);
+  const url =
+    opts.feedbackUrl === undefined
+      ? kimiCodeFeedbackUploadCompleteUrl(opts.baseUrl)
+      : feedbackActionUrl(opts.feedbackUrl, 'upload_complete');
+  const result = await postFeedbackJson(url, accessToken, body, { timeoutMs: FEEDBACK_COMPLETE_TIMEOUT_MS, ...opts }, 'upload');
   if (result.kind === 'error') return result;
   return { kind: 'ok' };
-}
-
-async function postJson(
-  url: string,
-  accessToken: string,
-  body: unknown,
-  opts: { timeoutMs?: number },
-): Promise<{ readonly kind: 'ok'; readonly payload: unknown } | FetchFeedbackUploadError> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, opts.timeoutMs ?? 8000);
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      return {
-        kind: 'error',
-        status: res.status,
-        message: await readApiErrorMessage(res, `Feedback upload request failed: HTTP ${res.status}`),
-      };
-    }
-    const text = await res.text();
-    return { kind: 'ok', payload: text.length > 0 ? JSON.parse(text) : {} };
-  } catch (error) {
-    if (error instanceof Error && error.name === 'AbortError') {
-      return { kind: 'error', message: 'Feedback upload request timed out.' };
-    }
-    const msg = error instanceof Error ? error.message : String(error);
-    return { kind: 'error', message: `Feedback upload request failed: ${msg}` };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function feedbackBaseUrl(baseUrl?: string): string {
-  return (baseUrl ?? kimiCodeBaseUrl()).replace(/\/+$/, '');
 }
 
 function readUpload(

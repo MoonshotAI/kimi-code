@@ -8,7 +8,6 @@ import { Event } from '#/_base/event';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IConfigService } from '#/app/config/config';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderStub } from '../reminder/stubs';
 import { type IAgentGoalService } from '#/features/goal/goalService';
@@ -17,7 +16,7 @@ import { GoalDeadlineSchedulerService } from '#/features/goal/goalDeadlineSchedu
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { ISessionUsageService } from '#/session/usage/sessionUsage';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { AppendLogStore } from '#/persistence/backends/node-fs/appendLogStore';
@@ -54,14 +53,6 @@ function createLoopStub(): IAgentLoopService {
   } as unknown as IAgentLoopService;
 }
 
-function createContextStub(): IAgentContextMemoryService {
-  return {
-    _serviceBrand: undefined,
-    get: () => [],
-    splice: () => undefined,
-  } as unknown as IAgentContextMemoryService;
-}
-
 function createTelemetryStub(): ITelemetryService {
   return {
     _serviceBrand: undefined,
@@ -75,6 +66,7 @@ function createToolExecutorStub(): IAgentToolExecutorService {
     onBeforeExecuteTool: Event.None,
     onWillExecuteTool: Event.None,
     hooks: { onDidExecuteTool: hookSlot() },
+    registerLegacyStarting: () => noopDisposable(),
   } as unknown as IAgentToolExecutorService;
 }
 
@@ -121,7 +113,6 @@ function buildHost(key: string): GoalHost {
   ix.stub(ISessionUsageService, {
     onDidRecord: Event.None,
   } as unknown as ISessionUsageService);
-  ix.stub(IAgentContextMemoryService, createContextStub());
   ix.stub(IAgentReminderService, createReminderStub());
   ix.stub(ITelemetryService, createTelemetryStub());
   ix.stub(IAgentToolExecutorService, createToolExecutorStub());
@@ -232,7 +223,7 @@ describe('goal runtime (wire-backed)', () => {
     expect(replaySignals).toEqual([]);
   });
 
-  it('onDidRestore forces a replayed active goal to paused after replay', async () => {
+  it('afterRestore forces a replayed active goal to paused after replay', async () => {
     const created = await svc.createGoal({ objective: 'resume me' });
     const records = await readRecords();
 

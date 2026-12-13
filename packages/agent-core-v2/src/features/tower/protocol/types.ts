@@ -7,6 +7,7 @@ export interface TowerRosterEntry {
   readonly kind: TowerAgentKind;
   readonly missionId?: string;
   readonly reviewTarget?: string;
+  readonly reviewTargetTip?: string;
   readonly reviewMissionId?: string;
   readonly worktree?: string;
   readonly branch?: string;
@@ -31,12 +32,17 @@ export type TowerMissionStatus =
   | 'merged'
   | 'abandoned';
 
-export type TowerMissionKind = 'build' | 'survey';
+export type TowerMissionKind = 'build' | 'survey' | 'artifact';
 
 export interface TowerMissionTask {
   text: string;
   done: boolean;
   dropped?: boolean;
+}
+
+export interface TowerRebaseWaiver {
+  readonly fromCommit: string;
+  readonly toCommit: string;
 }
 
 export interface TowerMission {
@@ -49,10 +55,10 @@ export interface TowerMission {
   readonly worktree: string;
   spawnBase?: string;
   deps: string[];
-  lastRebase?: {
-    readonly fromCommit: string;
-    readonly toCommit: string;
-  };
+  lastRebase?: TowerRebaseWaiver;
+  rebaseWaivers?: TowerRebaseWaiver[];
+  completionTip?: string;
+  keyArtifacts?: string[];
   status: TowerMissionStatus;
   owner?: string;
   context?: string;

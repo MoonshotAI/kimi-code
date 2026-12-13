@@ -23,21 +23,11 @@ Kimi Code 对 CLI/TUI 行为、agent 工作流和公开 API 已有自己的主�
 
 ## 项目结构
 
-本仓库是 pnpm monorepo，最常用的入口：
-
-- `apps/kimi-code` — CLI / TUI
-- `apps/vscode` — VS Code 插件
-- `apps/vis` — 会话调试可视化工具
-- `packages/node-sdk` — 公开 TypeScript SDK（`@moonshot-ai/kimi-code-sdk`）
-- `packages/agent-core-v2` — 当前的 agent 引擎（v2，DI Scope 架构）；`packages/agent-core` 为 v1，正在逐步废弃
-- `packages/klient`、`kap-server`、`protocol`、`transcript`、`kosong`、`oauth`、`telemetry` — 内部引擎包
-- `docs/` — VitePress 双语文档站
-
-完整项目地图见 [AGENTS.md](AGENTS.md)。
+运行 `pnpm -r list --depth -1` 查看工作区包名和对应目录。
 
 ## 开发环境
 
-前置要求：Node.js >= 24.15.0、pnpm 10.33.0、Git。
+前置要求：Node.js >= 24.16.0、pnpm 10.33.0、Git。
 
 ```sh
 git clone https://github.com/MoonshotAI/kimi-code.git
@@ -50,8 +40,8 @@ pnpm install
 - `pnpm dev:cli` — 开发模式运行 CLI
 - `pnpm test` — 运行测试（vitest）
 - `pnpm typecheck` — TypeScript 检查（注意：会先构建各包）
-- `pnpm lint` — oxlint
-- `pnpm lint:fix` — oxlint 自动修复
+- `pnpm lint` — 注释检查、oxlint、agent-core-v2 的 import 边界检查、lint 守卫，以及冻结存量问题的基线检查
+- `pnpm lint:fix` — 应用 oxlint 的自动修复；其中一些会改变行为（例如删掉一个 `await`，后面代码的执行时机就变了），改完要看 diff
 - `pnpm build` — 构建全部包
 
 ## 提交规范
@@ -64,12 +54,12 @@ pnpm install
 | fix      | bug 修复                                 | fix(tui): correct status bar alignment |
 | docs     | 仅文档                                   | docs: clarify install instructions     |
 | chore    | 工具 / 杂务                              | chore: bump dependencies               |
-| refactor | 无行为变更的内部重构                     | refactor(kosong): extract retry helper |
+| refactor | 无行为变更的内部重构                     | refactor(agent-core-v2): extract retry helper |
 | test     | 新增或改进测试                           | test(agent-core-v2): cover skill resolver |
 | ci       | CI / 构建流水线变更                      | ci: cache pnpm store                   |
 | build    | 构建系统 / 产物变更                      | build(native): add win32-arm64 target  |
 | perf     | 性能优化                                 | perf(session): batch event flushes     |
-| style    | 仅格式化（无逻辑变更）                   | style: apply oxlint --fix              |
+| style    | 仅格式化（无逻辑变更）                   | style(tui): fix indentation in the footer |
 
 PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会阻止合并。
 
@@ -80,17 +70,17 @@ PR 标题由 `pr-title-checker` 工作流强制校验——不合规的标题会
 - 每个影响发布产物（代码、行为、公开 API）的 PR **必须**包含 changeset。
 - 仅文档、仅测试或仅 CI 的 PR 可以不加。
 - 用 `pnpm changeset` 生成并按提示操作（涉及哪些包、什么 bump 级别）。
-- 包选择与 bump 级别的仓库约定见 `.changeset/README.md`。在本仓库使用编程 agent 时，使用 `gen-changesets` 技能。
+- 包选择与版本升级级别见 [changeset 技能](contributing/skills/gen-changesets/SKILL.md)。在会话中使用[贡献者技能](contributing/skills/)时，给出对应的 `SKILL.md` 路径。
 
 ## Pull Requests
 
-PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 `gen-docs` 技能。
+PR 会自动套用 [PR 模板](.github/pull_request_template.md)。PR 标题必须遵循 [Conventional Commits](#提交规范)；每个 PR 的 CI 会运行 `pnpm lint`、`pnpm typecheck` 和 `pnpm test`。行为变更时请同步更新 `docs/` 下的用户文档——使用编程 agent 时使用 [gen-docs 技能](contributing/skills/gen-docs/SKILL.md)。
 
 ## 代码风格
 
 - 全仓库 TypeScript。
 - 使用 `oxlint`（配置见 `.oxlintrc.json`）。
-- 用 `pnpm lint:fix` 自动格式化。
+- 仓库目前没有强制的格式化工具。`pnpm lint:fix` 应用的是 oxlint 的自动修复，不是格式化，其中一些会改变行为，改完要看 diff。
 - lint 规则未覆盖的风格选择，跟随周边现有写法。
 
 ## 报告安全问题

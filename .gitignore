@@ -1,4 +1,5 @@
 node_modules/
+/.pnpm-store/
 dist/
 dist-single/
 dist-native/
@@ -43,3 +44,12 @@ handover.md
 *-mockup.html
 *-demo.html
 *-demos.html
+
+# desktop (kimi-code-app) local signing & test outputs
+.env
+.ci-signing/
+mac_keys
+*.log
+test-results/
+playwright-report/
+tests/e2e/run-records/

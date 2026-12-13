@@ -1,9 +1,12 @@
-import type { Terminal } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { BackgroundTaskInfo } from '@moonshot-ai/kimi-code-sdk';
+import chalk from 'chalk';
 import { describe, expect, it, vi } from 'vitest';
 
 import { TaskOutputViewer } from '@/tui/components/dialogs/task-output-viewer';
-import { darkColors } from '@/tui/theme/colors';
+import { currentTheme } from '@/tui/theme';
+import { darkColors, lightColors } from '@/tui/theme/colors';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
 function strip(text: string): string {
@@ -147,28 +150,24 @@ describe('TaskOutputViewer — scrolling', () => {
 
   it('PageDown scrolls a page', () => {
     const viewer = makeViewer({ output: bigOutput(50), rows: 12 });
-    // PageDown via prompt-toolkit-style sequence "[6~"
     viewer.handleInput('[6~');
     const out = strip(viewer.render(120).join('\n'));
-    // body has 12 - 2 (header/footer) - 2 (top/bot border) = 8 viewable rows.
-    // PageDown shifts by (body - 1) = 7 lines.
     expect(out).toContain('line-008');
     expect(out).not.toContain('line-001');
   });
 
   it('Ctrl+D scrolls a page down', () => {
     const viewer = makeViewer({ output: bigOutput(50), rows: 12 });
-    viewer.handleInput('\u0004'); // Ctrl+D
+    viewer.handleInput('\u0004');
     const out = strip(viewer.render(120).join('\n'));
-    // Same page size as PageDown: body has 8 viewable rows, page = 7 lines.
     expect(out).toContain('line-008');
     expect(out).not.toContain('line-001');
   });
 
   it('Ctrl+U scrolls a page up', () => {
     const viewer = makeViewer({ output: bigOutput(50), rows: 12 });
-    viewer.handleInput('G'); // jump to bottom first
-    viewer.handleInput('\u0015'); // Ctrl+U
+    viewer.handleInput('G');
+    viewer.handleInput('\u0015');
     const out = strip(viewer.render(120).join('\n'));
     expect(out).toContain('line-036');
     expect(out).not.toContain('line-050');
@@ -179,7 +178,6 @@ describe('TaskOutputViewer — scrolling', () => {
     viewer.handleInput('G');
     const out = strip(viewer.render(120).join('\n'));
     expect(out).toContain('line-100');
-    // Footer reads 100% at the end.
     expect(out).toContain('100%');
   });
 
@@ -193,7 +191,6 @@ describe('TaskOutputViewer — scrolling', () => {
 
   it('scrolling clamps at the start and end', () => {
     const viewer = makeViewer({ output: bigOutput(5), rows: 20 });
-    // Scrolling down on a buffer smaller than the body should not advance.
     viewer.handleInput('[B');
     viewer.handleInput('[B');
     const out = strip(viewer.render(120).join('\n'));
@@ -215,8 +212,6 @@ describe('TaskOutputViewer — input', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  // Under the Kitty keyboard protocol (e.g. VSCode integrated terminal),
-  // ordinary printable keys arrive as CSI-u sequences.
   it('Kitty-encoded q invokes onClose', () => {
     const onClose = vi.fn();
     makeViewer({ output: 'x', onClose }).handleInput('\u001B[113u');
@@ -228,7 +223,7 @@ describe('TaskOutputViewer — input', () => {
       output: Array.from({ length: 200 }, (_, i) => `line-${String(i)}`).join('\n'),
       rows: 10,
     });
-    viewer.handleInput('\u001B[71u'); // G (uppercase)
+    viewer.handleInput('\u001B[71u');
     const rendered = strip(viewer.render(120).join('\n'));
     expect(rendered).toContain('line-199');
   });
@@ -240,10 +235,8 @@ describe('TaskOutputViewer — live tail via setProps', () => {
   }
 
   it('follows new lines when the viewer is already parked at the bottom', () => {
-    // 5 lines, body has ~26 viewable rows → user is at bottom by default.
     const viewer = makeViewer({ output: makeOutput(5), rows: 30 });
     viewer.handleInput('G');
-    // Append more lines.
     viewer.setProps({
       taskId: 'bash-aaaaaaaa',
       info: info(),
@@ -256,9 +249,7 @@ describe('TaskOutputViewer — live tail via setProps', () => {
 
   it('preserves scroll position when the user has scrolled up', () => {
     const viewer = makeViewer({ output: makeOutput(100), rows: 14 });
-    // Body has 14 - 4 = 10 viewable rows; max scroll = 90. Stay at top (0).
     expect(strip(viewer.render(120).join('\n'))).toContain('line-001');
-    // Output grows. Since user is at scroll=0 (not bottom), keep them at top.
     viewer.setProps({
       taskId: 'bash-aaaaaaaa',
       info: info(),
@@ -283,5 +274,136 @@ describe('TaskOutputViewer — live tail via setProps', () => {
     });
     const after = strip(viewer.render(120).join('\n'));
     expect(after).toBe(before);
+  });
+
+  it('supports fullscreen mouse wheel scrolling, borderless text copy, and footer cancel click', async () => {
+    let now = 1_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let copied = '';
+    const onClose = vi.fn();
+    const vt = new VirtualTerminal(90, 12);
+    const ui = new TuiAltScreen(vt, undefined, undefined, {
+      copySelection: async (text) => {
+        copied = text;
+        return true;
+      },
+    });
+    const viewer = new TaskOutputViewer(
+      {
+        taskId: 'bash-aaaaaaaa',
+        info: info(),
+        output: makeOutput(35),
+        onClose,
+        requestRender: () => {
+          ui.requestRender();
+        },
+      },
+      vt,
+    );
+    ui.setLayoutRoot(viewer);
+    ui.start();
+    ui.setFocus(viewer);
+    await vt.waitForRender();
+    try {
+      now += 500;
+      vt.sendInput('\u001B[<65;10;5M');
+      vt.sendInput('\u001B[<65;10;5M');
+      await vt.waitForRender();
+      const screen = vt.getViewport().map(strip);
+      expect(screen.join('\n')).toContain('line-003');
+      expect(screen.at(-1)).toContain('3-10 / 35');
+
+      vt.sendInput('\u001B[<0;3;3M');
+      vt.sendInput('\u001B[<32;15;4M');
+      vt.sendInput('\u001B[<0;15;4m');
+      await vt.waitForRender();
+      expect(copied).not.toContain('│');
+      expect(copied).toContain('line-003');
+
+      const cancelCol = screen.at(-1)!.indexOf('cancel') + 2;
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};12M`);
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};12m`);
+      await vt.waitForRender();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('pins fullscreen ScrollView to bottom across rapid setProps updates while respecting scroll-up', async () => {
+    const vt = new VirtualTerminal(90, 12);
+    const ui = new TuiAltScreen(vt);
+    const viewer = new TaskOutputViewer(
+      {
+        taskId: 'bash-aaaaaaaa',
+        info: info(),
+        output: makeOutput(3),
+        onClose: () => {},
+        requestRender: () => {
+          ui.requestRender();
+        },
+      },
+      vt,
+    );
+    ui.setLayoutRoot(viewer);
+    ui.start();
+    ui.setFocus(viewer);
+    await vt.waitForRender();
+    try {
+      viewer.setProps({
+        taskId: 'bash-aaaaaaaa',
+        info: info(),
+        output: makeOutput(18),
+        onClose: () => {},
+      });
+      viewer.setProps({
+        taskId: 'bash-aaaaaaaa',
+        info: info(),
+        output: makeOutput(30),
+        onClose: () => {},
+      });
+      ui.requestRender();
+      await vt.waitForRender();
+      const tailScreen = vt.getViewport().map(strip);
+      expect(tailScreen.join('\n')).toContain('line-030');
+      expect(tailScreen.at(-1)).toContain('23-30 / 30 (100%)');
+
+      vt.sendInput('\u001B[<64;10;5M');
+      vt.sendInput('\u001B[<64;10;5M');
+      await vt.waitForRender();
+      const scrolledUp = vt.getViewport().map(strip).join('\n');
+      expect(scrolledUp).not.toContain('line-030');
+
+      viewer.setProps({
+        taskId: 'bash-aaaaaaaa',
+        info: info(),
+        output: makeOutput(45),
+        onClose: () => {},
+      });
+      ui.requestRender();
+      await vt.waitForRender();
+      expect(vt.getViewport().map(strip).join('\n')).not.toContain('line-045');
+    } finally {
+      ui.stop();
+    }
+  });
+
+  it('refreshes body line ANSI colors when currentTheme.palette switches', () => {
+    const prevLevel = chalk.level;
+    const prevPalette = currentTheme.palette;
+    chalk.level = 3;
+    try {
+      currentTheme.setPalette(darkColors);
+      const viewer = makeViewer({ output: 'theme-check-line', rows: 12 });
+      const darkOut = viewer.render(80).join('\n');
+      currentTheme.setPalette(lightColors);
+      const lightOut = viewer.render(80).join('\n');
+      expect(lightOut).not.toBe(darkOut);
+      expect(strip(lightOut)).toContain('theme-check-line');
+    } finally {
+      currentTheme.setPalette(prevPalette);
+      chalk.level = prevLevel;
+    }
   });
 });

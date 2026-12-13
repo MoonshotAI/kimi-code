@@ -1,6 +1,7 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { TestInstantiationService } from '#/_base/di/test';
@@ -9,7 +10,7 @@ import type { ExecutableToolResult } from '#/tool/toolContract';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { ContentPart } from '#human/llm/message';
+import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -86,10 +87,10 @@ describe('ToolResultTruncationService', () => {
 
     const outputPath = renderedOutputPath(rendered);
     expect(outputPath).toContain(
-      join(
+      slashPathOf(join(
         homeDir,
         'sessions/workspace/session/agents/main/tool-results/Lookup_Tool-call_lookup-',
-      ),
+      )),
     );
     await expect(readFile(outputPath, 'utf8')).resolves.toBe(fullOutput);
   });

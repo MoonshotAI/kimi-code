@@ -1,18 +1,15 @@
-/**
- * Scenario: Webview state crosses the VS Code bridge during settings changes, MCP edits, and chat failures.
- * Responsibilities: model metadata and selections remain provider-aware; MCP edits stay lossless; chat errors recover visibly.
- * Wiring: the real Zustand store and MCP bridge; settings saves, toast, and the VS Code messaging API are the only replaced boundaries.
- * Run: pnpm exec vitest run --config apps/vscode/vitest.config.ts test/settings-store.test.ts
- */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MCP_SECRET_MASK } from "../shared/legacy-sdk";
+import type { AccountProfileResponse, AccountProfileSnapshot } from "../shared/types";
 
 const boundary = vi.hoisted(() => ({
   saveConfig: vi.fn(),
   streamChat: vi.fn(),
   abortChat: vi.fn(),
   trackFiles: vi.fn(),
+  getAccountProfile: vi.fn<() => Promise<AccountProfileResponse>>(),
+  switchWorkspace: vi.fn(),
   toastError: vi.fn(),
   toastWarning: vi.fn(),
 }));
@@ -23,6 +20,8 @@ vi.mock("@/services", () => ({
     streamChat: boundary.streamChat,
     abortChat: boundary.abortChat,
     trackFiles: boundary.trackFiles,
+    getAccountProfile: boundary.getAccountProfile,
+    switchWorkspace: boundary.switchWorkspace,
   },
 }));
 vi.mock("@/components/ui/sonner", () => ({
@@ -58,8 +57,13 @@ beforeEach(() => {
   boundary.abortChat.mockReset();
   boundary.abortChat.mockResolvedValue({ aborted: true });
   boundary.trackFiles.mockReset();
+  boundary.getAccountProfile.mockReset();
+  boundary.getAccountProfile.mockResolvedValue({ kind: "error", message: "unconfigured" });
+  boundary.switchWorkspace.mockReset();
   boundary.toastError.mockReset();
   boundary.toastWarning.mockReset();
+  useSettingsStore.getState().setIsLoggedIn(false);
+  useSettingsStore.setState({ membershipRevokedOpen: false });
   useSettingsStore.getState().initModels(MODELS, "plain", false);
   useChatStore.setState({
     sessionId: null,
@@ -76,10 +80,6 @@ beforeEach(() => {
     pendingQuestion: null,
     planMode: false,
   });
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe("Webview model settings persistence", () => {
@@ -159,6 +159,14 @@ describe("Webview model metadata", () => {
     ]);
   });
 
+  it("labels a provider group with the provider display name when one is set", () => {
+    const groups = groupModelsByProvider([
+      { id: "proxy/shared", name: "Shared", provider: "company-proxy", provider_name: "Company Gateway", capabilities: [] },
+    ]);
+
+    expect(groups.map((group) => group.label)).toEqual(["Company Gateway"]);
+  });
+
   it("offers a thinking toggle when a model declares adaptive thinking", () => {
     expect(getModelThinkingMode({
       id: "anthropic/claude",
@@ -194,6 +202,65 @@ describe("Webview model metadata", () => {
     expect(requiresManagedProviderLogin([
       { id: "kimi/model", name: "Kimi", provider: "managed:kimi-code", capabilities: [] },
     ], "kimi/model", false)).toBe(true);
+  });
+});
+
+describe("Webview model catalog refresh", () => {
+  it("shows new models without changing the current selection or defaults", () => {
+    useSettingsStore.setState({
+      currentModel: "reasoning",
+      thinkingEffort: "low",
+      defaultThinking: true,
+      defaultThinkingEffort: "low",
+    });
+    const models = [
+      ...MODELS,
+      { id: "new", name: "New", provider: "managed:kimi-code", capabilities: [] },
+    ];
+
+    useSettingsStore.getState().setModels(models);
+
+    expect(useSettingsStore.getState()).toMatchObject({
+      models,
+      currentModel: "reasoning",
+      thinkingEffort: "low",
+      defaultModel: "plain",
+      defaultThinking: true,
+      defaultThinkingEffort: "low",
+    });
+  });
+
+  it("applies refreshed defaultThinking and defaultThinkingEffort when falling back after a workspace switch", () => {
+    useSettingsStore.setState({
+      currentModel: "removed-enterprise-model",
+      thinkingEffort: "low",
+      defaultModel: "removed-enterprise-model",
+      defaultThinking: false,
+      defaultThinkingEffort: undefined,
+    });
+    const nextModels = [
+      {
+        id: "kimi-for-coding",
+        name: "Kimi For Coding",
+        provider: "managed:kimi-code",
+        capabilities: ["thinking"],
+        support_efforts: ["low", "medium", "high"],
+        default_effort: "medium",
+      },
+    ];
+
+    useSettingsStore
+      .getState()
+      .setModels(nextModels, "kimi-for-coding", true, "high");
+
+    expect(useSettingsStore.getState()).toMatchObject({
+      models: nextModels,
+      currentModel: "kimi-for-coding",
+      defaultModel: "kimi-for-coding",
+      defaultThinking: true,
+      defaultThinkingEffort: "high",
+      thinkingEffort: "high",
+    });
   });
 });
 
@@ -457,8 +524,6 @@ describe("Webview thinking effort parity with the TUI", () => {
     boundary.saveConfig.mockResolvedValue({ ok: true });
     useSettingsStore.getState().initModels(SWITCH_MODELS, "seeded", true, "medium");
 
-    // "medium" is unsupported here, so the switch derives the model default
-    // "max"; with the delivered default at the top tier the host persists it.
     useSettingsStore.getState().updateModel("max-default");
 
     expect(useSettingsStore.getState().thinkingEffort).toBe("max");
@@ -489,8 +554,6 @@ describe("Webview thinking effort parity with the TUI", () => {
 
   it("leaves the seed alone when the switch re-confirms the active effort", () => {
     boundary.saveConfig.mockResolvedValue({ ok: true });
-    // No persisted effort: the seed starts undefined and the session derives
-    // "max" from the model default.
     useSettingsStore.getState().initModels([
       ...SWITCH_MODELS,
       {
@@ -503,8 +566,6 @@ describe("Webview thinking effort parity with the TUI", () => {
       },
     ], "max-default", true);
 
-    // The derived effort equals the active one, so the host leaves the stored
-    // preference untouched — the seed must not invent one either.
     useSettingsStore.getState().updateModel("max-default-b");
 
     expect(useSettingsStore.getState().thinkingEffort).toBe("max");
@@ -555,7 +616,6 @@ describe("Webview mid-turn warnings", () => {
       terminal: false,
     });
 
-    // The turn is still running: nothing unlocks, nothing flushes, nothing is retried.
     expect(boundary.toastWarning).toHaveBeenCalledWith("Internal error occurred.");
     const state = useChatStore.getState();
     expect(state.isStreaming).toBe(true);
@@ -563,11 +623,233 @@ describe("Webview mid-turn warnings", () => {
     expect(state.pendingInput).not.toBeNull();
     expect(state.messages.at(-1)?.inlineError).toBeUndefined();
 
-    // The genuine terminal still completes the turn and flushes the queue.
     useChatStore.getState().processEvent({ type: "stream_complete", result: { status: "finished" } });
     expect(useChatStore.getState().isStreaming).toBe(false);
     await vi.waitFor(() => {
       expect(boundary.streamChat).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("waits for an in-flight workspace switch and adopts the updated model before dispatching streamChat", async () => {
+    useSettingsStore.getState().setIsLoggedIn(true);
+    useSettingsStore.getState().initModels(
+      [
+        { id: "enterprise-only", name: "Enterprise Only", provider: "managed:kimi-code", capabilities: [] },
+        ...MODELS,
+      ],
+      "enterprise-only",
+      false,
+    );
+
+    let resolveSwitch!: (value: { kind: "ok"; target: { kind: "personal" } }) => void;
+    boundary.switchWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+
+    const switchPromise = useSettingsStore.getState().switchWorkspace({ kind: "personal" });
+    expect(useSettingsStore.getState().switchingWorkspaceKey).toBe("personal");
+
+    useChatStore.getState().sendMessage("hello after switch");
+    expect(boundary.streamChat).not.toHaveBeenCalled();
+
+    useSettingsStore.getState().setModels(MODELS, "reasoning", true, "high");
+    resolveSwitch({ kind: "ok", target: { kind: "personal" } });
+    await switchPromise;
+
+    await vi.waitFor(() => {
+      expect(boundary.streamChat).toHaveBeenCalledWith(
+        "hello after switch",
+        "reasoning",
+        "high",
+        false,
+        undefined,
+      );
+    });
+  });
+});
+
+describe("Webview workspace switching and account profile refresh", () => {
+  const ACTIVE_ACME_PROFILE: AccountProfileSnapshot = {
+    nickname: "Alex Chen",
+    userLevelName: "Premium",
+    hasBusinessWorkspace: true,
+    activeWorkspaceName: "Acme AI",
+    workspaces: [
+      {
+        kind: "personal",
+        key: "personal",
+        name: "Alex Chen",
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ["ROLE_OWNER"],
+      },
+      {
+        kind: "business",
+        key: "business:biz_acme",
+        businessId: "biz_acme",
+        name: "Acme AI",
+        status: "STATUS_ACTIVE",
+        current: true,
+        disabled: false,
+        switchable: true,
+        roles: ["ROLE_MEMBER"],
+      },
+      {
+        kind: "business",
+        key: "business:biz_beta",
+        businessId: "biz_beta",
+        name: "Beta Labs",
+        status: "STATUS_ACTIVE",
+        current: false,
+        disabled: false,
+        switchable: true,
+        roles: ["ROLE_MEMBER"],
+      },
+    ],
+  };
+
+  it("refreshes the account profile after switchingWorkspaceKey clears when switchWorkspace returns a non-revoked error", async () => {
+    const disabledBetaProfile: AccountProfileSnapshot = {
+      ...ACTIVE_ACME_PROFILE,
+      workspaces: ACTIVE_ACME_PROFILE.workspaces.map((ws) =>
+        ws.key === "business:biz_beta"
+          ? { ...ws, status: "STATUS_DISABLED", disabled: true, switchable: false }
+          : ws,
+      ),
+    };
+    useSettingsStore.getState().setIsLoggedIn(true);
+    useSettingsStore.getState().setAccountProfile(ACTIVE_ACME_PROFILE);
+
+    let switchingKeyAtRefreshStart: string | null | undefined;
+    boundary.getAccountProfile.mockImplementationOnce(async () => {
+      switchingKeyAtRefreshStart = useSettingsStore.getState().switchingWorkspaceKey;
+      return { kind: "ok", profile: disabledBetaProfile };
+    });
+    boundary.switchWorkspace.mockResolvedValueOnce({
+      kind: "error",
+      errorCode: "business_workspace_disabled",
+      message: "This business workspace is disabled. Contact your workspace administrator.",
+    });
+
+    const outcome = await useSettingsStore
+      .getState()
+      .switchWorkspace({ kind: "business", businessId: "biz_beta" });
+
+    expect(outcome).toEqual({
+      ok: false,
+      error: "This business workspace is disabled. Contact your workspace administrator.",
+    });
+    expect(switchingKeyAtRefreshStart).toBeNull();
+    expect(boundary.getAccountProfile).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      const beta = useSettingsStore
+        .getState()
+        .accountProfile?.workspaces.find((ws) => ws.key === "business:biz_beta");
+      expect(beta?.disabled).toBe(true);
+    });
+
+    boundary.getAccountProfile.mockResolvedValueOnce({
+      kind: "error",
+      message: "Temporary network error",
+    });
+    boundary.switchWorkspace.mockResolvedValueOnce({
+      kind: "error",
+      message: "Workspace switch failed.",
+    });
+
+    await useSettingsStore
+      .getState()
+      .switchWorkspace({ kind: "business", businessId: "biz_beta" });
+
+    await vi.waitFor(() => {
+      expect(useSettingsStore.getState().accountProfileLoading).toBe(false);
+    });
+    expect(useSettingsStore.getState().accountProfile).toEqual(disabledBetaProfile);
+  });
+
+  it("discards a pre-switch in-flight loadAccountProfile result once switchWorkspace starts", async () => {
+    const staleProfile: AccountProfileSnapshot = {
+      ...ACTIVE_ACME_PROFILE,
+      nickname: "Stale Snapshot",
+    };
+    const switchedBetaProfile: AccountProfileSnapshot = {
+      ...ACTIVE_ACME_PROFILE,
+      activeWorkspaceName: "Beta Labs",
+      workspaces: ACTIVE_ACME_PROFILE.workspaces.map((ws) => ({
+        ...ws,
+        current: ws.key === "business:biz_beta",
+      })),
+    };
+    useSettingsStore.getState().setIsLoggedIn(true);
+    useSettingsStore.getState().setAccountProfile(ACTIVE_ACME_PROFILE);
+
+    let resolvePreSwitchProfile!: (value: AccountProfileResponse) => void;
+    boundary.getAccountProfile.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePreSwitchProfile = resolve;
+        }),
+    );
+
+    let resolveSwitch!: (value: {
+      kind: "ok";
+      target: { kind: "business"; businessId: string };
+      profile: AccountProfileSnapshot;
+    }) => void;
+    boundary.switchWorkspace.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSwitch = resolve;
+        }),
+    );
+
+    const preSwitchLoad = useSettingsStore.getState().loadAccountProfile();
+    expect(useSettingsStore.getState().accountProfileLoading).toBe(true);
+
+    const switchPromise = useSettingsStore
+      .getState()
+      .switchWorkspace({ kind: "business", businessId: "biz_beta" });
+    expect(useSettingsStore.getState().switchingWorkspaceKey).toBe("business:biz_beta");
+    expect(useSettingsStore.getState().accountProfileLoading).toBe(false);
+
+    resolvePreSwitchProfile({ kind: "ok", profile: staleProfile });
+    await preSwitchLoad;
+    expect(useSettingsStore.getState().accountProfile).toEqual(ACTIVE_ACME_PROFILE);
+
+    resolveSwitch({
+      kind: "ok",
+      target: { kind: "business", businessId: "biz_beta" },
+      profile: switchedBetaProfile,
+    });
+    const outcome = await switchPromise;
+
+    expect(outcome).toEqual({ ok: true });
+    expect(useSettingsStore.getState().accountProfile).toEqual(switchedBetaProfile);
+    expect(useSettingsStore.getState().switchingWorkspaceKey).toBeNull();
+  });
+
+  it("does not trigger a profile refresh when switchWorkspace fails with revoked: true", async () => {
+    useSettingsStore.getState().setIsLoggedIn(true);
+    useSettingsStore.getState().setAccountProfile(ACTIVE_ACME_PROFILE);
+    boundary.switchWorkspace.mockResolvedValueOnce({
+      kind: "error",
+      errorCode: "REASON_BUSINESS_MEMBER_REMOVED",
+      message:
+        "You have been removed from Beta Labs. Sign in to another workspace, or contact your workspace administrator.",
+      revoked: true,
+    });
+
+    const outcome = await useSettingsStore
+      .getState()
+      .switchWorkspace({ kind: "business", businessId: "biz_beta" });
+
+    expect(outcome).toEqual({ ok: false, revoked: true });
+    expect(boundary.getAccountProfile).not.toHaveBeenCalled();
+    expect(useSettingsStore.getState().isLoggedIn).toBe(false);
+    expect(useSettingsStore.getState().membershipRevokedOpen).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
-import type { Terminal } from '@moonshot-ai/pi-tui';
+import { TuiAltScreen, type Terminal } from '@moonshot-ai/pi-tui';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import type { BackgroundTaskInfo, BackgroundTaskStatus, Event } from '@moonshot-ai/kimi-code-sdk';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -10,7 +11,7 @@ import {
 import { AgentActivityViewer } from '@/tui/components/dialogs/agent-activity-viewer';
 import { TaskOutputViewer } from '@/tui/components/dialogs/task-output-viewer';
 import { SubagentActivityStore } from '@/tui/controllers/subagent-activity-store';
-import { TasksBrowserController } from '@/tui/controllers/tasks-browser';
+import { TasksBrowserController, type TasksBrowserState } from '@/tui/controllers/tasks-browser';
 import { darkColors } from '@/tui/theme/colors';
 
 const ANSI_SGR = /\[[0-9;]*m/g;
@@ -18,7 +19,6 @@ function strip(text: string): string {
   return text.replaceAll(ANSI_SGR, '');
 }
 
-/** Minimal Terminal stub — only `rows` is read by the component. */
 function fakeTerminal(rows: number, columns = 120): Terminal {
   return {
     start: () => {},
@@ -109,7 +109,6 @@ describe('TasksBrowserApp — full-screen rendering', () => {
       tasks: [task({ taskId: 'bash-aaaaaaaa', status: 'running' })],
       selectedTaskId: 'bash-aaaaaaaa',
     });
-    // Two terminals with different heights — verify render adapts.
     const small = new TasksBrowserApp(props, fakeTerminal(15, 120)).render(120);
     const big = new TasksBrowserApp(props, fakeTerminal(40, 120)).render(120);
     expect(small.length).toBe(15);
@@ -131,8 +130,6 @@ describe('TasksBrowserApp — full-screen rendering', () => {
       ],
       selectedTaskId: 'agent-aaaaaaaa',
     });
-    // 10 rows = the smallest terminal that still renders the full layout; the
-    // render must emit exactly that many lines (no overflow truncation).
     const lines = new TasksBrowserApp(props, fakeTerminal(10, 120)).render(120);
     expect(lines.length).toBe(10);
     expect(strip(lines.join('\n'))).toContain('Preview Output');
@@ -388,7 +385,7 @@ describe('TasksBrowserApp — full-screen rendering', () => {
 
   it('shows empty-state copy in the Tasks pane when no tasks', () => {
     const out = strip(makeApp().render(120).join('\n'));
-    expect(out).toContain('No background tasks');
+    expect(out).toContain('No tasks');
   });
 
   it('filters out terminal tasks when filter=active', () => {
@@ -401,12 +398,17 @@ describe('TasksBrowserApp — full-screen rendering', () => {
     expect(out).not.toContain('bash-bbbbbbbb');
   });
 
-  it('filters out foreground tasks (detached === false)', () => {
+  it('shows running foreground agents alongside background tasks', () => {
     const tasks = [
+      task({ taskId: 'agent-foreground', kind: 'agent', detached: false, status: 'running' }),
+      task({ taskId: 'agent-finished', kind: 'agent', detached: false, status: 'completed' }),
       task({ taskId: 'bash-foreground', detached: false, status: 'running' }),
       task({ taskId: 'bash-background', detached: true, status: 'running' }),
     ];
-    const out = strip(makeApp({ tasks, filter: 'all' }).render(120).join('\n'));
+    const out = strip(makeApp({ tasks, selectedTaskId: 'agent-foreground' }).render(120).join('\n'));
+    expect(out).toContain('agent-foreground');
+    expect(out).toContain('Foreground');
+    expect(out).not.toContain('agent-finished');
     expect(out).not.toContain('bash-foreground');
     expect(out).toContain('bash-background');
   });
@@ -418,7 +420,6 @@ describe('TasksBrowserApp — full-screen rendering', () => {
   });
 
   it('keeps ghost tasks whose detached field is undefined', () => {
-    // task() leaves `detached` undefined by default, mimicking reconcile ghosts.
     const tasks = [task({ taskId: 'bash-ghost', status: 'lost' })];
     const out = strip(makeApp({ tasks, filter: 'all' }).render(120).join('\n'));
     expect(out).toContain('bash-ghost');
@@ -499,11 +500,11 @@ describe('TasksBrowserApp — input handling', () => {
       task({ taskId: 'bash-cccccccc', status: 'running', startedAt: 3 }),
     ];
     const app = makeApp({ tasks, selectedTaskId: 'bash-aaaaaaaa', onSelect });
-    app.handleInput('[B'); // ↓
+    app.handleInput('[B');
     expect(onSelect).toHaveBeenLastCalledWith('bash-bbbbbbbb');
     app.handleInput('j');
     expect(onSelect).toHaveBeenLastCalledWith('bash-cccccccc');
-    app.handleInput('[A'); // ↑
+    app.handleInput('[A');
     expect(onSelect).toHaveBeenLastCalledWith('bash-bbbbbbbb');
   });
 
@@ -521,11 +522,6 @@ describe('TasksBrowserApp — input handling', () => {
   });
 });
 
-// When a terminal (e.g. the VSCode integrated terminal) enables the Kitty
-// keyboard protocol disambiguate flag, ordinary printable keys arrive as
-// CSI-u sequences: `r` → "\x1b[114u", `q` → "\x1b[113u". These tests pin
-// down that the tasks panel's literal-character shortcuts still fire
-// under Kitty mode.
 describe('TasksBrowserApp — Kitty CSI-u printable input', () => {
   const kitty = (ch: string): string => `\u001B[${String(ch.codePointAt(0) ?? 0)}u`;
 
@@ -645,7 +641,7 @@ describe('TasksBrowserApp — stop confirmation', () => {
     const app = makeApp({ tasks, selectedTaskId: 'bash-aaaaaaaa', onSelect, onStopConfirmed });
     app.handleInput('s');
     onSelect.mockClear();
-    app.handleInput('[B'); // ↓ arrow should be swallowed
+    app.handleInput('[B');
     expect(onSelect).not.toHaveBeenCalled();
     expect(strip(app.render(120).join('\n'))).not.toContain('Stop bash-aaaaaaaa?');
   });
@@ -694,7 +690,7 @@ describe('TasksBrowserController — opening an agent task', () => {
       requestRender: () => {},
     };
     const state = {
-      tasksBrowser: undefined as unknown,
+      tasksBrowser: undefined as TasksBrowserState | undefined,
       terminal: fakeTerminal(30),
       ui,
       editor: {},
@@ -702,14 +698,13 @@ describe('TasksBrowserController — opening an agent task', () => {
     };
     const host = {
       state,
-      backgroundTasks: new Map(tasks.map((t) => [t.taskId, t])),
       sessionEventHandler: { subAgentEventHandler: { activityStore: store } },
       session: {
         listBackgroundTasks: async () => tasks,
         getBackgroundTaskOutput: async () => 'captured output',
       },
       showError: vi.fn(),
-      setTasksBrowser(value: unknown) {
+      setTasksBrowser(value: TasksBrowserState | undefined) {
         state.tasksBrowser = value;
       },
     };
@@ -721,6 +716,7 @@ describe('TasksBrowserController — opening an agent task', () => {
       taskId: 'agent-task-1',
       kind: 'agent',
       agentId: 'agent-1',
+      parentToolCallId: 'tc-1',
       status: 'running',
     } as Partial<BackgroundTaskInfo>);
     if (store !== null) {
@@ -761,6 +757,90 @@ describe('TasksBrowserController — opening an agent task', () => {
     controller.close();
   });
 
+  it('shows the captured output of a background task after the same agent is called again', async () => {
+    const store = new SubagentActivityStore();
+    const taskInfo = { ...agentTaskInfo(store), detached: true, status: 'completed' as const };
+    store.markCompleted('agent-1', 'Previous result');
+    store.ensureRecord({ agentId: 'agent-1', agentName: 'explore', parentToolCallId: 'tc-2' });
+    const { host, state } = makeControllerHost([taskInfo], store);
+    const controller = new TasksBrowserController(host as never);
+    try {
+      await controller.show();
+      state.tasksBrowser?.component.handleInput('\r');
+      await vi.waitFor(() => {
+        const viewer = state.tasksBrowser?.viewer?.component;
+        expect(viewer).toBeInstanceOf(TaskOutputViewer);
+        expect(strip(viewer?.render(120).join('\n') ?? '')).toContain('captured output');
+      });
+    } finally {
+      controller.close();
+    }
+  });
+
+  it('opens a foreground agent, follows its activity, and keeps the result until closing', async () => {
+    vi.useFakeTimers();
+    const store = new SubagentActivityStore();
+    const tasks = [
+      { ...agentTaskInfo(null), detached: false },
+      task({ taskId: 'bash-background', detached: true, startedAt: Date.now() }),
+    ];
+    const { host, state } = makeControllerHost(tasks, store);
+    const controller = new TasksBrowserController(host as never);
+    try {
+      await controller.show();
+      const browser = state.tasksBrowser!.component;
+      browser.handleInput('s');
+      expect(strip(browser.render(120).join('\n'))).not.toContain('Stop agent-task-1?');
+      browser.handleInput('\t');
+      browser.handleInput('\r');
+
+      const viewer = state.tasksBrowser!.viewer?.component;
+      expect(viewer).toBeInstanceOf(AgentActivityViewer);
+      expect(strip(viewer!.render(120).join('\n'))).toContain('Waiting for activity');
+
+      store.ensureRecord({ agentId: 'agent-1', agentName: 'explore', parentToolCallId: 'tc-1' });
+      store.applyEvent({
+        sessionId: 's1',
+        agentId: 'agent-1',
+        type: 'thinking.delta',
+        turnId: 1,
+        delta: 'Inspect the public entry point.',
+      } as Event);
+      store.applyEvent({
+        sessionId: 's1',
+        agentId: 'agent-1',
+        type: 'assistant.delta',
+        turnId: 1,
+        delta: 'Found the main entry point.',
+      } as Event);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const active = strip(viewer!.render(120).join('\n'));
+      expect(active).toContain('Thinking');
+      expect(active).toContain('Inspect the public entry point.');
+      expect(active).toContain('Found the main entry point.');
+
+      tasks.shift();
+      const record = store.get('agent-1')!;
+      store.markCompleted('agent-1', 'Agent result');
+      store.drop('agent-1');
+      controller.onSubagentSettled(record);
+
+      const completed = strip(viewer!.render(120).join('\n'));
+      expect(completed).toContain('completed');
+      expect(completed).toContain('Agent result');
+      viewer!.handleInput('\u001B');
+      await Promise.resolve();
+      const list = strip(browser.render(120).join('\n'));
+      expect(list).not.toContain('agent-task-1');
+      expect(list).toContain('bash-background');
+      expect(list).toContain('captured output');
+    } finally {
+      controller.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('feeds the preview pane from the activity store for agent tasks', async () => {
     const store = new SubagentActivityStore();
     store.ensureRecord({ agentId: 'agent-1', agentName: 'explore', parentToolCallId: 'tc-1' });
@@ -798,5 +878,218 @@ describe('TasksBrowserController — opening an agent task', () => {
     expect(browser.tailOutput).toContain('── step 0 ──');
     expect(browser.tailOutput).toContain('✓ Used Grep (foo) · 2 matches across 2 files');
     controller.close();
+  });
+
+  it('supports fullscreen mouse hover, single-click selection, double-click output open, border wheel, borderless preview copy, and action-bar clicks', async () => {
+    const chalk = (await import('chalk')).default;
+    const prevChalkLevel = chalk.level;
+    chalk.level = 3;
+    let now = 70_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    let copied = '';
+    const onSelect = vi.fn();
+    const onOpenOutput = vi.fn();
+    const onToggleFilter = vi.fn();
+    const onStopConfirmed = vi.fn();
+    const onCancel = vi.fn();
+    const vt = new VirtualTerminal(100, 18);
+    const ui = new TuiAltScreen(vt, undefined, undefined, {
+      copySelection: async (text) => {
+        copied = text;
+        return true;
+      },
+    });
+    const tasks = [
+      task({ taskId: 'bash-aaaaaaaa', status: 'running', description: 'first server' }),
+      task({ taskId: 'bash-bbbbbbbb', status: 'running', description: 'second worker' }),
+    ];
+    const app = new TasksBrowserApp(
+      makeProps({
+        tasks,
+        selectedTaskId: 'bash-aaaaaaaa',
+        tailOutput: Array.from({ length: 16 }, (_, i) => `tail-line-${String(i + 1)}`).join('\n'),
+        onSelect,
+        onOpenOutput,
+        onToggleFilter,
+        onStopConfirmed,
+        onCancel,
+        requestRender: () => {
+          ui.requestRender();
+        },
+      }),
+      vt,
+    );
+    ui.setLayoutRoot(app);
+    ui.start();
+    ui.setFocus(app);
+    await vt.waitForRender();
+    try {
+      now += 500;
+      let screen = vt.getViewport().map(strip);
+      const firstRow = screen.findIndex((line) => line.includes('bash-aaaaaaaa'));
+      const secondRow = screen.findIndex((line) => line.includes('bash-bbbbbbbb'));
+      expect(firstRow).toBeGreaterThan(0);
+      expect(secondRow).toBeGreaterThan(0);
+
+      vt.sendInput(`\u001B[<0;8;${String(firstRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;8;${String(firstRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(onOpenOutput).not.toHaveBeenCalled();
+
+      vt.sendInput(`\u001B[<35;8;${String(secondRow + 1)}M`);
+      await vt.waitForRender();
+      expect(app.render(100)[secondRow]).toContain('\u001B[4m');
+      expect(onSelect).not.toHaveBeenCalled();
+
+      vt.sendInput('\u001B[<35;70;12M');
+      await vt.waitForRender();
+      expect(app.render(100)[secondRow]).not.toContain('\u001B[4m');
+
+      now += 1000;
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('bash-bbbbbbbb');
+      expect(onOpenOutput).not.toHaveBeenCalled();
+
+      now += 1000;
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onOpenOutput).not.toHaveBeenCalled();
+
+      now += 100;
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;8;${String(secondRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onOpenOutput).toHaveBeenCalledExactlyOnceWith('bash-bbbbbbbb');
+
+      screen = vt.getViewport().map(strip);
+      const previewBorderRow = screen.findIndex((line) => line.includes('Preview Output'));
+      expect(previewBorderRow).toBeGreaterThan(0);
+      vt.sendInput(`\u001B[<64;70;${String(previewBorderRow + 1)}M`);
+      await vt.waitForRender();
+      expect(vt.getViewport().map(strip).join('\n')).not.toContain('tail-line-16');
+      vt.sendInput(`\u001B[<65;70;${String(previewBorderRow + 1)}M`);
+      await vt.waitForRender();
+
+      screen = vt.getViewport().map(strip);
+      const previewRow = screen.findIndex((line) => line.includes('tail-line-16'));
+      expect(previewRow).toBeGreaterThan(0);
+      const previewCol = screen[previewRow]!.indexOf('tail-line-16') + 1;
+      vt.sendInput(`\u001B[<0;${String(previewCol)};${String(previewRow + 1)}M`);
+      vt.sendInput(`\u001B[<32;${String(previewCol + 12)};${String(previewRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(previewCol + 12)};${String(previewRow + 1)}m`);
+      await vt.waitForRender();
+      expect(copied).not.toContain('│');
+      expect(copied).toContain('tail-line-16');
+
+      const filterCol = screen[0]!.indexOf('filter=ALL') + 2;
+      vt.sendInput(`\u001B[<35;${String(filterCol)};1M`);
+      await vt.waitForRender();
+      expect(app.render(100)[0]).toContain('\u001B[4m');
+
+      vt.sendInput(`\u001B[<0;${String(filterCol)};1M`);
+      vt.sendInput(`\u001B[<0;${String(filterCol)};1m`);
+      await vt.waitForRender();
+      expect(onToggleFilter).toHaveBeenCalledTimes(1);
+
+      const footerRow = screen.length - 1;
+      const stopCol = screen[footerRow]!.indexOf('S stop') + 2;
+      vt.sendInput(`\u001B[<0;${String(stopCol)};${String(footerRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(stopCol)};${String(footerRow + 1)}m`);
+      await vt.waitForRender();
+
+      screen = vt.getViewport().map(strip);
+      expect(screen[footerRow]).toContain('Y confirm');
+      const confirmCol = screen[footerRow]!.indexOf('Y confirm') + 2;
+      vt.sendInput(`\u001B[<0;${String(confirmCol)};${String(footerRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(confirmCol)};${String(footerRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onStopConfirmed).toHaveBeenCalledExactlyOnceWith('bash-bbbbbbbb');
+
+      screen = vt.getViewport().map(strip);
+      const cancelCol = screen[footerRow]!.indexOf('cancel') + 2;
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};${String(footerRow + 1)}M`);
+      vt.sendInput(`\u001B[<0;${String(cancelCol)};${String(footerRow + 1)}m`);
+      await vt.waitForRender();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    } finally {
+      ui.stop();
+      vi.restoreAllMocks();
+      chalk.level = prevChalkLevel;
+    }
+  });
+
+  it('resets preview scroll on keyboard selection and keeps selected task visible when refresh reorders it', async () => {
+    const vt = new VirtualTerminal(100, 12);
+    const ui = new TuiAltScreen(vt);
+    const initialTasks = Array.from({ length: 10 }, (_, i) =>
+      task({
+        taskId: `bash-${String(i + 1).padStart(8, '0')}`,
+        status: 'running',
+        startedAt: i + 1,
+      }),
+    );
+    const tail = Array.from({ length: 15 }, (_, i) => `preview-row-${String(i + 1)}`).join('\n');
+    let currentSelectedId = initialTasks[0]!.taskId;
+    const app = new TasksBrowserApp(
+      makeProps({
+        tasks: initialTasks,
+        selectedTaskId: currentSelectedId,
+        tailOutput: tail,
+        onSelect: (taskId) => {
+          currentSelectedId = taskId;
+          app.setProps(
+            makeProps({
+              tasks: initialTasks,
+              selectedTaskId: currentSelectedId,
+              tailOutput: tail,
+            }),
+          );
+        },
+        requestRender: () => {
+          ui.requestRender();
+        },
+      }),
+      vt,
+    );
+    ui.setLayoutRoot(app);
+    ui.start();
+    ui.setFocus(app);
+    await vt.waitForRender();
+    try {
+      let screen = vt.getViewport().map(strip);
+      const previewRow = screen.findIndex((line) => line.includes('preview-row-15'));
+      expect(previewRow).toBeGreaterThan(0);
+      vt.sendInput(`\u001B[<64;70;${String(previewRow + 1)}M`);
+      vt.sendInput(`\u001B[<64;70;${String(previewRow + 1)}M`);
+      await vt.waitForRender();
+      expect(vt.getViewport().map(strip).join('\n')).not.toContain('preview-row-15');
+
+      vt.sendInput('j');
+      await vt.waitForRender();
+      expect(vt.getViewport().map(strip).join('\n')).toContain('preview-row-15');
+
+      const reordered = initialTasks.map((item) =>
+        item.taskId === currentSelectedId
+          ? { ...item, status: 'completed' as const, exitCode: 0, endedAt: 99 }
+          : item,
+      );
+      app.setProps(
+        makeProps({
+          tasks: reordered,
+          selectedTaskId: currentSelectedId,
+          tailOutput: tail,
+        }),
+      );
+      ui.requestRender();
+      await vt.waitForRender();
+      screen = vt.getViewport().map(strip);
+      expect(screen.join('\n')).toContain(`❯ ${currentSelectedId}`);
+    } finally {
+      ui.stop();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   appendFile,
@@ -7,13 +7,15 @@ import {
   open,
   readFile,
   readdir,
-  realpath,
-  rename,
   rm,
   stat,
   writeFile,
 } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, posix, resolve } from 'node:path';
+
+import { replaceFile } from '@moonshot-ai/core/utils/fs';
+
+import picomatch from 'picomatch';
 
 import { listBaseDirtyEntries, snapshotBaseWip } from './baseWip';
 import {
@@ -43,8 +45,10 @@ import {
   worktreeAdd,
   worktreeAddNewBranch,
   worktreeRemove,
+  type GitOptions,
 } from './git';
-import { evaluateMissionGate } from './missionGate';
+import { readMarkdownDirCached } from './inboxCache';
+import { evaluateMissionGate, rebaseWaiversOf } from './missionGate';
 import type { TowerMissionGateResult, TowerMissionGitObservations } from './missionGate';
 import {
   ACTIVITY_LOG,
@@ -167,11 +171,13 @@ export interface TowerFindingInput {
 
 export interface TowerReviewInput {
   readonly target: string;
+  readonly reviewedTip?: string;
   readonly status: string;
   readonly merge: string;
   readonly findings: string;
   readonly checks?: readonly string[];
   readonly decision: string;
+  readonly acceptanceTip?: string;
 }
 
 export interface TowerReviewResult {
@@ -244,6 +250,7 @@ export interface TowerTeardownOptions {
 
 const FINDING_TYPES: readonly TowerFindingType[] = ['bug', 'improve', 'vuln', 'idea'];
 const PREPARED_OPERATION_TIMEOUT_MS = 60_000;
+const MISSIONS_INDEX_CLOSED_PREVIEW = 5;
 const PREPARED_OPERATION_MAX_BACKOFF_MS = 100;
 
 interface TowerStateSnapshot {
@@ -452,110 +459,38 @@ export class TowerStore {
   }
 
   private async reapStaleStateLock(lockPath: string): Promise<boolean> {
-    const guard = await this.acquireStateLockReaper(lockPath);
-    if (guard === undefined) return false;
+    const content = await this.readDeadStateLockHolder(lockPath);
+    if (content === undefined) return false;
+    const claimPath = `${lockPath}.reap`;
+    const claimToken = randomUUID();
     try {
-      let content: string;
-      try {
-        content = await readFile(lockPath, 'utf8');
-      } catch {
+      if (!(await createExclusively(claimPath, stateLockContent(claimToken)))) {
+        await this.reapStaleStateLock(claimPath);
         return false;
       }
-      const pid = Number(/^pid=(\d+)\b/.exec(content)?.[1]);
-      if (!Number.isSafeInteger(pid) || pid <= 0 || !(await this.stateLockHolderIsDead(pid))) {
-        return false;
-      }
-      let confirmed: string;
-      try {
-        confirmed = await readFile(lockPath, 'utf8');
-      } catch {
-        return false;
-      }
-      if (confirmed !== content || !(await this.stateLockHolderIsDead(pid))) return false;
-      try {
-        await rm(lockPath);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-        throw error;
-      }
+      if ((await this.readDeadStateLockHolder(lockPath)) !== content) return false;
+      await rm(lockPath);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
     } finally {
-      await this.releaseStateLockReaper(guard);
+      await this.releaseStateLock(claimPath, claimToken);
     }
   }
 
-  private async stateLockReaperRef(lockPath: string): Promise<string> {
-    let canonical: string;
+  private async readDeadStateLockHolder(lockPath: string): Promise<string | undefined> {
+    let content: string;
     try {
-      canonical = join(await realpath(dirname(lockPath)), basename(lockPath));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      canonical = resolve(
-        await realpath(this.repoRoot),
-        relative(this.repoRoot, lockPath),
-      );
+      content = await readFile(lockPath, 'utf8');
+    } catch {
+      return undefined;
     }
-    const suffix = createHash('sha256').update(canonical).digest('hex');
-    return `refs/tower/state-lock-reaper-${suffix}`;
-  }
-
-  private async readStateLockReaper(ref: string): Promise<string | undefined> {
-    try {
-      return await git(this.repoRoot, ['rev-parse', '--verify', '--quiet', ref]);
-    } catch (error) {
-      if (error instanceof GitError && error.exitCode === 1) return undefined;
-      throw error;
+    const pid = Number(/^pid=(\d+)\b/.exec(content)?.[1]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !(await this.stateLockHolderIsDead(pid))) {
+      return undefined;
     }
-  }
-
-  private async acquireStateLockReaper(
-    lockPath: string,
-  ): Promise<{ readonly ref: string; readonly token: string } | undefined> {
-    const ref = await this.stateLockReaperRef(lockPath);
-    const current = await this.readStateLockReaper(ref);
-    if (current !== undefined) {
-      const holder = await git(this.repoRoot, ['cat-file', '-p', current]);
-      const pid = Number(/^pid=(\d+)\b/.exec(holder)?.[1]);
-      if (!Number.isSafeInteger(pid) || pid <= 0 || !(await this.stateLockHolderIsDead(pid))) {
-        return undefined;
-      }
-    }
-    const token = await git(this.repoRoot, ['hash-object', '-w', '--stdin'], {
-      input: `pid=${String(process.pid)} since=${new Date().toISOString()} token=${randomUUID()}`,
-    });
-    try {
-      await git(this.repoRoot, [
-        'update-ref',
-        ref,
-        token,
-        current ?? '',
-      ]);
-      return { ref, token };
-    } catch (error) {
-      if (error instanceof GitError) {
-        const after = await this.readStateLockReaper(ref);
-        if (after === token) return { ref, token };
-        if (after !== current || /reference already exists|but expected/.test(error.stderr)) {
-          return undefined;
-        }
-      }
-      throw error;
-    }
-  }
-
-  private async releaseStateLockReaper(guard: {
-    readonly ref: string;
-    readonly token: string;
-  }): Promise<void> {
-    try {
-      await git(this.repoRoot, ['update-ref', '-d', guard.ref, guard.token]);
-    } catch (error) {
-      if (error instanceof GitError) {
-        const current = await this.readStateLockReaper(guard.ref);
-        if (current === undefined || current !== guard.token) return;
-      }
-      throw error;
-    }
+    return content;
   }
 
   private async stateLockHolderIsDead(pid: number): Promise<boolean> {
@@ -583,10 +518,7 @@ export class TowerStore {
     try {
       const handle = await open(lockPath, 'wx');
       try {
-        await handle.writeFile(
-          `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`,
-          'utf8',
-        );
+        await handle.writeFile(stateLockContent(token), 'utf8');
         return true;
       } catch (error) {
         await rm(lockPath, { force: true });
@@ -621,11 +553,11 @@ export class TowerStore {
   private async stateMissingError(): Promise<TowerProtocolError> {
     if (await this.isStateLost()) {
       return new TowerProtocolError(
-        'tower state was lost: .tower/comms/state.json is missing but the .tower/ directory still exists — the tower was initialized here and its comms state was deleted (e.g. by git clean), so all recorded mission, roster, and review history is gone. This operation is refused instead of silently running against an empty history; TowerStatus reports the loss, and TowerSend/TowerComplete recover a minimal state (stamped recoveredAt) automatically',
+        'tower state was lost: .tower/comms/state.json is missing but the .tower/ directory still exists — the tower was initialized here and its comms state was deleted (e.g. by git clean), so all recorded mission, roster, and review history is gone. This operation is refused instead of silently running against an empty history; tower.status reports the loss, and tower.send/tower.complete recover a minimal state (stamped recoveredAt) automatically',
       );
     }
     return new TowerProtocolError(
-      'tower is not initialized in this repository — run TowerInit first',
+      'tower is not initialized in this repository — run tower.init() first',
     );
   }
 
@@ -894,7 +826,7 @@ export class TowerStore {
     if (await this.isInitialized()) return this.load();
     if (!(await this.isStateLost())) {
       throw new TowerProtocolError(
-        'tower is not initialized in this repository — run TowerInit first',
+        'tower is not initialized in this repository — run tower.init() first',
       );
     }
     return this.recoverMinimalState();
@@ -909,7 +841,7 @@ export class TowerStore {
       const checkout = await this.checkedOutBranch();
       if (checkout === 'HEAD') {
         throw new TowerProtocolError(
-          'tower state was lost and the checkout is on a detached HEAD — the recovered minimal state takes the current checkout branch as its base, which a detached HEAD cannot provide; check out the previous base branch and retry, or run TowerInit with an explicit base',
+          'tower state was lost and the checkout is on a detached HEAD — the recovered minimal state takes the current checkout branch as its base, which a detached HEAD cannot provide; check out the previous base branch and retry, or run tower.init with an explicit base',
         );
       }
       const now = new Date().toISOString();
@@ -961,7 +893,7 @@ export class TowerStore {
     const tmp = `${file}.tmp-${String(process.pid)}-${randomUUID()}`;
     try {
       await writeFile(tmp, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-      await rename(tmp, file);
+      await replaceFile(tmp, file);
     } catch (error) {
       await rm(tmp, { force: true });
       throw error;
@@ -1150,7 +1082,7 @@ export class TowerStore {
 
   async plan(input: readonly TowerPlanInput[]): Promise<readonly TowerMission[]> {
     if (input.length === 0) {
-      throw new TowerProtocolError('TowerPlan needs at least one mission');
+      throw new TowerProtocolError('tower.plan needs at least one mission');
     }
     for (const item of input) {
       if (hasNonAsciiCharacters(item.title)) {
@@ -1266,7 +1198,7 @@ export class TowerStore {
         if (a.stem === b.stem || a.stem.startsWith(`${b.stem}/`) || b.stem.startsWith(`${a.stem}/`)) {
           if (depPathExists(a.id, b.id, byId) || depPathExists(b.id, a.id, byId)) continue;
           throw new TowerProtocolError(
-            `mission scopes overlap: ${a.id} ("${a.raw}") vs ${b.id} ("${b.raw}") without a dependency between them — split the shared files into exactly one mission, or wire a dependency so the merges serialize (TowerPlan and scope widening auto-add one when scopes overlap; if one of them is stale finished work, abandon it first (TowerMission status=abandoned))`,
+            `mission scopes overlap: ${a.id} ("${a.raw}") vs ${b.id} ("${b.raw}") without a dependency between them — split the shared files into exactly one mission, or wire a dependency so the merges serialize (tower.plan and scope widening auto-add one when scopes overlap; if one of them is stale finished work, abandon it first (tower.mission status=abandoned))`,
           );
         }
       }
@@ -1319,6 +1251,8 @@ export class TowerStore {
       readonly silent?: boolean;
       readonly validateOnly?: boolean;
       readonly completionPrepared?: boolean;
+      readonly completionTip?: string;
+      readonly completionKeyArtifacts?: readonly string[];
       readonly forceSave?: boolean;
       readonly inboxItems?: readonly TowerInboxItem[];
     } = {},
@@ -1327,6 +1261,7 @@ export class TowerStore {
     if (mission === undefined) {
       throw new TowerProtocolError(`unknown mission "${id}"`);
     }
+    const previousStatus = mission.status;
     if (callerName !== TOWER_NAME) {
       const caller = this.findAgent(state, callerName);
       if (caller?.kind !== 'worker' || caller.missionId !== id) {
@@ -1345,7 +1280,8 @@ export class TowerStore {
       patch.taskDrop === undefined &&
       patch.owner === undefined &&
       patch.scope === undefined &&
-      patch.spawnBase === undefined;
+      patch.spawnBase === undefined &&
+      !(mission.kind === 'artifact' && patch.status === 'completed');
     if (isNoOp) {
       if (options.forceSave === true) await this.save(state);
       return mission;
@@ -1353,7 +1289,7 @@ export class TowerStore {
 
     if (patch.status === 'merged') {
       throw new TowerProtocolError(
-        `mission ${id} cannot transition to merged through a generic mission patch — only TowerMerge records merged after its merge gate succeeds`,
+        `mission ${id} cannot transition to merged through a generic mission patch — only tower.merge records merged after its merge gate succeeds`,
       );
     }
     if (
@@ -1451,6 +1387,19 @@ export class TowerStore {
       }
     }
     if (options.validateOnly === true) return mission;
+    if (
+      mission.kind === 'artifact' &&
+      patch.status === 'completed' &&
+      patch.blocker === undefined
+    ) {
+      if (options.completionTip !== undefined) {
+        mission.completionTip = options.completionTip;
+        mission.keyArtifacts = [...(options.completionKeyArtifacts ?? [])];
+      } else if (previousStatus !== 'completed') {
+        mission.completionTip = undefined;
+        mission.keyArtifacts = undefined;
+      }
+    }
 
     await this.save(state);
     await this.renderMissionsIndex(state);
@@ -1505,14 +1454,18 @@ export class TowerStore {
     }
     if (!(await branchExists(this.repoRoot, mission.branch))) {
       throw new TowerProtocolError(
-        `mission ${mission.id} cannot transition to completed — its branch "${mission.branch}" does not exist, so no work has landed; a build mission must produce a diff on its branch: spawn a worker to do the work, or have the tower abandon the mission (status=abandoned) if it is no longer needed`,
+        mission.kind === 'artifact'
+          ? `mission ${mission.id} cannot transition to completed — its branch "${mission.branch}" does not exist, so no work has landed; an artifact mission must produce committed deliverables on its branch: spawn a worker to do the work, or have the tower abandon the mission (status=abandoned) if it is no longer needed`
+          : `mission ${mission.id} cannot transition to completed — its branch "${mission.branch}" does not exist, so no work has landed; a build mission must produce a diff on its branch: spawn a worker to do the work, or have the tower abandon the mission (status=abandoned) if it is no longer needed`,
       );
     }
     const base = await this.diffBase(state, mission);
     const changed = await diffNameOnly(this.repoRoot, base, mission.branch);
     if (changed.length === 0) {
       throw new TowerProtocolError(
-        `mission ${mission.id} cannot transition to completed — branch "${mission.branch}" has no changes vs "${base}"; a build mission must produce a diff on its branch: commit the work there first, or if the work turned out unnecessary, have the tower abandon the mission (status=abandoned) instead`,
+        mission.kind === 'artifact'
+          ? `mission ${mission.id} cannot transition to completed — branch "${mission.branch}" has no changes vs "${base}"; an artifact mission must produce a committed diff on its branch: commit the deliverables there first, or if the work turned out unnecessary, have the tower abandon the mission (status=abandoned) instead`
+          : `mission ${mission.id} cannot transition to completed — branch "${mission.branch}" has no changes vs "${base}"; a build mission must produce a diff on its branch: commit the work there first, or if the work turned out unnecessary, have the tower abandon the mission (status=abandoned) instead`,
       );
     }
   }
@@ -1524,13 +1477,14 @@ export class TowerStore {
     inboxItems?: readonly TowerInboxItem[],
   ): Promise<void> {
     const items = inboxItems ?? (await this.listInboxItems());
+    const reader = this.inboxReader(state, callerName);
     const unread = items.filter(
       (item) =>
-        this.inboxItemVisibleTo(callerName, item) && this.isInboxItemUnread(state, callerName, item),
+        this.inboxItemVisibleTo(callerName, item) && this.isInboxItemUnread(reader, item),
     );
     if (unread.length === 0) return;
     throw new TowerProtocolError(
-      `mission ${mission.id} cannot transition to completed — ${String(unread.length)} unread inbox message(s) for ${callerName}; call TowerInbox until no unread messages remain, incorporate anything new into the delivery, then retry status=completed`,
+      `mission ${mission.id} cannot transition to completed — ${String(unread.length)} unread inbox message(s) for ${callerName}; call tower.inbox.list() and tower.inbox.ack() until no unread messages remain, incorporate anything new into the delivery, then retry status=completed`,
     );
   }
 
@@ -1621,19 +1575,27 @@ export class TowerStore {
   async complete(
     callerName: string,
     report: string,
+    keyArtifacts: readonly string[] = [],
   ): Promise<TowerCompleteResult> {
     const trimmed = report.trim();
     if (trimmed.length === 0) {
-      throw new TowerProtocolError('TowerComplete report must not be empty');
+      throw new TowerProtocolError('tower.complete report must not be empty');
     }
+    const normalizedKeyArtifacts = normalizeArtifactPaths(keyArtifacts);
     return this.runPrepared(
       async () => {
         const snapshot = await this.loadSnapshot();
         const inbox = await this.listInboxSnapshot();
-        await this.completeLocked(callerName, trimmed, structuredClone(snapshot.state), {
-          validateOnly: true,
-          inboxItems: inbox.items,
-        });
+        await this.completeLocked(
+          callerName,
+          trimmed,
+          normalizedKeyArtifacts,
+          structuredClone(snapshot.state),
+          {
+            validateOnly: true,
+            inboxItems: inbox.items,
+          },
+        );
         return { snapshot, inboxFiles: inbox.files, inboxItems: inbox.items };
       },
       (prepared) =>
@@ -1642,7 +1604,7 @@ export class TowerStore {
             prepared.snapshot,
             prepared.inboxFiles,
           );
-          return this.completeLocked(callerName, trimmed, state, {
+          return this.completeLocked(callerName, trimmed, normalizedKeyArtifacts, state, {
             completionPrepared: true,
             inboxItems: prepared.inboxItems,
           });
@@ -1653,6 +1615,7 @@ export class TowerStore {
   private async completeLocked(
     callerName: string,
     report: string,
+    keyArtifacts: readonly string[],
     state: TowerState,
     options: TowerCompletionLockedOptions,
   ): Promise<TowerCompleteResult> {
@@ -1663,32 +1626,111 @@ export class TowerStore {
         : undefined;
     if (callerName === TOWER_NAME || caller?.kind !== 'worker' || ownedMission === undefined) {
       if (caller?.kind === 'worker' && state.recoveredAt !== undefined) {
-        return this.completeStateLostLocked(caller, report, state, state.recoveredAt, options);
+        return this.completeStateLostLocked(
+          caller,
+          report,
+          keyArtifacts,
+          state,
+          state.recoveredAt,
+          options,
+        );
       }
       if (caller?.kind === 'worker' && caller.missionId !== undefined) {
         throw new TowerProtocolError(`unknown mission "${caller.missionId}"`);
       }
       throw new TowerProtocolError(
-        `agent "${callerName}" cannot use TowerComplete — only the worker who owns a mission can complete it`,
+        `agent "${callerName}" cannot use tower.complete — only the worker who owns a mission can complete it`,
       );
     }
     const beforeMission = ownedMission;
-    const wasCompleted = beforeMission.status === 'completed';
-    const subject = beforeMission.kind === 'survey' ? 'survey-summary' : 'review-request';
-    if (wasCompleted) {
-      const existing = await this.findCompletionMessage(
-        callerName,
-        beforeMission,
-        subject,
-        report,
-        options.inboxItems,
+    if (beforeMission.kind !== 'artifact' && keyArtifacts.length > 0) {
+      throw new TowerProtocolError('tower.complete key_artifacts is only supported for artifact missions');
+    }
+    if (beforeMission.kind === 'artifact' && keyArtifacts.length === 0) {
+      throw new TowerProtocolError(
+        `tower.complete key_artifacts for artifact mission ${beforeMission.id} must name at least one committed key deliverable`,
       );
-      if (existing !== undefined) {
-        return {
-          mission: beforeMission,
-          message: { item: existing, missionId: beforeMission.id },
-          notificationCreated: false,
-        };
+    }
+    const wasCompleted = beforeMission.status === 'completed';
+    const subject =
+      beforeMission.kind === 'survey'
+        ? 'survey-summary'
+        : beforeMission.kind === 'artifact'
+          ? 'acceptance-request'
+          : 'review-request';
+    let completionTip: string | undefined;
+    let completionBase: string | undefined;
+    let completionChanged: readonly string[] = [];
+    if (beforeMission.kind === 'artifact') {
+      if (!(await branchExists(this.repoRoot, beforeMission.branch))) {
+        if (options.completionPrepared === true) {
+          throw new TowerProtocolError(
+            `artifact mission ${beforeMission.id} cannot complete — its branch "${beforeMission.branch}" does not exist, so there are no committed deliverables to accept`,
+          );
+        }
+      } else {
+        completionTip = await branchTip(this.repoRoot, beforeMission.branch);
+        completionBase = await this.diffBase(state, beforeMission);
+        completionChanged = await diffNameOnly(this.repoRoot, completionBase, completionTip);
+        if (completionChanged.length === 0) {
+          if (options.completionPrepared === true) {
+            throw new TowerProtocolError(
+              `artifact mission ${beforeMission.id} cannot complete — branch "${beforeMission.branch}" has no changes vs "${completionBase}"; commit the deliverables there first`,
+            );
+          }
+        } else {
+          const changed = new Set(completionChanged);
+          const uncommitted = keyArtifacts.filter((path) => !changed.has(path));
+          if (uncommitted.length > 0) {
+            throw new TowerProtocolError(
+              `tower.complete key_artifacts for artifact mission ${beforeMission.id} must name paths from the committed branch diff; not found: ${uncommitted.join(', ')}`,
+            );
+          }
+          const outOfScope = keyArtifacts.filter(
+            (path) => !beforeMission.scope.some((glob) => picomatch.isMatch(path, glob)),
+          );
+          if (outOfScope.length > 0) {
+            throw new TowerProtocolError(
+              `tower.complete key_artifacts for artifact mission ${beforeMission.id} must stay inside its scope (${beforeMission.scope.join(', ')}): ${outOfScope.join(', ')}`,
+            );
+          }
+          const missingAtTip: string[] = [];
+          for (const path of keyArtifacts) {
+            const type = await tryGit(this.repoRoot, ['cat-file', '-t', `${completionTip}:${path}`]);
+            if (type !== 'blob') missingAtTip.push(path);
+          }
+          if (missingAtTip.length > 0) {
+            throw new TowerProtocolError(
+              `tower.complete key_artifacts for artifact mission ${beforeMission.id} must name files present at completion tip ${completionTip.slice(0, 7)}; missing or not files: ${missingAtTip.join(', ')}`,
+            );
+          }
+        }
+      }
+    }
+    const completionReport =
+      beforeMission.kind === 'artifact' && completionTip !== undefined && completionBase !== undefined
+        ? artifactAcceptanceReport(report, keyArtifacts, completionChanged, completionTip)
+        : report;
+    const sameCompletion =
+      beforeMission.kind !== 'artifact' ||
+      (beforeMission.completionTip === completionTip &&
+        sameArtifactPaths(beforeMission.keyArtifacts, keyArtifacts));
+    if (wasCompleted) {
+      if (sameCompletion) {
+        const existing = await this.findCompletionMessage(
+          callerName,
+          beforeMission,
+          subject,
+          completionReport,
+          options.inboxItems,
+        );
+        if (existing !== undefined) {
+          return {
+            mission: beforeMission,
+            message: { item: existing, missionId: beforeMission.id },
+            notificationCreated: false,
+          };
+        }
       }
       if (options.completionPrepared !== true) {
         await this.assertCompletable(state, beforeMission);
@@ -1700,7 +1742,7 @@ export class TowerStore {
       beforeMission.id,
       { status: 'completed' },
       state,
-      options,
+      { ...options, completionTip, completionKeyArtifacts: keyArtifacts },
     );
     if (options.validateOnly === true) {
       return { mission, notificationCreated: false };
@@ -1711,7 +1753,7 @@ export class TowerStore {
         {
           to: TOWER_NAME,
           subject,
-          body: report,
+          body: completionReport,
           scope: mission.id,
           action: 'complete',
         },
@@ -1724,7 +1766,7 @@ export class TowerStore {
         activityLogError: message.activityLogError,
       };
     } catch (error) {
-      const existing = await this.findCompletionMessage(callerName, mission, subject, report);
+      const existing = await this.findCompletionMessage(callerName, mission, subject, completionReport);
       return {
         mission,
         message:
@@ -1738,11 +1780,16 @@ export class TowerStore {
   private async completeStateLostLocked(
     caller: TowerRosterEntry,
     report: string,
+    keyArtifacts: readonly string[],
     state: TowerState,
     recoveredAt: string,
     options: TowerCompletionLockedOptions,
   ): Promise<TowerCompleteResult> {
     const subject = 'completion-report-state-lost';
+    const completionReport =
+      keyArtifacts.length > 0
+        ? `Key artifacts:\n${keyArtifacts.map((path) => `- ${path}`).join('\n')}\n\n${report}`
+        : report;
     const items = options.inboxItems ?? (await this.listInboxItems());
     const existing = items.find(
       (item) =>
@@ -1750,7 +1797,7 @@ export class TowerStore {
         item.to === TOWER_NAME &&
         item.subject === subject &&
         item.action === 'complete' &&
-        item.body === report,
+        item.body === completionReport,
     );
     if (existing !== undefined) {
       return {
@@ -1768,7 +1815,7 @@ export class TowerStore {
         {
           to: TOWER_NAME,
           subject,
-          body: report,
+          body: completionReport,
           action: 'complete',
         },
         state,
@@ -1819,6 +1866,31 @@ export class TowerStore {
     return items.slice(0, Math.max(1, limit));
   }
 
+  async hasIncomingUnread(): Promise<boolean> {
+    const state = await this.load();
+    const reader = this.inboxReader(state, TOWER_NAME);
+    return (await this.listInboxItems()).some(
+      (item) =>
+        item.from !== TOWER_NAME &&
+        (item.to === TOWER_NAME || item.to === BROADCAST_NAME) &&
+        this.isInboxItemUnread(reader, item),
+    );
+  }
+
+  async inboxCounts(
+    callerName: string,
+  ): Promise<{ readonly unread: number; readonly total: number }> {
+    const state = await this.load();
+    const reader = this.inboxReader(state, callerName);
+    const items = (await this.listInboxItems()).filter((item) =>
+      this.inboxItemVisibleTo(callerName, item),
+    );
+    return {
+      unread: items.filter((item) => this.isInboxItemUnread(reader, item)).length,
+      total: items.length,
+    };
+  }
+
   async ackInbox(callerName: string, messageIds: readonly string[]): Promise<number> {
     return this.withStateLock(async () => {
       const state = await this.load();
@@ -1851,70 +1923,61 @@ export class TowerStore {
     state: TowerState,
     callerName: string,
   ): Promise<TowerInboxItem[]> {
+    const reader = this.inboxReader(state, callerName);
     return (await this.listInboxItems()).filter(
       (item) =>
-        this.inboxItemVisibleTo(callerName, item) && this.isInboxItemUnread(state, callerName, item),
+        this.inboxItemVisibleTo(callerName, item) && this.isInboxItemUnread(reader, item),
     );
   }
 
-  private isInboxItemUnread(
+  private inboxReader(
     state: TowerState,
     callerName: string,
+  ): { readonly ackIds: ReadonlySet<string>; readonly since?: string } {
+    if (callerName === TOWER_NAME) return { ackIds: new Set(state.inboxAckIds) };
+    const entry = this.findAgent(state, callerName);
+    return {
+      ackIds: new Set(entry?.inboxAckIds),
+      since: entry?.lastInboxReadAt ?? entry?.spawnedAt,
+    };
+  }
+
+  private isInboxItemUnread(
+    reader: { readonly ackIds: ReadonlySet<string>; readonly since?: string },
     item: TowerInboxItem,
   ): boolean {
-    const entry = callerName === TOWER_NAME ? undefined : this.findAgent(state, callerName);
-    const ackIds = callerName === TOWER_NAME ? state.inboxAckIds : entry?.inboxAckIds;
-    if (ackIds?.includes(item.messageId) === true) return false;
-    if (callerName === TOWER_NAME) return true;
-    const since = entry?.lastInboxReadAt ?? entry?.spawnedAt;
-    return since === undefined || item.sentAt > since;
+    if (reader.ackIds.has(item.messageId)) return false;
+    return reader.since === undefined || item.sentAt > reader.since;
   }
 
   private async listInboxItems(): Promise<TowerInboxItem[]> {
     return (await this.listInboxSnapshot()).items;
   }
 
-  private async listInboxSnapshot(): Promise<{
+  private listInboxSnapshot(): Promise<{
     readonly items: TowerInboxItem[];
     readonly files: readonly string[];
   }> {
-    let files: string[];
-    try {
-      files = await readdir(this.abs(INBOX_DIR));
-    } catch {
-      return { items: [], files: [] };
-    }
-    const candidates = files.filter((file) => file.endsWith('.md'));
-    const loaded = await mapWithConcurrency(
-      candidates,
-      TOWER_FILE_IO_CONCURRENCY,
-      async (file): Promise<TowerInboxItem | undefined> => {
-        const rel = join(INBOX_DIR, file);
-        let text: string;
-        try {
-          text = await readFile(this.abs(rel), 'utf8');
-        } catch {
-          return undefined;
-        }
-        const { fields, body } = parseFrontmatter(text);
-        if (fields['type'] !== 'inbox') return undefined;
-        return {
-          messageId: fields['message_id'] ?? rel,
-          file: rel,
-          from: fields['from'] ?? 'unknown',
-          to: fields['to'] ?? '',
-          subject: fields['subject'] ?? '',
-          sentAt: fields['sent_at'] ?? '',
-          scope: fields['scope'],
-          action: fields['action'],
-          consentRef: fields['consent_ref'],
-          body,
-        };
-      },
-    );
-    const items = loaded.filter((item): item is TowerInboxItem => item !== undefined);
-    items.sort((a, b) => b.sentAt.localeCompare(a.sentAt) || a.file.localeCompare(b.file));
-    return { items, files: candidates.toSorted() };
+    return readMarkdownDirCached(this.abs(INBOX_DIR), (file, text) => {
+      const rel = join(INBOX_DIR, file);
+      const { fields, body } = parseFrontmatter(text);
+      if (fields['type'] !== 'inbox') return undefined;
+      return {
+        messageId: fields['message_id'] ?? rel,
+        file: rel,
+        from: fields['from'] ?? 'unknown',
+        to: fields['to'] ?? '',
+        subject: fields['subject'] ?? '',
+        sentAt: fields['sent_at'] ?? '',
+        scope: fields['scope'],
+        action: fields['action'],
+        consentRef: fields['consent_ref'],
+        body,
+      };
+    }).then(({ items, files }) => ({
+      items: items.toSorted((a, b) => b.sentAt.localeCompare(a.sentAt) || a.file.localeCompare(b.file)),
+      files,
+    }));
   }
 
   async fileFinding(callerName: string, input: TowerFindingInput): Promise<string> {
@@ -2052,6 +2115,12 @@ export class TowerStore {
     const callerEntry = this.assertReviewSubmission(callerName, input, state);
     const existing = options.existing;
     const reviewedCommit = options.reviewedCommit;
+    const claimedTip = input.reviewedTip ?? callerEntry?.reviewTargetTip;
+    if (callerEntry !== undefined && claimedTip !== undefined && claimedTip !== reviewedCommit) {
+      throw new TowerProtocolError(
+        `review target "${input.target}" advanced since this review started or was audited (expected ${claimedTip.slice(0, 7)}, current ${reviewedCommit.slice(0, 7)}) — refusing to stamp ${reviewedCommit.slice(0, 7)} with a verdict on ${claimedTip.slice(0, 7)}: inspect the new diff up to "${reviewedCommit}" and retry tower.review with reviewed_tip="${reviewedCommit}" only if that tip passes, otherwise report to the tower via tower.send so it can spawn a fresh reviewer on the current tip`,
+      );
+    }
     const reviewMissionId =
       callerEntry === undefined
         ? resolveMissionByBranch(state, input.target)?.id
@@ -2060,6 +2129,34 @@ export class TowerStore {
       reviewMissionId !== undefined
         ? state.missions.find((mission) => mission.id === reviewMissionId)
         : resolveMissionByBranch(state, input.target);
+    const artifactTowerFeedback = callerName === TOWER_NAME && reviewMission?.kind === 'artifact';
+    if (
+      artifactTowerFeedback &&
+      reviewMission !== undefined &&
+      input.status === 'clean' &&
+      input.merge === 'merge'
+    ) {
+      if (reviewMission.completionTip === undefined) {
+        throw new TowerProtocolError(
+          `artifact mission ${reviewMission.id} has no completion tip recorded — its acceptance-request cannot be bound to an exact branch tip. Ask the worker to run tower.complete (inside TowerExec) at the current tip with key_artifacts, present those key artifacts and the whole-tip approval scope, then record tower.review again immediately when the user has asked for the merge, otherwise only after explicit user approval.`,
+        );
+      }
+      if (input.acceptanceTip === undefined) {
+        throw new TowerProtocolError(
+          `artifact mission ${reviewMission.id} requires acceptance_tip from the latest tower.complete acceptance-request — present the latest request and pass its completion tip explicitly`,
+        );
+      }
+      if (input.acceptanceTip !== reviewMission.completionTip) {
+        throw new TowerProtocolError(
+          `artifact acceptance references ${input.acceptanceTip.slice(0, 7)}, but the latest acceptance-request for mission ${reviewMission.id} covers ${reviewMission.completionTip.slice(0, 7)} — the acceptance is tied to a different presentation; present the latest request and pass its acceptance_tip`,
+        );
+      }
+      if (reviewedCommit !== reviewMission.completionTip) {
+        throw new TowerProtocolError(
+          `branch "${input.target}" advanced after the artifact acceptance-request (completion ${reviewMission.completionTip.slice(0, 7)}, current ${reviewedCommit.slice(0, 7)}) — the delivery at the current tip has not been accepted. Ask the worker to run tower.complete (inside TowerExec) at the current tip with key_artifacts, present those key artifacts and the whole-tip approval scope, then record fresh acceptance with tower.review immediately when the user has asked for the merge, otherwise only after explicit user approval.`,
+        );
+      }
+    }
     const activityLogErrors: string[] = [];
     let review = await this.findReviewRecovery(
       state,
@@ -2072,9 +2169,9 @@ export class TowerStore {
       options.activityLogRefs,
     );
     const myRounds = existing.filter((candidate) => candidate.reviewer === callerName).length;
-    if (review === undefined && myRounds >= MAX_REVIEW_ROUNDS) {
+    if (!artifactTowerFeedback && review === undefined && myRounds >= MAX_REVIEW_ROUNDS) {
       throw new TowerProtocolError(
-        `branch "${input.target}" has already been through ${String(MAX_REVIEW_ROUNDS)} review rounds by "${callerName}" — the rework loop is not converging, so another round from the same reviewer is refused; redirect instead: reassign the work (spawn a different worker or a fresh reviewer), split the mission into smaller pieces, or descope it (TowerMission status=abandoned)`,
+        `branch "${input.target}" has already been through ${String(MAX_REVIEW_ROUNDS)} review rounds by "${callerName}" — the rework loop is not converging, so another round from the same reviewer is refused; redirect instead: reassign the work (spawn a different worker or a fresh reviewer), split the mission into smaller pieces, or descope it (tower.mission status=abandoned)`,
       );
     }
     if (options.validateOnly === true) {
@@ -2557,7 +2654,7 @@ export class TowerStore {
         if (closed.length > 0) {
           throw await block(
             'branch-owned-by-closed-missions',
-            `merge blocked: branch "${branch}" resolves only to closed mission(s) ${closed.map((candidate) => `${candidate.id} (${candidate.status})`).join(', ')} — TowerMerge never flips a closed mission's status; re-plan the work under a new title if it should land`,
+            `merge blocked: branch "${branch}" resolves only to closed mission(s) ${closed.map((candidate) => `${candidate.id} (${candidate.status})`).join(', ')} — tower.merge never flips a closed mission's status; re-plan the work under a new title if it should land`,
           );
         }
         throw new TowerProtocolError(`no tower mission owns branch "${branch}"`);
@@ -2760,7 +2857,7 @@ export class TowerStore {
     return this.withStateLock(async () => {
       if (callerName !== TOWER_NAME) {
         throw new TowerProtocolError(
-          `agent "${callerName}" cannot rebase a mission branch — only the tower runs TowerRebase; a worker rebases only when the tower asks it to`,
+          `agent "${callerName}" cannot rebase a mission branch — only the tower runs tower.rebase; a worker rebases only when the tower asks it to`,
         );
       }
       const state = await this.load();
@@ -2794,12 +2891,25 @@ export class TowerStore {
       );
       if (busyWorkers.length > 0) {
         throw new TowerProtocolError(
-          `worker(s) ${busyWorkers.map((worker) => worker.name).join(', ')} are mid-turn — rebasing under a running worker could race its edits; TowerSend a message asking for a worker-run rebase, or retry once every worker is idle`,
+          `worker(s) ${busyWorkers.map((worker) => worker.name).join(', ')} are mid-turn — rebasing under a running worker could race its edits; tower.send a message asking for a worker-run rebase, or retry once every worker is idle`,
         );
       }
       if (activeAgentIds === undefined && workers.length > 0) {
         throw new TowerProtocolError(
-          `worker runtime for ${workers.map((worker) => worker.name).join(', ')} cannot be observed authoritatively — unknown is not idle; retry TowerRebase from the main tower agent`,
+          `worker runtime for ${workers.map((worker) => worker.name).join(', ')} cannot be observed authoritatively — unknown is not idle; retry tower.rebase from the main tower agent`,
+        );
+      }
+      const busyReviewers = state.roster.agents.filter(
+        (agent) =>
+          agent.kind === 'reviewer' &&
+          agent.diedAt === undefined &&
+          (agent.reviewMissionId === mission.id ||
+            (agent.reviewMissionId === undefined && agent.reviewTarget === mission.branch)) &&
+          activeAgentIds?.has(agent.agentId) === true,
+      );
+      if (busyReviewers.length > 0) {
+        throw new TowerProtocolError(
+          `reviewer(s) ${busyReviewers.map((reviewer) => reviewer.name).join(', ')} are mid-review on "${mission.branch}" — wait for their review to be submitted before rebasing so their verdict stays bound to the tip they audited`,
         );
       }
       if (!(await branchExists(this.repoRoot, mission.branch))) {
@@ -2874,7 +2984,9 @@ export class TowerStore {
         await this.assertRebaseRecovered(worktreeAbs, gitDir, mission, fromCommit);
         if (inProgress && files.length > 0) {
           mission.blockers.push(
-            `tower rebase onto ${state.base} conflicted in: ${files.join(', ')} — the rebase was aborted and your worktree is back to the pre-rebase state. Resolve it yourself: run \`git rebase ${state.base}\` in your worktree, fix the listed conflicts, \`git add\` the resolved files, then continue with \`GIT_EDITOR=true git rebase --continue\` (a plain \`git rebase --continue\` opens an editor and hangs a non-interactive shell). Re-run your tests, then clear this blocker (TowerMission clear_blockers) and TowerSend the tower asking for a fresh review — a worker-run rebase is not covered by the clean-rebase waiver, so the moved tip needs a new clean review before the merge can land`,
+            mission.kind === 'artifact'
+              ? `tower rebase onto ${state.base} conflicted in: ${files.join(', ')} — the rebase was aborted and your worktree is back to the pre-rebase state. Resolve it yourself: run \`git rebase ${state.base}\` in your worktree, fix the listed conflicts, \`git add\` the resolved files, then continue with \`GIT_EDITOR=true git rebase --continue\` (a plain \`git rebase --continue\` opens an editor and hangs a non-interactive shell). Re-run your checks, clear this blocker (tower.mission clear_blockers), then run tower.complete with the current report and key_artifacts so the tower can present the new acceptance-request for fresh artifact acceptance of the entire tip — the moved tip cannot reuse the old acceptance`
+              : `tower rebase onto ${state.base} conflicted in: ${files.join(', ')} — the rebase was aborted and your worktree is back to the pre-rebase state. Resolve it yourself: run \`git rebase ${state.base}\` in your worktree, fix the listed conflicts, \`git add\` the resolved files, then continue with \`GIT_EDITOR=true git rebase --continue\` (a plain \`git rebase --continue\` opens an editor and hangs a non-interactive shell). Re-run your tests, then clear this blocker (tower.mission clear_blockers) and tower.send the tower asking for a fresh review — a worker-run rebase is not covered by the clean-rebase waiver, so the moved tip needs a new clean review before the merge can land`,
           );
           mission.status = 'blocked';
           await this.save(state);
@@ -2916,6 +3028,7 @@ export class TowerStore {
           `recovery-required: rebase of mission ${id} returned success but its postconditions failed (${problems.join('; ')}) — no review waiver was recorded; inspect the worktree and branch before retrying`,
         );
       }
+      mission.rebaseWaivers = [...rebaseWaiversOf(mission), { fromCommit, toCommit }];
       mission.lastRebase = { fromCommit, toCommit };
       await this.save(state);
       await this.renderMissionsIndex(state);
@@ -2971,7 +3084,12 @@ export class TowerStore {
     return state.base;
   }
 
-  async addWorktree(worktree: string, branch: string, base: string): Promise<TowerAddWorktreeResult> {
+  async addWorktree(
+    worktree: string,
+    branch: string,
+    base: string,
+    options: GitOptions = {},
+  ): Promise<TowerAddWorktreeResult> {
     const rel = join(WORKTREES_DIR, worktree);
     let spawnBase: string | undefined;
     if (await branchExists(this.repoRoot, branch)) {
@@ -2979,16 +3097,16 @@ export class TowerStore {
       const mission = state.missions.find((m) => m.worktree === worktree && m.branch === branch);
       const registered = await isRegisteredWorktree(this.repoRoot, this.abs(rel));
       const checkedOut = registered
-        ? await tryGit(this.abs(rel), ['rev-parse', '--abbrev-ref', 'HEAD'])
+        ? await tryGit(this.abs(rel), ['rev-parse', '--abbrev-ref', 'HEAD'], options)
         : null;
       if (mission?.owner === undefined && checkedOut?.trim() !== branch) {
         throw new TowerProtocolError(unownedBranchMessage(branch));
       }
-      await worktreeAdd(this.repoRoot, this.abs(rel), branch);
+      await worktreeAdd(this.repoRoot, this.abs(rel), branch, options);
       await this.appendLog(TOWER_NAME, 'worktree.add', { worktree, branch, base, spawn_base: spawnBase });
       return { rel, spawnBase };
     }
-    const dirty = await listBaseDirtyEntries(this.repoRoot);
+    const dirty = await listBaseDirtyEntries(this.repoRoot, options);
     if (dirty.some((entry) => entry.unmerged)) {
       throw new TowerProtocolError(
         'the base checkout has unmerged paths (an in-progress merge, rebase, or cherry-pick) — finish or abort it before spawning workers',
@@ -3015,9 +3133,10 @@ export class TowerStore {
         base,
         dirty.map((entry) => entry.path),
         `tower: snapshot of uncommitted base checkout changes (worktree ${worktree})`,
+        options,
       )) ?? undefined;
     try {
-      await worktreeAddNewBranch(this.repoRoot, this.abs(rel), branch, spawnBase ?? base);
+      await worktreeAddNewBranch(this.repoRoot, this.abs(rel), branch, spawnBase ?? base, options);
     } catch (error) {
       if (await branchExists(this.repoRoot, branch)) {
         throw new TowerProtocolError(unownedBranchMessage(branch));
@@ -3120,24 +3239,44 @@ export class TowerStore {
   }
 
   private async renderMissionsIndex(state: TowerState): Promise<void> {
-    const rows = state.missions.map(
+    const open = state.missions.filter(isOpenMission);
+    const closed = state.missions.filter((mission) => !isOpenMission(mission));
+    const byId = new Map(state.missions.map((mission) => [mission.id, mission] as const));
+    const rows = open.map(
       (m) =>
-        `| ${m.id} | ${m.title} | ${m.branch} | ${m.worktree} | ${STATUS_EMOJI[m.status]} | ${m.owner ?? '—'} |`,
+        `| ${m.id} | ${m.title} | ${m.branch} | ${m.worktree} | ${STATUS_EMOJI[m.status]} | ${m.owner ?? '—'} | ${m.kind} |`,
     );
-    const deps = state.missions
-      .flatMap((m) => m.deps.map((dep) => `${dep} → ${m.id}`))
+    const deps = open
+      .flatMap((m) =>
+        m.deps.map((dep) => {
+          const target = byId.get(dep);
+          const label =
+            target !== undefined && !isOpenMission(target) ? `${dep} (${target.status})` : dep;
+          return `${label} → ${m.id}`;
+        }),
+      )
       .join('\n');
-    const scopes = state.missions
+    const scopes = open
       .map((m) => `- ${m.id}${m.kind === 'survey' ? ' (survey — informational, reserves nothing)' : ''}: ${m.scope.join(', ')}`)
       .join('\n');
+    const recentClosed = closed.slice(-MISSIONS_INDEX_CLOSED_PREVIEW).toReversed();
+    const closedSummary =
+      closed.length === 0
+        ? 'Closed: (none)'
+        : `Closed: ${String(closed.length)} mission(s) omitted from this index (latest: ${recentClosed
+            .map((m) => `${m.id} ${STATUS_EMOJI[m.status]} ${m.status}`)
+            .join(', ')}${closed.length > recentClosed.length ? ', …' : ''}) — full history stays in state.json and .tower/comms/missions/ (or tower.missions({ include_closed: true }))`;
     const content = [
       '# MISSIONS',
       '',
       '<!-- Generated by tower tools from state.json — do not edit by hand. -->',
       '',
-      '| ID | Mission | Branch | Worktree | Status | Owner |',
-      '| -- | ------- | ------ | -------- | ------ | ----- |',
+      `Open: ${String(open.length)} · ${closedSummary}`,
+      '',
+      '| ID | Mission | Branch | Worktree | Status | Owner | Kind |',
+      '| -- | ------- | ------ | -------- | ------ | ----- | ---- |',
       ...rows,
+      ...(rows.length === 0 ? ['| — | (no open missions) | — | — | — | — | — |'] : []),
       '',
       'Status: 🟡 planned · 🔵 active · 🟢 completed · 🔴 blocked · ⏸️ paused · ✅ merged · 🚫 abandoned',
       `Mode: ${state.mode} — Base: ${state.base}`,
@@ -3157,11 +3296,11 @@ export class TowerStore {
     const content = [
       `# Mission ${mission.id}: ${mission.title}${mission.kind === 'survey' ? ' 🔍 (read-only survey)' : ''}`,
       '',
-      '<!-- Generated by tower tools from state.json — update via the TowerMission tool. -->',
+      '<!-- Generated by tower from state.json — update via tower.mission. -->',
       '',
-      '| Branch | Worktree | Status | Scope | Owner |',
-      '| ------ | -------- | ------ | ----- | ----- |',
-      `| ${mission.branch} | ${mission.worktree} | ${STATUS_EMOJI[mission.status]} | ${mission.scope.join(', ')} | ${mission.owner ?? '—'} |`,
+      '| Branch | Worktree | Status | Scope | Owner | Kind |',
+      '| ------ | -------- | ------ | ----- | ----- | ---- |',
+      `| ${mission.branch} | ${mission.worktree} | ${STATUS_EMOJI[mission.status]} | ${mission.scope.join(', ')} | ${mission.owner ?? '—'} | ${mission.kind} |`,
       '',
       ...(mission.context !== undefined
         ? ['## Context — the user\'s own words, verbatim', '', mission.context, '']
@@ -3197,35 +3336,93 @@ export class TowerStore {
     const ext = dot === -1 ? '' : rel.slice(dot);
     for (let attempt = 0; attempt < 100; attempt++) {
       const candidate = attempt === 0 ? rel : `${stem}-${attempt + 1}${ext}`;
-      const temporary = `${candidate}.tmp-${String(process.pid)}-${randomUUID()}`;
-      try {
-        const handle = await open(this.abs(temporary), 'wx');
-        try {
-          await handle.writeFile(content, 'utf8');
-        } finally {
-          await handle.close();
-        }
-        await link(this.abs(temporary), this.abs(candidate));
-        await rm(this.abs(temporary), { force: true });
-        return candidate;
-      } catch (error) {
-        await rm(this.abs(temporary), { force: true });
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === 'EEXIST') continue;
-        if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
-          try {
-            await writeFile(this.abs(candidate), content, { encoding: 'utf8', flag: 'wx' });
-            return candidate;
-          } catch (fallbackError) {
-            if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') continue;
-            throw fallbackError;
-          }
-        }
-        throw error;
-      }
+      if (await createExclusively(this.abs(candidate), content)) return candidate;
     }
     throw new TowerProtocolError(`could not create a unique file for ${rel}`);
   }
+}
+
+function stateLockContent(token: string): string {
+  return `pid=${String(process.pid)} since=${new Date().toISOString()} token=${token}`;
+}
+
+async function createExclusively(path: string, content: string): Promise<boolean> {
+  const temporary = `${path}.tmp-${String(process.pid)}-${randomUUID()}`;
+  try {
+    const handle = await open(temporary, 'wx');
+    try {
+      await handle.writeFile(content, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    await link(temporary, path);
+    await rm(temporary, { force: true });
+    return true;
+  } catch (error) {
+    await rm(temporary, { force: true });
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') return false;
+    if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
+      try {
+        await writeFile(path, content, { encoding: 'utf8', flag: 'wx' });
+        return true;
+      } catch (fallbackError) {
+        if ((fallbackError as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw fallbackError;
+      }
+    }
+    throw error;
+  }
+}
+
+function normalizeArtifactPaths(paths: readonly string[]): string[] {
+  const normalized = paths.map((path) => {
+    const trimmed = path.trim();
+    const candidate = posix.normalize(trimmed.replaceAll('\\', '/'));
+    if (
+      trimmed.length === 0 ||
+      /[\0\r\n]/.test(trimmed) ||
+      candidate === '.' ||
+      candidate === '..' ||
+      candidate.startsWith('../') ||
+      posix.isAbsolute(candidate)
+    ) {
+      throw new TowerProtocolError(
+        `tower.complete key_artifacts entries must be non-empty relative file paths inside the repository; received "${path}"`,
+      );
+    }
+    return candidate;
+  });
+  return [...new Set(normalized)];
+}
+
+function sameArtifactPaths(left: readonly string[] | undefined, right: readonly string[]): boolean {
+  return (
+    left !== undefined &&
+    left.length === right.length &&
+    left.every((path, index) => path === right[index])
+  );
+}
+
+function artifactAcceptanceReport(
+  report: string,
+  keyArtifacts: readonly string[],
+  changed: readonly string[],
+  completionTip: string,
+): string {
+  const key = new Set(keyArtifacts);
+  const additional = changed.filter((path) => !key.has(path));
+  return [
+    'Key artifacts for acceptance:',
+    ...keyArtifacts.map((path) => `- ${path}`),
+    '',
+    `Completion tip: ${completionTip}`,
+    'Approval authorizes the entire current mission tip presented for acceptance, not only these key artifacts.',
+    `Additional committed files included in this approval: ${String(additional.length)}.`,
+    'Optional full manifest: inspect the current mission branch diff on request; reading every path is not required.',
+    '',
+    report,
+  ].join('\n');
 }
 
 function reviewDocumentBody(input: TowerReviewInput): string {
