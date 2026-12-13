@@ -1,27 +1,37 @@
-import { rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
 import { IMcpManagementService } from '@moonshot-ai/agent-core-v2';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { describe, expect, it, vi } from 'vitest';
 
 import { defineKlientConformance } from './helpers/conformance.js';
 import { createKlient, serveKlientIpc, type KlientIpcHost } from '../src/transports/ipc/index.js';
+import { IpcChannel } from '../src/transports/ipc/channel.js';
 import { makeEngine, type TestEngine } from './helpers/engine.js';
+
+function socketPathOf(path: string): string {
+  return process.platform === 'win32' ? `\\\\.\\pipe\\klient-${randomUUID()}` : path;
+}
 
 defineKlientConformance('ipc', async () => {
   const { homeDir, app } = await makeEngine();
-  const socketPath = join(homeDir, 'klient.sock');
+  const socketPath = socketPathOf(join(homeDir, 'klient.sock'));
   const host = await serveKlientIpc({ scope: app, socketPath });
   const klient = createKlient({ socketPath });
+  const raw = new IpcChannel({ socketPath });
   return {
     klient,
     app,
+    call: raw.call.bind(raw),
+    stream: raw.stream.bind(raw),
     cleanup: async () => {
       await klient.close();
+      await raw.close();
       await host.close();
       app.dispose();
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+      await removeDirectory(homeDir);
     },
   };
 });
@@ -33,7 +43,7 @@ describe('ipc transport specifics', () => {
 
   async function setup(opts: { token?: string } = {}): Promise<string> {
     ({ homeDir, app } = await makeEngine());
-    const socketPath = join(homeDir, 'klient.sock');
+    const socketPath = socketPathOf(join(homeDir, 'klient.sock'));
     host = await serveKlientIpc({ scope: app, socketPath, token: opts.token });
     return socketPath;
   }
@@ -42,11 +52,11 @@ describe('ipc transport specifics', () => {
     await host?.close();
     host = undefined;
     app.dispose();
-    await rm(homeDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+    await removeDirectory(homeDir);
   }
 
   it('rejects calls when the socket path does not exist', async () => {
-    const klient = createKlient({ socketPath: join(tmpdir(), 'klient-no-such.sock') });
+    const klient = createKlient({ socketPath: socketPathOf(join(tmpdir(), 'klient-no-such.sock')) });
     await expect(klient.global.env()).rejects.toThrow();
     await klient.close();
   });
@@ -56,8 +66,6 @@ describe('ipc transport specifics', () => {
     const klient = createKlient({ socketPath });
     await klient.global.env();
     await klient.close();
-    // env() is served from its frozen-snapshot cache after the first call, so
-    // probe the closed channel with an uncached method instead.
     await expect(klient.global.workspaces.list()).rejects.toThrow('ipc closed');
     await teardown();
   });
@@ -76,8 +84,6 @@ describe('ipc transport specifics', () => {
 
   it('completeAuth outlives the channel default call timeout', async () => {
     const socketPath = await setup();
-    // A slow engine-side wait: without the facade's per-call deadline the
-    // channel's default would kill the long poll mid-flight.
     const management = app.accessor.get(IMcpManagementService);
     const completeSpy = vi
       .spyOn(management, 'completeServerAuth')
@@ -91,12 +97,9 @@ describe('ipc transport specifics', () => {
       );
     const klient = createKlient({ socketPath, callTimeoutMs: 25 });
     try {
-      // completeAuth passes the engine wait + margin as its per-call deadline,
-      // so the 200ms wait resolves instead of dying at the 25ms default.
       await expect(
         klient.global.mcp.completeAuth({ flowId: 'flow-1', timeoutMs: 100 }),
       ).resolves.toBeUndefined();
-      // Calls without the override still die at the channel default.
       await expect(klient.global.mcp.cancelAuth({ flowId: 'flow-1' })).rejects.toThrow(
         'call timed out after 25ms',
       );
@@ -118,9 +121,6 @@ describe('ipc transport specifics', () => {
       );
     const klient = createKlient({ socketPath, callTimeoutMs: 25 });
     try {
-      // timeoutMs at the contract max plus the facade margin would overflow
-      // Node's 32-bit setTimeout into ~1ms; the clamp keeps the call alive
-      // until the engine-side wait resolves.
       await expect(
         klient.global.mcp.completeAuth({ flowId: 'flow-1', timeoutMs: 2 ** 31 - 1 }),
       ).resolves.toBeUndefined();

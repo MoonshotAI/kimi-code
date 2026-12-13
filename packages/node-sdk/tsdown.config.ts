@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 
 export default defineConfig({
   entry: ['./src/index.ts'],
@@ -20,11 +21,11 @@ export default defineConfig({
     ].join('\n'),
   },
   alias: {
+    ...esmEntryAlias,
     '@moonshot-ai/kimi-code-oauth/provider-credential': fileURLToPath(
       new URL('../oauth/src/provider-credential.ts', import.meta.url),
     ),
     '@moonshot-ai/kimi-code-oauth': fileURLToPath(new URL('../oauth/src/index.ts', import.meta.url)),
-    '@moonshot-ai/kosong': fileURLToPath(new URL('../kosong/src/index.ts', import.meta.url)),
   },
   deps: {
     alwaysBundle: [/^@moonshot-ai\//],

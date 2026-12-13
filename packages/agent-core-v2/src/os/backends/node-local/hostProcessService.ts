@@ -1,6 +1,9 @@
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { stat } from 'node:fs/promises';
-import type { Readable, Writable } from 'node:stream';
+import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { mkdir, open, stat } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { Readable, type Writable } from 'node:stream';
+
+import spawn from 'cross-spawn';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
 
@@ -15,12 +18,12 @@ import {
 const isWindows: boolean = process.platform === 'win32';
 const TASKKILL_TIMEOUT_MS = 5_000;
 
-function buildSpawnOptions(options: HostProcessOptions): SpawnOptions {
+function buildSpawnOptions(options: HostProcessOptions, outputFd?: number): SpawnOptions {
   const detached = options.detached ?? !isWindows;
   const spawnOptions: SpawnOptions = {
     cwd: options.cwd,
     env: buildEnv(options.env),
-    stdio: options.mergeStderr ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'pipe', 'pipe'],
+    stdio: outputFd !== undefined ? ['pipe', outputFd, outputFd] : ['pipe', 'pipe', 'pipe'],
     detached,
     windowsHide: options.windowsHide ?? true,
     timeout: options.timeout,
@@ -40,19 +43,63 @@ function buildEnv(overrides: Record<string, string> | undefined): Record<string,
   return { ...(process.env as Record<string, string>), ...overrides };
 }
 
-function waitForSpawn(child: ChildProcess): Promise<void> {
+function waitForSpawn(child: ChildProcess, mergeStderr: boolean, outputFile?: string): Promise<IHostProcess> {
   return new Promise((resolve, reject) => {
+    const streams = [child.stdin, child.stdout, child.stderr].filter(
+      (stream): stream is Readable | Writable => stream !== null,
+    );
+    let streamError: Error | undefined;
+    const onStreamError = (error: Error): void => {
+      streamError ??= error;
+    };
+    const releaseStreams = streams.map((stream) => {
+      const onClose = (): void => {
+        stream.off('error', onStreamError);
+      };
+      stream.on('error', onStreamError);
+      stream.once('close', onClose);
+      return (): void => {
+        stream.off('error', onStreamError);
+        stream.off('close', onClose);
+      };
+    });
     const onSpawn = (): void => {
-      child.off('error', onError);
-      resolve();
+      try {
+        if (streamError !== undefined) throw streamError;
+        const proc = new HostProcess(child, mergeStderr, outputFile);
+        child.off('error', onError);
+        for (const release of releaseStreams) release();
+        resolve(proc);
+      } catch (error) {
+        onError(error as Error);
+      }
     };
     const onError = (err: Error): void => {
       child.off('spawn', onSpawn);
+      child.off('error', onError);
+      for (const stream of streams) stream.destroy();
       reject(err);
     };
     child.once('spawn', onSpawn);
     child.once('error', onError);
   });
+}
+
+function spawnFailedError(
+  command: string,
+  args: readonly string[],
+  cwd: string | undefined,
+  error: unknown,
+): HostProcessError {
+  const err = error as NodeJS.ErrnoException;
+  return new HostProcessError(
+    HostProcessErrorCode.SpawnFailed,
+    `Failed to spawn "${command}": ${err.message}`,
+    {
+      details: { command, args: [...args], cwd, errno: err.code },
+      cause: error,
+    },
+  );
 }
 
 class HostProcess implements IHostProcess {
@@ -62,20 +109,21 @@ class HostProcess implements IHostProcess {
   readonly stdout: Readable;
   readonly stderr: Readable;
   readonly pid: number;
+  readonly outputFile: string | undefined;
 
   private readonly _child: ChildProcess;
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
 
-  constructor(child: ChildProcess, mergeStderr: boolean) {
-    if (child.stdin === null || child.stdout === null) {
+  constructor(child: ChildProcess, mergeStderr: boolean, outputFile?: string) {
+    if (child.stdin === null || (outputFile === undefined && child.stdout === null)) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
         'Process must be created with stdin/stdout pipes.',
       );
     }
-    if (!mergeStderr && child.stderr === null) {
+    if (outputFile === undefined && !mergeStderr && child.stderr === null) {
       throw new HostProcessError(
         HostProcessErrorCode.SpawnFailed,
         'Process must be created with stderr pipe unless mergeStderr is set.',
@@ -84,11 +132,14 @@ class HostProcess implements IHostProcess {
 
     this._child = child;
     this.stdin = child.stdin;
-    this.stdout = new BufferedReadable(child.stdout);
+    this.stdout = child.stdout === null ? Readable.from([]) : new BufferedReadable(child.stdout);
     this.stderr = mergeStderr
       ? this.stdout
-      : new BufferedReadable(child.stderr as Readable);
+      : child.stderr === null
+        ? Readable.from([])
+        : new BufferedReadable(child.stderr);
     this.pid = child.pid ?? -1;
+    this.outputFile = outputFile;
 
     this._exitPromise = new Promise<number>((resolve, reject) => {
       child.on('exit', (code: number | null) => {
@@ -115,8 +166,9 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
+      if (this._exitCode !== null) return;
       const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
-      const killer = spawn('taskkill', taskkillArgs, {
+      const killer = nodeSpawn('taskkill', taskkillArgs, {
         stdio: 'ignore',
         windowsHide: true,
       });
@@ -167,6 +219,37 @@ class HostProcess implements IHostProcess {
     }
   }
 
+  forceKillSync(): void {
+    if (this.pid <= 0 || this._exitCode !== null) return;
+    if (isWindows) {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: TASKKILL_TIMEOUT_MS,
+      });
+      return;
+    }
+    try {
+      process.kill(-this.pid, 'SIGKILL');
+    } catch {
+      try {
+        this._child.kill('SIGKILL');
+      } catch {
+      }
+    }
+  }
+
+  isProcessGroupAlive(): boolean {
+    if (this.pid <= 0) return false;
+    if (isWindows) return this._exitCode === null;
+    try {
+      process.kill(-this.pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+  }
+
   dispose(): void {
     if (this._disposed) return;
     this._disposed = true;
@@ -198,21 +281,27 @@ export class HostProcessService implements IHostProcessService {
         );
       }
     }
-    const spawnOptions = buildSpawnOptions(options);
-    const child = spawn(command, args as string[], spawnOptions);
+    const spawnImpl = isWindows && options.shell === undefined ? spawn : nodeSpawn;
+    let child: ChildProcess;
     try {
-      await waitForSpawn(child);
+      if (options.outputFile === undefined) {
+        child = spawnImpl(command, [...args], buildSpawnOptions(options));
+        return await waitForSpawn(child, options.mergeStderr ?? false);
+      }
+      const directory = dirname(options.outputFile);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const fileHandle = await open(options.outputFile, 'w', 0o600);
+      let spawned: Promise<IHostProcess>;
+      try {
+        child = spawnImpl(command, [...args], buildSpawnOptions(options, fileHandle.fd));
+        spawned = waitForSpawn(child, options.mergeStderr ?? false, options.outputFile);
+        void spawned.catch(() => {});
+      } finally {
+        await fileHandle.close();
+      }
+      return await spawned;
     } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      throw new HostProcessError(
-        HostProcessErrorCode.SpawnFailed,
-        `Failed to spawn "${command}": ${err.message}`,
-        {
-          details: { command, args: [...args], cwd: options.cwd, errno: err.code },
-          cause: error,
-        },
-      );
+      throw spawnFailedError(command, args, options.cwd, error);
     }
-    return new HostProcess(child, options.mergeStderr ?? false);
   }
 }

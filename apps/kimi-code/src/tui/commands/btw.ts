@@ -1,22 +1,25 @@
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
-import { extractInlineSkillActivations } from '../utils/inline-skill-tokens';
+import { hasUnavailableSessionModel } from '../utils/model-switch';
+import type { InlineSkillActivation } from '../types';
 import type { SlashCommandHost } from './dispatch';
 
-export async function handleBtwCommand(host: SlashCommandHost, args: string): Promise<void> {
+export async function handleBtwCommand(
+  host: SlashCommandHost,
+  args: string,
+  activations: readonly InlineSkillActivation[],
+): Promise<void> {
   const prompt = args.trim();
   const session = host.session;
   if (host.state.appState.model.trim().length === 0 || session === undefined) {
     host.showError(LLM_NOT_SET_MESSAGE);
     return;
   }
+  if (hasUnavailableSessionModel(host)) return;
   host.btwPanelController.closeOrCancel();
 
   try {
     const agentId = await session.startBtw();
-    const activations = extractInlineSkillActivations(prompt, host.skillCommandMap, {
-      includeLeading: true,
-    });
     host.btwPanelController.open(
       agentId,
       prompt,

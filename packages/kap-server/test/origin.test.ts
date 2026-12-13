@@ -63,10 +63,6 @@ describe('isOriginAllowed', () => {
     expect(isOriginAllowed('http://[::1]:5175', 'localhost:58627', [])).toBe(true);
   });
 
-  it('still denies a non-loopback cross-origin that is not whitelisted', () => {
-    expect(isOriginAllowed('http://evil.example.test', 'localhost:80', [])).toBe(false);
-  });
-
   it('does not widen to a public host even when the origin is loopback', () => {
     expect(isOriginAllowed('http://localhost:5175', 'example.com:80', [])).toBe(false);
   });

@@ -8,7 +8,6 @@ import {
   agentSwarmDescriptionFromArgs,
   agentSwarmGridHeightForTerminalRows,
   agentSwarmItemsFromArgs,
-  agentSwarmPartialItemsCountFromArguments,
   agentSwarmPartialItemsFromArguments,
   calculateAgentSwarmGridLayout,
   isAgentSwarmRejection,
@@ -217,7 +216,7 @@ describe('AgentSwarmProgressComponent', () => {
 
   it('repaints from the active palette when the theme changes', () => {
     const previousLevel = chalk.level;
-    chalk.level = 3; // force truecolor so palette differences surface as ANSI
+    chalk.level = 3;
     try {
       const component = createComponent();
       const titleOf = (): string => {
@@ -230,7 +229,6 @@ describe('AgentSwarmProgressComponent', () => {
       currentTheme.setPalette(lightColors);
       const after = titleOf();
 
-      // Same visible text, different ANSI colours (reads currentTheme live).
       expect(strip(after)).toBe(strip(before));
       expect(after).not.toBe(before);
     } finally {
@@ -795,13 +793,7 @@ describe('AgentSwarmProgressComponent', () => {
     expect(output).not.toContain('001 [');
   });
 
-  it('counts partial items before each string is complete', () => {
-    expect(
-      agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/b'),
-    ).toBe(2);
-    expect(
-      agentSwarmPartialItemsCountFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
-    ).toBe(3);
+  it('parses partial items before each string is complete', () => {
     expect(
       agentSwarmPartialItemsFromArguments('{"items":["src/a.ts","src/\\"b.ts","src/c'),
     ).toEqual(['src/a.ts', 'src/"b.ts', 'src/c']);
@@ -908,7 +900,6 @@ describe('AgentSwarmProgressComponent render caching', () => {
     component.markCompleted('agent-1', 'done one');
     component.markCompleted('agent-2', 'done two');
     component.markToolCallEnded();
-    // Past the 360ms completion fill window, so the panel is fully static.
     vi.setSystemTime(2_000);
     return component;
   }

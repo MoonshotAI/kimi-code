@@ -1,10 +1,7 @@
-/**
- * `sessionApprovalService` — session-scope approval broker. Mirrors
- * `agent-core-v2/agent/interaction/approval.ts`. `ApprovalRequest.display` is
- * the protocol `ToolInputDisplay` union (huge); it crosses the wire
- * uninspected, so it is `z.unknown()` here.
- */
-
+import type {
+  ApprovalResponse as KapApprovalResponse,
+  Camelize,
+} from '@moonshot-ai/kap-server/contract';
 import { z } from 'zod';
 
 import { noResult } from '../helpers.js';
@@ -18,7 +15,6 @@ export const approvalRequestSchema = z.object({
   toolCallId: z.string().optional(),
   toolName: z.string(),
   action: z.string(),
-  /** Protocol `ToolInputDisplay` — mirrored as `unknown` (see file header). */
   display: z.unknown(),
 });
 
@@ -27,7 +23,7 @@ export const approvalResponseSchema = z.object({
   scope: z.literal('session').optional(),
   feedback: z.string().optional(),
   selectedLabel: z.string().optional(),
-});
+}) satisfies z.ZodType<Camelize<KapApprovalResponse>>;
 
 export const sessionApprovalContract = {
   listPending: { input: z.tuple([]), output: z.array(approvalRequestSchema) },
