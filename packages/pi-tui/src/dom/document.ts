@@ -1,5 +1,8 @@
-import type { ParsedLine } from "./ansi-line.ts";
-import { type CellBuffer, cellColor } from "./cell-buffer.ts";
+import { SEGMENT_RESET } from "../tui.ts";
+import { sliceByColumn, visibleWidth } from "../utils.ts";
+import { type ParsedLine, serializeCells, shownWidth } from "./ansi-line.ts";
+import { AnsiComponentElement, renderedSymbol } from "./ansi-component-element.ts";
+import { CellBuffer, cellColor } from "./cell-buffer.ts";
 import {
 	Box,
 	type BoxStyle,
@@ -11,7 +14,7 @@ import {
 	type Rect,
 	type ScrollView,
 } from "./element.ts";
-import { canvasHooksOf, contentFrame, intersect, screenRect } from "./layout.ts";
+import { canvasHooksOf, contentFrame, intersect, screenRect, withStandaloneLayout } from "./layout.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -25,6 +28,13 @@ export interface CursorPosition {
 interface Frame {
 	readonly buffer: CellBuffer;
 	cursor: CursorPosition | null;
+}
+
+interface ComponentLine {
+	readonly line: string;
+	readonly lineWidth: number;
+	readonly boxStart: number;
+	readonly boxEnd: number;
 }
 
 /** A column with this many children looks its first visible child up instead of walking to it. */
@@ -49,6 +59,59 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 	const { rect } = document.root[layoutSymbol];
 	paintElement(document.root, rect, rect, frame);
 	return frame.cursor;
+}
+
+/**
+ * Lays the element out as the only child of a column `width` columns wide (at least one) with no height limit, paints
+ * it, and returns its rows as text with the escape codes that style it. A row ends at its last cell that shows
+ * something. Lines of legacy components in it are passed on as the components rendered them, cut to their boxes. The
+ * layout of the document the element is in stays as it was.
+ */
+export function renderElementToAnsiLines(element: Element, width: number): string[] {
+	if (element.hidden) return [];
+	const columns = Math.max(1, width);
+	return withStandaloneLayout(element, columns, (rect) => {
+		const buffer = new CellBuffer(columns, rect.height);
+		const clip = intersect(rect, { x: 0, y: 0, width: columns, height: rect.height });
+		const componentLines: ComponentLine[][] = [];
+		paintElement(element, rect, clip, { buffer, cursor: null });
+		collectComponentLines(element, rect, clip, componentLines);
+		return Array.from({ length: rect.height }, (_, y) => serializeRow(buffer, y, componentLines[y]));
+	});
+}
+
+function collectComponentLines(element: Element, rect: Rect, clip: Rect, rows: ComponentLine[][]): void {
+	if (element instanceof Box) {
+		forEachVisibleChild(element, rect, clip, collectComponentLines, rows);
+		return;
+	}
+	if (!(element instanceof AnsiComponentElement)) return;
+	const { lines, lineOffset } = element[renderedSymbol];
+	const boxStart = rect.x;
+	const boxEnd = Math.min(rect.x + rect.width, clip.x + clip.width);
+	for (let y = clip.y; y < clip.y + clip.height; y++) {
+		let line = lines[lineOffset + y - rect.y];
+		if (!line) continue;
+		let lineWidth = visibleWidth(line);
+		if (lineWidth > boxEnd - boxStart) {
+			line = sliceByColumn(line, 0, boxEnd - boxStart, true);
+			lineWidth = visibleWidth(line);
+		}
+		(rows[y] ??= []).push({ line, lineWidth, boxStart, boxEnd });
+	}
+}
+
+function serializeRow(buffer: CellBuffer, y: number, componentLines: readonly ComponentLine[] = []): string {
+	const shown = shownWidth(buffer, y);
+	let row = "";
+	let column = 0;
+	for (const [index, { line, lineWidth, boxStart, boxEnd }] of componentLines.entries()) {
+		row += serializeCells(buffer, y, column, boxStart) + line;
+		column = boxEnd;
+		const rowGoesOn = index < componentLines.length - 1 || shown > boxEnd;
+		if (rowGoesOn) row += " ".repeat(boxEnd - boxStart - lineWidth) + SEGMENT_RESET;
+	}
+	return row + serializeCells(buffer, y, column, shown);
 }
 
 function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {

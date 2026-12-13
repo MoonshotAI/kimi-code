@@ -80,6 +80,7 @@ function measure(document: TuiDocument, buffer: CellBuffer, frame: (index: numbe
 		frame(index);
 		const start = performance.now();
 		layoutDocument(document, COLUMNS, ROWS);
+		buffer.clear();
 		paintDocument(document, buffer);
 		elapsed += performance.now() - start;
 	}
@@ -92,6 +93,7 @@ function main(): void {
 	for (let index = 0; index < WARMUP_FRAMES; index++) {
 		view.scrollTop = index;
 		layoutDocument(document, COLUMNS, ROWS);
+		buffer.clear();
 		paintDocument(document, buffer);
 	}
 

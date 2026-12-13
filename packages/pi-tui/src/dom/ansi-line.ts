@@ -1,6 +1,15 @@
 import { CURSOR_MARKER } from "../tui.ts";
 import { ansiCodeLength, graphemesOf, graphemeWidth, normalizeTerminalOutput, parseOsc8Hyperlink } from "../utils.ts";
-import { CellAttr, ColorMode, CONTINUATION, packColor } from "./cell-buffer.ts";
+import {
+	CellAttr,
+	type CellBuffer,
+	ColorMode,
+	CONTINUATION,
+	colorMode,
+	colorValue,
+	packColor,
+	SPACE,
+} from "./cell-buffer.ts";
 
 export interface ParsedLine {
 	readonly width: number;
@@ -12,7 +21,7 @@ export interface ParsedLine {
 	readonly cursorColumn: number | null;
 }
 
-export const SGR_ATTRIBUTES: ReadonlyMap<number, number> = new Map([
+const SGR_ATTRIBUTES: ReadonlyMap<number, number> = new Map([
 	[1, CellAttr.Bold],
 	[2, CellAttr.Dim],
 	[3, CellAttr.Italic],
@@ -34,7 +43,7 @@ const SGR_ATTRIBUTES_OFF: ReadonlyMap<number, number> = new Map([
 	[29, CellAttr.Strikethrough],
 ]);
 
-export interface Pen {
+interface Pen {
 	fg: number;
 	bg: number;
 	attrs: number;
@@ -175,4 +184,89 @@ function setColor(pen: Pen, param: 38 | 48, color: number): void {
 /** Terminals keep the low byte of an out-of-range color component, and read an empty one as 0. */
 function byte(part: string | undefined): number {
 	return Number.parseInt(part ?? "", 10) & 0xff;
+}
+
+export function shownWidth(buffer: CellBuffer, y: number): number {
+	const row = y * buffer.width;
+	let end = buffer.width;
+	while (end > 0 && isErased(buffer, row + end - 1)) end--;
+	return end;
+}
+
+export function serializeCells(buffer: CellBuffer, y: number, from: number, to: number): string {
+	const row = y * buffer.width;
+	const pen: Pen = { fg: 0, bg: 0, attrs: 0, link: "" };
+	let output = "";
+	for (let index = row + from; index < row + to; index++) {
+		if (buffer.chars[index] === CONTINUATION) continue;
+		output += penTransition(pen, buffer, index) + buffer.chars[index];
+	}
+	return output + resetPen(pen);
+}
+
+function isErased(buffer: CellBuffer, index: number): boolean {
+	return (
+		buffer.chars[index] === SPACE &&
+		buffer.fg[index] === 0 &&
+		buffer.bg[index] === 0 &&
+		buffer.attrs[index] === 0 &&
+		buffer.links[index] === ""
+	);
+}
+
+function penTransition(pen: Pen, buffer: CellBuffer, index: number): string {
+	let output = "";
+	const link = buffer.links[index]!;
+	if (link !== pen.link) {
+		if (pen.link !== "") output += closeLink(pen.link);
+		output += link;
+		pen.link = link;
+	}
+
+	const fg = buffer.fg[index]!;
+	const bg = buffer.bg[index]!;
+	const attrs = buffer.attrs[index]!;
+	if (fg === pen.fg && bg === pen.bg && attrs === pen.attrs) return output;
+	const params: string[] = [];
+	if ((pen.attrs & ~attrs) !== 0) {
+		params.push("0");
+		pen.fg = 0;
+		pen.bg = 0;
+		pen.attrs = 0;
+	}
+	for (const [param, attr] of SGR_ATTRIBUTES) {
+		if ((attrs & attr) !== 0 && (pen.attrs & attr) === 0) params.push(String(param));
+	}
+	if (fg !== pen.fg) params.push(colorParams(fg, 30));
+	if (bg !== pen.bg) params.push(colorParams(bg, 40));
+	pen.fg = fg;
+	pen.bg = bg;
+	pen.attrs = attrs;
+	return `${output}\x1b[${params.join(";")}m`;
+}
+
+function colorParams(color: number, base: 30 | 40): string {
+	const value = colorValue(color);
+	switch (colorMode(color)) {
+		case ColorMode.Default:
+			return String(base + 9);
+		case ColorMode.Palette16:
+			return String(value < 8 ? base + value : base + 60 + value - 8);
+		case ColorMode.Palette256:
+			return `${base + 8};5;${value}`;
+		case ColorMode.Rgb:
+			return `${base + 8};2;${value >> 16};${(value >> 8) & 0xff};${value & 0xff}`;
+	}
+}
+
+function resetPen(pen: Pen): string {
+	let output = "";
+	if (pen.fg !== 0 || pen.bg !== 0 || pen.attrs !== 0) output += "\x1b[0m";
+	if (pen.link !== "") output += closeLink(pen.link);
+	return output;
+}
+
+/** Close a link with the terminator its open sequence used; some terminals only make BEL-terminated links clickable. */
+function closeLink(open: string): string {
+	return open.endsWith("\x07") ? "\x1b]8;;\x07" : "\x1b]8;;\x1b\\";
 }

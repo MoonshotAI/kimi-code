@@ -99,6 +99,7 @@ function buildTranscript(): Transcript {
 function frame(document: TuiDocument, buffer: CellBuffer): number {
 	const start = performance.now();
 	layoutDocument(document, COLUMNS, ROWS);
+	buffer.clear();
 	paintDocument(document, buffer);
 	return performance.now() - start;
 }

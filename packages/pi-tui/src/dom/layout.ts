@@ -68,6 +68,20 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 	placeElement(root, 0, 0, columns, rows);
 }
 
+export function withStandaloneLayout<T>(element: Element, width: number, use: (rect: Rect) => T): T {
+	const node = element[layoutSymbol];
+	const placed = node.rect;
+	const ownWidth = columnChildWidth(element, width);
+	const height = naturalHeight(element, ownWidth);
+	placeElement(element, 0, 0, ownWidth, height);
+	try {
+		return use({ x: 0, y: 0, width: ownWidth, height });
+	} finally {
+		if (placed === EMPTY_RECT || (placed.width === ownWidth && placed.height === height)) node.rect = placed;
+		else placeElement(element, placed.x, placed.y, placed.width, placed.height);
+	}
+}
+
 /** Where the box puts its children, from the box's own place on screen and the part of it that shows. */
 export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
