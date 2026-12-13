@@ -143,6 +143,8 @@ export class TextLayout {
 	private readonly rows: MutableLine[] = [];
 	private lastHardLineStart = 0;
 	private lastHardLineFirstRow = 0;
+	private lastHardLineWidth = 0;
+	private maxWidthBeforeLastHardLine = 0;
 	private checkpoint: Checkpoint | undefined;
 
 	constructor(text: string, width: number) {
@@ -166,6 +168,10 @@ export class TextLayout {
 
 	get graphemeCount(): number {
 		return this.count;
+	}
+
+	get maxHardLineWidth(): number {
+		return Math.max(this.maxWidthBeforeLastHardLine, this.lastHardLineWidth);
 	}
 
 	graphemeStart(index: number): number {
@@ -281,7 +287,12 @@ export class TextLayout {
 			if (width > this.currentWidth) {
 				this.rows.length = checkpoint.lineCount;
 				this.wrapHardLine(copyState(checkpoint.state), merged, end, width);
-				if (end < this.count) this.layoutFrom(end + 1);
+				if (end === this.count) {
+					this.lastHardLineWidth = width;
+					return;
+				}
+				this.maxWidthBeforeLastHardLine = Math.max(this.maxWidthBeforeLastHardLine, width);
+				this.layoutFrom(end + 1);
 				return;
 			}
 		}
@@ -338,6 +349,7 @@ export class TextLayout {
 	private layoutFrom(hardLineStart: number): void {
 		const classes = this.classes;
 		const count = this.count;
+		if (hardLineStart === 0) this.maxWidthBeforeLastHardLine = 0;
 		let start = hardLineStart;
 		for (;;) {
 			let end = start;
@@ -358,8 +370,10 @@ export class TextLayout {
 			if (end === count) {
 				this.lastHardLineStart = start;
 				this.lastHardLineFirstRow = firstRow;
+				this.lastHardLineWidth = width;
 				return;
 			}
+			this.maxWidthBeforeLastHardLine = Math.max(this.maxWidthBeforeLastHardLine, width);
 			start = end + 1;
 		}
 	}

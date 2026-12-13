@@ -1,6 +1,8 @@
-import type { CellBuffer } from "./cell-buffer.ts";
+import type { ParsedLine } from "./ansi-line.ts";
+import { type CellBuffer, cellColor } from "./cell-buffer.ts";
 import {
 	Box,
+	type BoxStyle,
 	CellCanvas,
 	createDocumentRoot,
 	type Element,
@@ -54,8 +56,26 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 
 function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
 	if (clip.width === 0 || clip.height === 0) return;
-	if (element instanceof CellCanvas) element[hooksSymbol].paint(paintContext(rect, clip, frame));
-	else if (element instanceof Box) paintChildren(element, rect, clip, frame);
+	if (element instanceof CellCanvas) {
+		element[hooksSymbol].paint(paintContext(rect, clip, frame));
+	} else if (element instanceof Box) {
+		paintLeftBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
+		paintChildren(element, rect, clip, frame);
+	}
+}
+
+function paintLeftBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBuffer): void {
+	if (style.borderLeftStyle !== "solid" || rect.x < clip.x) return;
+	const border: ParsedLine = {
+		width: 1,
+		chars: ["│"],
+		fg: Uint32Array.of(cellColor(style.borderLeftColor)),
+		bg: new Uint32Array(1),
+		attrs: new Uint8Array(1),
+		links: [""],
+		cursorColumn: null,
+	};
+	for (let y = clip.y; y < clip.y + clip.height; y++) buffer.writeLine(border, rect.x, y, clip.x, clip.x + clip.width);
 }
 
 function paintChildren(box: Box, rect: Rect, clip: Rect, frame: Frame): void {

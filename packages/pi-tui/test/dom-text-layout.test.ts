@@ -2,7 +2,7 @@ import assert from "node:assert";
 import { describe, it } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { TextLayout } from "../src/dom/text-layout.ts";
-import { stripTerminalSequences, wrapTextWithAnsi } from "../src/utils.ts";
+import { stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../src/utils.ts";
 
 const WIDTHS = [1, 2, 3, 4, 24, 40, 80, 120];
 
@@ -353,6 +353,24 @@ describe("TextLayout updates", () => {
 			const layout = new TextLayout(before, width);
 			layout.update(after, width);
 			assert.deepStrictEqual(snapshot(layout), snapshot(new TextLayout(after, width)), JSON.stringify(after));
+		}
+	});
+
+	it("reports the widest logical line, after appends as after laying out the whole text", () => {
+		const next = random(17);
+		for (let iteration = 0; iteration < 1000; iteration++) {
+			const text = randomText(next, 50);
+			const width = Math.floor(next() * 14);
+			const layout = new TextLayout("", width);
+			for (let length = 0; length < text.length; length += 1 + Math.floor(next() * 4)) {
+				layout.update(text.slice(0, length), width);
+			}
+			layout.update(text, width);
+			const whole = new TextLayout(text, width);
+			assert.strictEqual(layout.maxHardLineWidth, whole.maxHardLineWidth, `${JSON.stringify(text)} at ${width}`);
+			if (MARK_AFTER_TAB.test(text)) continue;
+			const widest = Math.max(...text.split(/\r\n|\r|\n/).map((line) => visibleWidth(line)));
+			assert.strictEqual(whole.maxHardLineWidth, widest, `${JSON.stringify(text)} at ${width}`);
 		}
 	});
 

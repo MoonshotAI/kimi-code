@@ -1,3 +1,4 @@
+import type { Color, TextAttributes } from "../colors.ts";
 import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
@@ -11,8 +12,18 @@ export interface Rect {
 
 export const EMPTY_RECT: Rect = { x: 0, y: 0, width: 0, height: 0 };
 
-/** How an element is sized as a child of a Box, along the Box's main axis. */
+/** How an element is sized as a child of a Box. */
 export interface FlexItemStyle {
+	/**
+	 * The element's width, padding and border included. In a row it is the flex basis when flexBasis is not a
+	 * number; in a column the element takes it instead of the column's content width.
+	 */
+	width?: number;
+	/**
+	 * The element's height, padding and border included. In a column it is the flex basis when flexBasis is not a
+	 * number; in a row the element takes it instead of stretching to the row's height.
+	 */
+	height?: number;
 	flexGrow?: number;
 	flexShrink?: number;
 	flexBasis?: number | "auto";
@@ -26,12 +37,33 @@ export interface FlexItemStyle {
 export interface BoxStyle extends FlexItemStyle {
 	flexDirection?: "column" | "row";
 	gap?: number;
-	/** Where children of a row sit across it. Children of a column always span its content width. */
+	/** Where children of a row sit across it. Children of a column span its content width unless they set a width. */
 	alignItems?: "stretch" | "start" | "center" | "end";
 	paddingTop?: number;
 	paddingRight?: number;
 	paddingBottom?: number;
 	paddingLeft?: number;
+	/** "solid" draws │ down the left column of the box, which its content then starts after, as a CSS border does. */
+	borderLeftStyle?: "none" | "solid";
+	borderLeftColor?: Color;
+	userSelect?: UserSelect;
+}
+
+/** Whether text can be selected; an element without a value takes the closest one set around it, as in CSS. */
+export type UserSelect = "text" | "none";
+
+/** How text looks. A span takes what its TextBlock and outer spans set, and overrides what it sets itself. */
+export interface CharStyle extends TextAttributes {
+	color?: Color;
+	backgroundColor?: Color;
+}
+
+export interface TextBlockStyle extends FlexItemStyle, CharStyle {
+	userSelect?: UserSelect;
+}
+
+export interface SpanStyle extends CharStyle {
+	userSelect?: UserSelect;
 }
 
 export interface PaintContext {
@@ -46,10 +78,11 @@ export const layoutSymbol = Symbol("pi-tui.dom.layout");
 export const hooksSymbol = Symbol("pi-tui.dom.hooks");
 
 export interface LayoutNode {
-	parent: Box | null;
+	parent: Element | null;
 	readonly children: Element[];
 	hidden: boolean;
-	readonly style: BoxStyle;
+	readonly style: BoxStyle & TextBlockStyle;
+	inline: boolean;
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
 	sizing?: StackSizing;
 	/** Relative to the parent's top left corner, as if the parent did not scroll; EMPTY_RECT while not laid out. */
@@ -97,7 +130,7 @@ export function createDocumentRoot(host: DocumentHost): Box {
 	return root;
 }
 
-function hostOf(element: Element): DocumentHost | undefined {
+export function hostOf(element: Element): DocumentHost | undefined {
 	let top = element;
 	for (let parent = element.parent; parent; parent = parent.parent) top = parent;
 	return top[layoutSymbol].host;
@@ -123,29 +156,40 @@ function markDirty(node: LayoutNode): void {
 	node.intrinsicWidthAt = Number.NaN;
 }
 
-function childrenChanged(box: Box, index: number): DocumentHost | undefined {
-	const node = box[layoutSymbol];
+function childrenChanged(parent: Element, index: number): DocumentHost | undefined {
+	const node = parent[layoutSymbol];
 	node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
-	return invalidateLayout(box);
+	return invalidateLayout(parent);
 }
 
+const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
+	"color",
+	"backgroundColor",
+	"bold",
+	"dim",
+	"italic",
+	"underline",
+	"inverse",
+	"strikethrough",
+	"borderLeftColor",
+	"userSelect",
+]);
+
+export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
+
 function notifyingStyle(element: Element, values: BoxStyle): BoxStyle {
-	const changed = () => {
-		element[layoutSymbol].firstDirtyChild = 0;
-		invalidateLayout(element)?.requestRender();
-	};
 	return new Proxy(values, {
 		set(target, key, value) {
 			if (!Object.is(Reflect.get(target, key), value)) {
 				Reflect.set(target, key, value);
-				changed();
+				element[styleChangedSymbol](key);
 			}
 			return true;
 		},
 		deleteProperty(target, key) {
 			if (Object.hasOwn(target, key)) {
 				Reflect.deleteProperty(target, key);
-				changed();
+				element[styleChangedSymbol](key);
 			}
 			return true;
 		},
@@ -174,7 +218,8 @@ export function insertChild(box: Box, element: Element, index: number): Document
 
 function assertCanContain(box: Box, element: Element): void {
 	if (element[layoutSymbol].host) throw new Error("The document root cannot be moved");
-	for (let ancestor: Box | null = box; ancestor; ancestor = ancestor.parent) {
+	if (element[layoutSymbol].inline) throw new Error("A Span can only be put in a TextBlock or a Span");
+	for (let ancestor: Element | null = box; ancestor; ancestor = ancestor.parent) {
 		if (ancestor === element) throw new Error("An element cannot be inserted into itself or its descendants");
 	}
 }
@@ -185,6 +230,7 @@ export abstract class Element {
 		children: [],
 		hidden: false,
 		style: {},
+		inline: false,
 		rect: EMPTY_RECT,
 		volatile: false,
 		dirty: true,
@@ -195,9 +241,9 @@ export abstract class Element {
 		intrinsicWidthAt: Number.NaN,
 		intrinsicWidth: 0,
 	};
-	readonly style: FlexItemStyle = notifyingStyle(this, this[layoutSymbol].style);
+	readonly style: FlexItemStyle & SpanStyle = notifyingStyle(this, this[layoutSymbol].style);
 
-	get parent(): Box | null {
+	get parent(): Element | null {
 		return this[layoutSymbol].parent;
 	}
 
@@ -224,6 +270,15 @@ export abstract class Element {
 	remove(): void {
 		if (this[layoutSymbol].host) throw new Error("The document root cannot be removed");
 		detach(this)?.requestRender();
+	}
+
+	[styleChangedSymbol](key: PropertyKey): void {
+		if (REPAINT_ONLY_STYLES.has(key)) {
+			hostOf(this)?.requestRender();
+			return;
+		}
+		this[layoutSymbol].firstDirtyChild = 0;
+		invalidateLayout(this)?.requestRender();
 	}
 
 	/**

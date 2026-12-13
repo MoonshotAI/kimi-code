@@ -13,7 +13,7 @@ import {
 	ScrollView,
 } from "./element.ts";
 
-interface Padding {
+interface Insets {
 	readonly top: number;
 	readonly right: number;
 	readonly bottom: number;
@@ -66,15 +66,15 @@ export function layoutDocument(document: TuiDocument, columns: number, rows: num
 export function contentFrame(box: Box, rect: Rect, clip: Rect): ContentFrame {
 	const y = box instanceof ScrollView ? rect.y - box.scrollTop : rect.y;
 	if (box[hooksSymbol]?.clipsAtRect?.()) return { x: rect.x, y, clip };
-	const padding = paddingOf(box[layoutSymbol].style);
+	const insets = insetsOf(box[layoutSymbol].style);
 	return {
 		x: rect.x,
 		y,
 		clip: intersect(clip, {
-			x: rect.x + padding.left,
-			y: rect.y + padding.top,
-			width: rect.width - padding.left - padding.right,
-			height: rect.height - padding.top - padding.bottom,
+			x: rect.x + insets.left,
+			y: rect.y + insets.top,
+			width: rect.width - insets.left - insets.right,
+			height: rect.height - insets.top - insets.bottom,
 		}),
 	};
 }
@@ -83,19 +83,23 @@ export function screenRect(frame: ContentFrame, rect: Rect): Rect {
 	return { x: frame.x + rect.x, y: frame.y + rect.y, width: rect.width, height: rect.height };
 }
 
-function paddingOf(style: BoxStyle): Padding {
+function insetsOf(style: BoxStyle): Insets {
 	return {
 		top: style.paddingTop ?? 0,
 		right: style.paddingRight ?? 0,
 		bottom: style.paddingBottom ?? 0,
-		left: style.paddingLeft ?? 0,
+		left: (style.paddingLeft ?? 0) + (style.borderLeftStyle === "solid" ? 1 : 0),
 	};
 }
 
 function innerWidth(box: Box, width: number): number {
-	const padding = paddingOf(box[layoutSymbol].style);
+	const insets = insetsOf(box[layoutSymbol].style);
 	const contentWidth = box instanceof ScrollView ? box[hooksSymbol].contentWidth(width) : width;
-	return contentWidth - padding.left - padding.right;
+	return contentWidth - insets.left - insets.right;
+}
+
+function columnChildWidth(child: Element, width: number): number {
+	return child[layoutSymbol].style.width ?? width;
 }
 
 function visibleChildren(box: Box): Element[] {
@@ -167,7 +171,7 @@ function flowColumn(node: LayoutNode, start: number, width: number, contentTop: 
 	for (let index = start; index < children.length; index++) {
 		const child = children[index]!;
 		if (child.hidden) continue;
-		const height = flowHeight(child, width);
+		const height = flowHeight(child, columnChildWidth(child, width));
 		heights.push(height);
 		bottom = y + height;
 		y = bottom + gap;
@@ -184,6 +188,7 @@ function planRow(style: BoxStyle, children: readonly Element[], width: number, h
 
 function naturalHeight(element: Element, width: number): number {
 	const node = element[layoutSymbol];
+	if (node.style.height !== undefined) return node.style.height;
 	if (node.naturalHeightAt === width) return node.naturalHeight;
 	const height = measureNaturalHeight(element, width);
 	if (!node.volatile) {
@@ -199,17 +204,18 @@ function measureNaturalHeight(element: Element, width: number): number {
 	const measureHeight = element[hooksSymbol]?.naturalHeight;
 	if (measureHeight) return measureHeight(width);
 	const node = element[layoutSymbol];
-	const padding = paddingOf(node.style);
+	const insets = insetsOf(node.style);
 	const childWidth = Math.max(1, innerWidth(element, width));
 	if (node.style.flexDirection === "row") {
-		return padding.top + planRow(node.style, visibleChildren(element), childWidth).height + padding.bottom;
+		return insets.top + planRow(node.style, visibleChildren(element), childWidth).height + insets.bottom;
 	}
 	const start = resumeIndex(node, node.firstDirtyChild, childWidth);
-	return flowColumn(node, start, childWidth, padding.top).bottom + padding.bottom;
+	return flowColumn(node, start, childWidth, insets.top).bottom + insets.bottom;
 }
 
 function intrinsicWidth(element: Element, width: number): number {
 	const node = element[layoutSymbol];
+	if (node.style.width !== undefined) return node.style.width;
 	if (node.intrinsicWidthAt === width) return node.intrinsicWidth;
 	const measured = measureIntrinsicWidth(element, width);
 	if (!node.volatile) {
@@ -281,18 +287,18 @@ function placeContent(box: Box, from: number): void {
 		for (const child of node.children) clearLayout(child);
 		return;
 	}
-	const padding = paddingOf(style);
+	const insets = insetsOf(style);
 	const row = style.flexDirection === "row";
 	if (!(box instanceof ScrollView)) {
-		const height = Math.max(0, rect.height - padding.top - padding.bottom);
-		if (row) placeRow(box, width, height, padding.left, padding.top);
-		else placeColumn(box, from, width, height, padding.left, padding.top);
+		const height = Math.max(0, rect.height - insets.top - insets.bottom);
+		if (row) placeRow(box, width, height, insets.left, insets.top);
+		else placeColumn(box, from, width, height, insets.left, insets.top);
 		return;
 	}
 	const bottom = row
-		? padding.top + placeRow(box, width, undefined, padding.left, padding.top)
-		: placeColumn(box, from, width, undefined, padding.left, padding.top);
-	box[hooksSymbol].afterLayout(bottom + padding.bottom, rect.height);
+		? insets.top + placeRow(box, width, undefined, insets.left, insets.top)
+		: placeColumn(box, from, width, undefined, insets.left, insets.top);
+	box[hooksSymbol].afterLayout(bottom + insets.bottom, rect.height);
 }
 
 /** Places the children of a row and returns the height they share. */
@@ -311,7 +317,8 @@ function placeRow(box: Box, width: number, height: number | undefined, left: num
 			continue;
 		}
 		const childWidth = plan.widths[next]!;
-		const childHeight = align === "stretch" ? plan.height : Math.min(plan.height, plan.naturalHeights[next]!);
+		const stretch = align === "stretch" && child[layoutSymbol].style.height === undefined;
+		const childHeight = stretch ? plan.height : Math.min(plan.height, plan.naturalHeights[next]!);
 		next++;
 		const free = plan.height - childHeight;
 		const offset = align === "center" ? Math.floor(free / 2) : align === "end" ? free : 0;
@@ -373,7 +380,9 @@ function placeColumnChildren(
 			continue;
 		}
 		const height = heights[next++]!;
-		if (placeElement(child, left, y, width, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		if (placeElement(child, left, y, columnChildWidth(child, width), height)) {
+			node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		}
 		y += height + gap;
 	}
 }
@@ -388,8 +397,9 @@ function placeInFlow(node: LayoutNode, width: number, left: number, top: number,
 			clearLayout(child);
 			continue;
 		}
-		const height = flowHeight(child, width);
-		if (placeElement(child, left, y, width, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
+		const childWidth = columnChildWidth(child, width);
+		const height = flowHeight(child, childWidth);
+		if (placeElement(child, left, y, childWidth, height)) node.firstDirtyChild = Math.min(node.firstDirtyChild, index);
 		bottom = y + height;
 		y = bottom + gap;
 	}

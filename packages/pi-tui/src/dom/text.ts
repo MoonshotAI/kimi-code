@@ -1,0 +1,491 @@
+import type { TextAttributes } from "../colors.ts";
+import { getCapabilities, MAX_HYPERLINK_URL_LENGTH } from "../terminal-image.ts";
+import { graphemesOf, graphemeWidth, normalizeTerminalOutput, THAI_LAO_AM_REGEX } from "../utils.ts";
+import type { ParsedLine } from "./ansi-line.ts";
+import { CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
+import {
+	CellCanvas,
+	Element,
+	hostOf,
+	invalidateLayout,
+	layoutSymbol,
+	type PaintContext,
+	type Rect,
+	type SpanStyle,
+	styleChangedSymbol,
+	type TextBlockStyle,
+	type UserSelect,
+} from "./element.ts";
+import { TextLayout } from "./text-layout.ts";
+
+type InlineNode = Span | string;
+
+interface RunStyle {
+	readonly fg: number;
+	readonly bg: number;
+	readonly attrs: number;
+	readonly link: string;
+	readonly userSelect: UserSelect | undefined;
+}
+
+interface StyleRun {
+	readonly start: number;
+	readonly style: RunStyle;
+}
+
+interface SpanContent {
+	readonly nodes: InlineNode[];
+	href: string | undefined;
+	renderedStart: number;
+	renderedEnd: number;
+}
+
+interface BlockContent {
+	readonly nodes: InlineNode[];
+	stale: boolean;
+	renderedText: string;
+	runs: StyleRun[];
+	fill: number;
+	hasThaiLaoAm: boolean;
+	layout: TextLayout | undefined;
+}
+
+const contentSymbol = Symbol("pi-tui.dom.content");
+
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+
+const ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
+	["bold", CellAttr.Bold],
+	["dim", CellAttr.Dim],
+	["italic", CellAttr.Italic],
+	["underline", CellAttr.Underline],
+	["inverse", CellAttr.Inverse],
+	["strikethrough", CellAttr.Strikethrough],
+];
+
+const TAB = 0x09;
+const TAB_WIDTH = 3;
+
+function resolveStyle(outer: RunStyle, style: SpanStyle, href: string | undefined): RunStyle {
+	let attrs = outer.attrs;
+	for (const [key, attr] of ATTRIBUTES) {
+		const value = style[key];
+		if (value !== undefined) attrs = value ? attrs | attr : attrs & ~attr;
+	}
+	const fg = style.color === undefined ? outer.fg : cellColor(style.color);
+	const bg = style.backgroundColor === undefined ? outer.bg : cellColor(style.backgroundColor);
+	const link = href ? linkOpening(href) : outer.link;
+	const userSelect = style.userSelect ?? outer.userSelect;
+	if (
+		fg === outer.fg &&
+		bg === outer.bg &&
+		attrs === outer.attrs &&
+		link === outer.link &&
+		userSelect === outer.userSelect
+	) {
+		return outer;
+	}
+	return { fg, bg, attrs, link, userSelect };
+}
+
+function linkOpening(url: string): string {
+	return getCapabilities().hyperlinks && url.length <= MAX_HYPERLINK_URL_LENGTH ? `\x1b]8;;${url}\x1b\\` : "";
+}
+
+function flatten(block: TextBlock): void {
+	const content = block[contentSymbol];
+	const base = resolveStyle(UNSTYLED, block[layoutSymbol].style, undefined);
+	const runs: StyleRun[] = [];
+	let text = "";
+	const add = (nodes: readonly InlineNode[], style: RunStyle): void => {
+		for (const node of nodes) {
+			if (typeof node === "string") {
+				if (runs.at(-1)?.style !== style) runs.push({ start: text.length, style });
+				text += node;
+				continue;
+			}
+			const span = node[contentSymbol];
+			span.renderedStart = text.length;
+			if (!node.hidden) add(span.nodes, resolveStyle(style, node[layoutSymbol].style, span.href));
+			span.renderedEnd = text.length;
+		}
+	};
+	add(content.nodes, base);
+	content.renderedText = text;
+	content.runs = runs;
+	content.fill = base.bg;
+	content.hasThaiLaoAm = THAI_LAO_AM_REGEX.test(text);
+	content.stale = false;
+}
+
+function layOut(block: TextBlock, width: number): TextLayout {
+	const content = block[contentSymbol];
+	if (content.stale) flatten(block);
+	if (content.layout) content.layout.update(content.renderedText, width);
+	else content.layout = new TextLayout(content.renderedText, width);
+	return content.layout;
+}
+
+function runIndexAt(runs: readonly StyleRun[], offset: number): number {
+	let low = 0;
+	let high = runs.length - 1;
+	while (low < high) {
+		const middle = (low + high + 1) >>> 1;
+		if (runs[middle]!.start <= offset) low = middle;
+		else high = middle - 1;
+	}
+	return low;
+}
+
+function blockAround(node: TextBlock | Span): TextBlock | undefined {
+	let element: Element | null = node;
+	while (element instanceof Span) element = element.parent;
+	return element instanceof TextBlock ? element : undefined;
+}
+
+function relayoutText(node: TextBlock | Span): void {
+	const block = blockAround(node);
+	if (!block) return;
+	block[contentSymbol].stale = true;
+	invalidateLayout(block)?.requestRender();
+}
+
+function repaintText(node: Span): void {
+	const block = blockAround(node);
+	if (!block) return;
+	block[contentSymbol].stale = true;
+	hostOf(block)?.requestRender();
+}
+
+function textOf(nodes: readonly InlineNode[]): string {
+	let text = "";
+	for (const node of nodes) text += typeof node === "string" ? node : textOf(node[contentSymbol].nodes);
+	return text;
+}
+
+function spansIn(nodes: readonly InlineNode[]): Span[] {
+	return nodes.filter((node): node is Span => typeof node !== "string");
+}
+
+function assertCanContain(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	for (const node of nodes) {
+		if (typeof node === "string") continue;
+		for (let ancestor: Element | null = container; ancestor; ancestor = ancestor.parent) {
+			if (ancestor === node) throw new Error("An element cannot be inserted into itself or its descendants");
+		}
+	}
+}
+
+function appendNodes(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	const list = container[contentSymbol].nodes;
+	for (const node of nodes) {
+		if (typeof node !== "string") {
+			removeSpan(node);
+			node[layoutSymbol].parent = container;
+			list.push(node);
+		} else if (node !== "") {
+			const last = list.at(-1);
+			if (typeof last === "string") list[list.length - 1] = last + node;
+			else list.push(node);
+		}
+	}
+}
+
+function removeSpan(span: Span): void {
+	const parent = span.parent;
+	if (!(parent instanceof TextBlock || parent instanceof Span)) return;
+	const list = parent[contentSymbol].nodes;
+	list.splice(list.indexOf(span), 1);
+	span[layoutSymbol].parent = null;
+	relayoutText(parent);
+}
+
+function clearNodes(container: TextBlock | Span): void {
+	const list = container[contentSymbol].nodes;
+	for (const node of list) {
+		if (typeof node !== "string") node[layoutSymbol].parent = null;
+	}
+	list.length = 0;
+}
+
+function append(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	assertCanContain(container, nodes);
+	appendNodes(container, nodes);
+	relayoutText(container);
+}
+
+function replaceChildren(container: TextBlock | Span, nodes: readonly InlineNode[]): void {
+	assertCanContain(container, nodes);
+	clearNodes(container);
+	appendNodes(container, nodes);
+	relayoutText(container);
+}
+
+function setTextContent(container: TextBlock | Span, text: string): void {
+	const list = container[contentSymbol].nodes;
+	if (text === "" ? list.length === 0 : list.length === 1 && list[0] === text) return;
+	clearNodes(container);
+	appendNodes(container, [text]);
+	relayoutText(container);
+}
+
+class RowCells implements ParsedLine {
+	width = 0;
+	readonly chars: string[] = [];
+	fg = new Uint32Array(0);
+	bg = new Uint32Array(0);
+	attrs = new Uint8Array(0);
+	readonly links: string[] = [];
+	readonly cursorColumn = null;
+
+	reserve(width: number): void {
+		if (width <= this.fg.length) return;
+		const size = Math.max(width, this.fg.length * 2);
+		this.fg = new Uint32Array(size);
+		this.bg = new Uint32Array(size);
+		this.attrs = new Uint8Array(size);
+	}
+
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+		this.chars[x] = char;
+		this.fg[x] = fg;
+		this.bg[x] = bg;
+		this.attrs[x] = attrs;
+		this.links[x] = link;
+	}
+
+	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
+		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+	}
+}
+
+const row = new RowCells();
+const unitStrings: string[] = [];
+
+function paintText(content: BlockContent, layout: TextLayout, context: PaintContext): void {
+	const { renderedText: text, runs, fill } = content;
+	const lines = text === "" ? [] : layout.lines;
+	const { visible } = context;
+	const end = visible.y + visible.height;
+	for (let y = visible.y; y < (fill === 0 ? Math.min(end, lines.length) : end); y++) {
+		const line = lines[y];
+		row.reserve(Math.max(line?.width ?? 0, context.width));
+		let x = 0;
+		if (line) {
+			let runIndex = runIndexAt(runs, line.start);
+			let style = runs[runIndex]!.style;
+			let nextRun = runs[runIndex + 1]?.start ?? text.length;
+			for (let index = layout.graphemeIndexAt(line.start); layout.graphemeStart(index) < line.end; index++) {
+				const width = layout.graphemeWidth(index);
+				if (width === 0) continue;
+				const start = layout.graphemeStart(index);
+				while (start >= nextRun) {
+					style = runs[++runIndex]!.style;
+					nextRun = runs[runIndex + 1]?.start ?? text.length;
+				}
+				const length = layout.graphemeEnd(index) - start;
+				const code = text.charCodeAt(start);
+				if (length === 1 && code === TAB) {
+					for (let cell = 0; cell < TAB_WIDTH; cell++) row.setGrapheme(x + cell, SPACE, 1, style);
+				} else {
+					const grapheme = length === 1 ? (unitStrings[code] ??= text[start]!) : text.slice(start, start + length);
+					if (content.hasThaiLaoAm && THAI_LAO_AM_REGEX.test(grapheme)) paintDecomposed(grapheme, x, style);
+					else row.setGrapheme(x, grapheme, width, style);
+				}
+				x += width;
+			}
+		}
+		row.width = fill === 0 ? x : Math.max(x, context.width);
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		context.writeLine(row, 0, y);
+	}
+}
+
+function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
+	for (const part of graphemesOf(normalizeTerminalOutput(grapheme))) {
+		const width = graphemeWidth(part);
+		if (width === 0) continue;
+		row.setGrapheme(x, part, width, style);
+		x += width;
+	}
+}
+
+function textBounds(layout: TextLayout, start: number, end: number): Rect | undefined {
+	const { lines } = layout;
+	let left = Number.POSITIVE_INFINITY;
+	let right = 0;
+	let top = -1;
+	let bottom = -1;
+	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
+		const { start: lineStart, end: lineEnd } = lines[line]!;
+		let x = 0;
+		for (let index = layout.graphemeIndexAt(lineStart); layout.graphemeStart(index) < lineEnd; index++) {
+			const offset = layout.graphemeStart(index);
+			const width = layout.graphemeWidth(index);
+			if (offset >= start && offset < end && width > 0) {
+				left = Math.min(left, x);
+				right = Math.max(right, x + width);
+				if (top < 0) top = line;
+				bottom = line;
+			}
+			x += width;
+		}
+	}
+	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
+}
+
+export function isTextSelectable(block: TextBlock, renderedOffset: number): boolean {
+	const content = block[contentSymbol];
+	if (content.stale) flatten(block);
+	const own = content.runs[runIndexAt(content.runs, renderedOffset)]?.style.userSelect;
+	if (own !== undefined) return own === "text";
+	for (let parent = block.parent; parent; parent = parent.parent) {
+		const inherited = parent[layoutSymbol].style.userSelect;
+		if (inherited !== undefined) return inherited === "text";
+	}
+	return true;
+}
+
+/**
+ * A block of text, as a block element with white-space: pre-wrap shows it: line breaks are kept and rows wrap at
+ * the width of the block. Its children are spans and strings.
+ */
+export class TextBlock extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+	declare readonly style: TextBlockStyle;
+	readonly [contentSymbol]: BlockContent = {
+		nodes: [],
+		stale: true,
+		renderedText: "",
+		runs: [],
+		fill: 0,
+		hasThaiLaoAm: false,
+		layout: undefined,
+	};
+
+	constructor(text = "") {
+		super();
+		appendNodes(this, [text]);
+	}
+
+	/** The spans among the children; strings are text, which is not an element. */
+	override get children(): readonly Span[] {
+		return spansIn(this[contentSymbol].nodes);
+	}
+
+	/** The text of every string inside, hidden spans included; setting it replaces the children with the text. */
+	get textContent(): string {
+		return textOf(this[contentSymbol].nodes);
+	}
+
+	set textContent(text: string) {
+		setTextContent(this, text);
+	}
+
+	append(...nodes: InlineNode[]): void {
+		append(this, nodes);
+	}
+
+	replaceChildren(...nodes: InlineNode[]): void {
+		replaceChildren(this, nodes);
+	}
+
+	override [styleChangedSymbol](key: PropertyKey): void {
+		this[contentSymbol].stale = true;
+		super[styleChangedSymbol](key);
+	}
+
+	protected override measureWidth(width: number): number {
+		return layOut(this, this[contentSymbol].layout?.width ?? width).maxHardLineWidth;
+	}
+
+	protected override measureHeight(width: number): number {
+		const layout = layOut(this, width);
+		return layout.text === "" ? 0 : layout.lines.length;
+	}
+
+	protected override paint(context: PaintContext): void {
+		paintText(this[contentSymbol], layOut(this, context.width), context);
+	}
+}
+
+/** A stretch of text inside a TextBlock. With an href it is a link, as <a href> is. */
+export class Span extends Element {
+	declare readonly style: SpanStyle;
+	readonly [contentSymbol]: SpanContent = { nodes: [], href: undefined, renderedStart: 0, renderedEnd: 0 };
+
+	constructor(text = "") {
+		super();
+		this[layoutSymbol].inline = true;
+		appendNodes(this, [text]);
+	}
+
+	get href(): string | undefined {
+		return this[contentSymbol].href;
+	}
+
+	set href(href: string | undefined) {
+		const content = this[contentSymbol];
+		if (href === content.href) return;
+		content.href = href;
+		repaintText(this);
+	}
+
+	override get hidden(): boolean {
+		return super.hidden;
+	}
+
+	override set hidden(hidden: boolean) {
+		if (hidden === this[layoutSymbol].hidden) return;
+		this[layoutSymbol].hidden = hidden;
+		relayoutText(this);
+	}
+
+	/** The spans among the children; strings are text, which is not an element. */
+	override get children(): readonly Span[] {
+		return spansIn(this[contentSymbol].nodes);
+	}
+
+	/** The text of every string inside, hidden spans included; setting it replaces the children with the text. */
+	get textContent(): string {
+		return textOf(this[contentSymbol].nodes);
+	}
+
+	set textContent(text: string) {
+		setTextContent(this, text);
+	}
+
+	append(...nodes: InlineNode[]): void {
+		append(this, nodes);
+	}
+
+	replaceChildren(...nodes: InlineNode[]): void {
+		replaceChildren(this, nodes);
+	}
+
+	override remove(): void {
+		removeSpan(this);
+	}
+
+	override [styleChangedSymbol](): void {
+		repaintText(this);
+	}
+
+	/** The smallest box around the cells the span's text covers, which can take more than one row. */
+	override getBoundingClientRect(): Rect {
+		const empty = { x: 0, y: 0, width: 0, height: 0 };
+		let block: Element | null = this;
+		for (; block instanceof Span; block = block.parent) {
+			if (block.hidden) return empty;
+		}
+		if (!(block instanceof TextBlock)) return empty;
+		const blockRect = block.getBoundingClientRect();
+		if (blockRect.width === 0) return empty;
+		const layout = layOut(block, blockRect.width);
+		const { renderedStart, renderedEnd } = this[contentSymbol];
+		const bounds = textBounds(layout, renderedStart, renderedEnd);
+		if (!bounds) return empty;
+		return { ...bounds, x: blockRect.x + bounds.x, y: blockRect.y + bounds.y };
+	}
+}
