@@ -3,14 +3,11 @@ import {
   ErrorCodes,
   Error2,
   IAgentGoalService,
-  IAgentLifecycleService,
   IAgentLoopService,
   IAgentPlanService,
   IAgentSwarmService,
   IAgentTowerService,
-  IModelCatalog,
-  IModelService,
-  IProviderService,
+  ISessionPermissionModeCoordinator,
   resumeSessionById,
   towerEnterFailureMessage,
   type BindAgentInput,
@@ -22,6 +19,7 @@ import type { SessionAgentConfigPartial } from '@moonshot-ai/agent-core-v2/app/s
 
 import { ErrorCode } from '../protocol/error-codes';
 import { ensureMainAgent } from '../transport/mainAgent';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 export const agentConfigErrors = {
   [ErrorCode.AUTH_MODEL_NOT_RESOLVED]: {},
@@ -57,12 +55,12 @@ export async function creationMainAgentBinding(
 }
 
 async function bindableDefaultModel(core: Scope): Promise<string | undefined> {
-  const models = core.accessor.get(IModelService);
-  await Promise.all([models.ready, core.accessor.get(IProviderService).ready]);
-  const model = models.getDefaultModel();
+  const models = core.accessor.get(IProviderCatalogService);
+  await models.ready;
+  const model = models.getDefaultModelId();
   if (model === undefined || model === '') return undefined;
   try {
-    core.accessor.get(IModelCatalog).get(model);
+    models.get(model);
     return model;
   } catch {
     return undefined;
@@ -107,9 +105,9 @@ export async function applyAgentConfigToSession(
     applyThinking(loop, agentConfig.thinking);
   }
   if (agentConfig.permission_mode !== undefined) {
-    agent.accessor
-      .get(IAgentLifecycleService)
-      .broadcastPermissionMode(agentConfig.permission_mode as PermissionMode);
+    session.accessor
+      .get(ISessionPermissionModeCoordinator)
+      .broadcast(agentConfig.permission_mode as PermissionMode);
   }
   if (agentConfig.plan_mode !== undefined) {
     const plan = agent.accessor.get(IAgentPlanService);
@@ -140,7 +138,7 @@ export async function applyAgentConfigToSession(
       await tower.exit();
     }
   }
-  if (agentConfig.goal_objective !== undefined) {
+  if (agentConfig.goal_objective !== undefined && agentConfig.goal_control !== 'edit') {
     await agent.accessor
       .get(IAgentGoalService)
       .createGoal({ objective: agentConfig.goal_objective });
@@ -156,6 +154,9 @@ export async function applyAgentConfigToSession(
         break;
       case 'cancel':
         await goal.cancelGoal({});
+        break;
+      case 'edit':
+        await goal.editGoalObjective({ objective: agentConfig.goal_objective ?? '' });
         break;
     }
   }

@@ -1,7 +1,3 @@
-/**
- * Kimi requester presets on the OpenAI Chat Completions, Anthropic, and OpenAI Responses protocols,
- * each bound to the Kimi default endpoint and its file upload.
- */
 import type { LlmEndpoint } from '#/llm/request';
 import { createRequester } from '#/llm/requester';
 
@@ -14,7 +10,7 @@ import {
 } from './protocol';
 
 export { classifyKimiQuotaError } from './errors';
-export { KIMI_DEFAULT_BASE_URL, kimiAnthropicProtocol, kimiOpenAIProtocol, kimiResponsesProtocol } from './protocol';
+export { KIMI_DEFAULT_BASE_URL, KIMI_IMAGE_POLICY, kimiAnthropicProtocol, kimiOpenAIProtocol, kimiResponsesProtocol } from './protocol';
 
 const kimiEndpoint: LlmEndpoint = {
   defaultBaseUrl: KIMI_DEFAULT_BASE_URL,

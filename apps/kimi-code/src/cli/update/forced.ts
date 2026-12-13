@@ -3,6 +3,7 @@ import {
   CLIENT_UPGRADE_POLICY_CONFIG_NAME,
   clientUpgradePolicySchema,
   isUpgradeRequired,
+  resolveUpgradeMinimumVersion,
 } from '@moonshot-ai/kimi-code-product/client-configs/node';
 
 import { INTERACTIVE_UPDATE_CHECK_TIMEOUT_MS, NPM_PACKAGE_NAME } from '#/constant/app';
@@ -17,9 +18,9 @@ import {
 } from './preflight';
 import { promptForForcedUpgradeChoice } from './forced-prompt';
 import { refreshUpdateCache } from './refresh';
-import { decideUpdate, updateChannelForVersion } from './select';
+import { decideUpdate, resolveUpdateChannel } from './select';
 import { detectInstallSource } from './source';
-import type { UpgradePlan } from './types';
+import type { ActionableUpdatePlan, UpdateChannel } from './types';
 
 export type ForcedUpgradePreflightResult = 'continue' | 'skip-passive' | 'exit' | 'interrupt';
 
@@ -27,6 +28,7 @@ export interface RunForcedUpgradePreflightOptions {
   readonly stdout?: { write(chunk: string): boolean };
   readonly isTTY?: boolean;
   readonly track?: (event: string, properties?: TelemetryProperties) => void;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 const SKIP_DELAY_MS = 10_000;
@@ -41,14 +43,17 @@ export async function runForcedUpgradePreflight(
 ): Promise<ForcedUpgradePreflightResult> {
   const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
   if (!isInteractive) return 'continue';
+  const stdout = options.stdout ?? process.stdout;
+  const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
+  const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, options.configuredChannel);
+  const channel = selection.channel;
   const policy = await clientConfigs.fetch(CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema, { timeoutMs: 2_000 });
-  const minimumVersion = policy?.cliMinVersion ?? null;
+  const minimumVersion =
+    policy === null || policy === undefined ? null : resolveUpgradeMinimumVersion(policy, 'cli', channel);
   if (!isUpgradeRequired(currentVersion, minimumVersion) || minimumVersion === null) return 'continue';
 
-  const stdout = options.stdout ?? process.stdout;
-  const channel = updateChannelForVersion(currentVersion);
   const platform = process.platform;
-  const source = await detectInstallSource().catch(() => 'unsupported' as const);
+  const source = sourceHint ?? await detectInstallSource().catch(() => 'unsupported' as const);
   if (source === 'unsupported') return 'continue';
   const baseProperties = {
     client: 'cli',
@@ -88,13 +93,13 @@ export async function runForcedUpgradePreflight(
   let lastError: string | undefined;
   while (true) {
     attempt += 1;
-    let plan: UpgradePlan | null = null;
+    let plan: ActionableUpdatePlan | null = null;
     if (lastError === undefined) {
       transition('checking', attempt);
       try {
         const feed = await refreshUpdateCache({ channel, timeoutMs: INTERACTIVE_UPDATE_CHECK_TIMEOUT_MS });
         const candidate = decideUpdate(currentVersion, feed);
-        if (candidate.kind === 'upgrade') {
+        if (candidate.kind !== 'none') {
           targetVersion = candidate.target.version;
           if (isUpgradeRequired(candidate.target.version, minimumVersion)) {
             lastError = `Version ${minimumVersion} or newer is not available in the ${channel} channel yet.`;

@@ -1,32 +1,33 @@
 import { toDisposable } from '#/_base/di/lifecycle';
-import type { IAgentLoopService, LoopErrorHandler, LoopErrorHandlerRegistrationOptions, LoopNotify, LoopNotifyMessage, PromptHandle, PromptPayload, Turn, TurnResult } from '#/agent/loop/loop';
+import type { IAgentLoopService, LoopErrorHandler, LoopErrorHandlerRegistrationOptions, LoopNotify, LoopNotifyMessage, PromptPayload, PromptSnapshot, PromptWaitMode, Turn, TurnResult } from '#/agent/loop/loop';
 import type { LoopHooks } from '@moonshot-ai/core/loop/contract/hook';
+import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import { ToolExecutor } from '#/tool/executor';
 import type { Message, UserMessage } from '@moonshot-ai/core/llm/message';
-import { contextFromHistoryEntry, historyFromContext } from '#/agent/loop/history';
-import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/llm-adapter/contract/capability';
+import { contextFromHistoryEntry, historyEntryFromContext } from '#/agent/loop/history';
+import { UNKNOWN_CAPABILITY, type ModelCapability } from '#/features/providerCatalog/catalog/capability';
 
 export function submitPromptTurn(
   loop: IAgentLoopService,
   input: UserMessage,
 ): { readonly turn: Turn } {
-  void loop.start();
+  void loop.ready();
   const { id } = loop.submit(input);
-  const handle = loop.promptHandle(id);
-  if (handle === undefined) throw new Error(`missing prompt handle for ${id}`);
+  const launched = loop.waitPrompt(id, 'launched');
+  const completed = loop.waitPrompt(id, 'completed');
   let backing: Turn | undefined;
   let settledCancelled = false;
-  void handle.launched.then((turn) => {
+  void launched.then((turn) => {
     backing = turn;
   });
-  void handle.completion.then((completion) => {
+  void completed.then((completion) => {
     settledCancelled = completion.state === 'cancelled';
   });
   const controller = new AbortController();
-  const result: Promise<TurnResult> = handle.launched.then(
+  const result: Promise<TurnResult> = launched.then(
     (turn) =>
       turn?.result ??
-      handle.completion.then((completion) => {
+      completed.then((completion) => {
         if (completion.result !== undefined) return completion.result;
         if (completion.state === 'cancelled') {
           return { type: 'cancelled', steps: 0, reason: undefined } as TurnResult;
@@ -43,7 +44,7 @@ export function submitPromptTurn(
         return backing?.state ?? (settledCancelled ? 'cancelled' : 'queued');
       },
       signal: controller.signal,
-      ready: handle.launched.then(async (turn) => {
+      ready: launched.then(async (turn) => {
         await turn?.ready;
       }),
       result,
@@ -53,9 +54,8 @@ export function submitPromptTurn(
 }
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import type { BeforeToolExecuteEvent, ToolDidExecuteContext, WillExecuteToolEvent } from '#/agent/toolExecutor/toolHooks';
-import { OrderedHookSlot } from '#/hooks';
+import { OrderedHookSlot, createHooks } from '#/hooks';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { createHooks } from '#/hooks';
 import type { IWireService } from '#/wire/wire';
 
 import { stubAgentWire } from '../../wire/stubs';
@@ -110,6 +110,7 @@ export class StubEffectiveProfileReader {
   getSystemPrompt() { return ''; }
   getActiveToolNames() { return undefined; }
   getAgentsMdWarning() { return undefined; }
+  getManagedFallbackWarnings() { return []; }
   republishStatus(): void {}
   addActiveTool(): void {}
   removeActiveTool(): void {}
@@ -120,7 +121,8 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const errorHandlers = registry(); const launches: number[] = []; const cancels: { turnId?: number; reason?: unknown }[] = [];
   const pending: PendingEntry[] = [];
   const batchStartingHooks: Array<LoopHooks['tool.batch-starting']> = [];
-  const handles = new Map<string, PromptHandle>();
+  const snapshots = new Map<string, PromptSnapshot>();
+  const launchedTurns = new Map<string, Turn>();
   let active: Turn | undefined; let nextId = typeof options.currentId === 'number' ? options.currentId : 0;
   let releaseActiveResult: ((result: TurnResult) => void) | undefined;
   const startTurn = () => {
@@ -136,6 +138,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
   const stub: StubLoop = {
     _serviceBrand: undefined, hooks, launches, cancels, startTurn, batchStartingHooks,
     requester: {} as IAgentLoopService['requester'],
+    resolveMaxOutputTokens: () => undefined,
     registerToolBatchStarting(hook) {
       batchStartingHooks.push(hook);
       return toDisposable(() => {
@@ -143,8 +146,11 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         if (index >= 0) batchStartingHooks.splice(index, 1);
       });
     },
-    start: async () => {},
+    ready: async () => {},
+    beforeStart: () => toDisposable(() => {}),
+    hasPersistedState: false,
     baselineTools: () => [],
+    settledTools: () => undefined,
     bindingSnapshot: () => ({ thinkingLevel: 'off', systemPrompt: '' }),
     setProfile: async () => {},
     bindProfile: async () => {},
@@ -168,10 +174,13 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     getSystemPrompt: () => '',
     getActiveToolNames: () => undefined,
     getAgentsMdWarning: () => undefined,
+    getManagedFallbackWarnings: () => [],
     republishStatus: () => {},
     addActiveTool: () => {},
     removeActiveTool: () => {},
     history: () => messages,
+    rawHistory: () => messages,
+    previewRequestContent: () => ({ systemPrompt: '', tools: [], messages }),
     historyRevision: () => 0,
     replaceHistory(next, _reason, onAccepted) {
       messages.splice(0, messages.length, ...next.map((entry) => contextFromHistoryEntry(entry)));
@@ -191,15 +200,15 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         origin: input.attributes?.origin as PromptOrigin | undefined,
       };
       pending.push({ kind: 'prompt', message });
-      handles.set(id, {
+      snapshots.set(id, {
         id,
         userMessageId: id,
         createdAt: '',
         state: 'running',
         message,
-        launched: Promise.resolve(turn),
-        completion: new Promise(() => {}),
+        turnId: turn.id,
       });
+      launchedTurns.set(id, turn);
       return { id };
     }) as StubLoop['submit'],
     steer: async () => {},
@@ -210,21 +219,21 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     },
     notifyClient: async (input: LoopNotifyMessage) => {
       const { id } = stub.notify(input);
-      const handle = stub.promptHandle(id);
-      const turn = await handle?.launched;
+      const snapshot = stub.promptSnapshot(id);
+      const turn = await stub.waitPrompt(id, 'launched');
       await turn?.ready;
       if (turn?.id === undefined) {
         return {
           prompt_id: id,
-          created_at: handle?.createdAt ?? '',
-          state: handle?.state === 'blocked' ? 'blocked' : 'queued',
+          created_at: snapshot?.createdAt ?? '',
+          state: snapshot?.state === 'blocked' ? 'blocked' : 'queued',
           steered: false,
         };
       }
       return {
         turn_id: turn.id,
         prompt_id: id,
-        created_at: handle?.createdAt ?? '',
+        created_at: snapshot?.createdAt ?? '',
         state: 'running',
         steered: true,
       };
@@ -270,15 +279,26 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
         activeTraceId: undefined,
       };
     },
-    promptHandle: (id) => handles.get(id),
+    promptSnapshot: (id) => snapshots.get(id),
+    waitPrompt: (async (id: string, mode: PromptWaitMode) => {
+      const snapshot = snapshots.get(id);
+      const turn = launchedTurns.get(id);
+      if (mode === 'launched') return turn;
+      if (snapshot === undefined) return new Promise<never>(() => {});
+      if (mode === 'launched-or-completed') return turn === undefined ? { snapshot } : { snapshot, turn };
+      return new Promise<never>(() => {});
+    }) as StubLoop['waitPrompt'],
     cancel(target, reason) { cancels.push({ turnId: target?.turnId, reason }); if (target?.promptId !== undefined) return true; if (active === undefined || (target?.turnId !== undefined && active.id !== target.turnId)) return false; active.cancel(reason); return true; },
     detachTool: () => {},
+    suppressTaskNotifications: () => {},
     abortTool: () => {},
-    tryAcquireQuiescence: () => toDisposable(() => {}),
-    tryAcquireHistorySnapshot: () => toDisposable(() => {}),
+    loop: { policy: createPolicyRegistry(), tryAcquireHold: () => toDisposable(() => {}) } as unknown as StubLoop['loop'],
+    tryAcquireHold: () => ({ kind: 'quiescence', dispose: () => {} }),
+    beginPromptAdmission: () => ({ dispose: () => {} }),
+    quiesceAndClose: () => Promise.resolve(),
     resetLoop: () => Promise.resolve(),
     registerLoopErrorHandler: errorHandlers.register,
-    settled: () => Promise.resolve(),
+    settled: () => Promise.resolve(undefined),
     retry: async () => { throw new Error('retry is not supported by this stub'); },
     close: () => Promise.resolve(),
     drainNextBatch(context, kinds) {
@@ -294,7 +314,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
       for (const entry of batch) {
         entry.onConsume?.();
         if (context !== undefined && entry.message !== undefined && entry.message.content.length > 0) {
-          context.replaceHistory(historyFromContext([...context.history(), entry.message]), 'fork');
+          context.replaceHistory([...context.history(), entry.message].map(historyEntryFromContext), 'fork');
         }
       }
       return { driver: { kind: batch[0]!.kind } };
@@ -302,6 +322,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     flushReminders() {
       stub.drainNextBatch(stub, ['message']);
     },
+    continueTurn() {},
   };
   return stub;
 }

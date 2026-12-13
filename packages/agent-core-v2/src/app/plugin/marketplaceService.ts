@@ -6,14 +6,10 @@ import {
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
 } from '@moonshot-ai/kimi-code-oauth';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IRegionService } from '#/app/region/region';
-import { LifecycleScope } from '#/app/scopes';
 import { Error2, ErrorCodes, PluginErrors } from '#/errors';
-import { IProviderService } from '#/llm-adapter/provider/provider';
 
 import { PluginAvailabilityStore, pluginAvailabilitySourceKey } from './availability';
 import {
@@ -29,6 +25,7 @@ import {
 } from './marketplace';
 import { resolveInstallSource } from './source';
 import type { PluginOrigin } from './types';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const MARKETPLACE_FETCH_TIMEOUT_MS = 10_000;
 
@@ -71,7 +68,7 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
 
   constructor(
     @IBootstrapService private readonly bootstrap: IBootstrapService,
-    @IProviderService private readonly providers: IProviderService,
+    @IProviderCatalogService private readonly providers: IProviderCatalogService,
     @IRegionService private readonly regions: IRegionService,
     availability?: PluginAvailabilityStore,
   ) {
@@ -178,7 +175,7 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
     const configuredSource = this.bootstrap.getEnv(KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV);
     if (configuredSource !== undefined) return { source: configuredSource, managed: false };
     await this.providers.ready;
-    const provider = this.providers.get(KIMI_CODE_PROVIDER_NAME);
+    const provider = this.providers.getProviderConfig(KIMI_CODE_PROVIDER_NAME);
     const regionBaseUrl = kimiRegionProfile(this.regions.current().region).baseUrl;
     const envBaseUrl = this.bootstrap.getEnv('KIMI_CODE_BASE_URL');
     const envOAuthHost =
@@ -334,11 +331,3 @@ function requestUrl(input: Parameters<typeof fetch>[0]): string {
   if (typeof input === 'string') return input;
   return input instanceof URL ? input.href : input.url;
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IPluginMarketplaceService,
-  PluginMarketplaceService,
-  ScopeActivation.OnDemand,
-  'plugin',
-);

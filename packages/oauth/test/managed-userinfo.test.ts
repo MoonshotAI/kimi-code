@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import {
   fetchManagedUserInfo,
@@ -7,11 +7,6 @@ import {
   managedUserInfoSchema,
   parseManagedUserInfoPayload,
 } from '../src/managed-userinfo';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.unstubAllEnvs();
-});
 
 describe('kimiCodeUserInfoUrl', () => {
   it('follows the KIMI_CODE_BASE_URL override', () => {

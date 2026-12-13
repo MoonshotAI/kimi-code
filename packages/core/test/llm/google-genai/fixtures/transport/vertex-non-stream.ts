@@ -2,7 +2,7 @@ import { testModule } from '../../../harness';
 import type { GoogleGenAITransportFixture } from '../types';
 
 export default {
-  name: 'vertex-non-stream',
+  name: 'as a Vertex AI user behind a proxy, I want non-streaming responses to preserve the custom base path',
   module: testModule({ options: { vertexai: true } }),
   endpoint: {
     baseUrl: 'https://example.test/proxy/v1beta1/',
@@ -11,6 +11,7 @@ export default {
   },
   stream: false,
   response: {
+    headers: { 'x-request-id': 'req-vertex-header' },
     json: {
       responseId: 'resp-vertex',
       candidates: [{
@@ -27,6 +28,7 @@ export default {
     },
     outcome: {
       type: 'done',
+      requestId: 'req-vertex-header',
       message: {
         role: 'assistant',
         content: [{ type: 'text', text: 'Vertex 你好' }],

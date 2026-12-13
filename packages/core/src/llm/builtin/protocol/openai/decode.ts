@@ -1,17 +1,19 @@
-/**
- * OpenAI Chat Completions decoding: the stream decoder that turns chunks into streamed parts (including
- * reasoning content and reasoning details), usage, and finish info; replay of a non-streaming response;
- * and OpenAI SDK error classification, which the Responses protocol reuses.
- */
 import {
   APIConnectionError as RawOpenAISDKConnectionError,
   APIConnectionTimeoutError as RawOpenAISDKConnectionTimeoutError,
   APIError as RawOpenAISDKAPIError,
   OpenAIError as RawOpenAISDKError,
 } from 'openai';
+import { v4 as randomUUID } from 'uuid';
 
+import {
+  mergePassthrough,
+  type PassthroughFields,
+  type StreamedMessagePart,
+  type ThinkPart,
+} from '#/llm/message';
 import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
-import { isAbortError, toLlmErrorMessage } from '#/llm/protocol/errors';
+import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 import {
   isTransientHttpStatus,
   toLlmStatusErrorMessage,
@@ -19,11 +21,13 @@ import {
   isUnreachableConnection,
   toLlmTransportErrorMessage,
 } from '#/llm/protocol/rules/status';
-import type { LlmRemoteErrorMessage } from '#/llm/response';
-import { NO_FINISH, type FinishInfo, type FinishReason } from '#/llm/response';
-import type { StreamedMessagePart, ThinkPart } from '#/llm/message';
-import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
-import type { TokenUsage } from '#/llm/response';
+import {
+  type LlmRemoteErrorMessage,
+  NO_FINISH,
+  type FinishInfo,
+  type FinishReason,
+  type TokenUsage,
+} from '#/llm/response';
 
 export type RawUsage = {
   prompt_tokens?: number;
@@ -35,19 +39,30 @@ export type RawUsage = {
 export type RawStreamToolCallDelta = {
   index?: number | string;
   id?: string;
+  type?: string;
   function?: { name?: string; arguments?: string } | null;
-  extras?: Record<string, unknown>;
+  extras?: Record<string, unknown> | null;
+  [extension: string]: unknown;
+};
+
+type RawContentPart = {
+  type?: string;
+  text?: string;
+  [extension: string]: unknown;
 };
 
 export type RawChunk = {
   id?: string;
   choices?: {
     delta?: {
-      content?: string | null;
+      role?: string;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawStreamToolCallDelta[];
+      [extension: string]: unknown;
     };
     finish_reason?: string | null;
+    usage?: RawUsage | null;
   }[];
   usage?: RawUsage | null;
 };
@@ -56,18 +71,22 @@ type RawToolCall = {
   id?: string;
   type?: string;
   function?: { name?: string; arguments?: string } | null;
-  extras?: Record<string, unknown>;
+  extras?: Record<string, unknown> | null;
+  [extension: string]: unknown;
 };
 
 export type RawResponse = {
   id?: string;
   choices?: {
     message?: {
-      content?: string | null;
+      role?: string;
+      content?: string | (RawContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: RawToolCall[];
+      [extension: string]: unknown;
     } | null;
     finish_reason?: string | null;
+    usage?: RawUsage | null;
   }[];
   usage?: RawUsage | null;
 };
@@ -132,7 +151,11 @@ export function convertReasoningDetails(
 ): StreamedMessagePart[] {
   const parts: StreamedMessagePart[] = [];
   for (const element of elements) {
-    if (element.type !== 'encrypted' && element.summary !== undefined && element.summary.length > 0) {
+    if (
+      element.type !== 'encrypted' &&
+      element.summary !== undefined &&
+      element.summary.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: element.summary,
@@ -141,7 +164,11 @@ export function convertReasoningDetails(
         reasoningKey: REASONING_DETAILS_KEY,
       } satisfies ThinkPart);
     }
-    if (element.type !== 'summary' && element.encrypted !== undefined && element.encrypted.length > 0) {
+    if (
+      element.type !== 'summary' &&
+      element.encrypted !== undefined &&
+      element.encrypted.length > 0
+    ) {
       parts.push({
         type: 'think',
         think: '',
@@ -154,11 +181,56 @@ export function convertReasoningDetails(
   return parts;
 }
 
+const CONTENT_PART_FIELDS = new Set(['type', 'text']);
+const TOOL_CALL_FIELDS = new Set(['index', 'id', 'type', 'function', 'extras']);
+
+function collectPassthrough(
+  source: Record<string, unknown>,
+  knownFields: ReadonlySet<string>,
+  modelKey: string | undefined,
+): PassthroughFields | undefined {
+  if (modelKey === undefined) return undefined;
+  const entries = Object.entries(source).filter(([key]) => !knownFields.has(key));
+  if (entries.length === 0) return undefined;
+  return {
+    [modelKey]: Object.fromEntries(entries.map(([key, value]) => [key, structuredClone(value)])),
+  };
+}
+
+function decodeContent(
+  content: string | (RawContentPart | null)[] | null | undefined,
+  modelKey: string | undefined,
+): StreamedMessagePart[] {
+  if (typeof content === 'string') {
+    return content.length === 0 ? [] : [{ type: 'text', text: content }];
+  }
+  if (!Array.isArray(content)) return [];
+  const parts: StreamedMessagePart[] = [];
+  for (const part of content) {
+    if (
+      part === null ||
+      typeof part !== 'object' ||
+      part.type !== 'text' ||
+      typeof part.text !== 'string'
+    )
+      continue;
+    const passthrough = collectPassthrough(part, CONTENT_PART_FIELDS, modelKey);
+    if (part.text.length === 0 && passthrough === undefined) continue;
+    parts.push({
+      type: 'text',
+      text: part.text,
+      ...(passthrough === undefined ? {} : { passthrough }),
+    });
+  }
+  return parts;
+}
+
 interface BufferedStreamToolCall {
   id?: string;
   arguments: string;
   emitted: boolean;
   extras?: Record<string, unknown>;
+  passthrough?: PassthroughFields;
 }
 
 function normalizeFinishReason(raw: string | null | undefined): FinishInfo {
@@ -213,7 +285,7 @@ export function replay(response: RawResponse): RawChunk[] {
                 tool_calls: message.tool_calls?.flatMap((toolCall, index) =>
                   toolCall.type !== undefined && toolCall.type !== 'function'
                     ? []
-                    : [{ index, id: toolCall.id, function: toolCall.function, extras: toolCall.extras }],
+                    : [{ ...toolCall, index }],
                 ),
               },
       })),
@@ -223,6 +295,7 @@ export function replay(response: RawResponse): RawChunk[] {
 
 export function createDecoder(
   sink: DecodeSink,
+  passthroughKey?: string,
   reasoningKey?: string,
   onReasoningKey?: (reasoningKey: string) => void,
 ): Decoder<RawChunk> {
@@ -239,21 +312,28 @@ export function createDecoder(
     lastActiveIndex = undefined;
   };
 
-  function convertStreamToolCall(
-    toolCall: RawStreamToolCallDelta,
-  ): StreamedMessagePart[] {
+  function convertStreamToolCall(toolCall: RawStreamToolCallDelta): StreamedMessagePart[] {
+    const passthrough = collectPassthrough(toolCall, TOOL_CALL_FIELDS, passthroughKey);
     const streamIndex = toolCall.index;
+    const extras =
+      toolCall.extras !== undefined && toolCall.extras !== null ? toolCall.extras : undefined;
     if (streamIndex !== undefined && toolCall.id !== undefined) {
-      const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
+      const buffered = bufferedToolCalls.get(streamIndex) ?? {
+        arguments: '',
+        emitted: false,
+      };
       buffered.id = toolCall.id;
       bufferedToolCalls.set(streamIndex, buffered);
     }
 
-    if (toolCall.function === undefined || toolCall.function === null) {
+    if (
+      (toolCall.function === undefined || toolCall.function === null) &&
+      passthrough === undefined
+    ) {
       return [];
     }
-    const functionName = toolCall.function.name;
-    const functionArguments = toolCall.function.arguments;
+    const functionName = toolCall.function?.name;
+    const functionArguments = toolCall.function?.arguments;
     const hasConcreteName = typeof functionName === 'string' && functionName.length > 0;
     const hasArguments = typeof functionArguments === 'string' && functionArguments.length > 0;
 
@@ -262,10 +342,11 @@ export function createDecoder(
         return [
           {
             type: 'function',
-            id: toolCall.id ?? crypto.randomUUID(),
+            id: toolCall.id ?? randomUUID(),
             name: functionName,
             arguments: functionArguments ?? null,
-            extras: toolCall.extras,
+            extras,
+            ...(passthrough === undefined ? {} : { passthrough }),
           },
         ];
       }
@@ -275,16 +356,22 @@ export function createDecoder(
       return [];
     }
 
-    const buffered = bufferedToolCalls.get(streamIndex) ?? { arguments: '', emitted: false };
-    if (toolCall.extras !== undefined) {
-      buffered.extras = toolCall.extras;
+    const buffered = bufferedToolCalls.get(streamIndex) ?? {
+      arguments: '',
+      emitted: false,
+    };
+    if (extras !== undefined) {
+      buffered.extras = extras;
     }
+    if (passthrough !== undefined) {
+      buffered.passthrough = mergePassthrough(buffered.passthrough, passthrough);
+    }
+    bufferedToolCalls.set(streamIndex, buffered);
     if (!buffered.emitted) {
       if (!hasConcreteName) {
         if (hasArguments) {
           buffered.arguments += functionArguments;
         }
-        bufferedToolCalls.set(streamIndex, buffered);
         return [];
       }
       buffered.emitted = true;
@@ -293,14 +380,14 @@ export function createDecoder(
           ? buffered.arguments + (functionArguments ?? '')
           : (functionArguments ?? null);
       buffered.arguments = '';
-      bufferedToolCalls.set(streamIndex, buffered);
       return [
         {
           type: 'function',
-          id: buffered.id ?? toolCall.id ?? crypto.randomUUID(),
+          id: buffered.id ?? toolCall.id ?? randomUUID(),
           name: functionName,
           arguments: initialArguments,
           extras: buffered.extras,
+          ...(buffered.passthrough === undefined ? {} : { passthrough: buffered.passthrough }),
           _streamIndex: streamIndex,
         },
       ];
@@ -308,7 +395,13 @@ export function createDecoder(
     if (!hasArguments) {
       return [];
     }
-    return [{ type: 'tool_call_part', argumentsPart: functionArguments, index: streamIndex }];
+    return [
+      {
+        type: 'tool_call_part',
+        argumentsPart: functionArguments,
+        index: streamIndex,
+      },
+    ];
   }
 
   return {
@@ -316,7 +409,7 @@ export function createDecoder(
       if (typeof chunk.id === 'string' && chunk.id.length > 0) {
         sink.onMessageId(chunk.id);
       }
-      const usage = parseUsage(chunk.usage);
+      const usage = parseUsage(chunk.usage ?? chunk.choices?.[0]?.usage);
       if (usage !== undefined) {
         sink.onUsage(usage);
       }
@@ -344,8 +437,8 @@ export function createDecoder(
             sink.onDelta(part);
           }
         }
-        if (typeof delta.content === 'string' && delta.content.length > 0) {
-          sink.onDelta({ type: 'text', text: delta.content });
+        for (const part of decodeContent(delta.content, passthroughKey)) {
+          sink.onDelta(part);
         }
         for (const toolCall of delta.tool_calls ?? []) {
           const streamIndex = toolCall.index;
@@ -412,21 +505,19 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       message: cause instanceof Error ? cause.message : error.message,
       retryable: !isUnreachableConnection(error),
       code:
-        typeof cause === 'object' && cause !== null && typeof (cause as { code?: unknown }).code === 'string'
+        typeof cause === 'object' &&
+        cause !== null &&
+        typeof (cause as { code?: unknown }).code === 'string'
           ? (cause as { code: string }).code
           : undefined,
       name: cause instanceof Error ? cause.name : undefined,
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
-    const body = error.error as
-      | { code?: unknown; message?: unknown; type?: unknown }
-      | undefined;
+    const body = error.error as { code?: unknown; message?: unknown; type?: unknown } | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
-    const code =
-      error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
-    const type =
-      error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
+    const code = error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
+    const type = error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
     const statusCode = source === 'stream' ? undefined : error.status;
     const statusInfo = {
       requestId: error.requestID ?? null,
@@ -434,19 +525,38 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       headers: headersToRecord(error.headers),
     };
     if (isOpenAIInsufficientQuotaError(error)) {
-      return { kind: 'quota_exhausted', message, statusCode, retryable: false, ...statusInfo };
+      return {
+        kind: 'quota_exhausted',
+        message,
+        statusCode,
+        retryable: false,
+        ...statusInfo,
+      };
     }
     if (isOpenAIOverloadedErrorCode(code) || isOpenAIOverloadedErrorCode(type)) {
-      return { kind: 'overloaded', message, statusCode, retryable: true, ...statusInfo };
+      return {
+        kind: 'overloaded',
+        message,
+        statusCode,
+        retryable: true,
+        ...statusInfo,
+      };
     }
     if (isContextOverflowErrorCode(code) || isContextOverflowErrorCode(type)) {
-      return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
+      return {
+        kind: 'context_overflow',
+        message,
+        statusCode,
+        retryable: false,
+        ...statusInfo,
+      };
     }
     if (statusCode !== undefined) {
       return toLlmStatusErrorMessage({
         statusCode,
         message,
         retryable: isTransientHttpStatus(statusCode),
+        code,
         ...statusInfo,
       });
     }
@@ -458,6 +568,7 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
         businessCode: error.status,
         message,
         retryable: error.status === undefined || isTransientHttpStatus(error.status),
+        code,
         ...statusInfo,
       });
     }
@@ -478,24 +589,14 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     return toLlmTransportErrorMessage(error.message);
   }
   if (error instanceof RawOpenAISDKError) {
-    return { kind: 'provider', message: `Error: ${error.message}`, retryable: true };
+    return {
+      kind: 'provider',
+      message: `Error: ${error.message}`,
+      retryable: true,
+    };
   }
   if (error instanceof Error) {
     return toLlmTransportErrorMessage(error.message);
   }
   return { kind: 'unknown', message: String(error), retryable: false };
-}
-
-export function convertOpenAIError(
-  error: unknown,
-  classifyErrorHook?: (error: unknown) => LlmRemoteErrorMessage | undefined,
-): LlmRemoteErrorMessage {
-  if (isAbortError(error)) {
-    return toLlmErrorMessage(error);
-  }
-  const hooked = classifyErrorHook?.(error);
-  if (hooked !== undefined) {
-    return hooked;
-  }
-  return decodeError(error);
 }

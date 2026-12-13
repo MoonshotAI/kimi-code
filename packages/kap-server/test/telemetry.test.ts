@@ -1,9 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   bootstrap,
+  drainLogCloses,
+  drainSessionIndexMirror,
   type ITelemetryAppender,
   ITelemetryService,
   IOAuthToolkit,
@@ -15,6 +17,7 @@ import {
   TelemetryService,
 } from '@moonshot-ai/agent-core-v2';
 import { readKimiDeviceId } from '@moonshot-ai/kimi-code-oauth';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { initializeServerTelemetry, shutdownServerTelemetry } from '../src/services/telemetry';
@@ -29,10 +32,15 @@ describe('server telemetry', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals();
-    core?.dispose();
-    core = undefined;
+    if (core !== undefined) {
+      core.dispose();
+      await core.instantiation.disposeAsync();
+      core = undefined;
+    }
+    await drainSessionIndexMirror();
+    await drainLogCloses();
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true });
+      await removeDirectory(home);
       home = undefined;
     }
   });

@@ -694,8 +694,6 @@ describe('TranscriptGroupComponent', () => {
   it('fades the highlight in and out by elapsed time whatever the animation frame length', () => {
     const turnEndsAt = 1_200;
     const intensityAt = (time: number, frameMs: number): number => {
-      // Every frame length also gets a frame when the turn ends and one at the sampled time, so the
-      // three runs turn off at the same moment and are read at the same moment.
       const frames = new Set([time]);
       for (let frame = frameMs; frame < time; frame += frameMs) frames.add(frame);
       if (turnEndsAt < time) frames.add(turnEndsAt);
@@ -1928,14 +1926,12 @@ describe('skill activation cards in grouped transcripts', () => {
   }
 
   it('hides model-triggered cards and keeps the group in one piece', () => {
-    for (const trigger of ['model-tool', 'nested-skill'] as const) {
-      const { container } = makeContainer(options({ toolCallDensity: 'compact' }));
-      skillCalls(container, new SkillActivationComponent('foo', undefined, trigger));
-      container.toggleGroup(container.children[0] as Component);
+    const { container } = makeContainer(options({ toolCallDensity: 'compact' }));
+    skillCalls(container, new SkillActivationComponent('foo', undefined, 'model-tool'));
+    container.toggleGroup(container.children[0] as Component);
 
-      expect(onlyGroup(container).rows).toHaveLength(3);
-      expect(plain(container.render(80))).not.toContain('Activated skill');
-    }
+    expect(onlyGroup(container).rows).toHaveLength(3);
+    expect(plain(container.render(80))).not.toContain('Activated skill');
   });
 
   it('shows the card when tools are not grouped', () => {
@@ -1961,7 +1957,7 @@ describe('skill activation cards in grouped transcripts', () => {
 });
 
 describe('Ctrl+O turn counting with skill activation cards', () => {
-  function skillCard(trigger: 'user-slash' | 'model-tool' | 'nested-skill'): SkillActivationComponent {
+  function skillCard(trigger: 'user-slash' | 'model-tool'): SkillActivationComponent {
     const card = new SkillActivationComponent('foo', undefined, trigger);
     const entry: TranscriptEntry = {
       id: `entry-${++id}`,
@@ -2003,7 +1999,7 @@ describe('Ctrl+O turn counting with skill activation cards', () => {
     container.addChild(user('latest'));
     const read = tool('Read', { path: '/work/a.ts' });
     container.addChild(read);
-    for (const trigger of ['model-tool', 'nested-skill', 'model-tool'] as const) {
+    for (const trigger of ['model-tool', 'model-tool', 'model-tool'] as const) {
       container.addChild(skillCard(trigger));
     }
 

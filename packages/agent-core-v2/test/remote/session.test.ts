@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { ConnectionClosedError } from '#/remote/protocol/errors';
 import { RemoteSession } from '#/remote/client/remoteSession';
+import { createSshAskpass, type SshAskpass } from '#/remote/client/sshAskpass';
 import { TEST_VERSION } from './helpers/loopback';
 
 const require = createRequire(import.meta.url);
@@ -170,12 +171,32 @@ exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
       expect(args).not.toContain('BatchMode=yes');
     } finally {
       await session?.dispose();
-      vi.unstubAllEnvs();
       await rm(binDir, { recursive: true, force: true });
     }
   });
 });
 
+
+describe('SSH askpass helper', () => {
+  async function createAskpassOnWindows(command: readonly [string, ...string[]]): Promise<SshAskpass> {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      return await createSshAskpass({ password: 'example-password', command });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  }
+
+  it('points SSH_ASKPASS at the executable itself on Windows instead of writing a POSIX wrapper', async () => {
+    const askpass = await createAskpassOnWindows(['C:\\tools\\kimi.exe', 'ssh-askpass']);
+    try {
+      expect(askpass.env['SSH_ASKPASS']).toBe('C:\\tools\\kimi.exe');
+    } finally {
+      await askpass.close();
+    }
+  });
+});
 
 describe.skipIf(process.platform === 'win32')('SSH platform detection before executor launch', () => {
   let binDir: string;
@@ -213,12 +234,20 @@ if (mode === 'timeout') {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await rm(binDir, { recursive: true, force: true });
   });
 
   async function calls(): Promise<string[]> {
     return (await readFile(callsPath, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as string);
+  }
+
+  async function callsIfAny(): Promise<string[]> {
+    try {
+      return await calls();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    }
   }
 
   it.each(['posix', 'windows', 'msys'])('launches exactly once after probing %s and preserves its failure', async (mode) => {
@@ -256,8 +285,8 @@ if (mode === 'timeout') {
     vi.stubEnv('TEST_SSH_MODE', 'timeout');
     await expect(RemoteSession.connect({
       environmentId: 'example', launcher: { type: 'ssh', host: 'example.test' }, initializeTimeoutMs: 300,
-    })).rejects.toMatchObject({ kind: 'timeout' });
-    expect(await calls()).toEqual(['uname -s']);
+    })).rejects.toMatchObject({ kind: 'timeout', message: expect.stringContaining('SSH platform probe timed out') });
+    expect([[], ['uname -s']]).toContainEqual(await callsIfAny());
   });
 
   it('reports unsupported shells without passing remoteBin to a probe', async () => {

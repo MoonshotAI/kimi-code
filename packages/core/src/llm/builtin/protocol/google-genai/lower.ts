@@ -1,7 +1,3 @@
-/**
- * Google GenAI encoding: lowers core messages, tools, and params to `generateContent` parameters
- * (including thought signatures), and defines the protocol's media support and pipeline spec.
- */
 import type { GenerateContentParameters } from '@google/genai';
 import { shake } from 'radashi';
 
@@ -255,16 +251,7 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   mergeConsecutiveUsers({
     isUser: (content) => content.role === 'user',
     isToolResultOnly: (content) => content.parts[0]?.functionResponse !== undefined,
-    merge: (last, next) => {
-      const lastStartsWithFunctionResponse = last.parts[0]?.functionResponse !== undefined;
-      const nextHasFunctionResponse = next.parts.some(
-        (part) => part.functionResponse !== undefined,
-      );
-      if (lastStartsWithFunctionResponse && !nextHasFunctionResponse) {
-        return { ...next, parts: [...next.parts, ...last.parts] };
-      }
-      return { ...last, parts: [...last.parts, ...next.parts] };
-    },
+    merge: (last, next) => ({ ...last, parts: [...last.parts, ...next.parts] }),
   }),
 ];
 
@@ -360,6 +347,7 @@ export const googleGenAIPipeline: PipelineSpec<
   Request
 > = {
   media: googleGenAIMedia,
+  preserveSignedBlankText: true,
   patterns: () => [sortToolRunByCallOrder],
   legality: googleGenAIModelLegality,
   thinking: (thinking, module) =>

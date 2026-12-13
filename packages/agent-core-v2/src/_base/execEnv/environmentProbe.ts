@@ -36,6 +36,7 @@ export interface HostEnvironmentProbeDeps {
   readonly release: string;
   readonly homeDir: string;
   readonly env: Record<string, string | undefined>;
+  readonly windowsShellPath?: string;
   readonly isFile: (path: string) => Promise<boolean>;
   readonly execFileText: (
     file: string,
@@ -118,63 +119,20 @@ export async function probeHostEnvironment(
   };
 }
 
-async function locateWindowsGitBash(deps: HostEnvironmentProbeDeps): Promise<string> {
+type WindowsGitProbe = Pick<HostEnvironmentProbeDeps, 'env' | 'windowsShellPath' | 'isFile' | 'execFileText'>;
+
+export async function locateWindowsGitBash(
+  deps: WindowsGitProbe,
+  accept?: (shell: string) => Promise<boolean>,
+): Promise<string> {
   const checked: string[] = [];
-
-  const override = deps.env['KIMI_SHELL_PATH']?.trim();
-  if (override !== undefined && override.length > 0) {
-    checked.push(override);
-    if (await deps.isFile(override)) {
-      return override;
-    }
-  }
-
-  const gitExecutables = await findExecutablesOnPath(
-    'git.exe',
-    deps.env['PATH'],
-    deps.platform,
-    deps.isFile,
-  );
-
-  for (const gitExe of gitExecutables) {
-    const inferred = gitBashCandidatesFromGitExe(gitExe);
-    if (inferred !== undefined) {
-      for (const candidate of inferred) {
-        checked.push(candidate);
-        if (await deps.isFile(candidate)) {
-          return candidate;
-        }
-      }
-    }
-
-    const gitExecPath = await readGitExecPath(deps, gitExe);
-    if (gitExecPath === undefined) {
-      continue;
-    }
-    for (const candidate of gitBashCandidatesFromGitExecPath(gitExecPath)) {
-      checked.push(candidate);
-      if (await deps.isFile(candidate)) {
-        return candidate;
-      }
-    }
-  }
-
-  const candidates: string[] = [
-    'C:\\Program Files\\Git\\bin\\bash.exe',
-    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
-    'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-    'C:\\Program Files (x86)\\Git\\usr\\bin\\bash.exe',
-  ];
-  const localAppData = deps.env['LOCALAPPDATA']?.trim();
-  if (localAppData !== undefined && localAppData.length > 0) {
-    candidates.push(`${localAppData}\\Programs\\Git\\bin\\bash.exe`);
-    candidates.push(`${localAppData}\\Programs\\Git\\usr\\bin\\bash.exe`);
-  }
-  for (const candidate of candidates) {
+  const seen = new Set<string>();
+  for await (const candidate of windowsGitBashCandidates(deps)) {
+    const key = nodePath.win32.normalize(candidate).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     checked.push(candidate);
-    if (await deps.isFile(candidate)) {
-      return candidate;
-    }
+    if (await deps.isFile(candidate) && (!accept || await accept(candidate))) return candidate;
   }
 
   throw new ProbeShellNotFoundError(
@@ -183,12 +141,33 @@ async function locateWindowsGitBash(deps: HostEnvironmentProbeDeps): Promise<str
   );
 }
 
+async function* windowsGitBashCandidates(deps: WindowsGitProbe): AsyncGenerator<string> {
+  const override = (deps.windowsShellPath ?? deps.env['KIMI_SHELL_PATH'])?.trim();
+  if (override) yield override;
+
+  for (const gitExe of windowsGitExecutablesOnPath(deps.env['PATH'])) {
+    if (!await deps.isFile(gitExe)) continue;
+    const inferred = gitBashCandidatesFromGitExe(gitExe);
+    if (inferred !== undefined) yield* inferred;
+
+    const gitExecPath = await readGitExecPath(deps, gitExe);
+    if (gitExecPath !== undefined) yield* gitBashCandidatesFromGitExecPath(gitExecPath);
+  }
+
+  for (const root of standardWindowsGitRoots(deps.env)) yield* gitBashCandidatesFromGitRoot(root);
+}
+
+export function standardWindowsGitRoots(env: NodeJS.ProcessEnv): string[] {
+  const roots = ['C:\\Program Files\\Git', 'C:\\Program Files (x86)\\Git'];
+  const localAppData = env['LOCALAPPDATA']?.trim();
+  if (localAppData) roots.push(nodePath.win32.join(localAppData, 'Programs', 'Git'));
+  return roots;
+}
+
 async function readGitExecPath(
-  deps: HostEnvironmentProbeDeps,
+  deps: WindowsGitProbe,
   gitExe: string,
 ): Promise<string | undefined> {
-  if (deps.platform === 'win32' && !isAbsoluteWindowsPath(gitExe)) return undefined;
-
   const stdout = await deps.execFileText(gitExe, ['--exec-path'], GIT_EXEC_PATH_TIMEOUT_MS);
   if (stdout === undefined) return undefined;
 
@@ -256,8 +235,8 @@ function dedupeWindowsPaths(paths: readonly string[]): readonly string[] {
 
 let cachedProbe: Promise<HostEnvironmentInfo> | undefined;
 
-export function probeHostEnvironmentFromNode(): Promise<HostEnvironmentInfo> {
-  if (cachedProbe !== undefined) return cachedProbe;
+export function probeHostEnvironmentFromNode(windowsShellPath?: string): Promise<HostEnvironmentInfo> {
+  if (windowsShellPath === undefined && cachedProbe !== undefined) return cachedProbe;
   const platform = process.platform;
   const env = process.env as Record<string, string | undefined>;
   const isFile = async (path: string): Promise<boolean> => {
@@ -268,38 +247,23 @@ export function probeHostEnvironmentFromNode(): Promise<HostEnvironmentInfo> {
       return false;
     }
   };
-  cachedProbe = probeHostEnvironment({
+  const probe = probeHostEnvironment({
     platform,
     arch: process.arch,
     release: nodeOs.release(),
     homeDir: nodeOs.homedir(),
     env,
+    windowsShellPath,
     isFile,
     execFileText,
   });
-  return cachedProbe;
+  if (windowsShellPath === undefined) cachedProbe = probe;
+  return probe;
 }
 
-async function findExecutablesOnPath(
-  name: string,
-  pathEnv: string | undefined,
-  platform: string,
-  isFile: (p: string) => Promise<boolean>,
-): Promise<readonly string[]> {
-  if (pathEnv === undefined || pathEnv.length === 0) return [];
-  const listSep = platform === 'win32' ? ';' : ':';
-  const dirSep = platform === 'win32' ? '\\' : '/';
-  const paths: string[] = [];
-  for (const rawDir of pathEnv.split(listSep)) {
-    const dir = rawDir.trim();
-    if (dir.length === 0) continue;
-    if (platform === 'win32' && !isAbsoluteWindowsPath(dir)) continue;
-    const candidate = dir.endsWith(dirSep) ? `${dir}${name}` : `${dir}${dirSep}${name}`;
-    if (await isFile(candidate)) {
-      paths.push(candidate);
-    }
-  }
-  return platform === 'win32' ? dedupeWindowsPaths(paths) : paths;
+export function windowsGitExecutablesOnPath(pathEnv: string | undefined): readonly string[] {
+  const directories = (pathEnv ?? '').split(';').map(entry => entry.trim());
+  return dedupeWindowsPaths(directories.filter(isAbsoluteWindowsPath).map(dir => nodePath.win32.join(dir, 'git.exe')));
 }
 
 export async function execFileText(

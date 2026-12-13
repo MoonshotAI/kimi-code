@@ -1,15 +1,15 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import { messageContentSchema } from './message';
 import { creationOnlyProfileSchema } from './session';
 import {
   promptPermissionModeSchema,
   promptThinkingSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 export { promptPermissionModeSchema, promptThinkingSchema };
-export type { PromptPermissionMode, PromptThinking } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+export type { PromptPermissionMode, PromptThinking } from './session-profile';
 
 export const promptSkillActivationSchema = z.object({
   name: z.string().min(1),
@@ -23,13 +23,13 @@ export const promptSubmissionSchema = z.object({
   metadata: z.record(z.string(), z.unknown()).optional(),
   agent_id: z.string().min(1).optional(),
   profile: creationOnlyProfileSchema,
-  model: z.string().min(1).optional(),
-  thinking: promptThinkingSchema.optional(),
-  permission_mode: promptPermissionModeSchema.optional(),
-  plan_mode: z.boolean().optional(),
-  swarm_mode: z.boolean().optional(),
-  goal_objective: z.string().optional(),
-  goal_control: z.enum(['pause', 'resume', 'cancel']).optional(),
+  model: z.string().min(1).optional().meta({ deprecated: true }),
+  thinking: promptThinkingSchema.optional().meta({ deprecated: true }),
+  permission_mode: promptPermissionModeSchema.optional().meta({ deprecated: true }),
+  plan_mode: z.boolean().optional().meta({ deprecated: true }),
+  swarm_mode: z.boolean().optional().meta({ deprecated: true }),
+  goal_objective: z.string().optional().meta({ deprecated: true }),
+  goal_control: z.enum(['pause', 'resume', 'cancel']).optional().meta({ deprecated: true }),
   disabled_tools: z.array(z.string()).optional(),
   prompt_id: z.string().min(1).optional(),
   skills: z.array(promptSkillActivationSchema).min(1).optional(),

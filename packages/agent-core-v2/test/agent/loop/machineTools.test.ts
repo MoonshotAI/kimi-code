@@ -1,42 +1,33 @@
 import { describe, expect, it } from 'vitest';
 
-import { createUserMessage, extractText, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
-import { createMockProviderRequester, type MockProviderResponse } from '../../harness/scripted-generate';
+import { createUserMessage, extractText, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import { batch, call, say } from '@moonshot-ai/testkit/model';
+import { testkitRequester, useTestkitModel } from '../../harness';
 import { createTestLoop as createLoop } from './core/factory';
 import { executorFrom } from './core/executor';
-
-function call(id: string, name = 'Bash'): ToolCall {
-  return { type: 'function', id, name, arguments: '{}' };
-}
-
-function requester(responses: MockProviderResponse[]) {
-  return createMockProviderRequester(responses);
-}
-
-function done(text: string, toolCalls: ToolCall[] = []): MockProviderResponse {
-  return { parts: [{ type: 'text', text }, ...toolCalls] };
-}
 
 function prompt() {
   return createUserMessage('work');
 }
 
 describe('handler tool execution', () => {
+  const model = useTestkitModel({ checkCalls: false });
+
   it('executes duplicate calls independently and preserves model result order', async () => {
     let bashCalls = 0;
-    const executor = executorFrom(['Bash', 'Read'], async ({ toolCall }) => {
-      if (toolCall.name === 'Read') return { content: [{ type: 'text', text: 'read' }] };
+    const executor = executorFrom(['Bash', 'Read'], async (context) => {
+      if (context.call.name === 'Read') return { content: [{ type: 'text', text: 'read' }] };
       bashCalls += 1;
       return bashCalls === 2
-        ? { content: [{ type: 'text', text: 'second failed' }], isError: true }
+        ? { content: [{ type: 'text', text: 'second failed' }], outcome: 'failed', reason: 'second failed' }
         : { content: [{ type: 'text', text: 'first ok' }] };
     });
-    const scripted = requester([
-      done('', [call('t1'), call('t1'), call('t2', 'Read')]),
-      done('final'),
-    ]);
+    model().script(
+      batch(call('Bash', {}, { id: 't1' }), call('Bash', {}, { id: 't1' }), call('Read', {}, { id: 't2' })),
+      say('final'),
+    );
     const loop = createLoop({
-      requester: scripted,
+      requester: testkitRequester(model()),
       executor,
     });
 
@@ -49,13 +40,13 @@ describe('handler tool execution', () => {
   });
 
   it('contains one tool failure without failing its sibling or the step', async () => {
-    const executor = executorFrom(['Bash', 'Read'], async ({ toolCall }) => {
-      if (toolCall.name === 'Bash') throw new Error('executor exploded');
+    const executor = executorFrom(['Bash', 'Read'], async (context) => {
+      if (context.call.name === 'Bash') throw new Error('executor exploded');
       return { content: [{ type: 'text', text: 'read ok' }] };
     });
-    const scripted = requester([done('', [call('t1'), call('t2', 'Read')]), done('final')]);
+    model().script(batch(call('Bash', {}, { id: 't1' }), call('Read', {}, { id: 't2' })), say('final'));
     const loop = createLoop({
-      requester: scripted,
+      requester: testkitRequester(model()),
       executor,
     });
 

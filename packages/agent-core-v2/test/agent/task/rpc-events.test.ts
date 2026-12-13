@@ -2,6 +2,7 @@ import { PassThrough, Readable } from 'node:stream';
 import type { Writable } from 'node:stream';
 import { join } from 'pathe';
 
+import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { IHostProcess } from '#/os/interface/hostProcess';
@@ -22,12 +23,13 @@ import { ISessionSubagentService } from '#/session/subagent/subagent';
 import type { AgentRunHandle } from '#/session/subagent/subagent';
 import type { WireRecord } from '#/wire/record';
 import {
-  createTestAgent,
-  execEnvServices,
   InMemoryWireRecordPersistence,
+  execEnvServices,
+  openTestAgent,
   sessionService,
   taskServices,
   type TestAgentContext,
+  type TestAgentInput,
 } from '../../harness';
 import { submitPromptTurn } from '../loop/stubs';
 import { executeTool } from '../../tools/fixtures/execute-tool';
@@ -42,11 +44,29 @@ import {
   type ControlledTaskOptions,
 } from './stubs';
 
-const contexts: TestAgentContext[] = [];
-
-function track(ctx: TestAgentContext): TestAgentContext {
-  contexts.push(ctx);
+const trackedAgents = new Map<TestAgentContext, FakeModel>();
+async function trackedAgent(...inputs: readonly TestAgentInput[]): Promise<TestAgentContext> {
+  const model = createFakeModel();
+  const ctx = await openTestAgent(...inputs, { model });
+  trackedAgents.set(ctx, model);
   return ctx;
+}
+
+function modelOf(ctx: TestAgentContext): FakeModel {
+  const model = trackedAgents.get(ctx);
+  if (model === undefined) throw new Error('modelOf() only knows agents created by trackedAgent()');
+  return model;
+}
+
+async function disposeTrackedAgents(): Promise<void> {
+  const agents = [...trackedAgents].toReversed();
+  trackedAgents.clear();
+  try {
+    for (const [ctx] of agents) await ctx.dispose();
+    for (const [, model] of agents) model.verify();
+  } finally {
+    await Promise.all(agents.map(([, model]) => model.close()));
+  }
 }
 
 function deferred<T>() {
@@ -57,20 +77,6 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-function immediateProcess(exitCode: number, stdoutText = ''): IHostProcess {
-  return {
-    _serviceBrand: undefined,
-    stdin: { write: vi.fn(), end: vi.fn() } as unknown as Writable,
-    stdout: Readable.from(stdoutText ? [stdoutText] : []),
-    stderr: Readable.from([]),
-    pid: 30000 + exitCode,
-    exitCode,
-    wait: vi.fn().mockResolvedValue(exitCode) as IHostProcess['wait'],
-    kill: vi.fn().mockResolvedValue(undefined) as IHostProcess['kill'],
-    dispose: vi.fn().mockResolvedValue(undefined) as IHostProcess['dispose'],
-  };
 }
 
 function controllableProcess() {
@@ -109,15 +115,15 @@ function controllableProcess() {
   };
 }
 
-function processContext(proc: IHostProcess): TestAgentContext {
-  return track(createTestAgent(execEnvServices({ processRunner: { spawn: async () => proc } })));
+async function processContext(proc: IHostProcess): Promise<TestAgentContext> {
+  return trackedAgent(execEnvServices({ processRunner: { spawn: async () => proc } }));
 }
 
-function agentContext(
+async function agentContext(
   completion: Promise<{ readonly result: string }>,
   partialOutput = '',
-): TestAgentContext {
-  const ctx = track(createTestAgent());
+): Promise<TestAgentContext> {
+  const ctx = await trackedAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
     turn: {} as AgentRunHandle['turn'],
@@ -128,7 +134,7 @@ function agentContext(
 }
 
 function startAgent(ctx: TestAgentContext, description: string) {
-  return startAgentTaskInLoop(ctx, {
+  return startAgentTaskInLoop(ctx, modelOf(ctx), {
     description,
     prompt: description,
     run_in_background: true,
@@ -136,7 +142,7 @@ function startAgent(ctx: TestAgentContext, description: string) {
 }
 
 function startControlled(ctx: TestAgentContext, options: ControlledTaskOptions = {}) {
-  return startControlledTaskInLoop(ctx, options);
+  return startControlledTaskInLoop(ctx, modelOf(ctx), options);
 }
 
 function taskNotifications(ctx: TestAgentContext, taskId?: string) {
@@ -161,7 +167,7 @@ async function completeControlled(
   task: ControlledTask,
   output = '',
 ): Promise<void> {
-  ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+  modelOf(ctx).script(say('notification ack'));
   task.resolve(output);
   await task.handler.wait();
   await drain(ctx, task.handler.taskId);
@@ -240,14 +246,14 @@ function controlQuestions(ctx: TestAgentContext) {
 describe('AgentTaskService — event emission', () => {
   afterEach(async () => {
     vi.useRealTimers();
-    for (const ctx of contexts.splice(0).toReversed()) await ctx.dispose();
+    await disposeTrackedAgents();
   });
 
   it('emits process task changes and persists only detached tasks', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const changes = liveTaskChanges(ctx);
-    const { handler } = await startBashTaskInLoop(ctx, { command: 'echo', description: 'process', run_in_background: false });
+    const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: false });
     await vi.waitFor(() => expect(changes).toHaveLength(1));
     expect(changes[0]).toMatchObject({
       taskId: handler.taskId,
@@ -268,7 +274,7 @@ describe('AgentTaskService — event emission', () => {
     records = await ctx.persistedWireRecords();
     expect(records.filter((record) => record.type === 'task.started' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    modelOf(ctx).script(say('done'));
     sh.finish(0);
     await handler.wait();
     await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({ status: 'completed', detached: true }));
@@ -279,14 +285,14 @@ describe('AgentTaskService — event emission', () => {
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
     const backgroundSh = controllableProcess();
-    const backgroundCtx = processContext(backgroundSh.proc);
+    const backgroundCtx = await processContext(backgroundSh.proc);
     const backgroundChanges = liveTaskChanges(backgroundCtx);
-    const background = await startBashTaskInLoop(backgroundCtx, { command: 'echo', description: 'background', run_in_background: true });
+    const background = await startBashTaskInLoop(backgroundCtx, modelOf(backgroundCtx), { command: 'echo', description: 'background', run_in_background: true });
     await vi.waitFor(() => expect(backgroundChanges).toHaveLength(1));
     expect(backgroundChanges[0]).toMatchObject({ status: 'running', detached: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(backgroundChanges).toHaveLength(1);
-    backgroundCtx.mockNextResponse({ type: 'text', text: 'done' });
+    modelOf(backgroundCtx).script(say('done'));
     backgroundSh.finish(0);
     await background.handler.wait();
     await drain(backgroundCtx, background.handler.taskId);
@@ -294,9 +300,9 @@ describe('AgentTaskService — event emission', () => {
 
   it('emits agent task changes and persists only detached tasks', async () => {
     const completion = deferred<{ result: string }>();
-    const ctx = agentContext(completion.promise);
+    const ctx = await agentContext(completion.promise);
     const changes = liveTaskChanges(ctx);
-    const { handler } = await startAgentTaskInLoop(ctx, {
+    const { handler } = await startAgentTaskInLoop(ctx, modelOf(ctx), {
       description: 'agent work',
       prompt: 'agent work',
       run_in_background: false,
@@ -318,7 +324,7 @@ describe('AgentTaskService — event emission', () => {
     records = await ctx.persistedWireRecords();
     expect(records.filter((record) => record.type === 'task.started' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    modelOf(ctx).script(say('done'));
     completion.resolve({ result: 'done' });
     await handler.wait();
     await vi.waitFor(() => expect(changes.at(-1)).toMatchObject({ status: 'completed', detached: true }));
@@ -329,14 +335,14 @@ describe('AgentTaskService — event emission', () => {
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === handler.taskId)).toHaveLength(1);
 
     const backgroundCompletion = deferred<{ result: string }>();
-    const backgroundCtx = agentContext(backgroundCompletion.promise);
+    const backgroundCtx = await agentContext(backgroundCompletion.promise);
     const backgroundChanges = liveTaskChanges(backgroundCtx);
     const background = await startAgent(backgroundCtx, 'background agent');
     await vi.waitFor(() => expect(backgroundChanges).toHaveLength(1));
     expect(backgroundChanges[0]).toMatchObject({ status: 'running', detached: true });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(backgroundChanges).toHaveLength(1);
-    backgroundCtx.mockNextResponse({ type: 'text', text: 'done' });
+    modelOf(backgroundCtx).script(say('done'));
     backgroundCompletion.resolve({ result: 'done' });
     await background.handler.wait();
     await drain(backgroundCtx, background.handler.taskId);
@@ -344,9 +350,9 @@ describe('AgentTaskService — event emission', () => {
 
   it('tracks natural exit telemetry with one terminal record', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
-    const { handler } = await startBashTaskInLoop(ctx, { command: 'echo', description: 'process', run_in_background: true });
-    ctx.mockNextResponse({ type: 'text', text: 'done' });
+    const ctx = await processContext(sh.proc);
+    const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: true });
+    modelOf(ctx).script(say('done'));
     sh.write('done\n');
     sh.finish(0);
     await handler.wait();
@@ -357,31 +363,39 @@ describe('AgentTaskService — event emission', () => {
   });
 
   it('tracks failed and timed-out terminal statuses', async () => {
-    const failedProcess = immediateProcess(1);
-    const failedCtx = processContext(failedProcess);
-    const { handler: failed } = await startBashTaskInLoop(failedCtx, { command: 'false', description: 'failed', run_in_background: true });
+    const failedProcess = controllableProcess();
+    const failedCtx = await processContext(failedProcess.proc);
+    const { handler: failed } = await startBashTaskInLoop(failedCtx, modelOf(failedCtx), { command: 'false', description: 'failed', run_in_background: true });
+    modelOf(failedCtx).script(say('failure acknowledged'));
+    failedProcess.finish(1);
     await failed.wait();
-    const timedCtx = track(createTestAgent());
-    const timed = await startControlled(timedCtx, { timeoutMs: 0 });
+    await drain(failedCtx, failed.taskId);
+    const timedCtx = await trackedAgent();
+    const timedStart = startControlled(timedCtx, { timeoutMs: 0 });
+    modelOf(timedCtx).script(say('timeout acknowledged'));
+    const timed = await timedStart;
     await timed.handler.wait();
+    await drain(timedCtx, timed.handler.taskId);
     expect((await failedCtx.persistedWireRecords()).some((record) => record.type === 'task.terminated' && recordInfo(record, 'status') === 'failed')).toBe(true);
     expect((await timedCtx.persistedWireRecords()).some((record) => record.type === 'task.terminated' && recordInfo(record, 'status') === 'timed_out')).toBe(true);
   });
 
   it('stops a task with one terminal record', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
+    modelOf(ctx).script(say('stop acknowledged'));
     await ctx.get(IAgentTaskService).stop(task.handler.taskId, 'stop now');
+    await drain(ctx, task.handler.taskId);
     const records = await ctx.persistedWireRecords();
     expect(records.filter((record) => record.type === 'task.terminated' && recordInfo(record, 'taskId') === task.handler.taskId)).toHaveLength(1);
   });
 
   it('marks restored running history lost without dispatching task.terminated', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
-    ctx.mockNextResponse({ type: 'text', text: 'lost task acknowledged' });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
+    expect(modelOf(ctx).requests()).toEqual([]);
     expect(ctx.get(IAgentTaskService).getTask(running.taskId)?.status).toBe('lost');
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
@@ -389,14 +403,14 @@ describe('AgentTaskService — event emission', () => {
 
 describe('AgentTaskService — notification delivery', () => {
   afterEach(async () => {
-    for (const ctx of contexts.splice(0).toReversed()) await ctx.dispose();
+    await disposeTrackedAgents();
   });
 
   it('delivers completed agent task notifications through an auto-launched turn', async () => {
     const completion = deferred<{ result: string }>();
-    const ctx = agentContext(completion.promise);
+    const ctx = await agentContext(completion.promise);
     const { handler } = await startAgent(ctx, 'inspect repository');
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    modelOf(ctx).script(say('notification ack'));
     completion.resolve({ result: 'final agent output' });
     await handler.wait();
     await drain(ctx, handler.taskId);
@@ -405,11 +419,11 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('inlines the answer in completed question task notifications', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const questions = controlQuestions(ctx);
     try {
-      const { handler } = await startQuestionTaskInLoop(ctx, QUESTION_INPUT);
-        ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+      const { handler } = await startQuestionTaskInLoop(ctx, modelOf(ctx), QUESTION_INPUT);
+      modelOf(ctx).script(say('notification ack'));
       questions.answer({ Postgres: true });
       await handler.wait();
       await drain(ctx, handler.taskId);
@@ -421,11 +435,11 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('reports a dismissed question task without an output file', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const questions = controlQuestions(ctx);
     try {
-      const { handler } = await startQuestionTaskInLoop(ctx, QUESTION_INPUT);
-        ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+      const { handler } = await startQuestionTaskInLoop(ctx, modelOf(ctx), QUESTION_INPUT);
+      modelOf(ctx).script(say('notification ack'));
       questions.answer(null);
       await handler.wait();
       await drain(ctx, handler.taskId);
@@ -438,18 +452,18 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('keeps the generic wording for question output that is not an answer payload', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await completeControlled(ctx, task, 'not an answer payload');
     expect(JSON.stringify(taskNotifications(ctx, task.handler.taskId))).toContain('not an answer payload');
   });
 
   it('reports a failed question task with its reason and no answer block', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const completion = deferred<never>();
     const task = await startControlled(ctx, { completion: completion.promise });
     completion.reject(new Error('question failed'));
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    modelOf(ctx).script(say('notification ack'));
     await task.handler.wait();
     await drain(ctx, task.handler.taskId);
     const text = JSON.stringify(taskNotifications(ctx, task.handler.taskId));
@@ -459,9 +473,9 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('enqueues completed process task notifications into the turn flow', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
-    const { handler } = await startBashTaskInLoop(ctx, { command: 'echo', description: 'process', run_in_background: true });
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    const ctx = await processContext(sh.proc);
+    const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'process', run_in_background: true });
+    modelOf(ctx).script(say('notification ack'));
     sh.write('process output\n');
     sh.finish(0);
     await handler.wait();
@@ -472,18 +486,18 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('enqueues stopped process task notifications into the turn flow', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
-    const { handler } = await startBashTaskInLoop(ctx, { command: 'sleep', description: 'process', run_in_background: true });
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    const ctx = await processContext(sh.proc);
+    const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'sleep', description: 'process', run_in_background: true });
+    modelOf(ctx).script(say('notification ack'));
     await ctx.get(IAgentTaskService).stop(handler.taskId, 'stop now');
     await drain(ctx, handler.taskId);
     expect(JSON.stringify(taskNotifications(ctx, handler.taskId))).toContain(handler.taskId);
   });
 
   it('TaskStopTool does not suppress the real terminal notification', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    modelOf(ctx).script(say('notification ack'));
     const result = await executeTool(ctx.get(ITaskStopTool), {
       turnId: 0,
       toolCallId: 'stop-call',
@@ -496,7 +510,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool persists stop reason across reload', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await executeTool(ctx.get(ITaskStopTool), {
       turnId: 0,
@@ -510,7 +524,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool returns only stop status while partial output remains readable', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     task.write('partial agent output');
     const result = await executeTool(ctx.get(ITaskStopTool), {
@@ -525,7 +539,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool reports no text when a stopped agent task wrote none', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await executeTool(ctx.get(ITaskStopTool), {
       turnId: 0,
@@ -538,7 +552,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('TaskStopTool keeps the full result when the agent completes before the stop lands', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx, { completion: Promise.resolve('complete result') });
     await task.handler.wait();
     const info = await ctx.get(IAgentTaskService).stop(task.handler.taskId);
@@ -548,7 +562,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('keeps a stopped agent task partial output readable after reload', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     task.write('persisted partial output');
     await ctx.get(IAgentTaskService).stop(task.handler.taskId);
@@ -560,7 +574,7 @@ describe('AgentTaskService — notification delivery', () => {
   it('starts an occupied loop when no recovery work is pending and rejects new prompts', async () => {
     const info = { ...agentInfo(), terminalNotificationSuppressed: true };
     const records = taskHistoryRecords([info]);
-    const ctx = track(createTestAgent(
+    const ctx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
@@ -573,12 +587,13 @@ describe('AgentTaskService — notification delivery', () => {
         },
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
-    ));
+    );
+    await ctx.wire.open();
     const loop = ctx.get(IAgentLoopService);
     const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    await loop.start();
+    await loop.ready();
     expect(createCompletion).not.toHaveBeenCalled();
-    expect(ctx.llmCalls).toEqual([]);
+    expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
     await expect(loop.submit({
@@ -588,11 +603,42 @@ describe('AgentTaskService — notification delivery', () => {
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
   });
 
-  it('restores terminal agent task notifications once after a prompt-only crash and session lock retry', async () => {
+  it('starts an occupied loop read-only when a running background task is restored as lost', async () => {
+    const info = agentInfo({ status: 'running', endedAt: null });
+    const records = taskHistoryRecords([info]);
+    const ctx = await trackedAgent(
+      taskServices(),
+      sessionService(ISessionRunGate, {
+        _serviceBrand: undefined,
+        begin: () => {
+          throw sessionOccupiedError('test-session');
+        },
+        tryAcquire: () => undefined,
+        acquire: () => {
+          throw sessionOccupiedError('test-session');
+        },
+      }),
+      { persistence: new InMemoryWireRecordPersistence(records) },
+    );
+    await ctx.wire.open();
+    const loop = ctx.get(IAgentLoopService);
+    const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
+    await loop.ready();
+    await loop.settled();
+    expect(createCompletion).not.toHaveBeenCalled();
+    expect(modelOf(ctx).requests()).toEqual([]);
+    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
+    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+    await expect(loop.submit({
+      input: [{ type: 'text', text: 'continue' }],
+      promptId: 'occupied-prompt',
+    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  });
+
+  it('starts an occupied loop read-only after a prompt-only crash and replays notifications once when reloaded with the lock', async () => {
     const info = agentInfo();
     const notificationId = `task:${info.taskId}:${info.status}`;
-    const crashCtx = track(createTestAgent(taskServices()));
-    crashCtx.mockNextResponse({ type: 'text', text: 'restored agent ack' });
+    const crashCtx = await trackedAgent(taskServices());
     await restoreTaskHistory(crashCtx, [info], 'main', [{
       type: 'turn.prompt',
       agentId: 'main',
@@ -605,67 +651,87 @@ describe('AgentTaskService — notification delivery', () => {
       input: [{ type: 'text', text: 'notification prompt' }],
     } as unknown as WireRecord]);
     await crashCtx.get(IAgentLoopService).settled();
+    expect(modelOf(crashCtx).requests()).toEqual([]);
     expect(taskNotifications(crashCtx, info.taskId)).toHaveLength(1);
     expect(JSON.stringify(taskNotifications(crashCtx, info.taskId))).toContain('<notification');
 
-    const seeded = track(createTestAgent(taskServices()));
+    const seeded = await trackedAgent(taskServices());
     await seeded.restorePersisted();
     const records = [
       ...await seeded.persistedWireRecords(),
       ...taskHistoryRecords([info]),
     ];
-    let occupied = true;
-    const release = vi.fn();
-    const begin = () => {
-      if (occupied) throw sessionOccupiedError('test-session');
-    };
-    const ctx = track(createTestAgent(
+    const readOnlyCtx = await trackedAgent(
       taskServices(),
       sessionService(ISessionRunGate, {
         _serviceBrand: undefined,
-        begin,
-        tryAcquire: () => {
-          if (occupied) return undefined;
-          return { sessionId: 'test-session', release };
+        begin: () => {
+          throw sessionOccupiedError('test-session');
         },
+        tryAcquire: () => undefined,
         acquire: () => {
-          begin();
-          return { sessionId: 'test-session', release };
+          throw sessionOccupiedError('test-session');
         },
       }),
       { persistence: new InMemoryWireRecordPersistence(records) },
-    ));
-    const loop = ctx.get(IAgentLoopService);
-    const createCompletion = vi.spyOn(ctx.get(IAgentTaskOutputService), 'createCompletion');
-    ctx.mockNextResponse({ type: 'text', text: 'restored agent ack' });
+    );
+    await readOnlyCtx.wire.open();
+    const readOnlyLoop = readOnlyCtx.get(IAgentLoopService);
+    const readOnlyCreateCompletion = vi.spyOn(readOnlyCtx.get(IAgentTaskOutputService), 'createCompletion');
 
-    await expect(ctx.restorePersisted()).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
-    expect((loop as unknown as { loop?: unknown }).loop).toBeUndefined();
+    await readOnlyCtx.restorePersisted();
+    await readOnlyLoop.settled();
+    expect(readOnlyCreateCompletion).not.toHaveBeenCalled();
+    expect(taskNotifications(readOnlyCtx, info.taskId)).toEqual([]);
+    expect(modelOf(readOnlyCtx).requests()).toEqual([]);
+    expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+    await expect(readOnlyLoop.submit({
+      input: [{ type: 'text', text: 'blocked' }],
+      promptId: 'blocked-prompt',
+    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
+
+    const release = vi.fn();
+    const reloadedCtx = await trackedAgent(
+      taskServices(),
+      sessionService(ISessionRunGate, {
+        _serviceBrand: undefined,
+        begin: () => {},
+        tryAcquire: () => ({ sessionId: 'test-session', release }),
+        acquire: () => ({ sessionId: 'test-session', release }),
+      }),
+      { persistence: new InMemoryWireRecordPersistence(records) },
+    );
+    await reloadedCtx.wire.open();
+    const reloadedLoop = reloadedCtx.get(IAgentLoopService);
+    const createCompletion = vi.spyOn(reloadedCtx.get(IAgentTaskOutputService), 'createCompletion');
+    await reloadedCtx.restorePersisted();
+
+    await reloadedLoop.settled();
+    await reloadedLoop.ready();
+    await reloadedLoop.settled();
+
     expect(createCompletion).toHaveBeenCalledTimes(1);
-    expect(release).not.toHaveBeenCalled();
-    expect(taskNotifications(ctx, info.taskId)).toEqual([]);
-    expect(ctx.llmCalls).toEqual([]);
-    expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-
-    occupied = false;
-    await loop.start();
-    await loop.settled();
-    await loop.start();
-    await loop.settled();
-
-    expect(createCompletion).toHaveBeenCalledTimes(2);
     expect(release).toHaveBeenCalledTimes(1);
     expect(release.mock.invocationCallOrder[0]).toBeGreaterThan(createCompletion.mock.invocationCallOrder[0]!);
-    expect(taskNotifications(ctx, info.taskId)).toHaveLength(1);
-    expect(JSON.stringify(taskNotifications(ctx, info.taskId))).toContain('<notification');
-    expect((await ctx.persistedWireRecords()).filter((record) =>
+    expect(modelOf(reloadedCtx).requests()).toEqual([]);
+    expect(taskNotifications(reloadedCtx, info.taskId)).toHaveLength(1);
+    expect(JSON.stringify(taskNotifications(reloadedCtx, info.taskId))).toContain('<notification');
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
       record.type === 'turn.prompt' &&
       (record['origin'] as { kind?: string } | undefined)?.kind === 'task'
+    )).toHaveLength(1);
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
+      record.type === 'turn.ended' && record['stopReason'] === 'prompt_only'
+    )).toHaveLength(1);
+    expect((await reloadedCtx.persistedWireRecords()).filter((record) =>
+      record.type === 'context.append_message' &&
+      ((record['message'] as { origin?: { kind?: string } } | undefined)?.origin?.kind === 'task')
     )).toHaveLength(1);
   });
 
   it('replays restored terminal process task notifications when undelivered', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const outputPath = join(
       ctx.get(ISessionContext).sessionDir,
       'agents',
@@ -675,9 +741,9 @@ describe('AgentTaskService — notification delivery', () => {
       'output.log',
     );
     await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'restored shell output');
-    ctx.mockNextResponse({ type: 'text', text: 'restored process ack' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
+    expect(modelOf(ctx).requests()).toEqual([]);
     const text = JSON.stringify(taskNotifications(ctx, 'bash-done0000'));
     expect(taskNotifications(ctx, 'bash-done0000')).toHaveLength(1);
     expect(text).toContain('Background process completed');
@@ -687,18 +753,18 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('references persisted output without inlining a restored process output tail', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'secret full output');
-    ctx.mockNextResponse({ type: 'text', text: 'restored output ack' });
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
+    expect(modelOf(ctx).requests()).toEqual([]);
     const text = JSON.stringify(taskNotifications(ctx, 'bash-done0000'));
     expect(text).toContain('output-file');
     expect(text).not.toContain('secret full output');
   });
 
   it('does not replay restored notifications already present in history', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const info = processInfo();
     const preceding = [{
       type: 'context.append_message',
@@ -717,7 +783,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not re-deliver a terminal task notification removed by undo when output is unavailable', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const task = await startControlled(ctx);
     await completeControlled(ctx, task);
     await ctx.get(IAgentConversationUndoService).undo(1);
@@ -727,7 +793,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('preserves a queued notification when undo rejects an active turn', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const loop = ctx.get(IAgentLoopService);
     const task = await startControlled(ctx);
     let markStarted!: () => void;
@@ -762,8 +828,7 @@ describe('AgentTaskService — notification delivery', () => {
       });
       expect(active.signal.aborted).toBe(false);
 
-      ctx.mockNextResponse({ type: 'text', text: 'notification acknowledged' });
-      ctx.mockNextResponse({ type: 'text', text: 'turn completed' });
+      modelOf(ctx).script(say('notification acknowledged'));
       release();
       await expect(active.result).resolves.toMatchObject({ type: 'completed' });
       await drain(ctx, task.handler.taskId);
@@ -774,18 +839,18 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not double-notify newly lost restored agent tasks', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
-    ctx.mockNextResponse({ type: 'text', text: 'lost task acknowledged' });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
     await ctx.restore(await ctx.persistedWireRecords());
     await drain(ctx, running.taskId);
+    expect(modelOf(ctx).requests()).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
 
   it('does not repeat a restored lost-task notification already present in history', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const info = agentInfo({ status: 'lost' });
     const preceding = [{
       type: 'context.append_message',
@@ -799,12 +864,13 @@ describe('AgentTaskService — notification delivery', () => {
       },
     } as unknown as WireRecord];
     await restoreTaskHistory(ctx, [info], 'main', preceding);
+    await ctx.get(IAgentLoopService).settled();
     await restoreTaskHistory(ctx, [info], 'main', preceding);
     expect(taskNotifications(ctx, info.taskId)).toHaveLength(1);
   });
 
   it('does not duplicate a delivered legacy lost-task notification', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const info = agentInfo({ status: 'lost' });
     const preceding = [{
       type: 'context.append_message',
@@ -822,16 +888,16 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('restores a lost notification without synthesizing task termination', async () => {
-    const ctx = track(createTestAgent(taskServices()));
+    const ctx = await trackedAgent(taskServices());
     const running = agentInfo({ status: 'running', endedAt: null });
-    ctx.mockNextResponse({ type: 'text', text: 'lost task acknowledged' });
     await restoreTaskHistory(ctx, [running]);
     await drain(ctx, running.taskId);
+    expect(modelOf(ctx).requests()).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'task.terminated')).toEqual([]);
   });
 
   it('emits an observable append when an agent task notification is delivered', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     const appended: unknown[] = [];
     ctx.get(IEventBus).subscribe(ContextAppendMessage, (event) => {
       if (event.message.origin?.kind === 'task') appended.push(event);
@@ -843,7 +909,7 @@ describe('AgentTaskService — notification delivery', () => {
   });
 
   it('does not let an append subscriber failure interrupt notification delivery', async () => {
-    const ctx = track(createTestAgent());
+    const ctx = await trackedAgent();
     ctx.get(IEventBus).subscribe(ContextAppendMessage, () => {
       throw new Error('append subscriber failed');
     });
@@ -854,13 +920,13 @@ describe('AgentTaskService — notification delivery', () => {
 
   it('emits observable appends for process task notifications', async () => {
     const sh = controllableProcess();
-    const ctx = processContext(sh.proc);
+    const ctx = await processContext(sh.proc);
     const appended: unknown[] = [];
     ctx.get(IEventBus).subscribe(ContextAppendMessage, (event) => {
       if (event.message.origin?.kind === 'task') appended.push(event);
     });
-    const { handler } = await startBashTaskInLoop(ctx, { command: 'echo', description: 'done', run_in_background: true });
-    ctx.mockNextResponse({ type: 'text', text: 'notification ack' });
+    const { handler } = await startBashTaskInLoop(ctx, modelOf(ctx), { command: 'echo', description: 'done', run_in_background: true });
+    modelOf(ctx).script(say('notification ack'));
     sh.finish(0);
     await handler.wait();
     await drain(ctx, handler.taskId);

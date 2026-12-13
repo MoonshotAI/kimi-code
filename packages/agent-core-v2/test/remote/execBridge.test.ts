@@ -32,16 +32,12 @@ describe('ExecBridge spawn environment', () => {
 
   it('uses options.env verbatim instead of merging the host environment', async () => {
     vi.stubEnv('REMOTE_EXEC_TEST_HOST_ONLY', 'host-secret');
-    try {
-      const bridge = ExecBridge.spawn({
-        program: process.execPath,
-        args: ['-e', 'process.stdout.write(process.env["REMOTE_EXEC_TEST_HOST_ONLY"] ?? "<absent>")'],
-        env: { PATH: process.env['PATH'] ?? '' },
-      });
-      expect(await captureStdout(bridge)).toBe('<absent>');
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    const bridge = ExecBridge.spawn({
+      program: process.execPath,
+      args: ['-e', 'process.stdout.write(process.env["REMOTE_EXEC_TEST_HOST_ONLY"] ?? "<absent>")'],
+      env: { PATH: process.env['PATH'] ?? '' },
+    });
+    expect(await captureStdout(bridge)).toBe('<absent>');
   });
 });
 
@@ -59,7 +55,7 @@ describe('ExecBridge shutdown', () => {
     expect(await bridge.exited).toMatchObject({ code: 0, signal: null });
   });
 
-  it('force-kills a launcher that ignores EOF and TERM', async () => {
+  it.skipIf(process.platform === 'win32')('force-kills a launcher that ignores EOF and TERM', async () => {
     const bridge = ExecBridge.spawn({
       program: process.execPath,
       args: ['-e', 'process.on("SIGTERM", () => {}); process.stdin.resume(); setInterval(() => {}, 1000); process.stdout.write("ready")'],

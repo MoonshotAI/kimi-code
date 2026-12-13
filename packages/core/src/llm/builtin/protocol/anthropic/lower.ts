@@ -1,11 +1,7 @@
-/**
- * Anthropic Messages encoding: lowers core messages, tools, and params to the native request, adds
- * cache-control breakpoints and beta features, and defines the protocol's media support and pipeline spec.
- */
 import type Anthropic from '@anthropic-ai/sdk';
 import { shake } from 'radashi';
 
-import { mediaUrlOf, providerImagePolicy } from '#/llm/protocol/kit/media';
+import { BASELINE_IMAGE_MIMES, mediaUrlOf } from '#/llm/protocol/kit/media';
 import type { Message, TextPart, ToolDescription } from '#/llm/message';
 import type { LlmModelSpec, LlmSampling, ResponseFormat, ThinkingEffort, ThinkingRequestOptions } from '#/llm/request';
 import { SyntaxRequestFormatError, ThinkingConfigError } from '#/llm/protocol/errors';
@@ -59,8 +55,6 @@ export interface Request {
 
 type AnthropicNativeModule = NativeModule<NativeMessage, NativeTool, AnthropicParams>;
 type AnthropicModule = LlmModule<AnthropicOptions>;
-
-const DEFAULT_ACCEPTED_IMAGE_MIMES = providerImagePolicy().acceptedMimes;
 
 const SUPPORTED_B64_VIDEO_TYPES: ReadonlySet<string> = new Set([
   'video/mp4',
@@ -149,7 +143,7 @@ function isEmpty(message: NativeMessage): boolean {
 
 export function lowerMessage(
   message: Message,
-  acceptedMimes: ReadonlySet<string> = DEFAULT_ACCEPTED_IMAGE_MIMES,
+  acceptedMimes: ReadonlySet<string> = BASELINE_IMAGE_MIMES,
 ): NativeMessage[] {
   const content: NativePart[] = [];
   if (message.role === 'system') {
@@ -288,15 +282,6 @@ function defaultTool(tool: ToolDescription): Record<string, unknown> {
   };
 }
 
-/**
- * Converts a message with no native content blocks into no output, leaving other messages unchanged.
- *
- * @example
- * // Input:
- * [{ role: 'user', content: [] }] // ←
- * // Output:
- * [] // ←
- */
 const dropEmptyMessages: Pattern<NativeMessage> = {
   name: 'dropEmptyMessages',
   rewrite(items, index) {
