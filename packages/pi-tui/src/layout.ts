@@ -62,6 +62,17 @@ export interface ScrollbarGeometry {
 	maxScrollTop: number;
 }
 
+export interface ScrollbarPaint {
+	readonly column: number;
+	readonly firstRow: number;
+	readonly endRow: number;
+	readonly thumbTop: number;
+	readonly thumbEnd: number;
+	readonly thumb: string;
+	readonly track: string;
+	readonly preserveBackground: boolean;
+}
+
 export interface MeasureContext {
 	viewport: LayoutViewport;
 	renderCache: LayoutRenderCache;
@@ -437,28 +448,43 @@ export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false):
 	};
 }
 
-function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): void {
+export function getScrollbarPaint(box: LayoutBox, screenHeight: number): ScrollbarPaint | undefined {
 	const geometry = getScrollbarGeometry(box);
-	if (!geometry || !box.scrollView) return;
+	if (!geometry || !box.scrollView) return undefined;
+	const { scrollView } = box;
+	return {
+		column: geometry.column,
+		firstRow: Math.max(geometry.trackTop, box.clip.y, 0),
+		endRow: Math.min(geometry.trackTop + geometry.trackHeight, box.clip.y + box.clip.height, screenHeight),
+		thumbTop: geometry.thumbTop,
+		thumbEnd: geometry.thumbTop + geometry.thumbHeight,
+		thumb: scrollView.scrollbarThumbStyle(scrollView.isScrollbarActive ? "█" : "┃"),
+		track: scrollView.scrollbarTrackStyle("│"),
+		preserveBackground: scrollView.scrollbar !== "always",
+	};
+}
 
-	for (let offset = 0; offset < geometry.trackHeight; offset++) {
-		const row = geometry.trackTop + offset;
-		if (row < box.clip.y || row >= box.clip.y + box.clip.height || row < 0 || row >= screen.length) continue;
-		const isThumb = row >= geometry.thumbTop && row < geometry.thumbTop + geometry.thumbHeight;
-		const replacement = isThumb
-			? box.scrollView.scrollbarThumbStyle(box.scrollView.isScrollbarActive ? "█" : "┃")
-			: box.scrollView.scrollbarTrackStyle("│");
-		screen[row] = replaceScrollbarCell(
-			screen[row] ?? "",
-			geometry.column,
-			totalWidth,
-			replacement,
-			box.scrollView.scrollbar !== "always",
-		);
+export function scrollbarGlyph(paint: ScrollbarPaint, row: number): string {
+	return row >= paint.thumbTop && row < paint.thumbEnd ? paint.thumb : paint.track;
+}
+
+export function paintScrollbarCell(paint: ScrollbarPaint, line: string, row: number, totalWidth: number): string {
+	return replaceScrollbarCell(line, paint.column, totalWidth, scrollbarGlyph(paint, row), paint.preserveBackground);
+}
+
+function paintScrollbar(box: LayoutBox, screen: string[], totalWidth: number): void {
+	const paint = getScrollbarPaint(box, screen.length);
+	if (!paint) return;
+	for (let row = paint.firstRow; row < paint.endRow; row++) {
+		screen[row] = paintScrollbarCell(paint, screen[row] ?? "", row, totalWidth);
 	}
 }
 
 export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): void {
+	paintTree(box, screen, totalWidth, false);
+}
+
+function paintTree(box: LayoutBox, screen: string[], totalWidth: number, scrollbars: boolean): void {
 	if (box.lines && box.clip.width > 0 && box.clip.height > 0) {
 		const offset = box.lineOffset ?? 0;
 		const firstRow = Math.max(box.rect.y, box.clip.y, 0);
@@ -485,7 +511,7 @@ export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): 
 			}
 		}
 	}
-	for (const child of box.children) paintBox(child, screen, totalWidth);
+	for (const child of box.children) paintTree(child, screen, totalWidth, scrollbars);
 
 	if (
 		box.scrollView &&
@@ -514,7 +540,7 @@ export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): 
 		}
 	}
 
-	paintScrollbar(box, screen, totalWidth);
+	if (scrollbars) paintScrollbar(box, screen, totalWidth);
 	box.paintFrame?.(box.rect, box.clip, screen, totalWidth);
 }
 
@@ -550,7 +576,7 @@ export function renderLayoutFrame(
 		height: safeHeight,
 	});
 	const lines = Array.from({ length: safeHeight }, () => "");
-	paintBox(rootBox, lines, safeWidth);
+	paintTree(rootBox, lines, safeWidth, true);
 	return {
 		root: rootBox,
 		width: safeWidth,

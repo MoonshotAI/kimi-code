@@ -45,7 +45,6 @@ export class TuiDocument {
 }
 
 export function paintDocument(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
-	buffer.clear();
 	const frame: Frame = { buffer, cursor: null };
 	const { rect } = document.root[layoutSymbol];
 	paintElement(document.root, rect, rect, frame);

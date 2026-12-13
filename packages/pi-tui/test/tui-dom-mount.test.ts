@@ -1,6 +1,7 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
 import { Box as LegacyBox } from "../src/components/box.ts";
+import { HStack } from "../src/components/h-stack.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
@@ -326,6 +327,23 @@ describe("TuiDomScreen mounted element trees", () => {
 		assert.strictEqual(last.layouts, lastLayouts + 1);
 		tui.stop();
 	});
+
+	it("draws legacy components and a mounted tree that share a row, each in its own cells, under a scroll bar", async () => {
+		const mounted = new Mounted("\x1b[31mnative\x1b[39m");
+		mounted.box.append(new TextCanvas("\x1b[31mnative\x1b[39m"));
+		const row = new HStack([
+			{ component: new Text("\x1b[32mlegacy\x1b[39m", 0, 0), basis: 7, shrink: 0 },
+			{ component: mounted, basis: 0, grow: 1 },
+		]);
+		const tui = new TestTui(20, 2);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(row, { scrollbar: "always" }));
+
+		assert.deepStrictEqual(await tui.draw(), ["legacy native      ┃", "                   ┃"]);
+		assert.deepStrictEqual(tui.cell(0, 0), { ...tui.cell(0, 0), chars: "l", fgMode: 1, fg: 2 });
+		assert.deepStrictEqual(tui.cell(7, 0), { ...tui.cell(7, 0), chars: "n", fgMode: 1, fg: 1 });
+		tui.stop();
+	});
 });
 
 describe("TuiDomScreen scroll content lines", () => {
@@ -405,6 +423,26 @@ describe("TuiDomScreen scroll content lines", () => {
 		await tui.flush();
 		const highlighted = [...Array(20).keys()].filter((x) => tui.cell(x, 0).inverse);
 		assert.deepStrictEqual(highlighted, [13, 14, 15, 16, 17, 18]);
+		tui.stop();
+	});
+
+	it("highlights search matches over the text a mounted tree paints, which keeps its colors", async () => {
+		const lines = ["\x1b[31mone needle\x1b[39m", "a", "b", "c", "d", "two needle"];
+		const mounted = new Mounted(...lines);
+		mounted.box.append(new TextCanvas(...lines));
+		const tui = new TestTui(20, 6);
+		await tui.start();
+		tui.host.setLayoutRoot(new ScrollView(mounted, { primary: true, scrollbar: "always" }));
+		await tui.draw();
+		tui.host.openSearch("needle");
+		await tui.flush();
+
+		const screen = tui.screen();
+		assert.deepStrictEqual([screen[0], screen[5]], ["one needle         ┃", "two needle         ┃"]);
+		const columns = [...Array(20).keys()];
+		assert.deepStrictEqual(columns.filter((x) => tui.cell(x, 0).inverse), [4, 5, 6, 7, 8, 9]);
+		assert.deepStrictEqual(tui.cell(4, 0), { ...tui.cell(4, 0), chars: "n", fgMode: 1, fg: 1, bold: true });
+		assert.deepStrictEqual(columns.filter((x) => tui.cell(x, 5).underline), [4, 5, 6, 7, 8, 9]);
 		tui.stop();
 	});
 

@@ -299,6 +299,24 @@ describe("TuiDomScreen images", () => {
 		await pair.stop();
 	});
 
+	it("draws the images in overlays and hides the images overlays cover as TuiAltScreen does", async () => {
+		const imageId = FIRST_IMAGE_ID + IMAGE_COUNT + 1;
+		registerKittyImageMetadata({ imageId, columns: 4, rows: 3, widthPx: 100, heightPx: 100 });
+		const image = encodeKitty("AAAA", { columns: 4, rows: 3, imageId, moveCursor: false });
+		const pair = new Pair(buildFixture, KITTY);
+		await pair.step("first frame", () => {});
+		await pair.step("an overlay over an image", (side) => {
+			side.tui.showOverlay(new Lines(["PANEL", "PANEL"]), { row: 8, col: 0, width: 8 });
+		});
+		await pair.step("an overlay holding an image", (side) => {
+			side.tui.showOverlay(new Lines([image, "", "caption"]), { row: 3, col: 10, width: 12 });
+		});
+		assert.ok(pair.alt.terminal.writes.at(-1)?.includes(`i=${imageId};`));
+		await pair.step("hide the overlay holding the image", (side) => side.tui.hideOverlay());
+		await pair.step("hide the overlay over an image", (side) => side.tui.hideOverlay());
+		await pair.stop();
+	});
+
 	it("shows iTerm2 images as text and clears raw ones that move as TuiAltScreen does", async () => {
 		const pair = new Pair(buildITerm2Fixture, ITERM2);
 		await pair.step("first frame", () => {});
