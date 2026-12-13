@@ -4,7 +4,7 @@ import type {
   StreamedMessagePart,
   ToolDescription as Tool,
 } from '@moonshot-ai/core/llm/message';
-import { emptyUsage } from '@moonshot-ai/core/llm/usage';
+import { grandTotal } from '@moonshot-ai/core/llm/usage';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AgentLLMRequestSource } from '#/features/usage/agent/usage';
@@ -595,10 +595,11 @@ describe('LLMRequester service migration coverage', () => {
       expect((model().request(0).body as { max_tokens: number }).max_tokens).toBe(131_072);
       expect(parts).toContainEqual({ type: 'text', text: 'timed' });
       expect(finish).toMatchObject({
-        usage: emptyUsage(),
+        usage: expect.objectContaining({ source: 'estimated', inputOther: expect.any(Number), output: expect.any(Number) }),
         messageId: 'response-1',
         finish: { finishReason: 'completed', rawFinishReason: 'stop' },
       });
+      expect(grandTotal(finish.usage)).toBeGreaterThan(0);
       expect(finish.timing).toEqual(
         expect.objectContaining({
           firstTokenLatencyMs: expect.any(Number),

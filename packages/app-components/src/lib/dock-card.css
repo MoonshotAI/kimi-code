@@ -52,7 +52,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-attention);
+  background: var(--color-warning);
 }
 .akind {
   flex: 1 1 auto;
@@ -99,11 +99,6 @@
     margin-inline: max(12px, var(--safe-left)) max(12px, var(--safe-right));
   }
 }
-@media (pointer: coarse) {
-  .abtns :deep(.ui-button__cap) {
-    display: none;
-  }
-}
 @container (max-width: 640px) {
   .abtns {
     display: grid;
@@ -112,7 +107,7 @@
   .abtns > :deep(.ui-button) {
     width: 100%;
     min-width: 0;
-    min-height: 46px;
+    min-height: 32px;
     justify-content: center;
     white-space: normal;
   }
@@ -122,5 +117,13 @@
   .abtns .amain {
     order: -1;
     grid-column: 1 / -1;
+  }
+}
+@media (pointer: coarse) {
+  .abtns :deep(.ui-button__cap) {
+    display: none;
+  }
+  .abtns > :deep(.ui-button) {
+    min-height: 44px;
   }
 }

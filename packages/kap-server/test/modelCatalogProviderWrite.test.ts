@@ -1436,10 +1436,11 @@ describe("server-v2 /api/v1 provider write endpoints", () => {
     ).not.toHaveProperty("ca_cert");
   });
 
-  it("validates and executes daemon-side :fetch_models with optional ca_cert", async () => {
+  it("validates and executes :fetch_models with optional ca_cert", async () => {
     await boot();
     const invalid = await postJson<unknown>("/api/v1/providers:fetch_models", {
-      url: "file:///etc/passwd",
+      type: "openai",
+      base_url: "file:///etc/passwd",
     });
     expect(invalid.body.code).not.toBe(0);
 
@@ -1448,7 +1449,8 @@ describe("server-v2 /api/v1 provider write endpoints", () => {
       kind?: string;
       detail?: string;
     }>("/api/v1/providers:fetch_models", {
-      url: "https://api.example.com/v1/models",
+      type: "openai",
+      base_url: "https://api.example.com",
       ca_cert: "/nonexistent/path/ca.pem",
     });
     expect(badCa.status).toBe(200);

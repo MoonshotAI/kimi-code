@@ -110,6 +110,9 @@
             "compacting": {
               "type": "boolean"
             },
+            "compacting_started_at": {
+              "type": "string"
+            },
             "event_created_at": {
               "type": "string"
             },
@@ -3432,8 +3435,8 @@
                           }
                         },
                         "required": [
-                          "has_api_key",
-                          "type"
+                          "type",
+                          "has_api_key"
                         ],
                         "type": "object"
                       },

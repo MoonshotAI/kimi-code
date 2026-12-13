@@ -1,35 +1,74 @@
-import { stripAttachmentLinks, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { browserReferenceText, buildPromptContent, buildPromptMetadata } from '../lib/browserReferenceSubmission';
-import { hasUnresolvedSessionReferences, resolveSessionReferences, withSessionReferences } from '../lib/sessionReferences';
+import {
+  stripAttachmentLinks,
+  type ComposerDocumentSnapshot,
+} from "@moonshot-ai/app-composer/model";
+import {
+  browserReferenceText,
+  buildPromptContent,
+  buildPromptMetadata,
+} from "../lib/browserReferenceSubmission";
+import {
+  hasUnresolvedSessionReferences,
+  resolveSessionReferences,
+  withSessionReferences,
+} from "../lib/sessionReferences";
 
-import { computed, watch, type ComputedRef } from 'vue';
-import { DaemonApiError, isSessionOccupiedError } from '@moonshot-ai/app-core/api';
-import type { AddProviderInput, AppCatalogProvider, AppMessage, AppModel, AppProvider, AppProviderDetail, AppSession, DeleteProviderResult, ImportCatalogProviderInput, ImportCustomRegistryInput, KimiWebApi, ManagedQuotaResult, OAuthLoginStartResult, OAuthRegion, ProviderRefreshResult, ThinkingLevel, UpdateProviderInput } from '@moonshot-ai/app-core/api';
-import { logError, logWarn, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { attachmentsToContent } from './attachmentsToContent';
-import { newPromptId } from './promptId';
+import { computed, watch, type ComputedRef } from "vue";
+import {
+  DaemonApiError,
+  isSessionOccupiedError,
+} from "@moonshot-ai/app-core/api";
+import type {
+  AddProviderInput,
+  AppCatalogProvider,
+  AppMessage,
+  AppModel,
+  AppProvider,
+  AppProviderDetail,
+  AppSession,
+  DeleteProviderResult,
+  FetchProviderModelsInput,
+  FetchProviderModelsResult,
+  ImportCatalogProviderInput,
+  ImportCustomRegistryInput,
+  KimiWebApi,
+  ManagedQuotaResult,
+  OAuthLoginStartResult,
+  OAuthRegion,
+  ProviderRefreshResult,
+  ThinkingLevel,
+  UpdateProviderInput,
+} from "@moonshot-ai/app-core/api";
+import {
+  fetchProviderModels as fetchProviderModelsWithApi,
+  logError,
+  logWarn,
+  providerDisplayName,
+} from "@moonshot-ai/app-core/lib";
+import { attachmentsToContent } from "./attachmentsToContent";
+import { newPromptId } from "./promptId";
 import {
   defaultThinkingLevelFor,
   levelDeclaredBy,
   markThinkingPending,
   thinkingLevelForModelSwitch,
   thinkingLevelFromConfig,
-} from '@moonshot-ai/app-core/lib';
-import type { ActivityState } from '@moonshot-ai/app-core/client/types';
-import type { ExtendedState, PromptAttachment } from './types';
-import type { ChatGateVerdict } from '../lib/chatGate';
-import { modelsStore } from '../stores/models';
-import { hostsStore } from '../stores/hosts';
-import type { AuthCheckResult } from '../stores/auth';
-import { promptStore } from '../stores/prompt';
-import { sessionRuntimeStore } from '../stores/sessionRuntime';
-import { createSendFailureNotifier } from './sendFailure';
-import { retryWhileOccupied } from './sessionOccupancy';
-import { submitWithNetworkRetry } from './submitRetry';
-import { getDeviceApi } from './api';
-import { t } from './deps';
+} from "@moonshot-ai/app-core/lib";
+import type { ActivityState } from "@moonshot-ai/app-core/client/types";
+import type { ExtendedState, PromptAttachment } from "./types";
+import type { ChatGateVerdict } from "../lib/chatGate";
+import { modelsStore } from "../stores/models";
+import { hostsStore } from "../stores/hosts";
+import type { AuthCheckResult } from "../stores/auth";
+import { promptStore } from "../stores/prompt";
+import { sessionRuntimeStore } from "../stores/sessionRuntime";
+import { createSendFailureNotifier } from "./sendFailure";
+import { retryWhileOccupied } from "./sessionOccupancy";
+import { submitWithNetworkRetry } from "./submitRetry";
+import { getDeviceApi } from "./api";
+import { t } from "./deps";
 
-const PROFILE_PERSIST_FAILED = new Error('profile persist failed');
+const PROFILE_PERSIST_FAILED = new Error("profile persist failed");
 
 export interface PersistSessionProfilePatch {
   model?: string;
@@ -39,7 +78,7 @@ export interface PersistSessionProfilePatch {
   towerMode?: boolean;
   towerBase?: string;
   goalObjective?: string;
-  goalControl?: 'pause' | 'resume' | 'cancel';
+  goalControl?: "pause" | "resume" | "cancel";
   thinking?: string;
 }
 
@@ -59,10 +98,16 @@ export interface UseModelProviderStateDeps {
   savePlanModeToStorage: () => void;
   saveTowerModeToStorage: () => void;
   activity: ComputedRef<ActivityState>;
-  updateSession: (id: string, update: (session: AppSession) => AppSession) => void;
-  loadConfig: () => Promise<'committed' | 'superseded' | 'failed'>;
+  updateSession: (
+    id: string,
+    update: (session: AppSession) => AppSession,
+  ) => void;
+  loadConfig: () => Promise<"committed" | "superseded" | "failed">;
   checkAuth: () => Promise<AuthCheckResult>;
-  mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
+  mapSendAuthFailure?: (
+    err: unknown,
+    sid?: string,
+  ) => Promise<ChatGateVerdict | null>;
 }
 
 export function useModelProviderState(
@@ -83,19 +128,25 @@ export function useModelProviderState(
     mapSendAuthFailure,
   } = deps;
 
-  const pushSendFailure = createSendFailureNotifier({ pushOperationFailure, mapSendAuthFailure });
+  const pushSendFailure = createSendFailureNotifier({
+    pushOperationFailure,
+    mapSendAuthFailure,
+  });
 
   const store = modelsStore();
 
   function modelById(modelId: string | null | undefined): AppModel | undefined {
-    if (modelId === undefined || modelId === null || modelId.length === 0) return undefined;
+    if (modelId === undefined || modelId === null || modelId.length === 0)
+      return undefined;
     return (
       store.activeModels.find((m) => m.id === modelId) ??
       store.activeModels.find((m) => m.model === modelId)
     );
   }
 
-  function canonicalModelId(modelId: string | null | undefined): string | undefined {
+  function canonicalModelId(
+    modelId: string | null | undefined,
+  ): string | undefined {
     return modelById(modelId)?.id ?? modelId ?? undefined;
   }
 
@@ -105,14 +156,16 @@ export function useModelProviderState(
       : undefined;
     const rawModel =
       activeSession === undefined
-        ? store.draftModel ?? store.activeDefaultModel
+        ? (store.draftModel ?? store.activeDefaultModel)
         : rawState.unavailableModelBySession?.[activeSession.id] !== undefined
           ? null
           : activeSession.model || store.activeDefaultModel;
     return canonicalModelId(rawModel);
   }
 
-  function thinkingLevelForModelId(modelId: string | undefined): ThinkingLevel | undefined {
+  function thinkingLevelForModelId(
+    modelId: string | undefined,
+  ): ThinkingLevel | undefined {
     if (modelId === undefined) return undefined;
     const model = modelById(modelId);
     return model === undefined ? undefined : defaultThinkingLevelFor(model);
@@ -127,9 +180,14 @@ export function useModelProviderState(
         ? undefined
         : rawState.thinkingBySession[sessionId];
     if (sessionLevel !== undefined) {
-      return levelDeclaredBy(model, sessionLevel) ? sessionLevel : defaultThinkingLevelFor(model);
+      return levelDeclaredBy(model, sessionLevel)
+        ? sessionLevel
+        : defaultThinkingLevelFor(model);
     }
-    return thinkingLevelFromConfig(rawState.config?.thinking, model) ?? defaultThinkingLevelFor(model);
+    return (
+      thinkingLevelFromConfig(rawState.config?.thinking, model) ??
+      defaultThinkingLevelFor(model)
+    );
   }
 
   function thinkingLevelForSessionId(
@@ -138,7 +196,9 @@ export function useModelProviderState(
   ): ThinkingLevel | undefined {
     if (modelId === undefined) return undefined;
     const model = modelById(modelId);
-    return model === undefined ? undefined : thinkingLevelForSession(sessionId, model);
+    return model === undefined
+      ? undefined
+      : thinkingLevelForSession(sessionId, model);
   }
 
   function resolveThinkingForPrompt(
@@ -155,11 +215,16 @@ export function useModelProviderState(
     return thinkingLevelForSessionId(sessionId, modelId) ?? rawState.thinking;
   }
 
-  function applyThinkingLevel(level: ThinkingLevel | undefined): ThinkingLevel | undefined {
+  function applyThinkingLevel(
+    level: ThinkingLevel | undefined,
+  ): ThinkingLevel | undefined {
     rawState.thinking = level;
     const sid = rawState.activeSessionId;
     if (level !== undefined && sid !== null && sid !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: level };
+      rawState.thinkingBySession = {
+        ...rawState.thinkingBySession,
+        [sid]: level,
+      };
       markThinkingPending(rawState, sid);
     } else if (sid === null || sid === undefined) {
       rawState.draftThinkingExplicit = level !== undefined;
@@ -173,7 +238,11 @@ export function useModelProviderState(
     if (sid === null || sid === undefined) {
       if (rawState.draftThinkingExplicit) {
         if (model === undefined) return;
-        if (rawState.thinking !== undefined && levelDeclaredBy(model, rawState.thinking)) return;
+        if (
+          rawState.thinking !== undefined &&
+          levelDeclaredBy(model, rawState.thinking)
+        )
+          return;
         rawState.draftThinkingExplicit = false;
       }
     } else if (rawState.draftThinkingExplicit) {
@@ -189,21 +258,25 @@ export function useModelProviderState(
       () => currentModelId(),
       () => {
         const sid = rawState.activeSessionId;
-        return sid === null || sid === undefined ? undefined : rawState.thinkingBySession[sid];
+        return sid === null || sid === undefined
+          ? undefined
+          : rawState.thinkingBySession[sid];
       },
       () => rawState.config?.thinking,
     ],
     resolveActiveThinking,
   );
 
-  async function loadModels(onError?: (error: unknown) => void): Promise<boolean> {
+  async function loadModels(
+    onError?: (error: unknown) => void,
+  ): Promise<boolean> {
     try {
       store.setModels(await api().listModels());
       resolveActiveThinking();
       return true;
     } catch (err) {
       onError?.(err);
-      pushOperationFailure('loadModels', err);
+      pushOperationFailure("loadModels", err);
       return false;
     }
   }
@@ -212,7 +285,7 @@ export function useModelProviderState(
     try {
       store.setProviders(await api().listProviders());
     } catch (err) {
-      pushOperationFailure('loadProviders', err);
+      pushOperationFailure("loadProviders", err);
     }
   }
 
@@ -225,11 +298,18 @@ export function useModelProviderState(
     updateSession(sid, (s) => ({ ...s, model: modelId }));
     sessionRuntimeStore().markModelPending(sid);
     if (nextThinking !== undefined) {
-      rawState.thinkingBySession = { ...rawState.thinkingBySession, [sid]: nextThinking };
+      rawState.thinkingBySession = {
+        ...rawState.thinkingBySession,
+        [sid]: nextThinking,
+      };
       markThinkingPending(rawState, sid);
     }
     const persisted = preserveDraftThinking
-      ? persistSessionProfile({ model: modelId, thinking: nextThinking }, sid, true)
+      ? persistSessionProfile(
+          { model: modelId, thinking: nextThinking },
+          sid,
+          true,
+        )
       : persistSessionProfile({ model: modelId, thinking: nextThinking }, sid);
     void persisted.then((ok) => {
       if (!ok) return;
@@ -247,7 +327,11 @@ export function useModelProviderState(
     const previousModelId = currentModelId();
     const prevThinking = rawState.thinking;
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking = thinkingLevelForModelSwitch(
+      targetModel,
+      prevThinking,
+      isSwitch,
+    );
     if (!sid) {
       store.setDraftModel(modelId);
       rawState.thinking = nextThinking;
@@ -256,20 +340,32 @@ export function useModelProviderState(
       return true;
     }
     if (nextThinking !== prevThinking) rawState.thinking = nextThinking;
-    const switched = await writeSessionModel(sid, modelId, nextThinking === prevThinking ? undefined : nextThinking);
+    const switched = await writeSessionModel(
+      sid,
+      modelId,
+      nextThinking === prevThinking ? undefined : nextThinking,
+    );
     if (switched) store.noteRecentModel(targetModelId, previousModelId);
     return switched;
   }
 
-  async function setSessionModel(sessionId: string, modelId: string, thinking?: ThinkingLevel): Promise<boolean> {
+  async function setSessionModel(
+    sessionId: string,
+    modelId: string,
+    thinking?: ThinkingLevel,
+  ): Promise<boolean> {
     const sessionEntry = rawState.sessions.find((s) => s.id === sessionId);
     if (sessionEntry === undefined) return false;
     const targetModel = modelById(modelId);
     const targetModelId = canonicalModelId(modelId) ?? modelId;
-    const previousModelId = canonicalModelId(sessionEntry.model || store.activeDefaultModel);
+    const previousModelId = canonicalModelId(
+      sessionEntry.model || store.activeDefaultModel,
+    );
     const prevThinking = rawState.thinkingBySession[sessionId];
     const isSwitch = previousModelId !== targetModelId;
-    const nextThinking = thinking ?? thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
+    const nextThinking =
+      thinking ??
+      thinkingLevelForModelSwitch(targetModel, prevThinking, isSwitch);
     const switched = await writeSessionModel(
       sessionId,
       modelId,
@@ -279,8 +375,16 @@ export function useModelProviderState(
     return switched;
   }
 
-  function normalizeDraftSessionModel(sessionId: string, modelId: string): Promise<boolean> {
-    return writeSessionModel(sessionId, modelId, rawState.thinkingBySession[sessionId], true);
+  function normalizeDraftSessionModel(
+    sessionId: string,
+    modelId: string,
+  ): Promise<boolean> {
+    return writeSessionModel(
+      sessionId,
+      modelId,
+      rawState.thinkingBySession[sessionId],
+      true,
+    );
   }
 
   async function activateSkill(
@@ -292,13 +396,21 @@ export function useModelProviderState(
   ): Promise<boolean> {
     const sid = sessionId ?? rawState.activeSessionId;
     if (!sid) return false;
-    const guarded = activity.value === 'idle' && !promptStore().inFlightBySession[sid];
+    const guarded =
+      activity.value === "idle" && !promptStore().inFlightBySession[sid];
     if (guarded) promptStore().setInFlight(sid, true);
-    if (args !== undefined && hasUnresolvedSessionReferences(args)) await resolveSessionReferences(args);
-    const snapshot = opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
-    const activationArgs = snapshot === undefined
-      ? (args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args)))
-      : withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
+    if (args !== undefined && hasUnresolvedSessionReferences(args))
+      await resolveSessionReferences(args);
+    const snapshot =
+      opts?.snapshot === undefined ? undefined : structuredClone(opts.snapshot);
+    const activationArgs =
+      snapshot === undefined
+        ? args === undefined
+          ? undefined
+          : withSessionReferences(stripAttachmentLinks(args))
+        : withSessionReferences(
+            stripAttachmentLinks(browserReferenceText(args ?? "", snapshot)),
+          ) || undefined;
     const tempId = `msg_skill_opt_${Date.now().toString(36)}`;
     const promptId = newPromptId();
 
@@ -306,19 +418,21 @@ export function useModelProviderState(
       const optimisticMsg: AppMessage = {
         id: tempId,
         sessionId: sid,
-        role: 'user',
+        role: "user",
         content: [
-          { type: 'text', text: `/${skillName}${args ? ` ${args}` : ''}` },
+          { type: "text", text: `/${skillName}${args ? ` ${args}` : ""}` },
           ...attachmentsToContent(attachments),
         ],
         createdAt: new Date().toISOString(),
         metadata: {
-          ...(snapshot === undefined ? {} : { 'kimiWeb.composerSnapshot': snapshot }),
-          'kimiWeb.optimisticUserMessage': true,
-          'kimiWeb.promptId': promptId,
+          ...(snapshot === undefined
+            ? {}
+            : { "kimiWeb.composerSnapshot": snapshot }),
+          "kimiWeb.optimisticUserMessage": true,
+          "kimiWeb.promptId": promptId,
           origin: {
-            kind: 'skill_activation',
-            trigger: 'user-slash',
+            kind: "skill_activation",
+            trigger: "user-slash",
             skillName,
             skillPath: opts?.skillPath,
             skillArgs: activationArgs,
@@ -330,31 +444,54 @@ export function useModelProviderState(
 
     try {
       if (rawState.planArmedBySession[sid] ?? false) {
-        const persisted = await persistSessionProfile({ planMode: true, towerMode: false }, sid);
+        const persisted = await persistSessionProfile(
+          { planMode: true, towerMode: false },
+          sid,
+        );
         if (!persisted) throw PROFILE_PERSIST_FAILED;
-        rawState.planArmedBySession = { ...rawState.planArmedBySession, [sid]: false };
+        rawState.planArmedBySession = {
+          ...rawState.planArmedBySession,
+          [sid]: false,
+        };
         savePlanModeToStorage();
-        rawState.planModeBySession = { ...rawState.planModeBySession, [sid]: true };
-        rawState.towerModeBySession = { ...rawState.towerModeBySession, [sid]: false };
+        rawState.planModeBySession = {
+          ...rawState.planModeBySession,
+          [sid]: true,
+        };
+        rawState.towerModeBySession = {
+          ...rawState.towerModeBySession,
+          [sid]: false,
+        };
         saveTowerModeToStorage();
       }
       if (!(await whenSessionProfileSettled(sid))) throw PROFILE_PERSIST_FAILED;
       await retryWhileOccupied(sid, async () => {
         if (snapshot === undefined) {
           const parts = attachmentsToContent(attachments);
-          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { skillPath: opts?.skillPath, promptId }));
+          await submitWithNetworkRetry(() =>
+            api().activateSkill(sid, skillName, activationArgs, parts, {
+              skillPath: opts?.skillPath,
+              promptId,
+            }),
+          );
         } else {
-          const prompt = { text: '', attachments: attachments ?? [], snapshot };
+          const prompt = { text: "", attachments: attachments ?? [], snapshot };
           const parts = buildPromptContent(prompt);
           const metadata = buildPromptMetadata(prompt);
-          await submitWithNetworkRetry(() => api().activateSkill(sid, skillName, activationArgs, parts, { metadata, skillPath: opts?.skillPath, promptId }));
+          await submitWithNetworkRetry(() =>
+            api().activateSkill(sid, skillName, activationArgs, parts, {
+              metadata,
+              skillPath: opts?.skillPath,
+              promptId,
+            }),
+          );
         }
       });
       return true;
     } catch (err) {
       if (guarded) promptStore().removeOptimisticMessage(sid, tempId);
       if (err !== PROFILE_PERSIST_FAILED && !isSessionOccupiedError(err)) {
-        pushSendFailure('activateSkill', err, sid);
+        pushSendFailure("activateSkill", err, sid);
       }
       return false;
     } finally {
@@ -374,12 +511,15 @@ export function useModelProviderState(
       await checkAuth();
       return null;
     } catch (err) {
-      logError('[kimi-code] operation failed: addProvider', err);
+      logError("[kimi-code] operation failed: addProvider", err);
       return err instanceof Error ? err.message : String(err);
     }
   }
 
-  async function updateProvider(id: string, input: UpdateProviderInput): Promise<string | null> {
+  async function updateProvider(
+    id: string,
+    input: UpdateProviderInput,
+  ): Promise<string | null> {
     try {
       await api().updateProvider(id, input);
       forgetRefreshFailures();
@@ -387,12 +527,14 @@ export function useModelProviderState(
       await checkAuth();
       return null;
     } catch (err) {
-      logError('[kimi-code] operation failed: updateProvider', err);
+      logError("[kimi-code] operation failed: updateProvider", err);
       return err instanceof Error ? err.message : String(err);
     }
   }
 
-  async function deleteProvider(id: string): Promise<DeleteProviderResult | null> {
+  async function deleteProvider(
+    id: string,
+  ): Promise<DeleteProviderResult | null> {
     try {
       const result = await api().deleteProvider(id);
       forgetRefreshFailures();
@@ -400,7 +542,7 @@ export function useModelProviderState(
       await checkAuth();
       return result;
     } catch (err) {
-      pushOperationFailure('deleteProvider', err);
+      pushOperationFailure("deleteProvider", err);
       return null;
     }
   }
@@ -412,25 +554,27 @@ export function useModelProviderState(
   }
 
   function notifyProviderRefreshFailures(
-    operation: 'refreshProvider' | 'refreshAllProviders',
+    operation: "refreshProvider" | "refreshAllProviders",
     result: ProviderRefreshResult,
     coveredProviderIds: readonly string[],
     hostId?: string,
   ): void {
-    const keyFor = (providerId: string): string => `${hostId ?? ''}:${providerId}`;
+    const keyFor = (providerId: string): string =>
+      `${hostId ?? ""}:${providerId}`;
     const failedByProvider = new Map(
       result.failed.map((failure) => [failure.provider, failure.reason]),
     );
     for (const id of coveredProviderIds) {
-      if (!failedByProvider.has(id)) refreshFailureSignatures.delete(keyFor(id));
+      if (!failedByProvider.has(id))
+        refreshFailureSignatures.delete(keyFor(id));
     }
     for (const [provider, reason] of failedByProvider) {
       const key = keyFor(provider);
       if (refreshFailureSignatures.get(key) === reason) continue;
       refreshFailureSignatures.set(key, reason);
       pushOperationFailure(operation, reason, {
-        title: t('warnings.providerRefreshFailedTitle'),
-        message: t('warnings.providerRefreshFailedMessage', {
+        title: t("warnings.providerRefreshFailedTitle"),
+        message: t("warnings.providerRefreshFailedMessage", {
           provider: providerDisplayName(provider, t, store.providers),
           reason,
         }),
@@ -441,34 +585,42 @@ export function useModelProviderState(
   async function refreshProvider(id: string): Promise<void> {
     try {
       const result = await api().refreshProvider(id);
-      notifyProviderRefreshFailures('refreshProvider', result, [id]);
+      notifyProviderRefreshFailures("refreshProvider", result, [id]);
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
     } catch (err) {
-      pushOperationFailure('refreshProvider', err);
+      pushOperationFailure("refreshProvider", err);
     }
   }
 
   async function refreshAllProviders(): Promise<void> {
     const hostId = store.activeHostId;
     if (hostId !== undefined) {
-      if (hostsStore().hostFor(hostId)?.status !== 'ready') return;
+      if (hostsStore().hostFor(hostId)?.status !== "ready") return;
       try {
         const result = await getDeviceApi(hostId).refreshAllProviders();
-        notifyProviderRefreshFailures('refreshAllProviders', result, [
-          ...result.changed.map((change) => change.providerId),
-          ...result.unchanged,
-          ...result.failed.map((failure) => failure.provider),
-        ], hostId);
-        await Promise.all([store.loadHostCatalog(hostId), hostsStore().loadAccount(hostId)]);
+        notifyProviderRefreshFailures(
+          "refreshAllProviders",
+          result,
+          [
+            ...result.changed.map((change) => change.providerId),
+            ...result.unchanged,
+            ...result.failed.map((failure) => failure.provider),
+          ],
+          hostId,
+        );
+        await Promise.all([
+          store.loadHostCatalog(hostId),
+          hostsStore().loadAccount(hostId),
+        ]);
       } catch (err) {
-        pushOperationFailure('refreshAllProviders', err);
+        pushOperationFailure("refreshAllProviders", err);
       }
       return;
     }
     try {
       const result = await api().refreshAllProviders();
-      notifyProviderRefreshFailures('refreshAllProviders', result, [
+      notifyProviderRefreshFailures("refreshAllProviders", result, [
         ...result.changed.map((change) => change.providerId),
         ...result.unchanged,
         ...result.failed.map((failure) => failure.provider),
@@ -476,14 +628,14 @@ export function useModelProviderState(
       await Promise.all([loadProviders(), loadModels(), loadConfig()]);
       await checkAuth();
     } catch (err) {
-      pushOperationFailure('refreshAllProviders', err);
+      pushOperationFailure("refreshAllProviders", err);
     }
   }
 
   async function refreshOAuthProviderModels(): Promise<{
     ok: boolean;
-    failed: ProviderRefreshResult['failed'];
-    changed: ProviderRefreshResult['changed'];
+    failed: ProviderRefreshResult["failed"];
+    changed: ProviderRefreshResult["changed"];
   }> {
     try {
       const result = await api().refreshOAuthProviderModels();
@@ -491,10 +643,10 @@ export function useModelProviderState(
         return { ok: false, failed: result.failed, changed: result.changed };
       }
       const catalogOk = await loadModels();
-      const configOk = (await loadConfig()) !== 'failed';
+      const configOk = (await loadConfig()) !== "failed";
       const authResult = await checkAuth();
       return {
-        ok: catalogOk && configOk && authResult === 'proceed',
+        ok: catalogOk && configOk && authResult === "proceed",
         failed: result.failed,
         changed: result.changed,
       };
@@ -504,19 +656,19 @@ export function useModelProviderState(
   }
 
   async function loadCatalogProviders(): Promise<
-    | { kind: 'ok'; items: AppCatalogProvider[] }
-    | { kind: 'unsupported' }
-    | { kind: 'error' }
+    | { kind: "ok"; items: AppCatalogProvider[] }
+    | { kind: "unsupported" }
+    | { kind: "error" }
   > {
     try {
       const items = await api().listCatalogProviders();
-      return { kind: 'ok', items };
+      return { kind: "ok", items };
     } catch (err) {
       if (err instanceof DaemonApiError && err.code === undefined) {
-        return { kind: 'unsupported' };
+        return { kind: "unsupported" };
       }
-      logError('[kimi-code] operation failed: loadCatalogProviders', err);
-      return { kind: 'error' };
+      logError("[kimi-code] operation failed: loadCatalogProviders", err);
+      return { kind: "error" };
     }
   }
 
@@ -530,9 +682,15 @@ export function useModelProviderState(
       await checkAuth();
       return null;
     } catch (err) {
-      logError('[kimi-code] operation failed: importCatalogProvider', err);
+      logError("[kimi-code] operation failed: importCatalogProvider", err);
       return err instanceof Error ? err.message : String(err);
     }
+  }
+
+  async function fetchProviderModels(
+    input: FetchProviderModelsInput,
+  ): Promise<FetchProviderModelsResult> {
+    return fetchProviderModelsWithApi({ ...input, api: api() });
   }
 
   async function importCustomRegistry(
@@ -545,21 +703,14 @@ export function useModelProviderState(
       await checkAuth();
       return result;
     } catch (err) {
-      logError('[kimi-code] operation failed: importCustomRegistry', err);
+      logError("[kimi-code] operation failed: importCustomRegistry", err);
       return err instanceof Error ? err.message : String(err);
     }
   }
 
-  function fetchProviderModels(input: {
-    url: string;
-    headers: Record<string, string>;
-    timeoutMs: number;
-    caCert?: string;
-  }) {
-    return api().fetchProviderModels(input);
-  }
-
-  async function startOAuthLogin(region?: OAuthRegion): Promise<OAuthLoginStartResult | { error: string }> {
+  async function startOAuthLogin(
+    region?: OAuthRegion,
+  ): Promise<OAuthLoginStartResult | { error: string }> {
     try {
       return await api().startOAuthLogin(region);
     } catch (err) {
@@ -573,14 +724,14 @@ export function useModelProviderState(
 
   async function pollOAuthLogin(): Promise<{
     flowId: string;
-    status: 'pending' | 'authenticated' | 'denied' | 'expired' | 'cancelled';
+    status: "pending" | "authenticated" | "denied" | "expired" | "cancelled";
     resolvedAt?: string;
     errorMessage?: string;
   } | null> {
     try {
       return await api().pollOAuthLogin();
     } catch (err) {
-      logWarn('[kimi-code] pollOAuthLogin failed', err);
+      logWarn("[kimi-code] pollOAuthLogin failed", err);
       return null;
     }
   }
@@ -595,7 +746,10 @@ export function useModelProviderState(
     try {
       return await api().getUsage();
     } catch (err) {
-      return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+      return {
+        kind: "error",
+        message: err instanceof Error ? err.message : String(err),
+      };
     }
   }
 

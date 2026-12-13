@@ -2,14 +2,14 @@ import { held, say } from '@moonshot-ai/testkit/model';
 
 import { BROWSER_PERMISSION, browse, browserElement, browserTab, expect, openBrowserPage, selfTest, type ScenarioBody, type ScenarioContext } from '../support/scenario';
 
-function whileTheAgentWaits(check: (context: ScenarioContext<'desktop'>) => Promise<void>): ScenarioBody<'desktop'> {
+function whileTheAgentWaits(check: (context: ScenarioContext<'desktop'>) => Promise<void>, allowedError?: 'BROWSER_USER_TAKEOVER'): ScenarioBody<'desktop'> {
   return async (context) => {
     const { product, model, site } = context;
     model.script(
       ...openBrowserPage(`${site.origin}/desk`),
       browse('page.elements.snapshot', browserTab),
       (request) => browse('page.element.click', browserElement(request, 'button', 'Delete draft')),
-      (request) => held('confirm-open', browse('tab.get_state', browserTab(request))),
+      (request) => held('confirm-open', browse('tab.get_state', browserTab(request), allowedError)),
       say('The confirm is answered.'),
     );
     await product.send('Delete the draft on the desk page.');
@@ -37,7 +37,7 @@ selfTest('expectPageDialog', {
       run: whileTheAgentWaits(async ({ product }) => {
         await product.takeOverBrowser();
         await product.expectPageDialog('Delete the draft?', 'user');
-      }),
+      }, 'BROWSER_USER_TAKEOVER'),
     },
   },
   negative: {

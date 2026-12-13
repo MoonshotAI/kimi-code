@@ -1,19 +1,12 @@
-import { z } from 'zod';
-
 import { type EnvBindings, envBindings, stripEnvBoundFields } from '#/app/config/config';
 import { registerConfigSection } from '#/app/config/configSectionContributions';
+
+import { type ImageConfig, ImageConfigSchema } from './imageConfig';
 
 export const IMAGE_SECTION = 'image';
 
 export const IMAGE_MAX_EDGE_ENV = 'KIMI_IMAGE_MAX_EDGE_PX';
 export const IMAGE_READ_BYTE_BUDGET_ENV = 'KIMI_IMAGE_READ_BYTE_BUDGET';
-
-export const ImageConfigSchema = z.object({
-  maxEdgePx: z.number().int().min(1).optional(),
-  readByteBudget: z.number().int().min(1).optional(),
-});
-
-export type ImageConfig = z.infer<typeof ImageConfigSchema>;
 
 function parsePositiveInt(raw: string): number | undefined {
   const value = raw.trim();

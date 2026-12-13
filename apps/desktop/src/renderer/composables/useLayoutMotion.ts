@@ -51,5 +51,16 @@ export function useLayoutMotion(input: {
     vertical.onTransitionEnd(event);
   }
 
-  return { layoutMoving: horizontal.moving, terminalMoving: vertical.moving, onTransitionEnd };
+  function whenLayoutSettled(): Promise<void> {
+    if (!horizontal.moving.value) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = watch(horizontal.moving, (moving) => {
+        if (moving) return;
+        stop();
+        resolve();
+      }, { flush: 'sync' });
+    });
+  }
+
+  return { layoutMoving: horizontal.moving, terminalMoving: vertical.moving, onTransitionEnd, whenLayoutSettled };
 }

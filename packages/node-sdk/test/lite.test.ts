@@ -10,13 +10,13 @@ it('loads without the agent-core-v2 root entry, so callers that only need errors
   expect(lite.resolveKimiHome).toBeTypeOf('function');
 });
 
-it('registers no config sections or scoped services, so loading it before the engine root does not move them in the engine registration order', async () => {
+it('registers no config sections or events, so loading it before the engine root does not move them in the engine registration order', async () => {
   vi.resetModules();
   await import('#/lite');
-  const [{ getConfigSectionContributions }, { getScopedServiceDescriptors }] = await Promise.all([
+  const [{ getConfigSectionContributions }, { EVENT2_REGISTRY }] = await Promise.all([
     import('@moonshot-ai/agent-core-v2/app/config/configSectionContributions'),
-    import('@moonshot-ai/agent-core-v2/_base/di/scope'),
+    import('@moonshot-ai/agent-core-v2/app/event/event2'),
   ]);
   expect(getConfigSectionContributions()).toEqual([]);
-  expect(['app', 'session', 'agent'].flatMap((scope) => getScopedServiceDescriptors(scope))).toEqual([]);
+  expect(EVENT2_REGISTRY.size).toBe(0);
 });

@@ -60,13 +60,13 @@ jobs:
           node-version: ${{ inputs.node }}
           node-version-file: .nvmrc
           cache: pnpm
-      # The TUI and Web scenarios start terminals through node-pty. It ships no
-      # Linux prebuild and its macOS prebuild fails with "posix_spawnp failed",
-      # so as in the E2E jobs only Windows skips the copy compiled at install.
-      - name: Install dependencies, compiling node-pty except on Windows, where its prebuild works
+      # The TUI and Web scenarios load the node-pty prebuild tests/e2e installs,
+      # and nothing here runs apps/desktop from source, so its node-pty copy is
+      # not compiled for Electron.
+      - name: Install dependencies without compiling node-pty for Electron
         run: pnpm install --frozen-lockfile
         env:
-          KIMI_SKIP_DESKTOP_PTY_REBUILD: ${{ runner.os == 'Windows' && '1' || '' }}
+          KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
       - uses: actions/download-artifact@v8
         with:
           name: e2e-cli

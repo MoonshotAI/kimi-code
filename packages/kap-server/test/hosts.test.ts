@@ -270,6 +270,47 @@ process.exitCode = 1;
     expect(classifySshFailure(stderr, code)).toBe(failure);
   });
 
+  it('shows stdout when the SSH server merges stderr into stdout and exits 0 without a marker', () =>
+    withFakeSsh(`
+console.log('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+`, async (ssh) => {
+      const probeBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const probeError = await probeBridge.probe().catch((error: unknown) => error);
+      expect(probeError).toBeInstanceOf(HostConnectError);
+      expect((probeError as HostConnectError).message).toBe('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+
+      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const connectError = await connectBridge.connect().catch((error: unknown) => error);
+        expect(connectError).toBeInstanceOf(HostConnectError);
+        expect((connectError as HostConnectError).message).toBe('bash: /home/user/.kimi-code/bin/kimi: No such file or directory');
+      } finally {
+        connectBridge.dispose();
+      }
+    }),
+  );
+
+  it('bounds stdout diagnostics and keeps the exit-code fallback when both streams are empty', () =>
+    withFakeSsh(`
+if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x'.repeat(5000) + 'tail error line\\n');
+`, async (ssh) => {
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      const probeError = await bridge.probe().catch((error: unknown) => error);
+      expect(probeError).toBeInstanceOf(HostConnectError);
+      expect((probeError as HostConnectError).message).toHaveLength(2048);
+      expect((probeError as HostConnectError).message.endsWith('tail error line')).toBe(true);
+
+      const connectBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const connectError = await connectBridge.connect().catch((error: unknown) => error);
+        expect(connectError).toBeInstanceOf(HostConnectError);
+        expect((connectError as HostConnectError).message).toBe('ssh exited with code 0');
+      } finally {
+        connectBridge.dispose();
+      }
+    }),
+  );
+
   it('kills a bootstrap ssh when disposed before it finishes', () =>
     withFakeSsh(
       (dir) => `

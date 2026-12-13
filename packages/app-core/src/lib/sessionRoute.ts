@@ -5,10 +5,23 @@ const SESSION_PATH_PREFIX = '/sessions/';
 
 export const SESSION_LINK_PREFIX = 'kimi-code://sessions/';
 
-export const SESSION_ADMIN_PATH = '/admin/sessions';
+const MAIN_VIEW_PATHS = {
+  sessionAdmin: '/admin/sessions',
+} as const;
 
-export function isSessionAdminLocation(loc: Pick<Location, 'pathname'>): boolean {
-  return loc.pathname === SESSION_ADMIN_PATH;
+export type StandaloneMainView = keyof typeof MAIN_VIEW_PATHS;
+
+export type MainView = 'chat' | StandaloneMainView;
+
+export function mainViewFromLocation(loc: Pick<Location, 'pathname'>): MainView {
+  for (const [view, path] of Object.entries(MAIN_VIEW_PATHS)) {
+    if (path === loc.pathname) return view as StandaloneMainView;
+  }
+  return 'chat';
+}
+
+export function mainViewPath(view: MainView): string | undefined {
+  return view === 'chat' ? undefined : MAIN_VIEW_PATHS[view];
 }
 
 export function readSessionIdFromLocation(loc: Pick<Location, 'pathname'>): string | undefined {

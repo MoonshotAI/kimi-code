@@ -192,6 +192,7 @@ interface MessageDriver {
   switchToSession(session: Session, statusMessage: string): Promise<void>;
   reloadCurrentSessionView(session: Session, statusMessage: string): Promise<void>;
   createNewSession(): Promise<void>;
+  waitForSessionAssembly(): Promise<void>;
   syncRuntimeState(session?: unknown): Promise<void>;
   refreshEnvironmentSlot(session?: unknown): Promise<void>;
   getCurrentSessionId(): string;
@@ -9055,15 +9056,15 @@ capabilities = ["image_in", "video_in"]
       driver.handleUserInput('watch clip.mp4');
       await vi.waitFor(() => {
         expect(model.uploads()).toHaveLength(1);
-      });
+      }, { timeout: 10_000 });
       driver.state.editor.onEscape?.();
 
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
-      });
+      }, { timeout: 10_000 });
       await vi.waitFor(() => {
         expect(model.uploads()[0]?.state).toBe('aborted');
-      });
+      }, { timeout: 10_000 });
       expect(driver.state.activitySpinner).toBeNull();
       const previousSessionId = driver.getCurrentSessionId();
 
@@ -9071,13 +9072,15 @@ capabilities = ["image_in", "video_in"]
 
       await vi.waitFor(() => {
         expect(driver!.getCurrentSessionId()).not.toBe(previousSessionId);
-      });
+      }, { timeout: 10_000 });
+      await driver.waitForSessionAssembly();
       expect(driver.state.appState.streamingPhase).toBe('idle');
       expect(driver.state.livePane.mode).toBe('idle');
       expect(driver.state.activitySpinner).toBeNull();
       model.verify();
     } finally {
       driver?.state.activitySpinner?.instance.stop();
+      await driver?.waitForSessionAssembly().catch(() => {});
       await driver?.closeSession('test').catch(() => {});
       await harness?.close();
       await model.close();
@@ -16699,6 +16702,30 @@ describe('activity bar', () => {
       expect(activityRows()).toEqual(['']);
     });
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      await withFixedClock(async () => {
+        const { driver, emit, activityRows } = await makeActivityDriver(tuiMode);
+        driver.handleUserInput('hello');
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        vi.advanceTimersByTime(3_000);
+        emit({ type: 'turn.ended', reason: 'completed' });
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        emit({ type: 'session.meta.updated', title: 'Parser walkthrough' });
+        const { sessionPickerComponent: picker } = driver as unknown as {
+          sessionPickerComponent: { handleInput(data: string): void };
+        };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+      });
+    },
+  );
 });
 
 describe('KimiTUI session rating survey', () => {

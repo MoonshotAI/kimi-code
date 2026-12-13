@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 
 import { METRIC_PREFIX, parseMetric, type Metric } from './metrics';
 import { DEFINED_AT, RECORD_DATA, type RecordData } from './record-data';
+import { PRODUCT_LOG, REPLAY_TYPES } from './replay';
 import {
   buildRecord,
   caseId,
@@ -12,6 +13,7 @@ import {
   renderMarkdown,
   type AttemptStatus,
   type CaseRow,
+  type LogText,
   type MediaFile,
   type RecordCase,
   type RecordRun,
@@ -19,6 +21,7 @@ import {
   type ReportedError,
   type ReportedLocation,
   type ReportedStep,
+  type ReplayText,
 } from './run-record';
 import { SURFACES, type Surface } from './verbs';
 
@@ -53,9 +56,24 @@ interface ReportedConfig {
   readonly projects: readonly ReportedProject[];
 }
 
-const EXTENSIONS: Readonly<Record<string, string>> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'text/plain': 'txt', 'application/json': 'json', 'application/zip': 'zip' };
+const EXTENSIONS: Readonly<Record<string, string>> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'text/plain': 'txt',
+  'application/json': 'json',
+  [REPLAY_TYPES.trace]: 'zip',
+  [REPLAY_TYPES.cast]: 'cast',
+  [REPLAY_TYPES.wire]: 'jsonl',
+  [REPLAY_TYPES.video]: 'webm',
+};
+const RECORDING_TYPES: ReadonlySet<string> = new Set(Object.values(REPLAY_TYPES));
+const MARKED_TYPES: ReadonlySet<string> = new Set([REPLAY_TYPES.cast, REPLAY_TYPES.wire]);
 const PULL_REF = /^refs\/pull\/(\d+)\//;
 const FRAME = /\.(?:png|txt)$/;
+
+function bytesOf(attachment: ReportedAttachment): Buffer | undefined {
+  return attachment.body ?? (attachment.path !== undefined && existsSync(attachment.path) && statSync(attachment.path).isFile() ? readFileSync(attachment.path) : undefined);
+}
 
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -65,6 +83,20 @@ function lineOf(test: ReportedTest): number {
   const defined = test.annotations.find((annotation) => annotation.type === DEFINED_AT)?.description;
   const line = defined === undefined ? undefined : Number(defined.slice(defined.lastIndexOf(':') + 1));
   return line !== undefined && Number.isInteger(line) ? line : test.location.line;
+}
+
+function isRecording(attachment: ReportedAttachment): boolean {
+  return RECORDING_TYPES.has(attachment.contentType) || attachment.name.startsWith(PRODUCT_LOG);
+}
+
+function recordingStarts(data: RecordData | undefined, startTime: Date): Map<string, number[]> {
+  const starts = new Map<string, number[]>();
+  for (const { name, startedAt } of data?.recordings ?? []) {
+    const queue = starts.get(name) ?? [];
+    queue.push(Math.round(data === undefined ? 0 : data.timeOrigin + startedAt - startTime.getTime()));
+    starts.set(name, queue);
+  }
+  return starts;
 }
 
 function isSurface(value: unknown): value is Surface {
@@ -133,6 +165,7 @@ export default class RunRecords {
     const id = caseId(file, test.title);
     const recordProblemsSeen: string[] = [];
     const data = this.recordData(result, recordProblemsSeen);
+    const { media, replays, logs } = this.attachmentsOf(result, data);
     const record = buildRecord({
       case: this.caseOf(test, project, file, id),
       run: this.run,
@@ -141,7 +174,9 @@ export default class RunRecords {
       steps: result.steps,
       errors: result.errors,
       data,
-      media: result.attachments.flatMap((attachment) => (attachment.name === RECORD_DATA || attachment.name.startsWith(METRIC_PREFIX) || FRAME.test(attachment.name) ? [] : this.mediaOf(attachment))),
+      media,
+      replays,
+      logs,
       metrics: this.metricsOf(result, recordProblemsSeen),
       problems: recordProblemsSeen,
       fileOf: (attachment) => this.frameOf(attachment),
@@ -209,20 +244,40 @@ export default class RunRecords {
     });
   }
 
-  private mediaOf(attachment: ReportedAttachment): MediaFile[] {
-    const bytes = attachment.body ?? (attachment.path !== undefined && existsSync(attachment.path) && statSync(attachment.path).isFile() ? readFileSync(attachment.path) : undefined);
-    if (bytes === undefined) return [];
-    return [{ name: attachment.name, contentType: attachment.contentType, sha256: sha256(bytes), bytes: bytes.byteLength }];
+  private attachmentsOf(result: ReportedResult, data: RecordData | undefined): { media: MediaFile[]; replays: ReplayText[]; logs: LogText[] } {
+    const starts = recordingStarts(data, result.startTime);
+    const media: MediaFile[] = [];
+    const replays: ReplayText[] = [];
+    const logs: LogText[] = [];
+    for (const attachment of result.attachments) {
+      if (attachment.name === RECORD_DATA || attachment.name.startsWith(METRIC_PREFIX) || FRAME.test(attachment.name)) continue;
+      const bytes = bytesOf(attachment);
+      if (bytes === undefined) continue;
+      const file: MediaFile = { name: attachment.name, contentType: attachment.contentType, sha256: sha256(bytes), bytes: bytes.byteLength };
+      const startMs = starts.get(attachment.name)?.shift();
+      const stored = isRecording(attachment) ? this.store('recordings', file, bytes) : undefined;
+      media.push({ ...file, ...(startMs === undefined ? {} : { startMs }), ...(stored === undefined ? {} : { file: stored }) });
+      if (MARKED_TYPES.has(attachment.contentType)) replays.push({ name: attachment.name, contentType: attachment.contentType, text: bytes.toString('utf8') });
+      if (attachment.name.startsWith(PRODUCT_LOG)) logs.push({ name: attachment.name, sha256: file.sha256, text: bytes.toString('utf8') });
+    }
+    return { media, replays, logs };
+  }
+
+  private store(folder: string, file: MediaFile, bytes: Buffer): string {
+    const stored = `${folder}/${file.sha256}.${EXTENSIONS[file.contentType] ?? 'bin'}`;
+    const target = join(this.directory, stored);
+    if (!existsSync(target)) {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, bytes);
+    }
+    return stored;
   }
 
   private frameOf(attachment: ReportedAttachment): MediaFile | undefined {
-    const [file] = this.mediaOf(attachment);
-    if (file === undefined || attachment.body === undefined) return file;
-    const target = join(this.directory, 'frames', `${file.sha256}.${EXTENSIONS[attachment.contentType] ?? 'bin'}`);
-    if (!existsSync(target)) {
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, attachment.body);
-    }
+    const bytes = bytesOf(attachment);
+    if (bytes === undefined) return undefined;
+    const file: MediaFile = { name: attachment.name, contentType: attachment.contentType, sha256: sha256(bytes), bytes: bytes.byteLength };
+    if (attachment.body !== undefined) this.store('frames', file, attachment.body);
     return file;
   }
 }

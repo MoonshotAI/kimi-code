@@ -1388,6 +1388,32 @@ describe('server-v2 /api/v1 prompts', () => {
     });
   });
 
+  it('compresses prompt images to the configured [image] max_edge_px', async () => {
+    await writeConfigToml(home as string, `${PROMPT_TOML}\n[image]\nmax_edge_px = 1200\n`);
+    await (server as RunningServer).core.accessor.get(IConfigService).reload();
+    const id = await createSession(home as string);
+    await createMainAgent(id);
+
+    const submitted = await call<PromptItemWire>('POST', `/api/v1/sessions/${id}/prompts`, {
+      content: [
+        {
+          type: 'image',
+          source: { kind: 'base64', media_type: 'image/png', data: solidPng(3600, 1800).toString('base64') },
+        },
+      ],
+    });
+    expect(submitted.body.code).toBe(0);
+
+    const image = (submitted.body.data.content as PromptContentPart[])[1];
+    if (image?.type !== 'image' || image.source.kind !== 'base64') {
+      throw new Error('expected resolved base64 image');
+    }
+    expect(pngDimensions(Buffer.from(image.source.data, 'base64'))).toEqual({
+      width: 1200,
+      height: 600,
+    });
+  });
+
   function avifBytes(): Buffer {
     const buf = Buffer.alloc(24);
     buf.writeUInt32BE(24, 0);

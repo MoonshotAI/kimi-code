@@ -107,6 +107,35 @@ describe('layout motion', () => {
     expect(test.motion.layoutMoving.value).toBe(false);
   });
 
+  it('reports the layout settled only once the right panel finishes sliding open', async () => {
+    const tab = test.panel.openTab('diff', {});
+    test.panel.hidePanel();
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(320);
+    let settled = false;
+    test.panel.activateTab(tab.id);
+    await nextTick();
+    void test.motion.whenLayoutSettled().then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled).toBe(false);
+    test.motion.onTransitionEnd(transitionEnd(test.elements.panel, 'width'));
+    await Promise.resolve();
+    expect(settled).toBe(true);
+  });
+
+  it('reports the layout settled right away when nothing is moving', async () => {
+    await expect(test.motion.whenLayoutSettled()).resolves.toBeUndefined();
+  });
+
+  it('reports the layout settled when a session switch cuts the slide short', async () => {
+    test.panel.openDiffDetail();
+    await nextTick();
+    const settled = test.motion.whenLayoutSettled();
+    test.client.activeSessionId.value = 'session-b';
+    await nextTick();
+    await expect(settled).resolves.toBeUndefined();
+  });
+
   it('snaps the right panel into each session’s layout when switching sessions and back', async () => {
     test.panel.openDiffDetail();
     await nextTick();

@@ -72,6 +72,34 @@ describe('ConfirmDialogHost', () => {
     }
   });
 
+  it('leaves a confirm open when Enter comes from the message input that opened it, and confirms on Enter elsewhere', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const composer = document.createElement('div');
+    composer.setAttribute('contenteditable', 'true');
+    document.body.append(composer);
+    const app = createApp({ render: () => h(ConfirmDialogHost) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    const { confirm, isConfirmOpen, settle } = useConfirmDialog();
+    try {
+      const answer = confirm({ title: 'Choose a workspace first', confirmLabel: 'New project', variant: 'primary' });
+      await nextTick();
+
+      composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await nextTick();
+      expect(isConfirmOpen.value).toBe(true);
+
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await expect(answer).resolves.toBe(true);
+    } finally {
+      settle(false);
+      app.unmount();
+      host.remove();
+      document.body.innerHTML = '';
+    }
+  });
+
   it('hides the cancel button for single-button notices and reports the close reason', async () => {
     const host = document.createElement('div');
     document.body.append(host);

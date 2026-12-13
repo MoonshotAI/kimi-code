@@ -1,11 +1,12 @@
-import { z } from 'zod';
+import type { LlmEndpoint, LlmModelSpec } from "@moonshot-ai/core/llm/request";
+import type {
+  Protocol,
+  ProtocolProviderOptions,
+} from "#/features/providerCatalog/catalog/protocol/protocol";
+import type { ProviderConfig } from "../provider/provider";
 
-import type { LlmEndpoint, LlmModelSpec } from '@moonshot-ai/core/llm/request';
-import type { Protocol, ProtocolProviderOptions } from '#/features/providerCatalog/catalog/protocol/protocol';
-import type { ProviderConfig } from '../provider/provider';
-
-import type { ModelRecord, ModelUpgrade } from './model';
-import { effectiveModelConfig } from './model-auth';
+import type { ModelRecord, ModelUpgrade } from "./model";
+import { effectiveModelConfig } from "./model-auth";
 
 export interface Model {
   readonly id: string;
@@ -21,50 +22,40 @@ export interface Model {
   readonly providerOptions?: ProtocolProviderOptions;
 }
 
-export const modelCatalogItemSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1),
-  display_name: z.string().min(1).optional(),
-  max_context_size: z.number().int().min(1),
-  capabilities: z.array(z.string()).optional(),
-  support_efforts: z.array(z.string()).optional(),
-  default_effort: z.string().optional(),
-  upgrade: z
-    .object({
-      model: z.string().min(1),
-      migration_markdown: z.string(),
-      retirement_at: z.string().optional(),
-    })
-    .optional(),
-});
-export type ModelCatalogItem = z.infer<typeof modelCatalogItemSchema>;
+export interface ModelCatalogItem {
+  provider: string;
+  model: string;
+  display_name?: string;
+  max_context_size: number;
+  capabilities?: string[];
+  support_efforts?: string[];
+  default_effort?: string;
+  upgrade?: {
+    model: string;
+    migration_markdown: string;
+    retirement_at?: string;
+  };
+}
 
-export const providerCatalogStatusSchema = z.enum([
-  'connected',
-  'error',
-  'unconfigured',
-]);
-export type ProviderCatalogStatus = z.infer<typeof providerCatalogStatusSchema>;
+export type ProviderCatalogStatus = "connected" | "error" | "unconfigured";
 
-export const providerCatalogItemSchema = z.object({
-  id: z.string().min(1),
-  display_name: z.string().min(1).optional(),
-  type: z.string().min(1),
-  base_url: z.string().min(1).optional(),
-  ca_cert: z.string().min(1).optional(),
-  default_model: z.string().min(1).optional(),
-  api_key_env: z.string().optional(),
-  has_api_key: z.boolean(),
-  status: providerCatalogStatusSchema,
-  models: z.array(z.string().min(1)).optional(),
-});
-export type ProviderCatalogItem = z.infer<typeof providerCatalogItemSchema>;
+export interface ProviderCatalogItem {
+  id: string;
+  display_name?: string;
+  type: string;
+  base_url?: string;
+  ca_cert?: string;
+  default_model?: string;
+  api_key_env?: string;
+  has_api_key: boolean;
+  status: ProviderCatalogStatus;
+  models?: string[];
+}
 
-export const setDefaultModelResponseSchema = z.object({
-  default_model: z.string().min(1),
-  model: modelCatalogItemSchema,
-});
-export type SetDefaultModelResponse = z.infer<typeof setDefaultModelResponseSchema>;
+export interface SetDefaultModelResponse {
+  default_model: string;
+  model: ModelCatalogItem;
+}
 
 export interface ProviderCredentialState {
   readonly hasApiKey: boolean;
@@ -92,7 +83,10 @@ export function toProtocolModel(
     model: model.id,
     display_name: model.displayName ?? model.spec.name,
     max_context_size: model.spec.maxContextSize ?? 0,
-    capabilities: effectiveModelConfig(record, providerType ?? model.providerType).capabilities,
+    capabilities: effectiveModelConfig(
+      record,
+      providerType ?? model.providerType,
+    ).capabilities,
     support_efforts:
       model.spec.thinking?.supportEfforts === undefined
         ? undefined
@@ -109,7 +103,7 @@ export function toProtocolModelFallback(
 ): ModelCatalogItem {
   const effective = effectiveModelConfig(record, providerType);
   return {
-    provider: effective.provider ?? '',
+    provider: effective.provider ?? "",
     model: modelId,
     display_name: effective.displayName ?? effective.model ?? modelId,
     max_context_size: effective.maxContextSize ?? 0,
@@ -129,21 +123,27 @@ export function toProtocolProvider(
 ): ProviderCatalogItem {
   const providerModels = modelIdsForProvider(models, providerId);
   const defaultModel =
-    provider.defaultModel ?? globalDefaultForProvider(models, globalDefaultModel, providerId);
+    provider.defaultModel ??
+    globalDefaultForProvider(models, globalDefaultModel, providerId);
   return {
     id: providerId,
-    display_name: provider.displayName === '' ? undefined : provider.displayName,
-    type: provider.type ?? 'openai',
+    display_name:
+      provider.displayName === "" ? undefined : provider.displayName,
+    type: provider.type ?? "openai",
     base_url: provider.baseUrl,
-    ...(provider.caCert !== undefined && provider.caCert !== '' ? { ca_cert: provider.caCert } : {}),
+    ...(provider.caCert !== undefined && provider.caCert !== ""
+      ? { ca_cert: provider.caCert }
+      : {}),
     default_model: defaultModel,
     api_key_env: provider.apiKeyEnv,
     has_api_key: credential.hasApiKey,
     status: credential.hasCredentialConflict
-      ? 'error'
-      : credential.hasApiKey || credential.hasOAuthToken || credential.supportsAmbientCredential
-        ? 'connected'
-        : 'unconfigured',
+      ? "error"
+      : credential.hasApiKey ||
+          credential.hasOAuthToken ||
+          credential.supportsAmbientCredential
+        ? "connected"
+        : "unconfigured",
     models: providerModels,
   };
 }
@@ -166,4 +166,3 @@ export function globalDefaultForProvider(
   const record = models[globalDefaultModel];
   return record?.provider === providerId ? globalDefaultModel : undefined;
 }
-

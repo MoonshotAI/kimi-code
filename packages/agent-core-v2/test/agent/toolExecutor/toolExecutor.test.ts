@@ -67,6 +67,7 @@ import { ReadTool } from '#/agent/tools/os/read/readTool';
 import type { IAgentLoopService } from '#/agent/loop/loop';
 import type { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { ReadMediaFileTool } from '#/agent/tools/read-media-file/readMediaFileTool';
+import { stubImageLimits } from '../media/stubs';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import {
   JsonAtomicDocumentStore,
@@ -1970,7 +1971,12 @@ describe('truncation pipeline', () => {
     vi.spyOn(environmentFs, 'readLines').mockImplementation(() => {
       throw new Error('client cannot access daemon storage');
     });
-    registry.register(new ReadMediaFileTool(mediaEnvironment, { workspaceDir: homeDir, additionalDirs: [] }, attachmentStore));
+    registry.register(new ReadMediaFileTool(
+      mediaEnvironment,
+      { workspaceDir: homeDir, additionalDirs: [] },
+      attachmentStore,
+      stubImageLimits(),
+    ));
     const png = Buffer.from(await new Jimp({ width: 32, height: 32, color: 0x3366ccff }).getBuffer('image/png'));
     const bytes = [png, Buffer.from('%PDF-1.4\nexample\n%%EOF')];
     const client: MCPClient = {

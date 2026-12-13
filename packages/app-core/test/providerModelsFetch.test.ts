@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DaemonApiError, DaemonNetworkError } from "../src/api/errors";
 import {
   buildModelsRequestHeaders,
   buildModelsUrlCandidates,
   createWebModelsFetchImpl,
-  defaultModelsFetchImpl,
   fetchProviderModels,
   parseModelsResponseBody,
   type ModelsFetchImpl,
@@ -255,6 +255,10 @@ describe("parseModelsResponseBody", () => {
   });
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("fetchProviderModels", () => {
   const input = {
     type: "openai",
@@ -309,7 +313,12 @@ describe("fetchProviderModels", () => {
       { status: 401, body: "unauthorized" },
     ]);
     const result = await fetchProviderModels({ ...input, impl });
-    expect(result).toEqual({ ok: false, kind: "auth", status: 401 });
+    expect(result).toEqual({
+      ok: false,
+      kind: "auth",
+      status: 401,
+      detail: "Upstream returned HTTP 401 (Unauthorized)",
+    });
     expect(urls).toHaveLength(1);
   });
 
@@ -324,12 +333,52 @@ describe("fetchProviderModels", () => {
     });
   });
 
+  it("redacts the api key from http error bodies", async () => {
+    const { impl } = implReturning([
+      { status: 500, body: "invalid key sk-test" },
+    ]);
+    const result = await fetchProviderModels({ ...input, impl });
+    expect(result).toEqual({
+      ok: false,
+      kind: "http",
+      status: 500,
+      detail: "invalid key [REDACTED]",
+    });
+  });
+
+  it("redacts custom header secrets from http error bodies without mangling generic headers", async () => {
+    const { impl } = implReturning([
+      {
+        status: 500,
+        body: "upstream echoed cf-bridge-secret-value for application/json",
+      },
+    ]);
+    const result = await fetchProviderModels({
+      ...input,
+      headers: {
+        "CF-Access-Client-Secret": "cf-bridge-secret-value",
+        accept: "application/json",
+      },
+      impl,
+    });
+    expect(result).toEqual({
+      ok: false,
+      kind: "http",
+      status: 500,
+      detail: "upstream echoed [REDACTED] for application/json",
+    });
+  });
+
   it("reports parse failures on unrecognized success bodies", async () => {
     const { impl } = implReturning([
       { status: 200, body: "<html>not found</html>" },
     ]);
     const result = await fetchProviderModels({ ...input, impl });
-    expect(result).toEqual({ ok: false, kind: "parse" });
+    expect(result).toEqual({
+      ok: false,
+      kind: "parse",
+      detail: "Expected a JSON object with a data or models array",
+    });
   });
 
   it("classifies thrown errors as network or timeout", async () => {
@@ -440,36 +489,226 @@ describe("fetchProviderModels", () => {
     });
   });
 
-  it("routes web model discovery through daemon fetch when kimiDesktop is absent", async () => {
+  it("forwards trimmed caCert to daemon fetchProviderModels when kimiDesktop is absent", async () => {
     vi.stubGlobal("window", {});
-    const daemonSpy = vi.fn().mockResolvedValue({
+    const fetchProviderModelsMock = vi.fn().mockResolvedValue({
       ok: true,
-      status: 200,
-      body: JSON.stringify({ data: [{ id: "corp-model" }] }),
+      models: [{ id: "corp-model" }],
     });
 
     const result = await fetchProviderModels({
       ...input,
-      caCert: "/etc/ssl/corp-ca.pem",
-      impl: defaultModelsFetchImpl({ fetchProviderModels: daemonSpy }),
+      providerId: "custom-corp",
+      caCert: " /etc/ssl/corp-ca.pem ",
+      api: { fetchProviderModels: fetchProviderModelsMock },
     });
-    expect(daemonSpy).toHaveBeenCalledWith({
-      url: "https://api.example.com/v1/models",
-      headers: { authorization: "Bearer sk-test" },
-      timeoutMs: 15000,
-      caCert: "/etc/ssl/corp-ca.pem",
-    });
+    expect(fetchProviderModelsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerId: "custom-corp",
+        type: "openai",
+        baseUrl: "https://api.example.com",
+        apiKey: "sk-test",
+        caCert: "/etc/ssl/corp-ca.pem",
+      }),
+    );
     expect(result).toEqual({ ok: true, models: [{ id: "corp-model" }] });
   });
 
-  it("rejects caCert in bare browser fetch when neither desktop nor daemon transport is present", async () => {
-    await expect(
-      createWebModelsFetchImpl()({
-        url: "https://api.example.com/v1/models",
-        headers: {},
-        timeoutMs: 15000,
-        caCert: "/etc/ssl/corp-ca.pem",
-      }),
-    ).rejects.toThrow(/Custom CA certificate/);
+  it("returns network error when neither desktop bridge nor daemon api is present", async () => {
+    vi.stubGlobal("window", {});
+
+    const result = await fetchProviderModels({
+      type: "openai",
+      baseUrl: "https://api.example.com",
+      apiKey: "sk-test",
+    });
+    expect(result).toEqual({
+      ok: false,
+      kind: "network",
+      detail: "Fetching provider models requires a server connection",
+    });
+  });
+
+  it("prefers the desktop bridge over the daemon api when both are present", async () => {
+    const bridgeFetch = vi.fn(async () => ({
+      ok: true as const,
+      status: 200,
+      body: JSON.stringify({ data: [{ id: "desktop-model" }] }),
+    }));
+    vi.stubGlobal("window", {
+      kimiDesktop: { fetchProviderModels: bridgeFetch },
+    });
+    const daemonFetch = vi.fn();
+
+    const result = await fetchProviderModels({
+      ...input,
+      api: { fetchProviderModels: daemonFetch },
+    });
+    expect(result).toEqual({ ok: true, models: [{ id: "desktop-model" }] });
+    expect(bridgeFetch).toHaveBeenCalledTimes(1);
+    expect(daemonFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("createWebModelsFetchImpl", () => {
+  const input = {
+    type: "openai",
+    baseUrl: "http://127.0.0.1:11434",
+    apiKey: "sk-web-secret",
+    providerId: "local-llm",
+    headers: { "X-Org": "acme" },
+    timeoutMs: 12_000,
+  };
+
+  it("delegates to the daemon instead of fetching the provider origin from the browser", async () => {
+    const browserFetch = vi.fn();
+    vi.stubGlobal("fetch", browserFetch);
+    vi.stubGlobal("window", {});
+    const daemonFetch = vi.fn(async () => ({
+      ok: true as const,
+      models: [{ id: "example-pro" }],
+    }));
+
+    const result = await fetchProviderModels({
+      ...input,
+      api: { fetchProviderModels: daemonFetch },
+    });
+
+    expect(result).toEqual({ ok: true, models: [{ id: "example-pro" }] });
+    expect(daemonFetch).toHaveBeenCalledWith({
+      type: "openai",
+      baseUrl: "http://127.0.0.1:11434",
+      apiKey: "sk-web-secret",
+      providerId: "local-llm",
+      headers: { "X-Org": "acme" },
+      timeoutMs: 12_000,
+    });
+    expect(browserFetch).not.toHaveBeenCalled();
+  });
+
+  it("omits blank api keys so the server can resolve stored provider credentials", async () => {
+    vi.stubGlobal("window", {});
+    const daemonFetch = vi.fn(async () => ({ ok: true as const, models: [] }));
+    await createWebModelsFetchImpl({ fetchProviderModels: daemonFetch })({
+      type: "anthropic",
+      baseUrl: "https://api.example.com",
+      apiKey: "   ",
+      providerId: "saved",
+    });
+    expect(daemonFetch).toHaveBeenCalledWith({
+      type: "anthropic",
+      baseUrl: "https://api.example.com",
+      providerId: "saved",
+    });
+  });
+
+  it("passes through structured daemon errors unchanged", async () => {
+    const tooLarge = {
+      ok: false as const,
+      kind: "tooLarge" as const,
+      detail: "over 2 MiB",
+    };
+    const auth = {
+      ok: false as const,
+      kind: "auth" as const,
+      status: 401,
+      detail: "Upstream returned HTTP 401 (Unauthorized)",
+    };
+    const webFetch = createWebModelsFetchImpl({
+      fetchProviderModels: vi
+        .fn()
+        .mockResolvedValueOnce(tooLarge)
+        .mockResolvedValueOnce(auth),
+    });
+    expect(await webFetch(input)).toEqual(tooLarge);
+    expect(await webFetch(input)).toEqual(auth);
+  });
+
+  it("maps daemon validation and missing-provider rejections to notFound with the server detail", async () => {
+    const webFetch = createWebModelsFetchImpl({
+      fetchProviderModels: vi.fn().mockRejectedValue(
+        new DaemonApiError({
+          code: 40001,
+          msg: "base_url must use http or https",
+          requestId: "req_1",
+        }),
+      ),
+    });
+    expect(await webFetch(input)).toEqual({
+      ok: false,
+      kind: "notFound",
+      detail: "base_url must use http or https",
+    });
+  });
+
+  it("maps daemon http errors without leaking the api key or envelope codes as http status", async () => {
+    const webFetch = createWebModelsFetchImpl({
+      fetchProviderModels: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new DaemonApiError({
+            code: 502,
+            msg: "Bad Gateway",
+            requestId: "req_2",
+          }),
+        )
+        .mockRejectedValueOnce(
+          new DaemonApiError({
+            code: 50001,
+            msg: "proxy failed for sk-web-secret",
+            requestId: "req_3",
+          }),
+        ),
+    });
+    expect(await webFetch(input)).toEqual({
+      ok: false,
+      kind: "http",
+      status: 502,
+      detail: "Bad Gateway",
+    });
+    expect(await webFetch(input)).toEqual({
+      ok: false,
+      kind: "http",
+      detail: "proxy failed for [REDACTED]",
+    });
+  });
+
+  it("maps daemon transport timeouts and network failures", async () => {
+    const webFetch = createWebModelsFetchImpl({
+      fetchProviderModels: vi
+        .fn()
+        .mockRejectedValueOnce(
+          new DaemonNetworkError({
+            message: "Network error calling POST /providers:fetch_models",
+            cause: new DOMException("timed out", "TimeoutError"),
+            method: "POST",
+            path: "/providers:fetch_models",
+            url: "http://daemon.local/api/v1/providers:fetch_models",
+            requestId: "req_4",
+            phase: "fetch",
+            timeoutMs: 17_000,
+          }),
+        )
+        .mockRejectedValueOnce(new Error("socket closed for sk-web-secret")),
+    });
+    expect(await webFetch(input)).toMatchObject({ ok: false, kind: "timeout" });
+    expect(await webFetch(input)).toEqual({
+      ok: false,
+      kind: "network",
+      detail: "socket closed for [REDACTED]",
+    });
+  });
+
+  it("never falls back to raw browser fetch when neither bridge nor daemon is available", async () => {
+    const browserFetch = vi.fn();
+    vi.stubGlobal("fetch", browserFetch);
+    vi.stubGlobal("window", {});
+    const result = await fetchProviderModels(input);
+    expect(result).toEqual({
+      ok: false,
+      kind: "network",
+      detail: "Fetching provider models requires a server connection",
+    });
+    expect(browserFetch).not.toHaveBeenCalled();
   });
 });

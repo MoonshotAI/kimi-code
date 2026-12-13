@@ -38,7 +38,7 @@ const JOURNEY_ID = /^J\d+$/;
 const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'lowerLayer', 'note'];
 const SCENARIO_FIELDS = ['file', 'features'];
 const JOURNEY_FIELDS = ['id', 'name', 'risk', 'surfaces', 'projects', 'golden', 'features', 'dimensions', 'note'];
-const DIMENSION_FIELDS = ['dimension', 'scenarios', 'gap', 'notApplicable'];
+const DIMENSION_FIELDS = ['dimension', 'scenarios', 'gap', 'notApplicable', 'lowerLayer'];
 
 const filled = (value) => typeof value === 'string' && value.trim() !== '';
 const entry = (kind, name, where) => ({ key: `${kind}:${name}`, where });
@@ -224,10 +224,7 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
       if (!kinds.has(kindOf(key))) problems.push(`${name}: source ${key} is not one of ${[...kinds].join(', ')}`);
       else if (!RUNTIME_KINDS.includes(kindOf(key)) && !known.has(key)) problems.push(`${name}: source ${key} is no longer in the code; remove it or correct its name`);
     }
-    for (const test of optionalList(feature?.tests, `${name}: tests`, problems)) {
-      if (test.startsWith('tests/e2e/')) problems.push(`${name}: tests lists ${test}; E2E scenarios are linked to features in ${SCENARIO_INDEX}`);
-      else if (!exists(test)) problems.push(`${name}: tests lists ${test}, which does not exist`);
-    }
+    problems.push(...testProblems(feature?.tests, name, exists));
     if (feature?.flag !== undefined && !flags.has(feature.flag)) problems.push(`${name}: flag ${feature.flag} is not a registered experimental flag`);
     for (const field of ['blocked', 'lowerLayer', 'note']) {
       if (feature?.[field] !== undefined && !filled(feature[field])) problems.push(`${name}: ${field} must be a non-empty string when present`);
@@ -239,7 +236,16 @@ export function mapProblems({ map, entries, specs, exists, projects }) {
       problems.push(`${item.key} (from ${item.where}) has no feature in ${FEATURE_DIR}: add one with "sources": ["${item.key}"], and leave "tests" empty if nothing tests it yet`);
     }
   }
-  problems.push(...indexProblems(map.scenarios, specs, ids), ...journeyProblems(map.journeys, map.scenarios, ids, projects));
+  problems.push(...indexProblems(map.scenarios, specs, ids), ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists));
+  return problems;
+}
+
+function testProblems(tests, where, exists) {
+  const problems = [];
+  for (const test of optionalList(tests, `${where}: tests`, problems)) {
+    if (test.startsWith('tests/e2e/')) problems.push(`${where}: tests lists ${test}; E2E scenarios are linked to features in ${SCENARIO_INDEX}`);
+    else if (!exists(test)) problems.push(`${where}: tests lists ${test}, which does not exist`);
+  }
   return problems;
 }
 
@@ -274,7 +280,7 @@ function indexProblems(scenarios, specs, ids) {
   return problems;
 }
 
-function journeyProblems(journeys, scenarios, ids, projects) {
+function journeyProblems(journeys, scenarios, ids, projects, exists) {
   const indexed = new Set(scenarios.map((scenario) => scenario?.file));
   const problems = [];
   const seen = new Set();
@@ -292,7 +298,7 @@ function journeyProblems(journeys, scenarios, ids, projects) {
     }
     if (!Array.isArray(journey?.features) || journey.features.length === 0) problems.push(`${JOURNEY_FILE}: ${name}: features must list the features the journey goes through`);
     else problems.push(...referenceProblems(journey.features, ids, `${JOURNEY_FILE}: ${name}`));
-    problems.push(...dimensionProblems(journey?.dimensions, indexed, `${JOURNEY_FILE}: ${name}`, journey?.risk === 'P0'));
+    problems.push(...dimensionProblems(journey?.dimensions, indexed, `${JOURNEY_FILE}: ${name}`, journey?.risk === 'P0', exists));
     problems.push(...projectProblems(journey, projects, `${JOURNEY_FILE}: ${name}`));
     if (journey?.note !== undefined && !filled(journey.note)) problems.push(`${JOURNEY_FILE}: ${name}: note must be a non-empty string when present`);
   }
@@ -310,7 +316,7 @@ function projectProblems(journey, projects, where) {
   });
 }
 
-function dimensionProblems(dimensions, indexed, where, everyDimension) {
+function dimensionProblems(dimensions, indexed, where, everyDimension, exists) {
   if (dimensions !== undefined && !Array.isArray(dimensions)) return [`${where}: dimensions must be a list`];
   const problems = [];
   const seen = new Set();
@@ -320,17 +326,25 @@ function dimensionProblems(dimensions, indexed, where, everyDimension) {
     else if (seen.has(item.dimension)) problems.push(`${where}: dimension ${item.dimension} is listed more than once`);
     else seen.add(item.dimension);
     const scenarios = Array.isArray(item?.scenarios) ? item.scenarios : [];
-    const answers = [scenarios.length > 0, item?.gap !== undefined, item?.notApplicable !== undefined].filter(Boolean).length;
-    if (answers > 1) problems.push(`${where}: dimension ${item?.dimension} has more than one of scenarios, gap and notApplicable`);
-    else if (scenarios.length === 0 && !filled(item?.gap) && !filled(item?.notApplicable)) {
-      problems.push(`${where}: dimension ${item?.dimension} needs scenarios that cover it, a gap saying why none does, or notApplicable saying why it does not apply`);
+    const lowerLayer = item?.lowerLayer;
+    const answers = [scenarios.length > 0, item?.gap !== undefined, item?.notApplicable !== undefined, lowerLayer !== undefined].filter(Boolean).length;
+    if (answers > 1) problems.push(`${where}: dimension ${item?.dimension} must use only one of scenarios, gap, notApplicable and lowerLayer`);
+    else if (scenarios.length === 0 && !filled(item?.gap) && !filled(item?.notApplicable) && lowerLayer === undefined) {
+      problems.push(`${where}: dimension ${item?.dimension} needs scenarios, a gap, notApplicable, or lowerLayer`);
+    }
+    if (lowerLayer !== undefined) {
+      const lowerWhere = `${where}: dimension ${item?.dimension} lowerLayer`;
+      problems.push(...unknownFields(lowerLayer, ['reason', 'tests'], lowerWhere));
+      if (!filled(lowerLayer?.reason)) problems.push(`${lowerWhere} must explain why the lower layer is enough`);
+      if (!Array.isArray(lowerLayer?.tests) || lowerLayer.tests.length === 0) problems.push(`${lowerWhere} must list its tests`);
+      else problems.push(...testProblems(lowerLayer.tests, lowerWhere, exists));
     }
     for (const file of scenarios) {
       if (!indexed.has(file)) problems.push(`${where}: dimension ${item.dimension} names ${file}, which is not in ${SCENARIO_INDEX}`);
     }
   }
   const missing = DIMENSIONS.filter((dimension) => !seen.has(dimension));
-  if (everyDimension && missing.length > 0) problems.push(`${where}: a P0 journey lists every dimension; add ${missing.join(', ')} with scenarios, a gap or notApplicable`);
+  if (everyDimension && missing.length > 0) problems.push(`${where}: a P0 journey lists every dimension; add ${missing.join(', ')} with scenarios, a gap, notApplicable or lowerLayer`);
   return problems;
 }
 

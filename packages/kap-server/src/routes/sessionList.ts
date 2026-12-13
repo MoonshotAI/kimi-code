@@ -358,7 +358,7 @@ async function listSessionsHere(
         await loadWorkspaceVisibility(core, clientKind);
       const index = core.accessor.get(ISessionIndex);
       const page = await index.listRecent({
-        workspaceIds:
+        projectIds:
           workspaceIds === undefined
             ? [...visibleWorkspaceIds]
             : workspaceIds.filter((id) => visibleWorkspaceIds.has(id)),
@@ -377,7 +377,7 @@ async function listSessionsHere(
       };
 
       const cwdOf = (summary: SessionSummary): string | undefined => {
-        const candidate = sessionWorkDir(summary, roots.get(summary.workspaceId));
+        const candidate = sessionWorkDir(summary, roots.get(summary.projectId));
         return candidate !== undefined && candidate.length > 0 ? candidate : undefined;
       };
 
@@ -423,7 +423,7 @@ async function listSessionsHere(
         }
         return summaries.map((summary) =>
           toWireSession(
-            { ...summary, workspaceRoot: roots.get(summary.workspaceId) },
+            { ...summary, workspaceRoot: roots.get(summary.projectId) },
             requiredCwdOf(summary),
             factsOf(summary.id),
             gitBySession === undefined
@@ -460,7 +460,7 @@ async function listSessionsHere(
         };
         const byWorkspace = new Map<string, SessionGroup>();
         for (const summary of sorted) {
-          const groupId = await canonicalIdOf(summary.workspaceId);
+          const groupId = await canonicalIdOf(summary.projectId);
           const group = byWorkspace.get(groupId);
           if (group === undefined) {
             byWorkspace.set(groupId, {
@@ -660,13 +660,13 @@ export function registerSessionListAndBatchRoutes(
         const groups = page.groups.map((group) => ({
           key: group.key,
           cwd: group.cwd,
-          workspace_id: group.workspaceId,
+          workspace_id: group.projectId,
           total: group.total,
           items: group.items.map((summary) => ({
             id: summary.id,
             title: summary.title,
             client_kind: summary.clientKind,
-            workspace_id: summary.workspaceId,
+            workspace_id: summary.projectId,
             cwd: group.cwd,
             updated_at: new Date(summary.updatedAt).toISOString(),
             archived: summary.archived,

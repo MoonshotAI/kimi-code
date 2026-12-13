@@ -4,6 +4,7 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { readCaseCatalog } from './e2e-catalog.mjs';
 import { loadFeatureMap } from './e2e-feature-coverage.mjs';
 import { commitsBetween, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart } from './nightly-history.mjs';
@@ -385,7 +386,7 @@ async function earlierNights(loadHistory, run) {
   }
 }
 
-export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, write = () => {} }) {
+export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, catalog, write = () => {} }) {
   let card;
   try {
     const run = await github.run(runId);
@@ -393,7 +394,7 @@ export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed 
     const results = [...readResults(resultsDir), ...(resultsDownloadFailed ? [{ unreadable: '下载 e2e-results-* artifact 失败' }] : [])];
     const record = nightRecord({ run, jobs, results });
     const { history, problems } = await earlierNights(loadHistory, run);
-    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap });
+    const scores = scorecard({ record, history, metricDocuments: metrics.documents, problems: [...metrics.problems, ...problems], featureMap, catalog });
     write({ record, scorecard: scores });
     if (!somethingFailed(jobs, results)) return 'passed';
     card = failureCard({ run, jobs, results, triage, rehearsal, candidates: await candidatesFor(github, run, jobs), history, scorecardLine: scores.headline });
@@ -417,6 +418,7 @@ async function main() {
       'history-dir': { type: 'string' },
       'metrics-dir': { type: 'string' },
       'metrics-download-failed': { type: 'boolean', default: false },
+      'case-catalog': { type: 'string' },
       'record-out': { type: 'string' },
       'scorecard-out': { type: 'string' },
     },
@@ -472,7 +474,7 @@ async function main() {
     if (summary !== undefined && summary !== '') appendFileSync(summary, scorecardMarkdown(card));
     console.log(card.headline);
   };
-  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, featureMap: loadFeatureMap(), write });
+  const outcome = await notify({ runId: settings.GITHUB_RUN_ID, runUrl, resultsDir: settings['--results-dir'], resultsDownloadFailed, triage, rehearsal, github, post, loadHistory, metrics, featureMap: loadFeatureMap(), catalog: readCaseCatalog(values['case-catalog']), write });
   if (outcome === 'passed') console.log(`Every job of run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
   else console.log(dryRun ? 'Printed the Feishu card above instead of sending it (--dry-run).' : 'Posted the failed jobs and cases to Feishu.');
 }

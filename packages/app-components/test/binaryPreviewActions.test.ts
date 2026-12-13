@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, h, type App } from 'vue';
+import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
@@ -72,5 +72,38 @@ describe('binary document preview actions', () => {
 
   it('does not offer the action without desktop support', () => {
     expect(mount(binaryFile('/work/report.docx')).textContent).not.toContain('Open in default app');
+  });
+
+  const openWithAppGuidance = /open (it )?(in|with) (the default|another) app/i;
+
+  it.each([
+    ['without desktop support', '/work/report.docx', undefined],
+    ['for files the default app action does not cover', '/work/archive.bin', vi.fn(async () => true)],
+  ])('does not tell the user to open the file with an app %s', (_case, path, openWithDefaultApp) => {
+    const el = mount(binaryFile(path), openWithDefaultApp);
+    expect(el.textContent).not.toMatch(openWithAppGuidance);
+  });
+});
+
+describe('unsupported image preview', () => {
+  function imageFile(path: string): FileData {
+    return { path, content: 'AAAA', encoding: 'base64', mime: 'image/heic', isBinary: true, size: 2048 };
+  }
+
+  it('replaces an image the browser cannot decode with a message, and shows the next image again', async () => {
+    const file = ref<FileData>(imageFile('/work/photo.heic'));
+    app = createApp({ render: () => h(FilePreview, { file: file.value, loading: false }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(OpenInServiceKey, undefined);
+    app.mount(host);
+
+    host.querySelector('img')!.dispatchEvent(new Event('error'));
+    await nextTick();
+    expect(host.querySelector('img')).toBeNull();
+    expect(host.textContent).toContain("This file format can't be previewed yet");
+
+    file.value = { ...imageFile('/work/next.png'), mime: 'image/png' };
+    await nextTick();
+    expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
   });
 });

@@ -1,158 +1,124 @@
-import { z } from 'zod';
+import type { KimiRegion } from '@moonshot-ai/kimi-code-oauth';
 
-import { isoDateTimeSchema } from '#/_base/utils/isoDateTime';
-import { kimiRegionSchema } from '@moonshot-ai/kimi-code-oauth';
+export type OAuthFlowStatus =
+  | 'pending'
+  | 'authenticated'
+  | 'denied'
+  | 'expired'
+  | 'cancelled';
 
-export const oauthFlowStatusEnum = z.enum([
-  'pending',
-  'authenticated',
-  'denied',
-  'expired',
-  'cancelled',
-]);
-export type OAuthFlowStatus = z.infer<typeof oauthFlowStatusEnum>;
+export interface OAuthFlowStartPending {
+  flow_id: string;
+  provider: string;
+  status: 'pending';
+  verification_uri: string;
+  verification_uri_complete: string;
+  user_code: string;
+  expires_in: number;
+  interval: number;
+  expires_at: string;
+}
 
-export const oauthFlowStartPendingSchema = z.object({
-  flow_id: z.string().min(1),
-  provider: z.string().min(1),
-  status: z.literal('pending'),
-  verification_uri: z.string().url(),
-  verification_uri_complete: z.string().url(),
-  user_code: z.string().min(1),
-  expires_in: z.number().int().positive(),
-  interval: z.number().int().positive(),
-  expires_at: isoDateTimeSchema,
-});
-export type OAuthFlowStartPending = z.infer<typeof oauthFlowStartPendingSchema>;
+export interface OAuthFlowStartAuthenticated {
+  flow_id: string;
+  provider: string;
+  status: 'authenticated';
+}
 
-export const oauthFlowStartAuthenticatedSchema = z.object({
-  flow_id: z.string().min(1),
-  provider: z.string().min(1),
-  status: z.literal('authenticated'),
-});
-export type OAuthFlowStartAuthenticated = z.infer<typeof oauthFlowStartAuthenticatedSchema>;
+export type OAuthFlowStart = OAuthFlowStartPending | OAuthFlowStartAuthenticated;
 
-export const oauthFlowStartSchema = z.discriminatedUnion('status', [
-  oauthFlowStartPendingSchema,
-  oauthFlowStartAuthenticatedSchema,
-]);
-export type OAuthFlowStart = z.infer<typeof oauthFlowStartSchema>;
+export interface OAuthFlowSnapshot {
+  flow_id: string;
+  provider: string;
+  status: OAuthFlowStatus;
+  verification_uri: string;
+  verification_uri_complete: string;
+  user_code: string;
+  expires_in: number;
+  expires_at: string;
+  interval: number;
+  resolved_at?: string;
+  error_message?: string;
+}
 
-export const oauthFlowSnapshotSchema = z.object({
-  flow_id: z.string().min(1),
-  provider: z.string().min(1),
-  status: oauthFlowStatusEnum,
-  verification_uri: z.string().url(),
-  verification_uri_complete: z.string().url(),
-  user_code: z.string().min(1),
-  expires_in: z.number().int().positive(),
-  expires_at: isoDateTimeSchema,
-  interval: z.number().int().positive(),
-  resolved_at: isoDateTimeSchema.optional(),
-  error_message: z.string().optional(),
-});
-export type OAuthFlowSnapshot = z.infer<typeof oauthFlowSnapshotSchema>;
+export interface OAuthLoginCancelResponse {
+  cancelled: boolean;
+  status: OAuthFlowStatus;
+}
 
-export const oauthLoginCancelResponseSchema = z.object({
-  cancelled: z.boolean(),
-  status: oauthFlowStatusEnum,
-});
-export type OAuthLoginCancelResponse = z.infer<typeof oauthLoginCancelResponseSchema>;
+export interface OAuthLogoutResponse {
+  logged_out: true;
+  provider: string;
+}
 
-export const oauthLogoutResponseSchema = z.object({
-  logged_out: z.literal(true),
-  provider: z.string().min(1),
-});
-export type OAuthLogoutResponse = z.infer<typeof oauthLogoutResponseSchema>;
+export interface OAuthRegionResult {
+  region: KimiRegion;
+}
 
-export const oauthRegionResultSchema = z.object({
-  region: kimiRegionSchema,
-});
-export type OAuthRegionResult = z.infer<typeof oauthRegionResultSchema>;
+export interface OAuthProviderRefreshChange {
+  provider_id: string;
+  provider_name: string;
+  added: number;
+  removed: number;
+}
 
-const providerRefreshChangeSchema = z.object({
-  provider_id: z.string().min(1),
-  provider_name: z.string().min(1),
-  added: z.number().int().min(0),
-  removed: z.number().int().min(0),
-});
+export interface OAuthProviderRefreshFailure {
+  provider: string;
+  reason: string;
+}
 
-const providerRefreshFailureSchema = z.object({
-  provider: z.string().min(1),
-  reason: z.string().min(1),
-});
+export interface RefreshOAuthProviderModelsResponse {
+  changed: OAuthProviderRefreshChange[];
+  unchanged: string[];
+  failed: OAuthProviderRefreshFailure[];
+}
 
-export const refreshOAuthProviderModelsResponseSchema = z.object({
-  changed: z.array(providerRefreshChangeSchema),
-  unchanged: z.array(z.string().min(1)),
-  failed: z.array(providerRefreshFailureSchema),
-});
-export type RefreshOAuthProviderModelsResponse = z.infer<
-  typeof refreshOAuthProviderModelsResponseSchema
->;
+export type OAuthWorkspaceTarget =
+  | { kind: 'personal' }
+  | { kind: 'business'; business_id: string };
 
-export const oauthWorkspaceTargetSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('personal'),
-  }),
-  z.object({
-    kind: z.literal('business'),
-    business_id: z.string().trim().min(1),
-  }),
-]);
-export type OAuthWorkspaceTarget = z.infer<typeof oauthWorkspaceTargetSchema>;
+export type OAuthManagedWorkspace =
+  | {
+      kind: 'personal';
+      key: string;
+      name: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      roles: string[];
+    }
+  | {
+      kind: 'business';
+      key: string;
+      business_id: string;
+      name: string;
+      status: string;
+      current: boolean;
+      disabled: boolean;
+      switchable: boolean;
+      nickname?: string;
+      roles: string[];
+    };
 
-export const oauthManagedWorkspaceSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('personal'),
-    key: z.string().min(1),
-    name: z.string().min(1),
-    current: z.boolean(),
-    disabled: z.boolean(),
-    switchable: z.boolean(),
-    roles: z.array(z.string()),
-  }),
-  z.object({
-    kind: z.literal('business'),
-    key: z.string().min(1),
-    business_id: z.string().min(1),
-    name: z.string(),
-    status: z.string().min(1),
-    current: z.boolean(),
-    disabled: z.boolean(),
-    switchable: z.boolean(),
-    nickname: z.string().optional(),
-    roles: z.array(z.string()),
-  }),
-]);
-export type OAuthManagedWorkspace = z.infer<typeof oauthManagedWorkspaceSchema>;
+export interface OAuthManagedWorkspacesError {
+  kind: 'error';
+  message: string;
+  status?: number;
+  error_code?: string;
+}
 
-const oauthManagedWorkspacesErrorSchema = z.object({
-  kind: z.literal('error'),
-  message: z.string(),
-  status: z.number().int().optional(),
-  error_code: z.string().optional(),
-});
+export type OAuthManagedWorkspacesResult =
+  | { kind: 'ok'; workspaces: OAuthManagedWorkspace[] }
+  | OAuthManagedWorkspacesError;
 
-export const oauthManagedWorkspacesResultSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('ok'),
-    workspaces: z.array(oauthManagedWorkspaceSchema),
-  }),
-  oauthManagedWorkspacesErrorSchema,
-]);
-export type OAuthManagedWorkspacesResult = z.infer<typeof oauthManagedWorkspacesResultSchema>;
-
-export const oauthWorkspaceSwitchResponseSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('ok'),
-    provider: z.string().min(1),
-    target: oauthWorkspaceTargetSchema,
-    warning: z.string().optional(),
-  }),
-  oauthManagedWorkspacesErrorSchema,
-]);
-export type OAuthWorkspaceSwitchResponse = z.infer<typeof oauthWorkspaceSwitchResponseSchema>;
+export type OAuthWorkspaceSwitchResponse =
+  | {
+      kind: 'ok';
+      provider: string;
+      target: OAuthWorkspaceTarget;
+      warning?: string;
+    }
+  | OAuthManagedWorkspacesError;
 
 export {
   managedUsageResultSchema,
