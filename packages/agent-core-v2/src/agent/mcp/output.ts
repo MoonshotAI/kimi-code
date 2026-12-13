@@ -35,6 +35,7 @@ export interface McpOutputOptions {
   readonly originals?: McpOriginalsTarget;
   readonly telemetry?: ITelemetryService;
   readonly providerType?: string;
+  readonly maxImageEdgePx?: number;
 }
 
 export const MCP_MAX_BINARY_PART_BYTES = 10 * 1024 * 1024;
@@ -211,6 +212,7 @@ export async function mcpResultToExecutableOutput(
   }
 
   const compressed = await compressImageContentParts(wrapped, {
+    maxEdge: options.maxImageEdgePx,
     signal: options.signal,
     telemetry: options.telemetry,
     telemetrySource: 'mcp_tool_result',

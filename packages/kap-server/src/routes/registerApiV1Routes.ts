@@ -21,15 +21,14 @@ import { registerFileHistoryRoutes } from './fileHistory';
 import { registerFilesRoutes } from './files';
 import { registerFsRoutes } from './fs';
 import { registerInteractionsRoutes } from './interactions';
-import { registerDebugRoutes } from '../transport/registerDebugRoutes';
 import { registerMetaRoute } from './meta';
 import { registerMcpRoutes } from './mcp';
+import { registerMcpEntriesRoutes } from './mcpEntries';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
 import { registerPluginsRoutes } from './plugins';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
-import { registerEnvironmentRoutes } from './environment';
 import { registerSessionMediaRoutes } from './sessionMedia';
 import { registerSessionRatingRoutes } from './sessionRating';
 import { registerSessionExportRoute } from './sessionExport';
@@ -69,7 +68,6 @@ export interface RegisterApiV1RoutesOptions {
   readonly serverId?: string;
   readonly serverVersion: string;
   readonly hostIdentity: KimiHostIdentity;
-  readonly debugEndpoints?: boolean;
   readonly enableShutdown?: boolean;
   readonly onShutdown: () => void;
   readonly drainIdleSessions: () => Promise<boolean>;
@@ -93,10 +91,6 @@ export async function registerApiV1Routes(
   await app.register(
     async (apiV1) => {
       registerHealthRoute(apiV1);
-
-      if (opts.debugEndpoints === true) {
-        registerDebugRoutes(apiV1 as unknown as Parameters<typeof registerDebugRoutes>[0], core);
-      }
 
       registerMetaRoute(apiV1, {
         serverVersion: opts.serverVersion,
@@ -189,7 +183,6 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerContextRoutes>[0],
         core,
       );
-      registerEnvironmentRoutes(apiV1 as unknown as Parameters<typeof registerEnvironmentRoutes>[0], core);
       registerHostsRoutes(apiV1 as unknown as Parameters<typeof registerHostsRoutes>[0], core, opts.hostBridges);
       if (opts.managedHost === true) {
         registerImportProvidersRoute(apiV1 as unknown as Parameters<typeof registerImportProvidersRoute>[0], core);
@@ -249,6 +242,7 @@ export async function registerApiV1Routes(
       );
       registerToolsRoutes(apiV1 as unknown as Parameters<typeof registerToolsRoutes>[0], core);
       registerMcpRoutes(apiV1 as unknown as Parameters<typeof registerMcpRoutes>[0], core);
+      registerMcpEntriesRoutes(apiV1 as unknown as Parameters<typeof registerMcpEntriesRoutes>[0], core);
       registerFileHistoryRoutes(
         apiV1 as unknown as Parameters<typeof registerFileHistoryRoutes>[0],
         core,

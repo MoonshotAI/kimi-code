@@ -241,7 +241,7 @@ describe('copyTextToClipboard', () => {
     await expect(copyTextToClipboard('cd "/tmp/proj-b"')).resolves.toBe('native');
   });
 
-  it('falls back to pbcopy when the native clipboard fails on macOS', async () => {
+  it.skipIf(process.platform === 'win32')('falls back to pbcopy when the native clipboard fails on macOS', async () => {
     stubPlatform('darwin');
     clipboardMock.setText = vi.fn().mockRejectedValue(new Error('native failed'));
     const calls = stubInstalledClipboardCommands({ pbcopy: 0 });
@@ -250,7 +250,7 @@ describe('copyTextToClipboard', () => {
     expect(calls).toEqual([{ command: 'pbcopy', input: 'hello' }]);
   });
 
-  it('never trusts the native module on Linux and writes through the CLI tools', async () => {
+  it.skipIf(process.platform === 'win32')('never trusts the native module on Linux and writes through the CLI tools', async () => {
     stubPlatform('linux');
     stubEnv({ DISPLAY: ':0' });
     const calls = stubInstalledClipboardCommands({ xsel: 0 });
@@ -303,7 +303,7 @@ describe('copyTextToClipboard', () => {
     expect(stdout()).toContain(`]52;c;${base64('hello world')}`);
   });
 
-  it('falls back to OSC 52 under WSLg when no clipboard tool is installed', async () => {
+  it.skipIf(process.platform === 'win32')('falls back to OSC 52 under WSLg when no clipboard tool is installed', async () => {
     stubPlatform('linux');
     stubEnv({ WSL_DISTRO_NAME: 'Ubuntu', WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' });
     const calls = stubInstalledClipboardCommands({});
@@ -345,12 +345,14 @@ describe('copyTextToClipboard', () => {
   });
 
   it('spawns clipboard tools by their resolved absolute path', async () => {
-    stubPlatform('darwin');
+    const platform = process.platform === 'win32' ? 'win32' : 'darwin';
+    const command = platform === 'win32' ? 'clip.exe' : 'pbcopy';
+    stubPlatform(platform);
     clipboardMock.setText = vi.fn().mockRejectedValue(new Error('native failed'));
-    stubInstalledClipboardCommands({ pbcopy: 0 });
+    stubInstalledClipboardCommands({ [command]: 0 });
 
     await expect(copyTextToClipboard('hello')).resolves.toBe('native');
-    expect(spawnMock).toHaveBeenCalledWith(join(toolDir, 'pbcopy'), [], expect.anything());
+    expect(spawnMock).toHaveBeenCalledWith(join(toolDir, command), [], expect.anything());
   });
 
   it('never spawns a clipboard tool planted in the workspace', async () => {

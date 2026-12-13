@@ -3,7 +3,7 @@ import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '@moonshot-ai/app-core/api';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
+import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
 
 const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
@@ -14,9 +14,11 @@ const clientState = vi.hoisted(() => ({
   recentModelIds: null as null | { value: string[] },
   selectModel: vi.fn(async (id: string) => {
     if (clientState.status!.value) clientState.status!.value = { ...clientState.status!.value, modelId: id, model: id };
+    return true;
   }),
   setSessionModel: vi.fn(),
-  setThinking: vi.fn(),
+  setThinking: vi.fn(async () => true),
+  saveModelSelection: vi.fn(async () => true),
   refreshAllProviders: vi.fn(async () => {}),
 }));
 
@@ -100,6 +102,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       setPermission: vi.fn(),
       selectModel: clientState.selectModel,
       setSessionModel: clientState.setSessionModel,
+      saveModelSelection: clientState.saveModelSelection,
       refreshAllProviders: clientState.refreshAllProviders,
     }),
     getClientApi: () => ({
@@ -249,7 +252,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
 }
 
 async function mountComposerWithNativeMenu(): Promise<{
-  dispatchModelAction: (action: QuickModelMenuAction) => void;
+  dispatchModelAction: (action: ModelSelectMenuAction) => void;
   closeMenu: (reason?: string) => void;
 }> {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 });
@@ -259,7 +262,7 @@ async function mountComposerWithNativeMenu(): Promise<{
     import('../src/composer/Composer.vue'),
     import('../src/composer/nativeMenus'),
   ]);
-  let dispatchModelAction: (action: QuickModelMenuAction) => void = () => {};
+  let dispatchModelAction: (action: ModelSelectMenuAction) => void = () => {};
   let closeMenu: (reason?: string) => void = () => {};
   app = createApp({
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
@@ -356,6 +359,7 @@ describe('Composer recent model menu', () => {
     clientState.selectModel.mockClear();
     clientState.setSessionModel.mockClear();
     clientState.setThinking.mockClear();
+    clientState.saveModelSelection.mockClear();
     clientState.refreshAllProviders.mockReset();
     clientState.refreshAllProviders.mockResolvedValue(undefined);
   });
@@ -600,7 +604,42 @@ describe('Composer recent model menu', () => {
     await nextTick();
     await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
     expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    await vi.waitFor(() => expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6-astra'));
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
+  });
+
+  it('saves the current model and effort as the default when only the effort is picked', async () => {
+    await mountComposer(1200, 820);
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+    host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')].find((row) => row.textContent?.trim() === 'Low')!.click();
+    await nextTick();
+
+    document.body.click();
+    await nextTick();
+    await vi.waitFor(() => expect(clientState.saveModelSelection).toHaveBeenCalledWith('gpt-6.1-sol'));
+    expect(clientState.setThinking).toHaveBeenCalledWith('low');
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+  });
+
+  it('does not save a default when the menu closes without a pick', async () => {
+    await mountComposer(1200, 820);
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+    expect(host.querySelector('.model-dropdown')).not.toBeNull();
+
+    document.body.click();
+    await nextTick();
+    await nextTick();
+
+    expect(clientState.selectModel).not.toHaveBeenCalled();
+    expect(clientState.saveModelSelection).not.toHaveBeenCalled();
   });
 
   it('discards staged changes when dismissed with Escape', async () => {
@@ -621,6 +660,7 @@ describe('Composer recent model menu', () => {
     expect(host.querySelector('.model-dropdown')?.classList.contains('ui-menu-pop-leave-active')).toBe(true);
     expect(clientState.selectModel).not.toHaveBeenCalled();
     expect(clientState.setThinking).not.toHaveBeenCalled();
+    expect(clientState.saveModelSelection).not.toHaveBeenCalled();
     expect(clientState.status!.value?.modelId).toBe('gpt-6.1-sol');
   });
 

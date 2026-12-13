@@ -26,7 +26,6 @@ import { IEventBus } from '#/app/event/eventBus';
 import { EventBusService } from '#/app/event/eventBusService';
 import type { Event2 } from '#/app/event/event2';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { OrderedHookSlot } from '#/hooks';
 import type { ToolCall } from '#human/message';
 import {
   type ApprovalRequest,
@@ -134,7 +133,6 @@ describe('AgentToolApprovalService', () => {
         reg.defineInstance(IEventBus, eventBus);
         const dispatcher: IEventDispatcher = {
           _serviceBrand: undefined,
-          hooks: { onDidRestore: new OrderedHookSlot() },
           dispatch: async (event: Event2) => {
             eventBus.publish(event, ix.get(IAgentScopeContext).agentContext);
           },

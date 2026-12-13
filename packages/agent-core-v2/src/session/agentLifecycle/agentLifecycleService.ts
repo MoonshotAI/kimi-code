@@ -10,19 +10,11 @@ import { Error2, ErrorCodes } from '#/errors';
 import { LifecycleScope } from '#/app/scopes';
 import {
   createScopedChildHandle,
-  type IAgentScopeHandle,
-  ScopeActivation,
-  registerScopedService,
+  type IAgentScopeHandle
 } from '#/_base/di/scope';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
-import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
-import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
-import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionWorkdir } from '#/session/workdir/workdir';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -34,7 +26,7 @@ import {
 } from '#/agent/scopeContext/scopeContext';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
@@ -48,12 +40,10 @@ import {
 import { abortError, isAbortError } from '#/_base/utils/abort';
 import { timeoutOutcome } from '#/_base/utils/promise';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 
 import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
 import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
-import '#/agent/environmentBinding/environmentBindingService';
 import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
@@ -66,7 +56,6 @@ import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { IAgentStateService } from '#/agent/state/agentState';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
@@ -117,7 +106,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
-    @IConfigService private readonly config: IConfigService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @ISessionEventBus bus: ISessionEventBus,
     @IAppendLogStore private readonly appendLogStore: IAppendLogStore,
@@ -125,7 +113,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     @IBlobStore private readonly blobStore: IBlobStore,
     @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
     @ILogService private readonly logger: ILogService,
-    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @IKosongConfigService private readonly kosongConfig: IKosongConfigService,
   ) {
     super();
@@ -258,6 +245,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       wireView = wire;
       stage = 'seal';
       await wire.seal();
+      await wire.open();
       stage = 'scope';
       const handle = createScopedChildHandle(
         this.instantiation,
@@ -275,6 +263,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
             }],
             [IAgentBlobService, blobView],
             [IWireService, wire],
+            [IAgentLoopSeed, {
+              _serviceBrand: undefined,
+              initialTools: opts.initialTools,
+            }],
           ],
           configureContainer: (container) => {
             container.anchorKernelEntry(
@@ -334,7 +326,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         );
       }
       stage = 'restore';
-      handle.accessor.get(IAgentPermissionRulesService);
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);
@@ -350,7 +341,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
       stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
       stage = 'start';
-      if (shouldStartImmediately) await loop.start(opts.initialTools);
+      if (shouldStartImmediately) await loop.ready();
       return agent;
     } catch (error) {
       this.telemetry.track2('agent_create_failed', {
@@ -391,20 +382,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     } else if (opts.initialProfile !== undefined) {
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
     }
-    const permissionMode = this.config.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION);
-    const hasManagedModeConstraint =
-      this.managedPolicy?.managedConfig?.[DEFAULT_PERMISSION_MODE_SECTION] !== undefined ||
-      this.managedPolicy?.policy?.permission?.allowedModes !== undefined;
-    if (hasManagedModeConstraint) {
-      handle.accessor.get(IAgentPermissionModeService).alignMode?.(permissionMode);
-      return initialProfile;
-    }
-    const hasRestoredPermissionMode = handle.accessor
-      .get(IAgentStateService)
-      .get(permissionModeConfiguredKey);
-    if (permissionMode !== undefined && !hasRestoredPermissionMode) {
-      handle.accessor.get(IAgentPermissionModeService).setMode(permissionMode);
-    }
+    handle.accessor.get(IAgentPermissionModeService).applyStartupDefault();
     return initialProfile;
   }
 
@@ -424,7 +402,7 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     }
     const source = sourceManaged.handle;
     const sourceLoop = source.accessor.get(IAgentLoopService);
-    await sourceLoop.start();
+    await sourceLoop.ready();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
     const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;
@@ -472,17 +450,6 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     const prefix = filter?.prefix;
     if (prefix === undefined) return all;
     return all.filter((context) => context.agentId.startsWith(prefix));
-  }
-
-  broadcastPermissionMode(mode: PermissionMode): void {
-    for (const managed of this.roster.values()) {
-      if (managed.closing || !managed.active) continue;
-      const handle = managed.handle;
-      if (hasPinnedPermissionMode(handle.accessor.get(IAgentLoopService).data().profileName)) {
-        continue;
-      }
-      handle.accessor.get(IAgentPermissionModeService).setMode(mode);
-    }
   }
 
   handleOf(agentId: string): IAgentScopeHandle | undefined {
@@ -631,11 +598,3 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     return managed;
   }
 }
-
-registerScopedService(
-  LifecycleScope.Session,
-  IAgentLifecycleService,
-  AgentLifecycleService,
-  ScopeActivation.OnScopeCreated,
-  'agentLifecycle',
-);

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { TodoView } from '@moonshot-ai/app-core/client/types';
-import { Icon } from '@moonshot-ai/app-ui';
-import StatusGlyph from '../StatusGlyph.vue';
+import { Icon, Spinner } from '@moonshot-ai/app-ui';
 
 const props = defineProps<{
   todos: TodoView[];
@@ -20,7 +19,7 @@ const { t } = useI18n();
 
     <div v-for="(td, i) in props.todos" :key="i" class="tc-row" :class="`s-${td.status}`">
       <span class="tc-glyph" :class="`g-${td.status}`" aria-hidden="true">
-        <StatusGlyph v-if="td.status === 'in_progress'" status="current" class="tc-current" />
+        <Spinner v-if="td.status === 'in_progress'" size="xs" class="tc-spin" />
         <Icon v-else-if="td.status === 'done'" name="circle-check" size="md" />
       </span>
       <span class="tc-name">{{ td.title }}</span>
@@ -57,9 +56,8 @@ const { t } = useI18n();
 }
 .tc-glyph.g-done { color: var(--color-success); }
 .tc-glyph.g-pending { border: var(--p-ring-stroke) solid var(--color-line-strong); }
-.tc-glyph .tc-current {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
+.tc-glyph .tc-spin {
+  color: var(--color-text);
 }
 
 .tc-empty {

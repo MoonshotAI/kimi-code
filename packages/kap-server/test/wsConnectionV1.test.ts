@@ -8,7 +8,7 @@ import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test
 import { TASK_OUTPUT_DEFAULT_TAIL_BYTES, TASK_OUTPUT_MAX_TAIL_BYTES } from '../src/protocol/ws-task';
 import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
 import type { IConnectionRegistry } from '../src/transport/ws/connectionRegistry';
-import type { BroadcastFrame, SessionEventBroadcaster } from '../src/transport/ws/v1/sessionEventBroadcaster';
+import type { BroadcastFrame, SessionEventBroadcaster, SessionSubscribeOptions } from '../src/transport/ws/v1/sessionEventBroadcaster';
 import type { TaskSource } from '../src/transport/ws/v1/taskRequests';
 import { type WsConnectionV1Options, WsConnectionV1 } from '../src/transport/ws/v1/wsConnectionV1';
 
@@ -130,16 +130,25 @@ describe('WsConnectionV1 control frames', () => {
   function makeCapturingBroadcaster(): {
     broadcaster: SessionEventBroadcaster;
     calls: SubscribeCall[];
+    subscribeOptions: (SessionSubscribeOptions | undefined)[];
     unsubscribes: UnsubscribeCall[];
     removals: unknown[];
   } {
     const calls: SubscribeCall[] = [];
+    const subscribeOptions: (SessionSubscribeOptions | undefined)[] = [];
     const unsubscribes: UnsubscribeCall[] = [];
     const removals: unknown[] = [];
     const subscribed = new Map<string, Set<string>>();
     const broadcaster = makeBroadcaster({
-      subscribe: async (sessionId: string, _target: unknown, agentIds: readonly string[], accepted?: () => void) => {
+      subscribe: async (
+        sessionId: string,
+        _target: unknown,
+        agentIds: readonly string[],
+        accepted?: () => void,
+        options?: SessionSubscribeOptions,
+      ) => {
         calls.push({ sessionId, agentIds });
+        subscribeOptions.push(options);
         const agents = subscribed.get(sessionId) ?? new Set<string>();
         for (const agentId of agentIds) agents.add(agentId);
         subscribed.set(sessionId, agents);
@@ -157,7 +166,7 @@ describe('WsConnectionV1 control frames', () => {
         subscribed.clear();
       },
     });
-    return { broadcaster, calls, unsubscribes, removals };
+    return { broadcaster, calls, subscribeOptions, unsubscribes, removals };
   }
 
   it('marks only connections opened through the host bridge as bridged', () => {
@@ -245,6 +254,21 @@ describe('WsConnectionV1 control frames', () => {
       { type: 'response', request_id: 'r1', code: 0 },
       { type: 'response', request_id: 'r2', code: 0 },
     ]);
+    conn.close();
+  });
+
+  it('asks the broadcaster for the debug view only when debug_context is true', async () => {
+    const socket = new FakeSocket();
+    const { broadcaster, subscribeOptions } = makeCapturingBroadcaster();
+    const conn = makeConn(socket, { broadcaster });
+
+    socket.emit('message', command('subscribe', { session_id: 's1' }, 'r1'));
+    socket.emit('message', command('subscribe', { session_id: 's2', debug_context: true }, 'r2'));
+    socket.emit('message', command('subscribe', { session_id: 's3', debug_context: 'true' }, 'r3'));
+    await vi.waitFor(() => expect(responses(socket)).toHaveLength(3));
+
+    expect(subscribeOptions).toEqual([{ debugContext: false }, { debugContext: true }, { debugContext: false }]);
+    expect(responses(socket).map((response) => response.code)).toEqual([0, 0, 0]);
     conn.close();
   });
 
@@ -790,8 +814,18 @@ describe('WsConnectionV1 task output', () => {
       parentToolCallId: 'call_bash',
     };
     const readTail = channel.outputs.readTaskOutputTail.bind(channel.outputs);
+    const followOutput = channel.outputs.followTaskOutput?.bind(channel.outputs);
     const outputs: IAgentTaskOutputService = {
       ...channel.outputs,
+      followTaskOutput: followOutput === undefined ? undefined : (id, startOffset, listener) => {
+        const tracked = (chunk: AgentTaskOutputChunk): void => listener(chunk.text, chunk.offset);
+        listeners.add(tracked);
+        const unfollow = followOutput(id, startOffset, listener);
+        return () => {
+          listeners.delete(tracked);
+          unfollow();
+        };
+      },
       readTaskOutputTail: async (id, maxBytes) => {
         await gate;
         if (tailReadFails) throw new Error('EACCES: permission denied');

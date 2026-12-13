@@ -1,6 +1,4 @@
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
-import { canonicalProjectRoot } from '#/_base/utils/paths';
+import { resolveProjectDir } from '#/_base/utils/paths';
 
 import { ErrorCodes, Error2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -40,7 +38,7 @@ export class McpRegistryService implements IMcpRegistryService {
     const out: McpRegistryEntry[] = [];
     const policy = this.managedPolicy?.policy.mcp ?? {};
     const managedPath = this.managedPolicy?.mcpPath;
-    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(canonicalProjectRoot(query.cwd));
+    const dir = query.cwd === undefined ? undefined : await this.trustedProjectDir(resolveProjectDir(query.cwd));
 
     if (dir === undefined) {
       const userServers: Record<string, McpServerConfig> = {};
@@ -136,11 +134,3 @@ export class McpRegistryService implements IMcpRegistryService {
     return (await this.projects.projectDirAt({ root }, cwd)) ?? root;
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IMcpRegistryService,
-  McpRegistryService,
-  ScopeActivation.OnDemand,
-  'mcpRegistry',
-);

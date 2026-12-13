@@ -11,9 +11,9 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { TERMINAL_STATUSES } from '#/agent/task/types';
 import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
 import {
-  taskServices,
-  createTestAgent,
   homeDirServices,
+  openTestAgent,
+  taskServices,
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
@@ -50,10 +50,10 @@ describe('AgentTaskService — foreground persistence', () => {
   let background: IAgentTaskService;
   const model = useTestkitModel();
 
-  beforeEach(() => {
+  beforeEach(async () => {
     sessionDir = mkdtempSync(join(tmpdir(), 'bpm-fg-'));
     persistence = createAgentTaskPersistence(sessionDir);
-    ctx = createTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
+    ctx = await openTestAgent(homeDirServices(sessionDir), taskServices(), { model: model() });
     background = ctx.get(IAgentTaskService);
   });
 

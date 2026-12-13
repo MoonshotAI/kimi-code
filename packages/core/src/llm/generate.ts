@@ -1,31 +1,19 @@
-import {
-  resolveEndpoint,
-  withOpencodeSessionHeader,
-  type ResolvedEndpoint,
-} from "#/llm/endpoint";
-import {
-  isAbortError,
-  toLlmErrorMessage,
-  toLlmSyntaxErrorMessage,
-} from "#/llm/protocol/errors";
-import type {
-  DecodeSink,
-  LlmModule,
-  ProtocolReply,
-} from "#/llm/protocol/protocol";
-import type { LlmRequest } from "#/llm/request";
+import { resolveEndpoint, withOpencodeSessionHeader, type ResolvedEndpoint } from '#/llm/endpoint';
+import { isAbortError, toLlmErrorMessage, toLlmSyntaxErrorMessage } from '#/llm/protocol/errors';
+import type { DecodeSink, LlmModule, ProtocolReply } from '#/llm/protocol/protocol';
+import { passthroughKey, type LlmRequest } from '#/llm/request';
 import type {
   LlmDeltaEvent,
   LlmErrorMessage,
   LlmNoticeEvent,
   LlmRemoteErrorMessage,
   LlmTiming,
-} from "#/llm/response";
-import { clock } from "#/utils/clock";
-import { log } from "#/utils/log";
+} from '#/llm/response';
+import { clock } from '#/utils/clock';
+import { log } from '#/utils/log';
 
 export type LlmGenerateEvent =
-  | Exclude<LlmDeltaEvent, { readonly type: "llm.delta.tool_call_end" }>
+  | Exclude<LlmDeltaEvent, { readonly type: 'llm.delta.tool_call_end' }>
   | LlmNoticeEvent;
 
 export interface LlmGenerateFailure {
@@ -48,13 +36,14 @@ function moduleOf(request: LlmRequest): LlmModule {
     profile: request.profile ?? {},
     content: request.content,
     options: request.protocol.options,
+    passthroughKey: passthroughKey(request.model.spec, request.endpoint),
   };
 }
 
 function remoteErrorOf(
   request: LlmRequest,
   error: unknown,
-  source?: "stream",
+  source?: 'stream',
 ): LlmRemoteErrorMessage {
   if (isAbortError(error)) return toLlmErrorMessage(error);
   return request.protocol.base.decodeError(error, source);
@@ -113,34 +102,25 @@ function createAttemptClock(): AttemptClock {
       if (firstPartAt === undefined) return undefined;
       const endedAt = clock();
       const sent =
-        sentAt === undefined
-          ? undefined
-          : Math.min(Math.max(sentAt, startedAt), firstPartAt);
+        sentAt === undefined ? undefined : Math.min(Math.max(sentAt, startedAt), firstPartAt);
       const consumed = Math.round(clientConsumeMs);
-      const active =
-        eluStart === undefined
-          ? undefined
-          : eventLoopUtilization(eluStart)?.active;
+      const active = eluStart === undefined ? undefined : eventLoopUtilization(eluStart)?.active;
       return {
         firstTokenLatencyMs: Math.round(firstPartAt - startedAt),
         streamDurationMs: Math.round(endedAt - firstPartAt),
-        requestBuildMs:
-          sent === undefined ? undefined : Math.round(sent - startedAt),
-        serverFirstTokenMs:
-          sent === undefined ? undefined : Math.round(firstPartAt - sent),
+        requestBuildMs: sent === undefined ? undefined : Math.round(sent - startedAt),
+        serverFirstTokenMs: sent === undefined ? undefined : Math.round(firstPartAt - sent),
         serverDecodeMs: Math.round(serverDecodeMs + (endedAt - lastResumeAt)),
         clientConsumeMs: consumed,
         clientBlockedMs:
-          active === undefined
-            ? undefined
-            : Math.max(0, Math.round(active) - consumed),
+          active === undefined ? undefined : Math.max(0, Math.round(active) - consumed),
       };
     },
   };
 }
 
 function createEventSink(
-  control: Pick<LlmGenerateControl, "onEvent" | "onToolCallEnd">,
+  control: Pick<LlmGenerateControl, 'onEvent' | 'onToolCallEnd'>,
   attemptClock: AttemptClock,
 ): EventSink {
   const { onEvent, onToolCallEnd } = control;
@@ -149,37 +129,37 @@ function createEventSink(
   return {
     onDelta: (part) => {
       const arrivedAt = attemptClock.partArrived();
-      const event: LlmGenerateEvent = { type: "llm.delta.part", part };
-      log.debug({ ...event }, "llm event");
+      const event: LlmGenerateEvent = { type: 'llm.delta.part', part };
+      log.debug({ ...event }, 'llm event');
       onEvent?.(event);
       attemptClock.partConsumed(arrivedAt);
     },
     onFinish: (finish) => {
-      const event: LlmGenerateEvent = { type: "llm.delta.finish", finish };
-      log.debug({ ...event }, "llm event");
+      const event: LlmGenerateEvent = { type: 'llm.delta.finish', finish };
+      log.debug({ ...event }, 'llm event');
       onEvent?.(event);
     },
     onMessageId: (id) => {
       if (id === messageId) return;
       messageId = id;
       const event: LlmGenerateEvent = {
-        type: "llm.delta.message_id",
+        type: 'llm.delta.message_id',
         messageId: id,
       };
-      log.debug({ ...event }, "llm event");
+      log.debug({ ...event }, 'llm event');
       onEvent?.(event);
     },
     onUsage: (usage) => {
-      const event: LlmGenerateEvent = { type: "llm.delta.usage", usage };
-      log.debug({ ...event }, "llm event");
+      const event: LlmGenerateEvent = { type: 'llm.delta.usage', usage };
+      log.debug({ ...event }, 'llm event');
       onEvent?.(event);
     },
     onError: (message) => {
       failure = { error: message };
-      log.info({ error: message }, "llm decoder failed");
+      log.info({ error: message }, 'llm decoder failed');
     },
     onToolCallEnd: (index) => {
-      log.info({ index }, "llm tool call ended");
+      log.info({ index }, 'llm tool call ended');
       onToolCallEnd?.(index);
     },
     failure: () => failure,
@@ -193,18 +173,18 @@ function receive<TBody>(
 ): TBody {
   if (reply.headers !== undefined) {
     const headersEvent: LlmGenerateEvent = {
-      type: "llm.delta.response_header",
+      type: 'llm.delta.response_header',
       headers: reply.headers,
     };
-    log.debug({ ...headersEvent }, "llm event");
+    log.debug({ ...headersEvent }, 'llm event');
     onEvent?.(headersEvent);
     const requestId = request.protocol.base.requestId?.(reply.headers);
-    if (typeof requestId === "string" && requestId.length > 0) {
+    if (typeof requestId === 'string' && requestId.length > 0) {
       const requestIdEvent: LlmGenerateEvent = {
-        type: "llm.delta.request_id",
+        type: 'llm.delta.request_id',
         requestId,
       };
-      log.debug({ ...requestIdEvent }, "llm event");
+      log.debug({ ...requestIdEvent }, 'llm event');
       onEvent?.(requestIdEvent);
     }
   }
@@ -221,8 +201,8 @@ export async function generate(
   const emitTiming = (): void => {
     const timing = attemptClock.timing();
     if (timing === undefined) return;
-    const event: LlmGenerateEvent = { type: "llm.delta.timing", ...timing };
-    log.info({ ...event }, "llm event");
+    const event: LlmGenerateEvent = { type: 'llm.delta.timing', ...timing };
+    log.info({ ...event }, 'llm event');
     onEvent?.(event);
   };
   const module = moduleOf(request);
@@ -230,8 +210,8 @@ export async function generate(
   try {
     encodedRequest = base.encode(module, {
       report: (notice) => {
-        const event: LlmGenerateEvent = { type: "llm.notice", notice };
-        log.info({ ...event }, "llm event");
+        const event: LlmGenerateEvent = { type: 'llm.notice', notice };
+        log.info({ ...event }, 'llm event');
         onEvent?.(event);
       },
     });
@@ -239,7 +219,7 @@ export async function generate(
     const failure: LlmGenerateFailure = {
       error: toLlmSyntaxErrorMessage(error),
     };
-    log.info({ ...failure }, "llm encode failed");
+    log.info({ ...failure }, 'llm encode failed');
     return failure;
   }
   let streamStarted = false;
@@ -247,7 +227,7 @@ export async function generate(
   const abortAttempt = (): void => {
     attempt.abort(signal.reason);
   };
-  signal.addEventListener("abort", abortAttempt, { once: true });
+  signal.addEventListener('abort', abortAttempt, { once: true });
   if (signal.aborted) abortAttempt();
   try {
     const resolved = await resolveEndpoint(request.endpoint);
@@ -261,23 +241,13 @@ export async function generate(
     };
     const clientFactory = request.endpoint?.clientFactory;
     const client =
-      clientFactory === undefined
-        ? base.client(endpoint, options)
-        : clientFactory(endpoint);
+      clientFactory === undefined ? base.client(endpoint, options) : clientFactory(endpoint);
     const sink = createEventSink({ onEvent, onToolCallEnd }, attemptClock);
     attemptClock.sent();
     const chunks = stream
-      ? receive(
-          request,
-          await base.sendStream(client, encodedRequest, attempt.signal),
-          onEvent,
-        )
+      ? receive(request, await base.sendStream(client, encodedRequest, attempt.signal), onEvent)
       : base.replay(
-          receive(
-            request,
-            await base.send(client, encodedRequest, attempt.signal),
-            onEvent,
-          ),
+          receive(request, await base.send(client, encodedRequest, attempt.signal), onEvent),
         );
     streamStarted = stream;
     const decoder = base.decoder(module, sink);
@@ -295,16 +265,12 @@ export async function generate(
   } catch (error) {
     emitTiming();
     const failure: LlmGenerateFailure = {
-      error: remoteErrorOf(
-        request,
-        error,
-        streamStarted ? "stream" : undefined,
-      ),
+      error: remoteErrorOf(request, error, streamStarted ? 'stream' : undefined),
       rawError: error,
     };
-    log.info({ ...failure, err: error }, "llm transport failed");
+    log.info({ ...failure, err: error }, 'llm transport failed');
     return failure;
   } finally {
-    signal.removeEventListener("abort", abortAttempt);
+    signal.removeEventListener('abort', abortAttempt);
   }
 }

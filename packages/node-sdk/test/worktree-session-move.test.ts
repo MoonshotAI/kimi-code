@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { bashPathOf, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import {
   call,
   createFakeModel,
@@ -95,7 +95,7 @@ describe('worktree session move & KV prefix cache', () => {
     } finally {
       await model.close();
       for (const dir of tempDirs.splice(0)) {
-        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+        await removeDirectory(dir);
       }
     }
   });
@@ -192,7 +192,7 @@ describe('worktree session move & KV prefix cache', () => {
         await session.prompt(promptText);
         expect(await done).toMatchObject({ reason: 'completed' });
       }
-      expect(toolResults[0]).toContain(slashPathOf(repo));
+      expect(toolResults[0]).toContain(bashPathOf(repo));
 
       const created = await harness.createWorktree({ cwd: repo, name: 'feat-move' });
       const requestCountBeforeMove = model.requests('main').length;
@@ -214,7 +214,7 @@ describe('worktree session move & KV prefix cache', () => {
       const turn3Done = waitForEvent(session, (event) => event.type === 'turn.ended');
       await session.prompt('Read README and check pwd.');
       expect(await turn3Done).toMatchObject({ reason: 'completed' });
-      expect(toolResults.at(-1)).toContain(created.cwd);
+      expect(toolResults.at(-1)).toContain(bashPathOf(created.cwd));
 
       const mainRequests = model.requests('main');
       const firstBody = mainRequests[0]!.body as {

@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, afterEach, aroundEach, beforeEach, type TestContext, vi } from 'vitest';
 
 import { isolateProcessEnv } from '#/fixtures/env';
-import { osHomeEnv, UNUSUAL_PATH_PART } from '#/fixtures/home';
+import { osHomeEnv, removeDirectory, UNUSUAL_PATH_PART } from '#/fixtures/home';
 import { installNetworkGuard, type NetworkGuardOptions } from '#/fixtures/network';
 
 export interface IsolatedTestProcessOptions {
@@ -16,15 +16,16 @@ export interface IsolatedTestProcessOptions {
 
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
-  const root = mkdtempSync(join(realpathSync(systemTemp), `testkit-process${UNUSUAL_PATH_PART}-`));
-  const temp = mkdtempSync(join(systemTemp, `tk${UNUSUAL_PATH_PART}-`));
+  const resolvedTemp = realpathSync.native(systemTemp);
+  const root = mkdtempSync(join(resolvedTemp, `testkit-process${UNUSUAL_PATH_PART}-`));
+  const temp = mkdtempSync(join(process.platform === 'win32' ? resolvedTemp : systemTemp, `tk${UNUSUAL_PATH_PART}-`));
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
   const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
-  afterAll(() => {
+  afterAll(async () => {
     restoreEnv();
-    for (const dir of [temp, root]) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    for (const dir of [temp, root]) await removeDirectory(dir);
   });
   useNetworkGuard(options.network);
   beforeEach(restoreStubs);

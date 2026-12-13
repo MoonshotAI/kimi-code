@@ -18,7 +18,6 @@ import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
 import { IAgentSwarmService } from '#/features/swarm/agent/swarm';
 import { IAgentTowerService } from '#/features/tower/tower';
-import { OrderedHookSlot } from '#/hooks';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { registerTestAgentWire, testWireScope } from '../../wire/stubs';
@@ -31,7 +30,6 @@ describe('AgentModeMutexService', () => {
   let towerExit: ReturnType<typeof vi.fn>;
   let goalPause: ReturnType<typeof vi.fn>;
   let dispatch: ReturnType<typeof vi.fn>;
-  let onDidRestore: OrderedHookSlot<Record<string, never>>;
   let swarmActive: boolean;
   let towerActive: boolean;
   let goalStatus: string | undefined;
@@ -49,7 +47,6 @@ describe('AgentModeMutexService', () => {
     towerExit = vi.fn(async () => {});
     goalPause = vi.fn(async () => {});
     dispatch = vi.fn();
-    onDidRestore = new OrderedHookSlot();
     swarmActive = false;
     towerActive = false;
     goalStatus = undefined;
@@ -72,7 +69,6 @@ describe('AgentModeMutexService', () => {
     } as unknown as IAgentGoalService);
     ix.stub(IEventDispatcher, {
       dispatch,
-      hooks: { onDidRestore },
     } as unknown as IEventDispatcher);
     ix.get(IAgentStateService).contributeState(planKey);
     ix.set(IAgentModeMutexService, new SyncDescriptor(AgentModeMutexService));
@@ -171,30 +167,4 @@ describe('AgentModeMutexService', () => {
     expect(towerExit).not.toHaveBeenCalled();
   });
 
-  it('restore reconciles conflicting modes when tower is active', async () => {
-    towerActive = true;
-    swarmActive = true;
-    goalStatus = 'active';
-    ix.get(IAgentStateService).set(planKey, { active: true, id: 'plan_1' });
-
-    await onDidRestore.run({});
-
-    expect(planExit).toHaveBeenCalledTimes(1);
-    expect(swarmExit).toHaveBeenCalledTimes(1);
-    expect(goalPause).toHaveBeenCalledTimes(1);
-    expect(towerExit).not.toHaveBeenCalled();
-  });
-
-  it('restore leaves non-tower modes alone when tower is inactive', async () => {
-    swarmActive = true;
-    goalStatus = 'active';
-    ix.get(IAgentStateService).set(planKey, { active: true, id: 'plan_1' });
-
-    await onDidRestore.run({});
-
-    expect(planExit).not.toHaveBeenCalled();
-    expect(swarmExit).not.toHaveBeenCalled();
-    expect(goalPause).not.toHaveBeenCalled();
-    expect(towerExit).not.toHaveBeenCalled();
-  });
 });

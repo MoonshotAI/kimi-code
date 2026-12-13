@@ -1,4 +1,8 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { crc32 } from 'node:zlib';
+
+import { slashPathOf } from '#/fixtures/normalize';
 
 export type ZipEntries = Readonly<Record<string, string | Uint8Array>>;
 
@@ -10,12 +14,18 @@ const UTF8_NAMES = 0x0800;
 const STORED = 0;
 const DOS_DATE_1980_01_01 = 0x21;
 
+type ZipEntry = readonly [name: string, content: string | Uint8Array];
+
 export function zipArchive(entries: ZipEntries): Uint8Array {
+  return archiveOf(Object.entries(entries));
+}
+
+function archiveOf(entries: readonly ZipEntry[]): Uint8Array {
   const encoder = new TextEncoder();
   const locals: Uint8Array[] = [];
   const centrals: Uint8Array[] = [];
   let offset = 0;
-  for (const [name, content] of Object.entries(entries)) {
+  for (const [name, content] of entries) {
     const nameBytes = encoder.encode(name);
     const data = typeof content === 'string' ? encoder.encode(content) : content;
     const checksum = crc32(data);
@@ -70,4 +80,15 @@ export function zipArchive(entries: ZipEntries): Uint8Array {
     cursor += part.length;
   }
   return archive;
+}
+
+export async function zipDirectory(root: string): Promise<Uint8Array> {
+  const entries: ZipEntry[] = [];
+  const items = await readdir(root, { recursive: true, withFileTypes: true });
+  const named = items.map((item) => ({ item, name: slashPathOf(relative(root, join(item.parentPath, item.name))) }));
+  for (const { item, name } of named.toSorted((a, b) => (a.name < b.name ? -1 : 1))) {
+    if (item.isDirectory()) entries.push([`${name}/`, '']);
+    else entries.push([name, await readFile(join(item.parentPath, item.name))]);
+  }
+  return archiveOf(entries);
 }

@@ -78,7 +78,9 @@ export function mergeHeaders(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
-export async function resolveEndpoint(endpoint: LlmEndpoint | undefined): Promise<ResolvedEndpoint> {
+export async function resolveEndpoint(
+  endpoint: LlmEndpoint | undefined,
+): Promise<ResolvedEndpoint> {
   const credential = await endpoint?.credentials?.resolve();
   return {
     baseUrl: endpoint?.baseUrl ?? endpoint?.defaultBaseUrl,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, FileTooLargeError } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
@@ -429,6 +429,67 @@ describe('filesStore resolveImageUrl', () => {
     expect(await resolveImageUrl('/elsewhere/a.png')).toBe('data:image/png;base64,QUJD');
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/elsewhere/a.png');
     expect(apiMock.readFile).not.toHaveBeenCalled();
+  });
+
+  it('expands ~ through the session host and reads file URLs as local paths', async () => {
+    const remoteApi = {
+      getFsHome: vi.fn(async () => ({ home: '/home/remote-user', recentRoots: [] })),
+      readHostFileContent: vi.fn(async () => ({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' })),
+    };
+    const localApi = createFakeKimiWebApi(apiMock as unknown as KimiWebApi);
+    initClientApi(createFakeKimiWebApi({
+      ...apiMock,
+      deviceApi: (hostId: string | undefined) => (hostId === 'ssh-1' ? remoteApi : localApi) as never,
+    } as unknown as KimiWebApi));
+    sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app', hostId: 'ssh-1' } as never]);
+    sessionsStore().setActiveSessionId('s1');
+
+    expect(await resolveImageUrl('~/Pictures/cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(remoteApi.getFsHome).toHaveBeenCalledTimes(1);
+    expect(remoteApi.readHostFileContent).toHaveBeenCalledWith('/home/remote-user/Pictures/cat.png');
+
+    remoteApi.readHostFileContent.mockClear();
+    initClientApi(createFakeKimiWebApi(apiMock as unknown as KimiWebApi));
+    sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
+    apiMock.readHostFileContent.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' });
+    expect(await resolveImageUrl('file:///Users/alice/My%20Cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/Users/alice/My Cat.png');
+  });
+
+  it('keeps literal percent names and Windows file URLs intact when reading from the host', async () => {
+    sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
+    sessionsStore().setActiveSessionId('s1');
+    apiMock.readHostFileContent.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' });
+
+    expect(await resolveImageUrl('/repo/my%20cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenNthCalledWith(1, '/repo/my%20cat.png');
+
+    expect(await resolveImageUrl('file:///D:/My%20Pics/cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenNthCalledWith(2, 'D:/My Pics/cat.png');
+  });
+
+  it('streams local images larger than the 10 MiB read limit as bounded object URLs', async () => {
+    const createObjectURL = vi.fn(() => 'blob:large-image');
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    try {
+      sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
+      sessionsStore().setActiveSessionId('s1');
+      apiMock.readFile.mockRejectedValue(new DaemonApiError({ code: 41302, msg: 'too large', requestId: 'r1' }));
+      apiMock.downloadSessionFile.mockResolvedValue(new Blob(['x'], { type: 'image/png' }));
+
+      expect(await resolveImageUrl('assets/big.png')).toBe('blob:large-image');
+      expect(apiMock.downloadSessionFile).toHaveBeenCalledWith('s1', 'assets/big.png', {
+        allowExternalSymlinks: true,
+        maxBytes: 50 * 1024 * 1024,
+      });
+
+      apiMock.readHostFileContent.mockRejectedValue(new FileTooLargeError({ size: 12 * 1024 * 1024, limit: 10_485_760 }));
+      apiMock.downloadHostFile.mockRejectedValue(new FileTooLargeError({ size: 80 * 1024 * 1024, limit: 50 * 1024 * 1024 }));
+      expect(await resolveImageUrl('/elsewhere/huge.png')).toBe('/elsewhere/huge.png');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

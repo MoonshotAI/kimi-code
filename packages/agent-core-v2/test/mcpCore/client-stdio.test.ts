@@ -832,6 +832,228 @@ describe('StdioMcpClient', () => {
     expect(server.signals).toEqual([undefined]);
     expect(harness.leaseReleases()).toBe(1);
   });
+
+  interface WireRequest {
+    readonly id?: number;
+    readonly method: string;
+  }
+
+  function wiredStreamClient(options: Partial<StdioMcpClientOptions> = {}): {
+    readonly client: StdioMcpClient;
+    readonly stdout: PassThrough;
+    readonly signals: (NodeJS.Signals | undefined)[];
+    readonly spawned: Promise<void>;
+    readonly nextRequest: () => Promise<WireRequest>;
+  } {
+    const server = stubServerProcess();
+    const stdin = server.process.stdin as PassThrough;
+    const stdout = server.process.stdout as PassThrough;
+    let markSpawned!: () => void;
+    const spawned = new Promise<void>((resolve) => {
+      markSpawned = resolve;
+    });
+    let pending = '';
+    const queue: WireRequest[] = [];
+    const waiters: Array<(request: WireRequest) => void> = [];
+    stdin.on('data', (chunk: Buffer) => {
+      pending += chunk.toString('utf8');
+      while (true) {
+        const newline = pending.indexOf('\n');
+        if (newline === -1) break;
+        const request = JSON.parse(pending.slice(0, newline)) as WireRequest;
+        pending = pending.slice(newline + 1);
+        if (request.id === undefined) continue;
+        const waiter = waiters.shift();
+        if (waiter !== undefined) waiter(request);
+        else queue.push(request);
+      }
+    });
+    const environment = Object.assign(
+      new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] }),
+      {
+        process: {
+          _serviceBrand: undefined,
+          spawn: async () => {
+            markSpawned();
+            return server.process;
+          },
+        } satisfies IHostProcessService,
+      },
+    );
+    const client = new StdioMcpClient(
+      { transport: 'stdio', command: 'server', args: [] },
+      {
+        environmentResolver: {
+          _serviceBrand: undefined,
+          inspect: () => environment,
+          acquire: () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+          acquireWhenReady: async () => ({ environment, track: (resource) => resource, dispose: () => {} }),
+        },
+        environmentId: 'local',
+        ...options,
+      },
+    );
+    return {
+      client,
+      stdout,
+      signals: server.signals,
+      spawned,
+      nextRequest: () => {
+        const queued = queue.shift();
+        if (queued !== undefined) return Promise.resolve(queued);
+        return new Promise((resolve) => {
+          waiters.push(resolve);
+        });
+      },
+    };
+  }
+
+  async function connectWiredClient(harness: ReturnType<typeof wiredStreamClient>, eol = '\n'): Promise<void> {
+    const connecting = harness.client.connect();
+    const init = await harness.nextRequest();
+    harness.stdout.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id: init.id,
+        result: {
+          protocolVersion: '2024-11-05',
+          capabilities: {},
+          serverInfo: { name: 'wire-stub', version: '1.0.0' },
+        },
+      })}${eol}`,
+    );
+    await connecting;
+  }
+
+  async function writeInPieces(stdout: PassThrough, bytes: Buffer, pieceBytes: number): Promise<void> {
+    for (let offset = 0; offset < bytes.length; offset += pieceBytes) {
+      stdout.write(bytes.subarray(offset, Math.min(bytes.length, offset + pieceBytes)));
+      await Promise.resolve();
+    }
+  }
+
+  it('enforces a 32 MiB default stdio message limit', () => {
+    expect(StdioMcpClient.maxMessageBytes).toBe(32 * 1024 * 1024);
+  });
+
+  it('round-trips a multi-MiB UTF-8 result from a real stdio server', async () => {
+    const client = createClient({ transport: 'stdio', ...mockStdioServer() });
+    const text = '中文🚀'.repeat(512 * 1024);
+    try {
+      await client.connect();
+      const result = await client.callTool('echo', { text });
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([{ type: 'text', text }]);
+    } finally {
+      await client.close();
+    }
+  }, 15000);
+
+  it('parses CRLF and byte-split UTF-8 messages batched into one stdout write', async () => {
+    const harness = wiredStreamClient();
+    try {
+      await connectWiredClient(harness, '\r\n');
+      const calling = harness.client.callTool('echo', { text: '你好🚀' });
+      const request = await harness.nextRequest();
+      const batch = Buffer.from(
+        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info', data: '日志📦' } })}\r\n` +
+          `${JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text: '已收到🚀中文' }] } })}\r\n`,
+        'utf8',
+      );
+      await writeInPieces(harness.stdout, batch, 3);
+      await expect(calling).resolves.toEqual({
+        content: [{ type: 'text', text: '已收到🚀中文' }],
+        isError: false,
+      });
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('disconnects and terminates a server that floods stdout without a newline after connect', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 64 * 1024 });
+    const evidence: Array<{ kind: string; error?: string }> = [];
+    harness.client.onSessionEvidence((e) => {
+      evidence.push({ kind: e.kind, error: e.reason.error?.message });
+    });
+    try {
+      await connectWiredClient(harness);
+      const calling = harness.client.callTool('flood', {});
+      const rejection = expect(calling).rejects.toThrow(/Connection closed/);
+      await harness.nextRequest();
+      harness.stdout.write(Buffer.alloc(256 * 1024, 'x'));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      expect(evidence).toEqual([
+        { kind: 'hard', error: 'MCP stdio message exceeds the 64 KiB limit' },
+      ]);
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('rejects an oversized newline-terminated frame after connect and closes the server', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 64 * 1024 });
+    const evidence: Array<{ kind: string; error?: string }> = [];
+    harness.client.onSessionEvidence((e) => {
+      evidence.push({ kind: e.kind, error: e.reason.error?.message });
+    });
+    try {
+      await connectWiredClient(harness);
+      const calling = harness.client.callTool('oversized', {});
+      const rejection = expect(calling).rejects.toThrow(/Connection closed/);
+      await harness.nextRequest();
+      harness.stdout.write(Buffer.concat([Buffer.alloc(128 * 1024, 'a'), Buffer.from('\n')]));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      expect(evidence).toEqual([
+        { kind: 'hard', error: 'MCP stdio message exceeds the 64 KiB limit' },
+      ]);
+    } finally {
+      await harness.client.close();
+    }
+  });
+
+  it('keeps off-heap buffering bounded when concurrent servers flood past the message limit', async () => {
+    const harnesses = Array.from({ length: 5 }, () => wiredStreamClient({ maxMessageBytes: 64 * 1024 }));
+    try {
+      for (const harness of harnesses) await connectWiredClient(harness);
+      const calls = harnesses.map((harness) => harness.client.callTool('flood', {}));
+      const rejections = calls.map((call) => expect(call).rejects.toThrow(/Connection closed/));
+      for (const harness of harnesses) await harness.nextRequest();
+      const baselineArrayBuffers = process.memoryUsage().arrayBuffers;
+      const sharedChunk = Buffer.alloc(64 * 1024, 'x');
+      for (let round = 0; round < 128; round++) {
+        for (const harness of harnesses) harness.stdout.write(sharedChunk);
+      }
+      await Promise.all(rejections);
+      for (const harness of harnesses) {
+        await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+      }
+      expect(process.memoryUsage().arrayBuffers - baselineArrayBuffers).toBeLessThan(4 * 1024 * 1024);
+    } finally {
+      for (const harness of harnesses) await harness.client.close();
+    }
+  });
+
+  it('classifies an oversized startup flood as a protocol failure and terminates the server', async () => {
+    const harness = wiredStreamClient({ maxMessageBytes: 16 * 1024 });
+    try {
+      const connecting = harness.client.connect();
+      const rejection = expect(connecting).rejects.toSatisfy((err: unknown) => {
+        expect(err).toBeInstanceOf(McpClassifiedStartupError);
+        expect((err as McpClassifiedStartupError).failureKind).toBe('protocol');
+        expect((err as Error).message).toContain('MCP stdio message exceeds the 16 KiB limit');
+        return true;
+      });
+      await harness.spawned;
+      harness.stdout.write(Buffer.alloc(64 * 1024, 'x'));
+      await rejection;
+      await vi.waitFor(() => expect(harness.signals.length).toBeGreaterThan(0));
+    } finally {
+      await harness.client.close();
+    }
+  });
 });
 
 describe('mergeStdioEnv', () => {

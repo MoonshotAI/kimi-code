@@ -13,6 +13,7 @@ import {
   type SlashCommand,
 } from '@moonshot-ai/pi-tui';
 import type { SkillSummary } from '@moonshot-ai/kimi-code-sdk';
+import { sortSkillsForMenu } from '@moonshot-ai/kimi-code-product/skill-menu';
 
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
 import { skillSourceLabel } from '../../commands/skills';
@@ -52,6 +53,7 @@ export class FileMentionProvider implements AutocompleteProvider {
   private readonly inner: CombinedAutocompleteProvider;
   private readonly additionalDirs: readonly string[];
   private readonly workspaceLabels: ReadonlyMap<string, string>;
+  private readonly emptyQueryCommands: readonly SlashAutocompleteCommand[];
 
   constructor(
     private readonly slashCommands: SlashAutocompleteCommand[],
@@ -64,6 +66,18 @@ export class FileMentionProvider implements AutocompleteProvider {
     private readonly onSkillVariantSelected?: (selection: { commandName: string; path: string; start: number }) => void,
   ) {
     this.workspaceLabels = workspaceLabelsForCommands(slashCommands);
+    this.emptyQueryCommands = [
+      ...slashCommands.filter((cmd) => cmd.isSkill !== true),
+      ...sortSkillsForMenu(
+        slashCommands.filter((cmd) => cmd.isSkill === true),
+        (cmd) => ({
+          name: cmd.name.startsWith('skill:') ? cmd.name.slice('skill:'.length) : cmd.name,
+          source: cmd.skillSource,
+          workspaceDir: cmd.workspaceDir,
+        }),
+        workDir,
+      ),
+    ];
     this.additionalDirs = additionalDirs.map((dir) => resolveMentionDirectory(workDir, dir));
     const expanded: SlashAutocompleteCommand[] = [];
     for (const cmd of slashCommands) {
@@ -157,7 +171,7 @@ export class FileMentionProvider implements AutocompleteProvider {
         };
         const matches: SlashMatch[] = [];
 
-        for (const cmd of this.slashCommands) {
+        for (const cmd of tokens.length === 0 ? this.emptyQueryCommands : this.slashCommands) {
           const nameScore = scoreTokens(tokens, cmd.name);
           if (nameScore !== null) {
             matches.push({ cmd, score: nameScore, viaAlias: false, label: cmd.name });
@@ -242,7 +256,7 @@ export class FileMentionProvider implements AutocompleteProvider {
       .filter((t) => t.length > 0);
 
     const matches: Array<{ cmd: SlashAutocompleteCommand; score: number }> = [];
-    for (const cmd of this.slashCommands) {
+    for (const cmd of tokens.length === 0 ? this.emptyQueryCommands : this.slashCommands) {
       if (!names.has(cmd.name)) continue;
       const score = scoreTokens(tokens, cmd.name);
       if (score !== null) {

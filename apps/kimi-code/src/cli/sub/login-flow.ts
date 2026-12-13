@@ -16,6 +16,7 @@ import {
   withTelemetryContext,
 } from '@moonshot-ai/kimi-telemetry';
 
+import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { createKimiCodeHostIdentity } from '#/cli/host-identity';
 import { createCliTelemetryBootstrap } from '#/cli/telemetry';
 import {
@@ -39,7 +40,7 @@ export function parseRegionFlag(value: string): KimiRegion {
   return value;
 }
 
-export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promise<never> {
+export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promise<void> {
   const region = options.region ?? regionForBareLogin(persistedKimiOAuthRef());
   const identity = createKimiCodeHostIdentity();
   const bootstrap = createCliTelemetryBootstrap();
@@ -76,6 +77,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
   process.once('SIGINT', () => {
     controller.abort();
   });
+  let exitCode = 1;
   try {
     const result = await harness.auth.login(undefined, {
       signal: controller.signal,
@@ -115,8 +117,7 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
       `Logged in to ${result.providerName}.`,
     );
     process.stderr.write(`${loginLabel}\n`);
-    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-    process.exit(0);
+    exitCode = 0;
   } catch (error) {
     if (controller.signal.aborted) {
       process.stderr.write('Login cancelled.\n');
@@ -127,7 +128,8 @@ export async function runLoginFlow(options: { region?: KimiRegion } = {}): Promi
       const message = error instanceof Error ? error.message : String(error);
       process.stderr.write(`Login failed: ${message}\n`);
     }
-    await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-    process.exit(1);
   }
+  await flushTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+  process.exitCode = exitCode;
+  await finalizeHeadlessRun(process, [process.stdout, process.stderr], () => exitCode);
 }

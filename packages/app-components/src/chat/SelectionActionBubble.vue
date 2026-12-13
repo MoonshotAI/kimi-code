@@ -357,11 +357,11 @@ const enterHintKeys = computed<string[] | null>(() => {
           @compositionend="handleCompositionEnd"
         ></textarea>
         <div class="sab-actions">
-          <Button :size="isTouch ? 'lg' : 'sm'" variant="secondary" :class="{ 'is-touch': isTouch }" @click="dismiss">
+          <Button :size="isTouch ? 'lg' : 'md'" variant="secondary" :class="{ 'is-touch': isTouch }" @click="dismiss">
             {{ t('common.cancel') }}
           </Button>
           <Button
-            :size="isTouch ? 'lg' : 'sm'"
+            :size="isTouch ? 'lg' : 'md'"
             variant="primary"
             :class="{ 'is-touch': isTouch }"
             :disabled="commentText.trim().length === 0"

@@ -1,65 +1,77 @@
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import {
+  followUiPreferences,
+  loadRunningSendMode,
+  loadRunningSendSteerTipSeen,
+  saveRunningSendMode,
+  saveRunningSendSteerTipSeen,
+  UI_PREFERENCE_KEYS,
+  type RunningSendMode,
+} from '@moonshot-ai/app-core/lib';
 
-export type RunningSendMode = 'steer' | 'queue';
+import { uiPreferencesStore } from '../stores/uiPreferences';
 
-const KEY_RUNNING_SEND_MODE = 'kimi-web.running-send-mode';
-const KEY_RUNNING_SEND_TIP_SEEN = 'kimi-web.running-send-steer-tip-seen';
-
-function storageGet(key: string): string | null {
-  try {
-    return globalThis.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(key: string, value: string): void {
-  try {
-    globalThis.localStorage.setItem(key, value);
-  } catch {
-    return;
-  }
-}
-
-function parseRunningSendMode(raw: string | null): RunningSendMode | null {
-  if (raw === 'steer' || raw === 'queue') return raw;
-  return null;
-}
-
-function loadRunningSendMode(): RunningSendMode {
-  return parseRunningSendMode(storageGet(KEY_RUNNING_SEND_MODE)) ?? 'steer';
-}
-
-function loadRunningSendTipSeen(): boolean {
-  return (
-    storageGet(KEY_RUNNING_SEND_TIP_SEEN) === '1' ||
-    parseRunningSendMode(storageGet(KEY_RUNNING_SEND_MODE)) !== null
-  );
-}
+export type { RunningSendMode } from '@moonshot-ai/app-core/lib';
 
 const runningSendMode = ref<RunningSendMode>(loadRunningSendMode());
 const runningSendTipVisible = ref<boolean>(false);
-let runningSendTipSeen = loadRunningSendTipSeen();
+let runningSendTipSeen = loadRunningSendSteerTipSeen();
+let runningSendTipPending = false;
+
+function syncFromPreferences(): void {
+  runningSendMode.value = loadRunningSendMode();
+  runningSendTipSeen = loadRunningSendSteerTipSeen();
+  if (runningSendTipSeen) runningSendTipPending = false;
+}
+
+function showRunningSendTip(): void {
+  runningSendTipPending = false;
+  runningSendTipSeen = true;
+  runningSendTipVisible.value = true;
+  saveRunningSendSteerTipSeen(true);
+}
+
+followUiPreferences(
+  [UI_PREFERENCE_KEYS.composerRunningSendMode, UI_PREFERENCE_KEYS.runningSendSteerTipDismissed],
+  syncFromPreferences,
+);
+
+watch(
+  () => uiPreferencesStore().liveSynced,
+  (synced) => {
+    if (!synced) return;
+    syncFromPreferences();
+    if (runningSendTipPending && !runningSendTipSeen) showRunningSendTip();
+  },
+);
 
 function setRunningSendMode(mode: RunningSendMode): void {
   runningSendMode.value = mode;
   runningSendTipSeen = true;
+  runningSendTipPending = false;
   runningSendTipVisible.value = false;
-  storageSet(KEY_RUNNING_SEND_MODE, mode);
-  storageSet(KEY_RUNNING_SEND_TIP_SEEN, '1');
+  saveRunningSendMode(mode);
+  saveRunningSendSteerTipSeen(true);
 }
 
 function noteDefaultRunningSteerTriggered(): void {
-  if (runningSendTipSeen) return;
-  runningSendTipSeen = true;
-  storageSet(KEY_RUNNING_SEND_TIP_SEEN, '1');
-  runningSendTipVisible.value = true;
+  if (runningSendTipSeen || runningSendTipPending) return;
+  if (!uiPreferencesStore().liveSynced) {
+    runningSendTipPending = true;
+    return;
+  }
+  if (loadRunningSendSteerTipSeen()) {
+    runningSendTipSeen = true;
+    return;
+  }
+  showRunningSendTip();
 }
 
 function dismissRunningSendTip(): void {
   runningSendTipSeen = true;
+  runningSendTipPending = false;
   runningSendTipVisible.value = false;
-  storageSet(KEY_RUNNING_SEND_TIP_SEEN, '1');
+  saveRunningSendSteerTipSeen(true);
 }
 
 export function useRunningSendMode() {

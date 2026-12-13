@@ -223,7 +223,7 @@ describe('goal runtime (wire-backed)', () => {
     expect(replaySignals).toEqual([]);
   });
 
-  it('onDidRestore forces a replayed active goal to paused after replay', async () => {
+  it('afterRestore forces a replayed active goal to paused after replay', async () => {
     const created = await svc.createGoal({ objective: 'resume me' });
     const records = await readRecords();
 

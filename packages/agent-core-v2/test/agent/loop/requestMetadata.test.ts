@@ -65,19 +65,13 @@ function turnPrompt(turnId: number): TurnPrompt {
 
 class DispatcherStub implements IEventDispatcher {
   declare readonly _serviceBrand: undefined;
-  readonly hooks = {} as IEventDispatcher['hooks'];
   restorePhase: RestorePhase = 'new';
   private participant: DurableAgentRuntimeParticipant | undefined;
   readonly persisted: SerializedEvent2[] = [];
 
   attach(participant: DurableAgentRuntimeParticipant): IDisposable {
     this.participant = participant;
-    return { dispose: () => {} };
-  }
-
-  async attachLate(participant: DurableAgentRuntimeParticipant): Promise<IDisposable> {
-    this.participant = participant;
-    this.replayRecords(this.persisted);
+    if (this.restorePhase !== 'new') this.replayRecords(this.persisted);
     return { dispose: () => {} };
   }
 
@@ -93,6 +87,10 @@ class DispatcherStub implements IEventDispatcher {
   }
 
   onDidDispatch(): IDisposable {
+    return { dispose: () => {} };
+  }
+
+  afterRestore(_id: string, _task: () => void | Promise<void>): IDisposable {
     return { dispose: () => {} };
   }
 

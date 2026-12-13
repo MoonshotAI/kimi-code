@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
+import { normalize } from '@moonshot-ai/testkit/fixtures';
 import { say } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, test as base, it, vi } from 'vitest';
 
@@ -18,7 +19,7 @@ import {
   IManagedPolicyService,
 } from '#/app/managedPolicy/managedPolicy';
 import { ManagedPolicyService } from '#/app/managedPolicy/managedPolicyService';
-import { IManagedPolicyTrustChecker, createPosixTrustChecker } from '#/app/managedPolicy/trust';
+import { IManagedPolicyTrustChecker } from '#/app/managedPolicy/trust';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { IMcpConfigStore } from '#/app/mcpConfig/configStore';
@@ -51,6 +52,7 @@ import {
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../agentIdentity/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { hostTrustChecker } from './stubs';
 
 function writeTree(root: string, files: Readonly<Record<string, string>>): void {
   for (const [rel, content] of Object.entries(files)) {
@@ -58,11 +60,6 @@ function writeTree(root: string, files: Readonly<Record<string, string>>): void 
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o755 });
     writeFileSync(path, content, { mode: 0o644 });
   }
-}
-
-function currentUidTrust(): IManagedPolicyTrustChecker {
-  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-  return createPosixTrustChecker(uid);
 }
 
 describe('managed policy delivery (instructions, hooks, mcp)', () => {
@@ -85,7 +82,7 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
     ix.stub(ILogService, stubLog());
     ix.stub(IBootstrapService, stubBootstrap(join(managedDir, 'home')));
     ix.stub(IManagedPolicyOptions, { _serviceBrand: undefined, rootDir: managedDir });
-    ix.stub(IManagedPolicyTrustChecker, currentUidTrust());
+    ix.stub(IManagedPolicyTrustChecker, hostTrustChecker());
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
     ix.set(IManagedPolicyService, new SyncDescriptor(ManagedPolicyService));
     return ix.get(IManagedPolicyService);
@@ -123,7 +120,8 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           .find((record) => record.type === 'profile.bind');
         expect(bindRecord).toBeDefined();
         expect(String(bindRecord!['systemPrompt'])).not.toContain(MANAGED_INSTRUCTIONS_HEADER);
-        expect(JSON.stringify(bindRecord!['agentsMdPaths'])).not.toContain(managedDir);
+        expect(bindRecord!['agentsMdPaths']).toBeDefined();
+        expect(JSON.stringify(normalize(bindRecord!['agentsMdPaths'], { paths: { '<managed>': managedDir } }))).not.toContain('<managed>');
 
         model.expectCacheBreak('synthetic compaction replaces conversation messages');
         await loop.requester.with({
@@ -139,10 +137,6 @@ describe('managed policy delivery (instructions, hooks, mcp)', () => {
           binding: { profile: 'coder', model: loop.getModel() },
         });
         const childLoop = lifecycle.handleOf(child.agentId)!.accessor.get(IAgentLoopService);
-        model.expectCacheBreak(
-          'the test harness keeps the wire records of every agent in one log, so the subagent restores the main conversation and sends it under its own system prompt',
-          { at: 'header' },
-        );
         const { id } = childLoop.submit({
           role: 'user',
           content: [{ type: 'text', text: 'inspect' }],

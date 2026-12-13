@@ -92,21 +92,24 @@ describe('detectFdPath', () => {
     });
   });
 
-  it('prefers the managed fd binary under KIMI_CODE_HOME', () => {
-    tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
-    vi.stubEnv('KIMI_CODE_HOME', tempHome);
-    mkdirSync(getBinDir(), { recursive: true });
+  it.each(['linux', 'win32'])('prefers the managed fd binary under KIMI_CODE_HOME on %s', (platform) => {
+    const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    try {
+      tempHome = mkdtempSync(join(tmpdir(), 'kimi-fd-home-'));
+      vi.stubEnv('KIMI_CODE_HOME', tempHome);
+      mkdirSync(getBinDir(), { recursive: true });
 
-    const binaryPath = join(getBinDir(), process.platform === 'win32' ? 'fd.exe' : 'fd');
-    if (process.platform === 'win32') {
-      return;
+      const binaryPath = join(getBinDir(), platform === 'win32' ? 'fd.exe' : 'fd');
+      writeFileSync(binaryPath, '#!/bin/sh\necho fd 10.4.2\n');
+      chmodSync(binaryPath, 0o755);
+      mocks.spawnSync.mockReturnValue({ status: 0 });
+
+      expect(detectFdPath()).toBe(binaryPath);
+      expect(mocks.spawnSync).toHaveBeenCalledWith(binaryPath, ['--version'], { stdio: 'ignore' });
+    } finally {
+      Object.defineProperty(process, 'platform', savedPlatform);
     }
-
-    writeFileSync(binaryPath, '#!/bin/sh\necho fd 10.4.2\n');
-    chmodSync(binaryPath, 0o755);
-    mocks.spawnSync.mockReturnValue({ status: 0 });
-
-    expect(detectFdPath()).toBe(binaryPath);
   });
 });
 

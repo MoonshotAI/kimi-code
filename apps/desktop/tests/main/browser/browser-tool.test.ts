@@ -46,7 +46,7 @@ function captureTelemetry(): Array<{ event: string; properties?: Record<string, 
 const ALLOW_ALL: DesktopBrowserAccess = { allows: () => true, resolveRun: () => null };
 
 function callRun(args: Record<string, unknown>, access: DesktopBrowserAccess = ALLOW_ALL, run?: BrowserSubagentRun) {
-  return runDesktopBrowserTool(access, { sessionId: 'session-test', args, signal: new AbortController().signal, ...(run === undefined ? {} : { run }) });
+  return runDesktopBrowserTool(access, { sessionId: 'session-test', args, signal: new AbortController().signal, imageMaxEdgePx: 1500, ...(run === undefined ? {} : { run }) });
 }
 
 const inputSchema = DESKTOP_BROWSER_TOOL.parameters;
@@ -135,6 +135,8 @@ describe('Desktop browser tool', () => {
       { protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' },
       expect.any(AbortSignal),
       'session-test',
+      undefined,
+      1500,
     );
     expect(result.content[0]?.type).toBe('text');
     expect(() => JSON.parse(text(result))).toThrow();
@@ -162,6 +164,7 @@ describe('Desktop browser tool', () => {
       expect.any(AbortSignal),
       'session-test',
       controller,
+      1500,
     );
 
     const stale = await callRun({ protocol: BROWSER_AUTOMATION_PROTOCOL, operation: 'browser.get_state' }, access, { ...identity, turnId: 8 });

@@ -2,12 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, ref, shallowRef, type App, type EffectScope } from 'vue';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { DaemonApiError, DaemonNetworkError } from '@moonshot-ai/app-core/api';
+import { AppToasts } from '@moonshot-ai/app-components';
 
 import TurnFeedbackActions from '../../src/renderer/components/feedback/TurnFeedbackActions.vue';
 import TurnFeedbackPopover from '../../src/renderer/components/feedback/TurnFeedbackPopover.vue';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, useDesktopFeedback, type FeedbackForm, type TurnFeedbackTarget } from '../../src/renderer/composables/useDesktopFeedback';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
+import { i18n } from '../../src/renderer/i18n';
 
 const { api, getClientConfig, track } = vi.hoisted(() => ({
   api: {
@@ -58,6 +60,7 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  i18n.global.locale.value = 'en';
   api.createFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
   api.updateFeedback.mockImplementation(async () => ({ feedback_id: 42 }));
   api.uploadFeedbackSession.mockResolvedValue({ upload_id: 1 });
@@ -308,7 +311,7 @@ describe('TurnFeedbackActions and TurnFeedbackPopover', () => {
   });
 });
 
-describe('reply_feedback_popover_closed telemetry', () => {
+describe('reply feedback form and close telemetry', () => {
   let feedbackScope: EffectScope | undefined;
 
   afterEach(() => {
@@ -330,10 +333,11 @@ describe('reply_feedback_popover_closed telemetry', () => {
     const signedIn = shallowRef(true);
     const accountId = shallowRef<string | undefined>('user-1');
     const hosts = shallowRef<Record<string, { status: 'signedIn' | 'signedOut' }>>({});
+    const openLogin = vi.fn();
     const feedback = feedbackScope.run(() => useDesktopFeedback({
       signedIn: () => signedIn.value,
       accountId: () => accountId.value,
-      openLogin: vi.fn(),
+      openLogin,
       sessionHost: (sessionId) => sessionId.startsWith('ssh-') ? sessionId : undefined,
       hostAccounts: () => hosts.value,
       hostUserId: async () => 'user-1',
@@ -345,7 +349,7 @@ describe('reply_feedback_popover_closed telemetry', () => {
     app = createApp(defineComponent({
       setup() {
         provide(DesktopFeedbackKey, feedback);
-        return () => showActions.value ? h(TurnFeedbackActions, { target: currentTarget.value }) : null;
+        return () => [showActions.value ? h(TurnFeedbackActions, { target: currentTarget.value }) : null, h(AppToasts)];
       },
     }));
     app.use(createKimiI18n({ locale: 'en' }));
@@ -355,7 +359,7 @@ describe('reply_feedback_popover_closed telemetry', () => {
       currentTarget.value = { ...target, replyId: `reply-${replySeq}` };
       await nextTick();
     };
-    return { feedback, signedIn, accountId, hosts, showActions, nextTurn };
+    return { feedback, signedIn, accountId, hosts, showActions, nextTurn, openLogin };
   }
 
   async function clickDown(): Promise<void> {
@@ -379,6 +383,135 @@ describe('reply_feedback_popover_closed telemetry', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
   }
+
+  function detailDialog(): HTMLElement {
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="What could be better?"]');
+    expect(dialog).not.toBeNull();
+    return dialog!;
+  }
+
+  function detailSubmit(label = 'Submit'): HTMLButtonElement {
+    return detailDialog().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  }
+
+  it('requires a reason even with written details and keeps the chosen reason selected when submitting', async () => {
+    mountRealFeedback();
+    await clickDown();
+    const reason = await waitForReasons('Incorrect or incomplete');
+    await typeDetail('Some feedback');
+    expect(detailSubmit().disabled).toBe(true);
+    detailSubmit().click();
+    expect(api.updateFeedback).not.toHaveBeenCalled();
+    reason.click();
+    await nextTick();
+    expect(reason.getAttribute('aria-pressed')).toBe('true');
+    expect(detailSubmit().disabled).toBe(false);
+    let finish!: (value: { feedback_id: number }) => void;
+    api.updateFeedback.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    detailSubmit().click();
+    await vi.waitFor(() => expect(api.updateFeedback).toHaveBeenCalledExactlyOnceWith(42, {
+      kind: 'details', reasons: ['incorrect'], content: 'Some feedback', upload_session: false,
+    }, target.sessionId));
+    expect(reason.getAttribute('aria-pressed')).toBe('true');
+    finish({ feedback_id: 42 });
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+  });
+
+  it('blocks over-limit details and keeps the full text after losing and regaining focus', async () => {
+    mountRealFeedback();
+    await clickDown();
+    (await waitForReasons('Incorrect or incomplete')).click();
+    const content = `Keep the whole draft.\n${'x'.repeat(FEEDBACK_DESCRIPTION_LIMIT)}`;
+    await typeDetail(content);
+    const textarea = detailDialog().querySelector<HTMLTextAreaElement>('textarea[aria-label="Additional details"]')!;
+    textarea.focus();
+    expect(detailSubmit().disabled).toBe(true);
+    expect(textarea.getAttribute('aria-invalid')).toBe('true');
+    detailSubmit().click();
+    expect(api.updateFeedback).not.toHaveBeenCalled();
+    textarea.blur();
+    await nextTick();
+    expect(document.activeElement).not.toBe(textarea);
+    expect(textarea.value).toBe(content);
+    textarea.focus();
+    await nextTick();
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.value).toBe(content);
+    expect(detailSubmit().disabled).toBe(true);
+    await typeDetail('Edited to fit');
+    expect(detailSubmit().disabled).toBe(false);
+    detailSubmit().click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    expect(api.updateFeedback).toHaveBeenCalledExactlyOnceWith(42, {
+      kind: 'details', reasons: ['incorrect'], content: 'Edited to fit', upload_session: false,
+    }, target.sessionId);
+  });
+
+  it('keeps the reason and details after a failed submission and closes after an edited retry succeeds', async () => {
+    mountRealFeedback();
+    await clickDown();
+    const reason = await waitForReasons('Incorrect or incomplete');
+    reason.click();
+    const content = 'Details to keep after a failed submission';
+    await typeDetail(content);
+    api.updateFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 50001, msg: 'Offline', requestId: 'req' }));
+    detailSubmit().click();
+    await vi.waitFor(() => expect(detailSubmit('Retry').disabled).toBe(false));
+    expect([...document.body.querySelectorAll('[role="status"]')].some(status => status.textContent?.includes('Couldn’t submit feedback, please try again'))).toBe(true);
+    expect(detailDialog().querySelector('textarea')?.value).toBe(content);
+    expect(reason.getAttribute('aria-pressed')).toBe('true');
+    expect(api.updateFeedback).toHaveBeenNthCalledWith(1, 42, {
+      kind: 'details', reasons: ['incorrect'], content, upload_session: false,
+    }, target.sessionId);
+    await typeDetail('');
+    expect(reason.getAttribute('aria-pressed')).toBe('true');
+    detailSubmit('Retry').click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    expect(api.updateFeedback).toHaveBeenNthCalledWith(2, 42, {
+      kind: 'details', reasons: ['incorrect'], content: undefined, upload_session: false,
+    }, target.sessionId);
+    expect(api.updateFeedback).toHaveBeenCalledTimes(2);
+    expect(api.createFeedback).toHaveBeenCalledOnce();
+  });
+
+  it.each(['Good response', 'Poor response'])('shows access denial for %s and restores unrated buttons without opening login', async (label) => {
+    api.createFeedback.mockRejectedValueOnce(new DaemonApiError({ code: 40112, msg: 'Access denied', requestId: 'req' }));
+    const { openLogin } = mountRealFeedback();
+    container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click();
+    await vi.waitFor(() => expect([...document.body.querySelectorAll('[role="status"]')].some(status => status.textContent?.includes('The feedback service denied access'))).toBe(true));
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    for (const name of ['Good response', 'Poor response']) {
+      const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+      expect(button).not.toBeNull();
+      expect(button?.disabled).toBe(false);
+      expect(button?.getAttribute('aria-pressed')).toBe('false');
+    }
+    expect(openLogin).not.toHaveBeenCalled();
+    expect(api.createFeedback).toHaveBeenCalledExactlyOnceWith({
+      kind: 'turn', session_id: target.sessionId, turn_id: target.turnId, reply_id: target.replyId,
+      rating: label === 'Good response' ? 'up' : 'down', client: 'web',
+    });
+    expect(api.updateFeedback).not.toHaveBeenCalled();
+  });
+
+  it('links to the feedback guide and leaves conversation upload unchecked by default', async () => {
+    mountRealFeedback();
+    await clickDown();
+    const reason = await waitForReasons('Incorrect or incomplete');
+    const guide = detailDialog().querySelector('a[aria-label="Learn more about what you submit"]');
+    expect(guide?.getAttribute('href')).toBe('https://www.kimi.com/code/docs/en/kimi-code/feedback.html');
+    const consent = [...detailDialog().querySelectorAll('label')].find(label => label.textContent === 'Also submit this conversation')?.querySelector('input');
+    expect(consent).toBeDefined();
+    expect(consent?.checked).toBe(false);
+    reason.click();
+    await nextTick();
+    detailSubmit().click();
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).toBeNull());
+    expect(api.updateFeedback).toHaveBeenCalledExactlyOnceWith(42, {
+      kind: 'details', reasons: ['incorrect'], content: undefined, upload_session: false,
+    }, target.sessionId);
+    expect(api.uploadFeedbackSession).not.toHaveBeenCalled();
+  });
 
   it('records selected reason count and text flags exactly once when dismissed with a draft, without leaking content', async () => {
     const { feedback } = mountRealFeedback();
