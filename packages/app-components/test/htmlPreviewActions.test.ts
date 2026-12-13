@@ -2,7 +2,7 @@
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
+import { FetchTurnFileContentKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { OpenHtmlFileInPanelKey } from '@moonshot-ai/app-core/contracts';
 import type { FileData, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import FilePreview from '../src/FilePreview.vue';
@@ -32,7 +32,6 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
-  vi.unstubAllGlobals();
 });
 
 const SYSTEM_LABEL = 'Open in system browser';
@@ -43,6 +42,7 @@ function mount(component: object, props: Record<string, unknown>, injections: { 
   app.use(createKimiI18n({ locale: 'en' }));
   if (injections.openWithDefaultApp !== undefined) app.provide(OpenWithDefaultAppKey, injections.openWithDefaultApp);
   if (injections.openInPanel !== undefined) app.provide(OpenHtmlFileInPanelKey, () => injections.openInPanel);
+  app.provide(FetchTurnFileContentKey, () => new Promise(() => {}));
   app.mount(host);
   return host;
 }
@@ -94,7 +94,7 @@ describe('turn diff toolbar', () => {
   it('shows both open actions for an HTML change and routes them with the absolute path', () => {
     const openWithDefaultApp = vi.fn(async () => true);
     const openInPanel = vi.fn();
-    const el = mount(TurnDiffPanel, { change, cwd: '/work' }, { openWithDefaultApp, openInPanel });
+    const el = mount(TurnDiffPanel, { change, daemonTurnId: 1, cwd: '/work' }, { openWithDefaultApp, openInPanel });
     const system = el.querySelector<HTMLButtonElement>(`button[aria-label="${SYSTEM_LABEL}"]`);
     const panel = el.querySelector<HTMLButtonElement>(`button[aria-label="${PANEL_LABEL}"]`);
     expect(system).not.toBeNull();
@@ -107,13 +107,13 @@ describe('turn diff toolbar', () => {
 
   it('shows no open actions for an HTML change on a remote device', () => {
     workspaceLocation.local.value = false;
-    const el = mount(TurnDiffPanel, { change, cwd: '/srv' }, { openWithDefaultApp: vi.fn(async () => true), openInPanel: vi.fn() });
+    const el = mount(TurnDiffPanel, { change, daemonTurnId: 1, cwd: '/srv' }, { openWithDefaultApp: vi.fn(async () => true), openInPanel: vi.fn() });
     expect(el.querySelector(`button[aria-label="${SYSTEM_LABEL}"]`)).toBeNull();
     expect(el.querySelector(`button[aria-label="${PANEL_LABEL}"]`)).toBeNull();
   });
 
   it('shows no open actions for a non-HTML change', () => {
-    const el = mount(TurnDiffPanel, { change: { path: 'src/main.ts', added: 1, removed: 0 }, cwd: '/work' }, { openWithDefaultApp: vi.fn(async () => true), openInPanel: vi.fn() });
+    const el = mount(TurnDiffPanel, { change: { path: 'src/main.ts', added: 1, removed: 0 }, daemonTurnId: 1, cwd: '/work' }, { openWithDefaultApp: vi.fn(async () => true), openInPanel: vi.fn() });
     expect(el.querySelector(`button[aria-label="${SYSTEM_LABEL}"]`)).toBeNull();
     expect(el.querySelector(`button[aria-label="${PANEL_LABEL}"]`)).toBeNull();
   });

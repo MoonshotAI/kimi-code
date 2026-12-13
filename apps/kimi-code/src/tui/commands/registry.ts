@@ -1,10 +1,12 @@
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { isAbsolute, parse, sep } from 'node:path';
 import { basename, dirname, join, relative, resolve } from 'pathe';
 
-import type { AutocompleteItem } from '@moonshot-ai/pi-tui';
+import type { AutocompleteItem, TuiMode } from '@moonshot-ai/pi-tui';
 
 import { completeLeadingArg, type ArgCompletionSpec } from './complete-args';
+import { isExperimentalFlagEnabled } from './experimental-flags';
 import type { KimiSlashCommand, SlashCommandAvailability } from './types';
 
 const GOAL_ARG_COMPLETIONS: readonly ArgCompletionSpec[] = [
@@ -58,14 +60,15 @@ export function towerArgumentCompletions(argumentPrefix: string): AutocompleteIt
 }
 
 export function addDirArgumentCompletions(argumentPrefix: string): AutocompleteItem[] | null {
-  if (isPathLikeAddDirArgument(argumentPrefix)) {
-    return completeAddDirPath(argumentPrefix);
+  const pathPrefix = sep === '\\' ? argumentPrefix.replaceAll('\\', '/') : argumentPrefix;
+  if (isPathLikeAddDirArgument(pathPrefix)) {
+    return completeAddDirPath(pathPrefix);
   }
   return completeLeadingArg(ADD_DIR_ARG_COMPLETIONS, argumentPrefix);
 }
 
 function isPathLikeAddDirArgument(argumentPrefix: string): boolean {
-  return argumentPrefix === '.' || argumentPrefix === '..' || argumentPrefix.startsWith('./') || argumentPrefix.startsWith('../') || argumentPrefix.startsWith('/') || argumentPrefix.startsWith('~');
+  return argumentPrefix === '.' || argumentPrefix === '..' || argumentPrefix.startsWith('./') || argumentPrefix.startsWith('../') || isAbsolute(argumentPrefix) || argumentPrefix.startsWith('~');
 }
 
 function completeAddDirPath(argumentPrefix: string): AutocompleteItem[] | null {
@@ -105,16 +108,21 @@ function expandHomePrefix(argumentPrefix: string): string {
 }
 
 function getDirectoryCompletionParentInput(argumentPrefix: string, expandedPrefix: string): string {
-  if (argumentPrefix === '/') return '/';
+  if (isFilesystemRoot(argumentPrefix)) return argumentPrefix;
   if (argumentPrefix === '~/') return homedir();
   if (argumentPrefix.endsWith('/')) return expandedPrefix.slice(0, -1);
   return dirname(expandedPrefix);
 }
 
 function resolveDirectoryCompletionParent(parentInput: string): string {
+  if (isFilesystemRoot(parentInput)) return parentInput;
   if (parentInput === '~') return homedir();
   if (parentInput.startsWith('~/')) return join(homedir(), parentInput.slice(2));
   return resolve(parentInput);
+}
+
+function isFilesystemRoot(path: string): boolean {
+  return path.length > 0 && parse(path).root === path;
 }
 
 function isDirectoryPath(path: string, isDirectory: boolean, isSymlink: boolean): boolean {
@@ -237,6 +245,15 @@ export const BUILTIN_SLASH_COMMANDS = [
     availability: 'always',
   },
   {
+    name: 'find',
+    aliases: [],
+    description: 'Search the conversation',
+    priority: 80,
+    argumentHint: '[query]',
+    availability: 'always',
+    visible: ({ tuiMode }) => tuiMode === 'fullscreen',
+  },
+  {
     name: 'new',
     aliases: ['clear'],
     description: 'Start a fresh session in the current environment',
@@ -246,6 +263,12 @@ export const BUILTIN_SLASH_COMMANDS = [
     name: 'sessions',
     aliases: ['resume'],
     description: 'Browse and resume sessions',
+    priority: 80,
+  },
+  {
+    name: 'worktree',
+    aliases: [],
+    description: 'Open, create, or delete worktrees of this repository',
     priority: 80,
   },
   {
@@ -279,9 +302,9 @@ export const BUILTIN_SLASH_COMMANDS = [
     completeArgs: addDirArgumentCompletions,
   },
   {
-    name: 'experiments',
-    aliases: ['experimental'],
-    description: 'Manage experimental features',
+    name: 'lab',
+    aliases: ['experiments', 'experimental'],
+    description: 'Open Lab to manage Beta and Experimental features',
     priority: 60,
     availability: 'idle-only',
   },
@@ -353,6 +376,12 @@ export const BUILTIN_SLASH_COMMANDS = [
     description: 'Show current session and runtime status',
     priority: 60,
     availability: 'always',
+  },
+  {
+    name: 'workspace',
+    aliases: [],
+    description: 'Switch to a business or personal workspace',
+    priority: 60,
   },
   {
     name: 'feedback',
@@ -458,11 +487,35 @@ export const BUILTIN_SLASH_COMMANDS = [
 export type BuiltinSlashCommand = (typeof BUILTIN_SLASH_COMMANDS)[number];
 export type BuiltinSlashCommandName = BuiltinSlashCommand['name'];
 
+export function isSlashCommandVisible(
+  command: KimiSlashCommand,
+  tuiMode: TuiMode,
+): boolean {
+  return (
+    isExperimentalFlagEnabled(command.experimentalFlag) &&
+    (command.visible?.({ tuiMode }) ?? true)
+  );
+}
+
 export function findBuiltInSlashCommand(commandName: string): BuiltinSlashCommand | undefined {
   const commands = BUILTIN_SLASH_COMMANDS as readonly KimiSlashCommand<BuiltinSlashCommandName>[];
   return commands.find(
     (command) => command.name === commandName || command.aliases.includes(commandName),
   ) as BuiltinSlashCommand | undefined;
+}
+
+export function findVisibleBuiltInSlashCommand(
+  commandName: string,
+  tuiMode: TuiMode,
+): BuiltinSlashCommand | undefined {
+  const command = findBuiltInSlashCommand(commandName);
+  return command !== undefined && isSlashCommandVisible(command, tuiMode) ? command : undefined;
+}
+
+export function getVisibleBuiltInSlashCommands(tuiMode: TuiMode): KimiSlashCommand[] {
+  return sortSlashCommands(
+    BUILTIN_SLASH_COMMANDS.filter((command) => isSlashCommandVisible(command, tuiMode)),
+  );
 }
 
 export function resolveSlashCommandAvailability(

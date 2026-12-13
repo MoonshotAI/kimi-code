@@ -14,6 +14,7 @@ export default {
   openPr: 'Open pull request',
   options: 'Options',
   copySessionId: 'Copy session ID',
+  copySessionLink: 'Copy session link',
   pinSession: 'Pin',
   unpinSession: 'Unpin',
   renameSession: 'Rename',
@@ -28,7 +29,6 @@ export default {
   sessionInfo: 'Session info',
   showSessionInfo: 'Show session info',
   hideSessionInfo: 'Hide session info',
-  sessionInfoWideTable: 'Restore the default table width to show session info',
   sessionInfoLoadFailed: 'Couldn’t load folder info',
   sessionInfoNonGit: 'Not a Git repository',
   sessionInfoPrimary: 'Primary',
@@ -38,4 +38,5 @@ export default {
   sessionInfoOpenedTabs: 'Open tabs',
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
+  debugContextMenu: 'Show hidden context',
 };

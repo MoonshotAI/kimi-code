@@ -1,18 +1,13 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 
 import { join } from 'pathe';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { parseBooleanEnv } from '#/_base/utils/env';
-import { LifecycleScope } from '#/app/scopes';
-
+import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
-  ISessionLockService,
   SessionLockHolds,
   sessionOccupiedError,
   type SessionLockHolder,
@@ -34,24 +29,6 @@ const UNREADABLE_HOLDER: SessionLockHolder = {
 type ClaimOutcome =
   | { readonly claimed: true }
   | { readonly claimed: false; readonly holder: SessionLockHolder | undefined };
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EPERM') return false;
-  }
-  if (process.platform === 'win32') return true;
-  try {
-    const stat = execFileSync('ps', ['-p', String(pid), '-o', 'stat='], {
-      encoding: 'utf8',
-      timeout: 1000,
-    });
-    return !stat.trim().startsWith('Z');
-  } catch {
-    return true;
-  }
-}
 
 const CLIENT_DISPLAY_NAMES: Record<string, string> = {
   kimi_code_cli: 'Kimi Code CLI',
@@ -83,13 +60,14 @@ export class SessionLockService extends SessionLockHolds {
     this.disabled = parseBooleanEnv(bootstrap.getEnv(SESSION_LOCK_ENV)) === false;
   }
 
-  protected publish(sessionId: string): string {
+  protected publish(sessionId: string, required = false): string {
     const token = `${process.pid}:${randomUUID()}`;
-    if (this.disabled) return token;
+    if (this.disabled && !required) return token;
     let outcome: ClaimOutcome;
     try {
       outcome = this.claim(this.lockPath(sessionId), token);
     } catch (error) {
+      if (required) throw error;
       this.log.warn('session lock unavailable; continuing without lock', {
         sessionId,
         error: error instanceof Error ? error.message : String(error),
@@ -202,6 +180,10 @@ export class SessionLockService extends SessionLockHolds {
     } catch {
       return UNREADABLE_HOLDER;
     }
+    const liveness =
+      typeof parsed.liveness === 'string' && parsed.liveness.length > 0
+        ? parsed.liveness
+        : undefined;
     return {
       version: typeof parsed.version === 'number' ? parsed.version : UNREADABLE_HOLDER.version,
       token: typeof parsed.token === 'string' ? parsed.token : UNREADABLE_HOLDER.token,
@@ -215,17 +197,16 @@ export class SessionLockService extends SessionLockHolds {
           : UNREADABLE_HOLDER.clientIdentity,
       clientDisplayName:
         typeof parsed.clientDisplayName === 'string' ? parsed.clientDisplayName : undefined,
+      ...(liveness === undefined ? {} : { liveness }),
     };
   }
 
   private alive(holder: SessionLockHolder): boolean {
-    if (holder.hostname !== '' && holder.hostname !== this.hostname) return true;
-    if (!pidAlive(holder.pid)) return false;
-    const bootTime = Date.now() - os.uptime() * 1000;
-    return holder.startedAt >= bootTime;
+    return processStampAlive(holder, this.hostname);
   }
 
   private payload(token: string): string {
+    const liveness = currentProcessLiveness();
     return JSON.stringify({
       version: LOCK_FILE_VERSION,
       token,
@@ -234,6 +215,7 @@ export class SessionLockService extends SessionLockHolds {
       startedAt: Date.now(),
       clientIdentity: this.clientIdentity,
       clientDisplayName: this.clientDisplayName,
+      ...(liveness === undefined ? {} : { liveness }),
     } satisfies SessionLockHolder);
   }
 
@@ -255,11 +237,3 @@ export class SessionLockService extends SessionLockHolds {
     return join(this.lockDir, `${sessionId}.lock`);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  ISessionLockService,
-  SessionLockService,
-  ScopeActivation.OnScopeCreated,
-  'storage',
-);

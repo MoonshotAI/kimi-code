@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
+import { build } from 'tsdown';
 
 const appRoot = resolve(import.meta.dirname, '..');
 const packageScript = join(appRoot, 'scripts', 'vsix-package.mjs');
@@ -56,6 +57,23 @@ describe('VSIX package CLI (target planning and validation)', () => {
     expect(result.stderr).toContain('Unknown VSIX target "plan9-x64"');
     expect(result.stderr).toContain('win32-arm64');
   });
+
+  it('bundles uuid into the extension entry', async () => {
+    const outputDir = await makeTempDir('kimi-extension-bundle-');
+    const result = await build({
+      cwd: appRoot,
+      config: join(appRoot, 'tsdown.config.ts'),
+      outDir: join(outputDir, 'dist'),
+      logLevel: 'silent',
+    });
+
+    try {
+      const source = await readFile(join(outputDir, 'dist', 'extension.js'), 'utf8');
+      expect(source).not.toMatch(/from ['"]uuid['"]/);
+    } finally {
+      for (const bundle of result.bundles) await bundle[Symbol.asyncDispose]();
+    }
+  }, 30_000);
 });
 
 describe('VSIX verifier CLI (package contract and failure details)', () => {
@@ -158,11 +176,11 @@ describe('VSIX verifier CLI (package contract and failure details)', () => {
     expect(result.stderr).toContain('Forbidden package path segment "runtime"');
   });
 
-  it('rejects a persisted state directory inside the package', async () => {
+  it('rejects a leftover better-sqlite3 native binding inside the package', async () => {
     const fixture = await makeVsixFixture('win32-x64');
-    const stateDir = join(fixture, 'extension', 'state');
-    await mkdir(stateDir, { recursive: true });
-    await writeFile(join(stateDir, 'extension.json'), '{}');
+    const sqliteDir = join(fixture, 'extension', 'dist', 'better-sqlite3');
+    await mkdir(sqliteDir, { recursive: true });
+    await writeFile(join(sqliteDir, 'win32-x64.node'), 'unexpected native binding');
 
     const result = runNode(verifierScript, [
       '--target',
@@ -172,7 +190,7 @@ describe('VSIX verifier CLI (package contract and failure details)', () => {
     ]);
 
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Forbidden package path segment "state"');
+    expect(result.stderr).toContain('Legacy CLI/runtime artifact found');
   });
 });
 

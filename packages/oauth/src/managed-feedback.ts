@@ -21,6 +21,7 @@ export interface FetchSubmitFeedbackError {
   readonly kind: 'error';
   readonly status?: number;
   readonly message: string;
+  readonly cause?: unknown;
 }
 
 export type FetchSubmitFeedbackResult = FetchSubmitFeedbackOk | FetchSubmitFeedbackError;
@@ -29,11 +30,18 @@ export function kimiCodeFeedbackUrl(baseUrl?: string): string {
   return `${(baseUrl ?? kimiCodeBaseUrl()).replace(/\/+$/, '')}/feedback`;
 }
 
+export type FeedbackAction = 'update' | 'upload_url' | 'upload_complete';
+
+export function feedbackActionUrl(feedbackUrl: string, action: FeedbackAction): string {
+  return `${feedbackUrl.replace(/\/+$/, '')}/${action}`;
+}
+
 export interface FeedbackRequestOptions {
   readonly timeoutMs?: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly redirect?: 'error';
   readonly signal?: AbortSignal;
+  readonly dispatcher?: unknown;
 }
 
 export async function fetchSubmitFeedback(
@@ -61,8 +69,9 @@ export async function fetchUpdateFeedback(
   url: string,
   accessToken: string,
   body: UpdateFeedbackBody,
+  opts: FeedbackRequestOptions = {},
 ): Promise<{ readonly kind: 'ok' } | FetchSubmitFeedbackError> {
-  const result = await postFeedbackJson(`${url.replace(/\/+$/, '')}/update`, accessToken, body, { redirect: 'error' }, 'update');
+  const result = await postFeedbackJson(feedbackActionUrl(url, 'update'), accessToken, body, { ...opts, redirect: 'error' }, 'update');
   return result.kind === 'error' ? result : { kind: 'ok' };
 }
 
@@ -72,6 +81,9 @@ const failureMessages = {
   upload: 'Feedback upload request failed',
 } as const;
 
+export const FEEDBACK_REQUEST_TIMEOUT_MS = 8_000;
+export const FEEDBACK_PRESIGN_TIMEOUT_MS = 30_000;
+
 export async function postFeedbackJson(
   url: string,
   accessToken: string,
@@ -80,7 +92,9 @@ export async function postFeedbackJson(
   operation: keyof typeof failureMessages,
 ): Promise<{ kind: 'ok'; payload: unknown } | FetchSubmitFeedbackError> {
   const failure = failureMessages[operation];
-  const timeout = AbortSignal.timeout(opts.timeoutMs ?? 8000);
+  const timeout = AbortSignal.timeout(
+    opts.timeoutMs ?? (operation === 'upload' ? FEEDBACK_PRESIGN_TIMEOUT_MS : FEEDBACK_REQUEST_TIMEOUT_MS),
+  );
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -93,7 +107,8 @@ export async function postFeedbackJson(
       body: JSON.stringify(body),
       signal: opts.signal === undefined ? timeout : AbortSignal.any([timeout, opts.signal]),
       redirect: opts.redirect,
-    });
+      ...(opts.dispatcher === undefined ? {} : { dispatcher: opts.dispatcher }),
+    } as RequestInit);
     if (!res.ok) {
       return { kind: 'error', status: res.status, message: await readApiErrorMessage(res, `${failure}: HTTP ${res.status}`) };
     }
@@ -105,9 +120,9 @@ export async function postFeedbackJson(
     return { kind: 'ok', payload };
   } catch (error) {
     if (timeout.aborted) {
-      return { kind: 'error', message: operation === 'upload' ? 'Feedback upload request timed out.' : `${failure}: request timed out.` };
+      return { kind: 'error', message: operation === 'upload' ? 'Feedback upload request timed out.' : `${failure}: request timed out.`, cause: error };
     }
-    return { kind: 'error', message: `${failure}: ${error instanceof Error ? error.message : String(error)}` };
+    return { kind: 'error', message: `${failure}: ${error instanceof Error ? error.message : String(error)}`, cause: error };
   }
 }
 

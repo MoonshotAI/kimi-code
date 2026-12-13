@@ -11,6 +11,7 @@ import { LLM_NOT_SET_MESSAGE, NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi
 import { isAbortError } from '../utils/errors';
 import { formatErrorMessage } from '../utils/event-payload';
 import { buildExportMarkdown } from '../utils/export-markdown';
+import { hasUnavailableSessionModel } from '../utils/model-switch';
 import { sessionWorkDir } from '../utils/session-work-dir';
 import type { SlashCommandHost } from './dispatch';
 
@@ -43,8 +44,7 @@ export async function handleTitleCommand(host: SlashCommandHost, args: string): 
   host.showStatus(`Session title set to: ${newTitle}`);
 }
 
-export async function handleForkCommand(host: SlashCommandHost, args: string): Promise<void> {
-  void args;
+export async function handleForkCommand(host: SlashCommandHost, _args: string): Promise<void> {
   const session = host.session;
   if (session === undefined) {
     host.showError(NO_ACTIVE_SESSION_MESSAGE);
@@ -165,6 +165,7 @@ export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
     host.showError(LLM_NOT_SET_MESSAGE);
     return;
   }
+  if (hasUnavailableSessionModel(host)) return;
 
   host.deferUserMessages = true;
   host.beginSessionRequest();
@@ -172,7 +173,7 @@ export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
     await session.init();
     host.track('init_complete');
     host.streamingUI.timeline.turnEnded('completed');
-    host.streamingUI.finalizeTurn((item) => {
+    host.streamingUI.finalizeTurnlessRequest((item) => {
       host.sendQueuedMessage(session, item);
     });
   } catch (error) {

@@ -1,6 +1,7 @@
 
+import { getClientApi } from './api';
 import { reactive } from 'vue';
-import { getKimiWebApi } from './deps';
+import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import type {
   AppSession,
   BatchSessionResponse,
@@ -101,6 +102,7 @@ export interface SessionAdminBatchOutcome {
 }
 
 export function useSessionAdmin(deps: UseSessionAdminDeps) {
+  const { listUnseenWorkspaces } = useWorkspaceLoader();
   const state = reactive<SessionAdminState>({
     filters: { workspaceIds: [], status: 'all', updatedFrom: '', updatedTo: '' },
     page: 1,
@@ -126,12 +128,13 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
     const serial = ++requestSerial;
     state.loading = true;
     try {
-      const page = await getKimiWebApi().listSessions(
+      const page = await getClientApi().listSessions(
         buildSessionAdminQuery(state.filters, state.page, state.pageSize),
       );
       if (serial !== requestSerial) return;
       state.items = page.items;
       state.total = page.total;
+      void listUnseenWorkspaces(page.items);
       for (const item of page.items) {
         if (state.selectedArchivedById.has(item.id)) {
           state.selectedArchivedById.set(item.id, item.archived);
@@ -274,7 +277,7 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
       const collected: Array<{ id: string; archived: boolean }> = [];
       let pageToken: string | undefined;
       for (;;) {
-        const page = await getKimiWebApi().listSessionIds({
+        const page = await getClientApi().listSessionIds({
           ...input,
           pageSize: SESSION_ADMIN_IDS_PAGE_SIZE,
           pageToken,
@@ -340,11 +343,11 @@ export function useSessionAdmin(deps: UseSessionAdminDeps) {
   }
 
   async function archiveSessions(ids: string[]): Promise<SessionAdminBatchOutcome> {
-    return runBatch(ids, true, (input) => getKimiWebApi().archiveSessions(input));
+    return runBatch(ids, true, (input) => getClientApi().archiveSessions(input));
   }
 
   async function restoreSessions(ids: string[]): Promise<SessionAdminBatchOutcome> {
-    return runBatch(ids, false, (input) => getKimiWebApi().restoreSessions(input));
+    return runBatch(ids, false, (input) => getClientApi().restoreSessions(input));
   }
 
   return {

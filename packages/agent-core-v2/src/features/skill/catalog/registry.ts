@@ -1,5 +1,11 @@
 import { escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 
+import {
+  normalizeSkillConfigPath,
+  skillLookupNames,
+  type SkillDisablePolicy,
+} from './skillDisablePolicy';
+import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
@@ -28,12 +34,23 @@ export class InMemorySkillCatalog implements SkillCatalog {
   private readonly byPluginAndName = new Map<string, SkillDefinition>();
   private readonly roots: string[] = [];
   private readonly skipped: SkippedSkill[] = [];
+  private readonly disabledNames = new Set<string>();
+  private readonly disabledPaths = new Set<string>();
+
+  constructor(
+    private readonly disablePolicy?: SkillDisablePolicy,
+    private readonly parent?: SkillCatalog,
+  ) {}
 
   registerBuiltinSkill(skill: SkillDefinition): void {
     this.register(skill.source === 'builtin' ? skill : { ...skill, source: 'builtin' });
   }
 
   register(skill: SkillDefinition, options: { readonly replace?: boolean } = {}): void {
+    if (this.disablePolicy?.isDisabled(skill) === true) {
+      this.recordDisabled(skill);
+      return;
+    }
     const plugin = skill.plugin;
     if (plugin !== undefined) {
       this.registerPluginSkill(skill, plugin, options);
@@ -52,6 +69,10 @@ export class InMemorySkillCatalog implements SkillCatalog {
   ): void {
     const grouped = new Map<string, SkillDefinition[]>();
     for (const input of skills) {
+      if (this.disablePolicy?.isDisabled(input) === true) {
+        this.recordDisabled(input);
+        continue;
+      }
       const { key, skill } = catalogVariant(input);
       const variants = grouped.get(key) ?? [];
       if (!variants.some((variant) => variant.path === skill.path)) variants.push(skill);
@@ -64,8 +85,53 @@ export class InMemorySkillCatalog implements SkillCatalog {
     }
   }
 
+  isDisabled(name: string, path?: string): boolean {
+    if (path !== undefined) {
+      return (
+        this.disablePolicy?.isDisabled({ name: '', path }) === true ||
+        this.disabledPaths.has(normalizeSkillConfigPath(path)) ||
+        this.disabledPaths.has(this.disablePolicy?.canonicalPath(path) ?? normalizeSkillConfigPath(path)) ||
+        (this.parent?.isDisabled(name, path) ?? false)
+      );
+    }
+    return this.disabledNames.has(normalizeSkillName(name)) || (this.parent?.isDisabled(name) ?? false);
+  }
+
+  private recordDisabled(skill: SkillDefinition): void {
+    for (const name of skillLookupNames(skill)) this.disabledNames.add(name);
+    this.disabledPaths.add(normalizeSkillConfigPath(skill.path));
+    this.disabledPaths.add(this.disablePolicy?.canonicalPath(skill.path) ?? normalizeSkillConfigPath(skill.path));
+    this.recordSkipped([
+      {
+        path: skill.path,
+        type: skill.metadata.type ?? 'skill',
+        reason: 'disabled',
+      },
+    ]);
+  }
+
   recordSkipped(skills: readonly SkippedSkill[]): void {
     this.skipped.push(...skills);
+  }
+
+  applyContribution(contribution: SkillContribution): void {
+    const variants = contribution.variants ?? contribution.skills;
+    for (const skill of contribution.skills) {
+      if (this.disablePolicy?.isDisabled(skill) === true) {
+        this.recordDisabled(skill);
+        const fallback = variants.find(
+          (candidate) =>
+            this.disablePolicy?.isDisabled(candidate) !== true &&
+            catalogVariant(candidate).key === catalogVariant(skill).key,
+        );
+        if (fallback !== undefined) this.register(fallback, { replace: true });
+        continue;
+      }
+      this.register(skill, { replace: true });
+    }
+    this.registerVariants(variants, { replace: true });
+    this.addRoots(contribution.scannedRoots ?? []);
+    this.recordSkipped(contribution.skipped ?? []);
   }
 
   addRoots(roots: readonly string[]): void {

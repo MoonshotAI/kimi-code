@@ -1,7 +1,6 @@
-import { FILE_ID_REGEX } from '@moonshot-ai/agent-core-v2/app/file/fileService';
-import { hostIdSchema } from '@moonshot-ai/agent-core-v2/app/hostsConfig/configSection';
 import { z } from 'zod';
 import { feedbackReasonIdSchema } from './feedback-reasons';
+import { FILE_ID_REGEX, hostIdSchema } from './primitives';
 
 const identifier = z.string().trim().min(1).max(200);
 const content = z.string().trim().min(1).max(2000);
@@ -10,7 +9,7 @@ const client = z.enum(['desktop', 'web']);
 export const createFeedbackSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('global'),
-    source: z.enum(['sidebar', 'command']),
+    source: z.enum(['user_menu', 'sidebar', 'command', 'menu']),
     category: z.enum(['bug', 'suggestion', 'other']),
     content,
     session_id: identifier.optional(),

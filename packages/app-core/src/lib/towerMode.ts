@@ -1,7 +1,7 @@
 export const TOWER_STATUS_PROMPT =
-  'Report the current tower status: call TowerStatus and give a compact summary.';
+  'Report the current tower status: call tower.status() via TowerExec and give a compact summary.';
 export const TOWER_TEARDOWN_PROMPT =
-  'Tear down the tower: call TowerTeardown and report what it did. It refuses to destroy dirty worktrees unless forced.';
+  'Tear down the tower: call tower.teardown() via TowerExec and report what it did. It refuses to destroy dirty worktrees unless forced.';
 
 let towerWriteSeq = 0;
 

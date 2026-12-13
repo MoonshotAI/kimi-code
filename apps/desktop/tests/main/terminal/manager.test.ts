@@ -1,13 +1,16 @@
 import { describe, it, expect, vi } from 'vitest';
-
+import { resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
 import {
   createTerminalManager,
   defaultShellEnv,
   resolveDefaultShell,
+  resolveSshExecutable,
   type PtyProcess,
   type SpawnPty,
   type TerminalManagerDeps,
 } from '../../../src/main/terminal/manager';
+
+vi.mock('electron', () => ({ app: {} }));
 
 class FakePty implements PtyProcess {
   written: string[] = [];
@@ -128,6 +131,22 @@ describe('defaultShellEnv', () => {
 });
 
 describe('createTerminalManager', () => {
+  it.each(['C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'C:\\Windows\\System32\\cmd.exe'])(
+    'keeps the original Windows environment for %s after selecting bundled Bash', async (shell) => {
+      const env = { Path: 'C:\\Windows\\System32;D:\\User Tools', COMSPEC: 'C:\\Windows\\System32\\cmd.exe' };
+      const original = { ...env };
+      const { deps, spawns } = makeDeps({ platform: 'win32', env, pathExists: path => path === shell });
+      const terminal = createTerminalManager(deps);
+      const runtime = await resolveWindowsBashEnv({
+        platform: 'win32', runtimeRoot: 'D:\\App\\windows-bash', env, fileExists: path => path.startsWith('D:\\App\\windows-bash\\'),
+      });
+      expect(runtime?.['Path']).toBe(`D:\\App\\windows-bash\\usr\\bin;${original.Path}`);
+      await terminal.create();
+      expect(spawns[0]?.file).toBe(shell);
+      expect(spawns[0]?.options['env']).toEqual(original);
+    },
+  );
+
   it('spawns the default shell with cwd, env and clamped dimensions', async () => {
     const { deps, spawns } = makeDeps();
     const manager = createTerminalManager(deps);
@@ -354,5 +373,57 @@ describe('createTerminalManager', () => {
     const second = await manager.create({});
     void second;
     expect(() => manager.killAll()).not.toThrow();
+  });
+});
+
+
+describe('resolveSshExecutable', () => {
+  const exists = (paths: string[]) => (p: string) => paths.includes(p);
+
+  it('keeps bare ssh on POSIX platforms', () => {
+    expect(resolveSshExecutable('darwin', {}, () => false)).toBe('ssh');
+    expect(resolveSshExecutable('linux', {}, () => false)).toBe('ssh');
+  });
+
+  it('resolves ssh.exe from Windows PATH including quoted and final entries, falling back to OpenSSH and Git', () => {
+    const custom = 'C:\\Tools\\bin\\ssh.exe';
+    const openSsh = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
+    const gitSsh = 'C:\\Program Files\\Git\\usr\\bin\\ssh.exe';
+
+    expect(
+      resolveSshExecutable(
+        'win32',
+        { PATH: 'C:\\Other;"C:\\Tools\\bin"' },
+        exists([custom, openSsh]),
+      ),
+    ).toBe(custom);
+
+    expect(
+      resolveSshExecutable('win32', { SystemRoot: 'C:\\Windows', PATH: '' }, exists([openSsh])),
+    ).toBe(openSsh);
+
+    expect(
+      resolveSshExecutable(
+        'win32',
+        { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+        exists([gitSsh]),
+      ),
+    ).toBe(gitSsh);
+
+    expect(resolveSshExecutable('win32', {}, () => false)).toBe('ssh.exe');
+  });
+
+  it('passes an absolute ssh.exe path to spawnPty for remote Windows terminals', async () => {
+    const openSsh = 'C:\\Windows\\System32\\OpenSSH\\ssh.exe';
+    const { deps, spawns } = makeDeps({
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows', USERPROFILE: 'C:\\Users\\u' },
+      homeDir: 'C:\\Users\\u',
+      pathExists: exists([openSsh]),
+    });
+    const manager = createTerminalManager(deps);
+    const info = await manager.create({ ssh: { host: 'dev@example.com' } });
+    expect(info.shell).toBe('ssh');
+    expect(spawns[0]?.file).toBe(openSsh);
   });
 });

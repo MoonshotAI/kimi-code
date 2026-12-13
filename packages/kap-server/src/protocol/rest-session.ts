@@ -1,15 +1,16 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import {
+  baseUpdateSessionProfileRequestSchema,
   sessionAgentConfigPartialSchema,
   sessionWarningSchema,
   sessionWarningsResponseSchema,
-  updateSessionProfileRequestSchema as engineUpdateSessionProfileRequestSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 import { ErrorCode } from './error-codes';
 import { pendingInteractionSchema } from './interaction';
+import { deleteSessionWorktreeOutcomeSchema } from './rest-worktree';
 import {
   creationOnlyProfileSchema,
   sessionActivitySchema,
@@ -17,15 +18,16 @@ import {
   sessionForkSchema,
   sessionSchema,
 } from './session';
+import { clientKindSchema, importableClientKindSchema, visibilityClientKindSchema } from './workspace';
 import { agentStateSchema } from './ws-agent';
 
 export { sessionWarningSchema, sessionWarningsResponseSchema };
 export type {
   SessionWarning,
   SessionWarningsResponse,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
-export const updateSessionProfileRequestSchema = engineUpdateSessionProfileRequestSchema.extend({
+export const updateSessionProfileRequestSchema = baseUpdateSessionProfileRequestSchema.extend({
   agent_config: sessionAgentConfigPartialSchema
     .extend({ profile: creationOnlyProfileSchema })
     .optional(),
@@ -47,7 +49,7 @@ const booleanQueryParam = z.preprocess(
   z.boolean().optional(),
 );
 
-const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
+export const repeatedParam = <T extends z.ZodTypeAny>(item: T) =>
   z.union([item, z.array(item).min(1)]).optional();
 
 export const sessionsSortSchema = z.enum([
@@ -260,18 +262,22 @@ export const listSessionsResponseSchema = z.union([
 ]);
 export type ListSessionsResponse = z.infer<typeof listSessionsResponseSchema>;
 
+const batchSessionIdsSchema = z.array(z.string().min(1)).min(1);
+
+function refineBatchSessionIds(value: { ids: string[] }, ctx: z.RefinementCtx): void {
+  if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
+      path: ['ids'],
+      params: { code: ErrorCode.VALIDATION_FAILED },
+    });
+  }
+}
+
 export const batchSessionsRequestSchema = z
-  .object({ ids: z.array(z.string().min(1)).min(1) })
-  .superRefine((value, ctx) => {
-    if (new Set(value.ids).size > SESSIONS_BATCH_IDS_MAX) {
-      ctx.addIssue({
-        code: 'custom',
-        message: `ids must contain at most ${SESSIONS_BATCH_IDS_MAX} unique entries`,
-        path: ['ids'],
-        params: { code: ErrorCode.VALIDATION_FAILED },
-      });
-    }
-  });
+  .object({ ids: batchSessionIdsSchema })
+  .superRefine(refineBatchSessionIds);
 export type BatchSessionsRequest = z.infer<typeof batchSessionsRequestSchema>;
 
 export const batchSessionsResponseSchema = z.object({
@@ -286,6 +292,48 @@ export const batchSessionsResponseSchema = z.object({
   failed: z.number().int(),
 });
 export type BatchSessionsResponse = z.infer<typeof batchSessionsResponseSchema>;
+
+export const importableSessionsQuerySchema = z.object({
+  target: visibilityClientKindSchema,
+  client_kinds: repeatedParam(importableClientKindSchema),
+  q: z.string().max(200).optional(),
+  session_id: z.string().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  cursor: z.string().min(1).optional(),
+});
+export type ImportableSessionsQuery = z.infer<typeof importableSessionsQuerySchema>;
+
+export const importableSessionSchema = z.object({
+  id: z.string(),
+  title: z.string().optional(),
+  client_kind: clientKindSchema.optional(),
+  workspace_id: z.string(),
+  cwd: z.string().optional(),
+  updated_at: z.string(),
+  archived: z.boolean(),
+});
+export type ImportableSession = z.infer<typeof importableSessionSchema>;
+
+export const importableSessionGroupSchema = z.object({
+  key: z.string(),
+  cwd: z.string().optional(),
+  workspace_id: z.string(),
+  total: z.number().int().nonnegative(),
+  items: z.array(importableSessionSchema),
+});
+export type ImportableSessionGroup = z.infer<typeof importableSessionGroupSchema>;
+
+export const importableSessionsResponseSchema = z.object({
+  total: z.number().int().nonnegative(),
+  groups: z.array(importableSessionGroupSchema),
+  next_cursor: z.string().optional(),
+});
+export type ImportableSessionsResponse = z.infer<typeof importableSessionsResponseSchema>;
+
+export const importSessionsRequestSchema = z
+  .object({ ids: batchSessionIdsSchema, target: visibilityClientKindSchema })
+  .superRefine(refineBatchSessionIds);
+export type ImportSessionsRequest = z.infer<typeof importSessionsRequestSchema>;
 
 export const getSessionResponseSchema = sessionSchema;
 export type GetSessionResponse = z.infer<typeof getSessionResponseSchema>;
@@ -305,7 +353,7 @@ export const exportSessionRequestSchema = z
     web_log: z
       .string()
       .refine((value) => fitsUtf8ByteLimit(value, MAX_SESSION_EXPORT_WEB_LOG_BYTES), {
-        message: `web_log must not exceed ${MAX_SESSION_EXPORT_WEB_LOG_BYTES} UTF-8 bytes`,
+        error: `web_log must not exceed ${MAX_SESSION_EXPORT_WEB_LOG_BYTES} UTF-8 bytes`,
       })
       .optional(),
     desktop: z.boolean().optional(),
@@ -331,6 +379,22 @@ export type UpdateSessionRequest = z.infer<typeof updateSessionRequestSchema>;
 export const updateSessionResponseSchema = updateSessionProfileResponseSchema;
 export type UpdateSessionResponse = z.infer<typeof updateSessionResponseSchema>;
 
+export type SessionAction =
+  | 'fork'
+  | 'compact'
+  | 'undo'
+  | 'cancel'
+  | 'wait'
+  | 'continue'
+  | 'btw'
+  | 'predict-prompt'
+  | 'cancel-prompt-prediction'
+  | 'restore'
+  | 'archive'
+  | 'delete'
+  | 'reload'
+  | 'takeover';
+
 export const forkSessionRequestSchema = sessionForkSchema;
 export type ForkSessionRequest = z.infer<typeof forkSessionRequestSchema>;
 
@@ -342,11 +406,57 @@ export const startBtwSessionResponseSchema = z.object({
 });
 export type StartBtwSessionResponse = z.infer<typeof startBtwSessionResponseSchema>;
 
+export const predictPromptRequestSchema = z.object({
+  prediction_id: z.string().min(1),
+  expected_turn_id: z.number().int().nonnegative(),
+});
+export type PredictPromptRequest = z.infer<typeof predictPromptRequestSchema>;
+
+export const predictPromptResponseSchema = z.object({
+  prediction: z.string().nullable(),
+});
+export type PredictPromptResponse = z.infer<typeof predictPromptResponseSchema>;
+
+export const cancelPromptPredictionRequestSchema = z.object({
+  prediction_id: z.string().min(1),
+  reason: z.enum([
+    'input',
+    'escape',
+    'new_turn',
+    'session',
+    'dialog',
+    'queue',
+    'submit',
+    'plan',
+    'visibility',
+    'shutdown',
+    'disconnect',
+    'activity_turn_started',
+    'activity_turn_ended',
+    'activity_background',
+    'activity_interaction',
+    'activity_agent_lifecycle',
+    'agent_will_close',
+    'agent_replaced',
+    'agent_closed',
+    'disposed',
+    'unspecified',
+  ]).optional(),
+});
+export type CancelPromptPredictionRequest = z.infer<typeof cancelPromptPredictionRequestSchema>;
+
+export const cancelPromptPredictionResponseSchema = z.object({
+  cancelled: z.boolean(),
+});
+export type CancelPromptPredictionResponse = z.infer<typeof cancelPromptPredictionResponseSchema>;
+
+export const compactSessionBodySchema = z.object({
+  instruction: z.string().optional(),
+});
+
 export const compactSessionRequestSchema = z.preprocess(
   (value) => value === undefined ? {} : value,
-  z.object({
-    instruction: z.string().optional(),
-  }),
+  compactSessionBodySchema,
 );
 export type CompactSessionRequest = z.infer<typeof compactSessionRequestSchema>;
 
@@ -364,6 +474,15 @@ export const undoSessionResponseSchema = z.object({
 });
 export type UndoSessionResponse = z.infer<typeof undoSessionResponseSchema>;
 
+export const undoUnavailableDataSchema = z.object({
+  reason: z.enum(['empty', 'compaction_boundary', 'insufficient']),
+  requested_count: z.number().int().nonnegative(),
+  undoable_count: z.number().int().nonnegative(),
+  requestedCount: z.number().int().nonnegative().meta({ deprecated: true }),
+  undoableCount: z.number().int().nonnegative().meta({ deprecated: true }),
+});
+export type UndoUnavailableData = z.infer<typeof undoUnavailableDataSchema>;
+
 export const archiveSessionResponseSchema = z.object({
   archived: z.literal(true),
 });
@@ -379,6 +498,7 @@ export type RestoreSessionResponse = z.infer<typeof restoreSessionResponseSchema
 
 export const deleteSessionResponseSchema = z.object({
   deleted: z.literal(true),
+  worktree: deleteSessionWorktreeOutcomeSchema.optional(),
 });
 export type DeleteSessionResponse = z.infer<typeof deleteSessionResponseSchema>;
 

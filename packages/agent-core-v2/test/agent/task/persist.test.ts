@@ -1,7 +1,7 @@
 import { createMapFs } from '../../features/plan/stubs';
-import { mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'pathe';
+import { dirname, join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -95,7 +95,7 @@ describe('AgentTaskPersistence', () => {
     expect(() => persistence.taskOutputFile('../etc/passwd')).toThrow(/Invalid task id/);
   });
 
-  it('creates the output tasks dir with mode 0700', async () => {
+  it.skipIf(process.platform === 'win32')('creates the output tasks dir with mode 0700', async () => {
     await persistence.appendTaskOutput('bash-11111111', 'output');
 
     const st = await stat(join(sessionDir, SESSION_SCOPE, 'tasks'));
@@ -190,6 +190,26 @@ describe('AgentTaskPersistence', () => {
         truncated: true,
         preview: '',
       });
+    });
+
+    it('reads snapshots and byte windows from a log written directly by a child process', async () => {
+      const taskId = 'bash-external';
+      const external = persistence.openExternalFile(taskId);
+      const path = persistence.taskOutputPhysicalPath(taskId);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'first-line\nsecond-line\n');
+
+      expect(external.append('ignored')).toBeUndefined();
+      expect(await persistence.taskOutputSizeBytes(taskId)).toBe(23);
+      expect(await persistence.readTaskOutputSnapshot(taskId, 12)).toEqual({
+        outputPath: join(sessionDir, 'tasks', taskId, 'output.log'),
+        outputSizeBytes: 23,
+        previewBytes: 12,
+        truncated: true,
+        preview: 'second-line\n',
+      });
+      expect(await persistence.readTaskOutputBytes(taskId, 0, 10)).toBe('first-line');
+      await external.close();
     });
   });
 

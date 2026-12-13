@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { RequestError } from '@agentclientprotocol/sdk';
 import { isHostFsNotDirectory, isHostFsNotFound } from '@moonshot-ai/agent-core-v2/os/interface/hostFsErrors';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { AcpHostFileSystem } from '../src/acp-fs/acpFsService';
@@ -52,7 +53,7 @@ describe('AcpHostFileSystem', () => {
 
   afterEach(async () => {
     if (tempDir !== undefined) {
-      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(tempDir);
       tempDir = undefined;
     }
   });
@@ -85,6 +86,17 @@ describe('AcpHostFileSystem', () => {
     await fs.appendText('/buffer.txt', 'fresh');
 
     expect(writes).toEqual(['fresh']);
+  });
+
+  it('maps the ACP resource-not-found response for direct text reads', async () => {
+    const failure = RequestError.resourceNotFound('/buffer.txt');
+    const fs = makeFileSystem({
+      readTextFile: async () => { throw failure; },
+      writeTextFile: async () => {},
+    });
+    const error = await fs.readText('/buffer.txt').catch((error: unknown) => error);
+    expect(isHostFsNotFound(error)).toBe(true);
+    expect(error).toMatchObject({ cause: failure });
   });
 
   it('does not write after a non-not-found client read failure', async () => {

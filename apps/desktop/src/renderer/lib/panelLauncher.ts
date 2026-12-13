@@ -3,7 +3,7 @@ import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 
 export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
   switch (type) {
@@ -35,7 +35,7 @@ export function panelLauncherItems(
   t: Translator,
 ): PanelLauncherItem[] {
   const desktop = hasDesktopBridge();
-  const debug = isTraceEnabled();
+  const debug = isDebugModeEnabled();
   return panelLauncherOrder
     .filter((type) => desktop || (type !== 'browser' && type !== 'term'))
     .filter((type) => debug || type !== 'inspector')

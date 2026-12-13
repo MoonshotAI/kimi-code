@@ -20,7 +20,10 @@ export const APP_ACTION_IDS = [
   'sidebarTabWorkspaces',
   'selectPrevSibling',
   'selectNextSibling',
+  'navigateBack',
+  'navigateForward',
   'captureScreenshot',
+  'toggleDebugContext',
 ] as const;
 
 export type AppActionId = (typeof APP_ACTION_IDS)[number];
@@ -47,7 +50,10 @@ export const SHORTCUT_ACTION_IDS = [
   'sidebarTabWorkspaces',
   'selectPrevSibling',
   'selectNextSibling',
+  'navigateBack',
+  'navigateForward',
   'captureScreenshot',
+  'toggleDebugContext',
   'composer.send',
   'composer.newline',
 ] as const;
@@ -58,6 +64,7 @@ export const ACTION_INVOKED_IDS = [
   ...APP_ACTION_IDS,
   'select-all',
   'retry-connection',
+  'open-feedback',
 ] as const;
 
 export type ActionInvokedId = (typeof ACTION_INVOKED_IDS)[number];

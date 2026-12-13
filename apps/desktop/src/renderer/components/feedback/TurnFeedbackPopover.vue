@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useFontPrefs, useIsDark } from '@moonshot-ai/app-core';
+import { useIsDark } from '@moonshot-ai/app-core/composables';
 import { Button, Checkbox, IconButton, Menu, Pill, Skeleton, Textarea } from '@moonshot-ai/app-ui';
 import { DesktopFeedbackKey, FEEDBACK_DESCRIPTION_LIMIT, type FeedbackForm, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
+import { track } from '../../lib/track';
 import FeedbackGuideLink from './FeedbackGuideLink.vue';
 
 const props = defineProps<{
@@ -14,9 +15,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 const { t, locale } = useI18n();
-const { fontPrefs } = useFontPrefs();
 const isDark = useIsDark();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const menu = ref<InstanceType<typeof Menu>>();
 const editor = ref<InstanceType<typeof Textarea>>();
 const scrolls = ref(false);
@@ -41,6 +41,28 @@ const overLimit = computed(() => detail.value.length > FEEDBACK_DESCRIPTION_LIMI
 const canSubmit = computed(() => selected.value.length > 0 && !overLimit.value && !props.saving && !props.updating);
 let observer: ResizeObserver | undefined;
 let active = true;
+let closeTracked = false;
+
+function trackClosed(): void {
+  if (closeTracked) return;
+  closeTracked = true;
+  const { reason, feedbackId } = feedback?.consumePopoverClose(props.target) ?? { reason: 'unmounted' as const, feedbackId: undefined };
+  const hasText = detail.value.trim().length > 0;
+  track('reply_feedback_popover_closed', {
+    outcome: reason === 'submitted' ? 'submitted' : 'abandoned',
+    close_reason: reason,
+    has_draft: selected.value.length > 0 || hasText || includeSession.value,
+    reason_count: selected.value.length,
+    has_text: hasText,
+    over_limit: overLimit.value,
+    form_source: form.value === undefined ? 'loading' : form.value === null ? 'builtin' : 'remote',
+    ...(feedbackId === undefined ? {} : { feedback_id: feedbackId }),
+    session_id: props.target.sessionId,
+    turn_id: props.target.turnId,
+    reply_id: props.target.replyId,
+    host_kind: feedback?.hostKind(props.target.sessionId) === 'ssh' ? 'ssh' : 'local',
+  });
+}
 
 function measure(): void {
   const panel = menu.value?.el;
@@ -103,6 +125,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   active = false;
+  trackClosed();
   observer?.disconnect();
   document.removeEventListener('click', outside, true);
   document.removeEventListener('scroll', measure, true);
@@ -139,7 +162,7 @@ async function submit(): Promise<void> {
     ref="menu"
     role="dialog"
     class="feedback-popover"
-    :class="{ 'feedback-default-font': fontPrefs.ui.mode === 'kimi', 'feedback-popover-light': !isDark }"
+    :class="{ 'feedback-popover-light': !isDark }"
     tabindex="-1"
     :aria-label="t('feedback.detailTitle')"
     :style="position ? { top: `${position.top}px`, left: `${position.left}px`, maxHeight: `${position.maxHeight}px` } : { visibility: 'hidden' }"
@@ -194,7 +217,6 @@ async function submit(): Promise<void> {
         <FeedbackGuideLink :urls="form?.learn_more_url" icon-only />
       </div>
       <Button
-        size="sm"
         :loading="updating"
         :disabled="!canSubmit"
         :aria-label="t(retry ? 'feedback.resubmitDetails' : 'feedback.submitDetails')"
@@ -228,7 +250,6 @@ async function submit(): Promise<void> {
   font-size: var(--ui-b2);
   line-height: calc(var(--ui-b2) + 6px);
 }
-.feedback-popover.feedback-default-font { font-family: 'PingFang SC', var(--font-ui); }
 .feedback-popover.feedback-popover-light { gap: var(--space-4); }
 .feedback-popover > * { flex-shrink: 0; }
 .feedback-popover-header, .feedback-popover-footer, .feedback-consent {
@@ -326,7 +347,7 @@ async function submit(): Promise<void> {
   line-height: 1.5;
   user-select: none;
 }
-.feedback-count.is-over { color: #ff3849; }
+.feedback-count.is-over { color: var(--color-danger); }
 .feedback-popover-footer { justify-content: space-between; gap: var(--space-2); }
 .feedback-consent { min-width: 0; gap: 6px; }
 .feedback-consent .ui-check { min-width: 0; gap: 6px; }

@@ -9,8 +9,8 @@ import {
   IEnvironmentService,
   ISessionIndex,
   IEventService,
-  IWorkspaceAliases,
-  IWorkspaceService,
+  IProjectAliases,
+  IProjectService,
   closeSessionById,
   getLiveSessionById,
   resumeSessionById,
@@ -26,6 +26,8 @@ import {
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { holdTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../src/protocol/session';
@@ -69,7 +71,7 @@ const WS_MISSING = 'wm_00000000-0000-0000-0000-000000000000';
 const SUMMARIES: SessionSummary[] = [
   {
     id: 's1',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: 'Alpha',
     lastPrompt: 'do alpha',
@@ -79,7 +81,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's2',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: undefined,
     lastPrompt: 'do beta',
@@ -89,7 +91,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's3',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/repo/b',
     title: 'Gamma',
     lastPrompt: undefined,
@@ -99,7 +101,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's4',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/not/a/repo',
     title: 'Old',
     lastPrompt: 'archived one',
@@ -110,7 +112,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's-orphan',
-    workspaceId: WS_MISSING,
+    projectId: WS_MISSING,
     cwd: '/repo/missing',
     title: 'Orphan',
     lastPrompt: 'orphaned one',
@@ -127,22 +129,23 @@ function stubSessionIndex(summaries: SessionSummary[]): ISessionIndex {
     status: () => ({ state: 'ready', generation: 1, degradedCount: 0 }),
     listRecent: async (query) => {
       let items = summaries;
-      if (query.workspaceIds !== undefined) {
-        const ids = new Set(query.workspaceIds);
-        items = items.filter((summary) => ids.has(summary.workspaceId));
+      if (query.projectIds !== undefined) {
+        const ids = new Set(query.projectIds);
+        items = items.filter((summary) => ids.has(summary.projectId));
       }
       if (query.includeArchived !== true) {
         items = items.filter((summary) => !summary.archived);
       }
       return { items, nextCursor: undefined };
     },
+    listByDirectory: async () => ({ groups: [], total: 0 }),
     get: async (id) => summaries.find((summary) => summary.id === id),
     count: async () => summaries.length,
     remove: async () => {},
   };
 }
 
-const workspaceStub: IWorkspaceService = {
+const workspaceStub: IProjectService = {
   _serviceBrand: undefined,
   list: async () => [
     {
@@ -168,9 +171,17 @@ const workspaceStub: IWorkspaceService = {
   create: async () => {
     throw new Error('not used in these tests');
   },
-  createOrTouch: async () => {
+  resolveImplicit: async () => {
     throw new Error('not used in these tests');
   },
+  peekImplicit: async () => {
+    throw new Error('not used in these tests');
+  },
+  reviveImplicit: async () => {
+    throw new Error('not used in these tests');
+  },
+  projectDirAt: async () => undefined,
+  acceptsWorkDir: async () => false,
   touch: async () => {
     throw new Error('not used in these tests');
   },
@@ -178,6 +189,9 @@ const workspaceStub: IWorkspaceService = {
     throw new Error('not used in these tests');
   },
   setPrimary: async () => {
+    throw new Error('not used in these tests');
+  },
+  addVisibleClients: async () => {
     throw new Error('not used in these tests');
   },
   readProjectConfigDirs: async () => [],
@@ -208,6 +222,10 @@ const gitStub: IGitService = {
     };
   },
   pullRequest: async (cwd: string) => gitState.responses.get(cwd)?.pullRequest ?? null,
+  pullRequestLookup: async (cwd: string) => {
+    const pullRequest = gitState.responses.get(cwd)?.pullRequest ?? null;
+    return { pullRequest, status: pullRequest === null ? ('none' as const) : ('found' as const) };
+  },
   diff: async () => {
     throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, 'not used in these tests');
   },
@@ -248,7 +266,7 @@ describe('server /api/v1/sessions list', () => {
       logLevel: 'silent',
       seeds: [
         [ISessionIndex, stubSessionIndex(summaries)],
-        [IWorkspaceService, workspaceStub],
+        [IProjectService, workspaceStub],
         [IGitService, gitStub],
       ],
     });
@@ -262,7 +280,7 @@ describe('server /api/v1/sessions list', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -389,7 +407,7 @@ describe('server /api/v1/sessions list', () => {
 
     const page = await getData();
     const item = page.items.find((entry) => entry.id === id) as Session | undefined;
-    expect(item?.cwd).toBe(home);
+    expect(item?.cwd).toBe(slashPathOf(home as string));
 
     await rm(join(home as string, 'config.toml'), { force: true });
     await (server as RunningServer).close();
@@ -682,7 +700,7 @@ describe('server /api/v1/sessions list', () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-remote-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-git',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -692,8 +710,9 @@ describe('server /api/v1/sessions list', () => {
     };
     const localShadow: SessionSummary = {
       id: 'local-shadow',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: remoteRepo,
+      environmentCwd: remoteRepo,
       createdAt: 5_500,
       updatedAt: 5_500,
       archived: false,
@@ -738,7 +757,7 @@ describe('server /api/v1/sessions list', () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-pending-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-pending',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -785,7 +804,7 @@ describe('server /api/v1/sessions list', () => {
   it('times out a stalled remote git lookup without starting a second one', async () => {
     const remoteSummary: SessionSummary = {
       id: 'remote-stalled',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: '/remote/stalled',
@@ -818,7 +837,16 @@ describe('server /api/v1/sessions list', () => {
     );
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const page = await getData('?include=git');
+        const lookupDeadline = holdTimeout(3_000);
+        const pending = getData('?include=git');
+        expect(
+          await Promise.race([
+            lookupDeadline.scheduled.then(() => 'deadline scheduled' as const),
+            pending.then(() => 'answered' as const),
+          ]),
+        ).toBe('deadline scheduled');
+        lookupDeadline.fire();
+        const page = await pending;
         expect(
           (page.items.find((item) => item.id === 'remote-stalled') as Session | undefined)?.git,
         ).toEqual({});
@@ -1021,7 +1049,7 @@ describe('server /api/v1/sessions list', () => {
       ...SUMMARIES,
       {
         id: 's5',
-        workspaceId: legacyAlias,
+        projectId: legacyAlias,
         title: 'Legacy bucket without persisted cwd',
         lastPrompt: 'legacy one',
         createdAt: 6_000,
@@ -1029,7 +1057,7 @@ describe('server /api/v1/sessions list', () => {
         archived: false,
       },
     ];
-    const aliasStub: IWorkspaceAliases = {
+    const aliasStub: IProjectAliases = {
       _serviceBrand: undefined,
       resolveAliasIds: async (id) =>
         id === WS_A || id === legacyAlias ? [WS_A, legacyAlias] : [id],
@@ -1042,9 +1070,9 @@ describe('server /api/v1/sessions list', () => {
       logLevel: 'silent',
       seeds: [
         [ISessionIndex, stubSessionIndex(aliasSummaries)],
-        [IWorkspaceService, workspaceStub],
+        [IProjectService, workspaceStub],
         [IGitService, gitStub],
-        [IWorkspaceAliases, aliasStub],
+        [IProjectAliases, aliasStub],
       ],
     });
     base = `http://127.0.0.1:${server.port}`;
@@ -1106,7 +1134,7 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -1150,8 +1178,8 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     return (await res.json()) as BatchEnvelopeWire;
   }
 
-  async function readStateJson(workspaceId: string, id: string): Promise<Record<string, unknown>> {
-    const dir = sessionDirOf(home as string, `sessions/${workspaceId}`, id);
+  async function readStateJson(projectId: string, id: string): Promise<Record<string, unknown>> {
+    const dir = sessionDirOf(home as string, `sessions/${projectId}`, id);
     return JSON.parse(await readFile(join(dir, 'state.json'), 'utf-8')) as Record<string, unknown>;
   }
 

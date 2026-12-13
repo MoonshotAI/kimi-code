@@ -1,12 +1,15 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useKimiWebClient } from '../client';
 import type { PromptEnvelope } from '../client';
-import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../client/deps';
+import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
+import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
+import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '@moonshot-ai/app-ui';
 import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
 import { hostsStore } from '../stores/hosts';
+import { uiPreferencesStore } from '../stores/uiPreferences';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -19,12 +22,12 @@ export type AppDialogsDeps = {
   restorePendingComposer: (pending: PendingWorkspaceSubmit, sessionId?: string) => void;
   beforePendingPromptSend?: (pending: PendingWorkspaceSubmit) => void;
   onWorkspaceAdded?: () => void;
+  openQuickModelMenu?: (targetSid?: string) => void;
 };
 
 const showOnboarding = ref(false);
 const showMobileSwitcher = ref(false);
 const showMobileSettings = ref(false);
-const showModelPicker = ref(false);
 const showLogin = ref(false);
 const showAddWorkspace = ref(false);
 const showStatusPanel = ref(false);
@@ -33,12 +36,9 @@ const authRequired = ref(false);
 
 export type SettingsHighlightKey = 'running-send-mode';
 
-const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | undefined>(undefined);
+const settingsInitialTab = ref<'providers' | 'archived' | 'agent' | 'hosts' | 'worktrees' | undefined>(undefined);
 const mobileSettingsInitialTab = ref<'providers' | undefined>(undefined);
 const settingsHighlightKey = ref<SettingsHighlightKey | undefined>(undefined);
-const modelPickerTargetSid = ref<string | undefined>(undefined);
-const modelsLoading = ref(false);
-const modelsUnavailable = ref(false);
 const configSaving = ref(false);
 const addWorkspaceError = ref<string | null>(null);
 const pendingWorkspaceSubmit = ref<PendingWorkspaceSubmit | null>(null);
@@ -57,7 +57,6 @@ watch([showSettings, showMobileSettings], ([settingsOpen, mobileOpen]) => {
 const anyOverlayOpen = computed<boolean>(
   () =>
     openDialogCount.value > 0 ||
-    showModelPicker.value ||
     showLogin.value ||
     showAddWorkspace.value ||
     showStatusPanel.value ||
@@ -73,7 +72,6 @@ let dialogOpenSeq = 0;
 
 export function openAgentSettings(mobile = false): void {
   const seq = ++dialogOpenSeq;
-  showModelPicker.value = false;
   if (mobile) {
     showSettings.value = false;
     mobileSettingsInitialTab.value = undefined;
@@ -106,9 +104,27 @@ export function openAgentSettings(mobile = false): void {
   }
 }
 
+function openWorktreeSettingsTab(): void {
+  const seq = ++dialogOpenSeq;
+  showMobileSettings.value = false;
+  settingsHighlightKey.value = undefined;
+  settingsInitialTab.value = 'worktrees';
+  if (!showSettings.value) {
+    showSettings.value = true;
+    return;
+  }
+  showSettings.value = false;
+  void nextTick(() => {
+    if (seq !== dialogOpenSeq) return;
+    settingsInitialTab.value = 'worktrees';
+    showSettings.value = true;
+  });
+}
+
+registerWorktreeSettingsOpener(openWorktreeSettingsTab);
+
 export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boolean }): void {
   const seq = ++dialogOpenSeq;
-  showModelPicker.value = false;
   showMobileSettings.value = false;
   settingsHighlightKey.value = undefined;
   hostsStore().requestFocus(hostId ?? null, options);
@@ -131,7 +147,18 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const isMobile = useIsMobile();
   if (!stateInitialized) {
     stateInitialized = true;
-    showOnboarding.value = client.onboarded?.value === false;
+    const preferences = uiPreferencesStore();
+    let decided = false;
+    const stop = watch(
+      () => preferences.synced,
+      (synced) => {
+        if (!synced || decided) return;
+        decided = true;
+        showOnboarding.value = client.onboarded?.value === false;
+      },
+      { immediate: true },
+    );
+    if (decided) stop();
   }
   if (dialogDeps !== undefined) deps = dialogDeps;
 
@@ -153,17 +180,11 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   }
 
   async function openModelPicker(targetSid?: string): Promise<void> {
-    modelPickerTargetSid.value = targetSid;
-    modelsLoading.value = true;
-    modelsUnavailable.value = false;
-    showModelPicker.value = true;
-    try {
-      await client.refreshAllProviders();
-    } catch {
-      modelsUnavailable.value = true;
-    } finally {
-      modelsLoading.value = false;
+    if (deps?.openQuickModelMenu !== undefined) {
+      deps.openQuickModelMenu(targetSid);
+      return;
     }
+    await client.refreshAllProviders();
   }
 
   registerModelPickerOpener(openModelPicker);
@@ -178,7 +199,6 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
 
   function openProviderSettings(): void {
     const seq = ++dialogOpenSeq;
-    showModelPicker.value = false;
     settingsHighlightKey.value = undefined;
     if (isMobile.value) {
       showSettings.value = false;
@@ -238,7 +258,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   async function addWorkspace(root: string): Promise<boolean> {
     addWorkspaceError.value = null;
     const added = await client.addWorkspaceByPath(root);
-    if (!added) return false;
+    if (!added) return workspacesStore().takeAddWorkspaceCancelled();
     return completeWorkspaceCreation();
   }
 
@@ -259,7 +279,6 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     showOnboarding,
     showMobileSwitcher,
     showMobileSettings,
-    showModelPicker,
     showLogin,
     showAddWorkspace,
     showStatusPanel,
@@ -269,9 +288,6 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     settingsInitialTab,
     mobileSettingsInitialTab,
     settingsHighlightKey,
-    modelPickerTargetSid,
-    modelsLoading,
-    modelsUnavailable,
     configSaving,
     addWorkspaceError,
     pendingWorkspaceSubmit,

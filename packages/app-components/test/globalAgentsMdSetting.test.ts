@@ -52,7 +52,6 @@ afterEach(() => {
   app = null;
   host?.remove();
   host = null;
-  vi.unstubAllGlobals();
 });
 
 async function flush(): Promise<void> {

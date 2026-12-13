@@ -15,7 +15,7 @@ describe('install prompt helpers', () => {
   it('defaults the selection to "Install update now"', () => {
     const choices = createInstallPromptChoices({
       kind: 'upgrade',
-      target: { channel: 'stable', version: '0.0.2-beta.1' },
+      target: { channel: 'latest', version: '0.0.2-beta.1' },
     });
 
     expect(getDefaultInstallPromptSelection(choices)).toBe(0);
@@ -32,13 +32,13 @@ describe('install prompt helpers', () => {
   it('offers a bidirectional channel switch without calling it a downgrade', () => {
     const choices = createInstallPromptChoices({
       kind: 'switch-channel',
-      sourceChannel: 'stable',
+      sourceChannel: 'latest',
       target: { channel: 'canary', version: '2.3.3-canary.20261028012345-0123456' },
     });
 
     expect(choices).toEqual([
       { value: 'install', label: 'Switch to canary now (2.3.3-canary.20261028012345-0123456)' },
-      { value: 'skip', label: 'Stay on stable' },
+      { value: 'skip', label: 'Stay on latest' },
     ]);
   });
 
@@ -73,7 +73,7 @@ describe('promptForInstallChoice', () => {
       currentVersion: '2.3.3',
       plan: {
         kind: 'switch-channel',
-        sourceChannel: 'stable',
+        sourceChannel: 'latest',
         target: { channel: 'canary', version: '2.3.3-canary.20261028012345-0123456' },
       },
       installCommand: 'npm install -g @moonshot-ai/kimi-code@2.3.3-canary.20261028012345-0123456',
@@ -88,7 +88,7 @@ describe('promptForInstallChoice', () => {
     const rendered = outputChunks.join('');
     expect(rendered).toContain(CHANGELOG_URL);
     expect(rendered).toContain('View changelog');
-    expect(rendered).toContain('stable -> canary');
+    expect(rendered).toContain('latest -> canary');
     expect(rendered).toContain('2.3.3');
     expect(rendered).toContain('2.3.3-canary.20261028012345-0123456');
   });

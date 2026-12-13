@@ -178,7 +178,6 @@ describe('updateJumpList', () => {
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
-    vi.unstubAllEnvs();
     electronApp.setJumpList.mockClear();
   });
 

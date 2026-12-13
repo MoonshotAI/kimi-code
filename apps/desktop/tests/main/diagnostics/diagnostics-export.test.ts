@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mkdir, mkdtemp, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,7 +21,8 @@ vi.mock('electron', () => ({
   shell: { showItemInFolder: mocks.showItemInFolder, openPath: mocks.openPath },
 }));
 vi.mock('../../../src/main/diagnostics/collector', () => ({ collectDiagnosticsSnapshot: mocks.collectDiagnosticsSnapshot }));
-vi.mock('../../../src/main/window/main-window', () => ({ getMainWindow: () => mocks.mainWindow, showMainWindow: mocks.showMainWindow }));
+vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: () => mocks.mainWindow }));
+vi.mock('../../../src/main/window/main-window', () => ({ showMainWindow: mocks.showMainWindow }));
 
 import {
   collectDiagnosticsEntries,
@@ -94,10 +95,6 @@ beforeEach(async () => {
   mocks.paths.temp = await mkdtemp(join(tmpdir(), 'kimi-export-temp-'));
   vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
 });
 
 describe('collectDiagnosticsEntries', () => {

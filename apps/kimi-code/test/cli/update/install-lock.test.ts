@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { currentProcessLiveness } from '@moonshot-ai/agent-core-v2/_base/utils/processLiveness';
+
 import { tryAcquireUpdateInstallLock } from '#/cli/update/install-lock';
 import { getUpdateInstallLockFile } from '#/utils/paths';
 
@@ -30,19 +32,16 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const originalEnv = { ...process.env };
-
 let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'kimi-update-install-lock-'));
-  process.env['KIMI_CODE_HOME'] = dir;
+  vi.stubEnv('KIMI_CODE_HOME', dir);
   fsMocks.linkError = null;
 });
 
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
-  process.env = { ...originalEnv };
 });
 
 describe('update install lock', () => {
@@ -146,7 +145,7 @@ describe('update install lock', () => {
     await lock?.release();
   });
 
-  function writeAgedLock(pid: number): void {
+  function writeAgedLock(pid: number, liveness?: string): void {
     const filePath = getUpdateInstallLockFile();
     mkdirSync(dirname(filePath), { recursive: true });
     writeFileSync(
@@ -155,17 +154,44 @@ describe('update install lock', () => {
         version: '0.5.0',
         pid,
         startedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        ...(liveness === undefined ? {} : { liveness }),
       })}\n`,
       'utf-8',
     );
   }
 
   it('does not treat an aged lock as stale while its holder process is alive', async () => {
-    writeAgedLock(process.pid);
+    const holder = await tryAcquireUpdateInstallLock({ version: '0.5.0' });
+    expect(holder).not.toBeNull();
 
-    const lock = await tryAcquireUpdateInstallLock({ version: '0.5.0' });
+    const lock = await tryAcquireUpdateInstallLock({
+      version: '0.5.0',
+      now: new Date(Date.now() + 60 * 60 * 1000),
+    });
 
     expect(lock).toBeNull();
+    await holder?.release();
+  });
+
+  it('sweeps an aged lock whose pid now belongs to a process started after it', async () => {
+    const reused = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    try {
+      await new Promise((resolve) => reused.once('spawn', resolve));
+      writeAgedLock(reused.pid ?? -1, 'kimi-code-live-0-00000000000000000000000000000000');
+
+      const lock = await tryAcquireUpdateInstallLock({ version: '0.5.0' });
+
+      expect(lock).not.toBeNull();
+      const held = JSON.parse(readFileSync(getUpdateInstallLockFile(), 'utf-8')) as {
+        pid: number;
+        liveness?: string;
+      };
+      expect(held.pid).toBe(process.pid);
+      expect(held.liveness).toBe(currentProcessLiveness());
+      await lock?.release();
+    } finally {
+      reused.kill('SIGKILL');
+    }
   });
 
   it('sweeps an aged lock whose holder process is gone', async () => {

@@ -4,8 +4,7 @@ import { ILogService } from '#/_base/log/log';
 import { abortable, abortError, createDeadlineAbortSignal, type DeadlineAbortSignal } from '#/_base/utils/abort';
 import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
 import { turnKey } from '#/agent/loop/turnOps';
-import type { LLMRequestTrace } from '#/llm-adapter/contract/request-trace';
-import { errorFromLlmMessage } from '#/llm-adapter/contract/errors';
+import { errorFromLlmMessage } from '#/features/providerCatalog/catalog/errors';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IFlagService } from '#/app/flag/flag';
 import type { PredictionGeneratedEvent } from '#/app/telemetry/events';
@@ -27,6 +26,7 @@ import {
   PROMPT_PREDICTION_INSTRUCTION,
   PROMPT_PREDICTION_MAX_CHARS,
   PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
+  PROMPT_PREDICTION_RESPONSE_FORMAT,
   PROMPT_PREDICTION_TIMEOUT_MS,
   type PromptPredictionCancelReason,
   type PromptPredictionInput,
@@ -136,27 +136,25 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         prediction_id: active.predictionId,
         turn_id: active.expectedTurnId,
       });
-      const source = {
-        type: 'operation',
-        turnId: active.expectedTurnId,
-        requestKind: 'prompt_prediction',
-      } as const;
-      let trace: LLMRequestTrace | undefined;
-      const requester = await scope.loop.requester.prepareOperation({
-        maxOutputSize: PROMPT_PREDICTION_MAX_OUTPUT_TOKENS,
-        source: () => source,
-        onTrace: (value) => {
-          trace = value;
+      let requestId: string | undefined;
+      const outcome = await abortable(scope.loop.requester.with({
+        model: {
+          maxOutputTokens: scope.loop.resolveMaxOutputTokens(PROMPT_PREDICTION_MAX_OUTPUT_TOKENS),
+          responseFormat: PROMPT_PREDICTION_RESPONSE_FORMAT,
         },
-      }, active.deadline.signal);
-      const outcome = await abortable(requester.generate(
+        content: {
+          messages: [...contextSnapshot, createUserMessage(PROMPT_PREDICTION_INSTRUCTION)],
+        },
+        attributes: { kind: 'prediction', turnId: active.expectedTurnId },
+        policy: { retry: { maxAttemptsPerStep: 1 } },
+      }).generate(
+        {},
         {
-          content: {
-            messages: [...contextSnapshot, createUserMessage(PROMPT_PREDICTION_INSTRUCTION)],
+          signal: active.deadline.signal,
+          onEvent: (event) => {
+            if (event.type === 'llm.delta.request_id') requestId = event.requestId;
           },
-          profile: {},
         },
-        { signal: active.deadline.signal },
       ), active.deadline.signal);
       if (outcome.type === 'failed') throw errorFromLlmMessage(outcome.error, outcome.diagnostics);
       if (outcome.type === 'aborted') {
@@ -164,14 +162,16 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         throw new DOMException(message, 'AbortError');
       }
       active.usage = outcome.usage;
-      active.requestId = outcome.requestId ?? trace?.requestId;
+      active.requestId = outcome.requestId ?? requestId;
       active.timing = outcome.timing;
-      const prediction = predictionText(outcome);
-      if (prediction === null) {
-        active.outcome = outcome.message.toolCalls.length > 0 ? 'tool_call' : 'invalid';
+      const prediction = parsePrediction(outcome);
+      if (prediction.text === null) {
+        active.outcome = outcome.message.toolCalls.length > 0
+          ? 'tool_call'
+          : prediction.empty ? 'empty' : 'invalid';
         return null;
       }
-      active.predictionChars = prediction.length;
+      active.predictionChars = prediction.text.length;
       if ((await abortable(scope.plan.status(), active.deadline.signal)) !== null) {
         active.outcome = 'stale';
         return null;
@@ -181,7 +181,7 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
         return null;
       }
       active.outcome = 'generated';
-      return prediction;
+      return prediction.text;
     } catch {
       active.outcome = active.deadline.timedOut()
         ? 'timeout'
@@ -323,17 +323,38 @@ export class SessionPromptPredictionService extends Disposable implements ISessi
   }
 }
 
-function predictionText(outcome: Extract<LlmOutcome, { type: 'done' }>): string | null {
-  if (outcome.finish?.finishReason !== 'completed' || outcome.message.toolCalls.length > 0) return null;
-  const parts = outcome.message.content;
-  if (parts.some((part) => part.type !== 'text' && part.type !== 'think')) return null;
-  const text = parts.map((part) => part.type === 'text' ? part.text : '').join('').trim();
-  if (
-    text.length === 0 ||
-    text.length > PROMPT_PREDICTION_MAX_CHARS ||
-    /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/.test(text)
-  ) {
-    return null;
+function parsePrediction(outcome: Extract<LlmOutcome, { type: 'done' }>): { readonly text: string | null; readonly empty: boolean } {
+  if (outcome.finish?.finishReason !== 'completed' || outcome.message.toolCalls.length > 0) {
+    return { text: null, empty: false };
   }
-  return text;
+  const parts = outcome.message.content;
+  if (parts.some((part) => part.type !== 'text' && part.type !== 'think')) return { text: null, empty: false };
+  const text = parts.map((part) => part.type === 'text' ? part.text : '').join('').trim();
+  if (text.length === 0) return { text: null, empty: true };
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return { text: null, empty: false };
+  }
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value) ||
+    Object.keys(value).some((key) => key !== 'show' && key !== 'message')
+  ) {
+    return { text: null, empty: false };
+  }
+  const { show, message } = value as { show?: unknown; message?: unknown };
+  if ((show !== 'yes' && show !== 'no') || typeof message !== 'string') return { text: null, empty: false };
+  if (show === 'no') return { text: null, empty: true };
+  const prediction = message.trim();
+  if (prediction.length === 0) return { text: null, empty: true };
+  if (
+    prediction.length > PROMPT_PREDICTION_MAX_CHARS ||
+    /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/.test(prediction)
+  ) {
+    return { text: null, empty: false };
+  }
+  return { text: prediction, empty: false };
 }

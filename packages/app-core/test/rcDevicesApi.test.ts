@@ -1,11 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchRcDevices, RcDevicesFetchError, renameRcDevice, deactivateRcDevice } from '../src/lib/rcDevicesApi';
+import { describe, expect, it, vi } from 'vitest';
+import { fetchRcDevices, RcDevicesFetchError } from '../src/lib/rcDevicesApi';
 
 describe('fetchRcDevices', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   function stubResponse(body: unknown, status = 200): void {
     vi.stubGlobal(
       'fetch',
@@ -39,37 +35,5 @@ describe('fetchRcDevices', () => {
     const error = await fetchRcDevices().catch((err: unknown) => err);
     expect(error).toBeInstanceOf(RcDevicesFetchError);
     expect((error as RcDevicesFetchError).status).toBe(401);
-  });
-});
-
-describe('rc device mutations', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  function stubFetch(status = 200): ReturnType<typeof vi.fn> {
-    const spy = vi.fn(async () => new Response(null, { status }));
-    vi.stubGlobal('fetch', spy);
-    return spy;
-  }
-
-  it('renames via PATCH with the alias body', async () => {
-    const spy = stubFetch();
-    await renameRcDevice('dev 1', '公司 MacBook');
-    expect(spy).toHaveBeenCalledWith('/v1/remote/devices/dev%201', {
-      method: 'PATCH',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ alias: '公司 MacBook' }),
-    });
-  });
-
-  it('deactivates via POST to the deactivate endpoint', async () => {
-    const spy = stubFetch();
-    await deactivateRcDevice('dev-1');
-    expect(spy).toHaveBeenCalledWith('/v1/remote/devices/dev-1/deactivate', {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
   });
 });

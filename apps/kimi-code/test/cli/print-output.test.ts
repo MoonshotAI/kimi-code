@@ -1,0 +1,133 @@
+import {
+  kimiCliCommand,
+  kimiCliEnv,
+  kimiServiceStubs,
+  TestProcess,
+  type ProcessExit,
+  writeKimiConfig,
+  type TestHome,
+} from '@moonshot-ai/testkit/fixtures';
+import { bash, batch, fakeModelConfig, httpError, say, think } from '@moonshot-ai/testkit/model';
+import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
+import { expect, onTestFinished, test as base } from 'vitest';
+
+const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
+
+function startPrint(testHome: TestHome, args: readonly string[]): TestProcess {
+  const cli = TestProcess.start({
+    label: 'kimi -p output',
+    command: kimiCliCommand(),
+    args,
+    cwd: testHome.workspace,
+    env: kimiCliEnv(testHome),
+    logDir: testHome.root,
+    fetchStubs: kimiServiceStubs(),
+  });
+  onTestFinished(async () => {
+    await cli.forceKill();
+  });
+  return cli;
+}
+
+async function exitOf(cli: TestProcess): Promise<ProcessExit> {
+  const exit = await cli.closed;
+  expect(await cli.networkViolations()).toEqual([]);
+  return exit;
+}
+
+function records(cli: TestProcess): Record<string, unknown>[] {
+  const stdout = cli.stdoutTail();
+  expect(stdout.length).toBeLessThan(16 * 1024);
+  expect(stdout.endsWith('\n')).toBe(true);
+  return stdout.slice(0, -1).split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+test('kimi -p frames text replies and keeps thinking, tools and the resume hint off stdout', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(
+    think('private reasoning', batch(say(['First line\n', 'second line']), bash('echo tool-output', { id: 'text-tool' }))),
+    say('Final answer'),
+  );
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, ['-p', 'Run the command and answer on two lines.']);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(0);
+  expect(cli.stdoutTail()).toBe('• First line\n  second line\n\n• Final answer\n\n');
+  expect(cli.stderrTail()).toMatch(/^kimi version \S+\n/);
+  expect(cli.stderrTail()).toContain('private reasoning');
+  expect(cli.stderrTail()).toMatch(/To resume this session: kimi -r \S+/);
+  expect(model.requests('main')).toHaveLength(2);
+  expect(model.requests('main')[1]!.texts('tool').join('\n')).toContain('tool-output');
+});
+
+test('kimi -p emits ordered JSON records for retries, assistant tool calls, results and the resume hint', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(
+    httpError(503, { message: 'temporarily unavailable' }),
+    think('private reasoning', batch(say('Running command'), bash('echo tool-output', { id: 'json-tool', argumentChunks: 3 }))),
+    say('Recovered answer'),
+  );
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, ['-p', 'Run the command and report its result.', '--output-format', 'stream-json']);
+  const exit = await exitOf(cli);
+  const output = records(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(0);
+  expect(output).toMatchObject([
+    { role: 'meta', type: 'system.version', version: expect.any(String) },
+    {
+      role: 'meta', type: 'turn.step.retrying', failed_attempt: 1, next_attempt: 2,
+      max_attempts: expect.any(Number), delay_ms: expect.any(Number), error_name: expect.any(String),
+      error_message: expect.stringContaining('temporarily unavailable'), status_code: 503,
+    },
+    {
+      role: 'assistant', content: 'Running command',
+      tool_calls: [{ type: 'function', id: 'json-tool', function: { name: 'Bash', arguments: JSON.stringify({ command: 'echo tool-output' }) } }],
+    },
+    { role: 'tool', tool_call_id: 'json-tool', content: expect.stringContaining('tool-output') },
+    { role: 'assistant', content: 'Recovered answer' },
+    { role: 'meta', type: 'session.resume_hint', session_id: expect.any(String) },
+  ]);
+  expect(output.at(-1)).toMatchObject({ command: `kimi -r ${String(output.at(-1)!['session_id'])}` });
+  expect(cli.stdoutTail()).not.toContain('private reasoning');
+  expect(cli.stderrTail()).not.toContain('To resume this session:');
+  expect(model.requests('main')).toHaveLength(3);
+  expect(model.requests('main')[0]!.view.messages).toEqual(model.requests('main')[1]!.view.messages);
+  expect(model.requests('main')[2]!.texts('tool').join('\n')).toContain('tool-output');
+});
+
+test('kimi -p exits with an error and no resume hint when the provider rejects authentication', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(httpError(401, { message: 'invalid test credentials' }));
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, ['-p', 'hello', '--output-format', 'stream-json']);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(1);
+  expect(records(cli)).toMatchObject([{ role: 'meta', type: 'system.version', version: expect.any(String) }]);
+  expect(cli.stderrTail()).toMatch(/^error: .*invalid test credentials/m);
+  expect(cli.stderrTail()).not.toContain('To resume this session:');
+  expect(model.requests('main')).toHaveLength(1);
+});
+
+test.for([
+  { input: 'an unsupported output format', args: ['-p', 'hello', '--output-format', 'json'], error: "Allowed choices are text, stream-json" },
+  { input: 'a conflicting permission option', args: ['-p', 'hello', '--yolo'], error: 'Cannot combine --prompt with --yolo.' },
+  { input: 'an empty prompt', args: ['-p', ''], error: 'Prompt cannot be empty.' },
+])('kimi -p rejects $input before requesting the model', { timeout: 90_000 }, async ({ args, error }, { model, testHome }) => {
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, args);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(1);
+  expect(cli.stdoutTail()).toBe('');
+  expect(cli.stderrTail()).toContain(error);
+  expect(cli.stderrTail()).not.toContain('To resume this session:');
+  expect(model.requests()).toHaveLength(0);
+});

@@ -1,10 +1,29 @@
 name: Nix Build
 
+# Pull requests run the Nix build only when they touch what it depends on
+# beyond ordinary source: dependencies, workspace layout, the flake, root
+# build config and the native build scripts. Pushes to main and release
+# branches always run it, so a source-only break still surfaces after merge.
 on:
   pull_request:
     branches:
       - main
       - release/**
+    paths:
+      - 'flake.nix'
+      - 'flake.lock'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '**/package.json'
+      - 'patches/**'
+      - 'build/**'
+      - '.npmrc'
+      - '.nvmrc'
+      - 'tsconfig.base.json'
+      - 'tsconfig.json'
+      - 'apps/kimi-code/scripts/**'
+      - 'scripts/check-nix-workspace.mjs'
+      - '.github/workflows/nix-build.yml'
   push:
     branches:
       - main
@@ -14,6 +33,10 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: nix-build-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check-workspace-sync:
     name: Check flake.nix workspace sync
@@ -22,6 +45,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: Check workspace sync
         id: check
@@ -42,9 +70,9 @@ jobs:
             echo "<!-- nix-workspace-sync-bot -->"
             echo "❌ flake.nix workspace lists out of sync"
             echo ""
-            echo "The recursive workspace dependencies of \`apps/kimi-code\` do not match \`flake.nix\`. Please run \`node scripts/check-nix-workspace.mjs\` locally for details."
+            echo "The pnpm workspace members in \`pnpm-workspace.yaml\` do not match \`flake.nix\`. Please run \`node scripts/check-nix-workspace.mjs\` locally for details."
             echo ""
-            echo "Typical fix: add the missing package name to \`workspaceNames\` and its path to \`workspacePaths\` in \`flake.nix\`."
+            echo "Update the package names in \`workspaceNames\` and paths in \`workspacePaths\` in \`flake.nix\`."
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 

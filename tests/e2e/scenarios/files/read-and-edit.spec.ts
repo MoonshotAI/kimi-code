@@ -18,9 +18,9 @@ scenario(
     await product.waitIdle();
 
     const requests = model.requests('main');
-    expect(requests.map((request) => request.firstUserText)).toEqual([prompt, prompt, prompt]);
-    expect(requests[1]?.texts('tool').join('\n')).toContain('hello');
-    expect(requests[2]?.texts('tool').join('\n')).toContain('Replaced 1 occurrence in b.txt');
+    expect(requests.map((request) => request.firstUserText), '读改文件的三次请求都围绕原问题').toEqual([prompt, prompt, prompt]);
+    expect(requests[1]?.texts('tool').join('\n'), '读到的文件内容交给了模型').toContain('hello');
+    expect(requests[2]?.texts('tool').join('\n'), '批准后的编辑结果交给了模型').toContain('Replaced 1 occurrence in b.txt');
     await product.expectTool({ name: 'Read', target: 'a.txt', status: 'done' });
     await product.expectTool({ name: 'Edit', target: 'b.txt', status: 'done' });
     await product.expectReply('Done: b.txt now says new.');

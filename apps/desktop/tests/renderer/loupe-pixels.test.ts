@@ -21,7 +21,6 @@ describe('loupe pixels', () => {
     createLoupeTile();
     expect(constructed).toMatchObject({ width: LOUPE_PIXELS, height: LOUPE_PIXELS });
     expect(getContext).toHaveBeenCalledExactlyOnceWith('2d', { willReadFrequently: true });
-    vi.unstubAllGlobals();
   });
 
   it('crops and reads only 17 by 17 pixels and returns the center color', () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   createLlmHeadersTimeoutFetch,
@@ -6,10 +6,6 @@ import {
   LLM_HEADERS_TIMEOUT_ENV,
   resolveLlmHeadersTimeoutMs,
 } from '#/llm/transport/headers-timeout';
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe('LLM headers timeout', () => {
   it('as an API consumer, I want positive bounded header timeouts accepted and invalid values rejected', () => {

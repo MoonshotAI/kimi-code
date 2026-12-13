@@ -1230,6 +1230,19 @@ export const WIRE_RENDERERS: RendererMap = {
     }),
   },
 
+  'tools.settled': {
+    tone: 'tools',
+    label: 'tools·baseline',
+    headline: (r) => ({
+      main: (
+        <span className="flex items-center gap-2 min-w-0">
+          <Mono>{r.tools.length} tool{r.tools.length === 1 ? '' : 's'}</Mono>
+          <Dim>loop baseline</Dim>
+        </span>
+      ),
+    }),
+  },
+
   'turn.ended': {
     tone: 'turn',
     label: 'turn✓',
@@ -1244,9 +1257,12 @@ export const WIRE_RENDERERS: RendererMap = {
             {r.reason}
           </Pill>
           {r.durationMs !== undefined ? <Dim>{r.durationMs}ms</Dim> : null}
-          {r.loopEnd !== undefined ? (
-            <Pill tone={r.loopEnd.outcome === 'idle' ? 'success' : 'warning'} variant="soft">
-              loop {r.loopEnd.outcome}
+          {r.continuation !== undefined ? (
+            <Pill
+              tone={r.continuation === 'none' ? 'success' : r.continuation === 'background' ? 'warning' : 'neutral'}
+              variant="soft"
+            >
+              continuation {r.continuation}
             </Pill>
           ) : null}
           {r.stopReason !== undefined ? (

@@ -1,6 +1,7 @@
 import { nativeImage } from 'electron';
 import { BrowserReadCache, BrowserReadError } from './browser-read-cache';
 import { encodeBrowserImage } from './browser-image';
+import { MAX_IMAGE_EDGE_PX } from '@moonshot-ai/agent-core-v2/agent/media/image-compress';
 import { getBrowserPage } from './browser-view';
 import { BROWSER_LOCAL_FILE_REFUSAL, type BrowserVisualCrop, type BrowserRunRequest } from '../../shared/browser-automation';
 
@@ -13,7 +14,7 @@ export function retainBrowserScreenshot(browserId: string, contentsId: number, s
   return true;
 }
 
-export function cropBrowserScreenshot(browserId: string, request: Extract<BrowserRunRequest, { operation: 'page.visual.crop' }>): BrowserVisualCrop {
+export function cropBrowserScreenshot(browserId: string, request: Extract<BrowserRunRequest, { operation: 'page.visual.crop' }>, imageMaxEdgePx = MAX_IMAGE_EDGE_PX): BrowserVisualCrop {
   const page = getBrowserPage(browserId);
   if (!page) throw new BrowserReadError('PAGE_NOT_READY', 'Browser page is unavailable.');
   if (page.localFile) throw new BrowserReadError('LOCAL_FILE_PAGE', BROWSER_LOCAL_FILE_REFUSAL);
@@ -30,7 +31,7 @@ export function cropBrowserScreenshot(browserId: string, request: Extract<Browse
   const top = Math.floor(y * scaleY);
   const right = Math.min(size.width, Math.ceil((x + width) * scaleX));
   const bottom = Math.min(size.height, Math.ceil((y + height) * scaleY));
-  const cropped = encodeBrowserImage(original.crop({ x: left, y: top, width: right - left, height: bottom - top }));
+  const cropped = encodeBrowserImage(original.crop({ x: left, y: top, width: right - left, height: bottom - top }), imageMaxEdgePx);
   return { sourceSnapshotId: request.snapshotId, capturedAt: capture.capturedAt, mimeType: 'image/png', data: cropped.data.toString('base64'),
     width: cropped.width, height: cropped.height,
     region: { x: left / scaleX, y: top / scaleY, width: (right - left) / scaleX, height: (bottom - top) / scaleY } };

@@ -5,8 +5,6 @@ import { join } from 'node:path';
 
 import type { DeviceHeaders } from './types';
 
-export const KIMI_CODE_PLATFORM = 'kimi_code_cli';
-
 export interface KimiHostIdentity {
   readonly productName: string;
   readonly version: string;

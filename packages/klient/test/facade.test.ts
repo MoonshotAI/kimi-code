@@ -53,7 +53,7 @@ class FakeChannel implements KlientChannel {
 
 const SUMMARY = {
   id: 's1',
-  workspaceId: 'w1',
+  projectId: 'w1',
   createdAt: 1,
   updatedAt: 2,
   archived: false,
@@ -65,11 +65,11 @@ describe('facade routing', () => {
     const klient = createKlientFromChannel(channel);
 
     channel.result = { id: 'w1', root: '/x', name: 'n', kind: 'implicit', additionalDirs: [], createdAt: 1, lastOpenedAt: 2 };
-    await klient.global.workspaces.createOrTouch({ root: '/x', name: 'n' });
+    await klient.global.workspaces.resolveImplicit('/x');
     expect(channel.calls[0]).toMatchObject({
       service: 'workspaceService',
-      method: 'createOrTouch',
-      args: ['/x', 'n'],
+      method: 'resolveImplicit',
+      args: ['/x', undefined],
     });
 
     channel.result = undefined;
@@ -438,6 +438,7 @@ describe('session skills routing', () => {
     await agent.steer({ input: [{ type: 'text', text: 'steer' }], promptId: 'prompt-client-steer' });
     await agent.cancel({ turnId: 2 });
     await agent.cancel();
+    await agent.cancel({ promptId: 'prompt-1' });
     await agent.setPermission('yolo');
     await agent.listCommands();
     await agent.runCommand({ name: 'cmd', args: 'a b' });
@@ -464,6 +465,7 @@ describe('session skills routing', () => {
       },
       { scope, service: 'agentLoopService', method: 'cancelFromUser', args: [2] },
       { scope, service: 'agentLoopService', method: 'cancelFromUser', args: [] },
+      { scope, service: 'agentLoopService', method: 'cancelPrompt', args: ['prompt-1'] },
       { scope, service: 'agentPermissionModeService', method: 'setModeAndBroadcast', args: ['yolo'] },
       { scope, service: 'agentCommandService', method: 'list', args: [] },
       { scope, service: 'agentCommandService', method: 'run', args: ['cmd', 'a b'] },
@@ -838,6 +840,7 @@ describe('event hub', () => {
       cancelled: [] as unknown[],
       completed: [] as unknown[],
       turnEnded: [] as unknown[],
+      retrying: [] as unknown[],
     };
     const errors: Error[] = [];
     agent.events.onError((error) => {
@@ -851,6 +854,7 @@ describe('event hub', () => {
     agent.events.on('compaction.cancelled', (event) => seen.cancelled.push(event));
     agent.events.on('compaction.completed', (event) => seen.completed.push(event));
     agent.events.on('turn.ended', (event) => seen.turnEnded.push(event));
+    agent.events.on('turn.step.retrying', (event) => seen.retrying.push(event));
 
     expect(channel.subscriptions).toHaveLength(1);
     expect(channel.subscriptions[0]?.scope).toEqual({ sessionId: 's1', agentId: 'main' });
@@ -874,6 +878,18 @@ describe('event hub', () => {
       type: 'compaction.completed',
       result: { summary: 's', compactedCount: 3, tokensBefore: 100, tokensAfter: 40 },
     };
+    const retrying = {
+      type: 'turn.step.retrying',
+      turnId: 1,
+      step: 1,
+      failedAttempt: 1,
+      nextAttempt: 2,
+      maxAttempts: 10,
+      delayMs: 500,
+      errorName: 'rate_limit',
+      errorMessage: 'Try again.',
+      statusCode: 429,
+    };
     channel.emit(0, delta);
     channel.emit(0, progress);
     channel.emit(0, started);
@@ -881,8 +897,9 @@ describe('event hub', () => {
     channel.emit(0, cancelled);
     channel.emit(0, completed);
     channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 });
-    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', loopEnd: { outcome: 'drained' }, time: 2 });
-    channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', loopEnd: { outcome: 'idle' }, time: 3 });
+    channel.emit(0, { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 });
+    channel.emit(0, { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 });
+    channel.emit(0, retrying);
     channel.emit(0, { type: 'tool.updated', turnId: 1, toolCallId: 'tc1', taskId: 'task-1', status: 'running', detached: false }); // missing fields
     channel.emit(0, { type: 'unregistered.type', turnId: 1 });
     await tick();
@@ -893,10 +910,11 @@ describe('event hub', () => {
     expect(seen.blocked).toEqual([blocked]);
     expect(seen.cancelled).toEqual([cancelled]);
     expect(seen.completed).toEqual([completed]);
+    expect(seen.retrying).toEqual([retrying]);
     expect(seen.turnEnded).toEqual([
       { type: 'turn.ended', turnId: 1, reason: 'completed', time: 1 },
-      { type: 'turn.ended', turnId: 1, reason: 'completed', loopEnd: { outcome: 'drained' }, time: 2 },
-      { type: 'turn.ended', turnId: 2, reason: 'completed', loopEnd: { outcome: 'idle' }, time: 3 },
+      { type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'background', time: 2 },
+      { type: 'turn.ended', turnId: 2, reason: 'completed', continuation: 'none', time: 3 },
     ]);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toBeInstanceOf(KlientValidationError);

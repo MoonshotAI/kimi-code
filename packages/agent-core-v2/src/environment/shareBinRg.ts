@@ -7,6 +7,13 @@ export function isRemoteEnvironment(environment: Environment | undefined): envir
   return environment !== undefined && environment.identity.environmentId !== LOCAL_ENVIRONMENT_ID;
 }
 
+export function isOpenHarmonyEnvironment(environment?: Environment): boolean {
+  if (environment?.host !== undefined) return environment.host.osKind === 'openharmony';
+  if (isRemoteEnvironment(environment)) return false;
+  const platform: string = process.platform;
+  return platform === 'openharmony';
+}
+
 export function getShareBinRgPath(): string {
   const override = process.env['KIMI_CODE_HOME'];
   if (override !== undefined && override !== '') return join(override, 'bin', rgBinaryName());

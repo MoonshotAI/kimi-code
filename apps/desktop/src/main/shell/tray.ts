@@ -190,10 +190,6 @@ function effectiveTrayLocale(): TrayLocale {
   return trayLocale ?? osTrayLocale();
 }
 
-export function trayOpenLabel(locale: TrayLocale): string {
-  return TRAY_STRINGS[locale].openApp;
-}
-
 export function trayAttentionSummary(attention: TrayAttention, locale: TrayLocale): string {
   const strings = TRAY_STRINGS[locale];
   const parts: string[] = [];

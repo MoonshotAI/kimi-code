@@ -1,30 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { contractDigest, expectContractGolden } from '@moonshot-ai/testkit/contract';
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { HOST_API_LEVEL, startServer, type RunningServer } from '../src';
 import { authHeaders } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
-const HOST_CONTRACT = { apiLevel: 1, digest: 'c5aa0b51e81153b86374bb96b06a099a15de8a82600f26f5d9a17809edf323e2' };
-
-const DEBUG_ROUTES = [
-  'GET /api/v1/debug/channels',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/environment-binding',
-  'GET /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'GET /api/v1/debug/session/{session_id}/association',
-  'GET /api/v1/debug/session/{session_id}/{service}/{method}',
-  'GET /api/v1/debug/workspace/{workspace_id}/snapshot',
-  'GET /api/v1/debug/workspaces',
-  'GET /api/v1/debug/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/agent/{agent_id}/{service}/{method}',
-  'POST /api/v1/debug/session/{session_id}/{service}/{method}',
-  'POST /api/v1/debug/{service}/{method}',
-];
+const HOST_CONTRACT = { apiLevel: 1, digest: 'f2c98cea1778993129675014b398e41f1764ee4cc4d2df88f339bbd30ce151c8' };
 
 const DEBUG_PATH_PREFIX = '/api/v1/debug/';
 const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
@@ -56,7 +43,6 @@ describe('KAP API surface', () => {
       homeDir: home,
       logLevel: 'silent',
       serverVersion: '0.0.0-fixture',
-      debugEndpoints: true,
     });
     const origin = `http://${server.host}:${server.port}`;
     const headers = authHeaders(server);
@@ -64,11 +50,10 @@ describe('KAP API surface', () => {
   });
 
   afterAll(async () => {
-    vi.unstubAllEnvs();
     try {
       await server?.close();
     } finally {
-      if (home !== undefined) await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+      if (home !== undefined) await removeDirectory(home);
     }
   });
 
@@ -77,7 +62,7 @@ describe('KAP API surface', () => {
     return surface;
   };
 
-  it('[L0:kap.api-contract] publishes the reviewed REST and WebSocket contracts', async () => {
+  it('publishes the reviewed REST and WebSocket contracts', async () => {
     const { openapi, asyncapi } = started();
     await expectContractGolden(
       { openapi: schemaFile('openapi.json'), asyncapi: schemaFile('asyncapi.json'), summary: schemaFile('contract.txt') },
@@ -94,8 +79,8 @@ describe('KAP API surface', () => {
     ).toEqual(HOST_CONTRACT);
   });
 
-  it('lists the internal debug routes outside the reviewed contract', () => {
-    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual(DEBUG_ROUTES);
+  it('exposes no internal debug RPC routes outside the reviewed contract', () => {
+    expect(routesOf(started().openapi).filter((route) => route.includes(` ${DEBUG_PATH_PREFIX}`))).toEqual([]);
   });
 
   it('serves no page at the root', async () => {

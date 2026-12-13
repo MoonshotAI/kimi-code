@@ -13,7 +13,9 @@ import { shutdownTelemetry, track } from '@moonshot-ai/kimi-telemetry';
 import chalk from 'chalk';
 import { type Command, Option } from 'commander';
 
-import { CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
+import { drainStdio } from '#/cli/headless-exit';
+import { signalExitCode } from '#/cli/run-prompt';
+import { CLI_CLIENT_KIND, CLI_MSH_PLATFORM, CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT, WEB_USER_AGENT_SUFFIX } from '#/constant/app';
 import { getNativeWebAssetsDir } from '#/native/web-assets';
 import { darkColors } from '#/tui/theme/colors';
 import { openUrl as defaultOpenUrl } from '#/utils/open-url';
@@ -30,6 +32,7 @@ import {
   buildOpenableUrl,
   isLoopbackHost,
   splitTokenFragment,
+  withDebugModeLock,
 } from './access-urls';
 import { type NetworkAddress } from './networks';
 import {
@@ -52,7 +55,7 @@ import {
   type ServerCliOptions,
 } from './shared';
 
-const WEB_ASSETS_DIR = 'dist-web';
+const WEB_ASSETS_DIR = 'web-dist';
 
 interface RoutedServer {
   readonly address: string;
@@ -130,11 +133,6 @@ export function buildWebCommand(
     .option(
       '--log-level <level>',
       `Server log level: ${VALID_LOG_LEVELS.join('|')}. Omit to keep logs off.`,
-    )
-    .option(
-      '--debug-endpoints',
-      'Mount /api/v1/debug/* routes for test introspection. OFF by default; production callers leave this unset.',
-      false,
     )
     .option(
       '--web-title <title>',
@@ -230,9 +228,6 @@ export async function handleWebCommand(
   if (jsonMode && parsed.socketPath !== undefined) {
     throw new Error('--json cannot be combined with --socket.');
   }
-  if (jsonMode && parsed.debugEndpoints) {
-    throw new Error('--json cannot be combined with --debug-endpoints.');
-  }
   if (jsonMode && parsed.allowRemoteShutdown) {
     throw new Error('--json cannot be combined with --allow-remote-shutdown.');
   }
@@ -323,7 +318,8 @@ export async function handleWebCommand(
       );
       if (opts.open === true) {
         const openOrigin = browserOpenOrigin(origin);
-        deps.openUrl(token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin);
+        const url = token !== undefined ? buildWebUrl(openOrigin, token) : openOrigin;
+        deps.openUrl(process.env['KIMI_CODE_DEBUG'] === '1' ? withDebugModeLock(url) : url);
       }
     },
     onShutdown: async () => {
@@ -374,24 +370,26 @@ async function runServerInProcess(
     if (stopping) return;
     stopping = true;
     running?.logger.info({ reason }, 'server shutting down');
-    try {
-      await hooks.onShutdown?.(reason);
-    } catch (error) {
-      running?.logger.error(
-        { err: error instanceof Error ? error : new Error(String(error)) },
-        'foreground shutdown hook error',
-      );
+    const failures: string[] = [];
+    const cleanupSteps = [
+      ['foreground shutdown hook', () => hooks.onShutdown?.(reason)],
+      ['server shutdown', () => running?.close()],
+    ] as const;
+    for (const [stage, cleanup] of cleanupSteps) {
+      try {
+        await cleanup();
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        running?.logger.error({ err }, `${stage} error`);
+        failures.push(`Kimi web: ${stage} failed: ${err.message}\n`);
+      }
     }
-    try {
-      await running?.close();
-      await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
-    } catch (error) {
-      running?.logger.error(
-        { err: error instanceof Error ? error : new Error(String(error)) },
-        'server shutdown error',
-      );
+    await shutdownTelemetry({ timeoutMs: CLI_SHUTDOWN_TIMEOUT_MS });
+    if (failures.length > 0) {
+      process.stderr.write(failures.join(''));
+      await drainStdio([process.stderr]);
     }
-    process.exit(0);
+    process.exit(failures.length === 0 ? 0 : 1);
   }
 
   const logger = createServerLogger({
@@ -408,13 +406,13 @@ async function runServerInProcess(
     host: options.host,
     port: options.port,
     serverVersion: version,
+    clientKind: CLI_CLIENT_KIND,
     hostIdentity: {
       ...createKimiCodeHostIdentity(version),
       userAgentSuffix: WEB_USER_AGENT_SUFFIX,
     },
     logLevel: options.logLevel,
     logger,
-    debugEndpoints: options.debugEndpoints,
     insecureNoTls: options.insecureNoTls,
     allowRemoteShutdown: options.allowRemoteShutdown,
     allowedHosts: options.allowedHosts,
@@ -437,12 +435,14 @@ async function runServerInProcess(
 
   track('server_started', { daemon: false });
 
-  process.once('SIGINT', () => {
-    void shutdown('SIGINT');
-  });
-  process.once('SIGTERM', () => {
-    void shutdown('SIGTERM');
-  });
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => {
+      if (stopping) {
+        process.exit(signalExitCode(signal));
+      }
+      void shutdown(signal);
+    });
+  }
 
   running.logger.info({ address: running.address }, 'server ready');
 

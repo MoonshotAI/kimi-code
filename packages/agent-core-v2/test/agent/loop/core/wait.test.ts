@@ -3,20 +3,49 @@ import { describe, expect, it } from 'vitest';
 import { createAssistantMessage, createUserMessage } from '@moonshot-ai/core/llm/message';
 import { createPolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmOutcome } from '@moonshot-ai/core/llm/response';
+import { emptyUsage } from '@moonshot-ai/core/llm/usage';
 import { abortedToolOutcome } from '@moonshot-ai/core/loop/tool/outcome';
 import {
   createTurn,
+  type FullLoopLlmRequester,
   type LoopEmitted,
-  type LoopLlmRequester,
   type TurnEmitted,
   type TurnRuntime,
 } from '@moonshot-ai/core/loop/index';
-import { createMockProviderRequester } from '../../../harness/scripted-generate';
+import { requesterContents } from '@moonshot-ai/core/llm/requester';
+import { held, say, type Step } from '@moonshot-ai/testkit/model';
+import { testkitRequester, useTestkitModels } from '../../../harness';
 import { createTestLoop as createLoop } from './factory';
 import { successfulExecutor } from './executor';
 
+const newModel = useTestkitModels({ checkCalls: false });
+
+function scriptedRequester(...steps: readonly Step[]) {
+  const model = newModel();
+  model.script(...steps);
+  return testkitRequester(model);
+}
+
 function echoRequester() {
-  return createMockProviderRequester(() => ({ parts: [{ type: 'text', text: 'done' }] }));
+  const model = newModel();
+  model.lane('main').unscripted({ reply: say('done') });
+  return testkitRequester(model);
+}
+
+function pendingUntilAborted(name: string) {
+  return held(name, say(['pending', ' never sent']), 1);
+}
+
+function deferredRequester(generate: FullLoopLlmRequester['generate']): FullLoopLlmRequester {
+  const requester: FullLoopLlmRequester = {
+    [requesterContents]: {},
+    with: (() => requester) as FullLoopLlmRequester['with'],
+    request: () => {
+      throw new Error('not implemented');
+    },
+    generate,
+  };
+  return requester;
 }
 
 const prompt = (text: string) => createUserMessage(text);
@@ -44,9 +73,9 @@ describe('loop.wait', () => {
     const event = await pending;
     expect(event.turnId).toBe(1);
     expect(event.outcome.type).toBe('done');
-    expect(turnEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([
-      [0, 'idle'],
-      [1, 'idle'],
+    expect(turnEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([
+      [0, 'none'],
+      [1, 'none'],
     ]);
 
     let submissionState: unknown;
@@ -81,7 +110,7 @@ describe('loop.wait', () => {
     expect(turnEnds).toEqual([]);
 
     const stopEnded = loop.subscribe((ended) => {
-      if (ended.type !== 'turn.ended' || ended.loopEnd === undefined) return;
+      if (ended.type !== 'turn.ended' || ended.continuation === undefined || ended.continuation === 'turn') return;
       stopEnded();
       loop.submit(prompt('submitted from ended'));
     });
@@ -90,14 +119,14 @@ describe('loop.wait', () => {
     loop.submit(prompt('start macro'));
     await followUpTurn;
     await loop.waitForIdle();
-    expect(turnEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([
-      [followUpTurnId - 1, 'idle'],
-      [followUpTurnId, 'idle'],
+    expect(turnEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([
+      [followUpTurnId - 1, 'none'],
+      [followUpTurnId, 'none'],
     ]);
     await loop.close();
   });
 
-  it('marks loop end on crash-window settlement only when no work follows', async () => {
+  it('marks continuation on crash-window settlement according to whether work follows', async () => {
     const crashed = createLoop({
       requester: echoRequester(),
       executor: noopExecutor,
@@ -113,9 +142,9 @@ describe('loop.wait', () => {
     await crashed.waitForIdle();
     expect(crashedEnds).toEqual([]);
     await crashed.runTurn(prompt('fresh work after the crash window'));
-    expect(crashedEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([
-      [3, undefined],
-      [4, 'idle'],
+    expect(crashedEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([
+      [3, 'turn'],
+      [4, 'none'],
     ]);
     await crashed.close();
 
@@ -130,25 +159,17 @@ describe('loop.wait', () => {
     expect(parkedEnds).toEqual([]);
     parked.start();
     await parked.waitForIdle();
-    expect(parkedEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([[0, 'idle']]);
+    expect(parkedEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([[0, 'none']]);
     expect(parked.state.messages.map((entry) => entry.role)).toEqual(['user', 'user']);
     await parked.close();
   });
 
-  it('marks loop end on an aborted turn only when no continuation follows', async () => {
-    let call = 0;
-    const requester = createMockProviderRequester((_request, signal) => {
-      call += 1;
-      if (call > 2) return { parts: [{ type: 'text', text: 'done' }] };
-      return {
-        parts: [{ type: 'text', text: 'pending' }],
-        error: signal.aborted
-          ? new Error('aborted')
-          : new Promise<never>((_resolve, reject) => {
-              signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
-            }),
-      };
-    });
+  it('marks continuation on an aborted turn according to whether follow-up work is queued', async () => {
+    const requester = scriptedRequester(
+      pendingUntilAborted('first'),
+      pendingUntilAborted('second'),
+      say('done'),
+    );
     const loop = createLoop({ requester, executor: noopExecutor, abortGraceMs: 5 });
     const turnEnds: Extract<LoopEmitted, { type: 'turn.ended' }>[] = [];
     loop.subscribe((event) => {
@@ -162,7 +183,7 @@ describe('loop.wait', () => {
     expect((await parked).type).toBe('aborted');
     await loop.waitForIdle();
     expect(loop.state.held).toBe(true);
-    expect(turnEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([[0, 'idle']]);
+    expect(turnEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([[0, 'none']]);
 
     turnEnds.length = 0;
     const secondRequest = loop.wait('llm.delta.part');
@@ -172,9 +193,9 @@ describe('loop.wait', () => {
     loop.abort('user', { continue: true });
     expect((await continued).type).toBe('aborted');
     await loop.waitForIdle();
-    expect(turnEnds.map((ended) => [ended.turnId, ended.loopEnd?.outcome])).toEqual([
-      [1, undefined],
-      [2, 'idle'],
+    expect(turnEnds.map((ended) => [ended.turnId, ended.continuation])).toEqual([
+      [1, 'turn'],
+      [2, 'none'],
     ]);
     await loop.close();
   });
@@ -197,14 +218,7 @@ describe('loop.wait', () => {
     await expect(pending).rejects.toThrow('stop-waiting');
     await loop.close();
 
-    const never = createMockProviderRequester((_request, signal) => ({
-      parts: [{ type: 'text', text: 'pending' }],
-      error: signal.aborted
-        ? signal.reason
-        : new Promise<never>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-          }),
-    }));
+    const never = scriptedRequester(pendingUntilAborted('graceful'), pendingUntilAborted('forced'));
     const aborting = createLoop({
       requester: never,
       executor: noopExecutor,
@@ -245,15 +259,13 @@ describe('loop.wait', () => {
     const requestStarted = new Promise<void>((resolve) => {
       announceRequest = resolve;
     });
-    const requester: LoopLlmRequester = {
-      generate: () => {
-        requestCount += 1;
-        announceRequest();
-        return new Promise<LlmOutcome>((resolve) => {
-          resolveRequest = resolve;
-        });
-      },
-    };
+    const requester = deferredRequester(() => {
+      requestCount += 1;
+      announceRequest();
+      return new Promise<LlmOutcome>((resolve) => {
+        resolveRequest = resolve;
+      });
+    });
     const events: TurnEmitted[] = [];
     const runtime: TurnRuntime = {
       requester: () => requester,
@@ -301,10 +313,11 @@ describe('loop.wait', () => {
     turn.abort('force', { force: true });
     await expect(turn.done).resolves.toMatchObject({ type: 'aborted' });
     expect(turn.state.phase).toBe('finished');
+    const lateUsage = emptyUsage();
     resolveRequest({
       type: 'done',
-      message: createAssistantMessage([{ type: 'text', text: 'late' }]),
-      usage: undefined,
+      message: createAssistantMessage([{ type: 'text', text: 'late' }], [], { usage: lateUsage }),
+      usage: lateUsage,
     });
     await Promise.resolve();
     await Promise.resolve();
@@ -319,12 +332,10 @@ describe('loop.wait', () => {
     let announceLateRequest!: () => void;
     const lateRequestStarted = new Promise<void>((resolve) => { announceLateRequest = resolve; });
     let resolveLateRequest!: (outcome: LlmOutcome) => void;
-    const lateRequester: LoopLlmRequester = {
-      generate: () => {
-        announceLateRequest();
-        return new Promise<LlmOutcome>((resolve) => { resolveLateRequest = resolve; });
-      },
-    };
+    const lateRequester = deferredRequester(() => {
+      announceLateRequest();
+      return new Promise<LlmOutcome>((resolve) => { resolveLateRequest = resolve; });
+    });
     let announceStopping!: () => void;
     const stoppingStarted = new Promise<void>((resolve) => { announceStopping = resolve; });
     let releaseStopping!: () => void;
@@ -386,13 +397,15 @@ describe('loop.wait', () => {
     await lateRequestStarted;
     lateTurn.abort('late-abort');
     expect(lateTurn.state.phase).toBe('aborting');
+    const lateToolsUsage = emptyUsage();
     resolveLateRequest({
       type: 'done',
       message: createAssistantMessage(
         [{ type: 'text', text: 'late tools' }],
         [{ type: 'function', id: 'late-call', name: 'noop', arguments: '{}' }],
+        { usage: lateToolsUsage },
       ),
-      usage: undefined,
+      usage: lateToolsUsage,
     });
     const firstSettlement = await Promise.race([
       stoppingStarted.then(() => 'stopping'),

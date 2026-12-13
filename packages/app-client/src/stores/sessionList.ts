@@ -1,4 +1,5 @@
-import { reactive, ref } from 'vue';
+import { getClientApi } from '../client/api';
+import { reactive, ref, watch } from 'vue';
 import { defineStore } from 'pinia';
 import {
   isPageTokenMismatchError,
@@ -7,13 +8,16 @@ import {
 import type {
   AppSession,
   AppWarning,
+  DeleteSessionInput,
+  DeleteSessionResult,
   ReadRequestOptions,
   SessionGroup,
   SessionGroupsPage,
   SessionsPage,
 } from '@moonshot-ai/app-core/api';
 import { logWarn, workspaceRootKey } from '@moonshot-ai/app-core/lib';
-import { getKimiWebApi, t } from '../client/deps';
+import { t } from '../client/deps';
+import type { OperationFailureReporter } from '../contracts';
 import { clientPinia } from './pinia';
 import { configStore } from './config';
 import { hostsStore } from './hosts';
@@ -33,11 +37,7 @@ export const FLAT_SESSIONS_PAGE_SIZE = 50;
 const FLAT_LOAD_MORE_MAX_PAGES = 5;
 
 export interface SessionListHooks {
-  pushOperationFailure: (
-    operation: string,
-    err: unknown,
-    opts?: { title?: string; message?: string; sessionId?: string },
-  ) => void;
+  pushOperationFailure: OperationFailureReporter;
   onSessionsArchivedLocally?: (ids: string[]) => Promise<void>;
   onSessionDeletedLocally?: (id: string) => Promise<void>;
   notify?: (warning: AppWarning) => void;
@@ -228,7 +228,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   async function archiveSession(id: string): Promise<void> {
     sessionRatingStore().endSession(id);
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       archiveConfirmedIds.delete(id);
       archiveInFlightIds.add(id);
       const archived = sessionsStore().sessions.find((s) => s.id === id);
@@ -271,21 +271,25 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     }
   }
 
-  async function deleteSession(id: string): Promise<boolean> {
+  async function deleteSessionWithOptions(id: string, input?: DeleteSessionInput): Promise<DeleteSessionResult | null> {
     sessionRatingStore().endSession(id);
     try {
-      const api = getKimiWebApi();
-      await api.deleteSession(id);
+      const api = getClientApi();
+      const result = input === undefined ? await api.deleteSession(id) : await api.deleteSession(id, input);
       await applySessionDeletedLocally(id);
-      return true;
+      return result ?? { deleted: true };
     } catch (err) {
       if (deletedTombstoneIds.has(id)) {
         await applySessionDeletedLocally(id);
-        return true;
+        return { deleted: true };
       }
       sessionListHooks?.pushOperationFailure('deleteSession', err, { sessionId: id });
-      return false;
+      return null;
     }
+  }
+
+  async function deleteSession(id: string): Promise<boolean> {
+    return (await deleteSessionWithOptions(id)) !== null;
   }
 
   async function applyRemoteSessionArchived(
@@ -296,7 +300,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
       const options = backgroundReadOptions();
       let archivedOnServer: boolean;
       try {
-        archivedOnServer = (await getKimiWebApi().getSession(sessionId, options)).archived;
+        archivedOnServer = (await getClientApi().getSession(sessionId, options)).archived;
       } catch {
         return false;
       }
@@ -323,7 +327,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const options = backgroundReadOptions();
     let restored: AppSession;
     try {
-      restored = await getKimiWebApi().getSession(sessionId, options);
+      restored = await getClientApi().getSession(sessionId, options);
     } catch {
       if (!options.signal.aborted && archiveSerialById.get(sessionId) === serial) {
         await applySessionsArchivedLocally([sessionId], false);
@@ -339,7 +343,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function restoreSession(id: string): Promise<boolean> {
     try {
-      const restored = await getKimiWebApi().restoreSession(id);
+      const restored = await getClientApi().restoreSession(id);
       if (deletedTombstoneIds.has(id)) return false;
       poolInsertsDuringLoad.add(restored.id);
       sessionsStore().upsertSessionSorted(restored);
@@ -352,7 +356,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   async function loadArchivedSessions(): Promise<AppSession[]> {
-    return (await getKimiWebApi().listSessions({ archived: true })).items;
+    return (await getClientApi().listSessions({ archived: true })).items;
   }
 
   function maybeGenerateSessionTitle(sid: string): void {
@@ -362,7 +366,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     if (state !== undefined && (state.done || state.attempts >= TITLE_GEN_MAX_ATTEMPTS)) return;
     titleGenBySession.set(sid, { attempts: (state?.attempts ?? 0) + 1, done: false });
     try {
-      void getKimiWebApi()
+      void getClientApi()
         .generateSessionTitle(sid, { source: 'first_turn' })
         .then((title) => {
           if (title !== null) titleGenBySession.set(sid, { attempts: 0, done: true });
@@ -375,7 +379,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function renameSession(id: string, title: string): Promise<void> {
     try {
-      const api = getKimiWebApi();
+      const api = getClientApi();
       await api.updateSession(id, { title });
       sessionsStore().updateSession(id, (s) => ({ ...s, title }));
       if (doneSessions.value.some((s) => s.id === id)) {
@@ -389,7 +393,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   async function regenerateSessionTitle(id: string): Promise<string | null> {
-    const title = await getKimiWebApi().generateSessionTitle(id, {
+    const title = await getClientApi().generateSessionTitle(id, {
       force: true,
       source: 'digest',
     });
@@ -404,7 +408,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   }
 
   async function listAllSessionsGlobal(): Promise<{ sessions: AppSession[]; complete: boolean }> {
-    const page = await getKimiWebApi().listSessions({ hasPrompt: true });
+    const page = await getClientApi().listSessions({ hasPrompt: true });
     return {
       sessions: page.items.map(withFallbackSessionTitle),
       complete: (page.unavailableHosts?.length ?? 0) === 0,
@@ -465,26 +469,13 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     complete: boolean,
   ): SessionGroupsMapping {
     const groupById = new Map(groups.map((group) => [group.workspaceId, group] as const));
-    const groupByRoot = new Map(
-      groups
-        .filter((group) => (group.sessions[0]?.cwd ?? '') !== '')
-        .map((group) => [workspaceRootKey(group.sessions[0]!.cwd), group] as const),
-    );
-    const workspaceCountByRoot = new Map<string, number>();
-    for (const workspace of workspacesStore().workspaces) {
-      const key = workspaceRootKey(workspace.root);
-      workspaceCountByRoot.set(key, (workspaceCountByRoot.get(key) ?? 0) + 1);
-    }
     const loaded: AppSession[] = [];
     const loadedIds = new Set<string>();
     const hasMore: Record<string, boolean> = {};
     const cursors: Record<string, string | undefined> = {};
     const counts: Record<string, number> = {};
     for (const workspace of workspacesStore().workspaces) {
-      const rootKey = workspaceRootKey(workspace.root);
-      const directGroup = groupById.get(workspace.id);
-      const group = directGroup ??
-        (workspaceCountByRoot.get(rootKey) === 1 ? groupByRoot.get(rootKey) : undefined);
+      const group = groupById.get(workspace.id);
       if (group === undefined) {
         hasMore[workspace.id] = !complete;
         cursors[workspace.id] = undefined;
@@ -498,12 +489,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
             !deletedTombstoneIds.has(s.id) &&
             (s.lastPrompt ?? '').length > 0,
         )
-        .map((s) => {
-          const session = withFallbackSessionTitle(
-            s.cwd === '' ? { ...s, cwd: workspace.root } : s,
-          );
-          return directGroup === undefined ? { ...session, workspaceId: workspace.id } : session;
-        });
+        .map((s) => withFallbackSessionTitle(s.cwd === '' ? { ...s, cwd: workspace.root } : s));
       for (const session of items) {
         if (loadedIds.has(session.id)) continue;
         loaded.push(session);
@@ -541,7 +527,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const firstPage = Promise.resolve()
       .then(() => {
         signal.throwIfAborted();
-        return getKimiWebApi().listSessionGroups(input, { ...options, signal });
+        return getClientApi().listSessionGroups(input, { ...options, signal });
       })
       .then(
         (page): { page: SessionGroupsPage | undefined; error?: unknown } => ({ page }),
@@ -564,7 +550,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     options: ReadRequestOptions & { signal: AbortSignal },
   ): Promise<void> {
     const current = () => serial === groupedDrainSerial && !options.signal.aborted;
-    const api = getKimiWebApi();
+    const api = getClientApi();
     const groups = [...firstPage.groups];
     let pageToken = firstPage.nextPageToken;
     while (pageToken !== null) {
@@ -627,7 +613,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const startedRestoredAt = restoredAt(sessionId);
     try {
       signal.throwIfAborted();
-      const fresh = await getKimiWebApi().getSession(sessionId, {
+      const fresh = await getClientApi().getSession(sessionId, {
         background: sessionId !== sessionsStore().activeSessionId,
         ...options,
         signal,
@@ -701,7 +687,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
       let beforeId = wsStore.sessionsCursorByWorkspace[workspaceId];
       let page: { items: AppSession[]; hasMore: boolean } | undefined;
       for (let attempt = 0; attempt < 3; attempt += 1) {
-        page = await getKimiWebApi().listSessions({
+        page = await getClientApi().listSessions({
           workspaceId,
           pageSize: SESSIONS_EXPAND_BATCH,
           beforeId,
@@ -797,7 +783,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
   async function fetchFlatSessionsFirstPage(options?: ReadRequestOptions): Promise<void> {
     const requestOptions = backgroundReadOptions(options);
     requestOptions.signal.throwIfAborted();
-    const page = await getKimiWebApi().listSessions({
+    const page = await getClientApi().listSessions({
       pageSize: FLAT_SESSIONS_PAGE_SIZE,
       include: 'git',
     }, requestOptions);
@@ -845,7 +831,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         if (pageToken === null || !flatSessionsHasMore.value) break;
         let page: SessionsPage;
         try {
-          page = await getKimiWebApi().listSessions({
+          page = await getClientApi().listSessions({
             pageSize: FLAT_SESSIONS_PAGE_SIZE,
             pageToken,
             include: 'git',
@@ -892,7 +878,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
 
   async function fetchDoneSessionsFirstPage(options: ReadRequestOptions & { signal: AbortSignal }): Promise<void> {
     options.signal.throwIfAborted();
-    const page = await getKimiWebApi().listSessions({
+    const page = await getClientApi().listSessions({
       pageSize: FLAT_SESSIONS_PAGE_SIZE,
       include: 'git',
       archived: true,
@@ -951,7 +937,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
         if (pageToken === null) return;
         let page: SessionsPage;
         try {
-          page = await getKimiWebApi().listSessions({
+          page = await getClientApi().listSessions({
             pageSize: FLAT_SESSIONS_PAGE_SIZE,
             pageToken,
             include: 'git',
@@ -992,7 +978,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     const wsStore = workspacesStore();
     const initialHostId = wsStore.workspaces.find((w) => w.id === workspaceId)?.hostId;
     try {
-      const page = await getKimiWebApi().listSessions({
+      const page = await getClientApi().listSessions({
         workspaceId,
         pageSize: SESSIONS_INITIAL_PAGE_SIZE,
         hasPrompt: true,
@@ -1039,6 +1025,24 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
       return false;
     }
   }
+
+  watch(
+    () => workspacesStore().workspaces,
+    (next, previous) => {
+      const previousRootById = new Map(previous.map((w) => [w.id, w.root] as const));
+      const moved = next.filter((w) => (previousRootById.get(w.id) ?? w.root) !== w.root);
+      if (moved.length === 0) return;
+      const rootById = new Map(moved.map((w) => [w.id, w.root] as const));
+      sessionsStore().setSessions(
+        sessionsStore().sessions.map((session) => {
+          const id = workspacesStore().workspaceIdForSession(session);
+          const root = rootById.get(id);
+          const followsRoot = root !== undefined && workspaceRootKey(session.cwd) === workspaceRootKey(previousRootById.get(id)!);
+          return followsRoot ? { ...session, cwd: root } : session;
+        }),
+      );
+    },
+  );
 
   function removeHostSessions(hostIds: readonly string[], workspaceIds: readonly string[] = []): string[] {
     if (hostIds.length === 0 && workspaceIds.length === 0) return [];
@@ -1228,6 +1232,7 @@ export const useSessionListStore = defineStore('kimi.sessionList', () => {
     noteSessionDeleted,
     applySessionDeletedLocally,
     deleteSession,
+    deleteSessionWithOptions,
     applyRemoteSessionArchived,
     applyRemoteSessionRestored,
     restoreSession,

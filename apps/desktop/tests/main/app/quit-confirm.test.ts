@@ -57,21 +57,23 @@ vi.mock('../../../src/main/app/ui-state', () => ({
   setRemoteControlPreviousEnabled: mocks.setRemoteControlPreviousEnabled,
 }));
 
-vi.mock('../../../src/main/window/main-window', () => ({
-  isRendererReady: mocks.isRendererReady,
+vi.mock('../../../src/main/window/window-registry', () => ({
   isQuitConfirmSkipped: mocks.isQuitConfirmSkipped,
   sendToRenderer: mocks.sendToRenderer,
-  showMainWindow: mocks.showMainWindow,
   onMainWindowGone: mocks.onMainWindowGone,
   addMainWindowCloseInterceptor: mocks.addMainWindowCloseInterceptor,
+}));
+vi.mock('../../../src/main/window/main-window', () => ({
+  isRendererReady: mocks.isRendererReady,
+  showMainWindow: mocks.showMainWindow,
 }));
 
 import {
   busySessionsUrl,
   confirmUpdateRestart,
   hasBusySession,
+  parseRemoteControlEnabled,
   quitConfirmStrings,
-  remoteControlEnabled,
   remoteControlStatusUrl,
   resolveQuitConfirmResponse,
   setQuitConfirmLocale,
@@ -129,7 +131,6 @@ function stubDeferredSessionsFetch(): { resolvers: Array<(payload: unknown) => v
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.unstubAllGlobals();
   mocks.embeddedServerOrigin.mockReturnValue('http://127.0.0.1:54321');
   mocks.desktopServerSecret.mockReturnValue('launch-secret');
   mocks.getLocale.mockReturnValue('zh-CN');
@@ -156,19 +157,19 @@ describe('hasBusySession', () => {
   });
 });
 
-describe('remoteControlEnabled', () => {
+describe('parseRemoteControlEnabled', () => {
   it('returns true only when the status payload says enabled', () => {
-    expect(remoteControlEnabled(rcEnvelope(true))).toBe(true);
-    expect(remoteControlEnabled(rcEnvelope(false))).toBe(false);
-    expect(remoteControlEnabled(null)).toBe(false);
-    expect(remoteControlEnabled({ data: null })).toBe(false);
-    expect(remoteControlEnabled({ data: { enabled: 'yes' } })).toBe(false);
+    expect(parseRemoteControlEnabled(rcEnvelope(true))).toBe(true);
+    expect(parseRemoteControlEnabled(rcEnvelope(false))).toBe(false);
+    expect(parseRemoteControlEnabled(null)).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: null })).toBeUndefined();
+    expect(parseRemoteControlEnabled({ data: { enabled: 'yes' } })).toBeUndefined();
   });
 
   it('returns true while this process is still starting the tunnel', () => {
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
-    expect(remoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'starting' } })).toBe(true);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'stopping' } })).toBe(false);
+    expect(parseRemoteControlEnabled({ code: 0, data: { enabled: false, state: 'off' } })).toBe(false);
   });
 });
 

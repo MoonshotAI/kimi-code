@@ -20,12 +20,19 @@ vi.mock('electron', () => ({
 
 const WHITELIST = [
   'browserOverlaySupported',
+  'sessionLinksSupported',
   'inspectNativeTerminals',
   'browserOverlayCloseMenu',
   'browserOverlayOpenMenu',
   'onBrowserOverlayAction',
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
+  'cancelPrPreviewDownload',
+  'dismissPrPreviewRollback',
+  'exitPrPreview',
+  'getPrPreviewState',
+  'onPrPreviewProgress',
+  'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
   'browserClearData',
@@ -108,12 +115,11 @@ const WHITELIST = [
   'getVibrancy',
   'getPreventSystemSleep',
   'getPreventSleepState',
-  'getRuntimeEnvironmentOverrides',
+  'getRuntimeEnvironmentState',
   'getRemoteControlRestoreState',
   'setRemoteControlRestoreState',
   'onRemoteControlRestoreFinished',
-  'saveRuntimeEnvironmentOverrides',
-  'resetRuntimeEnvironmentOverrides',
+  'saveRuntimeEnvironment',
   'hideWindow',
   'installUpdate',
   'isFullscreen',
@@ -273,7 +279,7 @@ describe('kimiDesktop preload bridge', () => {
     expect(Object.keys(exposed)).not.toContain('node');
     expect(Object.keys(exposed)).not.toContain('require');
     for (const key of Object.keys(exposed)) {
-      expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' ? 'boolean' : 'function');
+      expect(typeof exposed[key]).toBe(key === 'browserOverlaySupported' || key === 'sessionLinksSupported' ? 'boolean' : 'function');
     }
   });
 
@@ -973,6 +979,17 @@ describe('kimiDesktop preload bridge', () => {
     expect(launchCb).toHaveBeenLastCalledWith({ action: 'open-workspace', root: '/work/project', newChat: true });
     listeners.get('kimi:launch-action')?.({}, { action: 'open-workspace', root: '/work/project', newChat: 'yes' });
     expect(launchCb).toHaveBeenCalledTimes(3);
+    listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 'session_1', extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'open-session', sessionId: 'session_1' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: '' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 42 });
+    expect(launchCb).toHaveBeenCalledTimes(4);
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 6054, extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'pr-preview', pr: 6054 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 0 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
+    expect(launchCb).toHaveBeenCalledTimes(5);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);
@@ -1139,6 +1156,18 @@ describe('kimiDesktop preload bridge', () => {
       status: 'error',
       error: 'invalid canary-import-stable-settings response',
     });
+
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
+    await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
+
+    const progressReceived: unknown[] = [];
+    const offProgress = exposed.onPrPreviewProgress((payload: unknown) => progressReceived.push(payload));
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 });
+    listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
+    expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
+    offProgress();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {
@@ -1261,5 +1290,19 @@ it('advertises native overlays only for a window explicitly created as an overla
     process.argv.push('--kimi-native-overlay-host');
     const host = await import('../../../src/main/ipc/preload');
     expect(host.api.browserOverlaySupported).toBe(true);
+  } finally { process.argv = previous; }
+});
+
+it('advertises session links only when the main process passes the session link flag', async () => {
+  const previous = [...process.argv];
+  try {
+    process.argv = previous.filter(value => value !== '--kimi-session-links');
+    vi.resetModules();
+    const unregistered = await import('../../../src/main/ipc/preload');
+    expect(unregistered.api.sessionLinksSupported).toBe(false);
+    vi.resetModules();
+    process.argv.push('--kimi-session-links');
+    const registered = await import('../../../src/main/ipc/preload');
+    expect(registered.api.sessionLinksSupported).toBe(true);
   } finally { process.argv = previous; }
 });
