@@ -7,7 +7,7 @@ const PKG_ROOT = resolve(import.meta.dirname, '..');
 export const SRC_ROOT = join(PKG_ROOT, 'src');
 const TEST_ROOT = join(PKG_ROOT, 'test');
 const HUMAN_ROOT = join(SRC_ROOT, 'human');
-const ADAPTER_ROOT = join(SRC_ROOT, 'llm-adapter');
+const ADAPTER_ROOT = join(SRC_ROOT, 'features/providerCatalog/catalog');
 const LOOP_ADAPTER_ROOT = join(SRC_ROOT, 'agent/loop');
 const SESSION_LIFECYCLE_ADAPTER_ROOT = join(SRC_ROOT, 'session/agentLifecycle');
 const REMOTE_SERVER_ROOT = join(SRC_ROOT, 'remote/server');
@@ -29,9 +29,13 @@ const PIPELINE_INTERNAL_MODULE_RE =
   /\/llm\/builtin\/protocol\/[^/]+\/(?:format|lower|patterns|reasoning-key)$/;
 const TEST_DIR_RE = /\/test(?:\/|$)/;
 
+function slashed(path) {
+  return path.replaceAll('\\', '/');
+}
+
 function pipelineInternalViolation(absFile, targetAbs, specifier) {
-  if (!PIPELINE_INTERNAL_MODULE_RE.test(targetAbs)) return undefined;
-  if (PIPELINE_DIR_RE.test(absFile) || TEST_DIR_RE.test(absFile)) return undefined;
+  if (!PIPELINE_INTERNAL_MODULE_RE.test(slashed(targetAbs))) return undefined;
+  if (PIPELINE_DIR_RE.test(slashed(absFile)) || TEST_DIR_RE.test(slashed(absFile))) return undefined;
   return `protocol format modules are internal to the requester pipeline ('${specifier}') — only llm/builtin protocol/provider code and tests may import format/lower/patterns; everyone else speaks contract/requester`;
 }
 
@@ -43,7 +47,7 @@ function remoteServerViolation(absFile, specifier) {
 }
 
 function remoteAskpassViolation(absFile, specifier) {
-  if (absFile !== REMOTE_ASKPASS_FILE || specifier.startsWith('node:')) return undefined;
+  if (slashed(absFile) !== slashed(REMOTE_ASKPASS_FILE) || specifier.startsWith('node:')) return undefined;
   return `the SSH askpass helper stays light: src/remote/askpass.ts may import only node builtins ('${specifier}') — the CLI process entry loads it before any engine module`;
 }
 
@@ -55,11 +59,11 @@ function osRemoteBackendViolation(absFile, specifier) {
 }
 
 function remoteServerConsumerViolation(absFile, specifier) {
-  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(absFile)) {
+  if (isInside(REMOTE_SERVER_ROOT, absFile) || TEST_DIR_RE.test(slashed(absFile))) {
     return undefined;
   }
   const targetAbs = resolveIntraV2(specifier, absFile);
-  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(stripTs(targetAbs))) {
+  if (targetAbs === undefined || !REMOTE_SERVER_MODULE_RE.test(slashed(stripTs(targetAbs)))) {
     return undefined;
   }
   return `engine code never imports the remote executor ('${specifier}') — only tests and the CLI exec-server entry may touch src/remote/server; engine code speaks the client side (#/remote)`;
@@ -82,13 +86,11 @@ const HUMAN_VOCABULARY = new Set([
   'agent/origin',
   'message',
   'llm/message',
-  'llm-requester/errors',
-  'llm-requester/usage',
-  'llm-requester/capability',
-  'llm-requester/thinking',
-  'llm-requester/finish-reason',
-  'llm-requester/response-format',
-  'llm-requester/requester',
+  'llm/request',
+  'llm/response',
+  'llm/thinking',
+  'llm/protocol/errors',
+  'llm/protocol/rules/status',
   'media/upload',
   'llm/protocol/kit/media',
   'llm/builtin/provider/kimi/protocol',
@@ -100,9 +102,9 @@ const HUMAN_VOCABULARY = new Set([
 ]);
 
 const V2_ONLY_FIRST_SEGMENTS = new Set([
-  'llm-adapter',
+  'provider-catalog',
   'app',
-  'workspace',
+  'project',
   'features',
   'state',
   'wire',
@@ -125,6 +127,9 @@ function humanSubpathOf(specifier) {
   if (specifier.startsWith('#human/')) return specifier.slice('#human/'.length);
   if (specifier.startsWith(`${SELF_PACKAGE_PREFIX}human/`)) {
     return specifier.slice(`${SELF_PACKAGE_PREFIX}human/`.length);
+  }
+  if (specifier.startsWith('@moonshot-ai/core/llm/builtin/')) {
+    return specifier.slice('@moonshot-ai/core/'.length);
   }
   return undefined;
 }
@@ -175,7 +180,7 @@ export function checkSource(source, absFile) {
       violations.push({
         file: absFile,
         line,
-        message: `the kosong kernel is deleted (${specifier}) — request/provider code lives in #human/llm, the v2 compatibility boundary is #/llm-adapter`,
+        message: `the kosong kernel is deleted (${specifier}) — request/provider code lives in #human/llm, the v2 compatibility boundary is #/provider-catalog`,
       });
       continue;
     }
@@ -222,7 +227,7 @@ export function checkSource(source, absFile) {
           violations.push({
             file: absFile,
             line,
-            message: `human must not import outside its kernel ('${specifier}') — human is the pure LLM/agent kernel: it never imports llm-adapter or v2 domains`,
+            message: `human must not import outside its kernel ('${specifier}') — human is the pure LLM/agent kernel: it never imports provider-catalog or v2 domains`,
           });
           continue;
         }
@@ -231,7 +236,7 @@ export function checkSource(source, absFile) {
         violations.push({
           file: absFile,
           line,
-          message: `human must not import outside its kernel ('${specifier}') — human is the pure LLM/agent kernel: it never imports llm-adapter or v2 domains`,
+          message: `human must not import outside its kernel ('${specifier}') — human is the pure LLM/agent kernel: it never imports provider-catalog or v2 domains`,
         });
       }
       continue;
@@ -242,7 +247,7 @@ export function checkSource(source, absFile) {
       violations.push({
         file: absFile,
         line,
-        message: `only llm-adapter, agent/loop and session/agentLifecycle may import the human implementation ('${specifier}') — v2 code outside those adapter layers is limited to the vocabulary modules (${[...HUMAN_VOCABULARY].join(', ')})`,
+        message: `only features/providerCatalog/catalog, agent/loop and session/agentLifecycle may import the human implementation ('${specifier}') — v2 code outside those adapter layers is limited to the vocabulary modules (${[...HUMAN_VOCABULARY].join(', ')})`,
       });
     }
   }

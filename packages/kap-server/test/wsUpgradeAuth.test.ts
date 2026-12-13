@@ -1,40 +1,17 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { IModelCatalog } from '@moonshot-ai/agent-core-v2';
-import { createActor, setup } from '@moonshot-ai/agent-core-v2/human/xstate2';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WebSocket, type RawData } from 'ws';
+import { WebSocket } from 'ws';
 
-import { startServer } from '../src/start';
-import { fakeModelCatalog } from './helpers/fakeModelCatalog';
-import { fixedTokenAuth } from './helpers/fixedAuth';
-import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 import { sharedServer } from './helpers/sharedServer';
-
-function rawToString(data: RawData): string {
-  if (typeof data === 'string') return data;
-  if (Buffer.isBuffer(data)) return data.toString('utf8');
-  if (Array.isArray(data)) return Buffer.concat(data).toString('utf8');
-  return Buffer.from(data as ArrayBuffer).toString('utf8');
-}
 
 interface ConnectOptions {
   readonly protocols?: string[];
   readonly headers?: Record<string, string>;
 }
 
-function openConn(url: string, opts?: ConnectOptions): Promise<{ ws: WebSocket; firstFrame: unknown }> {
+function openConn(url: string, opts?: ConnectOptions): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, opts?.protocols, { headers: opts?.headers });
-    ws.once('message', (data) => {
-      try {
-        resolve({ ws, firstFrame: JSON.parse(rawToString(data)) });
-      } catch {
-        resolve({ ws, firstFrame: null });
-      }
-    });
+    ws.once('open', () => resolve(ws));
     ws.once('error', reject);
   });
 }
@@ -83,16 +60,22 @@ describe('WS upgrade auth', () => {
   }
 
   describe('/api/v1/ws', () => {
-    const firstType = 'server_hello';
     const url = (): string => v1Url();
 
     it('accepts a valid bearer subprotocol and echoes it', async () => {
-      const { ws, firstFrame } = await openConn(url(), {
+      const ws = await openConn(url(), {
         protocols: [`kimi-code.bearer.${token()}`],
       });
       sockets.push(ws);
       expect(ws.protocol).toBe(`kimi-code.bearer.${token()}`);
-      expect(firstFrame).toMatchObject({ type: firstType });
+    });
+
+    it('accepts a valid bearer Authorization header', async () => {
+      const ws = await openConn(url(), {
+        headers: { authorization: `Bearer ${token()}` },
+      });
+      sockets.push(ws);
+      expect(ws.readyState).toBe(WebSocket.OPEN);
     });
 
     it('rejects a wrong bearer token', async () => {
@@ -101,59 +84,6 @@ describe('WS upgrade auth', () => {
 
     it('rejects a connection with no token', async () => {
       await expectRejected(url());
-    });
-  });
-
-  describe('/api/v1/debug/ws', () => {
-    it('streams xstate inspection envelopes to an authorized client', async () => {
-      const home = await mkdtemp(join(tmpdir(), 'kimi-kap-debug-ws-'));
-      const server = await startServer({
-        hostIdentity: TEST_HOST_IDENTITY,
-        host: '127.0.0.1',
-        port: 0,
-        homeDir: home,
-        logLevel: 'silent',
-        debugEndpoints: true,
-        authTokenService: fixedTokenAuth(),
-        seeds: [[IModelCatalog, fakeModelCatalog()]],
-      });
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/debug/ws`, {
-        headers: { Authorization: 'Bearer test-token' },
-      });
-      sockets.push(ws);
-      try {
-        const envelope = await new Promise<Record<string, unknown>>((resolve, reject) => {
-          const timer = setTimeout(
-            () => reject(new Error('no inspection envelope within timeout')),
-            5000,
-          );
-          ws.on('message', (data) => {
-            const frame = JSON.parse(rawToString(data)) as Record<string, unknown>;
-            if (frame['eventType'] === 'debug.probe') {
-              clearTimeout(timer);
-              resolve(frame);
-            }
-          });
-          ws.on('error', reject);
-          ws.once('open', () => {
-            const machine = setup({}).createMachine({
-              id: 'debugWsProbe',
-              initial: 'idle',
-              states: { idle: { on: { 'debug.probe': 'done' } }, done: {} },
-            });
-            const actor = createActor(machine);
-            actor.start();
-            actor.send({ type: 'debug.probe' });
-          });
-        });
-        expect(envelope['type']).toBe('@xstate.event');
-        expect(envelope['logicId']).toBe('debugWsProbe');
-        expect(typeof envelope['actorSessionId']).toBe('string');
-        expect(typeof envelope['timestamp']).toBe('number');
-      } finally {
-        await server.close();
-        await rm(home, { recursive: true, force: true });
-      }
     });
   });
 

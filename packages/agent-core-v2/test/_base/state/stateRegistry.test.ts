@@ -1,23 +1,29 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { z } from 'zod';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, type ScopedTestHost } from '#/_base/di/test';
+import { createScopedTestHost, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
 import { BugIndicatingError } from '#/_base/errors/errors';
 import { StateRegistry, type StateChange } from '#/_base/state/stateRegistry';
-import { defineState } from '#/state/state';
-import { IAppStateService } from '#/app/state/appState';
-import { AppStateService } from '#/app/state/appStateService';
-import { IWorkspaceStateService } from '#/workspace/state/workspaceState';
-import { WorkspaceStateService } from '#/workspace/state/workspaceStateService';
-import { ISessionStateService } from '#/session/state/sessionState';
-import { SessionStateService } from '#/session/state/sessionStateService';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
+import { LifecycleScope } from '#/app/scopes';
+import { IAppStateService } from '#/app/state/appState';
+import { AppStateService } from '#/app/state/appStateService';
+import { IProjectStateService } from '#/project/state/projectState';
+import { ProjectStateService } from '#/project/state/projectStateService';
+import { ISessionStateService } from '#/session/state/sessionState';
+import { SessionStateService } from '#/session/state/sessionStateService';
+import { defineState } from '#/state/state';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => {
+    add(IAppStateService, AppStateService, ScopeActivation.OnScopeCreated, 'state');
+    add(IProjectStateService, ProjectStateService, ScopeActivation.OnScopeCreated, 'state');
+  },
+  session: (add) => add(ISessionStateService, SessionStateService, ScopeActivation.OnScopeCreated, 'state'),
+  agent: (add) => add(IAgentStateService, AgentStateService, ScopeActivation.OnScopeCreated, 'state'),
+};
 
 describe('StateRegistry', () => {
   const countKey = defineState('test.count', () => 0);
@@ -224,36 +230,7 @@ describe('state services (scoped)', () => {
   let host: ScopedTestHost;
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IAppStateService,
-      AppStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.App,
-      IWorkspaceStateService,
-      WorkspaceStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.Session,
-      ISessionStateService,
-      SessionStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    registerScopedService(
-      LifecycleScope.Agent,
-      IAgentStateService,
-      AgentStateService,
-      ScopeActivation.OnScopeCreated,
-      'state',
-    );
-    host = createScopedTestHost();
+    host = createScopedTestHost([], scopedTestServices);
   });
 
   afterEach(() => host.dispose());
@@ -268,7 +245,7 @@ describe('state services (scoped)', () => {
   it('resolves a distinct state service per scope tier', () => {
     const appState = host.app.accessor.get(IAppStateService);
     const { workspace, session, agent } = createChain();
-    const workspaceState = workspace.accessor.get(IWorkspaceStateService);
+    const workspaceState = workspace.accessor.get(IProjectStateService);
     const sessionState = session.accessor.get(ISessionStateService);
     const agentState = agent.accessor.get(IAgentStateService);
     expect(appState).not.toBe(workspaceState);
@@ -284,7 +261,7 @@ describe('state services (scoped)', () => {
     sessionState.set(sessionKey, 'live');
     expect(sessionState.get(sessionKey)).toBe('live');
     expect(agent.accessor.get(IAgentStateService).has(sessionKey)).toBe(false);
-    expect(workspace.accessor.get(IWorkspaceStateService).has(sessionKey)).toBe(false);
+    expect(workspace.accessor.get(IProjectStateService).has(sessionKey)).toBe(false);
     expect(host.app.accessor.get(IAppStateService).has(sessionKey)).toBe(false);
   });
 
@@ -331,7 +308,7 @@ describe('state services (scoped)', () => {
     it('rejects replayable keys on the base registry and non-agent scopes', () => {
       expect(() => new StateRegistry().contributeState(replayableKey)).toThrow(BugIndicatingError);
       expect(() => new AppStateService().contributeState(replayableKey)).toThrow(BugIndicatingError);
-      expect(() => new WorkspaceStateService().contributeState(replayableKey)).toThrow(
+      expect(() => new ProjectStateService().contributeState(replayableKey)).toThrow(
         BugIndicatingError,
       );
       expect(() => new SessionStateService().contributeState(replayableKey)).toThrow(

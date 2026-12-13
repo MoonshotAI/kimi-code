@@ -13,18 +13,17 @@ import type {
 } from '#/tool/toolContract';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { AgentToolActivationService } from '#/agent/toolActivation/toolActivationService';
-import { IAgentProfileService, type ProfileData } from '#/agent/profile/profile';
-import {
-  _clearAgentToolContributionsForTests,
-  AgentToolContribution,
-  getAgentToolContributions,
-  overrideAgentToolService,
-} from '#/agent/toolRegistry/toolContribution';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
+import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
+import { IAgentStateService } from '#/agent/state/agentState';
+import { AgentStateService } from '#/agent/state/agentStateService';
 import { IEventBus } from '#/app/event/eventBus';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
+import { IOAuthService } from '#/features/auth/auth';
 import type { PathClass } from '#/_base/execEnv/environmentProbe';
 import {
   PathSecurityError,
@@ -61,9 +60,9 @@ vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
 const signal = new AbortController().signal;
 
 class TestContributionAssembly extends Service {
-  constructor() {
+  constructor(records: readonly AgentToolContributionRecord[]) {
     super();
-    for (const record of getAgentToolContributions()) {
+    for (const record of records) {
       this.provide(AgentToolContribution, record);
     }
   }
@@ -154,12 +153,14 @@ function createTestFs(kaos: FakeKaos): IHostFileSystem {
     writeText: () => notImplemented('writeText'),
     appendText: () => notImplemented('appendText'),
     readBytes: () => notImplemented('readBytes'),
+    readFileHead: () => notImplemented('readFileHead'),
     writeBytes: () => notImplemented('writeBytes'),
     readLines: () => notImplemented('readLines'),
     createExclusive: () => notImplemented('createExclusive'),
     stat: (path) => kaos.stat(path),
     lstat: (path) => kaos.stat(path),
     readdir: () => notImplemented('readdir'),
+    walk: () => notImplemented('walk'),
     mkdir: () => notImplemented('mkdir'),
     remove: () => notImplemented('remove'),
     realpath: () => notImplemented('realpath'),
@@ -315,15 +316,13 @@ afterEach(() => {
 
 describe('GrepTool', () => {
   it('registers contribution metadata through the production DI path', async () => {
-    const savedContributions = [...getAgentToolContributions()];
     const disposables = new DisposableStore();
     try {
-      _clearAgentToolContributionsForTests();
-      overrideAgentToolService(IGrepTool, ProductionGrepTool, {
-        name: 'Grep',
-        source: 'user',
-        disclosure: 'deferred',
-      });
+      const contributions: AgentToolContributionRecord[] = [{
+        id: IGrepTool,
+        ctor: ProductionGrepTool,
+        options: { name: 'Grep', source: 'user', disclosure: 'deferred' },
+      }];
 
       const ix = createServices(disposables, {
         strict: true,
@@ -355,6 +354,11 @@ describe('GrepTool', () => {
             catalog: { getSkillRoots: () => [] },
           } as unknown as ISessionSkillCatalog);
           reg.define(IGrepTool, ProductionGrepTool);
+          reg.defineInstance(IAgentStateService, new AgentStateService());
+          reg.definePartialInstance(IAgentToolPolicyService, {
+            isToolActive: () => true,
+            isToolActiveForDisclosure: () => true,
+          });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
@@ -362,16 +366,14 @@ describe('GrepTool', () => {
             disabledTools: [],
             onDidChange: Event.None as Event<void>,
           } satisfies ISessionToolPolicyGate);
-          reg.definePartialInstance(IAgentProfileService, {
-            data: () => ({}) as unknown as ProfileData,
-          });
+          reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
           reg.definePartialInstance(IEventBus, {
             subscribe: () => toDisposable(() => {}),
           });
         },
       });
 
-      disposables.add(ix.createInstance(TestContributionAssembly));
+      disposables.add(ix.createInstance(TestContributionAssembly, contributions));
       await ix.get(IAgentToolActivationService).activate();
       const tool = ix.get(IAgentToolRegistryService).resolve('Grep');
       const info = ix.get(IAgentToolRegistryService).list().find((entry) => entry.name === 'Grep');
@@ -381,10 +383,6 @@ describe('GrepTool', () => {
       expect(info).toMatchObject({ source: 'user', disclosure: 'deferred' });
     } finally {
       disposables.dispose();
-      _clearAgentToolContributionsForTests();
-      for (const contribution of savedContributions) {
-        overrideAgentToolService(contribution.id, contribution.ctor, contribution.options);
-      }
     }
   });
 
@@ -1381,14 +1379,14 @@ describe('GrepTool', () => {
     );
   });
 
-  it('drops incomplete trailing stdout lines after buffer truncation', async () => {
+  it('drops incomplete trailing stdout lines after cap-initiated termination', async () => {
     const maxOutputBytes = 10 * 1024 * 1024;
     const completeLine = '/workspace/src/a.ts:1:hit';
     const displayedCompleteLine = 'src/a.ts:1:hit';
     const partialLine = '/workspace/src/partial.ts:2:hit';
     const stdout = `${completeLine}\n${partialLine}${'x'.repeat(maxOutputBytes)}`;
     const tool = new GrepTool(
-      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout)) }),
+      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout, '', -1)) }),
       { workspaceDir: '/workspace', additionalDirs: [] },
     );
 

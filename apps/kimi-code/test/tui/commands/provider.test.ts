@@ -1,16 +1,8 @@
-/**
- * Scenario: /provider post-add default-model selection, and the
- * `/provider refresh [providerId]` subcommand.
- * Responsibilities: the picked effort is gated for persistence by the model's
- * effective default, and a session-only pick is still applied to the runtime
- * after the config refresh (which only reactivates from persisted values);
- * refresh scopes to one provider when given, reports added/removed/failed,
- * and routes a retired default into the model-migration flow.
- * Wiring: real setDefaultModel / handleProviderCommand with the
- * harness/authFlow boundaries stubbed by a small host rig.
- * Run: pnpm -C apps/kimi-code exec vitest run test/tui/commands/provider.test.ts
- */
-import type { ModelAlias, RefreshProviderModelsResponse } from '@moonshot-ai/kimi-code-sdk';
+import {
+  BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
+  type ModelAlias,
+  type RefreshProviderModelsResponse,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { SlashCommandHost } from '#/tui/commands';
@@ -25,16 +17,23 @@ function makeHost(
 ) {
   const appState = {
     availableModels: {
-      // Declares no efforts; the Anthropic profile inference supplies
-      // [low, medium, high, xhigh, max] with the default resolved to 'high'.
       opus: {
         provider: 'compatible',
         model: 'claude-opus-4-7',
         maxContextSize: 200_000,
       } as unknown as ModelAlias,
+      k2: {
+        provider: 'managed:kimi-code',
+        model: 'effort-model',
+        maxContextSize: 200_000,
+        capabilities: ['thinking'],
+        supportEfforts: ['low', 'high', 'max'],
+        defaultEffort: 'high',
+      } as unknown as ModelAlias,
     },
     availableProviders: {
       compatible: { type: 'anthropic' },
+      'managed:kimi-code': { type: 'kimi' },
     },
   };
   const host = {
@@ -108,24 +107,32 @@ describe('promptApiKey', () => {
 });
 
 describe('setDefaultModel', () => {
-  it('applies an above-default pick to the runtime when the gate keeps it session-only', async () => {
+  it('applies an above-default pick to the runtime when only the default effort persists', async () => {
+    const { host } = makeHost();
+
+    await setDefaultModel(host, 'k2', 'max');
+
+    expect(host.harness.setConfig).toHaveBeenCalledWith({
+      defaultModel: 'k2',
+      thinking: { enabled: true, effort: 'high' },
+    });
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
+    expect(
+      host.authFlow.activateModelAfterLogin.mock.invocationCallOrder[0]!,
+    ).toBeGreaterThan(host.authFlow.refreshConfigAfterLogin.mock.invocationCallOrder[0]!);
+    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'k2' });
+  });
+
+  it('persists an above-default pick as picked for another provider model', async () => {
     const { host } = makeHost();
 
     await setDefaultModel(host, 'opus', 'xhigh');
 
     expect(host.harness.setConfig).toHaveBeenCalledWith({
       defaultModel: 'opus',
-      thinking: { enabled: true },
+      thinking: { enabled: true, effort: 'xhigh' },
     });
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
-    // The application must come after the refresh, or the persisted value
-    // reactivated by refreshConfigAfterLogin would clobber the pick.
-    expect(
-      host.authFlow.activateModelAfterLogin.mock.invocationCallOrder[0]!,
-    ).toBeGreaterThan(host.authFlow.refreshConfigAfterLogin.mock.invocationCallOrder[0]!);
-    // Without a session the engine never sees the pick, so the TUI stays the
-    // sole model_switch producer.
-    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'opus' });
+    expect(host.authFlow.activateModelAfterLogin).not.toHaveBeenCalled();
   });
 
   it('does not re-apply the effort when the pick persists', async () => {
@@ -157,39 +164,28 @@ describe('setDefaultModel', () => {
 
     await setDefaultModel(host, 'opus', 'high');
 
-    // refreshConfigAfterLogin routed through session.setModel with a changed
-    // alias, which the engine already tracks — a TUI-side event would
-    // double-count the switch.
     expect(host.track).not.toHaveBeenCalled();
   });
 
   it('leaves model_switch to the engine when a lazy session came live mid-flow and rebounded', async () => {
-    // Session-less at entry, but the first prompt's lazy creation completes
-    // while setConfig / the refresh are pending, so the session-only re-apply
-    // lands on the now-live session and actually switches its alias (engine
-    // emits).
     const { host } = makeHost({ activateReachedLiveSession: true });
 
-    await setDefaultModel(host, 'opus', 'xhigh');
+    await setDefaultModel(host, 'k2', 'max');
 
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
     expect(host.track).not.toHaveBeenCalled();
   });
 
   it('emits model_switch when a v1-created session only rebinds the same alias', async () => {
-    // v1 session-less + session-only effort: the refresh creates the session
-    // with the picked model (creation emits nothing), then the re-apply
-    // reaches that live session but its setModel is an alias no-op (no engine
-    // event either) — the TUI must stay the producer for the pick.
     const { host } = makeHost({
       refreshReachedLiveSession: false,
       activateReachedLiveSession: false,
     });
 
-    await setDefaultModel(host, 'opus', 'xhigh');
+    await setDefaultModel(host, 'k2', 'max');
 
-    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('opus', 'xhigh');
-    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'opus' });
+    expect(host.authFlow.activateModelAfterLogin).toHaveBeenCalledWith('k2', 'max');
+    expect(host.track).toHaveBeenCalledWith('model_switch', { model: 'k2' });
   });
 
   it('waits for an in-flight lazy creation before activating (v2)', async () => {
@@ -336,5 +332,61 @@ describe('handleProviderCommand refresh', () => {
     expect(host.showError).toHaveBeenCalledWith('Usage: /provider [refresh [providerId]]');
     expect(host.authFlow.refreshProviderModels).not.toHaveBeenCalled();
     expect(spinner.stop).not.toHaveBeenCalled();
+  });
+
+  it('handles managed OAuth business membership revocation with the formatted CLI error', async () => {
+    const { host } = makeRefreshHost({
+      changed: [],
+      unchanged: [],
+      failed: [{ provider: 'managed:kimi-code', reason: BUSINESS_MEMBERSHIP_REVOKED_MESSAGE }],
+    });
+    let resolveLogout!: () => void;
+    const handleBusinessMembershipRevoked = vi.fn();
+    const waitForRevocationLogout = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveLogout = resolve;
+        }),
+    );
+    (
+      host.authFlow as unknown as {
+        handleBusinessMembershipRevoked: ReturnType<typeof vi.fn>;
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
+    ).handleBusinessMembershipRevoked = handleBusinessMembershipRevoked;
+    (
+      host.authFlow as unknown as {
+        waitForRevocationLogout: ReturnType<typeof vi.fn>;
+      }
+    ).waitForRevocationLogout = waitForRevocationLogout;
+    (host as unknown as { state: unknown }).state = {
+      appState: {
+        managedWorkspace: {
+          hasBusinessWorkspace: true,
+          workspaceName: 'Acme Corp',
+          statusWorkspaceLine: 'Alice · Acme Corp',
+        },
+      },
+    };
+
+    let settled = false;
+    const command = handleProviderCommand(host, 'refresh').then(() => {
+      settled = true;
+    });
+    await vi.waitFor(() => expect(waitForRevocationLogout).toHaveBeenCalledTimes(1));
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    resolveLogout();
+    await command;
+
+    expect(settled).toBe(true);
+    expect(handleBusinessMembershipRevoked).toHaveBeenCalledWith('Acme Corp');
+    expect(host.showError).toHaveBeenCalledWith(
+      'You have been removed from Acme Corp. Run /login to sign in to another workspace, or contact your workspace administrator.',
+    );
+    expect(host.showStatus).not.toHaveBeenCalledWith(
+      expect.stringContaining(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE),
+      expect.anything(),
+    );
   });
 });

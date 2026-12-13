@@ -1,28 +1,9 @@
 import { bench, describe } from 'vitest';
 
-import { DisposableStore } from '#/_base/di/lifecycle';
-import { ILogService, type ILogger } from '#/_base/log/log';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { AgentLoopProjector } from '#/agent/loop/projector';
-import { AgentStateService } from '#/agent/state/agentStateService';
-import { recordingTelemetry } from '../../app/telemetry/stubs';
 import { ErrorCodes, Error2 } from '#/errors';
-import type { ContentPart, Message, TextPart, ToolCall } from '#human/llm/message';
-
-const noopLogger: ILogger = {
-  error: () => {},
-  warn: () => {},
-  info: () => {},
-  debug: () => {},
-  child: () => noopLogger,
-};
-const noopLogService: ILogService = {
-  ...noopLogger,
-  _serviceBrand: undefined,
-  level: 'off',
-  setLevel: () => {},
-  flush: () => Promise.resolve(),
-};
+import { projectMessages } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import type { ContentPart, Message, TextPart, ToolCall } from '@moonshot-ai/core/llm/message';
 
 function projectLegacy(history: readonly ContextMessage[]): Message[] {
   const openCalls = new Map<string, ToolCall>();
@@ -181,13 +162,6 @@ function makeMixedHistory(turns: number): ContextMessage[] {
   return history;
 }
 
-function createProjector(_disposables: DisposableStore): AgentLoopProjector {
-  return new AgentLoopProjector(noopLogService, recordingTelemetry([]), new AgentStateService());
-}
-
-const disposables = new DisposableStore();
-const projector = createProjector(disposables);
-
 const TYPICAL = makeMixedHistory(4);
 const EXCHANGE_HEAVY = makeExchangeHistory(1000, 4);
 const MERGE_HEAVY = makeMergeHistory(2000, 500);
@@ -199,7 +173,7 @@ describe(`typical mid-session history (${TYPICAL.length} messages)`, () => {
     projectLegacy(TYPICAL);
   }, OPTIONS);
   bench('current (single-pass)', () => {
-    projector.project(TYPICAL);
+    projectMessages(TYPICAL);
   }, OPTIONS);
 });
 
@@ -208,7 +182,7 @@ describe(`tool-exchange heavy history (${EXCHANGE_HEAVY.length} messages)`, () =
     projectLegacy(EXCHANGE_HEAVY);
   }, OPTIONS);
   bench('current (single-pass)', () => {
-    projector.project(EXCHANGE_HEAVY);
+    projectMessages(EXCHANGE_HEAVY);
   }, OPTIONS);
 });
 
@@ -217,6 +191,6 @@ describe(`adjacent user-prompt merging (${MERGE_HEAVY.length} messages x 500 cha
     projectLegacy(MERGE_HEAVY);
   }, OPTIONS);
   bench('current (O(k) accumulation)', () => {
-    projector.project(MERGE_HEAVY);
+    projectMessages(MERGE_HEAVY);
   }, OPTIONS);
 });

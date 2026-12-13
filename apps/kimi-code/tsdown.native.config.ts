@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { defineConfig } from 'tsdown';
 
 import { rawTextPlugin } from '../../build/raw-text-plugin.mjs';
+import { esmEntryAlias } from '../../build/esm-entry-alias.mjs';
 import { BUILT_IN_CATALOG_DEFINE, builtInCatalogDefine } from './scripts/built-in-catalog.mjs';
 
 const appRoot = import.meta.dirname;
@@ -21,9 +22,6 @@ const optionalNativeDependencies = new Set(['cpu-features']);
 function shouldAlwaysBundle(id: string): boolean {
   if (builtins.has(id) || id.startsWith('node:')) return false;
   if (optionalNativeDependencies.has(id)) return false;
-  // Everything else is force-bundled, which covers `@moonshot-ai/*` (incl.
-  // vis-server for `kimi vis`) plus its transitive `hono` / `@hono/node-server`
-  // — so the SEA bundle is self-contained (check-bundle.mjs enforces this).
   return true;
 }
 
@@ -41,9 +39,15 @@ export default defineConfig({
   hash: false,
   platform: 'node',
   target: 'node24',
-  banner: { js: '#!/usr/bin/env node' },
+  banner: {
+    js: [
+      '#!/usr/bin/env node',
+      "const __non_webpack_require__ = require('node:module').createRequire(__filename);",
+    ].join('\n'),
+  },
   plugins: [rawTextPlugin()],
   alias: {
+    ...esmEntryAlias,
     '@': resolve(appRoot, 'src'),
   },
   define: {

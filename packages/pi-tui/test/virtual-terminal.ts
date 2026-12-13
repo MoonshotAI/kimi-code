@@ -113,6 +113,12 @@ export class VirtualTerminal implements Terminal {
 		}
 	}
 
+	onReply(listener: (data: string) => void): () => void {
+		this.xterm.options.disableStdin = false;
+		const subscription = this.xterm.onData(listener);
+		return () => subscription.dispose();
+	}
+
 	/**
 	 * Resize the terminal
 	 */
@@ -141,6 +147,13 @@ export class VirtualTerminal implements Terminal {
 	async flushAndGetViewport(): Promise<string[]> {
 		await this.flush();
 		return this.getViewport();
+	}
+
+	/**
+	 * Whether the terminal shows its alternate screen buffer, as after ESC[?1049h
+	 */
+	isAlternateScreen(): boolean {
+		return this.xterm.buffer.active.type === "alternate";
 	}
 
 	/**

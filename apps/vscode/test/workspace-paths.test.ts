@@ -1,11 +1,3 @@
-/**
- * Scenario: Webview file paths and the selected working directory.
- * Responsibilities: directory/search/open paths are scoped, normalized, and symlink-safe;
- * editor mentions use relative paths inside the working directory and absolute paths outside.
- * Wiring: real temporary local files plus the public handler/bridge surfaces;
- * VS Code host APIs are the only stubbed boundary.
- * Run: pnpm --filter kimi-code exec vitest run --config vitest.config.ts test/workspace-paths.test.ts
- */
 import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -274,6 +266,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
       type: "tool.call.started",
       sessionId: "session-1",
       agentId: "main",
+      origin: "loop",
       turnId: 1,
       toolCallId: "tool-1",
       name: "Write",
@@ -314,7 +307,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
       emptySelection(),
     );
 
-    expect(mention).toBe(`@${sibling}`);
+    expect(mention).toBe(`@"${sibling}"`);
   });
 
   it("builds an absolute editor mention when the file is outside the workspace root", async () => {
@@ -330,7 +323,7 @@ describe("Webview workspace paths (selected-directory containment)", () => {
       emptySelection(),
     );
 
-    expect(mention).toBe(`@${outside}`);
+    expect(mention).toBe(`@"${outside}"`);
   });
 
   it("quotes an absolute editor mention whose path contains spaces", async () => {

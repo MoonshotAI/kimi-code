@@ -1,6 +1,7 @@
 import type { Readable } from 'node:stream';
 
 import type { ILogger } from '#/_base/log/log';
+import { READ_ONLY_GIT_ENV } from '#/app/git/git';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 
 const GIT_TIMEOUT_MS = 5_000;
@@ -172,7 +173,7 @@ async function runGit(
 ): Promise<GitResult> {
   let proc: IHostProcess | undefined;
   try {
-    proc = await process.spawn('git', ['-C', cwd, ...args], { cwd });
+    proc = await process.spawn('git', ['-C', cwd, ...args], { cwd, env: { ...READ_ONLY_GIT_ENV } });
   } catch {
     return { ok: false, kind: 'spawn-error' };
   }
