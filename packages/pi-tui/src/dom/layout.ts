@@ -75,12 +75,13 @@ function allocateMainAxis(
 	measure: (child: Element) => number,
 ): number[] {
 	const bases = children.map((child) => {
-		const basis = child[layoutSymbol].style.flexBasis;
+		const { sizing, style } = child[layoutSymbol];
+		const basis = sizing ? sizing.basis : style.flexBasis;
 		return typeof basis === "number" ? basis : measure(child);
 	});
 	const items: StackSizing[] = children.map((child) => {
-		const { style } = child[layoutSymbol];
-		return {
+		const { sizing, style } = child[layoutSymbol];
+		return sizing ?? {
 			basis: style.flexBasis,
 			grow: style.flexGrow,
 			shrink: style.flexShrink,

@@ -1,3 +1,4 @@
+import type { StackSizing } from "../components/stack.ts";
 import type { ParsedLine } from "./ansi-line.ts";
 import type { DocumentHost } from "./document.ts";
 
@@ -49,6 +50,8 @@ export interface LayoutNode {
 	readonly children: Element[];
 	hidden: boolean;
 	readonly style: BoxStyle;
+	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
+	sizing?: StackSizing;
 	rect: Rect;
 	clip: Rect;
 	host?: DocumentHost;

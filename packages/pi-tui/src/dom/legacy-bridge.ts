@@ -1,5 +1,5 @@
 import type { ScrollView as LegacyScrollView } from "../components/scroll-view.ts";
-import { visibleStackEntries } from "../components/stack.ts";
+import { type StackSizing, visibleStackEntries } from "../components/stack.ts";
 import {
 	type LayoutBox,
 	type LayoutFrame,
@@ -17,7 +17,6 @@ import {
 	getLayoutNode,
 	type LayoutNode as LegacyLayoutNode,
 	type ScrollLayoutNode,
-	type StackLayoutEntry,
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import type { Component } from "../tui.ts";
@@ -25,11 +24,9 @@ import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxHooks,
-	type BoxStyle,
 	CellCanvas,
 	type Element,
 	EMPTY_RECT,
-	type FlexItemStyle,
 	hooksSymbol,
 	layoutSymbol,
 	type Rect,
@@ -42,8 +39,8 @@ type MeasureMode = "stack" | "flow";
 
 type NodeKind = "leaf" | "box" | "vstack" | "hstack" | "scroll";
 
-const FILL: FlexItemStyle = { flexBasis: 0, flexGrow: 1, flexShrink: 1 };
-const AUTO: FlexItemStyle = {};
+const FILL: StackSizing = { basis: 0, grow: 1, shrink: 1 };
+const AUTO: StackSizing = {};
 const NO_LINES: readonly string[] = [];
 
 interface LegacyMeasures {
@@ -57,7 +54,7 @@ interface Placement {
 	readonly definite: boolean;
 	readonly insideScroll: boolean;
 	readonly measureMode: MeasureMode;
-	readonly style: FlexItemStyle;
+	readonly sizing: StackSizing;
 }
 
 interface BridgeNode {
@@ -166,30 +163,6 @@ class LegacyScrollElement extends ScrollView {
 	}
 }
 
-function entryStyle(entry: StackLayoutEntry, row: boolean): FlexItemStyle {
-	const read = (get: () => number | "auto" | undefined): PropertyDescriptor => ({
-		get,
-		enumerable: true,
-		configurable: true,
-	});
-	return Object.defineProperties({} as FlexItemStyle, {
-		flexBasis: read(() => entry.basis),
-		flexGrow: read(() => entry.grow),
-		flexShrink: read(() => entry.shrink),
-		[row ? "minWidth" : "minHeight"]: read(() => entry.minSize),
-		[row ? "maxWidth" : "maxHeight"]: read(() => entry.maxSize),
-	});
-}
-
-function applyStyle(element: Element, item: FlexItemStyle, box: BoxStyle): void {
-	const target = element[layoutSymbol].style as Record<string, unknown>;
-	for (const key of Object.keys(target)) {
-		if (!(key in item) && !(key in box)) delete target[key];
-	}
-	Object.defineProperties(target, Object.getOwnPropertyDescriptors(item));
-	Object.assign(target, box);
-}
-
 function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 	const children = box[layoutSymbol].children;
 	if (children.length === nodes.length && nodes.every((node, index) => children[index] === node.element)) return;
@@ -283,7 +256,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		const root =
 			component === undefined
 				? undefined
-				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", style: FILL });
+				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
 		layoutDocument(document, width, height);
 		document.scrollingElement = this.primaryElement ?? null;
@@ -336,31 +309,31 @@ export class LegacyComponentBridge implements LegacyMeasures {
 	private project(component: Component, placement: Placement): BridgeNode {
 		const legacy = getLayoutNode(component);
 		const node = this.nodeFor(component, legacy);
-		const style: BoxStyle = {};
 		node.children.length = 0;
 		node.element[layoutSymbol].hidden = false;
 		switch (node.kind) {
 			case "leaf":
 				break;
 			case "box":
-				this.projectBox(node, legacy as BoxLayoutNode, placement, style);
+				this.projectBox(node, legacy as BoxLayoutNode, placement);
 				break;
 			case "vstack":
 			case "hstack":
-				this.projectStack(node, legacy as StackLayoutNode, placement, style);
+				this.projectStack(node, legacy as StackLayoutNode, placement);
 				break;
 			case "scroll":
 				this.projectScroll(node, legacy as ScrollLayoutNode, placement);
 				break;
 		}
-		applyStyle(node.element, placement.style, style);
+		node.element[layoutSymbol].sizing = placement.sizing;
 		if (node.element instanceof Box) setChildren(node.element, node.children);
 		return node;
 	}
 
-	private projectBox(node: BridgeNode, legacy: BoxLayoutNode, placement: Placement, style: BoxStyle): void {
+	private projectBox(node: BridgeNode, legacy: BoxLayoutNode, placement: Placement): void {
 		const element = node.element as LegacyBoxElement;
 		const { insets } = legacy;
+		const { style } = element[layoutSymbol];
 		style.paddingTop = insets.top;
 		style.paddingRight = insets.right;
 		style.paddingBottom = insets.bottom;
@@ -377,15 +350,16 @@ export class LegacyComponentBridge implements LegacyMeasures {
 					definite: sizedChild,
 					insideScroll: placement.insideScroll,
 					measureMode: "flow",
-					style: sizedChild ? FILL : AUTO,
+					sizing: sizedChild ? FILL : AUTO,
 				}),
 			);
 		}
 	}
 
-	private projectStack(node: BridgeNode, legacy: StackLayoutNode, placement: Placement, style: BoxStyle): void {
+	private projectStack(node: BridgeNode, legacy: StackLayoutNode, placement: Placement): void {
 		const element = node.element as LegacyBoxElement;
 		const row = legacy.type === "hstack";
+		const { style } = element[layoutSymbol];
 		style.gap = legacy.gap;
 		if (row) {
 			style.flexDirection = "row";
@@ -402,7 +376,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 					definite: true,
 					insideScroll: placement.insideScroll,
 					measureMode: "stack",
-					style: entryStyle(entry, row),
+					sizing: entry,
 				}),
 			);
 		}
@@ -417,7 +391,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				definite: false,
 				insideScroll: true,
 				measureMode: "flow",
-				style: AUTO,
+				sizing: AUTO,
 			}),
 		);
 	}
