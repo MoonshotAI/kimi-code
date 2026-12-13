@@ -1,8 +1,10 @@
 import { allocateStackSizes, clampSize, type StackSizing } from "../components/stack.ts";
+import { AnsiComponentElement } from "./ansi-component-element.ts";
 import type { TuiDocument } from "./document.ts";
 import {
 	Box,
 	type BoxStyle,
+	type CanvasHooks,
 	CellCanvas,
 	type Element,
 	EMPTY_RECT,
@@ -12,6 +14,10 @@ import {
 	type Rect,
 	ScrollView,
 } from "./element.ts";
+
+export function canvasHooksOf(element: Element): CanvasHooks | undefined {
+	return element instanceof CellCanvas || element instanceof AnsiComponentElement ? element[hooksSymbol] : undefined;
+}
 
 interface Insets {
 	readonly top: number;
@@ -199,7 +205,8 @@ function naturalHeight(element: Element, width: number): number {
 }
 
 function measureNaturalHeight(element: Element, width: number): number {
-	if (element instanceof CellCanvas) return element[hooksSymbol].measureHeight(Math.max(1, width));
+	const canvas = canvasHooksOf(element);
+	if (canvas) return canvas.measureHeight(Math.max(1, width));
 	if (!(element instanceof Box)) return 0;
 	const measureHeight = element[hooksSymbol]?.naturalHeight;
 	if (measureHeight) return measureHeight(width);
@@ -226,7 +233,8 @@ function intrinsicWidth(element: Element, width: number): number {
 }
 
 function measureIntrinsicWidth(element: Element, width: number): number {
-	if (element instanceof CellCanvas) return element[hooksSymbol].measureWidth(width);
+	const canvas = canvasHooksOf(element);
+	if (canvas) return canvas.measureWidth(width);
 	if (!(element instanceof Box)) return 0;
 	const measureWidth = element[hooksSymbol]?.intrinsicWidth;
 	if (measureWidth) return measureWidth(width);
@@ -265,11 +273,11 @@ function placeElement(element: Element, x: number, y: number, width: number, hei
 	node.rect = { x, y, width, height };
 	node.dirty = false;
 	node.firstDirtyChild = Number.POSITIVE_INFINITY;
-	if (element instanceof CellCanvas) {
-		element[hooksSymbol].beforeLayout?.(node.rect);
-	} else if (element instanceof Box) {
+	if (element instanceof Box) {
 		element[hooksSymbol]?.beforeLayout?.(node.rect);
 		placeContent(element, from);
+	} else {
+		canvasHooksOf(element)?.beforeLayout?.(node.rect);
 	}
 	if (!node.volatile && node.firstDirtyChild === Number.POSITIVE_INFINITY) return node.dirty;
 	node.dirty = true;

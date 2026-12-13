@@ -3,17 +3,15 @@ import { type CellBuffer, cellColor } from "./cell-buffer.ts";
 import {
 	Box,
 	type BoxStyle,
-	CellCanvas,
 	createDocumentRoot,
 	type Element,
 	EMPTY_RECT,
-	hooksSymbol,
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
 	type ScrollView,
 } from "./element.ts";
-import { contentFrame, intersect, screenRect } from "./layout.ts";
+import { canvasHooksOf, contentFrame, intersect, screenRect } from "./layout.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -56,11 +54,11 @@ export function paintDocument(document: TuiDocument, buffer: CellBuffer): Cursor
 
 function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
 	if (clip.width === 0 || clip.height === 0) return;
-	if (element instanceof CellCanvas) {
-		element[hooksSymbol].paint(paintContext(rect, clip, frame));
-	} else if (element instanceof Box) {
+	if (element instanceof Box) {
 		paintLeftBorder(element[layoutSymbol].style, rect, clip, frame.buffer);
-		paintChildren(element, rect, clip, frame);
+		forEachVisibleChild(element, rect, clip, paintElement, frame);
+	} else {
+		canvasHooksOf(element)?.paint(paintContext(rect, clip, frame));
 	}
 }
 
@@ -78,7 +76,13 @@ function paintLeftBorder(style: BoxStyle, rect: Rect, clip: Rect, buffer: CellBu
 	for (let y = clip.y; y < clip.y + clip.height; y++) buffer.writeLine(border, rect.x, y, clip.x, clip.x + clip.width);
 }
 
-function paintChildren(box: Box, rect: Rect, clip: Rect, frame: Frame): void {
+export function forEachVisibleChild<T>(
+	box: Box,
+	rect: Rect,
+	clip: Rect,
+	visit: (child: Element, rect: Rect, clip: Rect, state: T) => void,
+	state: T,
+): void {
 	const { children, style } = box[layoutSymbol];
 	if (children.length === 0) return;
 	const content = contentFrame(box, rect, clip);
@@ -94,7 +98,8 @@ function paintChildren(box: Box, rect: Rect, clip: Rect, frame: Frame): void {
 		if (childRect === EMPTY_RECT) continue;
 		if (column && childRect.y >= bottom) break;
 		const childScreen = screenRect(content, childRect);
-		paintElement(child, childScreen, intersect(visible, childScreen), frame);
+		const childClip = intersect(visible, childScreen);
+		if (childClip.width > 0 && childClip.height > 0) visit(child, childScreen, childClip, state);
 	}
 }
 

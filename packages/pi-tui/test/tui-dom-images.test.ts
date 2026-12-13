@@ -5,6 +5,9 @@ import { HStack } from "../src/components/h-stack.ts";
 import { Image } from "../src/components/image.ts";
 import { ScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
+import { parseAnsiLine } from "../src/dom/ansi-line.ts";
+import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Box as ElementBox, CellCanvas, type PaintContext } from "../src/dom/element.ts";
 import {
 	encodeKitty,
 	registerKittyImageMetadata,
@@ -15,6 +18,7 @@ import {
 import type { Component } from "../src/tui.ts";
 import { type AltScreenTuiBase, MAX_CACHED_OFFSCREEN_KITTY_IMAGES, TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { visibleWidth } from "../src/utils.ts";
 import { RecordingTerminal } from "./test-tui.ts";
 import type { VirtualTerminalCell } from "./virtual-terminal.ts";
 
@@ -82,6 +86,72 @@ function buildFixture(): Fixture {
 		{ component: footer, basis: "auto" },
 	]);
 	return { root, transcript, messages, beside };
+}
+
+class MessageCanvas extends CellCanvas {
+	static override readonly reportsLayoutChanges = true;
+	lines: readonly string[];
+
+	constructor(lines: readonly string[]) {
+		super();
+		this.lines = lines;
+	}
+
+	setLines(lines: readonly string[]): void {
+		this.lines = lines;
+		this.requestLayout();
+	}
+
+	protected override measureWidth(): number {
+		return Math.max(0, ...this.lines.map((line) => visibleWidth(line)));
+	}
+
+	protected override measureHeight(): number {
+		return this.lines.length;
+	}
+
+	protected override paint(context: PaintContext): void {
+		this.lines.forEach((line, y) => context.writeLine(parseAnsiLine(line), 0, y));
+	}
+}
+
+class MountedTranscript implements DomComponent {
+	readonly box = new ElementBox();
+	private readonly parts: readonly (MessageCanvas | Lines)[];
+
+	constructor(parts: readonly (MessageCanvas | Lines)[]) {
+		this.parts = parts;
+		this.box.append(...parts.map((part) => (part instanceof Lines ? new AnsiComponentElement(part) : part)));
+	}
+
+	[DOM_ELEMENT](): ElementBox {
+		return this.box;
+	}
+
+	render(): readonly string[] {
+		return this.parts.flatMap((part) => (part instanceof Lines ? part.render() : part.lines));
+	}
+
+	invalidate(): void {}
+}
+
+interface MountedFixture {
+	readonly root: Component;
+	readonly transcript: ScrollView;
+	readonly messages: MessageCanvas[];
+}
+
+function buildMountedFixture(): MountedFixture {
+	const messages: MessageCanvas[] = [];
+	const parts: (MessageCanvas | Lines)[] = [];
+	for (let index = 0; index < IMAGE_COUNT; index++) {
+		const message = new MessageCanvas([`message ${index}`]);
+		messages.push(message);
+		parts.push(message, new Lines(imageLines(index)));
+	}
+	const content = new MountedTranscript(parts);
+	const transcript = new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" });
+	return { root: new VStack([{ component: transcript, basis: 0, grow: 1, minSize: 1 }]), transcript, messages };
 }
 
 interface ITerm2Fixture {
@@ -207,6 +277,25 @@ describe("TuiDomScreen images", () => {
 		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
 		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.step("forced full redraw", (side) => side.tui.requestRender(true));
+		await pair.stop();
+	});
+
+	it("places the images of legacy components in an element tree as TuiAltScreen places the same lines", async () => {
+		const pair = new Pair(buildMountedFixture, KITTY);
+		await pair.step("first frame", () => {});
+		assert.ok(pair.dom.terminal.writes.some((write) => write.includes("\x1b_Ga=T")));
+
+		await pair.step("scroll an image partly above the transcript", (side) => side.fixture.transcript.scrollBy(-2));
+		const cropped = /\x1b_G[^;]*,y=\d+,h=\d+,r=2;/;
+		assert.match(pair.dom.terminal.writes.at(-1) ?? "", cropped, "crops the image cut off at the top");
+		await pair.step("a message above the images grows", (side) =>
+			side.fixture.messages[IMAGE_COUNT - 2]!.setLines(["message", "grown"]),
+		);
+		for (let page = 1; pair.alt.fixture.transcript.scrollTop > 0; page++) {
+			await pair.step(`scroll up, page ${page}`, (side) => side.fixture.transcript.scrollBy(-9));
+		}
+		await pair.step("scroll to the end", (side) => side.fixture.transcript.scrollToEnd());
+		await pair.step("resize", (side) => side.terminal.resize(COLUMNS + 4, ROWS + 2));
 		await pair.stop();
 	});
 
