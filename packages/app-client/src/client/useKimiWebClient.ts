@@ -1808,6 +1808,8 @@ const sessions = computed<Session[]>(() => {
       busy: sessionViewsStore().isMainTurnActive(s.id, s.mainTurnActive),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
+      updatedAt: s.updatedAt,
+      archived: s.archived,
       workspaceId: workspaceIdForSession(s),
       cwd: s.cwd,
     }));
