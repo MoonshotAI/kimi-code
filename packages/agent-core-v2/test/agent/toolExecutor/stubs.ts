@@ -1,5 +1,7 @@
-import { type IWaitUntilData } from '#/_base/event';
 import { toDisposable } from '#/_base/di/lifecycle';
+import { type IWaitUntilData } from '#/_base/event';
+import { BeforeToolExecuteEmitter } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import type { LegacyAfterContext, LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
 import type { IAgentToolExecutorService, AgentToolHook } from '#/agent/toolExecutor/toolExecutor';
 import type {
   BeforeExecuteDecision,
@@ -7,15 +9,10 @@ import type {
   ToolDidExecuteContext,
   WillExecuteToolEvent,
 } from '#/agent/toolExecutor/toolHooks';
-import type { LegacyAfterContext, LegacyDecisionContext } from '#/agent/toolExecutor/legacyHooks';
 import { OrderedHookSlot } from '#/hooks';
-import { BeforeToolExecuteEmitter } from '#/agent/toolExecutor/beforeToolExecuteEvent';
+import { textToolContent, ToolExecutor, type ToolReturn } from '#/tool/executor';
+
 import { toolExecutorHook } from '../../harness/toolHooks';
-import {
-  textToolContent,
-  ToolExecutor,
-  type ToolReturn,
-} from '#/tool/executor';
 
 export interface ToolExecutorEventStubs {
   readonly executor: IAgentToolExecutorService;
@@ -23,10 +20,7 @@ export interface ToolExecutorEventStubs {
   fireBeforeExecute(
     context: ResolvedToolExecutionHookContext,
   ): Promise<BeforeExecuteDecision | undefined>;
-  fireWillExecute(
-    data: IWaitUntilData<WillExecuteToolEvent>,
-    signal: AbortSignal,
-  ): Promise<void>;
+  fireWillExecute(data: IWaitUntilData<WillExecuteToolEvent>, signal: AbortSignal): Promise<void>;
 }
 
 export function stubToolExecutorEvents(): ToolExecutorEventStubs {
@@ -68,7 +62,9 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
       const starting = await toolExecutorHook(hooks).starting?.(decisionContext);
       if (starting !== undefined && 'skipPermitting' in starting) {
         const metadata = decisionContext.context.metadata;
-        return metadata === undefined ? { allow: true } : { allow: true, executionMetadata: metadata };
+        return metadata === undefined
+          ? { allow: true }
+          : { allow: true, executionMetadata: metadata };
       }
       if (starting !== undefined && 'reject' in starting && starting.result !== undefined) {
         return { veto: oldResult(starting.result) };
@@ -82,11 +78,13 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
         : { executionMetadata: decisionContext.context.metadata };
     },
     fireWillExecute: async (data, signal) => {
-      await toolExecutorHook(hooks).beforeExecute?.(decisionContextOf({
-        ...data,
-        toolCalls: [data.toolCall],
-        signal,
-      }));
+      await toolExecutorHook(hooks).beforeExecute?.(
+        decisionContextOf({
+          ...data,
+          toolCalls: [data.toolCall],
+          signal,
+        }),
+      );
     },
   };
 }
@@ -123,25 +121,27 @@ function afterContext(context: ToolDidExecuteContext): LegacyAfterContext {
   if (resolved.prepared.kind === 'execute') resolved.prepared.result = result;
   return {
     ...resolved,
-    prepared: context.outcome === 'executed' || context.outcome === 'aborted'
-      ? resolved.prepared
-      : { kind: 'synthetic', result, durationMs: 0 },
+    prepared:
+      context.outcome === 'executed' || context.outcome === 'aborted'
+        ? resolved.prepared
+        : { kind: 'synthetic', result, durationMs: 0 },
     fields,
     set: (update) => Object.assign(fields, update),
     result: {
       toolCallId: context.toolCall.id,
       content: output,
-      outcome: result.isError === true
-        ? {
-            type: 'failed',
-            error: {
-              outcome: 'failed',
-              type: 'error',
-              phase: 'execute',
-              reason: output.map((part) => part.type === 'text' ? part.text : '').join('\n'),
-            },
-          }
-        : { type: 'success' },
+      outcome:
+        result.isError === true
+          ? {
+              type: 'failed',
+              error: {
+                outcome: 'failed',
+                type: 'error',
+                phase: 'execute',
+                reason: output.map((part) => (part.type === 'text' ? part.text : '')).join('\n'),
+              },
+            }
+          : { type: 'success' },
     },
   };
 }
@@ -149,7 +149,7 @@ function afterContext(context: ToolDidExecuteContext): LegacyAfterContext {
 function oldResult(result: ToolReturn): ToolDidExecuteContext['result'] {
   return {
     output: result.content.every((part) => part.type === 'text')
-      ? result.content.map((part) => part.type === 'text' ? part.text : '').join('\n')
+      ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n')
       : result.content,
     isError: result.outcome === 'failed' ? true : undefined,
   };

@@ -1,108 +1,87 @@
-import { join } from "pathe";
+import { join } from 'pathe';
 
-import { IInstantiationService } from "#/_base/di/instantiation";
-import type { InstantiationService } from "#/_base/di/instantiationService";
-import { Disposable } from "#/_base/di/lifecycle";
-import { Emitter } from "#/_base/event";
-import { onUnexpectedError } from "#/_base/errors/unexpectedError";
-import { ILogService } from "#/_base/log/log";
-import { Error2, ErrorCodes } from "#/errors";
-import { LifecycleScope } from "#/app/scopes";
+import { IInstantiationService } from '#/_base/di/instantiation';
+import type { InstantiationService } from '#/_base/di/instantiationService';
+import { Disposable } from '#/_base/di/lifecycle';
+import { createScopedChildHandle, type IAgentScopeHandle } from '#/_base/di/scope';
+import { onUnexpectedError } from '#/_base/errors/unexpectedError';
+import { Emitter } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
+import { abortError, isAbortError } from '#/_base/utils/abort';
+import { timeoutOutcome } from '#/_base/utils/promise';
+import type { AgentContext } from '#/agent/agentContext/agentContext';
+import { IAgentBlobService } from '#/agent/blob/agentBlobService';
+import { AgentBlobServiceImpl } from '#/agent/blob/agentBlobServiceImpl';
+import { closeTrailingOpenToolExchange } from '#/agent/contextMemory/openToolExchange';
 import {
-  createScopedChildHandle,
-  type IAgentScopeHandle,
-} from "#/_base/di/scope";
-import { IBootstrapService } from "#/app/bootstrap/bootstrap";
-import { ISessionEventBus } from "#/app/event/eventBus";
-import { IKosongConfigService } from "#/features/providerCatalog/config/kosongConfig";
-import { ISessionContext } from "#/session/sessionContext/sessionContext";
-import { ISessionWorkdir } from "#/session/workdir/workdir";
-import {
-  ISessionMetadata,
-  type AgentMeta,
-} from "#/session/sessionMetadata/sessionMetadata";
-import { withSubagentProfile } from "#/session/agentLifecycle/subagentMetadata";
+  IAgentEnvironmentBindingSeed,
+  IAgentEnvironmentBindingService,
+} from '#/agent/environmentBinding/environmentBinding';
+import { EnvironmentSetBinding } from '#/agent/environmentBinding/environmentBindingOps';
+import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { historyFromContextPreservingToolNotes } from '#/agent/loop/history';
+import { IAgentLoopSeed, IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentProfileService, type ProfileBindingSnapshot } from '#/agent/profile/profile';
 import {
   agentContextOf,
   IAgentScopeContext,
   makeAgentScopeContext,
-} from "#/agent/scopeContext/scopeContext";
-import { IEnvironmentService } from "#/app/environment/environment";
-import { onCoreTurnLifecycle } from "#/agent/loop/coreLoopEvent";
-import { IAgentLoopSeed, IAgentLoopService } from "#/agent/loop/loop";
+} from '#/agent/scopeContext/scopeContext';
+import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IEnvironmentService } from '#/app/environment/environment';
+import { ISessionEventBus } from '#/app/event/eventBus';
+import { LifecycleScope } from '#/app/scopes';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { bindTelemetryScope } from '#/app/telemetry/telemetryService';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { Error2, ErrorCodes } from '#/errors';
 import {
   attachInteractionAgent,
   cancelInteractionsForTurn,
   detachInteractionAgent,
-} from "#/features/interaction/interactionWiring";
-import { interactions } from "#/human/interaction/facade";
-import {
-  IAgentProfileService,
-  type ProfileBindingSnapshot,
-} from "#/agent/profile/profile";
-import { abortError, isAbortError } from "#/_base/utils/abort";
-import { timeoutOutcome } from "#/_base/utils/promise";
-import { IAgentPermissionModeService } from "#/agent/permissionMode/permissionMode";
+} from '#/features/interaction/interactionWiring';
+import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
+import { interactions } from '#/human/interaction/facade';
+import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { IBlobStore } from '#/persistence/interface/blobStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
+import { withSubagentProfile } from '#/session/agentLifecycle/subagentMetadata';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
+import { ISessionWorkdir } from '#/session/workdir/workdir';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { IWireService } from '#/wire/wire';
+import { WireService } from '#/wire/wireService';
 
-import { historyFromContextPreservingToolNotes } from "#/agent/loop/history";
-import { closeTrailingOpenToolExchange } from "#/agent/contextMemory/openToolExchange";
-import {
-  IAgentEnvironmentBindingSeed,
-  IAgentEnvironmentBindingService,
-} from "#/agent/environmentBinding/environmentBinding";
-import { EnvironmentSetBinding } from "#/agent/environmentBinding/environmentBindingOps";
-import { LOCAL_ENVIRONMENT_ID } from "#/environment/environment";
-import { IAgentFullCompactionService } from "#/agent/fullCompaction/fullCompaction";
-import { IAgentToolExecutorService } from "#/agent/toolExecutor/toolExecutor";
-import { IAgentToolActivationService } from "#/agent/toolActivation/toolActivation";
-import { IWireService } from "#/wire/wire";
-import { WireService } from "#/wire/wireService";
-import { IAgentBlobService } from "#/agent/blob/agentBlobService";
-import { AgentBlobServiceImpl } from "#/agent/blob/agentBlobServiceImpl";
-import { IAppendLogStore } from "#/persistence/interface/appendLogStore";
-import { ISessionLockService } from "#/persistence/interface/sessionLock";
-import { IBlobStore } from "#/persistence/interface/blobStore";
-import { IFileSystemStorageService } from "#/persistence/interface/storage";
-import { IEventDispatcher } from "#/state/eventDispatcher";
-import { ITelemetryService } from "#/app/telemetry/telemetry";
-import { bindTelemetryScope } from "#/app/telemetry/telemetryService";
-import type { AgentContext } from "#/agent/agentContext/agentContext";
-
-import { ManagedAgent } from "./managedAgent";
 import {
   type AgentListFilter,
   type AgentScopeCreatedEvent,
   type CreateAgentOptions,
   type ForkAgentOptions,
   IAgentLifecycleService,
-} from "./agentLifecycle";
+} from './agentLifecycle';
+import { ManagedAgent } from './managedAgent';
 
 let nextAgentId = 0;
 
 const REMOVE_PROMPT_QUIESCE_TIMEOUT_MS = 3_000;
 
-export class AgentLifecycleService
-  extends Disposable
-  implements IAgentLifecycleService
-{
+export class AgentLifecycleService extends Disposable implements IAgentLifecycleService {
   declare readonly _serviceBrand: undefined;
   private readonly roster = new Map<string, ManagedAgent>();
   private readonly creating = new Map<string, Promise<AgentContext>>();
   private readonly removing = new Map<ManagedAgent, Promise<void>>();
   private readonly cancelledAgentIds = new Set<string>();
   private nextLifecycleGeneration = 0;
-  private readonly onDidCreateEmitter = this._register(
-    new Emitter<AgentContext>(),
-  );
-  private readonly onDidCreateScopeEmitter = this._register(
-    new Emitter<AgentScopeCreatedEvent>(),
-  );
-  private readonly onWillCloseEmitter = this._register(
-    new Emitter<AgentContext>(),
-  );
-  private readonly onDidCloseEmitter = this._register(
-    new Emitter<AgentContext>(),
-  );
+  private readonly onDidCreateEmitter = this._register(new Emitter<AgentContext>());
+  private readonly onDidCreateScopeEmitter = this._register(new Emitter<AgentScopeCreatedEvent>());
+  private readonly onWillCloseEmitter = this._register(new Emitter<AgentContext>());
+  private readonly onDidCloseEmitter = this._register(new Emitter<AgentContext>());
 
   get onDidCreate() {
     return this.onDidCreateEmitter.event;
@@ -139,11 +118,7 @@ export class AgentLifecycleService
     this._register(
       onCoreTurnLifecycle(bus, {
         onEnded: (event, envelope) => {
-          cancelInteractionsForTurn(
-            envelope.agentId,
-            this.ctx.sessionId,
-            event.turnId,
-          );
+          cancelInteractionsForTurn(envelope.agentId, this.ctx.sessionId, event.turnId);
         },
       }),
     );
@@ -199,25 +174,18 @@ export class AgentLifecycleService
     for (const id of this.roster.keys()) consider(id);
     const persisted = (await this.sessionMetadata.read()).agents ?? {};
     for (const id of Object.keys(persisted)) consider(id);
-    const onDisk = await this.storage.list(this.ctx.scope("agents"));
+    const onDisk = await this.storage.list(this.ctx.scope('agents'));
     for (const id of onDisk) consider(id);
     const candidate = Math.max(maxSuffix + 1, nextAgentId);
     nextAgentId = candidate + 1;
     return `agent-${String(candidate)}`;
   }
 
-  private async doCreate(
-    agentId: string,
-    opts: CreateAgentOptions,
-  ): Promise<AgentContext> {
+  private async doCreate(agentId: string, opts: CreateAgentOptions): Promise<AgentContext> {
     if (this.roster.has(agentId)) {
-      throw new Error2(
-        ErrorCodes.AGENT_ALREADY_EXISTS,
-        `Agent "${agentId}" already exists`,
-        {
-          details: { agentId },
-        },
-      );
+      throw new Error2(ErrorCodes.AGENT_ALREADY_EXISTS, `Agent "${agentId}" already exists`, {
+        details: { agentId },
+      });
     }
     const agent = await this.buildAgentScope(agentId, opts);
     if (!this.roster.has(agentId)) {
@@ -226,21 +194,18 @@ export class AgentLifecycleService
     return agent;
   }
 
-  private async buildAgentScope(
-    agentId: string,
-    opts: CreateAgentOptions,
-  ): Promise<AgentContext> {
+  private async buildAgentScope(agentId: string, opts: CreateAgentOptions): Promise<AgentContext> {
     const agentScope = this.ctx.scope(`agents/${agentId}`);
     const agentHomedir = join(this.bootstrap.homeDir, agentScope);
     const generation = ++this.nextLifecycleGeneration;
     const meta: AgentMeta = {
       homedir: agentHomedir,
-      type: agentId === "main" ? "main" : "sub",
-      parentAgentId: agentId === "main" ? undefined : "main",
+      type: agentId === 'main' ? 'main' : 'sub',
+      parentAgentId: agentId === 'main' ? undefined : 'main',
       forkedFrom: opts.forkedFrom,
       labels: withSubagentProfile(
         opts.labels,
-        agentId === "main" ? undefined : opts.binding?.profile,
+        agentId === 'main' ? undefined : opts.binding?.profile,
       ),
     };
     const scopeContext = makeAgentScopeContext({
@@ -252,20 +217,19 @@ export class AgentLifecycleService
     });
     const agent = scopeContext.agentContext;
     const eventBus = this.instantiation.invokeFunction(
-      (accessor) =>
-        accessor.get(ISessionEventBus) as ISessionEventBus | undefined,
+      (accessor) => accessor.get(ISessionEventBus) as ISessionEventBus | undefined,
     );
     eventBus?.activateAgent(agent);
     let managed: ManagedAgent | undefined;
     let didCreate = false;
     let finalizerArmed = false;
-    let stage = "scope";
+    let stage = 'scope';
     let containerRef: InstantiationService | undefined;
     let createdHandle: IAgentScopeHandle | undefined;
     let wireView: WireService | undefined;
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       agent_id: agentId,
-      mode: "agent",
+      mode: 'agent',
     });
     try {
       const blobView = new AgentBlobServiceImpl(this.blobStore, scopeContext);
@@ -280,60 +244,52 @@ export class AgentLifecycleService
         this.ctx,
       );
       wireView = wire;
-      stage = "seal";
+      stage = 'seal';
       await wire.seal();
       await wire.open();
-      stage = "scope";
-      const handle = createScopedChildHandle(
-        this.instantiation,
-        LifecycleScope.Agent,
-        agentId,
-        {
-          seeds: [
-            [IAgentScopeContext, scopeContext],
-            [ITelemetryService, telemetryBinding.telemetry],
-            [
-              IAgentEnvironmentBindingSeed,
-              {
-                _serviceBrand: undefined,
-                binding:
-                  opts.environmentId === undefined
-                    ? {
-                        environmentId: this.workdir.environmentId,
-                        cwd: this.workdir.cwd,
-                      }
-                    : {
-                        environmentId: opts.environmentId,
-                        cwd: opts.environmentCwd,
-                      },
-              },
-            ],
-            [IAgentBlobService, blobView],
-            [IWireService, wire],
-            [
-              IAgentLoopSeed,
-              {
-                _serviceBrand: undefined,
-                initialTools: opts.initialTools,
-              },
-            ],
+      stage = 'scope';
+      const handle = createScopedChildHandle(this.instantiation, LifecycleScope.Agent, agentId, {
+        seeds: [
+          [IAgentScopeContext, scopeContext],
+          [ITelemetryService, telemetryBinding.telemetry],
+          [
+            IAgentEnvironmentBindingSeed,
+            {
+              _serviceBrand: undefined,
+              binding:
+                opts.environmentId === undefined
+                  ? {
+                      environmentId: this.workdir.environmentId,
+                      cwd: this.workdir.cwd,
+                    }
+                  : {
+                      environmentId: opts.environmentId,
+                      cwd: opts.environmentCwd,
+                    },
+            },
           ],
-          configureContainer: (container) => {
-            container.anchorKernelEntry(
-              () => telemetryBinding.dispose(),
-              "telemetry:agent-context",
-            );
-            container.anchorKernelEntry(() => {
-              wire.dispose();
-            }, "wire-view-dispose");
-            container.anchorKernelFinalizer(() => {
-              eventBus?.deactivateAgent(agent);
-            }, "agent-event-bus-deactivate");
-            finalizerArmed = true;
-            containerRef = container;
-          },
+          [IAgentBlobService, blobView],
+          [IWireService, wire],
+          [
+            IAgentLoopSeed,
+            {
+              _serviceBrand: undefined,
+              initialTools: opts.initialTools,
+            },
+          ],
+        ],
+        configureContainer: (container) => {
+          container.anchorKernelEntry(() => telemetryBinding.dispose(), 'telemetry:agent-context');
+          container.anchorKernelEntry(() => {
+            wire.dispose();
+          }, 'wire-view-dispose');
+          container.anchorKernelFinalizer(() => {
+            eventBus?.deactivateAgent(agent);
+          }, 'agent-event-bus-deactivate');
+          finalizerArmed = true;
+          containerRef = container;
         },
-      ) as IAgentScopeHandle;
+      }) as IAgentScopeHandle;
       createdHandle = handle;
       const container = containerRef!;
       const loop = handle.accessor.get(IAgentLoopService);
@@ -356,7 +312,7 @@ export class AgentLifecycleService
       if (this.cancelledAgentIds.has(agentId)) {
         throw abortError(`Agent "${agentId}" was closed while starting`);
       }
-      stage = "register";
+      stage = 'register';
       await this.sessionMetadata.registerAgent(agentId, meta);
       if (this.cancelledAgentIds.has(agentId)) {
         await this.sessionMetadata.unregisterAgent(agentId).catch(() => {});
@@ -365,11 +321,8 @@ export class AgentLifecycleService
       this.onDidCreateEmitter.fire(agent);
       didCreate = true;
       this.onDidCreateScopeEmitter.fire({ context: agent, handle, meta });
-      stage = "binding";
-      if (
-        opts.environmentId !== undefined &&
-        opts.environmentId !== LOCAL_ENVIRONMENT_ID
-      ) {
+      stage = 'binding';
+      if (opts.environmentId !== undefined && opts.environmentId !== LOCAL_ENVIRONMENT_ID) {
         await handle.accessor.get(IEventDispatcher).dispatch(
           new EnvironmentSetBinding({
             agentId,
@@ -378,41 +331,34 @@ export class AgentLifecycleService
           }),
         );
       }
-      stage = "restore";
+      stage = 'restore';
       await this.kosongConfig?.ready;
       await handle.accessor.get(IEventDispatcher).restore();
       const binding = handle.accessor.get(IAgentEnvironmentBindingService);
       if (
-        binding.current.environmentId.startsWith("acp:") &&
+        binding.current.environmentId.startsWith('acp:') &&
         this.environments.current(binding.current.environmentId) === undefined
       ) {
-        binding.bind(
-          this.workdir.environmentId,
-          binding.current.cwd ?? this.workdir.cwd,
-        );
+        binding.bind(this.workdir.environmentId, binding.current.cwd ?? this.workdir.cwd);
       }
-      attachInteractionAgent(
-        agentId,
-        this.ctx.sessionId,
-        handle.accessor.get(IEventDispatcher),
-      );
-      stage = "bootstrap";
+      attachInteractionAgent(agentId, this.ctx.sessionId, handle.accessor.get(IEventDispatcher));
+      stage = 'bootstrap';
       const shouldStartImmediately =
         loop.hasPersistedState ||
         opts.initialProfile !== undefined ||
         opts.initialTools !== undefined;
       const initialProfile = await this.bindBootstrap(handle, opts);
       if (initialProfile !== undefined) await loop.setProfile(initialProfile);
-      stage = "toolActivation";
+      stage = 'toolActivation';
       await handle.accessor.get(IAgentToolActivationService).activate();
-      stage = "start";
+      stage = 'start';
       if (shouldStartImmediately) await loop.ready();
       return agent;
     } catch (error) {
-      this.telemetry.track2("agent_create_failed", {
+      this.telemetry.track2('agent_create_failed', {
         agent_id: agentId,
         stage,
-        error_type: error instanceof Error ? error.name : "Unknown",
+        error_type: error instanceof Error ? error.name : 'Unknown',
       });
       if (managed !== undefined) {
         managed.closing = true;
@@ -451,10 +397,7 @@ export class AgentLifecycleService
     return initialProfile;
   }
 
-  async fork(
-    sourceContext: AgentContext,
-    opts?: ForkAgentOptions,
-  ): Promise<AgentContext> {
+  async fork(sourceContext: AgentContext, opts?: ForkAgentOptions): Promise<AgentContext> {
     const sourceManaged = this.managedFor(sourceContext);
     if (sourceManaged === undefined) {
       throw new Error2(
@@ -464,22 +407,16 @@ export class AgentLifecycleService
       );
     }
     if (opts?.agentId !== undefined && this.get(opts.agentId) !== undefined) {
-      throw new Error2(
-        ErrorCodes.AGENT_ALREADY_EXISTS,
-        `Agent "${opts.agentId}" already exists`,
-        {
-          details: { agentId: opts.agentId },
-        },
-      );
+      throw new Error2(ErrorCodes.AGENT_ALREADY_EXISTS, `Agent "${opts.agentId}" already exists`, {
+        details: { agentId: opts.agentId },
+      });
     }
     const source = sourceManaged.handle;
     const sourceLoop = source.accessor.get(IAgentLoopService);
     await sourceLoop.ready();
     const sourceData = sourceLoop.data();
     const override = opts?.binding;
-    const sourceBinding = source.accessor.get(
-      IAgentEnvironmentBindingService,
-    ).current;
+    const sourceBinding = source.accessor.get(IAgentEnvironmentBindingService).current;
     const childContext = await this.create({
       agentId: opts?.agentId,
       binding:
@@ -491,26 +428,18 @@ export class AgentLifecycleService
               thinking: override.thinking ?? sourceData.thinkingLevel,
             },
       initialProfile: override?.profile === undefined ? sourceData : undefined,
-      initialTools:
-        override?.profile === undefined
-          ? sourceLoop.baselineTools()
-          : undefined,
+      initialTools: override?.profile === undefined ? sourceLoop.baselineTools() : undefined,
       environmentId: sourceBinding.environmentId,
       environmentCwd: sourceBinding.cwd,
       forkedFrom: source.id,
-      labels: withSubagentProfile(
-        opts?.labels,
-        override?.profile ?? sourceData.profileName,
-      ),
+      labels: withSubagentProfile(opts?.labels, override?.profile ?? sourceData.profileName),
     });
     const child = this.requireManaged(childContext).handle;
 
     const childLoop = child.accessor.get(IAgentLoopService);
     if (override !== undefined && override.profile === undefined) {
-      if (override.model !== undefined)
-        await childLoop.setModel(override.model);
-      if (override.thinking !== undefined)
-        childLoop.setThinking(override.thinking);
+      if (override.model !== undefined) await childLoop.setModel(override.model);
+      if (override.thinking !== undefined) childLoop.setThinking(override.thinking);
     }
 
     const sourceMessages = sourceLoop.history();
@@ -518,9 +447,7 @@ export class AgentLifecycleService
       await child.accessor
         .get(IAgentLoopService)
         .initializeHistory(
-          historyFromContextPreservingToolNotes(
-            closeTrailingOpenToolExchange(sourceMessages),
-          ),
+          historyFromContextPreservingToolNotes(closeTrailingOpenToolExchange(sourceMessages)),
         );
     }
     return childContext;
@@ -528,8 +455,7 @@ export class AgentLifecycleService
 
   get(agentId: string): AgentContext | undefined {
     const managed = this.roster.get(agentId);
-    if (managed === undefined || managed.closing || !managed.active)
-      return undefined;
+    if (managed === undefined || managed.closing || !managed.active) return undefined;
     return managed.context;
   }
 
@@ -544,8 +470,7 @@ export class AgentLifecycleService
 
   handleOf(agentId: string): IAgentScopeHandle | undefined {
     const managed = this.roster.get(agentId);
-    if (managed === undefined || managed.closing || !managed.active)
-      return undefined;
+    if (managed === undefined || managed.closing || !managed.active) return undefined;
     return managed.handle;
   }
 
@@ -554,22 +479,16 @@ export class AgentLifecycleService
     const agentId = agent.agentId;
     const existing = this.roster.get(agentId);
     if (existing !== undefined) {
-      if (!existing.closing && existing.context === agent)
-        return existing.context;
+      if (!existing.closing && existing.context === agent) return existing.context;
       if (!existing.closing) {
-        throw new Error(
-          `Agent "${agentId}" is already managed by a different context`,
-        );
+        throw new Error(`Agent "${agentId}" is already managed by a different context`);
       }
     }
     this.adoptAgentScope(agent, handle);
     return agent;
   }
 
-  private adoptAgentScope(
-    agent: AgentContext,
-    handle: IAgentScopeHandle,
-  ): void {
+  private adoptAgentScope(agent: AgentContext, handle: IAgentScopeHandle): void {
     try {
       const scopeHandle: IAgentScopeHandle = {
         ...handle,
@@ -605,12 +524,9 @@ export class AgentLifecycleService
     const agent = agentContextOf(handle);
     const existing = this.roster.get(agent.agentId);
     if (existing !== undefined) {
-      if (!existing.closing && existing.context === agent)
-        return existing.context;
+      if (!existing.closing && existing.context === agent) return existing.context;
       if (!existing.closing) {
-        throw new Error(
-          `Agent "${agent.agentId}" is already managed by a different context`,
-        );
+        throw new Error(`Agent "${agent.agentId}" is already managed by a different context`);
       }
     }
     const managed = new ManagedAgent(agent, handle);
@@ -656,24 +572,18 @@ export class AgentLifecycleService
     return task;
   }
 
-  private async removeManaged(
-    agent: AgentContext,
-    managed: ManagedAgent,
-  ): Promise<void> {
+  private async removeManaged(agent: AgentContext, managed: ManagedAgent): Promise<void> {
     this.onWillCloseEmitter.fire(agent);
     const handle = managed.handle;
     const loop = handle.accessor.get(IAgentLoopService);
     const toolExecutor = handle.accessor.get(IAgentToolExecutorService);
-    const compaction = handle.accessor.get(
-      IAgentFullCompactionService,
-    ).compacting;
-    const compactionSettled =
-      compaction?.promise.catch(() => undefined) ?? Promise.resolve();
+    const compaction = handle.accessor.get(IAgentFullCompactionService).compacting;
+    const compactionSettled = compaction?.promise.catch(() => undefined) ?? Promise.resolve();
     const toolSettled =
-      typeof toolExecutor?.settled === "function"
+      typeof toolExecutor?.settled === 'function'
         ? toolExecutor.settled().catch(() => undefined)
         : Promise.resolve();
-    const reason = abortError("Agent removed");
+    const reason = abortError('Agent removed');
     if (compaction !== null && !compaction.abortController.signal.aborted) {
       compaction.abortController.abort(reason);
     }
@@ -682,33 +592,23 @@ export class AgentLifecycleService
       reason,
       timeoutMs: REMOVE_PROMPT_QUIESCE_TIMEOUT_MS,
     });
-    const deadline = timeoutOutcome(
-      REMOVE_PROMPT_QUIESCE_TIMEOUT_MS,
-      undefined,
-    );
+    const deadline = timeoutOutcome(REMOVE_PROMPT_QUIESCE_TIMEOUT_MS, undefined);
     try {
-      await Promise.race([
-        Promise.all([compactionSettled, toolSettled]),
-        deadline,
-      ]);
+      await Promise.race([Promise.all([compactionSettled, toolSettled]), deadline]);
       await closing;
     } catch (error) {
       stopError = error instanceof Error ? error : new Error(String(error));
     } finally {
       deadline.clear();
     }
-    await handle.accessor
-      .get(IEventDispatcher)
-      .flush()
-      .catch(onUnexpectedError);
+    await handle.accessor.get(IEventDispatcher).flush().catch(onUnexpectedError);
     managed.killSpace();
     try {
       await managed.handle.dispose();
     } catch (error) {
       stopError ??= error instanceof Error ? error : new Error(String(error));
     }
-    if (this.roster.get(agent.agentId) === managed)
-      this.roster.delete(agent.agentId);
+    if (this.roster.get(agent.agentId) === managed) this.roster.delete(agent.agentId);
     detachInteractionAgent(agent.agentId, this.ctx.sessionId);
     this.onDidCloseEmitter.fire(agent);
     if (stopError !== undefined) throw stopError;
@@ -716,8 +616,7 @@ export class AgentLifecycleService
 
   private managedFor(agent: AgentContext): ManagedAgent | undefined {
     const managed = this.roster.get(agent.agentId);
-    if (managed === undefined || managed.context !== agent || managed.closing)
-      return undefined;
+    if (managed === undefined || managed.context !== agent || managed.closing) return undefined;
     return managed;
   }
 
