@@ -63,6 +63,7 @@ function towerModeReminderVariant(
   const lastInjectedAt = injectedPositions.at(-1);
   if (lastInjectedAt === undefined) return 'full';
   const lastFullAt = findLastFullInjection(history, injectedPositions);
+  if (lastFullAt === undefined) return 'full';
   if (assistantMessagesSince(history, lastFullAt) >= TOWER_MODE_FULL_REFRESH_TURNS) return 'full';
   if (assistantMessagesSince(history, lastInjectedAt) >= TOWER_MODE_DEDUP_MIN_TURNS) return 'sparse';
   return null;
@@ -85,10 +86,10 @@ function findLastFullInjection(
 
 function assistantMessagesSince(
   history: readonly ContextMessage[],
-  position: number | undefined,
+  position: number,
 ): number {
   let count = 0;
-  for (let index = (position ?? -1) + 1; index < history.length; index += 1) {
+  for (let index = position + 1; index < history.length; index += 1) {
     if (history[index]?.role === 'assistant') count += 1;
   }
   return count;

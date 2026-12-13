@@ -5053,6 +5053,19 @@ describe('TowerModeInjection', () => {
     expect(lastTowerReminder(context)).toContain('Tower mode is active');
   });
 
+  it('restores the full reminder when only a sparse reminder survives compaction', async () => {
+    ctx.appendSystemReminder('sparse tower reminder', {
+      kind: 'injection',
+      variant: 'tower_mode',
+      disclosure: 'sparse',
+    });
+    appendAssistantTurn(ctx, context, 'assistant one');
+    await injectDynamic(ctx);
+
+    expect(lastTowerReminder(context)).toContain('Tower mode is active');
+    expect(lastTowerReminder(context)).not.toContain('Tower mode still active');
+  });
+
   it('does not duplicate the full reminder when the first objective follows activation directly', async () => {
     await injectDynamic(ctx);
     ctx.appendUserMessage([{ type: 'text', text: 'first objective' }]);
