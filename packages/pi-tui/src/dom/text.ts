@@ -54,7 +54,7 @@ const contentSymbol = Symbol("pi-tui.dom.content");
 
 const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
 
-const ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
+export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
 	["dim", CellAttr.Dim],
 	["italic", CellAttr.Italic],
@@ -68,7 +68,7 @@ const TAB_WIDTH = 3;
 
 function resolveStyle(outer: RunStyle, style: SpanStyle, href: string | undefined): RunStyle {
 	let attrs = outer.attrs;
-	for (const [key, attr] of ATTRIBUTES) {
+	for (const [key, attr] of TEXT_ATTRIBUTES) {
 		const value = style[key];
 		if (value !== undefined) attrs = value ? attrs | attr : attrs & ~attr;
 	}

@@ -43,7 +43,7 @@ const SGR_ATTRIBUTES_OFF: ReadonlyMap<number, number> = new Map([
 	[29, CellAttr.Strikethrough],
 ]);
 
-interface Pen {
+export interface Pen {
 	fg: number;
 	bg: number;
 	attrs: number;
@@ -120,7 +120,7 @@ function separateEscapeCodes(line: string): { text: string; codes: EscapeCode[] 
 	return { text: text + line.slice(copyFrom), codes };
 }
 
-function applyEscapeCode(pen: Pen, code: string): void {
+export function applyEscapeCode(pen: Pen, code: string): void {
 	const hyperlink = parseOsc8Hyperlink(code);
 	if (hyperlink !== undefined) {
 		pen.link = hyperlink === null ? "" : code;
