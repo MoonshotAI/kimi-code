@@ -1,15 +1,17 @@
 import type { CellBuffer } from "./cell-buffer.ts";
 import {
-	type Box,
+	Box,
 	CellCanvas,
 	createDocumentRoot,
 	type Element,
+	EMPTY_RECT,
 	hooksSymbol,
 	layoutSymbol,
 	type PaintContext,
 	type Rect,
 	type ScrollView,
 } from "./element.ts";
+import { contentFrame, intersect, screenRect } from "./layout.ts";
 
 export interface DocumentHost {
 	requestRender(): void;
@@ -24,6 +26,9 @@ interface Frame {
 	readonly buffer: CellBuffer;
 	cursor: CursorPosition | null;
 }
+
+/** A column with this many children looks its first visible child up instead of walking to it. */
+const MANY_CHILDREN = 32;
 
 export class TuiDocument {
 	/**
@@ -42,15 +47,58 @@ export class TuiDocument {
 export function paintDocument(document: TuiDocument, buffer: CellBuffer): CursorPosition | null {
 	buffer.clear();
 	const frame: Frame = { buffer, cursor: null };
-	paintElement(document.root, frame);
+	const { rect } = document.root[layoutSymbol];
+	paintElement(document.root, rect, rect, frame);
 	return frame.cursor;
 }
 
-function paintElement(element: Element, frame: Frame): void {
-	const { rect, clip, children } = element[layoutSymbol];
+function paintElement(element: Element, rect: Rect, clip: Rect, frame: Frame): void {
 	if (clip.width === 0 || clip.height === 0) return;
 	if (element instanceof CellCanvas) element[hooksSymbol].paint(paintContext(rect, clip, frame));
-	for (const child of children) paintElement(child, frame);
+	else if (element instanceof Box) paintChildren(element, rect, clip, frame);
+}
+
+function paintChildren(box: Box, rect: Rect, clip: Rect, frame: Frame): void {
+	const { children, style } = box[layoutSymbol];
+	if (children.length === 0) return;
+	const content = contentFrame(box, rect, clip);
+	const visible = content.clip;
+	if (visible.width === 0 || visible.height === 0) return;
+	const column = style.flexDirection !== "row";
+	const top = visible.y - content.y;
+	const bottom = top + visible.height;
+	let index = column && children.length >= MANY_CHILDREN ? firstVisibleChild(children, top) : 0;
+	for (; index < children.length; index++) {
+		const child = children[index]!;
+		const childRect = child[layoutSymbol].rect;
+		if (childRect === EMPTY_RECT) continue;
+		if (column && childRect.y >= bottom) break;
+		const childScreen = screenRect(content, childRect);
+		paintElement(child, childScreen, intersect(visible, childScreen), frame);
+	}
+}
+
+/** The first child of a column that reaches past `top`, or an earlier one whose siblings are not all laid out. */
+function firstVisibleChild(children: readonly Element[], top: number): number {
+	let low = 0;
+	let high = children.length - 1;
+	while (low < high) {
+		const middle = (low + high) >>> 1;
+		const bottom = bottomAt(children, middle, low);
+		if (bottom === undefined) return low;
+		if (bottom > top) high = middle;
+		else low = middle + 1;
+	}
+	return low;
+}
+
+/** The bottom of the last child up to `index` that is laid out, looking back no further than `from`. */
+function bottomAt(children: readonly Element[], index: number, from: number): number | undefined {
+	for (let at = index; at >= from; at--) {
+		const { rect } = children[at]![layoutSymbol];
+		if (rect !== EMPTY_RECT) return rect.y + rect.height;
+	}
+	return undefined;
 }
 
 function paintContext(rect: Rect, clip: Rect, frame: Frame): PaintContext {

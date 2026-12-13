@@ -25,15 +25,18 @@ import {
 	Box,
 	type BoxHooks,
 	CellCanvas,
+	detach,
 	type Element,
 	EMPTY_RECT,
 	hooksSymbol,
+	insertChild,
+	invalidateLayout,
 	layoutSymbol,
 	type Rect,
 	type ScrollHooks,
 	ScrollView,
 } from "./element.ts";
-import { layoutDocument } from "./layout.ts";
+import { contentFrame, intersect, layoutDocument, screenRect } from "./layout.ts";
 
 type MeasureMode = "stack" | "flow";
 
@@ -119,6 +122,7 @@ class LegacyBoxElement extends Box {
 
 	constructor(measures: LegacyMeasures, component: Component) {
 		super();
+		this[layoutSymbol].volatile = true;
 		this.measures = measures;
 		this.component = component;
 	}
@@ -148,6 +152,7 @@ class LegacyScrollElement extends ScrollView {
 
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
+		this[layoutSymbol].volatile = true;
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
@@ -174,21 +179,17 @@ function setChildren(box: Box, nodes: readonly BridgeNode[]): void {
 		children.push(node.element);
 		node.element[layoutSymbol].parent = box;
 	}
+	box[layoutSymbol].firstDirtyChild = 0;
+	invalidateLayout(box);
 }
 
 function reparent(element: Element, parent: Box | null): void {
-	const current = element[layoutSymbol].parent;
-	if (current === parent) return;
-	if (current) {
-		const siblings = current[layoutSymbol].children;
-		siblings.splice(siblings.indexOf(element), 1);
-	}
-	if (parent) parent[layoutSymbol].children.push(element);
-	element[layoutSymbol].parent = parent;
+	if (element[layoutSymbol].parent === parent) return;
+	detach(element);
+	if (parent) insertChild(parent, element, parent[layoutSymbol].children.length);
 }
 
-function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined): LayoutBox {
-	const { rect, clip } = node.element[layoutSymbol];
+function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect, clip: Rect): LayoutBox {
 	const box: LayoutBox = { component: node.component, rect, clip, children: [], layer: 0 };
 	if (parent) box.parent = parent;
 	switch (node.kind) {
@@ -208,18 +209,39 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined): LayoutBox
 			break;
 		}
 	}
+	if (node.children.length === 0) return box;
+	const content = contentFrame(node.element as Box, rect, clip);
 	for (const child of node.children) {
-		const { rect: childRect, clip: childClip } = child.element[layoutSymbol];
-		if (childRect === EMPTY_RECT) continue;
+		const placed = child.element[layoutSymbol].rect;
+		if (placed === EMPTY_RECT) continue;
+		const childRect = screenRect(content, placed);
+		const childClip = intersect(content.clip, childRect);
 		if (node.kind !== "hstack" || childRect.width > 0) {
-			box.children.push(layoutBoxOf(child, box));
+			box.children.push(layoutBoxOf(child, box, childRect, childClip));
 			continue;
 		}
 		const insideScroll = (node.element as LegacyBoxElement).clipAtRect;
-		const clip = insideScroll ? childClip : { ...childRect, height: 0 };
-		box.children.push({ component: child.component, rect: childRect, clip, children: [], parent: box, layer: 0 });
+		const zeroWidth = insideScroll ? childClip : { ...childRect, height: 0 };
+		box.children.push({
+			component: child.component,
+			rect: childRect,
+			clip: zeroWidth,
+			children: [],
+			parent: box,
+			layer: 0,
+		});
 	}
 	return box;
+}
+
+/** Projects the tree the bridge attached, starting from where the document root puts its children. */
+function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
+	const placed = root.element[layoutSymbol].rect;
+	if (placed === EMPTY_RECT) return layoutBoxOf(root, undefined, EMPTY_RECT, EMPTY_RECT);
+	const { rect } = documentRoot[layoutSymbol];
+	const frame = contentFrame(documentRoot, rect, rect);
+	const rootRect = screenRect(frame, placed);
+	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect));
 }
 
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
@@ -261,7 +283,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		layoutDocument(document, width, height);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
-			? layoutBoxOf(root, undefined)
+			? rootBoxOf(document.root, root)
 			: { component: NO_COMPONENT, rect: EMPTY_RECT, clip: EMPTY_RECT, children: [], layer: 0 };
 		const lines = Array.from({ length: height }, () => "");
 		paintBox(rootBox, lines, width);
