@@ -153,7 +153,7 @@ export interface MenuActionEvent {
 }
 
 export interface TrayActionEvent {
-  action: 'open-session' | 'show-window' | 'quit' | 'export-diagnostics' | 'open-logs-folder';
+  action: 'open-session' | 'new-chat' | 'show-window' | 'quit' | 'export-diagnostics' | 'open-logs-folder';
   pending_count?: number;
 }
 
