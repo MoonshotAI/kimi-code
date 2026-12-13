@@ -1,0 +1,431 @@
+#!/usr/bin/env node
+
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+import { COMMAND_TABLES, CONFIG_MANIFEST, configSources, isProductCode, masked, tableElements, tableNames } from './e2e-cache-sources.mjs';
+import { trackedFiles } from './ratchet.mjs';
+
+const ROOT = resolve(import.meta.dirname, '../..');
+export const MAP_DIR = 'tests/e2e/feature-map';
+export const FEATURE_DIR = `${MAP_DIR}/features`;
+export const SCENARIO_INDEX = `${MAP_DIR}/scenarios.json`;
+export const JOURNEY_FILE = `${MAP_DIR}/journeys.json`;
+export const SCENARIO_DIR = 'tests/e2e/scenarios';
+export const PLAYWRIGHT_CONFIG = 'tests/e2e/playwright.config.ts';
+export const SURFACES = ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'];
+export const E2E_SURFACES = ['tui', 'desktop', 'web', 'acp'];
+export const RISKS = ['P0', 'P1', 'P2'];
+export const DIMENSIONS = ['old-session', 'restart', 'mid-turn-event', 'cancel-undo-compact', 'two-clients', 'windows-text', 'bad-config'];
+export const RUNTIME_KINDS = ['cli'];
+
+const SLASH_KINDS = { BUILTIN_SLASH_COMMANDS: 'tui-command', SLASH_COMMANDS: 'app-command', ACP_BUILTIN_SLASH_COMMANDS: 'acp-command' };
+const SETTINGS = { file: 'apps/desktop/src/renderer/lib/settingsTabs.ts', table: 'SETTINGS_TABS' };
+const TOOLS = { file: 'packages/agent-core-v2/src/session/agentLifecycle/profile/profiles.ts', table: 'AGENT_TOOLS' };
+const TOOL_SPREADS = new Map([['TOWER_MAIN_EXECUTION_TOOL_NAMES', 'flag:tower']]);
+const SKILLS = { file: 'packages/agent-core-v2/src/features/skill/catalog/builtin/builtin.ts', table: 'BUILTIN_SKILLS' };
+const ACP_SERVER = 'packages/acp-server/src/server.ts';
+const KAP_CONTRACT = 'packages/kap-server/schema/contract.txt';
+const FLAG_CODE = /^packages\/(agent-core-v2|kap-server)\/src\//;
+const ACP_HANDLER = /\.on(?:Request|Notification)\(\s*(?:methods\.agent\.([\w.]+)|([A-Z][A-Z0-9_]*)\b)/g;
+const KAP_OPERATION = /^(GET|HEAD|POST|PUT|PATCH|DELETE) (\S+): operation$/;
+const KAP_WS_MESSAGE = /^ws client message ([a-z_]+): /;
+const PLAYWRIGHT_PROJECT = /\{\s*name: '([\w-]+)'.*\bsurface: '(\w+)'/;
+const FLAG_REGISTRATION = /\bregisterFlagDefinition\(\s*([A-Za-z_$][\w$]*)\s*\)/g;
+const FLAG_ID_CONSTANT = /\bexport const ([A-Z][A-Z0-9_]*) = '([a-z0-9_]+)'/g;
+const FEATURE_ID = /^(?:[A-Z]\d{2,3}|\d{2,3})$/;
+const JOURNEY_ID = /^J\d+$/;
+const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'lowerLayer', 'note'];
+const SCENARIO_FIELDS = ['file', 'features'];
+const JOURNEY_FIELDS = ['id', 'name', 'risk', 'surfaces', 'projects', 'golden', 'features', 'dimensions', 'note'];
+const DIMENSION_FIELDS = ['dimension', 'scenarios', 'gap', 'notApplicable', 'lowerLayer'];
+
+const filled = (value) => typeof value === 'string' && value.trim() !== '';
+const entry = (kind, name, where) => ({ key: `${kind}:${name}`, where });
+const kindOf = (key) => key.slice(0, key.indexOf(':'));
+
+export function codeEntries(files, readText) {
+  const problems = [];
+  const tools = readText(TOOLS.file);
+  const entries = [
+    ...slashEntries(readText, problems),
+    ...namedEntries('settings-tab', SETTINGS, tableNames(readText(SETTINGS.file), SETTINGS.table, 'id'), problems),
+    ...namedEntries('tool', TOOLS, toolNames(tools), problems),
+    ...namedEntries('skill', SKILLS, identifiers(readText(SKILLS.file), SKILLS.table), problems),
+    ...configSources(readText(CONFIG_MANIFEST), problems).map(({ name }) => entry('config', name, CONFIG_MANIFEST)),
+    ...acpEntries(readText(ACP_SERVER), problems),
+    ...kapEntries(readText(KAP_CONTRACT), problems),
+    ...flagEntries(files, readText, problems),
+  ];
+  problems.push(...toolSpreadProblems(tools, new Set(entries.map((item) => item.key))));
+  return { entries, problems };
+}
+
+function slashEntries(readText, problems) {
+  return COMMAND_TABLES.filter(({ table }) => SLASH_KINDS[table] !== undefined).flatMap((source) =>
+    namedEntries(SLASH_KINDS[source.table], source, tableNames(readText(source.file), source.table), problems),
+  );
+}
+
+function namedEntries(kind, { file, table }, names, problems) {
+  if (names === undefined || names.length === 0 || names.includes(undefined)) {
+    problems.push(`cannot read ${table} in ${file}`);
+    return [];
+  }
+  return names.map((name) => entry(kind, name, file));
+}
+
+function toolNames(text) {
+  const elements = tableElements(text, TOOLS.table)?.filter((element) => !element.raw.startsWith('...'));
+  return elements?.map((element) => element.string).filter((name) => name === undefined || !name.includes('*'));
+}
+
+function toolSpreadProblems(text, keys) {
+  const spreads = (tableElements(text, TOOLS.table) ?? []).filter((element) => element.raw.startsWith('...')).map((element) => element.raw.slice(3).trim());
+  return spreads.flatMap((name) => {
+    const standIn = TOOL_SPREADS.get(name);
+    if (standIn === undefined) {
+      return [
+        `${TOOLS.table} in ${TOOLS.file} spreads ${name}, which this check cannot read: give its tools a feature in ${FEATURE_DIR}, then add ${name} to TOOL_SPREADS in scripts/checks/e2e-feature-map.mjs with the entry point whose feature covers them`,
+      ];
+    }
+    return keys.has(standIn) ? [] : [`TOOL_SPREADS lets ${name} in ${TOOLS.table} stand for ${standIn}, which is no longer an entry point in the code`];
+  });
+}
+
+function identifiers(text, table) {
+  return tableElements(text, table)?.map((element) => element.identifier);
+}
+
+function acpEntries(text, problems) {
+  const names = text === undefined ? [] : [...masked(text).matchAll(ACP_HANDLER)].map(([, method, constant]) => method ?? stringConstant(text, constant));
+  if (names.length === 0 || names.includes(undefined)) problems.push(`cannot read the ACP methods registered in ${ACP_SERVER}`);
+  return [...new Set(names.filter((name) => name !== undefined))].map((name) => entry('acp-method', name, ACP_SERVER));
+}
+
+function stringConstant(text, name) {
+  return new RegExp(`\\bconst ${name} = '([^'\\\\]+)'`).exec(text)?.[1];
+}
+
+function kapEntries(text, problems) {
+  const lines = text?.split(/\r?\n/) ?? [];
+  const operations = lines.map((line) => KAP_OPERATION.exec(line)).filter((match) => match !== null);
+  const messages = new Set(lines.map((line) => KAP_WS_MESSAGE.exec(line)?.[1]).filter((name) => name !== undefined));
+  if (operations.length === 0) problems.push(`cannot read the KAP operations in ${KAP_CONTRACT}`);
+  return [
+    ...operations.map(([, method, path]) => entry('kap', `${method} ${path}`, KAP_CONTRACT)),
+    ...[...messages].map((name) => entry('kap-ws', name, KAP_CONTRACT)),
+  ];
+}
+
+function flagEntries(files, readText, problems) {
+  const texts = files
+    .filter((file) => FLAG_CODE.test(file) && isProductCode(file))
+    .map((file) => [file, readText(file)])
+    .filter(([, text]) => text !== undefined);
+  const constants = new Map(texts.flatMap(([, text]) => [...text.matchAll(FLAG_ID_CONSTANT)].map((match) => [match[1], match[2]])));
+  const found = [];
+  for (const [file, text] of texts.filter(([, text]) => text.includes('registerFlagDefinition('))) {
+    for (const [, name] of masked(text).matchAll(FLAG_REGISTRATION)) {
+      const id = flagId(text, name, constants);
+      if (id === undefined) problems.push(`cannot read the id of the experimental flag ${name} in ${file}`);
+      else found.push(entry('flag', id, file));
+    }
+  }
+  if (found.length === 0) problems.push('cannot find any registerFlagDefinition call in packages/agent-core-v2/src or packages/kap-server/src');
+  return found;
+}
+
+function flagId(text, name, constants) {
+  const body = new RegExp(`\\bconst ${name}\\b[^=]*=\\s*\\{([\\s\\S]*?)\\n\\};`).exec(text)?.[1];
+  const id = body === undefined ? null : /\bid:\s*(?:'([a-z0-9_]+)'|([A-Z][A-Z0-9_]*))/.exec(body);
+  if (id === null) return undefined;
+  return id[1] ?? constants.get(id[2]);
+}
+
+export function readMap(featureFiles, readText) {
+  const problems = [];
+  const documents = [];
+  const read = (file, list) => {
+    const text = readText(file);
+    const document = parsed(text, file, problems);
+    if (document === undefined) return [];
+    if (!Array.isArray(document[list])) {
+      problems.push(`${file} must be an object with a "${list}" list`);
+      return [];
+    }
+    documents.push({ file, text, document });
+    return document[list];
+  };
+  const features = featureFiles.flatMap((file) => read(file, 'features').map((feature) => ({ file, feature })));
+  return { features, scenarios: read(SCENARIO_INDEX, 'scenarios'), journeys: read(JOURNEY_FILE, 'journeys'), documents, problems };
+}
+
+export function mapLayout(file, document) {
+  if (file === JOURNEY_FILE) return `${JSON.stringify(document, null, 2)}\n`;
+  const [list, fields] = file === SCENARIO_INDEX ? ['scenarios', SCENARIO_FIELDS] : ['features', FEATURE_FIELDS];
+  const rows = document[list].map((item) => `    ${inlineObject(item, fields)}`);
+  return rows.length === 0 ? `{\n  "${list}": []\n}\n` : `{\n  "${list}": [\n${rows.join(',\n')}\n  ]\n}\n`;
+}
+
+function inlineObject(value, fields) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return JSON.stringify(value);
+  const keys = [...fields.filter((field) => field in value), ...Object.keys(value).filter((field) => !fields.includes(field))];
+  return `{${keys.map((key) => `${JSON.stringify(key)}: ${inlineValue(value[key])}`).join(', ')}}`;
+}
+
+function inlineValue(value) {
+  return Array.isArray(value) ? `[${value.map((item) => JSON.stringify(item)).join(', ')}]` : JSON.stringify(value);
+}
+
+export function layoutProblems(documents) {
+  return documents
+    .filter(({ file, text, document }) => text !== mapLayout(file, document))
+    .map(({ file }) => `${file} is not in the map's layout (one entry per line): run node scripts/checks/e2e-feature-map.mjs --write`);
+}
+
+function parsed(text, file, problems) {
+  if (text === undefined) {
+    problems.push(`${file} is missing`);
+    return undefined;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    problems.push(`${file} is not valid JSON: ${error.message}`);
+    return undefined;
+  }
+}
+
+export function playwrightProjects(text) {
+  if (text === undefined) return undefined;
+  const projects = text.split('\n').map((line) => PLAYWRIGHT_PROJECT.exec(line)).filter((match) => match !== null);
+  return projects.length === 0 ? undefined : new Map(projects.map(([, name, surface]) => [name, surface]));
+}
+
+export function mapProblems({ map, entries, specs, exists, projects }) {
+  const known = new Map(entries.map((item) => [item.key, item]));
+  const kinds = new Set([...entries.map((item) => kindOf(item.key)), ...RUNTIME_KINDS]);
+  const flags = new Set(entries.filter((item) => kindOf(item.key) === 'flag').map((item) => item.key.slice('flag:'.length)));
+  const problems = [];
+  const ids = new Set();
+  const claimed = new Set();
+  for (const { file, feature } of map.features) {
+    const name = filled(feature?.id) ? feature.id : `a feature in ${file}`;
+    problems.push(...unknownFields(feature, FEATURE_FIELDS, name));
+    if (!filled(feature?.id) || !FEATURE_ID.test(feature.id)) problems.push(`${name}: id must be digits, or one capital letter and digits, like 07 or T08`);
+    else if (ids.has(feature.id)) problems.push(`${feature.id} is used by more than one feature`);
+    else ids.add(feature.id);
+    if (!filled(feature?.feature)) problems.push(`${name}: feature must say what the user does or sees`);
+    problems.push(...listProblems(feature?.surfaces, SURFACES, `${name}: surfaces`));
+    if (!RISKS.includes(feature?.risk)) problems.push(`${name}: risk must be one of ${RISKS.join(', ')}`);
+    for (const key of optionalList(feature?.sources, `${name}: sources`, problems)) {
+      claimed.add(key);
+      if (!kinds.has(kindOf(key))) problems.push(`${name}: source ${key} is not one of ${[...kinds].join(', ')}`);
+      else if (!RUNTIME_KINDS.includes(kindOf(key)) && !known.has(key)) problems.push(`${name}: source ${key} is no longer in the code; remove it or correct its name`);
+    }
+    problems.push(...testProblems(feature?.tests, name, exists));
+    if (feature?.flag !== undefined && !flags.has(feature.flag)) problems.push(`${name}: flag ${feature.flag} is not a registered experimental flag`);
+    for (const field of ['blocked', 'lowerLayer', 'note']) {
+      if (feature?.[field] !== undefined && !filled(feature[field])) problems.push(`${name}: ${field} must be a non-empty string when present`);
+    }
+    if (feature?.lowerLayer !== undefined) problems.push(...lowerLayerProblems(feature, name, scenarioFeatures(map.scenarios)));
+  }
+  for (const item of entries) {
+    if (!claimed.has(item.key)) {
+      problems.push(`${item.key} (from ${item.where}) has no feature in ${FEATURE_DIR}: add one with "sources": ["${item.key}"], and leave "tests" empty if nothing tests it yet`);
+    }
+  }
+  problems.push(...indexProblems(map.scenarios, specs, ids), ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists));
+  return problems;
+}
+
+function testProblems(tests, where, exists) {
+  const problems = [];
+  for (const test of optionalList(tests, `${where}: tests`, problems)) {
+    if (test.startsWith('tests/e2e/')) problems.push(`${where}: tests lists ${test}; E2E scenarios are linked to features in ${SCENARIO_INDEX}`);
+    else if (!exists(test)) problems.push(`${where}: tests lists ${test}, which does not exist`);
+  }
+  return problems;
+}
+
+function scenarioFeatures(scenarios) {
+  return new Set(scenarios.flatMap((scenario) => (Array.isArray(scenario?.features) ? scenario.features : [])));
+}
+
+function lowerLayerProblems(feature, name, indexed) {
+  const problems = [];
+  if (!Array.isArray(feature.tests) || feature.tests.length === 0) problems.push(`${name}: lowerLayer says the lower layer is enough, so tests must list the lower-layer tests that guard it`);
+  if (feature.blocked !== undefined) problems.push(`${name}: has both blocked and lowerLayer; blocked means E2E cannot build it, lowerLayer means E2E is not the right layer, so keep the one that holds`);
+  if (indexed.has(feature.id)) problems.push(`${name}: has lowerLayer, but a scenario in ${SCENARIO_INDEX} covers it; drop lowerLayer`);
+  return problems;
+}
+
+function indexProblems(scenarios, specs, ids) {
+  const problems = [];
+  const listed = new Set();
+  for (const scenario of scenarios) {
+    const name = filled(scenario?.file) ? scenario.file : 'a scenario';
+    problems.push(...unknownFields(scenario, SCENARIO_FIELDS, `${SCENARIO_INDEX}: ${name}`));
+    if (!filled(scenario?.file)) problems.push(`${SCENARIO_INDEX}: every scenario needs a file`);
+    else if (listed.has(scenario.file)) problems.push(`${SCENARIO_INDEX} lists ${scenario.file} more than once`);
+    else if (!specs.includes(scenario.file)) problems.push(`${SCENARIO_INDEX} lists ${scenario.file}, but ${SCENARIO_DIR}/${scenario.file} does not exist`);
+    if (filled(scenario?.file)) listed.add(scenario.file);
+    if (!Array.isArray(scenario?.features) || scenario.features.length === 0) problems.push(`${SCENARIO_INDEX}: ${name} must list the features it covers`);
+    else problems.push(...referenceProblems(scenario.features, ids, `${SCENARIO_INDEX}: ${name}`));
+  }
+  for (const spec of specs) {
+    if (!listed.has(spec)) problems.push(`${SCENARIO_DIR}/${spec} is not in ${SCENARIO_INDEX}: add it with the ids of the features it covers`);
+  }
+  return problems;
+}
+
+function journeyProblems(journeys, scenarios, ids, projects, exists) {
+  const indexed = new Set(scenarios.map((scenario) => scenario?.file));
+  const problems = [];
+  const seen = new Set();
+  for (const journey of journeys) {
+    const name = filled(journey?.id) ? journey.id : 'a journey';
+    problems.push(...unknownFields(journey, JOURNEY_FIELDS, `${JOURNEY_FILE}: ${name}`));
+    if (!filled(journey?.id) || !JOURNEY_ID.test(journey.id)) problems.push(`${JOURNEY_FILE}: ${name}: id must be J and a number`);
+    else if (seen.has(journey.id)) problems.push(`${JOURNEY_FILE}: ${journey.id} is used more than once`);
+    else seen.add(journey.id);
+    if (!filled(journey?.name)) problems.push(`${JOURNEY_FILE}: ${name}: name must say what the user goes through`);
+    if (!RISKS.includes(journey?.risk)) problems.push(`${JOURNEY_FILE}: ${name}: risk must be one of ${RISKS.join(', ')}`);
+    problems.push(...listProblems(journey?.surfaces, E2E_SURFACES, `${JOURNEY_FILE}: ${name}: surfaces`));
+    for (const file of optionalList(journey?.golden, `${JOURNEY_FILE}: ${name}: golden`, problems)) {
+      if (!indexed.has(file)) problems.push(`${JOURNEY_FILE}: ${name}: golden scenario ${file} is not in ${SCENARIO_INDEX}`);
+    }
+    if (!Array.isArray(journey?.features) || journey.features.length === 0) problems.push(`${JOURNEY_FILE}: ${name}: features must list the features the journey goes through`);
+    else problems.push(...referenceProblems(journey.features, ids, `${JOURNEY_FILE}: ${name}`));
+    problems.push(...dimensionProblems(journey?.dimensions, indexed, `${JOURNEY_FILE}: ${name}`, journey?.risk === 'P0', exists));
+    problems.push(...projectProblems(journey, projects, `${JOURNEY_FILE}: ${name}`));
+    if (journey?.note !== undefined && !filled(journey.note)) problems.push(`${JOURNEY_FILE}: ${name}: note must be a non-empty string when present`);
+  }
+  return problems;
+}
+
+function projectProblems(journey, projects, where) {
+  if (journey?.projects === undefined) return [];
+  if (journey.projects === null || typeof journey.projects !== 'object' || Array.isArray(journey.projects)) return [`${where}: projects must map a surface to the Playwright project whose results its cells read`];
+  if (projects === undefined) return [`${where}: cannot read the Playwright projects in ${PLAYWRIGHT_CONFIG}`];
+  return Object.entries(journey.projects).flatMap(([surface, project]) => {
+    if (!Array.isArray(journey.surfaces) || !journey.surfaces.includes(surface)) return [`${where}: projects names ${surface}, which is not one of the journey's surfaces`];
+    if (projects.get(project) !== surface) return [`${where}: projects maps ${surface} to ${project}, which is not a Playwright project on that surface in ${PLAYWRIGHT_CONFIG}`];
+    return [];
+  });
+}
+
+function dimensionProblems(dimensions, indexed, where, everyDimension, exists) {
+  if (dimensions !== undefined && !Array.isArray(dimensions)) return [`${where}: dimensions must be a list`];
+  const problems = [];
+  const seen = new Set();
+  for (const item of dimensions ?? []) {
+    problems.push(...unknownFields(item, DIMENSION_FIELDS, `${where}: a dimension`));
+    if (!DIMENSIONS.includes(item?.dimension)) problems.push(`${where}: dimension must be one of ${DIMENSIONS.join(', ')}`);
+    else if (seen.has(item.dimension)) problems.push(`${where}: dimension ${item.dimension} is listed more than once`);
+    else seen.add(item.dimension);
+    const scenarios = Array.isArray(item?.scenarios) ? item.scenarios : [];
+    const lowerLayer = item?.lowerLayer;
+    const answers = [scenarios.length > 0, item?.gap !== undefined, item?.notApplicable !== undefined, lowerLayer !== undefined].filter(Boolean).length;
+    if (answers > 1) problems.push(`${where}: dimension ${item?.dimension} must use only one of scenarios, gap, notApplicable and lowerLayer`);
+    else if (scenarios.length === 0 && !filled(item?.gap) && !filled(item?.notApplicable) && lowerLayer === undefined) {
+      problems.push(`${where}: dimension ${item?.dimension} needs scenarios, a gap, notApplicable, or lowerLayer`);
+    }
+    if (lowerLayer !== undefined) {
+      const lowerWhere = `${where}: dimension ${item?.dimension} lowerLayer`;
+      problems.push(...unknownFields(lowerLayer, ['reason', 'tests'], lowerWhere));
+      if (!filled(lowerLayer?.reason)) problems.push(`${lowerWhere} must explain why the lower layer is enough`);
+      if (!Array.isArray(lowerLayer?.tests) || lowerLayer.tests.length === 0) problems.push(`${lowerWhere} must list its tests`);
+      else problems.push(...testProblems(lowerLayer.tests, lowerWhere, exists));
+    }
+    for (const file of scenarios) {
+      if (!indexed.has(file)) problems.push(`${where}: dimension ${item.dimension} names ${file}, which is not in ${SCENARIO_INDEX}`);
+    }
+  }
+  const missing = DIMENSIONS.filter((dimension) => !seen.has(dimension));
+  if (everyDimension && missing.length > 0) problems.push(`${where}: a P0 journey lists every dimension; add ${missing.join(', ')} with scenarios, a gap, notApplicable or lowerLayer`);
+  return problems;
+}
+
+function unknownFields(value, fields, where) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return [`${where} must be an object`];
+  return Object.keys(value)
+    .filter((field) => !fields.includes(field))
+    .map((field) => `${where}: unknown field ${field} (allowed: ${fields.join(', ')})`);
+}
+
+function listProblems(values, allowed, where) {
+  if (!Array.isArray(values) || values.length === 0) return [`${where} must be a non-empty list from ${allowed.join(', ')}`];
+  return values.filter((value) => !allowed.includes(value)).map((value) => `${where}: ${value} is not one of ${allowed.join(', ')}`);
+}
+
+function optionalList(values, where, problems) {
+  if (values === undefined) return [];
+  if (!Array.isArray(values) || values.some((value) => !filled(value))) {
+    problems.push(`${where} must be a list of non-empty strings`);
+    return [];
+  }
+  if (new Set(values).size !== values.length) problems.push(`${where} lists the same value twice`);
+  return values;
+}
+
+function referenceProblems(values, ids, where) {
+  return values.filter((value) => !ids.has(value)).map((value) => `${where}: feature ${value} is not in ${FEATURE_DIR}`);
+}
+
+export function featureFiles(root) {
+  const directory = join(root, FEATURE_DIR);
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((file) => file.endsWith('.json'))
+    .toSorted()
+    .map((file) => `${FEATURE_DIR}/${file}`);
+}
+
+export function scenarioSpecs(root) {
+  return trackedFiles(root, (file) => file.startsWith(`${SCENARIO_DIR}/`) && file.endsWith('.spec.ts'), [SCENARIO_DIR])
+    .map((file) => file.slice(SCENARIO_DIR.length + 1))
+    .toSorted();
+}
+
+export function main(args) {
+  const write = args.length === 1 && args[0] === '--write';
+  if (args.length > 0 && !write) {
+    process.stderr.write(`✗ e2e-feature-map: unsupported arguments ${args.join(' ')} (the only option is --write, which rewrites the map files in their layout)\n`);
+    return 2;
+  }
+  const readText = (file) => (existsSync(join(ROOT, file)) ? readFileSync(join(ROOT, file), 'utf8') : undefined);
+  const map = readMap(featureFiles(ROOT), readText);
+  if (write) {
+    for (const { file, document } of map.documents) writeFileSync(join(ROOT, file), mapLayout(file, document));
+  }
+  const { entries, problems: codeProblems } = codeEntries(trackedFiles(ROOT, isProductCode, ['packages/agent-core-v2/src', 'packages/kap-server/src']), readText);
+  const problems = [
+    ...map.problems,
+    ...codeProblems,
+    ...mapProblems({ map, entries, specs: scenarioSpecs(ROOT), exists: (file) => existsSync(join(ROOT, file)), projects: playwrightProjects(readText(PLAYWRIGHT_CONFIG)) }),
+    ...(write ? [] : layoutProblems(map.documents)),
+  ];
+  if (problems.length > 0) {
+    process.stderr.write(
+      [
+        `✗ e2e-feature-map: ${problems.length} problem(s) in ${MAP_DIR}`,
+        '  Why: the feature map is the list of what the product lets users do, and the E2E coverage report counts against it. ' +
+          'A slash command, setting, tool, KAP operation or ACP method that is missing from the map, or a scenario that is not indexed, is a hole the report cannot see.',
+        ...problems.map((problem) => `  - ${problem}`),
+      ].join('\n') + '\n',
+    );
+    return 1;
+  }
+  const risks = RISKS.map((risk) => `${risk} ${map.features.filter(({ feature }) => feature.risk === risk).length}`).join(', ');
+  process.stdout.write(
+    `✓ e2e-feature-map: ${map.features.length} features (${risks}), ${entries.length} entry points in the code, ` +
+      `${map.scenarios.length} scenarios indexed, ${map.journeys.length} journeys\n`,
+  );
+  return 0;
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
+  process.exitCode = main(process.argv.slice(2));
+}

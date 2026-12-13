@@ -1,24 +1,27 @@
-/**
- * OAuthManager — per-provider token lifecycle (load / refresh / login / logout).
- *
- *  - Lazy refresh on `ensureFresh()` — no background loop
- *  - Single-process concurrency: in-memory mutex serialises refreshes
- *  - Multi-process coordination: before + after storage re-read, so a
- *    concurrent refresh from another CLI process is detected (best-effort)
- *  - `login()`: device code flow with a 15 min local timeout
- *  - `logout()`: delete stored token
- *
- * All network / clock / storage operations are injectable for tests.
- */
-
 import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import lockfile from 'proper-lockfile';
 
-import { DeviceCodeTimeoutError, OAuthAccessDeniedError, OAuthError, OAuthUnauthorizedError } from './errors';
-import { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from './oauth';
+import {
+  BusinessMembershipRevokedError,
+  isBusinessMembershipRevokedCode,
+} from './business-membership';
+import {
+  DeviceCodeTimeoutError,
+  OAuthAccessDeniedError,
+  OAuthError,
+  OAuthUnauthorizedError,
+  OAuthWorkspaceSwitchError,
+} from './errors';
+import type { WorkspaceTarget } from './managed-workspaces';
+import {
+  pollDeviceToken,
+  refreshAccessToken,
+  requestDeviceAuthorization,
+  switchWorkspaceToken,
+} from './oauth';
 import type { DevicePollResult, RefreshOptions } from './oauth';
 import type { TokenStorage } from './storage';
 import { classifyToken, revokedTombstone, type TokenState } from './token-state';
@@ -53,12 +56,19 @@ export interface OAuthManagerOptions {
   readonly deviceCodeTimeoutMs?: number | undefined;
   readonly now?: (() => number) | undefined;
   readonly sleep?: Sleep | undefined;
-  /** Observer invoked synchronously when a refresh attempt resolves. */
   readonly onRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   readonly refreshTokenImpl?:
     | ((
         config: OAuthFlowConfig,
         refreshToken: string,
+        options?: ManagerRefreshOptions,
+      ) => Promise<TokenInfo>)
+    | undefined;
+  readonly switchWorkspaceImpl?:
+    | ((
+        config: OAuthFlowConfig,
+        refreshToken: string,
+        target: WorkspaceTarget,
         options?: ManagerRefreshOptions,
       ) => Promise<TokenInfo>)
     | undefined;
@@ -69,23 +79,6 @@ export interface OAuthManagerOptions {
     | ((config: OAuthFlowConfig, deviceCode: string) => Promise<DevicePollResult>)
     | undefined;
   readonly deviceHeaders?: (() => OAuthRequestHeaders | undefined) | undefined;
-  /**
-   * Root directory for per-provider lock files; resolves to
-   * `{configDir}/oauth/{providerName}.lock`.
-   *
-   * **Production callers MUST pass this explicitly** (KimiCoreClient /
-   * session-manager wire it through from the resolved config root). A
-   * missing `configDir` disables the cross-process lock entirely, so
-   * silently falling back to an env var in production would mask a
-   * genuine mis-wiring.
-   *
-   * When omitted AND `process.env.NODE_ENV === 'test'`, the manager
-   * falls back to `process.env.KIMI_CODE_HOME` so multi-process test
-   * harnesses don't need to thread the dir through every fixture. In
-   * production the fallback is inert. Windows platforms and
-   * `process.env.KIMI_DISABLE_OAUTH_LOCK === '1'` always skip; the
-   * "re-read storage" fail-safe remains as a best-effort coordinator.
-   */
   readonly configDir?: string | undefined;
 }
 
@@ -102,21 +95,16 @@ export class OAuthManager {
   private readonly now: () => number;
   private readonly sleep: Sleep;
   private readonly refreshImpl: NonNullable<OAuthManagerOptions['refreshTokenImpl']>;
+  private readonly switchImpl: NonNullable<OAuthManagerOptions['switchWorkspaceImpl']>;
   private readonly requestImpl: NonNullable<OAuthManagerOptions['requestDeviceImpl']>;
   private readonly pollImpl: NonNullable<OAuthManagerOptions['pollDeviceImpl']>;
   private readonly deviceHeaders: (() => OAuthRequestHeaders | undefined) | undefined;
   private readonly configDir: string | undefined;
   private readonly onRefresh: ((outcome: OAuthRefreshOutcome) => void) | undefined;
 
-  /**
-   * In-flight refresh coalescer: one refresh per ensureFresh race.
-   *
-   * Tracks the `force` flag of the in-flight call so a later `force=true`
-   * caller cannot piggyback a non-force result that may short-circuit on
-   * a still-cached token. A non-force caller is happy with any settled
-   * outcome and may piggyback either kind.
-   */
   private inFlightRefresh: { promise: Promise<string>; force: boolean } | undefined;
+  private inFlightExclusive: Promise<unknown> | undefined;
+  private volatileToken: TokenInfo | undefined;
 
   constructor(options: OAuthManagerOptions) {
     this.config = options.config;
@@ -134,6 +122,13 @@ export class OAuthManager {
           ...refreshOptions,
           deviceHeaders: this.resolveDeviceHeaders(),
         }));
+    this.switchImpl =
+      options.switchWorkspaceImpl ??
+      ((config, refreshToken, target, refreshOptions) =>
+        switchWorkspaceToken(config, refreshToken, target, {
+          ...refreshOptions,
+          deviceHeaders: this.resolveDeviceHeaders(),
+        }));
     this.requestImpl =
       options.requestDeviceImpl ??
       ((config) =>
@@ -146,10 +141,6 @@ export class OAuthManager {
         pollDeviceToken(config, deviceCode, {
           deviceHeaders: this.resolveDeviceHeaders(),
         }));
-    // The `KIMI_CODE_HOME` fallback MUST stay test-only so production
-    // entry points can't silently run without a lock just because the
-    // env happens to be unset. vitest sets `NODE_ENV='test'` by default,
-    // so multi-process test workers still pick up the test home path.
     const envConfigDir =
       process.env['NODE_ENV'] === 'test' ? process.env['KIMI_CODE_HOME'] : undefined;
     this.configDir = options.configDir ?? envConfigDir;
@@ -160,6 +151,9 @@ export class OAuthManager {
   }
 
   private async loadState(): Promise<TokenState> {
+    if (this.volatileToken !== undefined) {
+      return classifyToken(this.volatileToken);
+    }
     return classifyToken(await this.storage.load(this.config.name));
   }
 
@@ -167,18 +161,9 @@ export class OAuthManager {
     if (this.onRefresh === undefined) return;
     try {
       this.onRefresh(outcome);
-    } catch {
-      // Observer must not affect OAuth flow.
-    }
+    } catch {}
   }
 
-  /**
-   * Resolve the sentinel target file `proper-lockfile` locks against.
-   * `proper-lockfile.lock(target)` creates `${target}.lock` as the
-   * actual lock directory, so the real lockfile on disk ends up at
-   * `{configDir}/oauth/{providerName}.lock`. Returns `undefined` when
-   * locking is opted out (no configDir, Windows, env kill switch).
-   */
   private resolveLockTarget(): string | undefined {
     if (process.platform === 'win32') return undefined;
     if (process.env['KIMI_DISABLE_OAUTH_LOCK'] === '1') return undefined;
@@ -186,21 +171,10 @@ export class OAuthManager {
     return `${this.configDir}/oauth/${this.config.name}`;
   }
 
-  /**
-   * Acquire the cross-process lock around the refresh critical section.
-   * Returns a `release` closure; when locking is disabled returns a no-op.
-   * If locking is configured but cannot be acquired, fail closed rather than
-   * refreshing with no lock and racing refresh_token rotation.
-   */
   private async acquireRefreshLock(): Promise<() => Promise<void>> {
     const target = this.resolveLockTarget();
     if (target === undefined) return async () => {};
 
-    // proper-lockfile requires the target path to exist. We create
-    // an empty sentinel file; the real lock indicator is the sibling
-    // `{target}.lock` directory proper-lockfile creates and cleans
-    // up on release (→ test oracle `{configDir}/oauth/{name}.lock`
-    // must be absent after a graceful exit).
     try {
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, '', { flag: 'a' });
@@ -221,9 +195,7 @@ export class OAuthManager {
       return async () => {
         try {
           await release();
-        } catch {
-          /* ignore release-after-stale */
-        }
+        } catch {}
       };
     } catch (error) {
       throw new OAuthError(
@@ -244,41 +216,103 @@ export class OAuthManager {
   }
 
   async logout(): Promise<void> {
-    await this.storage.remove(this.config.name);
+    return this.runExclusive(() => this.doLogout());
   }
 
-  /**
-   * Return a valid access_token, refreshing if within the dynamic threshold.
-   * Throws if no token is persisted (caller should invoke `/login`).
-   */
+  private async doLogout(): Promise<void> {
+    const release = await this.acquireRefreshLock();
+    try {
+      this.volatileToken = undefined;
+      await this.storage.remove(this.config.name);
+    } finally {
+      await release();
+    }
+  }
+
   async ensureFresh(options: { force?: boolean } = {}): Promise<string> {
+    if (this.inFlightExclusive !== undefined) {
+      return this.inFlightExclusive.catch(() => undefined).then(() => this.ensureFresh(options));
+    }
     const force = options.force === true;
     const current = this.inFlightRefresh;
     if (current !== undefined) {
-      // A non-force caller is happy with whatever the in-flight call
-      // settles to. A force caller can also piggyback another force
-      // call. Only force-on-top-of-non-force needs its own refresh,
-      // because the non-force call may return a still-cached token
-      // that doesn't satisfy the caller-requested forced rotation.
       if (!force || current.force) {
         return current.promise;
       }
-      // Wait for the non-force call to settle (success or failure),
-      // then start our own forced refresh. Swallowing rejection here
-      // is safe: the non-force caller already owns surfacing that error.
       return current.promise.catch(() => undefined).then(() => this.ensureFresh(options));
     }
 
     const promise = this.doEnsureFresh(force).finally(() => {
-      // Only clear our own slot. A later, replacement in-flight (e.g. a
-      // queued force after this non-force resolves) must not be evicted
-      // by our cleanup.
       if (this.inFlightRefresh?.promise === promise) {
         this.inFlightRefresh = undefined;
       }
     });
     this.inFlightRefresh = { promise, force };
     return promise;
+  }
+
+  async switchWorkspace(target: WorkspaceTarget): Promise<TokenInfo> {
+    return this.runExclusive(() => this.doSwitchWorkspace(target));
+  }
+
+  private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prior = this.inFlightExclusive ?? this.inFlightRefresh?.promise;
+    const run = (prior === undefined ? fn() : prior.catch(() => undefined).then(fn)).finally(() => {
+      if (this.inFlightExclusive === run) {
+        this.inFlightExclusive = undefined;
+      }
+    });
+    this.inFlightExclusive = run;
+    return run;
+  }
+
+  private revokedStateError(reasonCode: string | undefined): OAuthUnauthorizedError {
+    if (isBusinessMembershipRevokedCode(reasonCode)) {
+      return new BusinessMembershipRevokedError(reasonCode);
+    }
+    return new OAuthUnauthorizedError(
+      `Stored token for "${this.config.name}" was rejected; re-login required.`,
+    );
+  }
+
+  private async doSwitchWorkspace(target: WorkspaceTarget): Promise<TokenInfo> {
+    const release = await this.acquireRefreshLock();
+    try {
+      const state = await this.loadState();
+      switch (state.kind) {
+        case 'missing':
+          throw new OAuthUnauthorizedError(
+            `No token for "${this.config.name}". Run /login to authenticate.`,
+          );
+        case 'revoked':
+          throw this.revokedStateError(state.reasonCode);
+        case 'valid':
+          break;
+      }
+      if (state.token.refreshToken.length === 0) {
+        throw new OAuthUnauthorizedError(
+          `Token for "${this.config.name}" has no refresh_token; re-login required.`,
+        );
+      }
+      const switched = await this.switchImpl(this.config, state.token.refreshToken, target);
+      try {
+        await this.storage.save(this.config.name, switched);
+        this.volatileToken = undefined;
+      } catch (saveError) {
+        this.volatileToken = switched;
+        this.notifyRefresh({ success: true });
+        throw new OAuthWorkspaceSwitchError(
+          `Workspace switched, but failed to persist credentials: ${
+            saveError instanceof Error ? saveError.message : String(saveError)
+          }`,
+          { committed: true, token: switched, cause: saveError },
+        );
+      }
+      this.notifyRefresh({ success: true });
+      return switched;
+    } finally {
+      await release();
+    }
   }
 
   private async doEnsureFresh(force: boolean): Promise<string> {
@@ -289,12 +323,7 @@ export class OAuthManager {
           `No token for "${this.config.name}". Run /login to authenticate.`,
         );
       case 'revoked':
-        // A prior 401 (possibly from another process) tombstoned this token.
-        // Surface as unauthorized so callers route into the re-login flow
-        // instead of treating it as a transient error.
-        throw new OAuthUnauthorizedError(
-          `Stored token for "${this.config.name}" was rejected; re-login required.`,
-        );
+        throw this.revokedStateError(initial.reasonCode);
       case 'valid':
         break;
     }
@@ -305,33 +334,14 @@ export class OAuthManager {
       return token.accessToken;
     }
 
-    // Acquire the cross-process lock before entering the refresh critical
-    // section. Concurrent CLI processes serialise on
-    // `{configDir}/oauth/{providerName}.lock` via `proper-lockfile`.
-    // Post-acquire we re-read storage: if a peer already rotated the
-    // token, short-circuit and return theirs instead of burning an
-    // extra refresh.
     const release = await this.acquireRefreshLock();
     try {
-      // Post-lock re-read. The semantics:
-      //
-      //   • force=false: the normal threshold short-circuit still
-      //     applies.
-      //   • force=true: still refresh unless storage changed while we
-      //     waited for the lock. That preserves caller-requested forced
-      //     refreshes for unchanged tokens while coalescing real peer
-      //     refreshes across processes.
       const afterLock = await this.loadState();
       let activeToken: TokenInfo;
       switch (afterLock.kind) {
         case 'revoked':
-          // Peer process tombstoned the file while we waited for the lock.
-          throw new OAuthUnauthorizedError(
-            `Stored token for "${this.config.name}" was rejected; re-login required.`,
-          );
+          throw this.revokedStateError(afterLock.reasonCode);
         case 'missing':
-          // File disappeared (e.g. logout from another process) while we
-          // waited for the lock; fall back to the snapshot we read pre-lock.
           activeToken = token;
           break;
         case 'valid': {
@@ -363,15 +373,11 @@ export class OAuthManager {
       try {
         const refreshed = await this.refreshImpl(this.config, activeToken.refreshToken);
         await this.storage.save(this.config.name, refreshed);
+        this.volatileToken = undefined;
         this.notifyRefresh({ success: true });
         return refreshed.accessToken;
       } catch (error) {
         if (error instanceof OAuthUnauthorizedError) {
-          // 401/403 might mean (a) refresh_token genuinely revoked or
-          // (b) another process rotated the refresh_token while we were
-          // mid-flight. Check (b) first: re-read storage, and if a peer
-          // wrote a different valid refresh_token, treat the 401 as a
-          // stale-token race and use the rotated value.
           await this.sleep(100);
           const recovery = await this.loadState();
           if (
@@ -381,11 +387,9 @@ export class OAuthManager {
             this.notifyRefresh({ success: true });
             return recovery.token.accessToken;
           }
-          // No peer rotated — record the rejection on disk as a tombstone so
-          // a fresh process (with no in-memory state) won't re-attempt the
-          // same dead refresh_token. The file stays present so peers see
-          // "previously logged in, now rejected" instead of "never logged in".
-          await this.storage.save(this.config.name, revokedTombstone(activeToken));
+          const revokedReason =
+            error instanceof BusinessMembershipRevokedError ? error.reasonCode : undefined;
+          await this.storage.save(this.config.name, revokedTombstone(activeToken, revokedReason));
           this.notifyRefresh({ success: false, reason: 'unauthorized' });
         } else {
           this.notifyRefresh({ success: false, reason: 'network_or_other' });
@@ -397,12 +401,6 @@ export class OAuthManager {
     }
   }
 
-  /**
-   * Drive the device code flow end-to-end. `onDeviceCode` is called once
-   * the user code is available so the caller can display it.
-   *
-   * Local 15-min wall-clock budget guards against forever-pending flows.
-   */
   async login(options: LoginOptions = {}): Promise<TokenInfo> {
     const startedAt = this.now();
     const deadlineAt = startedAt + Math.ceil(this.deviceCodeTimeoutMs / 1000);
@@ -411,10 +409,7 @@ export class OAuthManager {
       const auth = await this.requestImpl(this.config);
       await options.onDeviceCode?.(auth);
 
-      // RFC 8628 §3.5: clients must add at least 5s on `slow_down` and
-      // continue polling at the increased interval thereafter.
       let currentInterval = Math.max(auth.interval, 1);
-      // Poll until success, denial, local timeout, or expired_token (retry outer).
       let deviceExpired = false;
       while (true) {
         this.throwIfAborted(options.signal);
@@ -426,8 +421,16 @@ export class OAuthManager {
 
         const result = await this.pollImpl(this.config, auth.deviceCode);
         if (result.kind === 'success') {
-          await this.storage.save(this.config.name, result.token);
-          return result.token;
+          return this.runExclusive(async () => {
+            const release = await this.acquireRefreshLock();
+            try {
+              await this.storage.save(this.config.name, result.token);
+              this.volatileToken = undefined;
+              return result.token;
+            } finally {
+              await release();
+            }
+          });
         }
         if (result.kind === 'denied') {
           throw new OAuthAccessDeniedError(
@@ -438,21 +441,17 @@ export class OAuthManager {
           deviceExpired = true;
           break;
         }
-        // pending: bump interval permanently when server requests slow_down.
         if (result.errorCode === 'slow_down') {
           currentInterval += 5;
         }
         await this.sleep(currentInterval * 1000);
       }
       if (!deviceExpired) break;
-      // Otherwise loop outer to request a new device code.
-      // Guard: if we're already past the deadline, bail.
       if (this.now() >= deadlineAt) {
         throw new DeviceCodeTimeoutError('Device authorization timed out');
       }
     }
 
-    // Unreachable — inner loop always returns or throws.
     throw new OAuthError('Device flow ended unexpectedly');
   }
 
@@ -470,11 +469,6 @@ export class OAuthManager {
   }
 }
 
-/**
- * Generate a synthetic OAuth client instance id. Used by `/login` to
- * correlate device flows with the CLI instance without depending on
- * runtime state. Not required by the protocol — purely for diagnostics.
- */
 export function newInstanceId(): string {
   return randomUUID();
 }

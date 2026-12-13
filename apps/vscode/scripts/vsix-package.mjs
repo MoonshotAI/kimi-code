@@ -77,7 +77,7 @@ async function main() {
 
   if (!options.dryRun) {
     console.log('Building the extension once before packaging all targets...');
-    buildExtension();
+    await buildExtension();
   }
 
   const packVsix = options.dryRun ? undefined : loadVscePack();
@@ -109,7 +109,7 @@ async function main() {
   }
 }
 
-function buildExtension() {
+async function buildExtension() {
   runLocalCli('tsdown', 'tsdown', ['--config', 'tsdown.config.ts'], { cwd: extensionRoot });
   runLocalCli('vite', 'vite', ['build', '--config', 'webview-ui/vite.config.ts'], {
     cwd: extensionRoot,
@@ -118,8 +118,6 @@ function buildExtension() {
 
 function loadVscePack() {
   try {
-    // VSCE's public API always runs vscode:prepublish. We build once above and pin VSCE,
-    // so use its package phase directly instead of rebuilding for every target.
     const module = require('@vscode/vsce/out/package.js');
     if (typeof module.pack !== 'function') {
       throw new TypeError('the installed package does not expose pack()');

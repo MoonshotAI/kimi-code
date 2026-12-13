@@ -1,12 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { resolveGithubCommitSha, resolveGithubSource } from '#/app/plugin/github-resolver';
 
 describe('resolveGithubSource', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it('resolves explicit refs without network and encodes ref paths', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);

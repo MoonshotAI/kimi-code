@@ -7,8 +7,7 @@ import {
   type ToolExecution,
 } from '#/tool/toolContract';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService } from '#/app/auth/auth';
-import { registerAgentToolService } from '#/agent/toolRegistry/toolContribution';
+import { IOAuthService } from '#/features/auth/auth';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
@@ -99,6 +98,7 @@ export class GrepTool implements IGrepTool {
       if (args.path !== undefined) {
         path = resolvePathAccessPath(args.path, {
           env,
+          shellPathBridge: view.shellPathBridge,
           workspace,
           operation: 'search',
           policy: { guardMode: 'absolute-outside-allowed', checkSensitive: false },
@@ -197,7 +197,7 @@ export class GrepTool implements IGrepTool {
     const { exitCode, stderrText, bufferTruncated, stderrTruncated, timedOut } = runResult;
     let { stdoutText } = runResult;
 
-    if (exitCode !== 0 && exitCode !== 1 && !timedOut) {
+    if (exitCode !== 0 && exitCode !== 1 && !timedOut && !bufferTruncated) {
       return {
         isError: true,
         output: formatRipgrepError(exitCode, stderrText, stderrTruncated),
@@ -357,11 +357,6 @@ export class GrepTool implements IGrepTool {
   }
 }
 
-registerAgentToolService(IGrepTool, GrepTool, {
-  name: 'Grep',
-  domain: 'os/backends',
-  requiredEnvironmentCapabilities: ['fs', 'process'],
-});
 
 function formatSpawnError(error: unknown, environment: Environment): string {
   return isHostFsNotFound(error)

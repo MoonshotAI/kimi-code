@@ -1,5 +1,11 @@
 import { escapeXmlAttr, escapeXmlTags } from '#/_base/utils/xml-escape';
 
+import {
+  normalizeSkillConfigPath,
+  skillLookupNames,
+  type SkillDisablePolicy,
+} from './skillDisablePolicy';
+import type { SkillContribution } from './skillSource';
 import type {
   SkillCatalog,
   SkillDefinition,
@@ -24,15 +30,27 @@ export class SkillNotFoundError extends Error {
 
 export class InMemorySkillCatalog implements SkillCatalog {
   private readonly byName = new Map<string, SkillDefinition>();
+  private readonly variantsByName = new Map<string, SkillDefinition[]>();
   private readonly byPluginAndName = new Map<string, SkillDefinition>();
   private readonly roots: string[] = [];
   private readonly skipped: SkippedSkill[] = [];
+  private readonly disabledNames = new Set<string>();
+  private readonly disabledPaths = new Set<string>();
+
+  constructor(
+    private readonly disablePolicy?: SkillDisablePolicy,
+    private readonly parent?: SkillCatalog,
+  ) {}
 
   registerBuiltinSkill(skill: SkillDefinition): void {
     this.register(skill.source === 'builtin' ? skill : { ...skill, source: 'builtin' });
   }
 
   register(skill: SkillDefinition, options: { readonly replace?: boolean } = {}): void {
+    if (this.disablePolicy?.isDisabled(skill) === true) {
+      this.recordDisabled(skill);
+      return;
+    }
     const plugin = skill.plugin;
     if (plugin !== undefined) {
       this.registerPluginSkill(skill, plugin, options);
@@ -41,11 +59,79 @@ export class InMemorySkillCatalog implements SkillCatalog {
     const key = normalizeSkillName(skill.name);
     if (options.replace === true || !this.byName.has(key)) {
       this.byName.set(key, skill);
+      this.variantsByName.set(key, [skill]);
     }
+  }
+
+  registerVariants(
+    skills: readonly SkillDefinition[],
+    options: { readonly replace?: boolean } = {},
+  ): void {
+    const grouped = new Map<string, SkillDefinition[]>();
+    for (const input of skills) {
+      if (this.disablePolicy?.isDisabled(input) === true) {
+        this.recordDisabled(input);
+        continue;
+      }
+      const { key, skill } = catalogVariant(input);
+      const variants = grouped.get(key) ?? [];
+      if (!variants.some((variant) => variant.path === skill.path)) variants.push(skill);
+      grouped.set(key, variants);
+    }
+    for (const [key, variants] of grouped) {
+      if (options.replace === true || !this.variantsByName.has(key)) {
+        this.variantsByName.set(key, variants);
+      }
+    }
+  }
+
+  isDisabled(name: string, path?: string): boolean {
+    if (path !== undefined) {
+      return (
+        this.disablePolicy?.isDisabled({ name: '', path }) === true ||
+        this.disabledPaths.has(normalizeSkillConfigPath(path)) ||
+        this.disabledPaths.has(this.disablePolicy?.canonicalPath(path) ?? normalizeSkillConfigPath(path)) ||
+        (this.parent?.isDisabled(name, path) ?? false)
+      );
+    }
+    return this.disabledNames.has(normalizeSkillName(name)) || (this.parent?.isDisabled(name) ?? false);
+  }
+
+  private recordDisabled(skill: SkillDefinition): void {
+    for (const name of skillLookupNames(skill)) this.disabledNames.add(name);
+    this.disabledPaths.add(normalizeSkillConfigPath(skill.path));
+    this.disabledPaths.add(this.disablePolicy?.canonicalPath(skill.path) ?? normalizeSkillConfigPath(skill.path));
+    this.recordSkipped([
+      {
+        path: skill.path,
+        type: skill.metadata.type ?? 'skill',
+        reason: 'disabled',
+      },
+    ]);
   }
 
   recordSkipped(skills: readonly SkippedSkill[]): void {
     this.skipped.push(...skills);
+  }
+
+  applyContribution(contribution: SkillContribution): void {
+    const variants = contribution.variants ?? contribution.skills;
+    for (const skill of contribution.skills) {
+      if (this.disablePolicy?.isDisabled(skill) === true) {
+        this.recordDisabled(skill);
+        const fallback = variants.find(
+          (candidate) =>
+            this.disablePolicy?.isDisabled(candidate) !== true &&
+            catalogVariant(candidate).key === catalogVariant(skill).key,
+        );
+        if (fallback !== undefined) this.register(fallback, { replace: true });
+        continue;
+      }
+      this.register(skill, { replace: true });
+    }
+    this.registerVariants(variants, { replace: true });
+    this.addRoots(contribution.scannedRoots ?? []);
+    this.recordSkipped(contribution.skipped ?? []);
   }
 
   addRoots(roots: readonly string[]): void {
@@ -54,8 +140,10 @@ export class InMemorySkillCatalog implements SkillCatalog {
     }
   }
 
-  getSkill(name: string): SkillDefinition | undefined {
-    return this.byName.get(normalizeSkillName(name));
+  getSkill(name: string, path?: string): SkillDefinition | undefined {
+    const key = normalizeSkillName(name);
+    if (path === undefined) return this.byName.get(key);
+    return this.variantsByName.get(key)?.find((skill) => skill.path === path);
   }
 
   getPluginSkill(pluginId: string, name: string): SkillDefinition | undefined {
@@ -84,8 +172,12 @@ export class InMemorySkillCatalog implements SkillCatalog {
     );
   }
 
-  listSkills(): readonly SkillDefinition[] {
+  listDefaultSkills(): readonly SkillDefinition[] {
     return [...this.byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+  }
+
+  listSkills(): readonly SkillDefinition[] {
+    return [...this.variantsByName.values()].flat().toSorted((a, b) => a.name.localeCompare(b.name));
   }
 
   listInvocableSkills(): readonly SkillDefinition[] {
@@ -116,6 +208,9 @@ export class InMemorySkillCatalog implements SkillCatalog {
     );
     if (listing.length > 0) {
       lines.push(listing);
+      if (this.roots.length > 0) {
+        lines.push('### Skill roots', ...this.roots.map((root) => `- \`${root}\``));
+      }
     }
     return lines.length === 1 ? '' : lines.join('\n');
   }
@@ -134,9 +229,23 @@ export class InMemorySkillCatalog implements SkillCatalog {
     const qualifiedName = `${prefix}${bareName}`;
     const qualifiedKey = normalizeSkillName(qualifiedName);
     if (options.replace === true || !this.byName.has(qualifiedKey)) {
-      this.byName.set(qualifiedKey, { ...skill, name: qualifiedName });
+      const qualified = { ...skill, name: qualifiedName };
+      this.byName.set(qualifiedKey, qualified);
+      this.variantsByName.set(qualifiedKey, [qualified]);
     }
   }
+}
+
+function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+  const plugin = skill.plugin;
+  if (plugin === undefined) return { key: normalizeSkillName(skill.name), skill };
+  const prefix = `${plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
+  const qualifiedName = `${prefix}${bareName}`;
+  return {
+    key: normalizeSkillName(qualifiedName),
+    skill: { ...skill, name: qualifiedName },
+  };
 }
 
 interface SkillExpandContext {
@@ -230,7 +339,7 @@ function formatModelSkill(skill: SkillDefinition): readonly string[] {
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);
   }
-  lines.push(`  Path: ${skill.path}`);
+  if (skill.workspaceDir !== undefined) lines.push(`  Workspace: ${skill.workspaceDir}`);
   return lines;
 }
 

@@ -1,34 +1,48 @@
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-oauth';
+import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  ScopeActivation,
-  _clearScopedRegistryForTests,
-  registerScopedService,
+    ScopeActivation
 } from '#/_base/di/scope';
-import { createScopedTestHost, stubPair, type ScopedTestHost } from '#/_base/di/test';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { createScopedTestHost, stubPair, type ScopedTestHost, type ScopedTestServices } from '#/_base/di/test';
+import { ILogService } from '#/_base/log/log';
+import { IBootstrapService, type HostArgsInput } from '#/app/bootstrap/bootstrap';
+import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
+import type { MarketplacePluginInstall } from '#/app/plugin/marketplaceService';
 import { IPluginService } from '#/app/plugin/plugin';
-import { PluginService } from '#/app/plugin/pluginService';
-import * as pluginStore from '#/app/plugin/store';
-import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
-import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
-import { LifecycleScope } from '#/app/scopes';
 import {
-  ITelemetryService,
-  noopTelemetryService,
-  type TelemetryAppenderRecord,
+    installResolvedMarketplacePlugin,
+    PluginService,
+} from '#/app/plugin/pluginService';
+import type { InstalledFile, InstalledRecord } from '#/app/plugin/store';
+import * as pluginStore from '#/app/plugin/store';
+import type { PluginMutationSummary, ReloadSummary } from '#/app/plugin/types';
+import { IRegionService } from '#/app/region/region';
+import {
+    ITelemetryService,
+    noopTelemetryService,
+    type TelemetryAppenderRecord,
 } from '#/app/telemetry/telemetry';
 import { TelemetryService } from '#/app/telemetry/telemetryService';
+import { type ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
-import { IProviderService, type ProviderConfig } from '#/llm-adapter/provider/provider';
+import type { McpOAuthService } from '#/mcpCore/oauth/service';
 
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../bootstrap/stubs';
+import { stubManagedPolicyService } from '../managedPolicy/stubs';
 import { stubProviderService } from '../provider/stubs';
+const scopedTestServices: ScopedTestServices = {
+  app: (add) => add(IPluginService, PluginService, ScopeActivation.OnDemand, 'plugin'),
+};
 
 vi.mock('#/app/plugin/store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#/app/plugin/store')>();
@@ -41,27 +55,42 @@ vi.mock('#/app/plugin/store', async (importOriginal) => {
 
 const readInstalled = vi.mocked(pluginStore.readInstalled);
 const writeInstalled = vi.mocked(pluginStore.writeInstalled);
+const cancelAuthorization = vi.fn(async () => undefined);
+const invalidateFromConfiguration = vi.fn(async () => undefined);
 
 function makeHost(
   homeDir: string,
   providers = stubProviderService(),
   env: NodeJS.ProcessEnv = {},
   telemetry: ITelemetryService = noopTelemetryService,
+  args: HostArgsInput = {},
 ): ScopedTestHost {
   return createScopedTestHost([
-    stubPair(IBootstrapService, stubBootstrap(homeDir, env)),
-    stubPair(IProviderService, providers),
+    stubPair(IBootstrapService, stubBootstrap(homeDir, env, args)),
+    stubPair(IManagedPolicyService, stubManagedPolicyService()),
+    stubPair(IProviderCatalogService, providers),
+    stubPair(IRegionService, {
+      _serviceBrand: undefined,
+      current: () => ({ region: 'mainland-cn', source: 'default' }),
+      getRegionAsync: async () => 'mainland-cn',
+    } satisfies IRegionService),
     stubPair(ISkillDiscovery, {
       _serviceBrand: undefined,
       discover: async () => ({
         skills: [],
+        variants: [],
         skipped: [],
         scannedRoots: [],
         scannedDirectories: [],
       }),
     } satisfies ISkillDiscovery),
     stubPair(ITelemetryService, telemetry),
-  ]);
+    stubPair(IMcpOAuthService, {
+      cancelAuthorizationFromConfiguration: cancelAuthorization,
+      invalidateFromConfiguration,
+    } as unknown as McpOAuthService),
+    stubPair(ILogService, stubLog()),
+  ], scopedTestServices);
 }
 
 async function writeInstalledFile(homeDir: string, contents: string): Promise<void> {
@@ -145,25 +174,48 @@ describe('PluginService (plugin boundary)', () => {
   }
 
   beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.App,
-      IPluginService,
-      PluginService,
-      ScopeActivation.OnDemand,
-      'plugin',
-    );
     readInstalled.mockClear();
     writeInstalled.mockClear();
+    cancelAuthorization.mockClear();
+    invalidateFromConfiguration.mockClear();
   });
 
   afterEach(async () => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     while (createdDirs.length > 0) {
       const dir = createdDirs.pop();
       if (dir !== undefined) await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('suspends only the target plugin MCP servers across reloads and restores them on failure', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const root = await makePluginDir('cu-test', { mcpServers: { win: { command: 'example.exe', args: [] } } });
+    const other = await makePluginDir('other-test', { mcpServers: { win: { command: 'other.exe', args: [] } } });
+    createdDirs.push(root, other);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      await svc.installPlugin({ source: root });
+      await svc.installPlugin({ source: other });
+      const before = await svc.enabledMcpServers();
+      const snapshots: string[][] = [];
+      const listener = svc.onDidReload((event) => {
+        event.waitUntil(svc.enabledMcpServers().then((servers) => { snapshots.push(Object.keys(servers)); }));
+      });
+      await expect(svc.withMcpServersSuspended('cu-test', async () => {
+        expect(Object.keys(await svc.enabledMcpServers())).toEqual(['plugin-other-test:win']);
+        expect((await svc.mcpServerEntries()).find((entry) => entry.pluginId === 'cu-test')?.config.enabled).toBe(false);
+        await svc.reloadPlugins();
+        expect(Object.keys(await svc.enabledMcpServers())).toEqual(['plugin-other-test:win']);
+        throw new Error('install failed');
+      })).rejects.toThrow('install failed');
+      expect(await svc.enabledMcpServers()).toEqual(before);
+      expect(snapshots[0]).toEqual(['plugin-other-test:win']);
+      expect(snapshots.at(-1)).toEqual(Object.keys(before));
+      listener.dispose();
+    } finally { host.dispose(); }
   });
 
   it('degrades consumption-plane reads to empty when installed.json is corrupt', async () => {
@@ -256,6 +308,163 @@ describe('PluginService (plugin boundary)', () => {
       ]);
       expect(reloads).toEqual([{ added: ['recovery-demo'], removed: [], errors: [] }]);
       expect(svc.enabledPluginIds()).toEqual(['recovery-demo']);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('installs a pre-resolved marketplace artifact without resolving the catalog again', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const fixtureDir = await mkdtemp(path.join(tmpdir(), 'resolved-plugin-'));
+    createdDirs.push(fixtureDir);
+    const sourceRoot = path.join(fixtureDir, 'source');
+    await mkdir(sourceRoot);
+    await writeFile(
+      path.join(sourceRoot, 'kimi.plugin.json'),
+      JSON.stringify({ name: 'resolved-demo', version: '2.0.0' }),
+      'utf8',
+    );
+    const buffer = Buffer.from(await zipDirectory(sourceRoot));
+    const artifactFetch = vi.fn(async () => new Response(buffer)) as unknown as typeof fetch;
+    const catalogFetch = vi.fn();
+    vi.stubGlobal('fetch', catalogFetch);
+    const marketplaceSource = 'https://marketplace.example.test/catalog?token=secret&signature=xyz';
+    const resolved: MarketplacePluginInstall = {
+      source: 'https://marketplace.example.test/resolved-demo.zip',
+      version: '2.0.0',
+      sha256sum: createHash('sha256').update(buffer).digest('hex'),
+      catalogId: 'resolved-demo',
+      marketplaceSource,
+      origin: 'marketplace',
+      expectedPluginId: 'resolved-demo',
+      fetchImpl: artifactFetch,
+    };
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const reloads: ReloadSummary[] = [];
+      svc.onDidReload(({ added, removed, errors }) => reloads.push({ added, removed, errors }));
+
+      const summary = await installResolvedMarketplacePlugin(
+        svc,
+        { marketplaceId: 'resolved-demo', expectedVersion: '2.0.0' },
+        resolved,
+      );
+
+      expect(summary).toMatchObject({
+        id: 'resolved-demo',
+        version: '2.0.0',
+        state: 'ok',
+        origin: 'marketplace',
+      });
+      expect(artifactFetch).toHaveBeenCalledTimes(1);
+      expect(catalogFetch).not.toHaveBeenCalled();
+      expect(reloads).toEqual([{ added: [], removed: [], errors: [] }]);
+      const installed = JSON.parse(
+        await readFile(path.join(home, 'plugins', 'installed.json'), 'utf8'),
+      ) as InstalledFile;
+      expect(installed.plugins[0]?.marketplaceSource).toBe(
+        `sha256:${createHash('sha256').update(marketplaceSource).digest('hex')}`,
+      );
+      expect(installed.plugins[0]?.originalSource).toBe(resolved.source);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('rejects a pre-resolved marketplace artifact unavailable to the current client', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const marketplaceSource = 'https://marketplace.example.test/plugins/marketplace';
+    await writeFile(
+      path.join(home, 'plugins', 'availability.json'),
+      JSON.stringify({
+        version: 1,
+        sources: {
+          [marketplaceSource]: {
+            'resolved-demo': { clients: ['desktop'], checkedAt: '2026-01-01T00:00:00.000Z' },
+          },
+        },
+      }),
+      'utf8',
+    );
+    const artifactFetch = vi.fn() as unknown as typeof fetch;
+    const resolved: MarketplacePluginInstall = {
+      source: 'https://marketplace.example.test/resolved-demo.zip',
+      version: '2.0.0',
+      sha256sum: 'a'.repeat(64),
+      catalogId: 'resolved-demo',
+      marketplaceSource,
+      origin: 'marketplace',
+      expectedPluginId: 'resolved-demo',
+      fetchImpl: artifactFetch,
+    };
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      await expect(installResolvedMarketplacePlugin(
+        svc,
+        { marketplaceId: 'resolved-demo', expectedVersion: '2.0.0' },
+        resolved,
+      )).rejects.toThrow('does not support cli');
+      expect(artifactFetch).not.toHaveBeenCalled();
+      await expect(svc.listPlugins()).resolves.toEqual([]);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('delivers availability reloads after releasing the mutation queue', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const listener = vi.fn();
+      svc.onDidReload((event) => {
+        event.waitUntil(
+          Promise.all([svc.enabledMcpServers(), svc.mcpServerEntries()]).then(() => {
+            listener();
+          }),
+        );
+      });
+      await svc.reconcileAvailability({
+        source: 'https://marketplace.example.test/plugins/marketplace',
+        plugins: [{
+          id: 'demo',
+          displayName: 'Demo',
+          source: 'https://cdn.example.test/demo.zip',
+          clients: ['desktop'],
+        }],
+      });
+      expect(listener).toHaveBeenCalledOnce();
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('invalidates removed plugin OAuth credentials without a workspace', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const url = 'https://mcp.example.test/mcp';
+    const pluginRoot = await makePluginDir('oauth-remove-demo', {
+      mcpServers: { docs: { url } },
+    });
+    createdDirs.push(pluginRoot);
+    const host = makeHost(home);
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      await svc.installPlugin({ source: pluginRoot });
+      await svc.removePlugin({ id: 'oauth-remove-demo' });
+
+      expect(cancelAuthorization).toHaveBeenCalledWith(undefined, expect.any(String), url);
+      expect(invalidateFromConfiguration).toHaveBeenCalledOnce();
+      expect(invalidateFromConfiguration).toHaveBeenCalledWith(
+        undefined,
+        expect.any(String),
+        url,
+      );
     } finally {
       host.dispose();
     }
@@ -949,6 +1158,80 @@ describe('PluginService (plugin boundary)', () => {
             KIMI_CODE_BASE_URL: 'https://env.example.test',
             KIMI_CODE_OAUTH_HOST: 'https://legacy.example.test',
           }),
+        }),
+      );
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('passes the host identity headers to stdio plugin MCP servers as KIMI_MSH_* env', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(home, stubProviderService(), {}, noopTelemetryService, {
+      requestHeaders: {
+        'User-Agent': 'kimi-code-desktop/1.6.0',
+        'X-Msh-Platform': 'kimi_code_desktop',
+        'X-Msh-Version': '1.6.0',
+        'X-Msh-Device-Name': 'devbox',
+        'X-Msh-Device-Model': 'macOS 15.0 arm64',
+        'X-Msh-Os-Version': '15.0',
+        'X-Msh-Device-Id': 'device-1',
+      },
+    });
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: {
+          finance: { command: 'finance-mcp' },
+          docs: { url: 'https://example.test/mcp' },
+        },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({
+            KIMI_MSH_PLATFORM: 'kimi_code_desktop',
+            KIMI_MSH_VERSION: '1.6.0',
+            KIMI_MSH_DEVICE_NAME: 'devbox',
+            KIMI_MSH_DEVICE_MODEL: 'macOS 15.0 arm64',
+            KIMI_MSH_OS_VERSION: '15.0',
+            KIMI_MSH_DEVICE_ID: 'device-1',
+          }),
+        }),
+      );
+      expect(JSON.stringify(servers['plugin-demo:finance'])).not.toContain('kimi-code-desktop/1.6.0');
+      expect(JSON.stringify(servers['plugin-demo:docs'])).not.toContain('KIMI_MSH_');
+    } finally {
+      host.dispose();
+    }
+  });
+
+  it('prefers explicit KIMI_MSH_* env over the host identity headers', async () => {
+    const home = await makeHome();
+    await writeValidInstalledFile(home);
+    const host = makeHost(
+      home,
+      stubProviderService(),
+      { KIMI_MSH_PLATFORM: 'custom_platform' },
+      noopTelemetryService,
+      { requestHeaders: { 'X-Msh-Platform': 'kimi_code_cli', 'X-Msh-Version': '2.9.0' } },
+    );
+    try {
+      const svc = host.app.accessor.get(IPluginService);
+      const pluginRoot = await makePluginDir('demo', {
+        mcpServers: { finance: { command: 'finance-mcp' } },
+      });
+      createdDirs.push(pluginRoot);
+      await svc.installPlugin({ source: pluginRoot });
+
+      const servers = await svc.enabledMcpServers();
+      expect(servers['plugin-demo:finance']).toEqual(
+        expect.objectContaining({
+          env: expect.objectContaining({ KIMI_MSH_PLATFORM: 'custom_platform', KIMI_MSH_VERSION: '2.9.0' }),
         }),
       );
     } finally {

@@ -1,4 +1,4 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging, eslint-plugin-import/namespace -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
+/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { Event2 } from '#/app/event/event2';
 
 export interface ConfigWarningItem {
@@ -36,6 +36,11 @@ export interface ProviderConfigResponse {
   has_api_key: boolean;
 }
 
+export interface ExperimentalConfigResponse {
+  cli?: Record<string, boolean>;
+  desktop?: Record<string, boolean>;
+}
+
 export interface ConfigResponse {
   providers: Record<string, ProviderConfigResponse>;
   default_provider?: string;
@@ -53,7 +58,7 @@ export interface ConfigResponse {
   extra_skill_dirs?: string[];
   loop_control?: unknown;
   background?: unknown;
-  experimental?: Record<string, boolean>;
+  experimental?: ExperimentalConfigResponse;
   telemetry?: boolean;
   raw?: Record<string, unknown>;
   [key: string]: unknown;
