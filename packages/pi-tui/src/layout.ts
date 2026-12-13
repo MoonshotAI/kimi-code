@@ -409,6 +409,8 @@ function replaceScrollbarCell(
 export function getScrollbarGeometry(box: LayoutBox, includeHiddenAuto = false): ScrollbarGeometry | undefined {
 	if (!box.scrollView || box.rect.width <= 0 || box.rect.height <= 0) return undefined;
 
+	// scrollContentLines comes last: the scroll boxes of TuiDomScreen build it on first read, by rendering the whole
+	// content to lines.
 	const contentHeight = box.children[0]?.rect.height ?? box.scrollContentLines?.length ?? 0;
 	const trackHeight = box.rect.height;
 	const canRevealHiddenAuto = includeHiddenAuto && box.scrollView.scrollbar === "auto" && contentHeight > trackHeight;
@@ -485,7 +487,13 @@ export function paintBox(box: LayoutBox, screen: string[], totalWidth: number): 
 	}
 	for (const child of box.children) paintBox(child, screen, totalWidth);
 
-	if (box.scrollView && box.scrollContentLines && box.scrollView.scrollTop > 0 && box.rect.height > 0) {
+	if (
+		box.scrollView &&
+		box.scrollView.scrollTop > 0 &&
+		box.rect.height > 0 &&
+		getMaxKittyImageRows() > 0 &&
+		box.scrollContentLines
+	) {
 		// Find the nearest image line above the viewport. Placeholder rows below an
 		// image line may contain padding, borders, or side-by-side text, so the search
 		// is bounded by the tallest registered image instead of by row content.

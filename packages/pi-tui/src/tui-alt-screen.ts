@@ -1572,10 +1572,9 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return { start: Math.max(minColumn, start), end: Math.min(maxColumn, end) };
 	}
 
-	private preserveSelectionAcrossPadding(before: LayoutFrame, after: LayoutFrame): void {
+	private preserveSelectionAcrossPadding(oldLines: readonly string[] | undefined, after: LayoutFrame): void {
 		const scrollView = this.selectionAnchor?.scrollView;
 		if (!scrollView) return;
-		const oldLines = getScrollViewBox(before, scrollView)?.scrollContentLines;
 		const newLines = getScrollViewBox(after, scrollView)?.scrollContentLines;
 		if (!oldLines || !newLines || oldLines.length === newLines.length) return;
 		const delta = newLines.length - oldLines.length;
@@ -1858,7 +1857,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const revealSelection = this.activeSearch !== undefined && this.activeSearch.selectionMode !== "retain";
 		let passReusableOutput = this.contentChanged ? undefined : this.currentLayout?.renderCache;
 		this.contentChanged = false;
-		let previousPass: LayoutFrame | undefined;
+		let selectionLines: readonly string[] | undefined;
 		const nextLayout = this.layoutEffects.settle({
 			layout: (pass) => {
 				const root = this.layoutRoot ?? this.implicitScrollView;
@@ -1866,14 +1865,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
 					layout = this.layoutFrame(root, width, height, layout.renderCache);
 				}
-				if (previousPass) this.preserveSelectionAcrossPadding(previousPass, layout);
+				if (pass > 0) this.preserveSelectionAcrossPadding(selectionLines, layout);
 				return layout;
 			},
 			beforeEffects: (layout) => {
 				this.currentLayout = layout;
+				const scrollView = this.selectionAnchor?.scrollView;
+				selectionLines = scrollView && getScrollViewBox(layout, scrollView)?.scrollContentLines;
 			},
 			beforeNextPass: (layout, force, contentChanged) => {
-				previousPass = layout;
 				if (force) this.resetRenderState();
 				passReusableOutput = contentChanged || this.contentChanged ? undefined : layout.renderCache;
 				this.contentChanged = false;

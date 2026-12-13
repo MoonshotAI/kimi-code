@@ -122,7 +122,8 @@ class LegacyScrollElement extends ScrollView {
 	readonly state: LegacyScrollView;
 	measureMode: MeasureMode = "flow";
 	content: Component;
-	contentLines: readonly string[] = NO_LINES;
+	frameContext: MeasureContext | undefined;
+	contentLinesWidth = 0;
 	private readonly measures: LegacyMeasures;
 
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
@@ -164,9 +165,41 @@ function reparent(element: Element, parent: Box | null): void {
 	if (parent) insertChild(parent, element, parent[layoutSymbol].children.length);
 }
 
+class ScrollLayoutBox implements LayoutBox {
+	readonly component: Component;
+	readonly rect: Rect;
+	readonly clip: Rect;
+	readonly children: LayoutBox[] = [];
+	parent?: LayoutBox;
+	readonly layer = 0;
+	readonly scrollView: LegacyScrollView;
+	private readonly context: MeasureContext | undefined;
+	private readonly content: Component;
+	private readonly contentWidth: number;
+	private contentLines: readonly string[] | undefined;
+
+	constructor(component: Component, rect: Rect, clip: Rect, element: LegacyScrollElement) {
+		this.component = component;
+		this.rect = rect;
+		this.clip = clip;
+		this.scrollView = element.state;
+		this.context = element.frameContext;
+		this.content = element.content;
+		this.contentWidth = element.contentLinesWidth;
+	}
+
+	get scrollContentLines(): readonly string[] {
+		this.contentLines ??= this.context ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
+		return this.contentLines;
+	}
+}
+
 function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect, clip: Rect): LayoutBox {
 	if (node.kind === "leaf") return ansiComponentBox(node.element as LegacyLeafElement, rect, clip, parent);
-	const box: LayoutBox = { component: node.component, rect, clip, children: [], layer: 0 };
+	const box: LayoutBox =
+		node.kind === "scroll"
+			? new ScrollLayoutBox(node.component, rect, clip, node.element as LegacyScrollElement)
+			: { component: node.component, rect, clip, children: [], layer: 0 };
 	if (parent) box.parent = parent;
 	switch (node.kind) {
 		case "mounted":
@@ -175,12 +208,6 @@ function layoutBoxOf(node: BridgeNode, parent: LayoutBox | undefined, rect: Rect
 		case "box":
 			box.paintFrame = node.paintFrame;
 			break;
-		case "scroll": {
-			const scroll = node.element as LegacyScrollElement;
-			box.scrollView = scroll.state;
-			box.scrollContentLines = scroll.contentLines;
-			break;
-		}
 	}
 	if (node.children.length === 0) return box;
 	const content = contentFrame(node.element as Box, rect, clip);
@@ -320,8 +347,8 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			this.primaryScrollView = state;
 			this.primaryElement = element;
 		}
-		const width = state.getContentWidth(element[layoutSymbol].rect.width);
-		element.contentLines = renderCached(this.context, element.content, width);
+		element.frameContext = this.context;
+		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
