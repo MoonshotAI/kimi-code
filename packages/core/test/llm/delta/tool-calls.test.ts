@@ -19,6 +19,40 @@ import {
 describe('LLM streamed tool-call boundaries', () => {
   const server = useAimockServer();
 
+  it('waits for interleaved arguments before reporting an incomplete OpenAI call', async () => {
+    server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
+      sse: {
+        events: [
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 0, id: 'a', type: 'function', function: { name: 'first', arguments: '{"x":' } }],
+          }),
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 1, id: 'b', type: 'function', function: { name: 'second', arguments: '{}' } }],
+          }),
+          openAIChunk({
+            reasoning_content: '',
+            tool_calls: [{ index: 0, function: { arguments: '1}' } }],
+          }),
+          openAIChunk({}, { finishReason: 'tool_calls', usage: { prompt_tokens: 2, completion_tokens: 4 } }),
+        ],
+      },
+    }));
+    const result = await runGenerate(openAIProtocol, {
+      module: testModule(),
+      endpoint: aimockEndpoint(server().url),
+    });
+    const ends = result.events.filter((event) => event.type === 'llm.delta.tool_call_end');
+    expect(ends).toHaveLength(2);
+    for (const call of doneOutcome(result.outcome).message.toolCalls) {
+      const end = ends.find((event) => event.toolCall.id === call.id);
+      expect(end?.toolCall.arguments).toBe(call.arguments);
+      expect(end?.toolCall.argumentsError).toBeUndefined();
+    }
+    expect(ends.find((event) => event.index === 0)?.toolCall.arguments).toBe('{"x":1}');
+  });
+
   it('as a user, I want every streamed tool call to emit one complete tool_call_end', async () => {
     server().llm.on({ predicate: () => true }, rawMockResponse('openai-chat', {
       sse: {

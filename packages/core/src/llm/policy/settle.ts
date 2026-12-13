@@ -120,7 +120,7 @@ export async function runAttempt(
   const emitToolCallEnd = (toolCall: ToolCall, index = toolCallIndexes.get(toolCall.id) ?? toolCall._streamIndex): void => {
     if (emittedToolCallIds.has(toolCall.id)) return;
     emittedToolCallIds.add(toolCall.id);
-    onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall: normalizeCompletedToolCall(toolCall) });
+    onEvent?.({ type: 'llm.delta.tool_call_end', index, toolCall });
   };
 
   const captureFailure = (result: LlmGenerateFailure): void => {
@@ -248,7 +248,8 @@ export async function runAttempt(
         const toolCall = inner.toolCallEnd(index);
         if (toolCall !== undefined) {
           if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
-          emitToolCallEnd(toolCall, index);
+          const completed = normalizeCompletedToolCall(toolCall);
+          if (completed.argumentsError === undefined) emitToolCallEnd(completed, index);
         }
       },
     });
