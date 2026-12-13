@@ -249,7 +249,7 @@ export async function runAttempt(
         if (toolCall !== undefined) {
           if (index !== undefined) toolCallIndexes.set(toolCall.id, index);
           const completed = normalizeCompletedToolCall(toolCall);
-          if (completed.argumentsError === undefined) emitToolCallEnd(completed, index);
+          if (completed.arguments && completed.argumentsError === undefined) emitToolCallEnd(completed, index);
         }
       },
     });
