@@ -7,21 +7,27 @@ import {
   visibleWidth,
   type Focusable,
 } from '@moonshot-ai/pi-tui';
-import type {
-  CapabilityStatus,
-  PluginInfo,
-  PluginMcpServerInfo,
-  PluginSummary,
-} from '@moonshot-ai/kimi-code-sdk';
+import {
+  marketplaceEntryVisibleOnHost,
+  type CapabilityStatus,
+  type PluginInfo,
+  type PluginMcpServerInfo,
+  type PluginSummary,
+} from '@moonshot-ai/kimi-code-sdk/lite';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
+import {
+  capabilityIdForMarketplaceEntry,
+  dedupeCapabilityMarketplaceEntries,
+  installedPluginForMarketplaceEntry,
+} from '#/tui/utils/capability-marketplace';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
-import { computeUpdateStatus, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
+import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
 import { ChoicePickerComponent } from './choice-picker';
 
@@ -32,28 +38,6 @@ const REMOVE_CONFIRM_REMOVE = 'remove';
 const INSTALL_TRUST_EXIT = 'exit';
 const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
-
-// Hardcoded Web Bridge promotion: a built-in fallback shown only while the
-// marketplace catalog is loading, unreachable, or predates the real
-// `kimi-webbridge` entry. Selecting it opens the install page in the browser;
-// once the catalog carries the real entry, that row wins and installs
-// normally.
-const WEB_BRIDGE_URL = 'https://www.kimi.com/features/webbridge#local-agent';
-const WEB_BRIDGE_ENTRY: PluginMarketplaceEntry = {
-  id: 'kimi-webbridge',
-  displayName: 'Kimi Browser Extension',
-  source: WEB_BRIDGE_URL,
-  tier: 'official',
-  homepage: WEB_BRIDGE_URL,
-  description: 'Control your real browser from Kimi Code — navigate, click, type, and screenshot',
-};
-
-// Only the hardcoded pinned row should open the WebBridge install page. Match
-// by reference (not id) so a catalog entry on another tab that happens to
-// reuse the same id still installs normally instead of being hijacked.
-function isPinnedWebBridgeEntry(entry: PluginMarketplaceEntry): boolean {
-  return entry === WEB_BRIDGE_ENTRY;
-}
 
 interface PluginsOverviewItem {
   readonly value: string;
@@ -118,7 +102,7 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       const serverName = mcpItemServerName(chosen);
       if (serverName === undefined) return;
       const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined) return;
+      if (server === undefined || this.opts.info.managed === true) return;
       this.opts.onSelect({
         kind: 'toggle',
         pluginId: this.opts.info.id,
@@ -133,10 +117,14 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
+    const hint =
+      info.managed === true
+        ? ' ↑↓ navigate · Managed by organization (read-only) · Esc cancel'
+        : ' ↑↓ navigate · Enter/Space enable/disable · Esc cancel';
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk.hex(colors.primary).bold(` MCP servers · ${info.displayName}`),
-      mutedHintLine(' ↑↓ navigate · Enter/Space enable/disable · Esc cancel', colors),
+      mutedHintLine(hint, colors),
       '',
       sectionLabel(`MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`, colors),
     ];
@@ -227,16 +215,10 @@ export type PluginInstallTrustConfirmResult =
   | { readonly kind: 'cancel' };
 
 export interface PluginInstallTrustConfirmOptions {
-  /** Plugin display name or source, shown in the title for identification. */
   readonly label: string;
   readonly onDone: (result: PluginInstallTrustConfirmResult) => void;
 }
 
-/**
- * Confirmation shown before installing a third-party (unofficial) plugin.
- * Defaults to "Exit" so the user must explicitly switch to "Trust and install"
- * to proceed with a plugin that Kimi has not reviewed.
- */
 export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
   constructor(opts: PluginInstallTrustConfirmOptions) {
     super({
@@ -271,6 +253,30 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
   }
 }
 
+export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
+  constructor(opts: { readonly label: string; readonly onDone: (confirmed: boolean) => void }) {
+    super({
+      title: `Stop running processes for ${opts.label}?`,
+      hint: '↑↓ navigate · Enter select · Esc cancel',
+      formatHint: mutedHintLine,
+      notice:
+        'Continuing will stop the running plugin processes and interrupt any computer operations in progress.',
+      noticeTone: 'warning',
+      spaceSelect: false,
+      options: [
+        { value: 'cancel', label: 'Cancel', description: 'Leave running processes untouched.' },
+        { value: 'confirm', label: 'Stop processes and continue', tone: 'danger' },
+      ],
+      onSelect: (value) => {
+        opts.onDone(value === 'confirm');
+      },
+      onCancel: () => {
+        opts.onDone(false);
+      },
+    });
+  }
+}
+
 function overviewPluginDescription(plugin: PluginSummary): string {
   const state = plugin.state === 'ok' ? '' : ` · state ${plugin.state}`;
   const skills = `${plugin.skillCount} skill${plugin.skillCount === 1 ? '' : 's'}`;
@@ -286,21 +292,18 @@ function overviewPluginDescription(plugin: PluginSummary): string {
 
 function pluginStatus(plugin: PluginSummary): string | undefined {
   if (plugin.state !== 'ok') return plugin.state;
+  if (plugin.managed === true) return 'managed';
   return plugin.enabled ? 'enabled' : 'disabled';
 }
 
 function marketplaceStatusStyle(status: string, colors: ColorPalette): (text: string) => string {
-  // States recede, actions pop: "installed …" is a quiet fact (dim), while
-  // "install …" (the available action) stays primary and "update …" stays a
-  // warning — the two used to share near-identical green-ish treatments in
-  // the same column and read as interchangeable.
   if (status.startsWith('update')) return chalk.hex(colors.warning);
-  if (status.startsWith('installed')) return chalk.hex(colors.textDim);
+  if (status.startsWith('installed') || status === 'cloud only') {
+    return chalk.hex(colors.textDim);
+  }
   return chalk.hex(colors.primary);
 }
 
-/** Rounded single-line URL input box (DESIGN §9), shared by the marketplace
- * Custom tab and the unified plugins panel. */
 function renderUrlInputBox(
   input: Input,
   focused: boolean,
@@ -320,10 +323,6 @@ function renderUrlInputBox(
   ];
 }
 
-// ===========================================================================
-// Unified /plugins panel: Installed / Official / Curated / Custom tabs.
-// ===========================================================================
-
 export type PluginsPanelTabId = 'installed' | 'official' | 'third-party' | 'custom';
 
 export type PluginsPanelSelection =
@@ -333,26 +332,18 @@ export type PluginsPanelSelection =
   | { readonly kind: 'details'; readonly id: string }
   | { readonly kind: 'reload' }
   | { readonly kind: 'install'; readonly entry: PluginMarketplaceEntry }
-  | { readonly kind: 'install-source'; readonly source: string }
-  | { readonly kind: 'open-url'; readonly url: string; readonly label: string };
+  | { readonly kind: 'install-source'; readonly source: string };
 
 export interface PluginsPanelOptions {
-  readonly installed: readonly PluginSummary[];
-  readonly installedIds: ReadonlySet<string>;
+  installed: readonly PluginSummary[];
   readonly capabilities?: readonly CapabilityStatus[];
-  /**
-   * False when the marketplace was explicitly replaced (slash-command
-   * source or env override): built-in rows then stay out of the Official
-   * tab entirely. Undefined means the default catalog.
-   */
   readonly catalogIsDefault?: boolean;
   readonly initialTab?: PluginsPanelTabId;
   readonly selectedId?: string;
   readonly pluginHint?: { readonly id: string; readonly text: string };
+  readonly terminalRows?: () => number;
   readonly onSelect: (selection: PluginsPanelSelection) => void;
   readonly onCancel: () => void;
-  /** Called the first time the Official or Curated tab needs its catalog.
-   * The host fetches the marketplace and calls setMarketplace / setMarketplaceError. */
   readonly onRequestMarketplace?: () => void;
 }
 
@@ -368,6 +359,10 @@ const PLUGINS_PANEL_TABS: readonly { id: PluginsPanelTabId; label: string }[] = 
   { id: 'third-party', label: 'Curated' },
   { id: 'custom', label: 'Custom' },
 ];
+const PLUGINS_PANEL_VISIBLE_CONTENT_LINES = 16;
+const PLUGINS_PANEL_MAX_PANEL_LINES = 28;
+const PLUGINS_PANEL_EXTERNAL_LINES = 2;
+const PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS = 30;
 
 export class PluginsPanelComponent extends Container implements Focusable {
   focused = false;
@@ -376,8 +371,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private readonly customInput = new Input();
   private activeTabIndex: number;
   private selectedIndex = 0;
+  private listStart = 0;
   private market: MarketState = { status: 'idle' };
   private installing: string | undefined;
+  private catalogVersions = new Map<string, string | undefined>();
 
   constructor(opts: PluginsPanelOptions) {
     super();
@@ -388,7 +385,10 @@ export class PluginsPanelComponent extends Container implements Focusable {
     );
     if (opts.selectedId !== undefined && this.activeTab.id === 'installed') {
       const idx = opts.installed.findIndex((p) => p.id === opts.selectedId);
-      if (idx >= 0) this.selectedIndex = idx;
+      if (idx >= 0) {
+        this.selectedIndex = idx;
+        this.listStart = idx;
+      }
     }
     this.customInput.onSubmit = (value) => {
       const source = value.trim();
@@ -400,12 +400,31 @@ export class PluginsPanelComponent extends Container implements Focusable {
     return this.market.status;
   }
 
+  marketplaceSource(): string | undefined {
+    return this.market.status === 'loaded' ? this.market.source : undefined;
+  }
+
   setMarketplaceLoading(): void {
     this.market = { status: 'loading' };
   }
 
+  setInstalled(plugins: readonly PluginSummary[]): void {
+    this.opts.installed = plugins;
+    this.selectedIndex = Math.min(this.selectedIndex, Math.max(0, plugins.length - 1));
+    this.listStart = Math.min(this.listStart, Math.max(0, plugins.length - 1));
+  }
+
   setMarketplace(entries: readonly PluginMarketplaceEntry[], source: string): void {
     this.market = { status: 'loaded', entries, source };
+  }
+
+  setMarketplaceCatalogVersions(entries: readonly PluginMarketplaceEntry[]): void {
+    this.catalogVersions = new Map(entries.map((entry) => [entry.id, entry.version]));
+  }
+
+  expectedMarketplaceVersion(entry: PluginMarketplaceEntry): string | undefined {
+    if (this.catalogVersions.has(entry.id)) return this.catalogVersions.get(entry.id);
+    return entry.version;
   }
 
   setMarketplaceError(message: string): void {
@@ -427,82 +446,59 @@ export class PluginsPanelComponent extends Container implements Focusable {
   }
 
   private get marketplaceEntries(): readonly PluginMarketplaceEntry[] {
-    if (this.market.status !== 'loaded') return [];
-    return this.market.entries.toSorted(
-      (a, b) =>
-        Number(this.isMarketplaceEntryInstalled(b)) -
-        Number(this.isMarketplaceEntryInstalled(a)),
+    const entries = this.market.status === 'loaded' ? this.market.entries : this.pendingBuiltInEntries;
+    return dedupeCapabilityMarketplaceEntries(
+      entries.filter(marketplaceEntryIsVisible),
+      this.opts.capabilities ?? [],
+      this.catalogIsDefault,
     );
   }
 
-  private get installedVersions(): ReadonlyMap<string, string | undefined> {
-    return new Map(this.opts.installed.map((plugin) => [plugin.id, plugin.version]));
+  private get pendingBuiltInEntries(): readonly PluginMarketplaceEntry[] {
+    if (!this.catalogIsDefault) return [];
+    return (this.opts.capabilities ?? [])
+      .filter((capability) => capability.supported)
+      .map((capability) => ({
+        id: capability.pluginId ?? capability.id,
+        displayName: capability.displayName,
+        description: capability.description,
+        tier: 'official',
+        source: `capability:${capability.id}`,
+        builtIn: true,
+      }));
   }
 
-  private capabilityFor(id: string): CapabilityStatus | undefined {
-    return this.opts.capabilities?.find((capability) => capability.id === id);
+  private get catalogIsDefault(): boolean {
+    return this.opts.catalogIsDefault !== false;
   }
 
-  /** Capability state for a MARKETPLACE row: only our own injected rows
-   * (flagged `builtIn` — a custom catalog cannot forge the flag) may show
-   * capability status, matching how Enter routes them. */
   private capabilityForEntry(entry: PluginMarketplaceEntry): CapabilityStatus | undefined {
-    return entry.builtIn === true ? this.capabilityFor(entry.id) : undefined;
+    const capabilityId = capabilityIdForMarketplaceEntry(entry.id, this.catalogIsDefault);
+    return this.opts.capabilities?.find((capability) => capability.id === capabilityId);
   }
 
-  private installedPluginId(entry: PluginMarketplaceEntry): string {
-    return this.capabilityForEntry(entry)?.pluginId ?? entry.id;
+  private installedPluginForEntry(entry: PluginMarketplaceEntry): PluginSummary | undefined {
+    return installedPluginForMarketplaceEntry(
+      entry.id,
+      this.opts.installed,
+      this.capabilityForEntry(entry),
+      this.catalogIsDefault,
+    );
   }
 
   private isMarketplaceEntryInstalled(entry: PluginMarketplaceEntry): boolean {
-    return this.opts.installedIds.has(this.installedPluginId(entry));
+    return this.installedPluginForEntry(entry) !== undefined;
   }
 
   private get officialEntries(): readonly PluginMarketplaceEntry[] {
-    // While the catalog is loading or unreachable, the locally-known
-    // capability rows still render and install — built-in runtime setup
-    // must never be blocked by an unrelated catalog fetch.
-    if (this.market.status !== 'loaded') {
-      return this.pendingBuiltInEntries.some((entry) => entry.id === WEB_BRIDGE_ENTRY.id)
-        ? this.pendingBuiltInEntries
-        : [...this.pendingBuiltInEntries, WEB_BRIDGE_ENTRY];
-    }
-    // The real catalog entry wins when present (it installs the actual
-    // plugin); the hardcoded promo row is only a fallback while the catalog
-    // is loading, unreachable, or predates it — never a duplicate row.
-    return this.officialCatalogEntries.some((entry) => entry.id === WEB_BRIDGE_ENTRY.id)
-      ? this.officialCatalogEntries
-      : [WEB_BRIDGE_ENTRY, ...this.officialCatalogEntries];
-  }
-
-  /** Capability rows synthesized from the engine's registry, independent of
-   * the marketplace state; unsupported platforms hide them entirely. Only
-   * the default catalog gets built-in rows — an explicitly overridden
-   * marketplace must be able to fully replace the Official tab. */
-  private get pendingBuiltInEntries(): readonly PluginMarketplaceEntry[] {
-    if (this.opts.catalogIsDefault === false) return [];
-    return (this.opts.capabilities ?? [])
-      .filter((capability) => capability.supported)
-      .map(capabilityMarketplaceEntry);
-  }
-
-  private get officialCatalogEntries(): readonly PluginMarketplaceEntry[] {
-    return this.marketplaceEntries.filter((entry) => {
-      if (entry.tier !== 'official') return false;
-      return this.capabilityForEntry(entry)?.supported !== false;
-    });
+    return this.marketplaceEntries.filter((entry) => entry.tier === 'official');
   }
 
   private get thirdPartyEntries(): readonly PluginMarketplaceEntry[] {
-    // Anything not explicitly marked official lands here: `curated` entries plus
-    // entries that omit `tier` (custom marketplaces often do). Without this,
-    // untiered entries would be invisible in both marketplace tabs.
     return this.marketplaceEntries.filter((entry) => entry.tier !== 'official');
   }
 
   private requestMarketplaceIfNeeded(): void {
-    // The Installed tab also needs the catalog to render update badges; only the
-    // Custom tab (manual URL entry) can skip the fetch entirely.
     if (this.market.status === 'idle' && this.activeTab.id !== 'custom') {
       this.market = { status: 'loading' };
       this.opts.onRequestMarketplace?.();
@@ -517,6 +513,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
     if (matchesKey(data, Key.tab)) {
       this.activeTabIndex = (this.activeTabIndex + 1) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
+      this.listStart = 0;
       this.requestMarketplaceIfNeeded();
       return;
     }
@@ -524,6 +521,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
       this.activeTabIndex =
         (this.activeTabIndex - 1 + PLUGINS_PANEL_TABS.length) % PLUGINS_PANEL_TABS.length;
       this.selectedIndex = 0;
+      this.listStart = 0;
       this.requestMarketplaceIfNeeded();
       return;
     }
@@ -544,26 +542,25 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private handleInstalledInput(data: string): void {
     const plugins = this.opts.installed;
     if (matchesKey(data, Key.up)) {
-      this.selectedIndex = Math.max(0, this.selectedIndex - 1);
+      this.moveListSelection(plugins.length, -1);
       return;
     }
     if (matchesKey(data, Key.down)) {
-      this.selectedIndex = Math.min(plugins.length - 1, this.selectedIndex + 1);
+      this.moveListSelection(plugins.length, 1);
       return;
     }
     const plugin = plugins[this.selectedIndex];
     const ch = printableChar(data);
-    // Decode Space for terminals that send printable keys via Kitty/CSI-u
-    // sequences (e.g. VS Code's integrated terminal); `matchesKey(Key.space)`
-    // alone misses those and the toggle silently stops working.
     if (matchesKey(data, Key.space) || ch === ' ') {
-      if (plugin !== undefined) {
+      if (plugin !== undefined && plugin.managed !== true) {
         this.opts.onSelect({ kind: 'toggle', id: plugin.id, enabled: !plugin.enabled });
       }
       return;
     }
     if (ch === 'd' || ch === 'D') {
-      if (plugin !== undefined) this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      if (plugin !== undefined && plugin.managed !== true) {
+        this.opts.onSelect({ kind: 'remove', id: plugin.id });
+      }
       return;
     }
     if (ch === 'm' || ch === 'M') {
@@ -592,24 +589,61 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private handleMarketplaceInput(data: string): void {
     const entries = this.activeTab.id === 'official' ? this.officialEntries : this.thirdPartyEntries;
     if (matchesKey(data, Key.up)) {
-      this.selectedIndex = Math.max(0, this.selectedIndex - 1);
+      this.moveListSelection(entries.length, -1);
       return;
     }
     if (matchesKey(data, Key.down)) {
-      // Clamp to 0 while the catalog is still loading (entries empty); otherwise
-      // `entries.length - 1` is -1 and a later Enter reads `entries[-1]`.
-      this.selectedIndex = entries.length === 0 ? 0 : Math.min(entries.length - 1, this.selectedIndex + 1);
+      this.moveListSelection(entries.length, 1);
       return;
     }
     if (matchesKey(data, Key.enter)) {
       const entry = entries[this.selectedIndex];
-      if (entry === undefined) return;
-      if (isPinnedWebBridgeEntry(entry)) {
-        this.opts.onSelect({ kind: 'open-url', url: WEB_BRIDGE_URL, label: entry.displayName });
-        return;
-      }
+      if (entry === undefined || marketplaceEntryIsCloudOnly(entry)) return;
       this.opts.onSelect({ kind: 'install', entry });
     }
+  }
+
+  private moveListSelection(total: number, delta: number): void {
+    this.selectedIndex = total === 0
+      ? 0
+      : Math.min(Math.max(0, this.selectedIndex + delta), total - 1);
+  }
+
+  private visibleListRange(rowLines: readonly number[], reservedLines: number): { start: number; end: number } {
+    const total = rowLines.length;
+    if (total === 0) {
+      this.listStart = 0;
+      return { start: 0, end: 0 };
+    }
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    const maxLines = Math.max(
+      2,
+      Math.min(PLUGINS_PANEL_VISIBLE_CONTENT_LINES, terminalRows - reservedLines),
+    );
+    const rangeFrom = (start: number): { start: number; end: number } => {
+      let end = start;
+      let lines = 0;
+      while (end < total) {
+        const nextLines = rowLines[end]!;
+        if (end > start && lines + nextLines > maxLines) break;
+        lines += nextLines;
+        end++;
+        if (lines >= maxLines) break;
+      }
+      return { start, end };
+    };
+    const fullRange = rangeFrom(0);
+    if (fullRange.end === total) {
+      this.listStart = 0;
+      return fullRange;
+    }
+    const start = Math.max(0, Math.min(this.listStart, this.selectedIndex, total - 1));
+    let view = rangeFrom(start);
+    while (this.selectedIndex >= view.end && view.start < total - 1) {
+      view = rangeFrom(view.start + 1);
+    }
+    this.listStart = view.start;
+    return view;
   }
 
   override invalidate(): void {
@@ -628,7 +662,7 @@ export class PluginsPanelComponent extends Container implements Focusable {
         ? this.installedHint()
         : tab === 'custom'
           ? ' Tab switch · Enter install · Esc cancel'
-          : ' Tab switch · ↑↓ navigate · Enter open/install · Esc cancel';
+          : this.marketplaceHint();
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
       chalk.hex(colors.primary).bold(' Plugins'),
@@ -648,6 +682,12 @@ export class PluginsPanelComponent extends Container implements Focusable {
     else if (tab === 'third-party') this.renderThirdParty(lines, width);
     else this.renderCustom(lines, width);
 
+    const terminalRows = this.opts.terminalRows?.() ?? PLUGINS_PANEL_DEFAULT_TERMINAL_ROWS;
+    const targetLines = Math.min(
+      PLUGINS_PANEL_MAX_PANEL_LINES,
+      Math.max(0, terminalRows - PLUGINS_PANEL_EXTERNAL_LINES),
+    );
+    while (lines.length < targetLines - 1) lines.push('');
     lines.push(chalk.hex(colors.primary)('─'.repeat(width)));
     return lines.map((line) => truncateToWidth(line, width, ELLIPSIS));
   }
@@ -655,33 +695,48 @@ export class PluginsPanelComponent extends Container implements Focusable {
   private renderInstalled(lines: string[], width: number): void {
     const { installed } = this.opts;
     const colors = currentTheme.palette;
+    const rows = installed.map((plugin, index) => this.renderInstalledRow(plugin, index, width));
+    const reservedLines = lines.length + 3 + PLUGINS_PANEL_EXTERNAL_LINES;
+    const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (installed.length === 0) {
       lines.push(chalk.hex(colors.textMuted)('  No plugins installed.'));
     } else {
-      for (let i = 0; i < installed.length; i++) {
-        lines.push(...this.renderInstalledRow(installed[i]!, i, width));
+      for (let i = view.start; i < view.end; i++) {
+        lines.push(...rows[i]!);
       }
     }
     lines.push('');
-    lines.push(mutedHintLine(` ${installed.length} installed`, colors));
+    const summary = view.start > 0 || view.end < installed.length
+      ? ` ${this.selectedIndex + 1} / ${installed.length} installed`
+      : ` ${installed.length} installed`;
+    lines.push(mutedHintLine(summary, colors));
+  }
+
+  private marketplaceHint(): string {
+    const entries = this.activeTab.id === 'official' ? this.officialEntries : this.thirdPartyEntries;
+    const entry = entries[this.selectedIndex];
+    const install = entry !== undefined && marketplaceEntryIsCloudOnly(entry) ? '' : ' · Enter install';
+    return ` Tab switch · ↑↓ navigate${install} · Esc cancel`;
   }
 
   private installedHint(): string {
     const plugin = this.opts.installed[this.selectedIndex];
+    if (plugin?.managed === true) {
+      return ' Tab switch · ↑↓ navigate · Enter details · M MCP · I details · R reload · Esc cancel';
+    }
     const hasUpdate = plugin !== undefined && this.installedUpdateStatus(plugin) !== undefined;
     const enter = hasUpdate ? 'Enter update' : 'Enter details';
-    return ` Tab switch · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
+    return ` Tab switch · ↑↓ navigate · Space toggle · D remove · M MCP · ${enter} · I details · R reload · Esc cancel`;
   }
 
   private installedUpdateStatus(
     plugin: PluginSummary,
   ): { entry: PluginMarketplaceEntry; local: string; latest: string } | undefined {
+    if (plugin.managed === true) return undefined;
     if (this.market.status !== 'loaded') return undefined;
-    const entry = this.market.entries.find(
-      (candidate) =>
-        candidate.id === plugin.id ||
-        (candidate.builtIn === true &&
-          this.capabilityForEntry(candidate)?.pluginId === plugin.id),
+    const entries = this.marketplaceEntries.filter((entry) => !marketplaceEntryIsCloudOnly(entry));
+    const entry = entries.find(
+      (candidate) => this.installedPluginForEntry(candidate)?.id === plugin.id,
     );
     if (entry === undefined) return undefined;
     const status = computeUpdateStatus(entry.version, plugin.version, true);
@@ -719,60 +774,44 @@ export class PluginsPanelComponent extends Container implements Focusable {
     lines: string[],
     width: number,
     entries: readonly PluginMarketplaceEntry[],
-    indexOffset = 0,
-    // Counts (installed/available footer) are computed over this list:
-    // the Official tab renders the pinned promo as a row but excludes it
-    // from the catalog counts, matching its pre-catalog semantics.
-    entriesForCount: readonly PluginMarketplaceEntry[] = entries,
   ): void {
     const colors = currentTheme.palette;
     if (this.market.status === 'loading' || this.market.status === 'idle') {
       lines.push(chalk.hex(colors.textMuted)('  Loading marketplace…'));
-      return;
-    }
-    if (this.market.status === 'error') {
+      if (entries.length === 0) return;
+    } else if (this.market.status === 'error') {
       lines.push(chalk.hex(colors.warning)(`  Marketplace unavailable: ${this.market.message}`));
       lines.push(mutedHintLine('  Use the Custom tab to install from a URL.', colors));
-      return;
+      if (entries.length === 0) return;
     }
+    const rows = entries.map((entry, index) => this.renderMarketplaceRow(entry, index, width));
+    const reservedLines = lines.length + 3 +
+      (this.market.status === 'loaded' ? 1 : 0) + PLUGINS_PANEL_EXTERNAL_LINES;
+    const view = this.visibleListRange(rows.map((row) => row.length), reservedLines);
     if (entries.length === 0) {
       lines.push(chalk.hex(colors.textMuted)('  No plugins found.'));
     } else {
-      for (let i = 0; i < entries.length; i++) {
-        lines.push(...this.renderMarketplaceRow(entries[i]!, i + indexOffset, width));
+      for (let i = view.start; i < view.end; i++) {
+        lines.push(...rows[i]!);
       }
     }
-    const installedCount = entriesForCount.filter((entry) =>
+    const installedCount = entries.filter((entry) =>
       this.isMarketplaceEntryInstalled(entry),
     ).length;
     lines.push('');
-    lines.push(
-      mutedHintLine(
-        ` ${installedCount} installed · ${entriesForCount.length - installedCount} available`,
-        colors,
-      ),
-    );
-    lines.push(mutedHintLine(` Source: ${this.market.source}`, colors));
+    const position = entries.length > 0 ? `${this.selectedIndex + 1} / ${entries.length} · ` : '';
+    lines.push(mutedHintLine(` ${position}${installedCount} installed`, colors));
+    if (this.market.status === 'loaded') {
+      lines.push(mutedHintLine(` Source: ${this.market.source}`, colors));
+    }
   }
 
   private renderOfficial(lines: string[], width: number): void {
-    // Loading / error: `officialEntries` carries the locally-known
-    // capability rows (plus the promo fallback when webbridge is not among
-    // them), so built-in setup works before the catalog arrives. Once
-    // loaded, the promo appears only when the catalog lacks the real entry.
-    if (this.market.status !== 'loaded') {
-      const entries = this.officialEntries;
-      for (let i = 0; i < entries.length; i += 1) {
-        lines.push(...this.renderMarketplaceRow(entries[i]!, i, width));
-      }
-      this.renderMarketplaceTab(lines, width, [], entries.length);
-      return;
-    }
-    this.renderMarketplaceTab(lines, width, this.officialEntries, 0, this.officialCatalogEntries);
+    this.renderMarketplaceTab(lines, width, this.officialEntries);
   }
 
   private renderThirdParty(lines: string[], width: number): void {
-    if (this.opts.catalogIsDefault !== false) {
+    if (this.catalogIsDefault) {
       const colors = currentTheme.palette;
       lines.push(mutedHintLine(' Third-party plugins from our partners.', colors));
       lines.push('');
@@ -787,24 +826,25 @@ export class PluginsPanelComponent extends Container implements Focusable {
     const labelStyle = selected ? chalk.hex(colors.primary).bold : chalk.hex(colors.text);
     const prefix = chalk.hex(selected ? colors.primary : colors.textDim)(`  ${pointer} `);
     const capability = this.capabilityForEntry(entry);
-    const status = isPinnedWebBridgeEntry(entry)
-      ? 'open in browser'
+    const status = marketplaceEntryIsCloudOnly(entry)
+      ? 'cloud only'
       : capability?.install.running === true
         ? 'installing…'
-        : marketplaceEntryStatus(
-            entry,
-            this.installedVersions,
-            this.installedPluginId(entry),
-          );
+        : marketplaceEntryStatus(entry, this.installedPluginForEntry(entry));
     const line =
       prefix + labelStyle(entry.displayName) + '  ' + marketplaceStatusStyle(status, colors)(status);
     const descWidth = Math.max(1, width - 4);
     const out = [line];
-    const description =
-      this.activeTab.id === 'official'
-        ? officialMarketplaceEntryDescription(entry)
-        : marketplaceEntryDescription(entry);
-    for (const descLine of wrapOverviewDescription(description, descWidth)) {
+    const isOfficial = this.activeTab.id === 'official';
+    const description = isOfficial
+      ? officialMarketplaceEntryDescription(entry)
+      : marketplaceEntryDescription(entry);
+    const descriptionLines = wrapOverviewDescription(description, descWidth);
+    const visibleDescriptionLines = descriptionLines.slice(0, 3);
+    if (descriptionLines.length > 3) {
+      visibleDescriptionLines[2] = truncateToWidth(`${visibleDescriptionLines[2]}…`, descWidth, ELLIPSIS);
+    }
+    for (const descLine of visibleDescriptionLines) {
       out.push(mutedHintLine(`    ${descLine}`, colors));
     }
     return out;
@@ -837,7 +877,7 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
     kind: 'plugin',
     label: server.name,
     status: server.enabled ? 'enabled' : 'disabled',
-    description: mcpServerDescription(server),
+    description: mcpServerDescription(server, info.managed === true),
   }));
   items.push({
     value: 'back',
@@ -848,8 +888,12 @@ function buildMcpItems(info: PluginInfo): PluginsOverviewItem[] {
   return items;
 }
 
-function mcpServerDescription(server: PluginMcpServerInfo): string {
-  const action = server.enabled ? 'Enter/Space disable' : 'Enter/Space enable';
+function mcpServerDescription(server: PluginMcpServerInfo, managed: boolean): string {
+  const action = managed
+    ? 'Managed by organization'
+    : server.enabled
+      ? 'Enter/Space disable'
+      : 'Enter/Space enable';
   if (server.transport === 'http' || server.transport === 'sse') {
     return `${action} · ${server.transport.toUpperCase()} · ${server.url ?? server.runtimeName}`;
   }
@@ -865,19 +909,11 @@ function mcpItemServerName(item: PluginsOverviewItem): string | undefined {
 }
 
 function marketplaceEntryDescription(entry: PluginMarketplaceEntry): string {
-  const tier = marketplaceTierLabel(entry.tier);
-  const description = entry.description ?? tier;
-  const version = entry.version !== undefined ? ` · v${entry.version}` : '';
-  const keywords =
-    entry.keywords !== undefined && entry.keywords.length > 0
-      ? ` · ${entry.keywords.join(', ')}`
-      : '';
-  const tierSuffix = entry.description !== undefined ? ` · ${tier}` : '';
-  return `${description} · id ${entry.id}${version}${tierSuffix}${keywords}`;
+  return pluginMarketplaceCliDescription(entry) ?? marketplaceTierLabel(entry.tier);
 }
 
 function officialMarketplaceEntryDescription(entry: PluginMarketplaceEntry): string {
-  return entry.description ?? '';
+  return pluginMarketplaceCliDescription(entry) ?? '';
 }
 
 function marketplaceTierLabel(tier: PluginMarketplaceEntry['tier']): string {
@@ -886,15 +922,13 @@ function marketplaceTierLabel(tier: PluginMarketplaceEntry['tier']): string {
   return 'Plugin';
 }
 
-function capabilityMarketplaceEntry(capability: CapabilityStatus): PluginMarketplaceEntry {
-  return {
-    id: capability.id,
-    displayName: capability.displayName,
-    source: `capability:${capability.id}`,
-    tier: 'official',
-    description: capability.description,
-    builtIn: true,
-  };
+function marketplaceEntryIsVisible(entry: PluginMarketplaceEntry): boolean {
+  return marketplaceEntryVisibleOnHost(entry, 'cli', process.platform);
+}
+
+function marketplaceEntryIsCloudOnly(entry: PluginMarketplaceEntry): boolean {
+  const platforms: readonly string[] | undefined = entry.platforms;
+  return platforms?.every((platform) => platform === 'cloud') === true;
 }
 
 function installStatus(entry: PluginMarketplaceEntry): string {
@@ -903,14 +937,9 @@ function installStatus(entry: PluginMarketplaceEntry): string {
 
 function marketplaceEntryStatus(
   entry: PluginMarketplaceEntry,
-  installed: ReadonlyMap<string, string | undefined>,
-  installedPluginId = entry.id,
+  installed: PluginSummary | undefined,
 ): string {
-  const status = computeUpdateStatus(
-    entry.version,
-    installed.get(installedPluginId),
-    installed.has(installedPluginId),
-  );
+  const status = computeUpdateStatus(entry.version, installed?.version, installed !== undefined);
   switch (status.kind) {
     case 'update':
       return `update ${status.local} → ${status.latest}`;
@@ -931,7 +960,9 @@ function statusStyle(
 ): (text: string) => string {
   if (item.kind === 'action') return chalk.hex(colors.textDim);
   if (item.status === 'enabled' || item.status === 'installed') return chalk.hex(colors.success);
-  if (item.status?.startsWith('install')) return chalk.hex(colors.primary);
+  if (item.status === 'managed' || item.status?.startsWith('install')) {
+    return chalk.hex(colors.primary);
+  }
   if (item.status === 'disabled') return chalk.hex(colors.textDim);
   if (item.status !== undefined && /^\d/.test(item.status)) return chalk.hex(colors.textDim);
   return chalk.hex(colors.warning);

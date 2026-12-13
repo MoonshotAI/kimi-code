@@ -1,12 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import { createScopedTestHost, stubPair } from '#/_base/di/test';
+import { createScopedTestHost, stubPair, type ScopedTestServices } from '#/_base/di/test';
 import { LifecycleScope } from '#/app/scopes';
-import {
-  _clearScopedRegistryForTests,
-  registerScopedService,
-} from '#/_base/di/scope';
 import { Emitter } from '#/_base/event';
+import { IConfigService } from '#/app/config/config';
 import { InMemorySkillCatalog } from '#/features/skill/catalog/registry';
 import type { SkillCatalog } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog, type ISkillCatalogSink } from '#/features/skill/session/skillCatalog';
@@ -14,10 +11,17 @@ import { ISessionSkillCatalogData } from '#/features/skill/session/skillCatalogD
 import { SessionSkillCatalogService } from '#/features/skill/session/skillCatalogService';
 import { ISessionStateService } from '#/session/state/sessionState';
 import { SessionStateService } from '#/session/state/sessionStateService';
-import { IWorkspaceStateService } from '#/workspace/state/workspaceState';
-import { WorkspaceStateService } from '#/workspace/state/workspaceStateService';
+import { IProjectStateService } from '#/project/state/projectState';
+import { ProjectStateService } from '#/project/state/projectStateService';
 
 import { stubSkill } from '../catalog/stubs';
+
+const scopedTestServices: ScopedTestServices = {
+  session: (add) => {
+    add(ISessionStateService, SessionStateService);
+    add(ISessionSkillCatalog, SessionSkillCatalogService);
+  },
+};
 
 function dataSeed(initial: InMemorySkillCatalog): {
   readonly data: ISessionSkillCatalogData;
@@ -49,21 +53,12 @@ function catalogOf(...skills: readonly ReturnType<typeof stubSkill>[]): InMemory
 }
 
 describe('SessionSkillCatalogService (seed view)', () => {
-  beforeEach(() => {
-    _clearScopedRegistryForTests();
-    registerScopedService(
-      LifecycleScope.Session,
-      ISessionStateService,
-      SessionStateService,
-    );
-    registerScopedService(LifecycleScope.Session, ISessionSkillCatalog, SessionSkillCatalogService);
-  });
-
   function makeSession(data: ISessionSkillCatalogData) {
-    const host = createScopedTestHost([]);
+    const host = createScopedTestHost([], scopedTestServices);
     const session = host.child(LifecycleScope.Session, 's1', [
       stubPair(ISessionSkillCatalogData, data),
-      stubPair(IWorkspaceStateService, new WorkspaceStateService()),
+      stubPair(IProjectStateService, new ProjectStateService()),
+      stubPair(IConfigService, { get: () => undefined } as unknown as IConfigService),
     ]);
     return { host, catalog: session.accessor.get(ISessionSkillCatalog) };
   }

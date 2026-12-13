@@ -27,9 +27,8 @@ export {
   toolCallLazyCreateToSessionUpdate,
   toolCallStartedUpgradeToSessionUpdate,
   toolCallStartToSessionUpdate,
-  toolProgressToSessionUpdate,
+  toolUpdatedToSessionUpdate,
   toolResultToSessionUpdate,
-  turnEndReasonToStopReason,
 } from './events-map';
 export {
   acpBlocksToContentParts,
@@ -86,7 +85,7 @@ export {
   questionRequestToElicitationParams,
 } from './question';
 export { projectHistoryToSessionUpdates } from './replay';
-export { AcpEnvironmentProviderFactory } from './acp-terminal';
+export { AcpEnvironmentOverlay } from './acp-terminal';
 export type {
   AcpTerminalCreatedEvent,
   AcpTerminalCreatedListener,

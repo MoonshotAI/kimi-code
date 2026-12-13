@@ -1,9 +1,13 @@
-import type { Message } from '#/llm-adapter/contract/message';
+import type { Message } from '#/wire/message';
 import type { ContextMessageTiming, PromptOrigin } from '#/agent/contextMemory/types';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
-import type { TokenUsage } from '#human/llm-requester/usage';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 
-import { WIRE_PROTOCOL_VERSION } from './migration/migration';
+import {
+  assertWireReaderVersion,
+  WIRE_MIN_READER_VERSION,
+  WIRE_PROTOCOL_VERSION,
+} from './migration/migration';
 
 export type PersistentContextMessage = Message & {
   readonly id?: string;
@@ -19,12 +23,12 @@ export type PersistentContextMessage = Message & {
 
 export const AGENT_WIRE_RECORD_KEY = 'wire.jsonl';
 
-export type PartsTransformer = (parts: readonly unknown[]) => Promise<readonly unknown[]>;
+export type SyncPartsTransformer = (parts: readonly unknown[]) => readonly unknown[];
 
 export type RecordDehydrator = (
   record: WireRecord,
-  transform: PartsTransformer,
-) => WireRecord | Promise<WireRecord>;
+  transform: SyncPartsTransformer,
+) => WireRecord;
 
 export interface WireLineRange {
   readonly start: number;
@@ -40,6 +44,7 @@ export interface WireRecord {
 export interface WireMetadataRecord extends WireRecord {
   readonly type: 'metadata';
   readonly protocol_version: string;
+  readonly min_protocol_version?: string;
   readonly created_at: number;
 }
 
@@ -57,13 +62,42 @@ export function createWireMetadataRecord(now = Date.now()): WireMetadataRecord {
     type: 'metadata',
     protocol_version: WIRE_PROTOCOL_VERSION,
     created_at: now,
+    min_protocol_version: WIRE_MIN_READER_VERSION,
   };
 }
 
 export function isWireMetadataRecord(record: WireRecord): record is WireMetadataRecord {
+  const minReaderVersion = record['min_protocol_version'];
   return (
     record.type === 'metadata' &&
     typeof record['protocol_version'] === 'string' &&
-    typeof record['created_at'] === 'number'
+    typeof record['created_at'] === 'number' &&
+    (minReaderVersion === undefined ||
+      (typeof minReaderVersion === 'string' && /^\d+(\.\d+)*$/.test(minReaderVersion)))
   );
+}
+
+export function assertWireRecordsReaderVersion(records: readonly WireRecord[]): void {
+  const first = records[0];
+  if (first?.type !== 'metadata') return;
+  if (!isWireMetadataRecord(first)) {
+    throw new Error('Agent wire metadata is malformed');
+  }
+  assertWireReaderVersion(first.min_protocol_version);
+}
+
+export function extractLegacyPlanRevisionKey(path: string, agentId: string): string | undefined {
+  if (path.includes('\\')) return undefined;
+  const segments = path.split('/');
+  if (
+    segments.length < 8 ||
+    segments[0] !== 'sessions' ||
+    segments[3] !== 'agents' ||
+    segments[4] !== agentId ||
+    segments.slice(1, 3).some((segment) => segment.length === 0 || segment === '.' || segment === '..')
+  ) {
+    return undefined;
+  }
+  const key = segments.slice(5).join('/');
+  return /^plan\/[^/]+\/v[0-9]+\.md$/.test(key) ? key : undefined;
 }

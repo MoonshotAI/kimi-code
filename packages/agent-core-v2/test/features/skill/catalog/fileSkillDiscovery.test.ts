@@ -10,7 +10,7 @@ import { ILogService, type LogPayload } from '#/_base/log/log';
 import { FileSkillDiscovery } from '#/features/skill/catalog/fileSkillDiscovery';
 import { ISkillDiscovery } from '#/features/skill/catalog/skillDiscovery';
 import type { SkillRoot } from '#/features/skill/catalog/types';
-import { EnvironmentSkillDiscovery } from '#/features/skill/workspace/environmentSkillDiscovery';
+import { EnvironmentSkillDiscovery } from '#/features/skill/project/environmentSkillDiscovery';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 
 import { stubLog } from '../../../_base/log/stubs';
@@ -173,6 +173,8 @@ describe.each(['local', 'environment'] as const)('%s skill discovery', (backend)
 
     expect(result.skills).toHaveLength(1);
     expect(result.skills[0]?.description).toBe('from brand');
+    expect(result.variants).toHaveLength(1);
+    expect(result.variants[0]?.description).toBe('from brand');
   });
 
   it('dedupes same-named skills across roots from the same plugin', async () => {
@@ -185,6 +187,8 @@ describe.each(['local', 'environment'] as const)('%s skill discovery', (backend)
     ]);
 
     expect(result.skills).toHaveLength(1);
+    expect(result.variants).toHaveLength(1);
+    expect(result.variants[0]?.description).toBe('from first root');
     expect(result.skills[0]).toEqual(
       expect.objectContaining({
         name: 'DUP',

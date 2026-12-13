@@ -1,0 +1,179 @@
+import { GoogleGenAI as GenAIClient, type GenerateContentParameters } from '@google/genai';
+
+import type { ResolvedEndpoint } from '#/llm/endpoint';
+import { headersToRecord, requestIdFromHeader } from '#/llm/protocol/kit/http';
+import { defineProtocol } from '#/llm/protocol/protocol';
+
+import { getGoogleGenAIModelCapability } from './capability';
+import { attachResponseHeaders, createDecoder, decodeError, replay } from './decode';
+import type { GoogleGenAIExtraParams } from './extra-params';
+import { googleGenAIPipeline, type Request } from './lower';
+
+export type {
+  GoogleGenAIParams,
+  Request as GoogleGenAIRequest,
+  NativeMessage as GoogleGenAINativeMessage,
+  NativePart as GoogleGenAINativePart,
+} from './lower';
+
+export interface GoogleGenAIOptions {
+  readonly vertexai?: boolean;
+  readonly project?: string;
+  readonly location?: string;
+  readonly extras?: GoogleGenAIExtraParams;
+}
+
+const GEMINI_API_VERSION = 'v1beta';
+const VERTEX_API_VERSION = 'v1beta1';
+
+function sdkHttpBase(baseUrl: string, vertexai: boolean): string {
+  const version = vertexai ? VERTEX_API_VERSION : GEMINI_API_VERSION;
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    return baseUrl;
+  }
+  const segments = url.pathname.split('/').filter((segment) => segment.length > 0);
+  if (segments.at(-1) !== version) return baseUrl;
+  segments.pop();
+  url.pathname = segments.length > 0 ? `/${segments.join('/')}` : '/';
+  return url.toString();
+}
+
+function sdkHttpHeadersOf(response: unknown): Record<string, string> | undefined {
+  if (typeof response !== 'object' || response === null) return undefined;
+  const sdkHttpResponse = (response as Record<string, unknown>)['sdkHttpResponse'];
+  if (typeof sdkHttpResponse !== 'object' || sdkHttpResponse === null) return undefined;
+  const headers = (sdkHttpResponse as Record<string, unknown>)['headers'];
+  if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) return undefined;
+  return headers as Record<string, string>;
+}
+
+const clientHeaders = new WeakMap<GenAIClient, { headers?: Record<string, string> }>();
+
+function createClient(
+  endpoint: ResolvedEndpoint,
+  options: GoogleGenAIOptions | undefined,
+): GenAIClient {
+  const vertexai = options?.vertexai === true;
+  const httpOptions: { headers?: Record<string, string>; baseUrl?: string } = {};
+  if (endpoint.headers !== undefined) {
+    httpOptions.headers = endpoint.headers;
+  }
+  if (endpoint.baseUrl !== undefined) {
+    httpOptions.baseUrl = sdkHttpBase(endpoint.baseUrl, vertexai);
+  }
+  const client = new GenAIClient({
+    apiKey: endpoint.apiKey,
+    vertexai: vertexai ? true : undefined,
+    project: endpoint.apiKey === undefined ? options?.project : undefined,
+    location: endpoint.apiKey === undefined ? options?.location : undefined,
+    httpOptions: Object.keys(httpOptions).length > 0 ? httpOptions : undefined,
+  });
+  const apiClient = (client as unknown as { apiClient?: { apiCall: typeof fetch } }).apiClient;
+  if (apiClient === undefined) return client;
+  if (endpoint.fetch !== undefined) {
+    apiClient.apiCall = endpoint.fetch;
+  }
+  const state: { headers?: Record<string, string> } = {};
+  clientHeaders.set(client, state);
+  const apiCall = apiClient.apiCall.bind(apiClient);
+  apiClient.apiCall = async (input, init) => {
+    const response = await apiCall(input, init);
+    state.headers = headersToRecord(response.headers) ?? {};
+    return response;
+  };
+  return client;
+}
+
+function createAbortException(): DOMException {
+  return new DOMException('The operation was aborted.', 'AbortError');
+}
+
+async function abortPromise(signal: AbortSignal): Promise<never> {
+  if (signal.aborted) {
+    throw createAbortException();
+  }
+  return new Promise((_, reject) => {
+    signal.addEventListener(
+      'abort',
+      () => {
+        reject(createAbortException());
+      },
+      { once: true },
+    );
+  });
+}
+
+interface GenAIModels {
+  generateContent(params: GenerateContentParameters): Promise<Record<string, unknown>>;
+  generateContentStream(
+    params: GenerateContentParameters,
+  ): Promise<AsyncIterable<Record<string, unknown>>>;
+}
+
+function modelsOf(client: GenAIClient): GenAIModels {
+  return client.models as unknown as GenAIModels;
+}
+
+async function* abortableStream<T>(
+  stream: AsyncIterable<T>,
+  signal: AbortSignal,
+): AsyncGenerator<T> {
+  for await (const chunk of stream) {
+    if (signal.aborted) {
+      throw createAbortException();
+    }
+    yield chunk;
+  }
+}
+
+export const googleGenAIProtocol = defineProtocol({
+  ...googleGenAIPipeline,
+  capability: getGoogleGenAIModelCapability,
+  usesEndpointFetch: false,
+  client: createClient,
+  send: async (client: GenAIClient, request: Request, signal) => {
+    try {
+      const response = await Promise.race([
+        modelsOf(client).generateContent({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        abortPromise(signal),
+      ]);
+      return {
+        body: response as unknown,
+        headers: clientHeaders.get(client)?.headers ?? sdkHttpHeadersOf(response),
+      };
+    } catch (error) {
+      const headers = clientHeaders.get(client)?.headers;
+      if (headers !== undefined) attachResponseHeaders(error, headers);
+      throw error;
+    }
+  },
+  sendStream: async (client: GenAIClient, request: Request, signal) => {
+    try {
+      const stream = await Promise.race([
+        modelsOf(client).generateContentStream({
+          ...request.params,
+          config: { ...request.params.config, abortSignal: signal },
+        }),
+        abortPromise(signal),
+      ]);
+      return {
+        body: abortableStream(stream, signal) as AsyncIterable<unknown>,
+        headers: clientHeaders.get(client)?.headers,
+      };
+    } catch (error) {
+      const headers = clientHeaders.get(client)?.headers;
+      if (headers !== undefined) attachResponseHeaders(error, headers);
+      throw error;
+    }
+  },
+  decoder: (_module, sink) => createDecoder(sink),
+  replay: (response: unknown) => replay(response),
+  requestId: requestIdFromHeader('x-request-id'),
+  decodeError,
+});

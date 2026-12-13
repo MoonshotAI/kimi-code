@@ -4,7 +4,7 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { createReminderStub } from '../reminder/stubs';
-import { IAgentContextMemoryService } from '#/agent/contextMemory/contextMemory';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   ApprovalResponse,
@@ -24,7 +24,7 @@ import type {
   ResolvedToolExecutionHookContext,
 } from '#/agent/toolExecutor/toolHooks';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import type { ToolCall } from '#human/llm/message';
+import type { ToolCall } from '@moonshot-ai/core/llm/message';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -39,6 +39,7 @@ import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
 import { stubToolExecutorEvents, type ToolExecutorEventStubs } from '../../agent/toolExecutor/stubs';
 import { stubPlanEnvironment } from './stubs';
+import { stubLoopWithHooks } from '../../agent/loop/stubs';
 
 const signal = new AbortController().signal;
 const TEMP_DIR = '/var/folders/x/T';
@@ -119,8 +120,13 @@ function mapResolution(
   if (resolution.kind === 'deny') {
     return { veto: { output: resolution.message ?? '', isError: true } };
   }
+  if (resolution.kind === 'approve') {
+    return resolution.executionMetadata === undefined
+      ? undefined
+      : { executionMetadata: resolution.executionMetadata };
+  }
   if (resolution.kind !== 'result') {
-    throw new Error('the review stub only resolves synthetic results and denials');
+    throw new Error('the review stub only resolves synthetic results, approvals and denials');
   }
   return { veto: resolution.result };
 }
@@ -209,7 +215,7 @@ describe('AgentPlanService plan-guard listener', () => {
           sessionScope: 'sessions/session',
           cwd: '/workspace',
         }));
-        reg.definePartialInstance(IAgentContextMemoryService, {});
+        reg.defineInstance(IAgentLoopService, stubLoopWithHooks());
         reg.defineInstance(IAgentReminderService, createReminderStub());
         reg.defineInstance(IAgentToolExecutorService, executorEvents.executor);
         reg.defineInstance(IAgentToolApprovalService, toolApproval);
@@ -239,8 +245,10 @@ describe('AgentPlanService plan-guard listener', () => {
     if (!permissionStandInRegistered) {
       permissionStandInRegistered = true;
       disposables.add(
-        executorEvents.executor.onBeforeExecuteTool(() => {
-          permissionRan = true;
+        executorEvents.executor.registerHook({
+          permitting: () => {
+            permissionRan = true;
+          },
         }),
       );
     }
@@ -287,7 +295,7 @@ describe('AgentPlanService plan-guard listener', () => {
           }),
         );
 
-        expect(decision).toBeUndefined();
+        expect(decision).toEqual({ allow: true });
         expect(permissionRan).toBe(false);
       },
     );
@@ -304,7 +312,7 @@ describe('AgentPlanService plan-guard listener', () => {
         }),
       );
 
-      expect(decision).toBeUndefined();
+      expect(decision).toEqual({ allow: true });
       expect(permissionRan).toBe(false);
     });
 
@@ -463,62 +471,46 @@ describe('AgentPlanService plan-guard listener', () => {
         event: 'plan_submitted',
         properties: { has_options: false, mode: 'plan' },
       });
-      expect(decision?.veto).toBeDefined();
+      expect(decision?.allow).toBe(true);
     });
 
-    it('approves with the chosen option prefix and tracks the chosen option', async () => {
+    it('approves with the chosen option and tracks the chosen option', async () => {
       const svc = await enterPlan();
       approvalResponse = { decision: 'approved', selectedLabel: 'Approach B' };
       const decision = await run(
         hookContext('ExitPlanMode', { display: planReviewDisplay({ options }) }),
       );
 
-      expect(decision?.veto?.isError).toBe(false);
-      expect(decision?.veto?.output).toContain(
-        'Selected approach: Approach B',
-      );
-      expect(decision?.veto?.output).toContain(
-        'Execute ONLY the selected approach',
-      );
-      expect(decision?.veto?.output).toContain('## Approved Plan:\n# Plan');
+      expect(decision).toEqual({
+        allow: true,
+        executionMetadata: { planReview: { selectedLabel: 'Approach B' } },
+      });
       expect(records).toContainEqual({
         event: 'plan_submitted',
         properties: { has_options: true, mode: 'plan' },
       });
       expect(records).toContainEqual({
         event: 'plan_resolved',
-        properties: { outcome: 'approved', chosen_option: 'Approach B', mode: 'agent' },
+        properties: { outcome: 'approved', chosen_option: 'Approach B', mode: 'plan' },
       });
-      expect(await svc.status()).toBeNull();
+      expect(await svc.status()).not.toBeNull();
     });
 
-    it('approves without a selected label and saves the plan path into the output', async () => {
+    it('approves without a selected label', async () => {
       const svc = await enterPlan();
       const decision = await run(
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto?.output).toContain(
-        `Plan saved to: ${PLAN_PATH}`,
-      );
-      expect(decision?.veto?.output).not.toContain('Selected approach:');
+      expect(decision).toEqual({
+        allow: true,
+        executionMetadata: { planReview: {} },
+      });
       expect(records).toContainEqual({
         event: 'plan_resolved',
-        properties: { outcome: 'approved', mode: 'agent' },
+        properties: { outcome: 'approved', mode: 'plan' },
       });
-      expect(await svc.status()).toBeNull();
-    });
-
-    it('omits the saved-to line when the display has no path', async () => {
-      await enterPlan();
-      const decision = await run(
-        hookContext('ExitPlanMode', {
-          display: planReviewDisplay({ plan: '# Draft Plan', path: undefined }),
-        }),
-      );
-
-      expect(decision?.veto?.output).toContain('## Approved Plan:\n# Draft Plan');
-      expect(decision?.veto?.output).not.toContain('Plan saved to:');
+      expect(await svc.status()).not.toBeNull();
     });
 
     it('exits plan mode with a stopping error result when the user chooses Reject and Exit', async () => {
@@ -530,7 +522,6 @@ describe('AgentPlanService plan-guard listener', () => {
 
       expect(decision?.veto).toMatchObject({
         isError: true,
-        stopTurn: true,
         output: 'Plan rejected by user. Plan mode deactivated.',
       });
       expect(records).toContainEqual({
@@ -551,7 +542,7 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto?.isError).toBe(false);
+      expect(decision?.veto?.isError).toBeFalsy();
       expect(decision?.veto?.output).toContain('Add verification.');
       expect(records).toContainEqual({
         event: 'plan_resolved',
@@ -569,7 +560,6 @@ describe('AgentPlanService plan-guard listener', () => {
 
       expect(decision?.veto).toMatchObject({
         isError: true,
-        stopTurn: true,
         output: 'Plan rejected by user. Plan mode remains active.',
       });
       expect(records).toContainEqual({
@@ -586,10 +576,8 @@ describe('AgentPlanService plan-guard listener', () => {
         hookContext('ExitPlanMode', { display: planReviewDisplay() }),
       );
 
-      expect(decision?.veto).toMatchObject({
-        isError: false,
-        output: 'Plan approval dismissed. Plan mode remains active.',
-      });
+      expect(decision?.veto?.isError).toBeFalsy();
+      expect(decision?.veto?.output).toBe('Plan approval dismissed. Plan mode remains active.');
       expect(records).toContainEqual({
         event: 'plan_resolved',
         properties: { outcome: 'dismissed', mode: 'plan' },
@@ -605,17 +593,19 @@ describe('AgentPlanService plan-guard listener', () => {
       );
 
       expect(requests).toHaveLength(1);
-      expect(decision?.veto?.isError).toBe(false);
-      expect(decision?.veto?.output).toContain('## Approved Plan:\n# Plan');
+      expect(decision).toEqual({
+        allow: true,
+        executionMetadata: { planReview: {} },
+      });
       expect(records).toContainEqual({
         event: 'plan_submitted',
         properties: { has_options: false, mode: 'plan' },
       });
       expect(records).toContainEqual({
         event: 'plan_resolved',
-        properties: { outcome: 'approved', mode: 'agent' },
+        properties: { outcome: 'approved', mode: 'plan' },
       });
-      expect(await svc.status()).toBeNull();
+      expect(await svc.status()).not.toBeNull();
     });
 
     it('keeps plan mode active in auto mode until the user decides', async () => {

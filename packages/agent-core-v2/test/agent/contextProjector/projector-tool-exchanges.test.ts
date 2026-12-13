@@ -2,12 +2,19 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { ILogService, type ILogger } from '#/_base/log/log';
+import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { AgentLoopProjector } from '#/agent/loop/projector';
+import { AgentLoopRequestObserver } from '#/agent/loop/requestObservation';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
+import { IEventDispatcher } from '#/state/eventDispatcher';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
+import { SessionRequestAttributionService } from '#/session/requestAttribution/requestAttributionService';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { ContentPart, MediaPart, Message } from '#human/llm/message';
-import { mediaUrlOf } from '#human/llm/protocol/kit/media';
+import type { ContentPart, MediaPart, Message } from '@moonshot-ai/core/llm/message';
+import { projectMessages, projectMessagesStrict } from '@moonshot-ai/core/llm/protocol/rules/structure';
+import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
+import { mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
 import {
   MEDIA_DEGRADE_KEEP_RECENT,
   captureMediaKeys,
@@ -15,7 +22,7 @@ import {
   degradeLeadingMediaParts,
   degradeOlderMediaParts,
   stripMediaParts,
-} from '#human/llm/builtin/policy/media-degrade';
+} from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
 import { buildMediaPathTag, mediaKindOfPart } from '#/agent/media/mediaRef';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -66,11 +73,11 @@ function reminder(text: string): ContextMessage {
   };
 }
 
-function assistant(text: string, toolCallIds: readonly string[] = []): ContextMessage {
+function assistant(text: string, toolCallIds: readonly string[] = [], toolName = 'Lookup'): ContextMessage {
   return {
     role: 'assistant',
     content: text === '' ? [] : [{ type: 'text', text }],
-    toolCalls: toolCallIds.map((id) => ({ type: 'function', id, name: 'Lookup', arguments: '{}' })),
+    toolCalls: toolCallIds.map((id) => ({ type: 'function', id, name: toolName, arguments: '{}' })),
   };
 }
 
@@ -98,7 +105,7 @@ function schemaMessage(name: string): ContextMessage {
 
 describe('projector tool-exchange normalization', () => {
   let disposables: DisposableStore;
-  let projector: AgentLoopProjector;
+  let onRepair: (notices: readonly LlmNoticeInput[]) => void;
   let warnings: WarningCall[];
   let telemetryRecords: TelemetryRecord[];
 
@@ -106,17 +113,35 @@ describe('projector tool-exchange normalization', () => {
     disposables = new DisposableStore();
     warnings = [];
     telemetryRecords = [];
-    projector = new AgentLoopProjector(
+    const observer = new AgentLoopRequestObserver(
       createCapturingLog(warnings),
       recordingTelemetry(telemetryRecords),
+      {} as IEventDispatcher,
+      {} as ISessionUsageService,
+      {} as IAgentScopeContext,
       new AgentStateService(),
+      new SessionRequestAttributionService(),
     );
+    onRepair = (notices) => observer.reportProjectionRepairs(notices);
   });
 
   afterEach(() => disposables.dispose());
 
+  function runProjection(
+    history: readonly ContextMessage[],
+    fn: typeof projectMessages | typeof projectMessagesStrict,
+  ): readonly Message[] {
+    const notices: LlmNoticeInput[] = [];
+    const projected = fn(history, {
+      renderWallTime: shouldRenderWallTime,
+      report: (notice) => notices.push(notice),
+    });
+    onRepair(notices);
+    return projected;
+  }
+
   function project(history: readonly ContextMessage[]): readonly Message[] {
-    return projector.project(history);
+    return runProjection(history, projectMessages);
   }
 
   function shape(history: readonly ContextMessage[]): string[] {
@@ -130,7 +155,7 @@ describe('projector tool-exchange normalization', () => {
   }
 
   function projectStrict(history: readonly ContextMessage[]): readonly Message[] {
-    return projector.project(history, true);
+    return runProjection(history, projectMessagesStrict);
   }
 
   it('leaves a fully resolved exchange untouched', () => {
@@ -139,12 +164,18 @@ describe('projector tool-exchange normalization', () => {
     expect(project(history)).toHaveLength(4);
     const timed = project([
       user('go'),
-      assistant('', ['c1']),
+      assistant('', ['c1'], 'Bash'),
       { ...toolResult('c1', 'one'), durationMs: 42 },
     ]);
     expect(timed.at(-1)?.content).toEqual([
       { type: 'text', text: 'Wall time: 0.042 seconds\none' },
     ]);
+    const untimed = project([
+      user('go'),
+      assistant('', ['c1']),
+      { ...toolResult('c1', 'one'), durationMs: 42 },
+    ]);
+    expect(untimed.at(-1)?.content).toEqual([{ type: 'text', text: 'one' }]);
   });
 
   it('synthesizes a result for a trailing unanswered call', () => {
@@ -314,7 +345,8 @@ describe('projector tool-exchange normalization', () => {
     const history = [assistant('', ['call_image']), result];
 
     expect(project(history)[1]?.content).toEqual([
-      { type: 'text', text: `image result\n${note}` },
+      { type: 'text', text: 'image result' },
+      { type: 'text', text: note },
     ]);
     expect(result.content).toEqual([{ type: 'text', text: 'image result' }]);
   });

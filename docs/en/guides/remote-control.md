@@ -8,7 +8,7 @@ Start Kimi Code CLI with remote control enabled by running `kimi rc` in a termin
 
 Before turning on Remote Control, make sure your machine meets the following conditions:
 
-- **Kimi Code CLI installed**: see [Getting started](../guides/getting-started.md)
+- **Kimi Code CLI installed**: see [Getting started](./getting-started.md)
 - **Logged in to your Kimi account with a paid membership**: Remote Control requires a paid membership and is not available to free users
 - **Machine stays awake and online**: Remote Control depends on a persistent connection between your machine and the Kimi service; remote sessions are unavailable after shutdown, sleep, or network loss
 
@@ -90,7 +90,7 @@ Remote Control is only a remote window — all computation and file operations s
 
 ## What's the difference between Remote Control and Kimi Code Web?
 
-[Kimi Code Web](../guides/web.md) is the graphical interface on your machine or LAN; Remote Control extends it to any device on the public internet:
+[Kimi Code Web](./web.md) is the graphical interface on your machine or LAN; Remote Control extends it to any device on the public internet:
 
 | | Kimi Code Web | Remote Control |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ Remote Control is only a remote window — all computation and file operations s
 | Where data and execution live | Your machine | Your machine (the web page is just a remote window) |
 | Typical scenario | GUI in a local browser | Following up remotely from a phone, tablet, or another computer |
 
-For the web interface's features, see [Using Kimi Code in the browser](../guides/web.md).
+For the web interface's features, see [Using Kimi Code in the browser](./web.md).
 
 ## Security and permissions
 
@@ -144,4 +144,4 @@ Check in this order:
 
 ## Next steps
 
-- [Using Kimi Code in the browser](../guides/web.md) — Remote Control opens the same web interface; learn what the interface itself can do
+- [Using Kimi Code in the browser](./web.md) — Remote Control opens the same web interface; learn what the interface itself can do

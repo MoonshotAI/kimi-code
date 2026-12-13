@@ -1,20 +1,35 @@
 import { createHash } from 'node:crypto';
-
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
+import { extname } from 'node:path';
+import { abortable } from '#/_base/utils/abort';
 import { defineState } from '#/state/state';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { IAgentBlobService, MISSING_MEDIA_PLACEHOLDER } from '#/agent/blob/agentBlobService';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { IFileService } from '#/app/file/fileService';
-import { LifecycleScope } from '#/app/scopes';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { ImageUploadUnsupportedError } from '#/llm-adapter/contract/errors';
-import type { ContentPart, Message } from '#human/llm/message';
-import { mediaFileIdOf, mediaUrlOf } from '#human/llm/protocol/kit/media';
-import type { Model } from '#/llm-adapter/model/catalog';
-import type { InitializedLlmRequester } from '#/llm-adapter/model/generate';
-import { runWithCredentialRecovery } from '#/llm-adapter/model/credential-recovery';
+import { ImageUploadUnsupportedError } from '#/features/providerCatalog/catalog/errors';
+import {
+  isMediaPart,
+  mediaKindOfPart,
+  mediaOmissionOf,
+  mediaPlaceholderText,
+  type ContentPart,
+  type MediaPart,
+  type MediaPlaceholderReason,
+  type Message,
+} from '@moonshot-ai/core/llm/message';
+import {
+  sniffMediaMetadataFromBytes,
+  type MediaMetadata,
+} from '@moonshot-ai/core/llm/media-metadata';
+import { inlineMediaOf, mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
+import { MediaUploadFailedError, type LlmRequest } from '@moonshot-ai/core/llm/request';
+import { requestModelOf, type RequestModel } from '#/features/providerCatalog/catalog/requester';
+import { runWithCredentialRecovery } from '@moonshot-ai/core/llm/policy/credentials';
 import {
   imageUploaderFor,
   mediaAcceptsMime,
@@ -22,24 +37,34 @@ import {
   mediaCredentialProvider,
   mediaSupportForRequest,
   supportsLlmUpload,
+  uploadFailureCheckFor,
   videoUploaderFor,
   type ImageUploader,
   type MediaKindSupport,
   type MediaPosition,
-} from '#/llm-adapter/model/media';
+} from '#/features/providerCatalog/catalog/model/media';
 import { IBlobStore } from '#/persistence/interface/blobStore';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
-import { detectFileType, MEDIA_SNIFF_BYTES } from './file-type';
+import { detectFileType, MEDIA_SNIFF_BYTES, sniffImageDimensions } from './file-type';
+import { buildCompressedImageCaption, compressImageForModel, isRecodableImage } from './image-compress';
 import { isDataUrl, isModelAcceptedImageMime, normalizeImageMime } from './image-format-policy';
+import { IImageLimitsService } from './imageLimits';
 import {
+  AUDIO_MIME_BY_SUFFIX,
   buildDaemonFileUrl,
-  buildMediaPathTag,
+  buildMediaOpenTag,
+  buildMediaTag,
   type DaemonFileRef,
   daemonFileRefFromPart,
   matchSingleMediaPathTag,
+  mediaExtensionForMime,
+  type MediaLabel,
+  mediaNameOf,
   parseDaemonFileUrl,
 } from './mediaRef';
 import { ISessionMediaStore } from './sessionMediaStore';
+import { fetchRemoteImage, isHttpUrl, RemoteImageFetchError } from './remoteImage';
 import { IAgentMediaResolverService } from './mediaResolver';
 import { createVideoUploader } from './registerMediaTools';
 import {
@@ -51,15 +76,22 @@ import {
 
 const VIDEO_CACHE_SCOPE = 'video-upload-cache';
 const IMAGE_CACHE_SCOPE = 'image-upload-cache';
+const IMAGE_FIT_CACHE_SCOPE = 'image-fit-cache';
+const UPLOAD_STATUS_CHECK_CONCURRENCY = 4;
+const UPLOAD_STATUS_CHECK_TIMEOUT_MS = 5_000;
 const PROVIDER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const VIDEO_UNAVAILABLE_TEXT =
   '[video omitted: the uploaded file is no longer available]';
 const IMAGE_UNAVAILABLE_TEXT =
   '[image omitted: the uploaded file is no longer available]';
+const AUDIO_UNAVAILABLE_TEXT =
+  '[audio omitted: the uploaded file is no longer available]';
 const IMAGE_MEMO_MAX_BYTES = 8 * 1024 * 1024;
 const IMAGE_MEMO_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_BYTES = 20 * 1024 * 1024;
 const REQUEST_MEDIA_BUDGET_LOW_BYTES = 10 * 1024 * 1024;
+const REMOTE_IMAGE_UNSUPPORTED_REASON =
+  'the current model does not support image input; use a model with image input capability or convert the file to text';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -74,17 +106,66 @@ export const mediaBudgetDroppedKey = defineState<Set<string>>(
   () => new Set(),
 );
 
+type ResolvedMediaKind = 'image' | 'video' | 'audio';
+
+interface UploadCoords {
+  readonly scope: string;
+  readonly cacheKey: string;
+}
+
+function inlineOnlyUploadKey(coords: UploadCoords): string {
+  return `${coords.scope}\0${coords.cacheKey}`;
+}
+
+function inlineOnlyUploadBlobKey(cacheKey: string): string {
+  return blobKey(`inline-only\0${cacheKey}`);
+}
+
 interface MediaBudgetEntry {
   readonly messageIndex: number;
-  readonly partIndex: number;
+  readonly slotIndex: number;
   readonly key: string;
-  readonly fileId?: string;
-  readonly kind: 'image' | 'video';
+  readonly kind: ResolvedMediaKind;
+  readonly label: MediaLabel;
   readonly bytes: number;
+}
+
+interface ResolvedMedia {
+  readonly part: ContentPart;
+  readonly caption?: string;
+}
+
+interface ImageFitSpec {
+  readonly maxEdge: number;
+  readonly byteBudget?: number;
+}
+
+interface FittedImage {
+  readonly bytes: Buffer;
+  readonly mimeType: string;
+  readonly caption?: string;
+}
+
+interface StoredFitMetadata {
+  readonly mimeType: string;
+  readonly caption?: string;
+}
+
+interface PendingFit {
+  readonly promise: Promise<FittedImage | undefined>;
+  readonly controller: AbortController;
+  waiters: number;
+}
+
+interface CachedUploadRecord {
+  readonly llmFileId: string;
+  readonly media?: MediaMetadata;
+  readonly caption?: string;
 }
 
 export class AgentMediaResolverService implements IAgentMediaResolverService {
   declare readonly _serviceBrand: undefined;
+  private readonly fitCacheScope: string;
 
   constructor(
     @IFileService private readonly files: IFileService,
@@ -94,7 +175,12 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     @ISessionMediaStore private readonly mediaStore: ISessionMediaStore,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
+    @IAgentEnvironmentBindingService private readonly environmentBinding: IAgentEnvironmentBindingService,
+    @IAgentBlobService private readonly blobService: IAgentBlobService,
+    @IImageLimitsService private readonly imageLimits: IImageLimitsService,
+    @ISessionContext sessionContext: ISessionContext,
   ) {
+    this.fitCacheScope = sessionContext.scope(IMAGE_FIT_CACHE_SCOPE);
     this.states.contributeState(mediaResolvedKey);
     this.states.contributeState(mediaBudgetDroppedKey);
   }
@@ -109,100 +195,227 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
   private readonly imageMemo = new Map<
     string,
-    { part: ContentPart; bytes: number; mimeType: string }
+    { resolved: ResolvedMedia; bytes: number; mimeType: string }
   >();
   private imageMemoBytes = 0;
   private readonly imageUploadUnsupported = new Set<string>();
+  private readonly uploadCoords = new WeakMap<ContentPart, UploadCoords>();
+  private readonly inlineOnlyUploads = new Set<string>();
+  private readonly materializedBlobRefs = new Map<string, Promise<DaemonFileRef | null>>();
+  private readonly localizedRemoteImages = new Map<string, Promise<DaemonFileRef>>();
+  private readonly fitCaptions = new Map<string, string | null>();
+  private readonly pendingFits = new Map<string, PendingFit>();
 
   async resolve(
     messages: readonly Message[],
-    model: Model,
-    request: InitializedLlmRequester,
+    request: LlmRequest,
     signal?: AbortSignal,
   ): Promise<readonly Message[]> {
-    let changed = false;
-    const out: Message[] = [];
+    const includeLocalPaths = this.environmentBinding.current.environmentId === LOCAL_ENVIRONMENT_ID;
+    const described = new Map<string, MediaLabel>();
+    const describeMedia = async (fileId: string): Promise<MediaLabel> => {
+      const cached = described.get(fileId);
+      if (cached !== undefined) return cached;
+      const file = await this.mediaStore.open(fileId);
+      const details = {
+        name: file?.name,
+        path: includeLocalPaths
+          ? (file === undefined ? await this.mediaStore.resolveDisplayPath(fileId) : file.path)
+          : undefined,
+      };
+      described.set(fileId, details);
+      return details;
+    };
+    const slots: ContentPart[][][] = [];
+    const changedMessages = new Set<number>();
     const budgetEntries: MediaBudgetEntry[] = [];
-    for (const message of messages) {
-      const content: ContentPart[] = [];
-      let messageChanged = false;
-      let sawVideoRef = false;
+    for (const [messageIndex, message] of messages.entries()) {
+      const messageSlots: ContentPart[][] = [];
+      slots.push(messageSlots);
+      const user = message.role === 'user';
       const position: MediaPosition = message.role === 'tool' ? 'tool_result' : 'content';
-      for (const part of message.content) {
-        const daemonPart = daemonFileRefFromPart(part);
-        if (daemonPart === undefined) {
-          const entry = inlineMediaBudgetEntry(part, out.length, content.length);
-          if (entry !== undefined) budgetEntries.push(entry);
-          content.push(part);
+      for (const [partIndex, part] of message.content.entries()) {
+        if (!isMediaPart(part)) {
+          messageSlots.push([part]);
           continue;
         }
-        messageChanged = true;
-        sawVideoRef ||= daemonPart.kind === 'video';
-        const resolved =
-          daemonPart.kind === 'video'
-            ? await this.resolveVideoPart(daemonPart.ref, model, request, position, signal)
-            : await this.resolveImagePart(daemonPart.ref, model, request, position, signal);
+        const kind = mediaKindOfPart(part);
+        const explicitName = user ? mediaNameOf(part) : undefined;
+        const previous = message.content[partIndex - 1];
+        const omitted = mediaOmissionOf(part);
+        let daemonRef =
+          part.type === 'audio_url'
+            ? parseDaemonFileUrl(part.audioUrl.url)
+            : daemonFileRefFromPart(part)?.ref;
+        let hydratedBlobRef = false;
+        const url = mediaUrlOf(part);
+        if (daemonRef === undefined && (this.blobService.isBlobRef(url) || url === MISSING_MEDIA_PLACEHOLDER)) {
+          if (omitted === undefined) {
+            const pending = this.materializeBlobRef(part);
+            daemonRef = (signal === undefined ? await pending : await abortable(pending, signal)) ?? undefined;
+            hydratedBlobRef = daemonRef !== undefined;
+          }
+          if (daemonRef === undefined) {
+            messageSlots.push([omittedMediaText(kind, omitted ?? 'unavailable', {})]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+        }
+        if (daemonRef === undefined && omitted === undefined && part.type === 'image_url' && isHttpUrl(url)) {
+          const model = requestModelOf(request);
+          if (
+            model.spec.capability?.image_in !== true ||
+            mediaSupportForRequest(request, 'image', position) === undefined
+          ) {
+            this.telemetry.track2('media_resolve_fallback', {
+              kind: 'image',
+              reason: 'unsupported',
+              model: model.spec.name,
+            });
+            messageSlots.push([remoteImageText(url, REMOTE_IMAGE_UNSUPPORTED_REASON)]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+          try {
+            const pending = this.localizeRemoteImage(url, model);
+            daemonRef = signal === undefined ? await pending : await abortable(pending, signal);
+            hydratedBlobRef = true;
+          } catch (error) {
+            signal?.throwIfAborted();
+            const reason = error instanceof RemoteImageFetchError ? error.message : 'download failed';
+            messageSlots.push([remoteImageText(url, `remote image could not be downloaded (${reason})`)]);
+            changedMessages.add(messageIndex);
+            continue;
+          }
+        }
+        const file =
+          daemonRef !== undefined && (includeLocalPaths || (user && explicitName === undefined))
+            ? await describeMedia(daemonRef.fileId)
+            : {};
+        const label: MediaLabel = {
+          name: user ? explicitName ?? file.name : undefined,
+          path: includeLocalPaths ? file.path : undefined,
+        };
+        if (omitted !== undefined) {
+          messageSlots.push([omittedMediaText(kind, omitted, label)]);
+          changedMessages.add(messageIndex);
+          continue;
+        }
+        if (daemonRef === undefined) {
+          const entry = inlineMediaBudgetEntry(part, kind, label, messageIndex, messageSlots.length);
+          if (entry !== undefined) budgetEntries.push(entry);
+          const labelled = user ? labelledMedia(part, kind, label, previous) : [part];
+          if (labelled.length !== 1) changedMessages.add(messageIndex);
+          messageSlots.push(labelled);
+          continue;
+        }
+        const { part: resolved, caption } = await this.resolveDaemonPart(kind, daemonRef, request, position, label, signal);
         budgetEntries.push({
-          messageIndex: out.length,
-          partIndex: content.length,
-          key: daemonPart.ref.fileId,
-          fileId: daemonPart.ref.fileId,
-          kind: daemonPart.kind,
+          messageIndex,
+          slotIndex: messageSlots.length,
+          key: daemonRef.fileId,
+          kind,
+          label,
           bytes: inlinePartBytes(resolved),
         });
-        content.push(resolved);
+        const media =
+          (user || hydratedBlobRef) && resolved.type !== 'text'
+            ? labelledMedia(resolved, kind, label, previous)
+            : [resolved];
+        messageSlots.push(caption === undefined ? media : [{ type: 'text', text: caption }, ...media]);
+        changedMessages.add(messageIndex);
       }
-      out.push(
-        messageChanged
-          ? {
-              ...message,
-              content:
-                content.length > 0
-                  ? content
-                  : [unavailableMediaText(sawVideoRef ? 'video' : 'image')],
-            }
-          : message,
-      );
-      changed ||= messageChanged;
     }
-    changed = (await this.applyMediaBudget(out, budgetEntries)) || changed;
-    return changed ? out : messages;
+    this.applyMediaBudget(slots, budgetEntries, changedMessages);
+    if (changedMessages.size === 0) return messages;
+    return messages.map((message, index) =>
+      changedMessages.has(index) ? { ...message, content: slots[index]!.flat() } : message,
+    );
   }
 
-  async displayPaths(messages: readonly Message[]): Promise<ReadonlyMap<string, string>> {
-    const paths = new Map<string, string>();
+  async recoverFailedUploads(
+    messages: readonly Message[],
+    request: LlmRequest,
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    const checkUpload = uploadFailureCheckFor(request);
+    if (checkUpload === undefined) return false;
+    const uploads = new Map<string, Map<string, UploadCoords>>();
     for (const message of messages) {
       for (const part of message.content) {
         if (part.type !== 'image_url' && part.type !== 'video_url') continue;
-        const url = mediaUrlOf(part);
-        const ref = parseDaemonFileUrl(url);
-        if (ref === undefined || paths.has(url)) continue;
-        const path = await this.displayPath(ref);
-        if (path !== undefined) paths.set(url, path);
+        const coords = this.uploadCoords.get(part);
+        const id = msFileIdFromUrl(mediaUrlOf(part));
+        if (coords === undefined || id === undefined || !PROVIDER_ID_RE.test(id)) continue;
+        const coordsByKey = uploads.get(id) ?? new Map<string, UploadCoords>();
+        coordsByKey.set(inlineOnlyUploadKey(coords), coords);
+        uploads.set(id, coordsByKey);
       }
     }
-    return paths;
+    if (uploads.size === 0) return false;
+
+    const timeout = AbortSignal.timeout(UPLOAD_STATUS_CHECK_TIMEOUT_MS);
+    const probeSignal = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+    const pending = uploads.entries();
+    let recovered = false;
+    await Promise.all(
+      Array.from({ length: Math.min(UPLOAD_STATUS_CHECK_CONCURRENCY, uploads.size) }, async () => {
+        for (const [id, coordsByKey] of pending) {
+          if (probeSignal.aborted) break;
+          const failed = await abortable(checkUpload(id, probeSignal), probeSignal).catch(() => false);
+          if (!failed) continue;
+          for (const coords of coordsByKey.values()) await this.markUploadInlineOnly(coords);
+          recovered = true;
+        }
+      }),
+    );
+    signal?.throwIfAborted();
+    return recovered;
   }
 
-  private async applyMediaBudget(
-    out: Message[],
+  private async isUploadInlineOnly(coords: UploadCoords): Promise<boolean> {
+    const key = inlineOnlyUploadKey(coords);
+    if (this.inlineOnlyUploads.has(key)) return true;
+    const inlineOnly = await this.blobs.has(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey)).catch(() => false);
+    if (inlineOnly) this.inlineOnlyUploads.add(key);
+    return inlineOnly;
+  }
+
+  private async markUploadInlineOnly(coords: UploadCoords): Promise<void> {
+    this.inlineOnlyUploads.add(inlineOnlyUploadKey(coords));
+    this.resolved.delete(coords.cacheKey);
+    await this.blobs.put(coords.scope, inlineOnlyUploadBlobKey(coords.cacheKey), new Uint8Array([1]))
+      .catch(() => undefined);
+  }
+
+  private trackUploadedMedia(coords: UploadCoords, part: ContentPart): ContentPart {
+    this.resolved.set(coords.cacheKey, part);
+    this.uploadCoords.set(part, coords);
+    return part;
+  }
+
+  private applyMediaBudget(
+    slots: ContentPart[][][],
     entries: readonly MediaBudgetEntry[],
-  ): Promise<boolean> {
-    if (entries.length === 0) return false;
-    let changed = false;
+    changedMessages: Set<number>,
+  ): void {
+    if (entries.length === 0) return;
+    const omit = (entry: MediaBudgetEntry): void => {
+      slots[entry.messageIndex]![entry.slotIndex] = [omittedMediaText(entry.kind, 'budget', entry.label)];
+      changedMessages.add(entry.messageIndex);
+    };
     const dropped = this.budgetDropped;
     const pending = new Map<string, number>();
     for (const entry of entries) {
       if (dropped.has(entry.key)) {
-        await this.replaceWithMediaTag(out, entry);
-        changed = true;
+        omit(entry);
         continue;
       }
       pending.set(entry.key, (pending.get(entry.key) ?? 0) + entry.bytes);
     }
     let total = 0;
     for (const bytes of pending.values()) total += bytes;
-    if (total <= REQUEST_MEDIA_BUDGET_BYTES) return changed;
+    if (total <= REQUEST_MEDIA_BUDGET_BYTES) return;
 
     const droppedNow = new Set<string>();
     for (const [key, bytes] of pending) {
@@ -213,10 +426,10 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       total -= bytes;
     }
     for (const entry of entries) {
-      if (droppedNow.has(entry.key)) await this.replaceWithMediaTag(out, entry);
+      if (droppedNow.has(entry.key)) omit(entry);
     }
-    const hasUntrackedInlineMedia = entries.some(
-      (entry) => droppedNow.has(entry.key) && entry.fileId === undefined,
+    const hasNoSavedPath = entries.some(
+      (entry) => droppedNow.has(entry.key) && entry.label.path === undefined,
     );
     try {
       void this.dispatcher.dispatch(
@@ -226,87 +439,202 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
           message:
             `Conversation media exceeded the ${String(REQUEST_MEDIA_BUDGET_BYTES / (1024 * 1024))} MB ` +
             `per-request budget; ${String(droppedNow.size)} older media item(s) were omitted` +
-            (hasUntrackedInlineMedia ? '.' : ' and remain available at their saved paths.'),
+            (hasNoSavedPath ? '.' : ' and remain available at their saved paths.'),
         }),
       );
     } catch {
     }
-    return true;
   }
 
-  private async replaceWithMediaTag(out: Message[], entry: MediaBudgetEntry): Promise<void> {
-    const message = out[entry.messageIndex]!;
-    const content = [...message.content];
-    if (entry.fileId === undefined) {
-      content[entry.partIndex] = budgetOmittedMedia(entry.kind);
-    } else {
-      const path = await this.displayPath({ fileId: entry.fileId });
-      content[entry.partIndex] = entry.kind === 'video' ? videoTag(path) : degradedImage(path);
+  private materializeBlobRef(part: MediaPart): Promise<DaemonFileRef | null> {
+    const url = mediaUrlOf(part);
+    const cached = this.materializedBlobRefs.get(url);
+    if (cached !== undefined) return cached;
+    const pending = this.writeBlobRefToMediaStore(part).catch(() => null);
+    this.materializedBlobRefs.set(url, pending);
+    return pending;
+  }
+
+  private localizeRemoteImage(url: string, model: RequestModel): Promise<DaemonFileRef> {
+    const cached = this.localizedRemoteImages.get(url);
+    if (cached !== undefined) return cached;
+    const pending = this.downloadRemoteImage(url, model);
+    pending.catch(() => undefined);
+    this.localizedRemoteImages.set(url, pending);
+    return pending;
+  }
+
+  private async downloadRemoteImage(url: string, model: RequestModel): Promise<DaemonFileRef> {
+    try {
+      const image = await fetchRemoteImage(url);
+      const reference = await this.mediaStore.put({
+        bytes: image.bytes,
+        mimeType: image.mimeType,
+        filename: image.filename,
+      });
+      const ref = parseDaemonFileUrl(reference);
+      if (ref === undefined) throw new Error('media store returned an invalid reference');
+      return ref;
+    } catch (error) {
+      this.telemetry.track2('media_resolve_fallback', {
+        kind: 'image',
+        reason: error instanceof RemoteImageFetchError && error.invalidContent ? 'invalid' : 'read_failed',
+        model: model.spec.name,
+      });
+      if (error instanceof RemoteImageFetchError) throw error;
+      throw new RemoteImageFetchError(error instanceof Error ? error.message : String(error));
     }
-    out[entry.messageIndex] = { ...message, content };
   }
 
-  private displayPath(ref: DaemonFileRef): Promise<string | undefined> {
-    return this.mediaStore.resolveDisplayPath(ref.fileId);
+  private async writeBlobRefToMediaStore(part: MediaPart): Promise<DaemonFileRef | null> {
+    const url = mediaUrlOf(part);
+    if (!this.blobService.isBlobRef(url)) return null;
+    const [hydrated] = await this.blobService.loadParts([part]);
+    const inline = hydrated !== undefined && isMediaPart(hydrated) ? inlineMediaOf(hydrated) : undefined;
+    if (inline === undefined) return null;
+    try {
+      const reference = await this.mediaStore.put({
+        bytes: Buffer.from(inline.data, 'base64'),
+        mimeType: inline.mimeType,
+        filename: `recovered${mediaExtensionForMime(inline.mimeType) ?? '.bin'}`,
+      });
+      return parseDaemonFileUrl(reference) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async resolveDaemonPart(
+    kind: ResolvedMediaKind,
+    ref: DaemonFileRef,
+    request: LlmRequest,
+    position: MediaPosition,
+    label: MediaLabel,
+    signal: AbortSignal | undefined,
+  ): Promise<ResolvedMedia> {
+    if (kind === 'video') return { part: await this.resolveVideoPart(ref, request, position, label, signal) };
+    if (kind === 'audio') return { part: await this.resolveAudioPart(ref, request, position, label, signal) };
+    return this.resolveImagePart(ref, request, position, label, signal);
+  }
+
+  private async resolveAudioPart(
+    ref: DaemonFileRef,
+    request: LlmRequest,
+    position: MediaPosition,
+    label: MediaLabel,
+    signal: AbortSignal | undefined,
+  ): Promise<ContentPart> {
+    const model = requestModelOf(request);
+    const support = mediaSupportForRequest(request, 'audio', position);
+    if (model.spec.capability?.audio_in !== true || support === undefined) {
+      return model.spec.capability?.audio_in === true ? audioTag(label) : unsupportedMedia('audio', label);
+    }
+    if (!support.sources.includes('inline')) return audioTag(label);
+    let source: { readonly bytes: Buffer; readonly filename: string };
+    try {
+      source = await this.readMedia(ref, signal);
+    } catch {
+      signal?.throwIfAborted();
+      return audioTag(label);
+    }
+    const stored = await this.mediaStore.open(ref.fileId).catch(() => undefined);
+    signal?.throwIfAborted();
+    const mimeType = AUDIO_MIME_BY_SUFFIX[extname(source.filename).toLowerCase()] ?? stored?.mediaType;
+    if (mimeType === undefined || !mimeType.startsWith('audio/') || !mediaAcceptsMime(support, mimeType)) {
+      return audioTag(label);
+    }
+    return {
+      type: 'audio_url',
+      audioUrl: { url: `data:${mimeType};base64,${source.bytes.toString('base64')}` },
+    };
   }
 
   private async resolveImagePart(
     ref: DaemonFileRef,
-    model: Model,
-    request: InitializedLlmRequester,
+    request: LlmRequest,
     position: MediaPosition,
+    label: MediaLabel,
     signal: AbortSignal | undefined,
-  ): Promise<ContentPart> {
+  ): Promise<ResolvedMedia> {
+    const model = requestModelOf(request);
     const support = mediaSupportForRequest(request, 'image', position);
-    if (!model.capabilities.image_in || support === undefined) {
+    if (model.spec.capability?.image_in !== true || support === undefined) {
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'unsupported',
-        model: model.name,
+        model: model.spec.name,
       });
-      const path = await this.displayPath(ref);
-      return model.capabilities.image_in ? degradedImage(path) : unsupportedMedia('image', path);
+      return {
+        part: model.spec.capability?.image_in === true ? degradedImage(label) : unsupportedMedia('image', label),
+      };
     }
     const providerKey = model.providerType ?? model.protocol;
     const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
     const uploader =
       !uploadSupported || this.imageUploadUnsupported.has(providerKey)
         ? undefined
-        : imageUploaderFor(model, request);
+        : imageUploaderFor(request);
     const inlineKey = `image\0${ref.fileId}`;
+    const maxEdge = this.imageLimits.maxEdgePx();
+    const inlineFit: ImageFitSpec | undefined =
+      ref.budget === 'read' ? { maxEdge, byteBudget: this.imageLimits.readByteBudget() } : undefined;
+    const memoKey = `${inlineKey}${fitKeySuffix(inlineFit)}`;
+    const inline = { memoKey, fit: inlineFit };
+    const uploadFit: ImageFitSpec | undefined = ref.budget === 'read' ? { maxEdge } : undefined;
+    const uploadKey = `${inlineKey}${fitKeySuffix(uploadFit)}`;
     if (uploader === undefined) {
-      const memoed = this.memoedImage(inlineKey, model.providerType, support);
+      const memoed = this.memoedImage(memoKey, model.providerType, support);
       if (memoed !== undefined) return memoed;
-      return this.resolveImageUncached(ref, model, request, inlineKey, undefined, support, signal);
+      return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
     }
-    const cacheKey = `image\0${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.baseUrl ?? ''}\0${await accountHashFor(model)}`;
-    const memoed = this.resolved.get(cacheKey);
-    if (memoed !== undefined && mediaAcceptsSource(support, memoed)) return memoed;
-    const cachedLlmFileId = await this.readCachedUpload(IMAGE_CACHE_SCOPE, cacheKey);
-    if (cachedLlmFileId !== undefined) {
+    const coords: UploadCoords = {
+      scope: IMAGE_CACHE_SCOPE,
+      cacheKey: `${uploadKey}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`,
+    };
+    if (await this.isUploadInlineOnly(coords)) {
+      const memoed = this.memoedImage(memoKey, model.providerType, support);
+      if (memoed !== undefined) return memoed;
+      return this.resolveImageUncached(ref, label, model, request, inline, undefined, support, signal);
+    }
+    const memoed = this.resolved.get(coords.cacheKey);
+    if (memoed?.type === 'image_url' && mediaAcceptsSource(support, memoed)) {
+      const caption = await this.readFitCaption(ref.fileId, uploadFit, async () =>
+        (await this.readCachedUpload(coords.scope, coords.cacheKey))?.caption,
+      );
+      return { part: this.trackUploadedMedia(coords, memoed), caption };
+    }
+    const cachedUpload = await this.readCachedUpload(coords.scope, coords.cacheKey);
+    if (cachedUpload !== undefined) {
       const part: ContentPart = {
         type: 'image_url',
-        imageUrl: { url: `ms://${cachedLlmFileId}`, id: cachedLlmFileId },
+        imageUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+        ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
       };
       if (mediaAcceptsSource(support, part)) {
-        this.resolved.set(cacheKey, part);
-        return part;
+        const caption = await this.readFitCaption(ref.fileId, uploadFit, () => cachedUpload.caption);
+        return { part: this.trackUploadedMedia(coords, part), caption };
       }
     }
-    return this.resolveImageUncached(ref, model, request, inlineKey, { uploader, cacheKey }, support, signal);
+    const upload = { uploader, coords, fit: uploadFit };
+    return this.resolveImageUncached(ref, label, model, request, inline, upload, support, signal);
   }
 
   private async resolveImageUncached(
     ref: DaemonFileRef,
-    model: Model,
-    request: InitializedLlmRequester,
-    inlineKey: string,
-    upload: { readonly uploader: ImageUploader; readonly cacheKey: string } | undefined,
+    label: MediaLabel,
+    model: RequestModel,
+    request: LlmRequest,
+    inline: { readonly memoKey: string; readonly fit: ImageFitSpec | undefined },
+    upload:
+      | {
+          readonly uploader: ImageUploader;
+          readonly coords: UploadCoords;
+          readonly fit: ImageFitSpec | undefined;
+        }
+      | undefined,
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
-  ): Promise<ContentPart> {
-    const path = await this.displayPath(ref);
-
+  ): Promise<ResolvedMedia> {
     let source: { readonly bytes: Buffer; readonly filename: string };
     try {
       source = await this.readMedia(ref, signal);
@@ -315,9 +643,9 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'read_failed',
-        model: model.name,
+        model: model.spec.name,
       });
-      return degradedImage(path);
+      return { part: degradedImage(label) };
     }
 
     const fileType = detectFileType(
@@ -334,33 +662,219 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'invalid',
-        model: model.name,
+        model: model.spec.name,
       });
-      return degradedImage(path);
+      return { part: degradedImage(label) };
     }
 
     if (upload !== undefined) {
-      const uploaded = await this.uploadImagePart(model, request, source, mimeType, upload, support, signal);
-      if (uploaded !== undefined) return uploaded;
+      const fittedUpload =
+        upload.fit === undefined
+          ? undefined
+          : await this.fitImage(ref.fileId, source.bytes, mimeType, upload.fit, 'request_upload', signal);
+      const uploadBytes = fittedUpload?.bytes ?? source.bytes;
+      const uploadMime = fittedUpload?.mimeType ?? mimeType;
+      const uploaded = await this.uploadImagePart(
+        model,
+        request,
+        fittedUpload === undefined
+          ? source
+          : { bytes: uploadBytes, filename: fittedUploadFilename(source.filename, mimeType, uploadMime) },
+        uploadMime,
+        sniffMediaMetadataFromBytes(uploadBytes, 'image'),
+        fittedUpload?.caption,
+        upload,
+        support,
+        signal,
+      );
+      if (uploaded !== undefined) {
+        return { part: uploaded, caption: fittedUpload?.caption };
+      }
     }
-    if (!support.sources.includes('inline')) return degradedImage(path);
+    if (!support.sources.includes('inline')) return { part: degradedImage(label) };
 
-    const part: ContentPart = {
-      type: 'image_url',
-      imageUrl: { url: `data:${mimeType};base64,${source.bytes.toString('base64')}` },
-    };
-    if (source.bytes.length <= IMAGE_MEMO_MAX_BYTES) {
-      this.memoizeImage(inlineKey, part, source.bytes.length, mimeType);
+    const fitted =
+      inline.fit === undefined
+        ? undefined
+        : await this.fitImage(ref.fileId, source.bytes, mimeType, inline.fit, 'request_inline', signal);
+    const bytes = fitted?.bytes ?? source.bytes;
+    const inlineMime = fitted?.mimeType ?? mimeType;
+    if (
+      inline.fit?.byteBudget !== undefined &&
+      bytes.length > inline.fit.byteBudget &&
+      isRecodableImage(source.bytes, mimeType)
+    ) {
+      this.telemetry.track2('media_resolve_fallback', {
+        kind: 'image',
+        reason: 'over_budget',
+        model: model.spec.name,
+      });
+      return {
+        part: overBudgetImageNotice(
+          bytes.length,
+          inline.fit.byteBudget,
+          inline.fit.maxEdge,
+          buildDaemonFileUrl(ref.fileId),
+        ),
+      };
     }
-    return part;
+    const media = sniffMediaMetadataFromBytes(bytes, 'image');
+    const resolved: ResolvedMedia = {
+      part: {
+        type: 'image_url',
+        imageUrl: { url: `data:${inlineMime};base64,${bytes.toString('base64')}` },
+        ...(media === undefined ? {} : { media }),
+      },
+      caption: fitted?.caption,
+    };
+    if (bytes.length <= IMAGE_MEMO_MAX_BYTES) {
+      this.memoizeImage(inline.memoKey, resolved, bytes.length, inlineMime);
+    }
+    return resolved;
+  }
+
+  private async readFitCaption(
+    fileId: string,
+    fit: ImageFitSpec | undefined,
+    fallback?: () => Promise<string | undefined> | string | undefined,
+  ): Promise<string | undefined> {
+    if (fit === undefined) return undefined;
+    const cacheKey = fitCacheKey(fileId, fit);
+    if (this.fitCaptions.has(cacheKey)) return this.fitCaptions.get(cacheKey) ?? undefined;
+    const meta = await this.readStoredFitMeta(cacheKey);
+    const caption = meta !== undefined ? meta.caption : await fallback?.();
+    this.fitCaptions.set(cacheKey, caption ?? null);
+    return caption;
+  }
+
+  private async readStoredFitMeta(cacheKey: string): Promise<StoredFitMetadata | undefined> {
+    const raw = await this.blobs.get(this.fitCacheScope, `${cacheKey}.meta`).catch(() => undefined);
+    if (raw === undefined) return undefined;
+    try {
+      const parsed: unknown = JSON.parse(textDecoder.decode(raw));
+      if (typeof parsed !== 'object' || parsed === null) return undefined;
+      const candidate = parsed as Partial<StoredFitMetadata>;
+      if (typeof candidate.mimeType !== 'string' || candidate.mimeType.length === 0) return undefined;
+      if (candidate.caption !== undefined && typeof candidate.caption !== 'string') return undefined;
+      return { mimeType: candidate.mimeType, caption: candidate.caption };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private fitImage(
+    fileId: string,
+    bytes: Buffer,
+    mimeType: string,
+    fit: ImageFitSpec,
+    telemetrySource: 'request_inline' | 'request_upload',
+    signal: AbortSignal | undefined,
+  ): Promise<FittedImage | undefined> {
+    signal?.throwIfAborted();
+    const byteBudget = fit.byteBudget ?? Number.POSITIVE_INFINITY;
+    const dims = sniffImageDimensions(bytes);
+    const longestEdge = dims === null ? 0 : Math.max(dims.width, dims.height);
+    const cacheKey = fitCacheKey(fileId, fit);
+    if (
+      (bytes.length <= byteBudget && longestEdge > 0 && longestEdge <= fit.maxEdge) ||
+      !isRecodableImage(bytes, mimeType)
+    ) {
+      this.fitCaptions.set(cacheKey, null);
+      return Promise.resolve(undefined);
+    }
+    let entry = this.pendingFits.get(cacheKey);
+    if (entry === undefined) {
+      const controller = new AbortController();
+      const created: PendingFit = {
+        controller,
+        waiters: 0,
+        promise: this.loadOrFitImage(cacheKey, fileId, bytes, mimeType, fit, telemetrySource, controller.signal).finally(
+          () => {
+            if (this.pendingFits.get(cacheKey) === created) this.pendingFits.delete(cacheKey);
+          },
+        ),
+      };
+      created.promise.catch(() => undefined);
+      this.pendingFits.set(cacheKey, created);
+      entry = created;
+    }
+    entry.waiters += 1;
+    if (signal === undefined) return entry.promise;
+    const active = entry;
+    const onAbort = (): void => {
+      if (this.pendingFits.get(cacheKey) !== active) return;
+      active.waiters -= 1;
+      if (active.waiters <= 0) {
+        this.pendingFits.delete(cacheKey);
+        active.controller.abort(signal.reason);
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    return abortable(active.promise, signal).finally(() => signal.removeEventListener('abort', onAbort));
+  }
+
+  private async loadOrFitImage(
+    cacheKey: string,
+    fileId: string,
+    bytes: Buffer,
+    mimeType: string,
+    fit: ImageFitSpec,
+    telemetrySource: 'request_inline' | 'request_upload',
+    signal: AbortSignal,
+  ): Promise<FittedImage | undefined> {
+    const [storedBytes, storedMeta] = await Promise.all([
+      this.blobs.get(this.fitCacheScope, cacheKey).catch(() => undefined),
+      this.readStoredFitMeta(cacheKey),
+    ]);
+    signal.throwIfAborted();
+    if (storedBytes !== undefined && storedMeta !== undefined) {
+      this.fitCaptions.set(cacheKey, storedMeta.caption ?? null);
+      return {
+        bytes: Buffer.from(storedBytes),
+        mimeType: storedMeta.mimeType,
+        caption: storedMeta.caption,
+      };
+    }
+    const result = await compressImageForModel(bytes, mimeType, {
+      maxEdge: fit.maxEdge,
+      byteBudget: fit.byteBudget ?? Number.POSITIVE_INFINITY,
+      signal,
+      telemetry: this.telemetry,
+      telemetrySource,
+    });
+    signal.throwIfAborted();
+    if (!result.changed) {
+      this.fitCaptions.set(cacheKey, null);
+      return undefined;
+    }
+    const caption =
+      result.kind === 'lossless'
+        ? undefined
+        : buildCompressedImageCaption(result, mimeType, buildDaemonFileUrl(fileId));
+    const fitted: FittedImage = {
+      bytes: Buffer.from(result.data),
+      mimeType: result.mimeType,
+      caption,
+    };
+    this.fitCaptions.set(cacheKey, caption ?? null);
+    const metaPayload = textEncoder.encode(
+      JSON.stringify({ mimeType: fitted.mimeType, ...(caption === undefined ? {} : { caption }) }),
+    );
+    await Promise.all([
+      this.blobs.put(this.fitCacheScope, cacheKey, fitted.bytes).catch(() => undefined),
+      this.blobs.put(this.fitCacheScope, `${cacheKey}.meta`, metaPayload).catch(() => undefined),
+    ]);
+    return fitted;
   }
 
   private async uploadImagePart(
-    model: Model,
-    request: InitializedLlmRequester,
+    model: RequestModel,
+    request: LlmRequest,
     source: { readonly bytes: Buffer; readonly filename: string },
     mimeType: string,
-    upload: { readonly uploader: ImageUploader; readonly cacheKey: string },
+    media: MediaMetadata | undefined,
+    caption: string | undefined,
+    upload: { readonly uploader: ImageUploader; readonly coords: UploadCoords },
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart | undefined> {
@@ -378,26 +892,31 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         this.telemetry.track2('media_resolve_fallback', {
           kind: 'image',
           reason: 'upload_failed',
-          model: model.name,
+          model: model.spec.name,
         });
         return undefined;
       }
+      if (await this.isUploadInlineOnly(upload.coords)) return undefined;
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
       if (llmFileId !== undefined) {
-        await this.writeCachedUpload(IMAGE_CACHE_SCOPE, upload.cacheKey, llmFileId);
+        await this.writeCachedUpload(upload.coords.scope, upload.coords.cacheKey, llmFileId, media, caption);
       }
-      this.resolved.set(upload.cacheKey, uploaded);
-      return uploaded;
+      return this.trackUploadedMedia(
+        upload.coords,
+        media === undefined ? uploaded : { ...uploaded, media },
+      );
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
       if (error instanceof ImageUploadUnsupportedError) {
         this.imageUploadUnsupported.add(model.providerType ?? model.protocol);
+      } else {
+        await this.markUploadInlineOnly(upload.coords);
       }
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'image',
         reason: 'upload_failed',
-        model: model.name,
+        model: model.spec.name,
       });
       return undefined;
     }
@@ -407,19 +926,19 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     cacheKey: string,
     providerType: string | undefined,
     support: MediaKindSupport,
-  ): ContentPart | undefined {
+  ): ResolvedMedia | undefined {
     const entry = this.imageMemo.get(cacheKey);
     if (entry === undefined) return undefined;
     if (!isModelAcceptedImageMime(entry.mimeType, providerType)) return undefined;
-    if (!mediaAcceptsSource(support, entry.part)) return undefined;
+    if (!mediaAcceptsSource(support, entry.resolved.part)) return undefined;
     this.imageMemo.delete(cacheKey);
     this.imageMemo.set(cacheKey, entry);
-    return entry.part;
+    return entry.resolved;
   }
 
   private memoizeImage(
     cacheKey: string,
-    part: ContentPart,
+    resolved: ResolvedMedia,
     bytes: number,
     mimeType: string,
   ): void {
@@ -428,7 +947,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       this.imageMemo.delete(cacheKey);
       this.imageMemoBytes -= previous.bytes;
     }
-    this.imageMemo.set(cacheKey, { part, bytes, mimeType });
+    this.imageMemo.set(cacheKey, { resolved, bytes, mimeType });
     this.imageMemoBytes += bytes;
     for (const [key, entry] of this.imageMemo) {
       if (this.imageMemoBytes <= IMAGE_MEMO_MAX_TOTAL_BYTES) return;
@@ -439,89 +958,95 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
 
   private async resolveVideoPart(
     ref: DaemonFileRef,
-    model: Model,
-    request: InitializedLlmRequester,
+    request: LlmRequest,
     position: MediaPosition,
+    label: MediaLabel,
     signal: AbortSignal | undefined,
   ): Promise<ContentPart> {
+    const model = requestModelOf(request);
     const support = mediaSupportForRequest(request, 'video', position);
-    if (!model.capabilities.video_in || support === undefined) {
-      const path = await this.displayPath(ref);
-      return model.capabilities.video_in ? videoTag(path) : unsupportedMedia('video', path);
+    if (model.spec.capability?.video_in !== true || support === undefined) {
+      return model.spec.capability?.video_in === true ? videoTag(label) : unsupportedMedia('video', label);
     }
     const providerKey = model.providerType ?? model.protocol;
     const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
-    const cacheKey = uploadSupported && supportsLlmUpload(request, 'video')
-      ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.baseUrl ?? ''}\0${await accountHashFor(model)}`
-      : `${ref.fileId}\0${providerKey}`;
+    const uploadable = uploadSupported && supportsLlmUpload(request, 'video');
+    const coords: UploadCoords = {
+      scope: VIDEO_CACHE_SCOPE,
+      cacheKey: uploadable
+        ? `${ref.fileId}\0${providerKey}\0${model.protocol}\0${model.endpoint.baseUrl ?? ''}\0${await accountHashFor(model)}`
+        : `${ref.fileId}\0${providerKey}`,
+    };
+    const uploadCache = uploadable && !(await this.isUploadInlineOnly(coords));
 
-    const memoed = this.resolved.get(cacheKey);
+    const memoed = this.resolved.get(coords.cacheKey);
     if (memoed !== undefined && (memoed.type === 'text' || mediaAcceptsSource(support, memoed))) {
-      return this.memoedOutcome(ref, memoed);
+      if (memoed.type === 'text') return videoTag(label);
+      if (memoed.type !== 'video_url') return memoed;
+      if (msFileIdFromUrl(memoed.videoUrl.url) === undefined) return memoed;
+      if (uploadCache) return this.trackUploadedMedia(coords, memoed);
     }
 
     const { part, memoize } = await this.resolveVideoUncached(
       ref,
+      label,
       model,
       request,
-      cacheKey,
+      coords,
       support,
       signal,
+      uploadCache,
     );
-    if (memoize) this.resolved.set(cacheKey, part);
+    if (memoize) this.resolved.set(coords.cacheKey, part);
     return part;
-  }
-
-  private async memoedOutcome(ref: DaemonFileRef, memoed: ContentPart): Promise<ContentPart> {
-    if (memoed.type !== 'text') return memoed;
-    const tag = matchSingleMediaPathTag(memoed.text);
-    if (tag === undefined) return memoed;
-    const path = await this.displayPath(ref);
-    if (path === undefined || path === tag.path) return memoed;
-    return { type: 'text', text: buildMediaPathTag(tag.kind, path) };
   }
 
   private async resolveVideoUncached(
     ref: DaemonFileRef,
-    model: Model,
-    request: InitializedLlmRequester,
-    cacheKey: string,
+    label: MediaLabel,
+    model: RequestModel,
+    request: LlmRequest,
+    coords: UploadCoords,
     support: MediaKindSupport,
     signal: AbortSignal | undefined,
+    uploadCache: boolean,
   ): Promise<{ part: ContentPart; memoize: boolean }> {
-    const cachedLlmFileId = await this.readCachedUpload(VIDEO_CACHE_SCOPE, cacheKey);
-    if (cachedLlmFileId !== undefined) {
-      const part: ContentPart = {
-        type: 'video_url',
-        videoUrl: { url: `ms://${cachedLlmFileId}`, id: cachedLlmFileId },
-      };
-      if (mediaAcceptsSource(support, part)) return { part, memoize: true };
+    if (uploadCache) {
+      const cachedUpload = await this.readCachedUpload(coords.scope, coords.cacheKey);
+      if (cachedUpload !== undefined) {
+        const part: ContentPart = {
+          type: 'video_url',
+          videoUrl: { url: `ms://${cachedUpload.llmFileId}`, id: cachedUpload.llmFileId },
+          ...(cachedUpload.media === undefined ? {} : { media: cachedUpload.media }),
+        };
+        if (mediaAcceptsSource(support, part)) {
+          return { part: this.trackUploadedMedia(coords, part), memoize: true };
+        }
+      }
     }
-    const tagPath = await this.displayPath(ref);
-
     let source: { readonly bytes: Buffer; readonly filename: string };
     try {
       source = await this.readMedia(ref, signal);
     } catch {
       signal?.throwIfAborted();
-      return { part: videoTag(tagPath), memoize: true };
+      return { part: videoTag(label), memoize: true };
     }
 
     const { bytes, filename } = source;
     const fileType = detectFileType(filename, bytes.subarray(0, MEDIA_SNIFF_BYTES), 'media');
     if (fileType.kind !== 'video' || !mediaAcceptsMime(support, fileType.mimeType)) {
-      return { part: videoTag(tagPath), memoize: true };
+      return { part: videoTag(label), memoize: true };
     }
     const mimeType = fileType.mimeType;
+    const media = sniffMediaMetadataFromBytes(bytes, 'video');
 
     const inlineSupported =
       inlineVideoSupportedForProtocol(model.protocol) && support.sources.includes('inline');
-    const uploadSupported = support.sources.includes('file') || support.sources.includes('url');
-    const uploader = uploadSupported
-      ? createVideoUploader(videoUploaderFor(model, request), {
+    const uploader = uploadCache
+      ? createVideoUploader(videoUploaderFor(request), {
           client: this.telemetry,
           props: {
-            model: model.name,
+            model: model.spec.name,
             provider_type: model.providerType ?? model.protocol,
             protocol: model.protocol,
           },
@@ -529,7 +1054,7 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
       : undefined;
     if (uploader === undefined) {
       return {
-        part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(tagPath),
+        part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
         memoize: true,
       };
     }
@@ -544,31 +1069,35 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
         this.telemetry.track2('media_resolve_fallback', {
           kind: 'video',
           reason: 'upload_failed',
-          model: model.name,
+          model: model.spec.name,
         });
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(tagPath),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
       const llmFileId = mediaFileIdOf(uploaded) ?? msFileIdFromUrl(mediaUrlOf(uploaded));
-      if (llmFileId !== undefined) await this.writeCachedUpload(VIDEO_CACHE_SCOPE, cacheKey, llmFileId);
-      return { part: uploaded, memoize: true };
+      if (llmFileId !== undefined) {
+        await this.writeCachedUpload(coords.scope, coords.cacheKey, llmFileId, media);
+      }
+      const part: ContentPart = media === undefined ? uploaded : { ...uploaded, media };
+      return { part: this.trackUploadedMedia(coords, part), memoize: true };
     } catch (error) {
       if (signal?.aborted) throw error;
       if (isMediaUploadAuthError(error)) throw error;
+      if (error instanceof MediaUploadFailedError) await this.markUploadInlineOnly(coords);
       this.telemetry.track2('media_resolve_fallback', {
         kind: 'video',
         reason: 'upload_failed',
-        model: model.name,
+        model: model.spec.name,
       });
-      if (isVideoUploadUnsupportedError(error)) {
+      if (error instanceof MediaUploadFailedError || isVideoUploadUnsupportedError(error)) {
         return {
-          part: inlineSupported ? inlineVideoPart(bytes, mimeType) : videoTag(tagPath),
+          part: inlineSupported ? inlineVideoPart(bytes, mimeType, media) : videoTag(label),
           memoize: true,
         };
       }
-      return { part: videoTag(tagPath), memoize: false };
+      return { part: videoTag(label), memoize: false };
     }
   }
 
@@ -593,33 +1122,47 @@ export class AgentMediaResolverService implements IAgentMediaResolverService {
     }
   }
 
-  private async readCachedUpload(scope: string, cacheKey: string): Promise<string | undefined> {
+  private async readCachedUpload(
+    scope: string,
+    cacheKey: string,
+  ): Promise<CachedUploadRecord | undefined> {
     const data = await this.blobs.get(scope, blobKey(cacheKey)).catch(() => undefined);
     if (data === undefined) return undefined;
-    const llmFileId = textDecoder.decode(data);
-    return PROVIDER_ID_RE.test(llmFileId) ? llmFileId : undefined;
+    const text = textDecoder.decode(data);
+    const newline = text.indexOf('\n');
+    const llmFileId = newline < 0 ? text : text.slice(0, newline);
+    if (!PROVIDER_ID_RE.test(llmFileId)) return undefined;
+    if (newline < 0) return { llmFileId };
+    return { llmFileId, ...parseCachedUploadExtras(text.slice(newline + 1)) };
   }
 
   private async writeCachedUpload(
     scope: string,
     cacheKey: string,
     llmFileId: string,
+    media?: MediaMetadata,
+    caption?: string,
   ): Promise<void> {
     if (!PROVIDER_ID_RE.test(llmFileId)) return;
-    await this.blobs.put(scope, blobKey(cacheKey), textEncoder.encode(llmFileId)).catch(
+    const extras =
+      media === undefined && caption === undefined
+        ? undefined
+        : { ...media, ...(caption === undefined ? undefined : { caption }) };
+    const payload = extras === undefined ? llmFileId : `${llmFileId}\n${JSON.stringify(extras)}`;
+    await this.blobs.put(scope, blobKey(cacheKey), textEncoder.encode(payload)).catch(
       () => undefined,
     );
   }
 }
 
-async function accountHashFor(model: Model): Promise<string> {
+async function accountHashFor(model: RequestModel): Promise<string> {
   let identity: string | undefined;
-  const authorization = model.headers['Authorization'];
+  const authorization = model.endpoint.headers?.['Authorization'];
   if (authorization !== undefined) {
     identity = `authorization\0${authorization.trim()}`;
   } else {
     try {
-      const apiKey = (await model.credentialProvider?.resolve())?.apiKey;
+      const apiKey = (await model.endpoint.credentials?.resolve())?.apiKey;
       if (apiKey !== undefined && apiKey.length > 0) {
         identity = `api-key\0${stableJwtSubject(apiKey) ?? apiKey}`;
       }
@@ -647,54 +1190,84 @@ function stableJwtSubject(token: string): string | undefined {
   }
 }
 
+function labelledMedia(
+  part: ContentPart,
+  kind: ResolvedMediaKind,
+  label: MediaLabel,
+  previous: ContentPart | undefined,
+): ContentPart[] {
+  if (label.name === undefined && label.path === undefined) return [part];
+  const legacyTag = previous?.type === 'text' ? matchSingleMediaPathTag(previous.text) : undefined;
+  if (legacyTag?.kind === kind && legacyTag.path === label.path) return [part];
+  return [
+    { type: 'text', text: buildMediaOpenTag(kind, label) },
+    part,
+    { type: 'text', text: `</${kind}>` },
+  ];
+}
+
+function withMediaTag(text: string, kind: ResolvedMediaKind, label: MediaLabel): ContentPart {
+  const tag = buildMediaTag(kind, label);
+  return { type: 'text', text: tag === undefined ? text : `${text}\n${tag}` };
+}
+
+function pathTagOr(fallback: string, kind: ResolvedMediaKind, label: MediaLabel): ContentPart {
+  if (label.path === undefined) return withMediaTag(fallback, kind, label);
+  return { type: 'text', text: `${buildMediaOpenTag(kind, label)}</${kind}>` };
+}
+
+function omittedMediaText(
+  kind: ResolvedMediaKind,
+  reason: MediaPlaceholderReason,
+  label: MediaLabel,
+): ContentPart {
+  return pathTagOr(mediaPlaceholderText(kind, reason), kind, label);
+}
+
 function inlineMediaBudgetEntry(
   part: ContentPart,
+  kind: ResolvedMediaKind,
+  label: MediaLabel,
   messageIndex: number,
-  partIndex: number,
+  slotIndex: number,
 ): MediaBudgetEntry | undefined {
-  if (part.type !== 'image_url' && part.type !== 'video_url') return undefined;
+  if (!isMediaPart(part)) return undefined;
   const url = mediaUrlOf(part);
   if (!isDataUrl(url)) return undefined;
-  const kind = part.type === 'image_url' ? 'image' : 'video';
   const hash = createHash('sha256').update(kind).update('\0').update(url).digest('hex');
-  return { messageIndex, partIndex, key: `inline\0${hash}`, kind, bytes: url.length };
+  return { messageIndex, slotIndex, key: `inline\0${hash}`, kind, label, bytes: url.length };
 }
 
 function inlinePartBytes(part: ContentPart): number {
-  if (part.type !== 'image_url' && part.type !== 'video_url') return 0;
+  if (!isMediaPart(part)) return 0;
   const url = mediaUrlOf(part);
   return isDataUrl(url) ? url.length : 0;
 }
 
-function budgetOmittedMedia(kind: 'image' | 'video'): ContentPart {
-  return { type: 'text', text: `[${kind} omitted: dropped to fit the request media budget]` };
+function remoteImageText(url: string, reason: string): ContentPart {
+  return { type: 'text', text: `[image omitted: ${reason}; source: ${JSON.stringify(url)}]` };
 }
 
-function unsupportedMedia(kind: 'image' | 'video', path: string | undefined): ContentPart {
+function unsupportedMedia(kind: ResolvedMediaKind, label: MediaLabel): ContentPart {
   const capability = `${kind} input`;
-  const hint =
+  return withMediaTag(
     `[${kind} omitted: the current model does not support ${capability}; ` +
-    `use a model with ${capability} capability or convert the file to text]`;
-  return {
-    type: 'text',
-    text: path === undefined ? hint : `${hint}\n${buildMediaPathTag(kind, path)}`,
-  };
+      `use a model with ${capability} capability or convert the file to text]`,
+    kind,
+    label,
+  );
 }
 
-function degradedImage(path: string | undefined): ContentPart {
-  if (path === undefined) return unavailableMediaText('image');
-  return { type: 'text', text: buildMediaPathTag('image', path) };
+function degradedImage(label: MediaLabel): ContentPart {
+  return pathTagOr(IMAGE_UNAVAILABLE_TEXT, 'image', label);
 }
 
-function unavailableMediaText(kind: 'image' | 'video'): ContentPart {
-  return { type: 'text', text: kind === 'video' ? VIDEO_UNAVAILABLE_TEXT : IMAGE_UNAVAILABLE_TEXT };
+function videoTag(label: MediaLabel): ContentPart {
+  return pathTagOr(VIDEO_UNAVAILABLE_TEXT, 'video', label);
 }
 
-function videoTag(path: string | undefined): ContentPart {
-  if (path === undefined) {
-    return { type: 'text', text: VIDEO_UNAVAILABLE_TEXT };
-  }
-  return { type: 'text', text: buildMediaPathTag('video', path) };
+function audioTag(label: MediaLabel): ContentPart {
+  return pathTagOr(AUDIO_UNAVAILABLE_TEXT, 'audio', label);
 }
 
 function msFileIdFromUrl(url: string): string | undefined {
@@ -703,8 +1276,62 @@ function msFileIdFromUrl(url: string): string | undefined {
   return id.length > 0 ? id : undefined;
 }
 
+function parseCachedUploadExtras(raw: string): Omit<CachedUploadRecord, 'llmFileId'> {
+  try {
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+    const record = value as Record<string, unknown>;
+    const media: Record<string, number> = {};
+    for (const key of ['width', 'height', 'durationSeconds', 'fps', 'byteLength'] as const) {
+      const field = record[key];
+      if (typeof field === 'number' && Number.isFinite(field) && field > 0) media[key] = field;
+    }
+    const caption =
+      typeof record['caption'] === 'string' && record['caption'].length > 0 ? record['caption'] : undefined;
+    return {
+      ...(Object.keys(media).length === 0 ? undefined : { media: media as MediaMetadata }),
+      ...(caption === undefined ? undefined : { caption }),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function fittedUploadFilename(filename: string, originalMime: string, finalMime: string): string {
+  if (finalMime === originalMime) return filename;
+  const ext = mediaExtensionForMime(finalMime);
+  if (ext === undefined) return filename;
+  const base = filename.replace(/\.[^./\\]+$/, '');
+  return `${base.length > 0 ? base : 'image'}${ext}`;
+}
+
+function overBudgetImageNotice(
+  finalBytes: number,
+  byteBudget: number,
+  maxEdge: number,
+  originalRef: string,
+): ContentPart {
+  return {
+    type: 'text',
+    text:
+      `[Image omitted: still ${String(finalBytes)} bytes after compression ` +
+      `(limit ${String(byteBudget)} bytes and ${String(maxEdge)}px on the longest edge). ` +
+      `The uncompressed original is saved at "${originalRef}"; use region to inspect a smaller crop, ` +
+      'or use Bash or an image-processing tool to create a smaller copy within both limits.]',
+  };
+}
+
 function blobKey(cacheKey: string): string {
   return createHash('sha256').update(cacheKey).digest('hex');
+}
+
+function fitKeySuffix(fit: ImageFitSpec | undefined): string {
+  if (fit === undefined) return '';
+  return `\0fit\0${String(fit.maxEdge)}\0${fit.byteBudget === undefined ? 'inf' : String(fit.byteBudget)}`;
+}
+
+function fitCacheKey(fileId: string, fit: ImageFitSpec): string {
+  return blobKey(`fit\0${fileId}${fitKeySuffix(fit)}`);
 }
 
 async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): Promise<Buffer> {
@@ -725,11 +1352,3 @@ async function readStream(stream: NodeJS.ReadableStream, signal?: AbortSignal): 
     signal?.removeEventListener('abort', onAbort);
   }
 }
-
-registerScopedService(
-  LifecycleScope.Agent,
-  IAgentMediaResolverService,
-  AgentMediaResolverService,
-  ScopeActivation.OnScopeCreated,
-  'media',
-);

@@ -1,0 +1,55 @@
+name: Unit test coverage
+
+# 在一台 Linux runner 上把 Vitest 全量单测跑一遍并收集 v8 覆盖率，E2E 的每晚运行调用它。
+# 不分片：Vitest 4.1.4 合并多个项目的分片 blob 时会崩（deserializeEnvironmentModuleGraph），
+# 带 --project 过滤时又不补没被加载的文件，所以只能整套跑一次。
+# 覆盖率只看缺口和趋势，不设目标、不挡 PR；这里的测试结果也不算数（插桩让计时敏感的测试变慢，
+# 单测通不通过以 CI 为准），没通过的条数照样记进指标。没写出覆盖率摘要时作业才变红。
+# 上传两份：nightly-metrics-unit-coverage（指标，通知作业汇总进每晚记分卡）；
+# unit-coverage-report（json-summary 报告和「一行都没执行过的文件」清单，保留 30 天）。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # reconnect 的用例要先构建 CLI，ci.yml 在构建作业里单独跑它们。
+      - name: Run every unit test once with coverage
+        continue-on-error: true
+        run: >-
+          pnpm exec vitest run --exclude='**/test/reconnect/**'
+          --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
+          --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
+      - name: Summarize coverage per package and list the files where no line ran
+        run: >-
+          node scripts/unit-coverage-summary.mjs
+          --summary .tmp/unit-coverage/coverage-summary.json --tests .tmp/unit-tests/vitest.json
+          --metrics-out .tmp/nightly-metrics/metrics.json --list-out .tmp/unit-coverage/never-executed.tsv
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nightly-metrics-unit-coverage
+          path: .tmp/nightly-metrics/metrics.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: unit-coverage-report
+          path: |
+            .tmp/unit-coverage/coverage-summary.json
+            .tmp/unit-coverage/never-executed.tsv
+          if-no-files-found: warn
+          retention-days: 30
