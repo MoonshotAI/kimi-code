@@ -393,31 +393,15 @@ export function registerModelCatalogRoutes(
     },
     async (req, reply) => {
       await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers =
-          config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+        const loaded = await loadNonOAuthProvider(
+          core,
+          req.params.provider_id,
+          req.id,
+          reply,
+        );
+        if (loaded === undefined) return;
+        const { config, providers, target } = loaded;
+        const provider_id = req.params.provider_id;
 
         const newId = req.body.new_id ?? provider_id;
         if (newId !== provider_id && providers[newId] !== undefined) {
@@ -693,31 +677,14 @@ export function registerModelCatalogRoutes(
       let apiKey = req.body.api_key;
       let storedHeaders: Record<string, string> | undefined;
       if (providerId !== undefined) {
-        const config = await loadConfig(core);
-        const stored =
-          config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[
-            providerId
-          ];
-        if (stored === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${providerId} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (stored.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+        const loaded = await loadNonOAuthProvider(
+          core,
+          providerId,
+          req.id,
+          reply,
+        );
+        if (loaded === undefined) return;
+        const { target: stored } = loaded;
         storedHeaders = stored.customHeaders;
         caCert ??= nonEmptyString(stored.caCert);
         if (nonEmptyString(apiKey) === undefined) {
@@ -901,31 +868,15 @@ export function registerModelCatalogRoutes(
     },
     async (req, reply) => {
       await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers =
-          config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+        const loaded = await loadNonOAuthProvider(
+          core,
+          req.params.provider_id,
+          req.id,
+          reply,
+        );
+        if (loaded === undefined) return;
+        const { config, providers } = loaded;
+        const provider_id = req.params.provider_id;
 
         const models =
           config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
@@ -1240,4 +1191,37 @@ function modelDisplayNameFields(
       ? overrides
       : undefined,
   };
+}
+
+async function loadNonOAuthProvider(
+  core: Scope,
+  providerId: string,
+  reqId: string,
+  reply: { send(payload: unknown): unknown },
+) {
+  const config = await loadConfig(core);
+  const providers =
+    config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+  const target = providers[providerId];
+  if (target === undefined) {
+    reply.send(
+      errEnvelope(
+        ErrorCode.PROVIDER_NOT_FOUND,
+        `provider ${providerId} does not exist`,
+        reqId,
+      ),
+    );
+    return undefined;
+  }
+  if (target.oauth !== undefined) {
+    reply.send(
+      errEnvelope(
+        ErrorCode.PROVIDER_OAUTH_MANAGED,
+        `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
+        reqId,
+      ),
+    );
+    return undefined;
+  }
+  return { config, providers, target };
 }

@@ -1,13 +1,18 @@
 import { z } from "zod";
 
-export const providerConfigResponseSchema = z.object({
-  type: z.string(),
-  base_url: z.string().optional(),
-  ca_cert: z.string().optional(),
-  default_model: z.string().optional(),
-  api_key_env: z.string().optional(),
-  has_api_key: z.boolean(),
-});
+import { providerCatalogItemSchema } from "./rest-modelCatalog";
+
+export const providerConfigResponseSchema = providerCatalogItemSchema
+  .pick({
+    api_key_env: true,
+    has_api_key: true,
+  })
+  .extend({
+    type: z.string(),
+    base_url: z.string().optional(),
+    ca_cert: z.string().optional(),
+    default_model: z.string().optional(),
+  });
 export type ProviderConfigResponse = z.infer<
   typeof providerConfigResponseSchema
 >;

@@ -3435,8 +3435,8 @@
                           }
                         },
                         "required": [
-                          "type",
-                          "has_api_key"
+                          "has_api_key",
+                          "type"
                         ],
                         "type": "object"
                       },
